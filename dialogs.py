@@ -1,0 +1,1631 @@
+"""
+Secondary dialogs: dependency checker, download statistics, about box,
+keyboard shortcuts reference, cookie profile management.
+"""
+
+import uuid
+import json
+import platform
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QMessageBox, QFormLayout, QLineEdit, QComboBox, QFileDialog, QScrollArea,
+    QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
+    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup,
+)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+
+from constants import (
+    APP_NAME, __version__, COOKIE_PROFILE_SOURCE_OPTIONS, COOKIE_PROFILE_BROWSER_MAP,
+    COMMON_LANGUAGES, LANGUAGE_NAMES,
+    # Managed directory for cookie files written by the in-app login
+    # browser - see CookieProfilesDialog._delete_selected for why it
+    # matters that we only delete files under this root.
+    BROWSER_LOGIN_COOKIES_DIR,
+)
+from utils import (
+    run_diagnostic_checks, cookie_profile_expiry_info, parse_language_list,
+    build_format_explorer_rows, format_selector_for_row, preview_url, normalize_url,
+    validate_url, detect_url_type, normalize_host_rule,
+)
+from workers import run_in_background
+from persistence import (
+    load_cookie_profiles, save_cookie_profiles, load_ignored_urls,
+    save_ignored_urls, load_download_profiles, save_download_profiles, load_url_rules,
+    save_url_rules,
+    logger,  # reused so the delete-failure warning lands in the same log file
+)
+from i18n import tr
+import ui_kit
+
+
+def _muted(text: str = "") -> QLabel:
+    lbl = QLabel(text)
+    lbl.setProperty("role", "muted")
+    lbl.setWordWrap(True)
+    return lbl
+
+
+def summarize_dependency_results(results: list) -> str:
+    """One-line summary for the log, e.g. 'yt-dlp: OK, ffmpeg: OK,
+    Deno: optional, not installed, Download folder: OK' - ported from
+    _summarize_dependency_results."""
+    parts = []
+    for r in results:
+        if r.get("skipped"):
+            status = "NOT RUN"
+        elif r["ok"]:
+            status = "OK"
+        elif r["required"]:
+            status = "MISSING"
+        else:
+            status = "optional, not installed"
+        parts.append(f"{r['name']}: {status}")
+    return ", ".join(parts)
+
+
+class DependencyDialog(QDialog):
+    """Runs selected system/network diagnostics in a worker and exports a report."""
+
+    # Emits the raw results list every time a check completes (initial
+    # or recheck) - main.py connects this to log a one-line summary,
+    # mirroring the old _on_dependency_check_done's self.log(...) call.
+    results_ready = Signal(list)
+
+    _CHECK_NAMES = (
+        "Internet test", "DNS test", "Website reachability test", "Proxy test",
+        "Cookie test", "yt-dlp test", "FFmpeg test", "FFprobe test",
+        "aria2c test", "Deno test", "Download folder",
+    )
+
+    def __init__(self, folder: str, proxy: str = "", cookie_opts: Optional[dict] = None,
+                 parent: Optional[QWidget] = None, startup: bool = False):
+        super().__init__(parent)
+        self.folder = folder
+        self.proxy = proxy
+        self.cookie_opts = cookie_opts or {}
+        self.setWindowTitle(tr("Diagnostics Center", "Dialogs"))
+        self.resize(720, 700)
+        self.setMinimumSize(560, 500)
+        self._last_results = []
+
+        self._layout = QVBoxLayout(self)
+        self.status_label = QLabel(tr("Choose tests to run.", "Dialogs"))
+        self._layout.addWidget(self.status_label)
+
+        self.website_edit = QLineEdit("https://www.youtube.com/")
+        self.website_edit.setPlaceholderText(tr("Website URL to test", "Dialogs"))
+        self._layout.addWidget(self.website_edit)
+
+        self.check_list = QListWidget()
+        for name in self._CHECK_NAMES:
+            item = QListWidgetItem(tr(name, "Dialogs"))
+            item.setData(Qt.UserRole, name)
+            item.setCheckState(Qt.Checked)
+            self.check_list.addItem(item)
+        self.check_list.setMaximumHeight(150)
+        self._layout.addWidget(self.check_list)
+
+        self._rows_widget = QWidget()
+        self._rows_layout = QVBoxLayout(self._rows_widget)
+        results_scroll = QScrollArea()
+        results_scroll.setWidgetResizable(True)
+        results_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        results_scroll.setWidget(self._rows_widget)
+        self._layout.addWidget(results_scroll, 1)
+
+        btn_row = QHBoxLayout()
+        self.recheck_btn = QPushButton(tr("Run Selected", "Dialogs"))
+        self.recheck_btn.clicked.connect(lambda: self._run_check(self._selected_tests()))
+        btn_row.addWidget(self.recheck_btn)
+        all_btn = QPushButton(tr("Run All", "Dialogs"))
+        all_btn.clicked.connect(lambda: self._run_check(list(self._CHECK_NAMES)))
+        btn_row.addWidget(all_btn)
+        export_btn = QPushButton(tr("Export Report...", "Dialogs"))
+        export_btn.clicked.connect(self._export_report)
+        btn_row.addWidget(export_btn)
+        btn_row.addStretch(1)
+        continue_btn = QPushButton(tr("Continue", "Dialogs"))
+        continue_btn.setProperty("variant", "accent")
+        continue_btn.clicked.connect(self.accept)
+        btn_row.addWidget(continue_btn)
+        self._layout.addLayout(btn_row)
+
+        startup_checks = ["yt-dlp test", "FFmpeg test", "FFprobe test", "aria2c test", "Deno test", "Download folder"]
+        self._run_check(startup_checks if startup else list(self._CHECK_NAMES))
+
+    def _selected_tests(self) -> list:
+        return [
+            self.check_list.item(index).data(Qt.UserRole)
+            for index in range(self.check_list.count())
+            if self.check_list.item(index).checkState() == Qt.Checked
+        ]
+
+    def _run_check(self, selected_tests: list) -> None:
+        self.status_label.setText(tr("Running diagnostics...", "Dialogs"))
+        self.recheck_btn.setEnabled(False)
+        run_in_background(
+            run_diagnostic_checks, self.folder, self.proxy, self.cookie_opts,
+            self.website_edit.text().strip() or "https://www.youtube.com/", selected_tests,
+            on_done=self._on_results,
+        )
+
+    def _on_results(self, results: list) -> None:
+        self._last_results = results
+        self.recheck_btn.setEnabled(True)
+        self.results_ready.emit(results)
+        # Clear old rows.
+        while self._rows_layout.count():
+            child = self._rows_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+
+        # Suppress intermediate paints while replacing the scroll area's
+        # contents. Results scroll instead of resizing the native window.
+        self._rows_widget.setUpdatesEnabled(False)
+
+        any_required_missing = False
+        palette = ui_kit.palette()
+        for result in results:
+            if result.get("skipped"):
+                icon, status_text, color = "\u2014", "Not run", palette["muted"]
+            elif result["ok"]:
+                icon, status_text, color = "\u2713", "Ready", palette["success"]
+            elif not result["required"]:
+                icon, status_text, color = "\u26a0", "Optional / Not installed", palette["warning"]
+            else:
+                icon, status_text, color = "\u2717", "Missing", palette["danger"]
+                any_required_missing = True
+
+            row = QWidget()
+            row_layout = QVBoxLayout(row)
+            row_layout.setContentsMargins(0, 4, 0, 4)
+            header = QLabel(f"{icon} <b>{result['name']}</b>: <span style='color:{color}'>{status_text}</span>")
+            row_layout.addWidget(header)
+            detail = QLabel(result["detail"])
+            detail.setProperty("role", "muted")
+            detail.setWordWrap(True)
+            row_layout.addWidget(detail)
+            self._rows_layout.addWidget(row)
+
+        if any_required_missing:
+            warn = QLabel(
+                "Something required is missing. The app will still open, but related "
+                "checks/downloads will likely fail until this is fixed."
+            )
+            warn.setProperty("role", "muted")
+            warn.setWordWrap(True)
+            self._rows_layout.addWidget(warn)
+
+        self._rows_widget.setUpdatesEnabled(True)
+        completed = sum(not result.get("skipped") for result in results)
+        self.status_label.setText(tr("Diagnostics complete: {count} test(s) run.", "Dialogs").format(count=completed))
+
+    def _export_report(self) -> None:
+        if not self._last_results:
+            QMessageBox.information(self, tr("Diagnostics Report", "Dialogs"), tr("Run diagnostics before exporting a report.", "Dialogs"))
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Save Diagnostics Report", "Dialogs"), "diagnostics.txt",
+            tr("Text files (*.txt)", "Dialogs"),
+        )
+        if not path:
+            return
+        lines = [
+            f"{APP_NAME} diagnostics report",
+            f"Generated: {datetime.now().isoformat(timespec='seconds')}",
+            f"App version: {__version__}",
+            f"Python: {sys.version.split()[0]}",
+            f"Platform: {platform.platform()}",
+            "",
+        ]
+        for result in self._last_results:
+            status = "NOT RUN" if result.get("skipped") else ("PASS" if result["ok"] else "FAIL")
+            lines.append(f"[{status}] {result['name']}: {result['detail']}")
+        try:
+            with open(path, "w", encoding="utf-8") as file:
+                file.write("\n".join(lines) + "\n")
+        except OSError as error:
+            QMessageBox.warning(self, tr("Diagnostics Report", "Dialogs"), str(error))
+
+def show_about_dialog(parent: Optional[QWidget] = None) -> None:
+    QMessageBox.information(
+        parent, tr("About {app_name}", "Dialogs").format(app_name=APP_NAME),
+        f"{APP_NAME} {__version__}\n\n" + tr(
+            "A comprehensive yt-dlp GUI with:\n"
+            "- Advanced format selection\n"
+            "- Playlist handling\n"
+            "- Download history\n"
+            "- Crash recovery\n"
+            "- Speed limiting\n"
+            "- Error categorization\n\n"
+            "Built with Python and PySide6/Qt.\n\n"
+            "Distributed under the MIT license.\n"
+            "Powered by yt-dlp (https://github.com/yt-dlp/yt-dlp).",
+            "Dialogs",
+        ),
+    )
+
+def show_shortcuts_dialog(parent: Optional[QWidget] = None) -> None:
+    QMessageBox.information(
+        parent, tr("Keyboard Shortcuts", "Dialogs"),
+        tr(
+            "Global:\n"
+            "  Ctrl+1..5 - Switch to Download / Queue / History / Tools / Settings\n"
+            "  Ctrl+N - Focus the URL box\n"
+            "  Ctrl+O - Import URLs\n"
+            "  Ctrl+S - Export URLs\n"
+            "  Ctrl+D - Focus the Download button\n"
+            "  Ctrl+F - Focus the current page's filter / search box\n"
+            "  Ctrl+Q - Quit\n"
+            "  F1 - Show this dialog\n"
+            "  F5 - Check Dependencies\n"
+            "  Escape - Clear the current page's filter, then its selection\n"
+            "\nQueue tab (focus a row):\n"
+            "  Delete - Remove selected from queue (undo-able)\n"
+            "  Ctrl+Up / Ctrl+Down - Move selected up / down\n"
+            "  Space - Pause / resume selected",
+            "Dialogs",
+        ),
+    )
+
+class FormatExplorerDialog(QDialog):
+    """Full-detail table of every format yt-dlp reported for a video -
+    ID/type/resolution/fps/codec/bitrate/size/HDR/container - with
+    filter dropdowns, for the rare case Simple mode's friendly filters
+    and Advanced mode's labeled list still aren't precise enough (an
+    exact format_id, or a codec/resolution/fps/HDR combination that
+    doesn't exist as a single format and needs picking video+audio
+    separately). Returns a ready-to-use yt-dlp format-selector string
+    via chosen_selector() - the same field video_tab.py's custom
+    selector box and Quick Presets already populate, so nothing
+    downstream needs to know a format was picked through this dialog
+    rather than typed or chosen from a preset.
+    """
+
+    _COLUMNS = ["ID", "Type", "Resolution", "FPS", "Codec", "Bitrate", "Size", "HDR", "Container"]
+
+    def __init__(self, formats: list, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Explore Formats", "Dialogs"))
+        self.resize(720, 480)
+        self._all_rows = build_format_explorer_rows(formats)
+        self._chosen_selector: Optional[str] = None
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "Every format this video reports, straight from yt-dlp. Picking a "
+            "video-only row automatically pairs it with the best available audio.",
+            "Dialogs",
+        )))
+
+        filter_row = QHBoxLayout()
+        self.type_filter = self._make_filter_combo(
+            tr("Type", "Dialogs"),
+            [tr("Any", "Dialogs"), tr("Video+Audio", "Dialogs"), tr("Video only", "Dialogs"), tr("Audio only", "Dialogs")],
+            filter_row,
+        )
+        self.res_filter = self._make_filter_combo(
+            tr("Resolution", "Dialogs"),
+            [tr("Any", "Dialogs")] + sorted({r["resolution"] for r in self._all_rows if r["resolution"] != "—"},
+                                             key=lambda s: int(s.rstrip("p")), reverse=True),
+            filter_row,
+        )
+        self.fps_filter = self._make_filter_combo(
+            tr("FPS", "Dialogs"),
+            [tr("Any", "Dialogs")] + sorted({r["fps_label"] for r in self._all_rows if r["fps_label"] != "—"},
+                                             key=int, reverse=True),
+            filter_row,
+        )
+        self.vcodec_filter = self._make_filter_combo(
+            tr("Video codec", "Dialogs"),
+            [tr("Any", "Dialogs")] + sorted({r["vcodec"] for r in self._all_rows if r["vcodec"] != "—"}),
+            filter_row,
+        )
+        self.acodec_filter = self._make_filter_combo(
+            tr("Audio codec", "Dialogs"),
+            [tr("Any", "Dialogs")] + sorted({r["acodec"] for r in self._all_rows if r["acodec"] != "—"}),
+            filter_row,
+        )
+        self.hdr_filter = self._make_filter_combo(
+            tr("HDR", "Dialogs"), [tr("Any", "Dialogs"), tr("HDR only", "Dialogs"), tr("SDR only", "Dialogs")], filter_row,
+        )
+        self.container_filter = self._make_filter_combo(
+            tr("Container", "Dialogs"),
+            [tr("Any", "Dialogs")] + sorted({r["container"] for r in self._all_rows if r["container"] != "—"}),
+            filter_row,
+        )
+        filter_row.addStretch(1)
+        layout.addLayout(filter_row)
+
+        self.table = QTableWidget(0, len(self._COLUMNS))
+        self.table.setHorizontalHeaderLabels([
+            tr("ID", "Dialogs"), tr("Type", "Dialogs"), tr("Resolution", "Dialogs"), tr("FPS", "Dialogs"),
+            tr("Codec", "Dialogs"), tr("Bitrate", "Dialogs"), tr("Size", "Dialogs"), tr("HDR", "Dialogs"),
+            tr("Container", "Dialogs"),
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.itemSelectionChanged.connect(self._update_use_button_state)
+        self.table.itemDoubleClicked.connect(lambda *_: self._use_selected())
+        layout.addWidget(self.table, 1)
+
+        self.count_label = _muted("")
+        layout.addWidget(self.count_label)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "Dialogs"))
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+        self.use_btn = QPushButton(tr("Use Selected Format", "Dialogs"))
+        self.use_btn.setProperty("variant", "accent")
+        self.use_btn.setEnabled(False)
+        self.use_btn.clicked.connect(self._use_selected)
+        buttons.addWidget(self.use_btn)
+        layout.addLayout(buttons)
+
+        self._populate_table(self._all_rows)
+
+    def _make_filter_combo(self, label_text: str, values: list, target_layout: QHBoxLayout) -> QComboBox:
+        col = QVBoxLayout()
+        lbl = QLabel(label_text)
+        lbl.setProperty("role", "muted")
+        col.addWidget(lbl)
+        combo = QComboBox()
+        combo.addItems(values)
+        combo.currentIndexChanged.connect(self._apply_filters)
+        lbl.setBuddy(combo)
+        col.addWidget(combo)
+        wrapper = QWidget()
+        wrapper.setLayout(col)
+        target_layout.addWidget(wrapper)
+        return combo
+
+    def _apply_filters(self, *_args) -> None:
+        any_label = tr("Any", "Dialogs")
+
+        def selected(combo: QComboBox) -> Optional[str]:
+            text = combo.currentText()
+            return None if text == any_label else text
+
+        type_map = {tr("Video+Audio", "Dialogs"): "video_audio", tr("Video only", "Dialogs"): "video",
+                    tr("Audio only", "Dialogs"): "audio"}
+        wanted_type = type_map.get(self.type_filter.currentText())
+        wanted_res = selected(self.res_filter)
+        wanted_fps = selected(self.fps_filter)
+        wanted_vcodec = selected(self.vcodec_filter)
+        wanted_acodec = selected(self.acodec_filter)
+        wanted_hdr = self.hdr_filter.currentText()
+        wanted_container = selected(self.container_filter)
+
+        def matches(row: dict) -> bool:
+            if wanted_type and row["type"] != wanted_type:
+                return False
+            if wanted_res and row["resolution"] != wanted_res:
+                return False
+            if wanted_fps and row["fps_label"] != wanted_fps:
+                return False
+            if wanted_vcodec and row["vcodec"] != wanted_vcodec:
+                return False
+            if wanted_acodec and row["acodec"] != wanted_acodec:
+                return False
+            if wanted_hdr == tr("HDR only", "Dialogs") and not row["hdr"]:
+                return False
+            if wanted_hdr == tr("SDR only", "Dialogs") and row["hdr"]:
+                return False
+            if wanted_container and row["container"] != wanted_container:
+                return False
+            return True
+
+        self._populate_table([r for r in self._all_rows if matches(r)])
+
+    def _populate_table(self, rows: list) -> None:
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            values = [
+                row["format_id"], self._type_display(row["type"]), row["resolution"], row["fps_label"],
+                row["vcodec"] if row["type"] != "audio" else row["acodec"],
+                row["bitrate"], row["size"],
+                tr("Yes", "Dialogs") if row["hdr"] else "",
+                row["container"],
+            ]
+            for c, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setData(Qt.UserRole, row)
+                self.table.setItem(r, c, item)
+        self.count_label.setText(tr("{shown} of {total} formats", "Dialogs").format(
+            shown=len(rows), total=len(self._all_rows),
+        ))
+        self._update_use_button_state()
+
+    @staticmethod
+    def _type_display(row_type: str) -> str:
+        return {"video_audio": tr("Video+Audio", "Dialogs"), "video": tr("Video", "Dialogs"),
+                "audio": tr("Audio", "Dialogs")}[row_type]
+
+    def _update_use_button_state(self) -> None:
+        self.use_btn.setEnabled(bool(self.table.selectedItems()))
+
+    def _use_selected(self) -> None:
+        selected = self.table.selectedItems()
+        if not selected:
+            return
+        row = selected[0].data(Qt.UserRole)
+        self._chosen_selector = format_selector_for_row(row)
+        self.accept()
+
+    def chosen_selector(self) -> Optional[str]:
+        return self._chosen_selector
+
+
+def _playlist_entry_date(entry: dict) -> str:
+    value = entry.get("upload_date") or entry.get("release_date") or ""
+    value = str(value)
+    if len(value) == 8 and value.isdigit():
+        return value
+    timestamp = entry.get("release_timestamp") or entry.get("timestamp")
+    if timestamp is not None:
+        try:
+            return datetime.fromtimestamp(float(timestamp)).strftime("%Y%m%d")
+        except (OSError, OverflowError, TypeError, ValueError):
+            return ""
+    return ""
+
+
+def _playlist_entry_duration(entry: dict) -> Optional[float]:
+    value = entry.get("duration")
+    try:
+        duration = float(value)
+    except (TypeError, ValueError):
+        return None
+    return duration if duration >= 0 else None
+
+
+def _playlist_duration_text(seconds: Optional[float]) -> str:
+    if seconds is None:
+        return tr("Unknown", "Dialogs")
+    total = int(seconds)
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _playlist_entry_failed(entry: Optional[dict]) -> bool:
+    if not isinstance(entry, dict):
+        return True
+    failure_states = {
+        "error", "failed", "unavailable", "private", "deleted",
+        "needs_auth", "premium_only", "subscriber_only", "needs_premium",
+        "needs_subscription",
+    }
+    return (
+        any(
+            str(entry.get(key) or "").casefold() in failure_states
+            for key in ("status", "availability", "availability_status")
+        )
+        or bool(entry.get("error"))
+        or bool(entry.get("is_unavailable"))
+    )
+
+
+def _playlist_entry_key(entry: dict, index: int) -> str:
+    for key in ("id", "url", "webpage_url"):
+        value = entry.get(key)
+        if value:
+            return f"{key}:{value}"
+    return f"index:{index}"
+
+
+class PlaylistDownloadDialog(QDialog):
+    """Choose the selected video, a custom subset, a range, or the full playlist."""
+
+    def __init__(self, title: str, total_entries: int, selected_title: str = "",
+                 entries: Optional[list] = None, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Playlist download", "Dialogs"))
+        self.resize(760, 760)
+        self.setMinimumSize(620, 600)
+        self.total_entries = max(0, total_entries)
+        self._entries = list(entries or [])
+        self._choice = {"mode": "all", "start": 1, "end": self.total_entries}
+        self.playlist_title = title or tr("Playlist", "Dialogs")
+
+        layout = QVBoxLayout(self)
+        heading = QLabel(tr("{title} ({count} videos)", "Dialogs").format(
+            title=title or tr("Playlist", "Dialogs"), count=total_entries,
+        ))
+        heading.setProperty("role", "title")
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+
+        self.choice_group = QButtonGroup(self)
+        self.video_radio = QRadioButton(
+            tr("Selected video only: {title}", "Dialogs").format(
+                title=selected_title or tr("not identified in playlist", "Dialogs"),
+            )
+        )
+        self.video_radio.setEnabled(bool(selected_title))
+        self.video_radio.toggled.connect(self._update_continue_state)
+        self.choice_group.addButton(self.video_radio)
+        layout.addWidget(self.video_radio)
+
+        self.selected_radio = QRadioButton(tr("Choose specific videos", "Dialogs"))
+        self.selected_radio.toggled.connect(self._update_continue_state)
+        self.choice_group.addButton(self.selected_radio)
+        layout.addWidget(self.selected_radio)
+
+        self._selected_widget = QWidget()
+        selected_layout = QVBoxLayout(self._selected_widget)
+        selected_layout.setContentsMargins(0, 0, 0, 0)
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText(tr("Filter items by title, id, or number...", "Dialogs"))
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        selected_layout.addWidget(self.filter_edit)
+        self.selected_list = QListWidget()
+        self.selected_list.setSelectionMode(QAbstractItemView.NoSelection)
+        self.selected_list.setAlternatingRowColors(True)
+        self.selected_list.setUniformItemSizes(True)
+        self.selected_list.itemChanged.connect(self._update_selected_count)
+        selected_layout.addWidget(self.selected_list, 1)
+        self.selected_count_label = QLabel(tr("0 selected", "Dialogs"))
+        selected_layout.addWidget(self.selected_count_label)
+
+        filter_group = QWidget()
+        filter_layout = QVBoxLayout(filter_group)
+        filter_layout.setContentsMargins(0, 4, 0, 4)
+        filter_row = QHBoxLayout()
+        self.date_from_edit = QLineEdit()
+        self.date_from_edit.setPlaceholderText(tr("From date (YYYYMMDD)", "Dialogs"))
+        self.date_to_edit = QLineEdit()
+        self.date_to_edit.setPlaceholderText(tr("To date (YYYYMMDD)", "Dialogs"))
+        filter_row.addWidget(self.date_from_edit)
+        filter_row.addWidget(self.date_to_edit)
+        filter_layout.addLayout(filter_row)
+        filter_row = QHBoxLayout()
+        self.duration_min_edit = QLineEdit()
+        self.duration_min_edit.setPlaceholderText(tr("Min duration (seconds)", "Dialogs"))
+        self.duration_max_edit = QLineEdit()
+        self.duration_max_edit.setPlaceholderText(tr("Max duration (seconds)", "Dialogs"))
+        filter_row.addWidget(self.duration_min_edit)
+        filter_row.addWidget(self.duration_max_edit)
+        filter_layout.addLayout(filter_row)
+        filter_row = QHBoxLayout()
+        self.index_from_edit = QLineEdit()
+        self.index_from_edit.setPlaceholderText(tr("First index", "Dialogs"))
+        self.index_to_edit = QLineEdit()
+        self.index_to_edit.setPlaceholderText(tr("Last index", "Dialogs"))
+        filter_row.addWidget(self.index_from_edit)
+        filter_row.addWidget(self.index_to_edit)
+        filter_layout.addLayout(filter_row)
+        self.select_matching_button = QPushButton(tr("Select matching items", "Dialogs"))
+        self.select_matching_button.clicked.connect(self._select_matching_entries)
+        filter_layout.addWidget(self.select_matching_button)
+        self.select_failed_button = QPushButton(tr("Select failed/unavailable only", "Dialogs"))
+        self.select_failed_button.setToolTip(tr(
+            "Select entries the extractor marks as failed, unavailable, or containing an error.",
+            "Dialogs",
+        ))
+        self.select_failed_button.clicked.connect(self._select_failed_entries)
+        filter_layout.addWidget(self.select_failed_button)
+        selected_layout.addWidget(filter_group)
+
+        self.playlist_stats_label = QLabel()
+        self.playlist_stats_label.setProperty("role", "muted")
+        self.playlist_stats_label.setWordWrap(True)
+        selected_layout.addWidget(self.playlist_stats_label)
+        layout.addWidget(self._selected_widget)
+        self.selected_radio.toggled.connect(self._set_selected_enabled)
+        self._set_selected_enabled(False)
+
+        self.range_radio = QRadioButton(tr("Choose a range of playlist items", "Dialogs"))
+        self.range_radio.toggled.connect(self._update_continue_state)
+        self.choice_group.addButton(self.range_radio)
+        layout.addWidget(self.range_radio)
+
+        range_row = QHBoxLayout()
+        range_row.addWidget(QLabel(tr("From", "Dialogs")))
+        self.start_spin = QSpinBox()
+        self.start_spin.setRange(1, max(1, self.total_entries))
+        self.start_spin.setValue(1)
+        range_row.addWidget(self.start_spin)
+        range_row.addWidget(QLabel(tr("to", "Dialogs")))
+        self.end_spin = QSpinBox()
+        self.end_spin.setRange(1, max(1, self.total_entries))
+        self.end_spin.setValue(max(1, self.total_entries))
+        range_row.addWidget(self.end_spin)
+        range_row.addStretch(1)
+        layout.addLayout(range_row)
+        self.range_radio.toggled.connect(self._set_range_enabled)
+        self._set_range_enabled(False)
+
+        self.all_radio = QRadioButton(tr("Entire playlist", "Dialogs"))
+        self.all_radio.toggled.connect(self._update_continue_state)
+        self.choice_group.addButton(self.all_radio)
+        layout.addWidget(self.all_radio)
+
+        naming_row = QHBoxLayout()
+        naming_row.addWidget(QLabel(tr("Playlist filename template:", "Dialogs")))
+        self.naming_template_edit = QLineEdit()
+        self.naming_template_edit.setPlaceholderText(
+            tr("Use default download naming", "Dialogs")
+        )
+        self.naming_template_edit.setToolTip(tr(
+            "Optional yt-dlp filename template for this playlist, e.g. "
+            "%(playlist_index)03d - %(title)s.%(ext)s. Keep it to a filename; "
+            "folder separators are not allowed.", "Dialogs",
+        ))
+        naming_row.addWidget(self.naming_template_edit, 1)
+        layout.addLayout(naming_row)
+        config_row = QHBoxLayout()
+        self.save_config_button = QPushButton(tr("Save playlist configuration...", "Dialogs"))
+        self.save_config_button.clicked.connect(self._save_configuration)
+        config_row.addWidget(self.save_config_button)
+        self.load_config_button = QPushButton(tr("Load configuration...", "Dialogs"))
+        self.load_config_button.clicked.connect(self._load_configuration)
+        config_row.addWidget(self.load_config_button)
+        config_row.addStretch(1)
+        layout.addLayout(config_row)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton(tr("Cancel", "Dialogs"))
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        self.continue_button = QPushButton(tr("Continue", "Dialogs"))
+        self.continue_button.setProperty("variant", "accent")
+        self.continue_button.setEnabled(False)
+        self.continue_button.clicked.connect(self._accept_choice)
+        buttons.addWidget(self.continue_button)
+        layout.addLayout(buttons)
+
+        self._populate_selected_entries()
+
+    def _populate_selected_entries(self) -> None:
+        self.selected_list.clear()
+        for index, entry in enumerate(self._entries, start=1):
+            text = entry.get("title") or entry.get("id") or f"Item {index}"
+            date_text = _playlist_entry_date(entry) or tr("Date unknown", "Dialogs")
+            duration = _playlist_entry_duration(entry)
+            duration_text = _playlist_duration_text(duration) if duration is not None else tr("Duration unknown", "Dialogs")
+            item = QListWidgetItem(f"{index}. {text}")
+            item.setData(Qt.UserRole, entry)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if index == 1 else Qt.Unchecked)
+            item.setToolTip(
+                f"{tr('Date', 'Dialogs')}: {date_text}\n"
+                f"{tr('Duration', 'Dialogs')}: {duration_text}"
+            )
+            self.selected_list.addItem(item)
+        self._update_selected_count()
+
+    def _apply_filter(self, text: str) -> None:
+        needle = text.strip().lower()
+        for index in range(self.selected_list.count()):
+            item = self.selected_list.item(index)
+            entry = item.data(Qt.UserRole) or {}
+            haystack = " ".join([
+                str(index + 1),
+                str(entry.get("title") or ""),
+                str(entry.get("id") or ""),
+                _playlist_entry_date(entry),
+            ]).lower()
+            item.setHidden(bool(needle) and needle not in haystack)
+
+    def _set_selected_enabled(self, enabled: bool) -> None:
+        self._selected_widget.setEnabled(enabled)
+        self.filter_edit.setEnabled(enabled)
+        self.selected_list.setEnabled(enabled)
+        if enabled:
+            self._update_selected_count()
+
+    def _update_selected_count(self) -> None:
+        count = sum(
+            1 for index in range(self.selected_list.count())
+            if self.selected_list.item(index).checkState() == Qt.Checked
+        )
+        self.selected_count_label.setText(tr("{count} selected", "Dialogs").format(count=count))
+        self._refresh_playlist_stats()
+        self.continue_button.setEnabled(
+            self.video_radio.isChecked()
+            or self.range_radio.isChecked()
+            or self.all_radio.isChecked()
+            or (self.selected_radio.isChecked() and count > 0)
+        )
+
+    def _update_continue_state(self, _checked: bool = False) -> None:
+        self._update_selected_count()
+
+    def _set_range_enabled(self, enabled: bool) -> None:
+        self.start_spin.setEnabled(enabled)
+        self.end_spin.setEnabled(enabled)
+
+    def _refresh_playlist_stats(self) -> None:
+        durations = [
+            duration for duration in
+            (_playlist_entry_duration(entry) for entry in self._entries)
+            if duration is not None
+        ]
+        dates = [
+            date for date in (_playlist_entry_date(entry) for entry in self._entries)
+            if date
+        ]
+        total_seconds = sum(durations)
+        selected_count = sum(
+            self.selected_list.item(index).checkState() == Qt.Checked
+            for index in range(self.selected_list.count())
+        )
+        failed_count = sum(_playlist_entry_failed(entry) for entry in self._entries)
+        date_range = (
+            f"{min(dates)} – {max(dates)}" if dates
+            else tr("dates unavailable", "Dialogs")
+        )
+        duration_summary = (
+            _playlist_duration_text(total_seconds)
+            if len(durations) == len(self._entries) and durations
+            else tr("total duration partly unknown", "Dialogs")
+        )
+        self.playlist_stats_label.setText(
+            tr(
+                "Playlist statistics: {count} items · {duration} · dates {dates} · "
+                "{failed} flagged unavailable · {selected} selected",
+                "Dialogs",
+            ).format(
+                count=len(self._entries), duration=duration_summary, dates=date_range,
+                failed=failed_count, selected=selected_count,
+            )
+        )
+
+    def _matching_entry_indexes(self) -> list:
+        date_from = self.date_from_edit.text().strip()
+        date_to = self.date_to_edit.text().strip()
+        title_query = self.filter_edit.text().strip().casefold()
+        duration_min = self.duration_min_edit.text().strip()
+        duration_max = self.duration_max_edit.text().strip()
+        index_from = self.index_from_edit.text().strip()
+        index_to = self.index_to_edit.text().strip()
+
+        for value in (date_from, date_to):
+            if value:
+                try:
+                    datetime.strptime(value, "%Y%m%d")
+                except ValueError as error:
+                    raise ValueError(
+                        tr("Dates must use YYYYMMDD format.", "Dialogs")
+                    ) from error
+        for value in (duration_min, duration_max):
+            if value:
+                try:
+                    if float(value) < 0:
+                        raise ValueError
+                except ValueError as error:
+                    raise ValueError(tr("Durations must be non-negative seconds.", "Dialogs")) from error
+        for value in (index_from, index_to):
+            if value:
+                try:
+                    number = int(value)
+                except ValueError as error:
+                    raise ValueError(tr("Playlist indexes must be whole numbers.", "Dialogs")) from error
+                if number < 1 or number > len(self._entries):
+                    raise ValueError(
+                        tr("Playlist indexes must be between 1 and {count}.", "Dialogs")
+                        .format(count=len(self._entries))
+                    )
+        if date_from and date_to and date_from > date_to:
+            raise ValueError(tr("The start date must not be after the end date.", "Dialogs"))
+        if duration_min and duration_max and float(duration_min) > float(duration_max):
+            raise ValueError(tr("The minimum duration must not exceed the maximum.", "Dialogs"))
+        if index_from and index_to and int(index_from) > int(index_to):
+            raise ValueError(tr("The first index must not exceed the last index.", "Dialogs"))
+
+        matching = []
+        for zero_index, entry in enumerate(self._entries):
+            index = zero_index + 1
+            date = _playlist_entry_date(entry)
+            duration = _playlist_entry_duration(entry)
+            title = " ".join((
+                str(entry.get("title") or ""),
+                str(entry.get("id") or ""),
+                str(index),
+            )).casefold()
+            if date_from and (not date or date < date_from):
+                continue
+            if date_to and (not date or date > date_to):
+                continue
+            if duration_min and (duration is None or duration < float(duration_min)):
+                continue
+            if duration_max and (duration is None or duration > float(duration_max)):
+                continue
+            if title_query and title_query not in title:
+                continue
+            if index_from and index < int(index_from):
+                continue
+            if index_to and index > int(index_to):
+                continue
+            matching.append(zero_index)
+        return matching
+
+    def _select_matching_entries(self) -> None:
+        try:
+            matching = set(self._matching_entry_indexes())
+        except ValueError as error:
+            QMessageBox.warning(self, tr("Playlist filters", "Dialogs"), str(error))
+            return
+        self.selected_radio.setChecked(True)
+        for index in range(self.selected_list.count()):
+            item = self.selected_list.item(index)
+            item.setCheckState(Qt.Checked if index in matching else Qt.Unchecked)
+        self._update_selected_count()
+
+    def _select_failed_entries(self) -> None:
+        failed = [
+            index for index, entry in enumerate(self._entries)
+            if _playlist_entry_failed(entry)
+        ]
+        self.selected_radio.setChecked(True)
+        for index in range(self.selected_list.count()):
+            self.selected_list.item(index).setCheckState(
+                Qt.Checked if index in failed else Qt.Unchecked
+            )
+        self._update_selected_count()
+        if not failed:
+            self.selected_count_label.setText(
+                tr("No failed or unavailable entries were identified.", "Dialogs")
+            )
+
+    def _configuration_data(self) -> dict:
+        selection_mode = next(
+            (
+                mode for mode, radio in (
+                    ("video", self.video_radio),
+                    ("selected", self.selected_radio),
+                    ("range", self.range_radio),
+                    ("all", self.all_radio),
+                )
+                if radio.isChecked()
+            ),
+            "",
+        )
+        return {
+            "schema_version": 1,
+            "playlist_title": self.playlist_title,
+            "selection_mode": selection_mode,
+            "range_start": self.start_spin.value(),
+            "range_end": self.end_spin.value(),
+            "selected_entries": [
+                _playlist_entry_key(
+                    self.selected_list.item(index).data(Qt.UserRole), index + 1,
+                )
+                for index in range(self.selected_list.count())
+                if self.selected_list.item(index).checkState() == Qt.Checked
+            ],
+            "title_filter": self.filter_edit.text(),
+            "date_from": self.date_from_edit.text(),
+            "date_to": self.date_to_edit.text(),
+            "duration_min": self.duration_min_edit.text(),
+            "duration_max": self.duration_max_edit.text(),
+            "index_from": self.index_from_edit.text(),
+            "index_to": self.index_to_edit.text(),
+            "naming_template": self.naming_template_edit.text(),
+        }
+
+    def _save_configuration(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Save playlist configuration", "Dialogs"), "",
+            tr("Playlist configuration (*.json)", "Dialogs"),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as config_file:
+                json.dump(self._configuration_data(), config_file, indent=2, ensure_ascii=False)
+        except OSError as error:
+            QMessageBox.critical(
+                self, tr("Save playlist configuration", "Dialogs"), str(error),
+            )
+
+    def _load_configuration(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Load playlist configuration", "Dialogs"), "",
+            tr("Playlist configuration (*.json)", "Dialogs"),
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as config_file:
+                config = json.load(config_file)
+            if not isinstance(config, dict) or config.get("schema_version") != 1:
+                raise ValueError(tr("Unsupported playlist configuration file.", "Dialogs"))
+            saved_title = config.get("playlist_title", "")
+            if not isinstance(saved_title, str):
+                raise ValueError(tr("Playlist configuration contains an invalid playlist title.", "Dialogs"))
+            if saved_title and saved_title != self.playlist_title:
+                reply = QMessageBox.question(
+                    self, tr("Different playlist", "Dialogs"),
+                    tr(
+                        "This configuration was saved for '{saved}', but the current playlist is "
+                        "'{current}'. Apply its filters and filename template anyway?",
+                        "Dialogs",
+                    ).format(saved=saved_title, current=self.playlist_title),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                )
+                if reply != QMessageBox.Yes:
+                    return
+            selection_mode = config.get("selection_mode", "")
+            if selection_mode not in ("", "video", "selected", "range", "all"):
+                raise ValueError(tr("Playlist configuration contains an invalid selection mode.", "Dialogs"))
+            range_start = config.get("range_start", 1)
+            range_end = config.get("range_end", self.total_entries)
+            if (
+                not isinstance(range_start, int) or isinstance(range_start, bool)
+                or not isinstance(range_end, int) or isinstance(range_end, bool)
+                or range_start < 1 or range_end < range_start
+                or range_end > max(1, self.total_entries)
+            ):
+                raise ValueError(tr("Playlist configuration contains an invalid index range.", "Dialogs"))
+            for key, edit in (
+                ("title_filter", self.filter_edit),
+                ("date_from", self.date_from_edit),
+                ("date_to", self.date_to_edit),
+                ("duration_min", self.duration_min_edit),
+                ("duration_max", self.duration_max_edit),
+                ("index_from", self.index_from_edit),
+                ("index_to", self.index_to_edit),
+                ("naming_template", self.naming_template_edit),
+            ):
+                value = config.get(key, "")
+                if not isinstance(value, str):
+                    raise ValueError(tr("Playlist configuration contains invalid filters.", "Dialogs"))
+                edit.setText(value)
+            selected_keys = config.get("selected_entries", [])
+            if not isinstance(selected_keys, list) or not all(isinstance(key, str) for key in selected_keys):
+                raise ValueError(tr("Playlist configuration contains an invalid selection.", "Dialogs"))
+            selected_keys = set(selected_keys)
+            for index in range(self.selected_list.count()):
+                item = self.selected_list.item(index)
+                key = _playlist_entry_key(item.data(Qt.UserRole), index + 1)
+                item.setCheckState(Qt.Checked if key in selected_keys else Qt.Unchecked)
+            self.start_spin.setValue(range_start)
+            self.end_spin.setValue(range_end)
+            radio_by_mode = {
+                "video": self.video_radio,
+                "selected": self.selected_radio,
+                "range": self.range_radio,
+                "all": self.all_radio,
+            }
+            radio = radio_by_mode.get(selection_mode)
+            if radio is not None and radio.isEnabled():
+                radio.setChecked(True)
+            self._apply_filter(self.filter_edit.text())
+            self._update_selected_count()
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            QMessageBox.critical(
+                self, tr("Load playlist configuration", "Dialogs"), str(error),
+            )
+
+    def _accept_choice(self) -> None:
+        if self.video_radio.isChecked():
+            self._choice = {"mode": "video"}
+        elif self.selected_radio.isChecked():
+            selected = [
+                self.selected_list.item(index).data(Qt.UserRole)
+                for index in range(self.selected_list.count())
+                if self.selected_list.item(index).checkState() == Qt.Checked
+            ]
+            if not selected:
+                self._update_selected_count()
+                return
+            self._choice = {"mode": "selected", "entries": selected}
+        elif self.range_radio.isChecked():
+            start = self.start_spin.value()
+            end = self.end_spin.value()
+            if end < start:
+                self.end_spin.setValue(start)
+                return
+            self._choice = {"mode": "range", "start": start, "end": end}
+        else:
+            self._choice = {"mode": "all", "start": 1, "end": self.total_entries}
+        naming_template = self.naming_template_edit.text().strip()
+        if naming_template:
+            if (
+                "/" in naming_template or "\\" in naming_template
+                or ".." in naming_template
+                or Path(naming_template).is_absolute()
+                or (len(naming_template) >= 2 and naming_template[1] == ":")
+            ):
+                QMessageBox.warning(
+                    self, tr("Invalid filename template", "Dialogs"),
+                    tr("The playlist template must be a filename and cannot contain folder paths or '..'.", "Dialogs"),
+                )
+                return
+            self._choice["naming_template"] = naming_template
+        self.accept()
+
+    def choice(self) -> dict:
+        return dict(self._choice)
+
+
+class SubtitleLanguagesDialog(QDialog):
+    """Checklist picker for subtitle languages, so picking several doesn't
+    mean typing "en,es,fr" by hand. Anything already in the current
+    selection that isn't in COMMON_LANGUAGES (a rarer code, or one of
+    yt-dlp's patterns like "en.*") is kept in the free-text box below the
+    list rather than silently dropped, and whatever is typed there is
+    merged back into the result."""
+
+    def __init__(self, selected: list, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Subtitle languages", "Dialogs"))
+        self.resize(380, 540)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "Tick every language you want subtitles for. Whether auto-generated "
+            "captions are included is a separate option in Options.", "Dialogs",
+        )))
+
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText(tr("Filter languages...", "Dialogs"))
+        self.filter_edit.setAccessibleName(tr("Filter languages", "Dialogs"))
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        layout.addWidget(self.filter_edit)
+
+        self.list = QListWidget()
+        for code in COMMON_LANGUAGES:
+            item = QListWidgetItem(f"{LANGUAGE_NAMES.get(code, code)}  ({code})")
+            item.setData(Qt.UserRole, code)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if code in selected else Qt.Unchecked)
+            self.list.addItem(item)
+        layout.addWidget(self.list, 1)
+
+        layout.addWidget(QLabel(tr("Other codes or patterns:", "Dialogs")))
+        self.custom_edit = QLineEdit()
+        self.custom_edit.setPlaceholderText(tr("e.g. zh-TW, en.*", "Dialogs"))
+        self.custom_edit.setText(",".join(c for c in selected if c not in COMMON_LANGUAGES))
+        layout.addWidget(self.custom_edit)
+
+        buttons = QHBoxLayout()
+        clear_btn = QPushButton(tr("Select none", "Dialogs"))
+        clear_btn.setProperty("variant", "text")
+        clear_btn.clicked.connect(self._select_none)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "Dialogs"))
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+        ok_btn = QPushButton(tr("OK", "Dialogs"))
+        ok_btn.setProperty("variant", "accent")
+        ok_btn.clicked.connect(self.accept)
+        buttons.addWidget(ok_btn)
+        layout.addLayout(buttons)
+
+    def _apply_filter(self, text: str) -> None:
+        needle = text.strip().lower()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
+
+    def _select_none(self) -> None:
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(Qt.Unchecked)
+        self.custom_edit.clear()
+
+    def selected_languages(self) -> list:
+        """Ticked languages (in list order) followed by any extra codes
+        typed in the free-text box; hidden-by-filter rows still count."""
+        chosen = [
+            self.list.item(i).data(Qt.UserRole)
+            for i in range(self.list.count())
+            if self.list.item(i).checkState() == Qt.Checked
+        ]
+        for code in parse_language_list(self.custom_edit.text()):
+            if code not in chosen:
+                chosen.append(code)
+        return chosen
+
+
+def _preview_url_batch(urls: list, proxy: str = "") -> list:
+    return [preview_url(url, proxy=proxy) for url in urls]
+
+
+class URLPreviewDialog(QDialog):
+    def __init__(self, urls: list, parent: Optional[QWidget] = None, proxy: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(tr("URL Preview", "Dialogs"))
+        self.resize(900, 480)
+        self.urls = list(urls)
+        self.results = []
+        # Stored so the redirect-expansion worker uses the same proxy
+        # the download itself would use. Without this, "Preview /
+        # Normalize..." exposed the user's real IP to the shortener
+        # and every host in the redirect chain, regardless of what the
+        # Options panel had configured.
+        self._proxy = proxy
+
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(len(self.urls), 4)
+        self.table.setHorizontalHeaderLabels([
+            tr("Original", "Dialogs"), tr("Normalized", "Dialogs"),
+            tr("Redirect target", "Dialogs"), tr("Type", "Dialogs"),
+        ])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        for row, url in enumerate(self.urls):
+            valid, checked = validate_url(url)
+            normalized = normalize_url(checked) if valid else url
+            for column, value in enumerate((url, normalized, tr("Checking...", "Dialogs"), detect_url_type(normalized))):
+                self.table.setItem(row, column, QTableWidgetItem(value))
+        layout.addWidget(self.table, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.use_normalized_button = QPushButton(tr("Use Normalized", "Dialogs"))
+        self.use_normalized_button.clicked.connect(self._accept_normalized)
+        buttons.addWidget(self.use_normalized_button)
+        self.use_redirected_button = QPushButton(tr("Use Redirect Targets", "Dialogs"))
+        self.use_redirected_button.setEnabled(False)
+        self.use_redirected_button.clicked.connect(self._accept_redirected)
+        buttons.addWidget(self.use_redirected_button)
+        close_button = QPushButton(tr("Close", "Dialogs"))
+        close_button.clicked.connect(self.reject)
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+
+        self._selected_urls = []
+        run_in_background(
+            _preview_url_batch, self.urls, self._proxy,
+            on_done=self._show_results,
+        )
+
+    def _show_results(self, results: list) -> None:
+        self.results = results
+        for row, result in enumerate(results):
+            values = (
+                result["original"], result["normalized"], result["redirected"], result["url_type"],
+            )
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(value))
+        self.use_redirected_button.setEnabled(bool(results))
+
+    def _accept_normalized(self) -> None:
+        self._selected_urls = [result["normalized"] for result in self.results] if self.results else [
+            normalize_url(validate_url(url)[1]) if validate_url(url)[0] else url for url in self.urls
+        ]
+        self.accept()
+
+    def _accept_redirected(self) -> None:
+        self._selected_urls = [result["redirected"] for result in self.results]
+        self.accept()
+
+    def selected_urls(self) -> list:
+        return self._selected_urls
+
+
+class URLRulesDialog(QDialog):
+    rules_changed = Signal(dict)
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("URL Allowlist and Blocklist", "Dialogs"))
+        self.resize(560, 620)
+        self.rules = load_url_rules()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "Use one host per line. Subdomains match automatically; the blocklist always takes precedence.",
+            "Dialogs",
+        )))
+        self.allowlist_edit = QPlainTextEdit("\n".join(self.rules["allowlist"]))
+        self.allowlist_edit.setPlaceholderText("example.com\nvideo.example.org")
+        self.blocklist_edit = QPlainTextEdit("\n".join(self.rules["blocklist"]))
+        self.blocklist_edit.setPlaceholderText("spam.example\n*.blocked.test")
+        layout.addWidget(QLabel(tr("Allow only these hosts (empty means all hosts)", "Dialogs")))
+        layout.addWidget(self.allowlist_edit, 1)
+        layout.addWidget(QLabel(tr("Block these hosts", "Dialogs")))
+        layout.addWidget(self.blocklist_edit, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel_button = QPushButton(tr("Cancel", "Dialogs"))
+        cancel_button.clicked.connect(self.reject)
+        buttons.addWidget(cancel_button)
+        save_button = QPushButton(tr("Save Rules", "Dialogs"))
+        save_button.setProperty("variant", "accent")
+        save_button.clicked.connect(self._save)
+        buttons.addWidget(save_button)
+        layout.addLayout(buttons)
+
+    @staticmethod
+    def _read_hosts(edit: QPlainTextEdit) -> list:
+        hosts = []
+        for line in edit.toPlainText().splitlines():
+            host = normalize_host_rule(line)
+            if host and host not in hosts:
+                hosts.append(host)
+        return hosts
+
+    def _save(self) -> None:
+        rules = {
+            "allowlist": self._read_hosts(self.allowlist_edit),
+            "blocklist": self._read_hosts(self.blocklist_edit),
+        }
+        if not save_url_rules(rules):
+            QMessageBox.warning(self, tr("URL Rules", "Dialogs"), tr("Could not save URL rules.", "Dialogs"))
+            return
+        self.rules = rules
+        self.rules_changed.emit(rules)
+        self.accept()
+
+
+class IgnoredLinksDialog(QDialog):
+    """Manage the persistent ignore list that keeps clipboard-watch and
+    the watch-folder feature from re-adding the same link forever - e.g.
+    a URL the user deliberately removed from the box, or a link that
+    keeps reappearing in a watched text file. main.py adds to this list
+    via the URL box's right-click menu; this dialog is just for
+    reviewing/removing entries later."""
+
+    ignored_changed = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Ignored Links", "Dialogs"))
+        self.resize(480, 380)
+        self.urls = load_ignored_urls()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(
+            "Links here are never auto-added by clipboard watching or the watch "
+            "folder. You can still paste them in manually at any time."
+        ))
+
+        self.list_widget = QListWidget()
+        self.list_widget.addItems(self.urls)
+        layout.addWidget(self.list_widget, 1)
+
+        btn_row = QHBoxLayout()
+        remove_btn = QPushButton(tr("Remove Selected", "Dialogs"))
+        remove_btn.clicked.connect(self._remove_selected)
+        btn_row.addWidget(remove_btn)
+        clear_btn = QPushButton(tr("Clear All", "Dialogs"))
+        clear_btn.setProperty("variant", "danger")
+        clear_btn.clicked.connect(self._clear_all)
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch(1)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def _remove_selected(self) -> None:
+        items = self.list_widget.selectedItems()
+        if not items:
+            QMessageBox.information(self, tr("Remove", "Dialogs"), tr("Select one or more links first.", "Dialogs"))
+            return
+        for item in items:
+            self.urls = [u for u in self.urls if u != item.text()]
+        save_ignored_urls(self.urls)
+        self.list_widget.clear()
+        self.list_widget.addItems(self.urls)
+        self.ignored_changed.emit()
+
+    def _clear_all(self) -> None:
+        if not self.urls:
+            return
+        reply = QMessageBox.question(self, tr("Clear ignored links", "Dialogs"), tr("Remove all ignored links?", "Dialogs"))
+        if reply == QMessageBox.Yes:
+            self.urls = []
+            save_ignored_urls(self.urls)
+            self.list_widget.clear()
+            self.ignored_changed.emit()
+
+
+class CookieProfileEditDialog(QDialog):
+    """Add or edit a single saved cookie profile. Mirrors the fields the
+    old quick-pick cookie controls in options_panel.py already collect
+    (source + file path, or source + browser), just under a name so it
+    can be saved and reused across sessions/sites instead of re-entered
+    every time."""
+
+    def __init__(self, profile: Optional[dict] = None, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Edit Cookie Profile", "Dialogs") if profile else tr("New Cookie Profile", "Dialogs"))
+        self.setMinimumWidth(380)
+        self._profile = dict(profile) if profile else {}
+
+        form = QFormLayout(self)
+
+        self.name_edit = QLineEdit(self._profile.get("name", ""))
+        form.addRow("Name:", self.name_edit)
+
+        self.source_combo = QComboBox()
+        self.source_combo.addItems(COOKIE_PROFILE_SOURCE_OPTIONS)
+        if self._profile.get("source") in COOKIE_PROFILE_SOURCE_OPTIONS:
+            self.source_combo.setCurrentText(self._profile["source"])
+        self.source_combo.currentTextChanged.connect(self._on_source_changed)
+        form.addRow("Source:", self.source_combo)
+
+        file_row = QHBoxLayout()
+        self.file_edit = QLineEdit(self._profile.get("file_path", ""))
+        file_row.addWidget(self.file_edit, 1)
+        browse_btn = QPushButton(tr("Browse...", "Dialogs"))
+        browse_btn.clicked.connect(self._browse_file)
+        file_row.addWidget(browse_btn)
+        self.file_row_widget = QWidget()
+        self.file_row_widget.setLayout(file_row)
+        form.addRow("Cookies file:", self.file_row_widget)
+
+        self.browser_profile_edit = QLineEdit(self._profile.get("browser_profile", ""))
+        self.browser_profile_edit.setPlaceholderText(tr("Default profile (leave blank)", "Dialogs"))
+        form.addRow("Browser profile:", self.browser_profile_edit)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "Dialogs"))
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = QPushButton(tr("Save", "Dialogs"))
+        save_btn.setProperty("variant", "accent")
+        save_btn.clicked.connect(self._save)
+        btn_row.addWidget(save_btn)
+        form.addRow(btn_row)
+
+        self._on_source_changed(self.source_combo.currentText())
+
+    def _on_source_changed(self, source: str) -> None:
+        is_file = source == "Cookies file..."
+        self.file_row_widget.setEnabled(is_file)
+        self.browser_profile_edit.setEnabled(not is_file)
+
+    def _browse_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select cookies file")
+        if path:
+            self.file_edit.setText(path)
+
+    def _save(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, tr("Name required", "Dialogs"), tr("Give this cookie profile a name.", "Dialogs"))
+            return
+        source = self.source_combo.currentText()
+        if source == "Cookies file..." and not self.file_edit.text().strip():
+            QMessageBox.warning(self, tr("File required", "Dialogs"), tr("Pick a cookies file for this profile.", "Dialogs"))
+            return
+
+        self._profile["id"] = self._profile.get("id") or uuid.uuid4().hex[:12]
+        self._profile["name"] = name
+        self._profile["source"] = source
+        if source == "Cookies file...":
+            self._profile["file_path"] = self.file_edit.text().strip()
+            self._profile.pop("browser", None)
+            self._profile.pop("browser_profile", None)
+        else:
+            self._profile["browser"] = COOKIE_PROFILE_BROWSER_MAP.get(source)
+            self._profile["browser_profile"] = self.browser_profile_edit.text().strip()
+            self._profile.pop("file_path", None)
+        self.accept()
+
+    def result_profile(self) -> dict:
+        return self._profile
+
+
+class CookieProfilesDialog(QDialog):
+    """Manage the saved cookie-profile list: add, edit, duplicate,
+    delete. options_panel.py reloads its profile combo after this
+    dialog closes, same pattern as reloading command templates."""
+
+    profiles_changed = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Cookie Profiles", "Dialogs"))
+        self.resize(420, 380)
+        self.profiles = load_cookie_profiles()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(
+            "Save cookies for different sites/accounts so you can switch "
+            "between them instead of re-picking a file or browser each time."
+        ))
+
+        self.list_widget = QListWidget()
+        self.list_widget.itemDoubleClicked.connect(lambda _i: self._edit_selected())
+        layout.addWidget(self.list_widget, 1)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton(tr("Add...", "Dialogs"))
+        add_btn.clicked.connect(self._add)
+        btn_row.addWidget(add_btn)
+        edit_btn = QPushButton(tr("Edit...", "Dialogs"))
+        edit_btn.clicked.connect(self._edit_selected)
+        btn_row.addWidget(edit_btn)
+        dup_btn = QPushButton(tr("Duplicate", "Dialogs"))
+        dup_btn.clicked.connect(self._duplicate_selected)
+        btn_row.addWidget(dup_btn)
+        del_btn = QPushButton(tr("Delete", "Dialogs"))
+        del_btn.setProperty("variant", "danger")
+        del_btn.clicked.connect(self._delete_selected)
+        btn_row.addWidget(del_btn)
+        btn_row.addStretch(1)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        import time
+        self.list_widget.clear()
+        for profile in self.profiles:
+            detail = profile.get("file_path") or profile.get("browser") or ""
+            label = f"{profile.get('name', 'Unnamed')}  ({profile.get('source', '?')}: {detail})"
+
+            expiry = cookie_profile_expiry_info(profile)
+            item = QListWidgetItem()
+            if expiry:
+                date_str = time.strftime("%Y-%m-%d", time.localtime(expiry["earliest_expiry"]))
+                if expiry["expired"]:
+                    label += f"  \u2014 \u26a0 expired {date_str}"
+                    item.setForeground(QColor("#B3261E"))
+                else:
+                    label += f"  \u2014 expires {date_str}"
+            item.setText(label)
+            item.setData(Qt.UserRole, profile.get("id"))
+            self.list_widget.addItem(item)
+
+    def _selected_profile(self) -> Optional[dict]:
+        item = self.list_widget.currentItem()
+        if not item:
+            return None
+        profile_id = item.data(Qt.UserRole)
+        return next((p for p in self.profiles if p.get("id") == profile_id), None)
+
+    def _add(self) -> None:
+        dlg = CookieProfileEditDialog(parent=self)
+        if dlg.exec() == QDialog.Accepted:
+            self.profiles.append(dlg.result_profile())
+            save_cookie_profiles(self.profiles)
+            self._refresh_list()
+            self.profiles_changed.emit()
+
+
+    def _edit_selected(self) -> None:
+        profile = self._selected_profile()
+        if not profile:
+            QMessageBox.information(self, tr("Edit profile", "Dialogs"), tr("Select a profile first.", "Dialogs"))
+            return
+        dlg = CookieProfileEditDialog(profile, parent=self)
+        if dlg.exec() == QDialog.Accepted:
+            updated = dlg.result_profile()
+            self.profiles = [updated if p.get("id") == updated.get("id") else p for p in self.profiles]
+            save_cookie_profiles(self.profiles)
+            self._refresh_list()
+            self.profiles_changed.emit()
+
+    def _duplicate_selected(self) -> None:
+        profile = self._selected_profile()
+        if not profile:
+            QMessageBox.information(self, tr("Duplicate profile", "Dialogs"), tr("Select a profile first.", "Dialogs"))
+            return
+        copy = dict(profile)
+        copy["id"] = uuid.uuid4().hex[:12]
+        copy["name"] = f"{profile.get('name', 'Unnamed')} (copy)"
+        self.profiles.append(copy)
+        save_cookie_profiles(self.profiles)
+        self._refresh_list()
+        self.profiles_changed.emit()
+
+    def _delete_selected(self) -> None:
+        profile = self._selected_profile()
+        if not profile:
+            QMessageBox.information(self, tr("Delete profile", "Dialogs"), tr("Select a profile first.", "Dialogs"))
+            return
+        reply = QMessageBox.question(self, tr("Delete profile", "Dialogs"), tr("Delete '{name}'?", "Dialogs").format(name=profile.get('name', 'Unnamed')))
+        if reply != QMessageBox.Yes:
+            return
+
+        # If this profile references a cookies file we created - i.e.
+        # one written by the in-app login browser, under
+        # BROWSER_LOGIN_COOKIES_DIR - remove that file too. Leaving it
+        # behind orphans a live-credential file on disk that nothing
+        # in the UI points at any more, which is exactly the kind of
+        # silent credential leak this dialog exists to prevent.
+        #
+        # Files outside our managed directory are deliberately NOT
+        # deleted: a user who pointed a profile at their own
+        # ~/secrets/cookies.txt (or wherever) may still want that file
+        # for other tools, and it wasn't ours to remove.
+        if profile.get("source") == "Cookies file...":
+            file_path = profile.get("file_path") or ""
+            if file_path:
+                try:
+                    resolved = Path(file_path).resolve()
+                    managed_root = BROWSER_LOGIN_COOKIES_DIR.resolve()
+                    if managed_root in resolved.parents and resolved.is_file():
+                        resolved.unlink()
+                except OSError as error:
+                    # Best-effort: the profile is gone either way, but
+                    # log the leftover so a user grepping the log after
+                    # a disk-full or permissions issue has a pointer.
+                    logger.warning(
+                        f"Deleted cookie profile {profile.get('name')!r} but could not "
+                        f"remove its cookie file {file_path!r}: {error}"
+                    )
+
+        self.profiles = [p for p in self.profiles if p.get("id") != profile.get("id")]
+        save_cookie_profiles(self.profiles)
+        self._refresh_list()
+        self.profiles_changed.emit()
+
+
+class DownloadProfilesDialog(QDialog):
+    """Rename or remove saved download profiles."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Download Profiles", "Dialogs"))
+        self.resize(420, 360)
+        self.profiles = load_download_profiles()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr("Double-click a profile name to rename it.", "Dialogs")))
+        self.list_widget = QListWidget()
+        self.list_widget.itemChanged.connect(self._rename_profile)
+        layout.addWidget(self.list_widget, 1)
+
+        buttons = QHBoxLayout()
+        delete_btn = QPushButton(tr("Delete", "Dialogs"))
+        delete_btn.setProperty("variant", "danger")
+        delete_btn.clicked.connect(self._delete_selected)
+        buttons.addWidget(delete_btn)
+        buttons.addStretch(1)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.clicked.connect(self.accept)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        self.list_widget.blockSignals(True)
+        self.list_widget.clear()
+        for profile in self.profiles:
+            item = QListWidgetItem(profile["name"])
+            item.setData(Qt.UserRole, profile["id"])
+            item.setFlags(item.flags() | Qt.ItemIsEditable)
+            self.list_widget.addItem(item)
+        self.list_widget.blockSignals(False)
+
+    def _rename_profile(self, item: QListWidgetItem) -> None:
+        profile_id = item.data(Qt.UserRole)
+        name = item.text().strip()
+        if not name:
+            self._refresh_list()
+            return
+        for profile in self.profiles:
+            if profile["id"] == profile_id:
+                profile["name"] = name
+                break
+        save_download_profiles(self.profiles)
+
+    def _delete_selected(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        profile_id = item.data(Qt.UserRole)
+        self.profiles = [profile for profile in self.profiles if profile["id"] != profile_id]
+        save_download_profiles(self.profiles)
+        self._refresh_list()

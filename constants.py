@@ -1,0 +1,497 @@
+"""
+Constants, enums, and static configuration for Media Downloader Ultra.
+
+This module has zero UI dependencies (no tkinter, no PySide6) so it is
+identical in spirit to the original Tkinter app's top-of-file constants.
+"""
+
+import re
+from pathlib import Path
+from enum import Enum
+
+# ---------------------------------------------------------------------------
+# Configuration & Constants
+# ---------------------------------------------------------------------------
+
+COOKIE_SOURCE_OPTIONS = ["None", "Cookies file...", "Chrome", "Firefox", "Edge", "Brave", "Safari"]
+MIN_ARIA2C_CONNECTIONS = 1
+MAX_ARIA2C_CONNECTIONS = 16
+DEFAULT_ARIA2C_CONNECTIONS = 8
+DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
+MIN_CONCURRENT_DOWNLOADS = 1
+MAX_CONCURRENT_DOWNLOADS_CAP = 5
+CONFIG_PATH = Path.home() / ".ytdlp_gui_settings.json"
+CONFIG_BACKUP_PATH = Path.home() / ".ytdlp_gui_settings.backup.json"
+HISTORY_PATH = Path.home() / ".ytdlp_gui_history.json"
+QUEUE_STATE_PATH = Path.home() / ".ytdlp_gui_queue_state.json"
+STATS_PATH = Path.home() / ".ytdlp_gui_stats.json"
+LOG_PATH = Path.home() / ".ytdlp_gui.log"
+COOKIE_PROFILES_PATH = Path.home() / ".ytdlp_gui_cookie_profiles.json"
+DOWNLOAD_PROFILES_PATH = Path.home() / ".ytdlp_gui_download_profiles.json"
+
+# Normalized URLs the user has explicitly said not to auto-add again via
+# clipboard watching or the watch-folder feature (they can still be
+# pasted in manually). See persistence.load_ignored_urls/save_ignored_urls.
+IGNORED_URLS_PATH = Path.home() / ".ytdlp_gui_ignored_urls.json"
+URL_RULES_PATH = Path.home() / ".ytdlp_gui_url_rules.json"
+
+# Independent schema versions for the other on-disk JSON shapes (queue
+# state, cookie profiles). Kept separate from SETTINGS_SCHEMA_VERSION
+# since these files change shape on their own schedule, not settings'.
+# See persistence.py's migrate_queue_state / normalize_cookie_profile.
+QUEUE_STATE_SCHEMA_VERSION = 1
+COOKIE_PROFILES_SCHEMA_VERSION = 1
+DOWNLOAD_PROFILES_SCHEMA_VERSION = 1
+
+# Private/incognito mode: downloads go under this hidden subfolder of the
+# chosen download folder and are not logged to history or stats.
+PRIVATE_DOWNLOAD_DIR_NAME = ".private_downloads"
+
+# Where cookies captured via the in-app login browser get written before
+# being registered as a cookie profile.
+BROWSER_LOGIN_COOKIES_DIR = Path.home() / ".ytdlp_gui_login_cookies"
+
+# Shortcuts shown in the in-app login browser's site picker.
+BROWSER_LOGIN_QUICK_SITES = {
+    "YouTube": "https://accounts.google.com/ServiceLogin?service=youtube",
+    "Twitter / X": "https://x.com/login",
+    "Instagram": "https://www.instagram.com/accounts/login/",
+    "TikTok": "https://www.tiktok.com/login",
+    "Reddit": "https://www.reddit.com/login/",
+    "Vimeo": "https://vimeo.com/log_in",
+}
+
+# Sources a single cookie profile can pull from - same vocabulary as the
+# old single-shot COOKIE_SOURCE_OPTIONS, minus "None" (a profile is
+# always *something*; "no cookies" is expressed by not picking a profile).
+COOKIE_PROFILE_SOURCE_OPTIONS = ["Cookies file...", "Chrome", "Firefox", "Edge", "Brave", "Safari"]
+COOKIE_PROFILE_BROWSER_MAP = {
+    "Chrome": "chrome", "Firefox": "firefox", "Edge": "edge", "Brave": "brave", "Safari": "safari",
+}
+
+APP_NAME = "Media Downloader Ultra"
+__version__ = "0.1.0"
+SETTINGS_SCHEMA_VERSION = 1
+
+# ---------------------------------------------------------------------------
+# App self-update
+#
+# Separate from yt-dlp's own auto-update. Points at a GitHub repo
+# publishing releases; "Beta" includes prereleases, "Stable" only full
+# releases.
+#
+# RELEASE BLOCKER (H16): APP_UPDATE_REPO below is a *placeholder*.
+# Before publishing a release, replace it with the real "owner/repo"
+# slug - e.g. "SomeUser/media-downloader-ultra" - and verify a tagged
+# release with a .zip asset exists there. Until that's done:
+#
+#   * app_update_repo_is_placeholder() returns True
+#   * utils.app_update_repo_configured() returns False
+#   * main.py logs a warning at startup and skips the network check
+#
+# The previous implementation of the placeholder check lived in
+# utils.py as a single exact-string comparison against a private copy
+# of this constant. If this constant was ever edited even slightly -
+# different username, trailing slash, casing - that check silently
+# stopped matching and the app began hitting a nonexistent GitHub repo
+# on every startup check, 404ing quietly. Detection is now centralised
+# here (see PLACEHOLDER_APP_UPDATE_REPOS + app_update_repo_is_placeholder
+# below), matched case-insensitively against a small set of known
+# placeholder spellings, so the guard can't be defeated by a trivial
+# edit to this line.
+# ---------------------------------------------------------------------------
+
+APP_UPDATE_REPO = "yourusername/media-downloader-ultra"
+
+# Every spelling of the placeholder repo that should be treated as
+# "not configured yet". Matched case-insensitively against the whole
+# slug, and (for the *username* half only) against a small set of
+# obvious placeholder usernames combined with this app's name - so
+# "YourUsername/media-downloader-ultra" and
+# "yourusername/Media-Downloader-Ultra" both still register as
+# placeholders, but a real repo whose owner happens to contain the
+# substring "user" does not.
+#
+# This set is deliberately small and specific. Anything broader (e.g.
+# matching any repo whose name contains "placeholder", or any owner
+# containing "your") would risk wrongly classifying a real user's
+# legitimate repo as unconfigured, which would silently disable the
+# update check for them.
+PLACEHOLDER_APP_UPDATE_REPOS = frozenset({
+    "yourusername/media-downloader-ultra",
+    "your-username/media-downloader-ultra",
+    "your_username/media-downloader-ultra",
+    "username/media-downloader-ultra",
+    "example/media-downloader-ultra",
+    "example-user/media-downloader-ultra",
+    "owner/media-downloader-ultra",
+    "replace-me/media-downloader-ultra",
+    "todo/media-downloader-ultra",
+    "changeme/media-downloader-ultra",
+})
+
+
+def app_update_repo_is_placeholder(repo: str = "") -> bool:
+    """True if `repo` (or APP_UPDATE_REPO when empty) is a placeholder
+    that must be replaced before publishing a release.
+
+    Cases treated as "placeholder" (all case-insensitive):
+      * the empty string / whitespace-only - i.e. explicitly unset
+      * any entry in PLACEHOLDER_APP_UPDATE_REPOS
+      * anything of the form "<placeholder-username>/<this-app-name>"
+        where <placeholder-username> is one of the tokens above
+
+    Cases deliberately NOT treated as placeholder: a real repo whose
+    owner happens to contain the word "user", or whose name happens to
+    contain the word "media" - those are not signals, they're just
+    common substrings of legitimate repo names, and matching on them
+    would silently disable the update check for real users.
+
+    Centralised here so utils.app_update_repo_configured() and any
+    future caller (main.py's startup warning, a packaging-time check,
+    a CI release script) all agree on what "configured" means. The
+    previous check was a bare string compare living in utils.py
+    against a *second* copy of the placeholder string, which is how
+    the two could drift apart without anyone noticing."""
+    candidate = (repo or APP_UPDATE_REPO or "").strip()
+    if not candidate:
+        return True
+    lowered = candidate.lower().rstrip("/")
+    if lowered in PLACEHOLDER_APP_UPDATE_REPOS:
+        return True
+    # "<placeholder-user>/<app-name>" with any of the placeholder owners
+    # above but any casing / separator of the app-name half.
+    owner, sep, name = lowered.partition("/")
+    if sep and owner in {r.partition("/")[0] for r in PLACEHOLDER_APP_UPDATE_REPOS}:
+        if name.replace("_", "-") == "media-downloader-ultra":
+            return True
+    return False
+
+
+APP_UPDATE_CHANNELS = ["Stable", "Beta"]
+APP_UPDATE_CHECK_INTERVAL_SECONDS = 86400
+
+VIDEO_QUALITY_PRESETS = ["Best", "2160p", "1440p", "1080p", "720p", "480p", "360p"]
+
+# Audio output formats. The value is what's stored in settings ("audio_format")
+# and shown in the combo; AUDIO_FORMAT_CODEC maps it to the
+# FFmpegExtractAudio "preferredcodec" yt-dlp expects. "Auto" means keep
+# the source audio exactly as downloaded (no conversion, no quality loss).
+AUDIO_FORMAT_OPTIONS = ["Auto", "MP3", "M4A", "AAC", "Opus", "Vorbis", "FLAC", "WAV"]
+AUDIO_FORMAT_CODEC = {
+    "MP3": "mp3", "M4A": "m4a", "AAC": "aac", "Opus": "opus",
+    "Vorbis": "vorbis", "FLAC": "flac", "WAV": "wav",
+}
+
+# Friendly video/audio codec labels the Simple-mode filter dropdowns and
+# the Format Explorer show, mapped to the yt-dlp format-selector prefix
+# used in a [vcodec^=...] / [acodec^=...] clause (utils.video_format_selector).
+# "^=" is yt-dlp's "starts with" match, since real codec strings carry a
+# profile/level suffix (avc1.640028, mp4a.40.2, etc.) that a plain "="
+# would never match.
+VCODEC_LABELS = ["H.264", "VP9", "AV1", "HEVC", "VP8"]
+VCODEC_SELECTOR_PREFIX = {"H.264": "avc1", "VP9": "vp9", "AV1": "av01", "HEVC": "hev", "VP8": "vp8"}
+ACODEC_LABELS = ["AAC", "Opus", "Vorbis", "MP3"]
+ACODEC_SELECTOR_PREFIX = {"AAC": "mp4a", "Opus": "opus", "Vorbis": "vorbis", "MP3": "mp3"}
+
+# Lossy formats take a bitrate; FLAC/WAV are lossless and Auto doesn't
+# convert at all, so the bitrate picker is hidden for those.
+AUDIO_FORMATS_WITH_BITRATE = {"MP3", "M4A", "AAC", "Opus", "Vorbis"}
+# Codec "family" each format belongs to, used to decide whether a
+# download's source stream can be copied instead of re-encoded (M4A is
+# just AAC in an MP4 container, so M4A and AAC are the same family).
+AUDIO_FORMAT_FAMILY = {
+    "MP3": "mp3", "M4A": "aac", "AAC": "aac", "Opus": "opus",
+    "Vorbis": "vorbis", "FLAC": "flac", "WAV": "wav",
+}
+# "Auto" = don't force a bitrate (keep the source's own quality).
+AUDIO_BITRATES = [
+    "Auto", "64 kbps", "96 kbps", "128 kbps", "160 kbps", "192 kbps", "256 kbps", "320 kbps",
+]
+# Kept under its old name: the persisted setting key is still "mp3_quality"
+# (renaming it would need a settings migration for no user-visible gain),
+# but it now applies to every lossy audio format, not just MP3.
+MP3_QUALITIES = AUDIO_BITRATES
+CONTAINER_OPTIONS = ["Auto", "MP4", "MKV", "WebM"]
+URL_SCAN_DEBOUNCE_MS = 900
+MAX_PLAYLIST_ENTRIES_TO_QUEUE = 300
+URL_CACHE_TTL_SECONDS = 600  # re-check a link if it's been longer than this
+
+# Above this many total playlist items in one "Add All to Queue" click,
+# show a confirmation with an estimated total size / item count first,
+# so a 300-video playlist doesn't silently start filling the disk.
+PLAYLIST_DRY_RUN_THRESHOLD = 10
+
+FILENAME_TEMPLATES = {
+    "Title": "%(title)s.%(ext)s",
+    "Title + ID": "%(title)s [%(id)s].%(ext)s",
+    "Playlist Index + Title": "%(playlist_index)03d - %(title)s.%(ext)s",
+}
+FILENAME_FORMAT_OPTIONS = list(FILENAME_TEMPLATES.keys()) + ["Custom"]
+
+SPEED_LIMIT_OPTIONS = ["Unlimited", "500 KB/s", "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "Custom"]
+SPEED_LIMIT_MAP = {
+    "Unlimited": None,
+    "500 KB/s": 500 * 1024,
+    "1 MB/s": 1024 * 1024,
+    "2 MB/s": 2 * 1024 * 1024,
+    "5 MB/s": 5 * 1024 * 1024,
+    "10 MB/s": 10 * 1024 * 1024,
+}
+
+QUALITY_PRESETS = ["Best quality", "Best compatibility", "Smallest file", "1080p H.264", "4K", "Audio only"]
+QUALITY_PRESET_MAP = {
+    "Best quality": "bestvideo+bestaudio/best",
+    "Best compatibility": "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]",
+    "Smallest file": "bestvideo[height<=720]+bestaudio/best[height<=720]",
+    "1080p H.264": "bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best[height<=1080]",
+    # Renamed from "4K HDR" - the selector below only caps *height* at
+    # 2160, it doesn't require an HDR dynamic range. The preset did
+    # pick the best 4K stream when the source had one, but a
+    # non-HDR 4K source was equally eligible, so the label was
+    # misleading on any site that publishes both.
+    "4K": "bestvideo[height<=2160]+bestaudio/best[height<=2160]",
+}
+
+# Preset names that were renamed and are still persisted in saved
+# download profiles from earlier versions. normalize_quality_preset
+# maps them forward so a profile saved under "4K HDR" continues to
+# resolve to the same selector instead of silently falling back to
+# "Recommended" the next time it's applied.
+LEGACY_QUALITY_PRESET_ALIASES = {
+    "4K HDR": "4K",
+}
+
+
+def normalize_quality_preset(name: str) -> str:
+    """Map an old preset name to its current form. Unknown names pass
+    through unchanged, so this is safe to call unconditionally on
+    values read out of saved profiles or settings files."""
+    return LEGACY_QUALITY_PRESET_ALIASES.get(name, name)
+
+FOLDER_STRUCTURE_OPTIONS = ["Flat (all in one folder)", "By type (Videos/Audio)", "By website"]
+
+# Which finished downloads automatic verification applies to.
+VERIFY_SCOPE_OPTIONS = ["All media", "Video only", "Audio only"]
+
+SUBTITLE_FORMAT_OPTIONS = ["SRT", "VTT", "ASS"]
+
+# Download priorities: higher-priority queued items are started before
+# lower-priority ones; ties keep the original queue (FIFO) order.
+PRIORITY_LEVELS = ["High", "Normal", "Low"]
+PRIORITY_RANK = {"High": 0, "Normal": 1, "Low": 2}
+
+# Auto-retry backoff for transient failures: each successive retry waits
+# twice as long as the previous one, capped at the max.
+RETRY_BACKOFF_BASE_SECONDS = 2.0
+RETRY_BACKOFF_MAX_SECONDS = 60.0
+RETRY_CATEGORY_KEYS = {
+    "network": "retry_network",
+    "http": "retry_http",
+    "timeout": "retry_timeout",
+    "extraction": "retry_extraction",
+    "fragment": "retry_fragments",
+    "postprocessing": "retry_postprocessing",
+}
+QUEUE_FILTER_DEBOUNCE_MS = 250
+# The History page's search box. Same reasoning as QUEUE_FILTER_DEBOUNCE_MS:
+# the filter is per-keystroke, and rebuilding every card widget on every
+# keypress gets visibly laggy on a history with a few hundred entries.
+HISTORY_SEARCH_DEBOUNCE_MS = 250
+
+# Stop starting new downloads when the destination drive has less free
+# space than this; already-running downloads are not touched.
+MIN_FREE_DISK_BYTES = 500 * 1024 * 1024
+WATCH_FOLDER_POLL_MS = 3000
+WATCH_FOLDER_URL_RE = re.compile(r"https?://[^\s<>\"']+")
+UNDO_BAR_HIDE_MS = 10000
+
+# SponsorBlock category presets -> yt-dlp sponsorblock_remove values.
+SPONSORBLOCK_PRESETS = [
+    "Sponsors only",
+    "Sponsors + intros/outros",
+    "Sponsors + self-promo + interaction",
+    "Everything skippable",
+]
+SPONSORBLOCK_PRESET_MAP = {
+    "Sponsors only": ["sponsor"],
+    "Sponsors + intros/outros": ["sponsor", "intro", "outro"],
+    "Sponsors + self-promo + interaction": ["sponsor", "selfpromo", "interaction"],
+    "Everything skippable": [
+        "sponsor", "intro", "outro", "selfpromo", "interaction",
+        "preview", "music_offtopic", "filler",
+    ],
+}
+
+COMMON_LANGUAGES = [
+    "en", "es", "fr", "de", "it", "pt", "pt-BR", "ru", "ja", "ko", "zh-Hans", "zh-Hant",
+    "ar", "hi", "nl", "pl", "tr", "vi", "th", "sv", "da", "fi", "no", "cs", "el",
+    "hu", "ro", "sk", "uk", "bg", "hr", "ca", "tl", "ms", "id", "fa", "he", "ta", "te",
+    "ur", "bn", "sr", "sl", "lt", "lv", "et",
+]
+
+# Display names for the subtitle-language picker (SubtitleLanguagesDialog).
+# Every entry in COMMON_LANGUAGES must have one - enforced by a unit test.
+LANGUAGE_NAMES = {
+    "en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
+    "pt": "Portuguese", "pt-BR": "Portuguese (Brazil)", "ru": "Russian", "ja": "Japanese",
+    "ko": "Korean", "zh-Hans": "Chinese (Simplified)", "zh-Hant": "Chinese (Traditional)",
+    "ar": "Arabic", "hi": "Hindi", "nl": "Dutch", "pl": "Polish", "tr": "Turkish",
+    "vi": "Vietnamese", "th": "Thai", "sv": "Swedish", "da": "Danish", "fi": "Finnish",
+    "no": "Norwegian", "cs": "Czech", "el": "Greek", "hu": "Hungarian", "ro": "Romanian",
+    "sk": "Slovak", "uk": "Ukrainian", "bg": "Bulgarian", "hr": "Croatian", "ca": "Catalan",
+    "tl": "Filipino", "ms": "Malay", "id": "Indonesian", "fa": "Persian", "he": "Hebrew",
+    "ta": "Tamil", "te": "Telugu", "ur": "Urdu", "bn": "Bengali", "sr": "Serbian",
+    "sl": "Slovenian", "lt": "Lithuanian", "lv": "Latvian", "et": "Estonian",
+}
+
+ERROR_CATEGORIES = {
+    "unsupported": {
+        "patterns": ["unsupported url", "unsupported site", "no extractor", "not supported"],
+        "icon": "\u274c", "title": "Unsupported URL",
+        "suggestion": "This site or URL format is not supported by yt-dlp.",
+        "retryable": False,
+    },
+    "network": {
+        "patterns": ["network", "connection", "unreachable", "reset", "refused", "dns", "ssl", "certificate"],
+        "icon": "\u26a0", "title": "Network Error",
+        "suggestion": "Check your internet connection and try again.",
+        "retryable": True,
+    },
+    "timeout": {
+        "patterns": ["timed out", "timeout", "time-out"],
+        "icon": "\u23f1", "title": "Timeout",
+        "suggestion": "The request timed out; retry after checking the network or proxy.",
+        "retryable": True,
+    },
+    "login": {
+        "patterns": ["login required", "sign in", "authentication", "private video", "members only"],
+        "icon": "\U0001f512", "title": "Login Required",
+        "suggestion": "This content requires authentication. Try providing cookies.",
+        "retryable": False,
+    },
+    "unavailable": {
+        "patterns": ["video unavailable", "removed", "deleted", "not available", "does not exist", "404"],
+        "icon": "\U0001f6ab", "title": "Video Unavailable",
+        "suggestion": "This video has been removed or is no longer available.",
+        "retryable": False,
+    },
+    "region": {
+        "patterns": ["region", "country", "blocked", "restricted", "not available in your country"],
+        "icon": "\U0001f30d", "title": "Region Restricted",
+        "suggestion": "This content is not available in your region. A VPN may help.",
+        "retryable": False,
+    },
+    "ffmpeg": {
+        "patterns": ["ffmpeg", "ffprobe", "merge", "conversion failed", "remux"],
+        "icon": "\U0001f4e6", "title": "FFmpeg Error",
+        "suggestion": "FFmpeg is missing or failed. Check the Dependencies dialog.",
+        "retryable": False,
+    },
+    "postprocessing": {
+        "patterns": ["postprocessing", "post-processing", "postprocessor", "post-processor"],
+        "icon": "\u2699", "title": "Post-processing Error",
+        "suggestion": "A post-processing step failed; check FFmpeg and output permissions.",
+        "retryable": True,
+    },
+
+    # Reachable only via an explicit category_override passed to
+    # categorize_error (see QueueManager._complete_download). No entry
+    # in utils._CATEGORY_RULES because a verification failure doesn't
+    # have a distinguishing substring - the ffmpeg decode error
+    # underneath can look like any of the other categories, and a
+    # "timeout" or "connection reset" in that error used to make the
+    # failure look retryable. The override exists to say "no, this is
+    # a verification failure, do not auto-retry."
+    "verification": {
+        "patterns": [],
+        "icon": "\U0001f50d",
+        "title": "Verification Failed",
+        "suggestion": (
+            "The downloaded file failed the post-download decode check. "
+            "The source may be corrupt or the download may be truncated. "
+            "Try downloading again from the source, or pick a different "
+            "format. Automatic retries are disabled for this category "
+            "because re-downloading the same source usually produces the "
+            "same result."
+        ),
+        "retryable": False,
+    },
+
+    "fragment": {
+        "patterns": ["fragment", "segment", "dash fragment", "hls fragment"],
+        "icon": "\u2699", "title": "Fragment Error",
+        "suggestion": "A media fragment failed; retrying may recover a transient segment error.",
+        "retryable": True,
+    },
+    "http": {
+        "patterns": [
+            "http error", "http status", "http 408", "http 403", "http 429",
+            "http 500", "http 502", "http 503", "http 504", "status code 429",
+            "status code 5", "status code 403",
+        ],
+        "icon": "\u26a0", "title": "HTTP Error",
+        "suggestion": "The server returned an HTTP error; retrying may succeed if it is temporary.",
+        "retryable": True,
+    },
+    "extraction": {
+        "patterns": ["extract", "parse", "decode", "format", "manifest", "403", "429"],
+        "icon": "\u2699", "title": "Extraction Error",
+        "suggestion": "Failed to extract video info. The site may have changed.",
+        "retryable": True,
+    },
+    "disk": {
+        "patterns": ["disk full", "no space", "permission denied", "read-only"],
+        "icon": "\U0001f4be", "title": "Disk Error",
+        "suggestion": "Check disk space and permissions for the download folder.",
+        "retryable": False,
+    },
+}
+
+TRANSIENT_ERROR_TYPES = {"network", "http", "timeout", "extraction", "fragment", "postprocessing"}
+
+
+class DownloadStatus(str, Enum):
+    QUEUED = "Queued"
+    DOWNLOADING = "Downloading"
+    PAUSED = "Paused"
+    DONE = "Done"
+    FAILED = "Failed"
+    CANCELED = "Canceled"
+
+
+# ---------------------------------------------------------------------------
+# Material 3 Expressive tonal palettes
+#
+# Keys map onto M3 roles:
+#   bg               -> surface
+#   surface          -> surface-container-low  (cards / fields)
+#   surface_high     -> surface-container-high (raised rows, tabs)
+#   fg / muted       -> on-surface / on-surface-variant
+#   border           -> outline-variant
+#   accent           -> primary,   accent_fg  -> on-primary
+#   container        -> primary-container, on_container -> on-primary-container
+#   tertiary         -> tertiary-container accents for chips/badges
+# ---------------------------------------------------------------------------
+THEMES = {
+    "light": dict(
+        bg="#FEF7FF", surface="#F7F2FA", surface_high="#ECE6F0", fg="#1D1B20",
+        muted="#49454F", border="#CAC4D0",
+        accent="#6750A4", accent_hover="#7965B2", accent_fg="#FFFFFF",
+        container="#EADDFF", on_container="#21005D",
+        secondary_container="#E8DEF8", on_secondary_container="#1D192B",
+        tertiary="#FFD8E4", on_tertiary="#31111D",
+        success="#146C2E", danger="#B3261E", danger_hover="#8C1D18",
+        warning="#8A5100", select_fg="#FFFFFF",
+    ),
+    "dark": dict(
+        bg="#141218", surface="#1D1B20", surface_high="#2B2930", fg="#E6E0E9",
+        muted="#CAC4D0", border="#49454F",
+        accent="#D0BCFF", accent_hover="#B69DF8", accent_fg="#381E72",
+        container="#4F378B", on_container="#EADDFF",
+        secondary_container="#4A4458", on_secondary_container="#E8DEF8",
+        tertiary="#633B48", on_tertiary="#FFD8E4",
+        success="#6DD58C", danger="#F2B8B5", danger_hover="#E19C99",
+        warning="#F5BD6F", select_fg="#381E72",
+    ),
+}

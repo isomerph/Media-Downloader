@@ -1,0 +1,160 @@
+"""
+Developer tool: shows every design-system component in one window.
+
+    python ui_gallery.py                 open the gallery
+    python ui_gallery.py --shots DIR     save light/dark screenshots to DIR and exit
+"""
+
+import os
+import sys
+import time
+from pathlib import Path
+
+if "--shots" in sys.argv:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QMenu, QProgressBar, QRadioButton, QScrollArea, QSpinBox, QTabWidget, QToolButton,
+    QVBoxLayout, QWidget,
+)
+
+import icons
+import theme
+import ui_kit
+
+
+def _section(title: str, *widgets) -> QGroupBox:
+    box = QGroupBox(title)
+    layout = QHBoxLayout(box)
+    layout.setSpacing(10)
+    for widget in widgets:
+        layout.addWidget(widget)
+    layout.addStretch(1)
+    return box
+
+
+def _checked(widget):
+    widget.setChecked(True)
+    return widget
+
+
+class Gallery(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Design system gallery")
+        self.resize(1100, 1500)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.setCentralWidget(scroll)
+        page = QWidget()
+        scroll.setWidget(page)
+        root = QVBoxLayout(page)
+        root.setContentsMargins(24, 24, 24, 24)
+        root.setSpacing(14)
+
+        root.addWidget(ui_kit.page_header("Design system", "Tokens, controls and components"))
+
+        more = QToolButton()
+        more.setText("More")
+        more.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(more)
+        menu.addAction("Re-verify selected")
+        menu.addAction("Export report...")
+        more.setMenu(menu)
+        root.addWidget(_section(
+            "Buttons",
+            ui_kit.IconPushButton("Download", "download", "accent"),
+            ui_kit.IconPushButton("Add link", "plus", "tonal"),
+            ui_kit.IconPushButton("Browse", "folder-open"),
+            ui_kit.IconPushButton("Learn more", "external-link", "text"),
+            ui_kit.IconPushButton("Delete", "trash-2", "danger"),
+            more,
+            ui_kit.icon_button("play", "Resume"), ui_kit.icon_button("pause", "Pause"),
+            ui_kit.icon_button("rotate-ccw", "Retry"), ui_kit.icon_button("ellipsis", "More actions"),
+        ))
+
+        combo = QComboBox()
+        combo.addItems(["Best quality", "1080p", "720p"])
+        spin = QSpinBox()
+        spin.setValue(4)
+        root.addWidget(_section(
+            "Inputs",
+            QLineEdit("https://example.com/watch?v=abc"), combo, spin,
+            QCheckBox("Embed metadata"), _checked(QCheckBox("Verify automatically")),
+            QRadioButton("Video"), _checked(QRadioButton("Audio only")),
+        ))
+
+        progress = QProgressBar()
+        progress.setValue(62)
+        progress.setFixedWidth(240)
+        root.addWidget(_section("Status", ui_kit.Chip("1080p"), ui_kit.Chip("MP4"), ui_kit.Chip("Verified"), progress))
+
+        card = ui_kit.Card()
+        title = QLabel("Sample video title that is fairly long")
+        title.setProperty("role", "title")
+        card.body.addWidget(title)
+        meta = QLabel("YouTube  \u00b7  12:34  \u00b7  1080p \u00b7 MP4")
+        meta.setProperty("role", "muted")
+        card.body.addWidget(meta)
+        selected = ui_kit.Card(interactive=True)
+        selected.set_selected(True)
+        selected.body.addWidget(QLabel("Selected card"))
+        root.addWidget(_section("Cards", card, selected))
+
+        root.addWidget(ui_kit.Banner("FFmpeg was not found. Merging and conversion need it.", "warning", "Open settings"))
+        root.addWidget(ui_kit.Banner("Saved 3 cookies as a profile.", "success"))
+        root.addWidget(ui_kit.Banner("This site needs you to sign in.", "error", "Log in"))
+        root.addWidget(ui_kit.Banner("Links are checked automatically as you paste them.", "info"))
+
+        tabs = QTabWidget()
+        for name in ("Format", "Audio", "Subtitles", "Files"):
+            tabs.addTab(QLabel(f"{name} options"), name)
+        root.addWidget(_section("Tabs", tabs))
+
+        empty = ui_kit.EmptyState("inbox", "Your queue is empty", "Add a link on the Download page.", "Add a link")
+        empty.setMinimumHeight(220)
+        root.addWidget(_section("Empty state", empty))
+
+        grid = QGridLayout()
+        for index, name in enumerate(icons.ICON_NAMES):
+            cell = QLabel()
+            cell.setPixmap(icons.pixmap(name, ui_kit.palette()["fg"], 20, 3))
+            cell.setToolTip(name)
+            grid.addWidget(cell, index // 18, index % 18)
+        host = QWidget()
+        host.setLayout(grid)
+        root.addWidget(_section("Icons (%d)" % len(icons.ICON_NAMES), host))
+        root.addStretch(1)
+
+        self.toasts = ui_kit.ToastManager(self)
+
+
+def apply(app: QApplication, name: str) -> None:
+    app.setStyleSheet(theme.build_stylesheet(name))
+    ui_kit.set_theme(name)
+
+
+def main(argv) -> int:
+    app = QApplication(argv)
+    window = Gallery()
+    apply(app, "light")
+    window.show()
+    if "--shots" in argv:
+        out = Path(argv[argv.index("--shots") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        for name in ("light", "dark"):
+            apply(app, name)
+            window.toasts.dismiss_all()
+            window.toasts.show("Download complete: Sample video title", "success", "Open folder", duration_ms=60000)
+            window.toasts.show("Couldn't reach the site. Check your connection.", "error", "Retry", duration_ms=60000)
+            deadline = time.monotonic() + 0.4
+            while time.monotonic() < deadline:  # let the fade-in finish
+                app.processEvents()
+            window.grab().save(str(out / f"gallery-{name}.png"))
+        return 0
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

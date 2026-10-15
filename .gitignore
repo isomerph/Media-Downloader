@@ -1,0 +1,42 @@
+
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python virtual environments
+.venv/
+venv/
+env/
+
+# Python testing and linting caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build and packaging output
+build/
+dist/
+*.egg-info/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Application logs
+*.log
+
+# Authentication and cookie files
+cookies.txt
+cookies*.txt
+*.cookies
+
+
+# Large bundled runtime executables
+/aria2c.exe
+/deno.exe
+/bin/*.exe
+/bin/*.dll

@@ -1,0 +1,2929 @@
+"""
+Pure utility functions - formatting, validation, yt-dlp helpers.
+
+None of this module imports any UI toolkit. It is usable as-is from
+either the old Tkinter app or the new PySide6 app, which is why it
+ports over unchanged.
+"""
+
+import logging
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import urllib.error
+import urllib.request
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlparse, parse_qs, urlencode
+
+import yt_dlp
+
+from constants import (
+    ERROR_CATEGORIES, VIDEO_QUALITY_PRESETS, APP_UPDATE_REPO,
+    PRIVATE_DOWNLOAD_DIR_NAME,
+    AUDIO_FORMAT_CODEC, AUDIO_FORMATS_WITH_BITRATE, AUDIO_FORMAT_FAMILY,
+    VCODEC_SELECTOR_PREFIX, ACODEC_SELECTOR_PREFIX,
+    # H16: centralised placeholder detection for APP_UPDATE_REPO - see
+    # constants.app_update_repo_is_placeholder's docstring for why the
+    # "is this the shipped placeholder?" question was moved out of this
+    # module and next to the constant itself.
+    app_update_repo_is_placeholder,
+)
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_URL_IN_TEXT_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
+
+
+# Matched against the whole error message before categorization, so a
+# user's own filename or a URL embedded in the error can't supply the
+# trigger word that decides the category. Before M1, "Error opening
+# input file /home/user/My Network Video.mp4" was classified as a
+# network error because of the word "Network" in the filename, and
+# "blocked.example.com/some/url" would have matched region's bare
+# "blocked" pattern. Runs on the un-lowercased text so path letters
+# still match; the caller lowercases afterwards.
+_CLASSIFY_STRIP_RE = re.compile(
+    r"[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s\"']+"        # any URL scheme
+    r"|[A-Za-z]:[\\/][^\s\"']*"                    # Windows drive path
+    r"|\\\\[^\s\"']+"                              # UNC \\server\share\...
+    r"|/(?:[^\s/\"':]+/)+[^\s/\"':]*"             # POSIX multi-segment path
+)
+
+
+def _sanitize_for_classification(text: str) -> str:
+    return _CLASSIFY_STRIP_RE.sub(" <path> ", text or "")
+
+
+# Ordered classification rules for categorize_error(): (category_key,
+# retryable, patterns).
+#
+# Kept here rather than in constants.ERROR_CATEGORIES because getting
+# the *matching* wrong is a behavioural bug - wrong advice shown to the
+# user, wrong auto-retry decisions for the queue - not a translation or
+# presentation concern. constants still supplies the user-facing title/
+# icon/suggestion text for each category, so strings stay in one place;
+# see the fallback lookup at the top of categorize_error for how the
+# two are combined.
+#
+# Order matters (first match wins), and every pattern below is anchored
+# to at least one diagnostic word - a bare "network", "removed" or
+# "blocked" would swallow half the other categories, which is exactly
+# what M1 was. The tests in test_utils.py (test_categorize_error_*) are
+# table-driven against this table's expectations and exist to keep that
+# from regressing.
+_CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
+    # -- Disk: fail-fast, non-retryable. Only match write-side failures;
+    # "permission denied" alone is too broad (it's also how some network
+    # fetches fail, and it appears in file paths the sanitizer misses).
+    ("disk", False, (
+        "no space left on device", "disk full", "not enough space",
+        "read-only file system",
+    )),
+
+    # -- Login: 401-style content-auth failures. Distinct from region -
+    # "sign in to confirm you're not a bot" and "this video is private"
+    # both mean "authenticate", not "you're in the wrong country".
+    ("login", False, (
+        "login required", "sign in to confirm", "sign in to view",
+        "authentication required", "private video", "members-only",
+        "members only", "this video is private", "you need to log in",
+        "cookies are required",
+    )),
+
+    # -- Region: geo-restrictions. Placed before "unavailable" because
+    # the messages almost always contain "not available in your country",
+    # which unavailable's older bare "not available" pattern used to
+    # swallow.
+    ("region", False, (
+        "not available in your country", "not available in your region",
+        "not available in your location", "blocked in your country",
+        "blocked in your region", "geo-restricted", "geo restricted",
+        "geoblocked", "geo-blocked",
+    )),
+
+    # -- Unavailable: content gone, copyright, or 404-as-content. Every
+    # pattern requires more than a bare word, so a filename like
+    # "removed-video.mp4" no longer matches and a copyright block is no
+    # longer misclassified as region.
+    ("unavailable", False, (
+        "video unavailable", "has been removed", "video was removed",
+        "video is no longer available", "this video is not available",
+        "this video has been deleted", "video does not exist",
+        "no longer available", "blocked on copyright grounds",
+        "copyright grounds", "removed for violating",
+        "removed by the uploader",
+        "account associated with this video has been terminated",
+    )),
+
+    # -- Unsupported: shapes yt-dlp has no extractor for at all. NOT the
+    # same as "user picked an unavailable format" - that's the "format"
+    # rule below, which is user-actionable by picking a different
+    # resolution.
+    ("unsupported", False, (
+        "unsupported url", "unsupported site", "no suitable extractor",
+        "is not a valid url", "not supported",
+    )),
+
+    # -- Format: the chosen format/quality isn't offered by the source.
+    # Its own category because the fix is "pick a different format",
+    # and retrying with an identical selector will fail identically.
+    # Non-retryable for that reason. Uses _EXTRA_CATEGORY_META below,
+    # not constants.ERROR_CATEGORIES.
+    ("format", False, (
+        "requested format is not available", "requested format not available",
+        "no video formats found matching", "no formats found matching",
+        "format not available",
+    )),
+
+    # -- Postprocessing pipeline: before ffmpeg so its own messages
+    # aren't swallowed by the more generic ffmpeg patterns. Transient
+    # (a retry re-runs the postprocessor from the downloaded file).
+    ("postprocessing", True, (
+        "postprocessing:", "postprocessing failed",
+        "post-processor", "postprocessor",
+    )),
+
+    # -- FFmpeg / postprocessor binary failures. The "error opening
+    # input file" family are ffmpeg's own strings when its arg parser
+    # rejects the downloaded file - non-retryable, because the same
+    # input will fail the same way. This rule must come before the
+    # network rule so "/home/user/My Network Video.mp4" (whose filename
+    # contains "network") is classified by the error string, not by the
+    # file's name.
+    ("ffmpeg", False, (
+        "ffmpeg not found", "ffprobe not found",
+        "error opening input file", "error opening input files",
+        "invalid data found when processing input",
+        "moov atom not found", "could not find codec parameters",
+        "conversion failed", "remux failed", "merge failed",
+    )),
+
+    # -- Fragment / DASH / HLS chunk failures: transient by nature.
+    #
+    # These are regexes (see the docstring on the matcher loop inside
+    # categorize_error). Real yt-dlp messages embed the fragment index:
+    #
+    #   "fragment 12 not found, unable to continue"      (dash.py)
+    #   "Unable to download fragment 5: HTTP Error 503"  (fragment.py)
+    #   "Fragment 12 failed to download"
+    #
+    # so the previous literal patterns ("fragment not found",
+    # "fragment download failed") only ever matched a message that
+    # yt-dlp doesn't actually produce. Every real fragment failure
+    # fell through to "unknown" (retryable=False), which is why the
+    # queue never auto-retried them despite the rule being flagged
+    # retryable=True right here.
+    #
+    # The two regexes below cover the variants with and without an
+    # embedded number; the middle two stay as literal fallbacks for
+    # messages that happen to use those exact word orders.
+    ("fragment", True, (
+        r"fragment(?:\s+\d+)?\s+(?:not found|failed)",
+        r"(?:unable|failed) to download fragment",
+        "fragment download failed",
+        "dash fragment", "hls fragment",
+        "segment not found",
+    )),
+
+    # -- Timeout: transient.
+    ("timeout", True, (
+        "timed out", "timeout", "time-out",
+    )),
+
+    # -- HTTP, split by status class. 4xx client errors (except 408 and
+    # 429) are permanent: retrying an identical request with an
+    # identical session will produce the same 401/403/404, so the queue
+    # no longer burns retry attempts (and network bandwidth) on them.
+    # The old single http rule flagged every one as retryable and, for
+    # 403 in particular, was silently duplicating an entry that also
+    # lived in extraction's pattern list.
+    ("http", False, (
+        "http error 400", "http error 401", "http error 403",
+        "http error 404", "http error 405", "http error 410",
+        "http error 451",
+        "http status 400", "http status 401", "http status 403",
+        "http status 404", "http status 410",
+    )),
+    ("http", True, (
+        "http error 408", "http error 429",
+        "http error 500", "http error 502", "http error 503",
+        "http error 504", "http error 521", "http error 522",
+        "http error 523", "http error 524",
+        "http status 408", "http status 429", "http status 500",
+        "http status 502", "http status 503", "http status 504",
+        "too many requests",
+    )),
+
+    # -- Network: transport-level failures. Every pattern requires a
+    # diagnostic word next to "network"/"connection" so a filename like
+    # "My Network Video.mp4" or a URL like "/region/..." can't land
+    # here by accident (the sanitizer also removes those, but being
+    # conservative here is cheap). This is where DNS failures now live:
+    # "Temporary failure in name resolution" used to fall all the way
+    # through to Unknown because the old patterns only knew the literal
+    # word "dns", and Unknown is non-retryable.
+    ("network", True, (
+        "network is unreachable", "network error", "network failure",
+        "network connection",
+        "connection reset", "connection refused", "connection aborted",
+        "connection error", "broken pipe",
+        "name or service not known", "temporary failure in name resolution",
+        "nodename nor servname provided", "getaddrinfo",
+        "name resolution",
+        "ssl certificate", "certificate verify failed",
+        "sslerror", "tlsv1 alert", "certificate has expired",
+    )),
+
+    # -- Extraction: generic yt-dlp extractor fallbacks. Retryable
+    # because most extraction failures here really are transient (page
+    # changed, signature rotated, ad-hoc API hiccup). The old version
+    # mixed "format", "403" and "429" into this list, which is how a
+    # failed format selection and a 403 got here instead of the more
+    # specific rules above.
+    ("extraction", True, (
+        "unable to extract", "failed to extract", "unable to parse",
+        "failed to parse", "unable to download webpage",
+        "unable to download video data", "manifest",
+        "could not find player config",
+    )),
+)
+
+
+# Metadata for categories that exist only in this file (not in
+# constants.ERROR_CATEGORIES). Kept minimal and specific to the one
+# extra category the M1 fix introduces.
+_EXTRA_CATEGORY_META = {
+    "format": {
+        "icon": "\U0001f6a7",
+        "title": "Format Not Available",
+        "suggestion": (
+            "The chosen format or resolution isn't offered by this source. "
+            "Try a different resolution or format in the tab's dropdown, or "
+            "switch on Advanced formats to see what's actually available."
+        ),
+    },
+}
+
+_UNKNOWN_ERROR_META = {
+    "icon": "\u2753",
+    "title": "Unknown Error",
+    "suggestion": "An unexpected error occurred. Check the log for details.",
+}
+
+
+def get_base_path() -> str:
+    """Directory where the app's *bundled resources* live.
+
+    In a frozen build this is sys._MEIPASS - the directory
+    PyInstaller extracted the bundle into. That's the correct
+    answer for locating bin/ffmpeg, bin/aria2c, and any other data
+    files that ship with the app: PyInstaller puts them there, and
+    nothing else reads them.
+
+    Do NOT use this to decide where to write persistent files - see
+    get_app_install_dir() below for why."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return meipass
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def get_app_install_dir() -> str:
+    """Directory the app's own files live in, i.e. where an in-place
+    update must be applied.
+
+    Distinct from get_base_path() in a frozen build:
+
+      * get_base_path() returns sys._MEIPASS, which for a one-file
+        PyInstaller build is a temp directory that PyInstaller wipes
+        on exit. It's the right answer for *reading* bundled
+        binaries because that's where PyInstaller extracted them.
+
+      * get_app_install_dir() returns the directory containing the
+        executable itself - the user's actual install location.
+        That's where an update has to write, because it's the only
+        path that survives the app exiting and relaunching.
+
+    Before this distinction existed, download_and_apply_app_update
+    wrote updates into _MEIPASS on one-file builds. The files landed
+    in the temp directory, appeared to be there when the process
+    exited, and vanished with the extraction directory before the
+    user reopened the app - the update silently did nothing.
+
+    Running from source, both functions return the project directory."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+base_path = get_base_path()
+ffmpeg_path = os.path.join(base_path, "bin")
+deno_exe = "deno.exe" if platform.system() == "Windows" else "deno"
+deno_path = os.path.join(base_path, deno_exe)
+aria2c_exe = "aria2c.exe" if platform.system() == "Windows" else "aria2c"
+aria2c_bundled_path = os.path.join(base_path, "bin", aria2c_exe)
+
+
+def _bundled_binary(name: str) -> Optional[str]:
+    """Path to a bundled executable in bin/, or None if bin/ doesn't
+    exist or the executable isn't in it.
+
+    This exists so nothing in this module treats "the bin/ directory
+    exists" as a proxy for "the specific binary we want exists in it" -
+    bin/ can contain aria2c (or deno) without containing ffmpeg or
+    ffprobe, and mixing the two up used to make resolve_optional_ydl_extras
+    tell yt-dlp "look for ffmpeg in bin/" on machines that only had a
+    system-wide ffmpeg, which made yt-dlp stop falling back to PATH and
+    fail every merge/remux step.
+
+    Tries the Windows ".exe" suffix on Windows only, matching how the
+    binaries are actually named when bundled."""
+    if not os.path.isdir(ffmpeg_path):
+        return None
+    names = (f"{name}.exe", name) if platform.system() == "Windows" else (name,)
+    for candidate_name in names:
+        candidate = os.path.join(ffmpeg_path, candidate_name)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def find_bundled_ffmpeg() -> Optional[str]:
+    return _bundled_binary("ffmpeg")
+
+
+def find_bundled_ffprobe() -> Optional[str]:
+    return _bundled_binary("ffprobe")
+
+def find_bundled_ytdlp() -> Optional[str]:
+    """Path to a bundled yt-dlp executable in bin/, or None if bin/
+    doesn't exist or the executable isn't in it.
+
+    Only the frozen-build self-update path uses this: running from
+    source, the app imports yt-dlp as a Python module and updates it
+    via `python -m pip install -U yt-dlp`, not by exec'ing a bundled
+    binary. A packager who wants in-place yt-dlp updates in a frozen
+    build must drop the standalone `yt-dlp[.exe]` binary into the
+    bundle's bin/ directory alongside ffmpeg and aria2c — matching the
+    existing bundling convention. If it isn't there, the app treats
+    yt-dlp as non-updatable in that build and points the user at the
+    app's release page instead."""
+    return _bundled_binary("yt-dlp")
+
+def resolve_optional_ydl_extras() -> dict:
+    extras: Dict[str, Any] = {}
+    # Only point yt-dlp at the bundled bin/ when the bundled ffmpeg is
+    # actually there. Setting ffmpeg_location to a directory that merely
+    # *exists* (a bundle with aria2c but no ffmpeg) makes yt-dlp look
+    # for ffmpeg exclusively in that directory and stop falling back to
+    # PATH, so merge/remux/embed-* silently fail on machines that have
+    # a perfectly good system-wide ffmpeg. Checking for the executable
+    # keeps PATH fallback available in that case.
+    if find_bundled_ffmpeg():
+        extras["ffmpeg_location"] = ffmpeg_path
+    if os.path.isfile(deno_path):
+        extras["js_runtimes"] = {"deno": {"path": deno_path}}
+    return extras
+
+
+def find_bundled_aria2c() -> Optional[str]:
+    if os.path.isfile(aria2c_bundled_path):
+        return aria2c_bundled_path
+    return None
+
+
+def find_aria2c() -> Optional[str]:
+    """Bundled copy takes priority over whatever's on PATH, matching
+    find_bundled_ffmpeg()'s precedence."""
+    bundled = find_bundled_aria2c()
+    if bundled:
+        return bundled
+    return shutil.which("aria2c")
+
+
+try:
+    CancelledError = yt_dlp.utils.DownloadCancelled
+except AttributeError:
+    class CancelledError(Exception):
+        pass
+
+
+class PauseException(Exception):
+    pass
+
+
+class QuietLogger:
+    def debug(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+
+def clean_error_text(text: str) -> str:
+    return _ANSI_RE.sub("", text).strip()
+
+
+def open_folder(path: str) -> None:
+    try:
+        system = platform.system()
+        if system == "Windows":
+            os.startfile(path)  # noqa: S606
+        elif system == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+    except Exception:
+        pass
+
+
+def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> Tuple[bool, str]:
+    """Safe primitive for the (currently unused - see settings key
+    "post_download_command") idea of running a user-supplied command
+    after a download finishes.
+
+    NOTE: nothing in this app currently calls this function - there is
+    no UI to set a post-download command and no queue/worker code path
+    invokes one. It's provided so that if this feature ever does get
+    wired up, there is exactly one, already-safe way to do it, rather
+    than someone reaching for the easy but dangerous
+    `subprocess.run(command, shell=True)` / os.system() later:
+
+      - the command string is split with shlex (POSIX-style quoting)
+        into an argument list and run with shell=False, so shell
+        metacharacters in either the stored command or the substituted
+        file path (`;`, `&&`, `$(...)`, backticks, etc.) are inert -
+        they're passed through as literal argv bytes, never
+        interpreted.
+      - the literal token "{file}" in the command is substituted with
+        the completed download's path *as a single argv element*
+        (again, no shell involved), so a filename an attacker fully
+        controls (e.g. a malicious video title) can't break out of its
+        argument no matter what characters it contains.
+      - a timeout prevents a hung command from blocking the queue
+        indefinitely.
+
+    Returns (ok, message). Never raises.
+    """
+    import shlex
+
+    try:
+        args = shlex.split(command)
+    except ValueError as e:
+        return False, f"Couldn't parse command: {e}"
+    if not args:
+        return False, "Empty command."
+
+    args = [file_path if a == "{file}" else a for a in args]
+
+    try:
+        result = subprocess.run(
+            args, shell=False, capture_output=True, text=True, timeout=timeout,
+        )
+    except FileNotFoundError:
+        return False, f"Command not found: {args[0]}"
+    except subprocess.TimeoutExpired:
+        return False, f"Command timed out after {timeout:.0f}s"
+    except OSError as e:
+        return False, f"Failed to run command: {e}"
+
+    if result.returncode != 0:
+        return False, (result.stderr or result.stdout or f"Exited with code {result.returncode}").strip()[:500]
+    return True, ""
+
+
+def categorize_error(error_message: str) -> dict:
+    """Map a yt-dlp/FFmpeg error message to a user-facing category.
+
+    Classification is driven by _CATEGORY_RULES (ordered, first match
+    wins) rather than constants.ERROR_CATEGORIES' pattern list: getting
+    the matching wrong is a behavioural bug - wrong advice shown to the
+    user, wrong auto-retry decision for the queue - not a presentation
+    concern, so the patterns belong next to the matcher. The category's
+    title/icon/suggestion text still comes from the constants table so
+    user-facing strings live in one place.
+
+    The message is URL- and path-stripped before matching (see
+    _sanitize_for_classification) because a user's own filename or a
+    URL embedded in the error can otherwise supply the trigger word
+    that decides the category - "My Network Video.mp4" was the original
+    report's example, and any domain containing "blocked" or "region"
+    was a latent version of the same bug."""
+    text = _sanitize_for_classification(error_message or "").lower()
+
+    for category, retryable, patterns in _CATEGORY_RULES:
+        for pattern in patterns:
+            # Patterns are regular expressions, not literal substrings.
+            # The fragment rule below is the reason: real yt-dlp
+            # messages embed the fragment index ("fragment 12 not
+            # found, unable to continue", "unable to download fragment
+            # 5", "Fragment 12 failed to download"), so a literal
+            # "fragment not found" pattern never matched the common
+            # case and those errors fell through to "unknown", which is
+            # non-retryable - the queue silently stopped auto-retrying
+            # the one class of transient failure it exists to retry.
+            #
+            # Every other pattern in the table is unaffected: none of
+            # them contain regex metacharacters, so re.search(pattern,
+            # text) behaves identically to pattern in text for them.
+            # If a future rule needs a literal "." or "(" it must
+            # re.escape() it - the tests in test_utils.py's
+            # CategorizeErrorTests are what catch that class of typo.
+            if re.search(pattern, text):
+                # A rule whose category has no metadata is a bug in this
+                # table, but categorize_error runs while handling an
+                # already-failed download - degrade to the unknown-error
+                # display rather than raising a second failure on the
+                # failure path.
+                meta = (
+                    ERROR_CATEGORIES.get(category)
+                    or _EXTRA_CATEGORY_META.get(category)
+                    or _UNKNOWN_ERROR_META
+                )
+                return {
+                    "icon": meta["icon"],
+                    "title": meta["title"],
+                    "suggestion": meta["suggestion"],
+                    "category": category,
+                    "retryable": retryable,
+                }
+    return {**_UNKNOWN_ERROR_META, "category": "unknown", "retryable": False}
+
+
+_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+_IPV6_BRACKETED_INNER_RE = re.compile(r"^[0-9a-fA-F:]+$")
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9\-_\u00a1-\uffff]+$")
+
+
+def validate_url(url: str) -> Tuple[bool, str]:
+    """Stricter than the original app's version, which accepted almost
+    any non-empty string by unconditionally prepending https:// and
+    only checking that urlparse() produced a non-empty netloc - that
+    let plain copied text (e.g. "not a url, just some text") through as
+    a "valid URL", which became a real annoyance once clipboard-watch
+    started feeding this function automatically.
+
+    M19 changes over the previous implementation:
+
+      * Trailing sentence punctuation (,.;) is stripped before
+        anything else, so a URL pasted from prose
+        ("see https://example.com/a,") doesn't keep the comma.
+      * The scheme check is case-insensitive, so "HTTP://example.com/a"
+        is accepted (the previous startswith check was case-sensitive
+        and produced "https://HTTP://example.com/a").
+      * Bracketed IPv6 hosts ("[::1]:8080") are accepted. The previous
+        strip("[]") stripped *all* leading/trailing brackets, so
+        "[::1]:8080" produced "::1" and then failed the "no dot" check.
+      * Host validation no longer just requires a dot; each dot-
+        separated label must look like a hostname. This rejects
+        "Done." (from prose like "All Done.") which used to be
+        accepted as "https://Done.".
+    """
+    url = url.strip()
+    if not url:
+        return False, "Empty URL"
+
+    # Trailing sentence punctuation. Only strips the characters that
+    # show up when a URL is pasted from prose; a legitimate path can
+    # end in a slash or a filename extension, both of which are kept.
+    while url and url[-1] in ".,;":
+        url = url[:-1]
+    if not url:
+        return False, "Empty URL"
+
+    if any(c.isspace() for c in url):
+        return False, "URL contains spaces"
+
+    # Case-insensitive scheme check. urlparse already lowercases the
+    # scheme internally, so we only need to decide whether to prepend
+    # one or not.
+    lowered = url.lower()
+    if not lowered.startswith(("http://", "https://", "ftp://")):
+        url = "https://" + url
+
+    try:
+        result = urlparse(url)
+        netloc = result.netloc
+        if not netloc:
+            return False, "Invalid URL format"
+
+        host = netloc.rsplit("@", 1)[-1].split(":", 1)[0].strip()
+
+        # Bracketed IPv6 form. Handle it explicitly rather than
+        # strip("[]"), which would strip all leading/trailing brackets
+        # and produce a bare "::1" that then fails the dot check.
+        if host.startswith("[") and host.endswith("]"):
+            inner = host[1:-1]
+            if not _IPV6_BRACKETED_INNER_RE.match(inner):
+                return False, "Invalid URL format"
+            return True, url
+
+        if not host:
+            return False, "Invalid URL format"
+
+        if host.lower() == "localhost" or _IPV4_RE.match(host):
+            return True, url
+
+        # Hostname form. Must have at least two labels, each non-empty
+        # and drawn from the hostname-safe charset. This is what
+        # rejects "Done." - it has a dot but the single label "Done"
+        # after the dot is empty, and even if it weren't, "Done" is a
+        # real-looking label while the trailing dot is not.
+        if "." not in host:
+            return False, "Invalid URL format"
+        labels = host.split(".")
+        if len(labels) < 2:
+            return False, "Invalid URL format"
+        if any(not label for label in labels):
+            return False, "Invalid URL format"
+        for label in labels:
+            if not _HOST_LABEL_RE.match(label.lower()):
+                return False, "Invalid URL format"
+
+        return True, url
+    except Exception:
+        return False, "Invalid URL format"
+
+
+def normalize_url(url: str) -> str:
+    """Drop tracking parameters and blank-valued parameters from a
+    URL's query string.
+
+    parse_qs's default keep_blank_values=False is what drops "a=" from
+    "?a=&b=2"; the explicit filtered-dict rebuild below makes that
+    intent visible, and also drops any parameter whose *values* are
+    all blank (parse_qs can produce one of those when the same key
+    appears twice, e.g. "a=&a=")."""
+    try:
+        parsed = urlparse(url)
+        tracking_params = frozenset({
+            "utm_source", "utm_medium", "utm_campaign", "utm_term",
+            "utm_content", "fbclid", "gclid", "ref", "ref_src",
+        })
+        qs = parse_qs(parsed.query, keep_blank_values=True)
+        filtered = {}
+        for key, values in qs.items():
+            if key.lower() in tracking_params:
+                continue
+            non_blank = [v for v in values if v != ""]
+            if not non_blank:
+                continue
+            filtered[key] = non_blank
+        new_query = urlencode(filtered, doseq=True)
+        return parsed._replace(query=new_query).geturl()
+    except Exception:
+        return url
+
+
+def extract_urls_from_text(text: str) -> list:
+    urls = []
+    seen = set()
+    for match in _URL_IN_TEXT_RE.findall(text or ""):
+        candidate = match.rstrip(".,;:!?")
+        for closing, opening in ((")", "("), ("]", "["), ("}", "{")):
+            while candidate.endswith(closing) and candidate.count(closing) > candidate.count(opening):
+                candidate = candidate[:-1]
+        if candidate.lower().startswith("www."):
+            candidate = "https://" + candidate
+        key = normalize_url(candidate)
+        if key and key not in seen:
+            seen.add(key)
+            urls.append(candidate)
+    return urls
+
+
+def normalize_host_rule(value: str) -> Optional[str]:
+    raw = (value or "").strip().lower()
+    if not raw:
+        return None
+    if "://" in raw:
+        raw = urlparse(raw).hostname or ""
+    raw = raw.removeprefix("*.").strip("./ ")
+    if raw.startswith("www."):
+        raw = raw[4:]
+    if not raw or any(char.isspace() for char in raw) or "/" in raw or ":" in raw:
+        return None
+    return raw
+
+
+def url_matches_host_rules(url: str, allowlist: list, blocklist: list) -> bool:
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.").rstrip(".")
+    if not host:
+        return False
+
+    def matches(rules: list) -> bool:
+        for raw_rule in rules:
+            rule = normalize_host_rule(raw_rule)
+            if rule and (host == rule or host.endswith("." + rule)):
+                return True
+        return False
+
+    if matches(blocklist):
+        return False
+    return not allowlist or matches(allowlist)
+
+
+def detect_url_type(url: str, info: Optional[dict] = None) -> str:
+    info = info or {}
+    live_status = str(info.get("live_status") or "").lower()
+    if info.get("is_live") or live_status == "is_live":
+        return "livestream"
+
+    parsed = urlparse(url)
+    path = parsed.path.lower().rstrip("/")
+    query = parse_qs(parsed.query)
+    host = (parsed.hostname or "").lower()
+    if path.startswith("/live/") or path.endswith("/live"):
+        return "livestream"
+    if path.startswith(("/@", "/channel/", "/user/", "/c/")):
+        return "channel"
+    if path == "/playlist" or (query.get("list") and not query.get("v")):
+        return "playlist"
+    if info.get("_type") in ("playlist", "multi_video") or info.get("entries") is not None:
+        if "channel" in str(info.get("_type") or "").lower():
+            return "channel"
+        return "playlist"
+    if path.startswith(("/videos/", "/watch/", "/shorts/")) or query.get("v"):
+        return "video"
+    if host.endswith("twitch.tv") and path.count("/") <= 1:
+        return "channel"
+    return "video"
+
+def _is_http_url(url: str) -> bool:
+    """True when `url` is a well-formed http:// or https:// URL.
+
+    Used to gate every user-controlled fetch (thumbnails, redirect
+    expansion). Extractor metadata can hand us any scheme the source
+    site chose to put in a "thumbnail" field, and passing file:// or
+    ftp:// to urlopen would let a malicious playlist read local files
+    (or hit a protocol we never intended to support) through the app.
+    The check is on the raw URL, not on validate_url's output - that
+    function prepends https:// to anything without a scheme, so it
+    can't be used as a scheme guard."""
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parsed = urlparse(url)
+    except (ValueError, AttributeError):
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+
+
+def build_proxy_opener(proxy: str = ""):
+    """Build a urllib opener that honours the user's configured proxy.
+
+    When `proxy` is a non-empty URL (http://host:port, socks5://..., or
+    the same shape yt-dlp accepts), all http/https requests made
+    through the returned opener go via that proxy. When it's blank,
+    this falls back to a plain build_opener(), which still respects the
+    HTTP_PROXY / HTTPS_PROXY environment variables - matching what
+    urlopen() did before, so an un-configured user sees no change.
+
+    Used by every network fetch the app makes on the user's behalf
+    *outside* of yt-dlp itself: thumbnail images, URL-preview redirect
+    expansion, the diagnostics "Internet"/"Website" checks, the yt-dlp
+    PyPI version check, and the GitHub app-update check. The panel
+    proxy is passed to yt-dlp via _build_base_options, so before this
+    helper existed the download went through the proxy but everything
+    around it - previews, thumbnails, update checks - connected
+    directly and leaked the user's real IP to whatever CDN/host it
+    talked to.
+
+    Not a good place to install a custom SSL context: an https proxy
+    will terminate TLS at the proxy, and any verification we do here
+    is against the proxy's certificate, not the origin's. The user
+    who configured a proxy is the one who decided to trust it."""
+    if not proxy:
+        return urllib.request.build_opener()
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy, "https": proxy}),
+    )
+
+def expand_url_redirect(url: str, timeout: float = 6.0, proxy: str = "") -> str:
+    """Follows HTTP redirects for URL preview.
+
+    `proxy` (optional) routes the request through the user's configured
+    proxy. The caller - dialogs.URLPreviewDialog via main._preview_urls -
+    passes the current panel proxy, so previewing a short URL doesn't
+    expose the user's real IP to the shortener and every host it
+    redirects through.
+
+    Also refuses anything that isn't http/https. validate_url would
+    already reject "file://..." (it prepends https://, urlparse then
+    produces a hostname with no dot, and the validator returns False),
+    but doing the check explicitly here documents the intent and means
+    a future change to validate_url can't silently re-open the hole."""
+    ok, normalized = validate_url(url)
+    if not ok:
+        return url
+    if not _is_http_url(normalized):
+        return normalized
+    opener = build_proxy_opener(proxy)
+    for method in ("HEAD", "GET"):
+        request = urllib.request.Request(
+            normalized, method=method,
+            headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-0"},
+        )
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return response.geturl()
+        except urllib.error.HTTPError as error:
+            if error.code in (405, 501) and method == "HEAD":
+                continue
+            return error.geturl()
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            return normalized
+    return normalized
+
+
+def preview_url(url: str, proxy: str = "") -> dict:
+    ok, normalized_input = validate_url(url)
+    if not ok:
+        return {
+            "original": url, "normalized": url, "redirected": url,
+            "url_type": "invalid", "error": normalized_input,
+        }
+    normalized = normalize_url(normalized_input)
+    redirected = expand_url_redirect(normalized, proxy=proxy)
+    return {
+        "original": url, "normalized": normalized,
+        "redirected": normalize_url(redirected),
+        "url_type": detect_url_type(redirected), "error": "",
+    }
+
+# M18: Windows reserved device names. Any of these as a *stem* is
+# reserved regardless of extension, so "CON", "CON.txt", "con.mp4"
+# all refer to the console device (or fail to create) on Windows.
+_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+def sanitize_filename(name: str) -> str:
+    """Make a string safe to use as a filename on Windows, macOS, and
+    Linux.
+
+    Replaces characters invalid on Windows ('<>:"/\\|?*'), strips
+    leading/trailing whitespace and dots, truncates to 200 characters,
+    and rejects the empty result in favour of "untitled".
+
+    M18: also handles three cases the previous version let through:
+
+      * **Control characters.** "a\\x00b" was returned with the NUL
+        intact, which truncates the string at the OS boundary (open()
+        sees "a") - surprising and, on some filesystems, exploitable.
+        Strips every character in ord(range(0, 32)) and DEL (0x7F).
+      * **Tabs.** "a\\tb" was returned as-is. Legal on Linux but shows
+        as whitespace everywhere and confuses shell tools. Replaced
+        with a space.
+      * **Windows reserved device names.** "CON.mp4" (or "con",
+        "NUL.txt", "LPT1.wav") can't be created on Windows - the OS
+        treats the stem as a device reference. The previous version
+        returned these unchanged, so a video titled "CON" silently
+        failed to download. Prefixed with an underscore instead.
+    """
+    # Replace characters invalid on Windows.
+    for char in '<>:"/\\|?*':
+        name = name.replace(char, "_")
+
+    # Strip control characters and DEL. Tab becomes a space.
+    name = name.replace("\t", " ")
+    name = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127)
+
+    # Strip leading/trailing whitespace and dots. Trailing dots are
+    # invalid on Windows; leading dots are technically fine but the
+    # old code stripped them so preserve that.
+    name = name.strip(". ")
+
+    # Windows reserved device names. Applied to the stem only so a
+    # file named "CON.txt" is caught (the reserved name is "CON" with
+    # any extension).
+    stem, _extension = os.path.splitext(name)
+    if stem.upper() in _WINDOWS_RESERVED_NAMES:
+        name = "_" + name
+
+    if len(name) > 200:
+        name = name[:200]
+    return name or "untitled"
+
+
+# Prerelease rank per PEP 440-ish ordering, extended to cover the tags
+# release managers actually use: alpha < beta < rc < final. A final
+# release sorts strictly above every prerelease of the same core, which
+# is what lets "1.2.3-beta2" -> "1.2.3" register as an upgrade.
+_PRERELEASE_RANK = {
+    "alpha": 1, "a": 1,
+    "beta": 2, "b": 2,
+    "rc": 3, "pre": 3, "preview": 3,
+}
+_FINAL_RANK = 4
+
+
+def parse_version(v: str) -> tuple:
+    """Version tuple suitable for numeric comparison.
+
+    Core dotted-integer parts (leading "v" stripped, leading zeros
+    dropped, non-numeric chunks int()-ed to 0) are followed by a
+    two-element prerelease marker: ``(rank, ordinal)``. Rank is 4 for
+    a final release, 1/2/3 for alpha/beta/rc, so:
+
+        1.2.3-alpha1 < 1.2.3-beta1 < 1.2.3-beta2 < 1.2.3-rc1 < 1.2.3
+
+    The previous version dropped the "-beta1" suffix entirely, so all
+    four of those tuples collapsed to (1,2,3) and the update check
+    couldn't see a beta-to-final upgrade. Leading zeros are still
+    normalised, so "2026.08.19" and "2026.8.19" compare equal - which
+    is what makes calendar-style tags work.
+
+    An unrecognized prerelease tag falls into rank 1 (alpha tier),
+    which is the safe direction: a version we can't reason about
+    ranks below a final release of the same core, so the update is
+    offered rather than suppressed."""
+    v = (v or "").lstrip("vV")
+    core, _sep, pre = v.partition("-")
+    parts = []
+    for chunk in core.split("."):
+        m = re.match(r"\d+", chunk)
+        parts.append(int(m.group()) if m else 0)
+    if not parts:
+        return (0,)
+    if not pre:
+        return tuple(parts) + (_FINAL_RANK, 0)
+    pre = pre.lower()
+    m = re.match(r"([a-z]+)\.?(\d*)", pre)
+    kind = m.group(1) if m else ""
+    num_text = m.group(2) if m else ""
+    rank = _PRERELEASE_RANK.get(kind, 1)
+    try:
+        ordinal = int(num_text) if num_text else 0
+    except ValueError:
+        ordinal = 0
+    return tuple(parts) + (rank, ordinal)
+
+
+def app_update_repo_configured() -> bool:
+    """False while APP_UPDATE_REPO is still a placeholder - lets callers
+    (update_checker's startup check, in-app update menu) skip hitting
+    GitHub's API against a repo that doesn't exist instead of silently
+    404ing.
+
+    Delegates to constants.app_update_repo_is_placeholder() so the
+    definition of "placeholder" lives next to the constant itself (H16).
+
+    The previous version kept a second, hard-coded copy of the
+    placeholder string here (``_PLACEHOLDER_APP_UPDATE_REPO =
+    "yourusername/media-downloader-ultra"``) and did a bare ``!=``
+    against it. Any trivial edit to constants.APP_UPDATE_REPO -
+    different username, casing change, trailing slash - would silently
+    stop matching, and the app would begin hitting a nonexistent repo
+    on every check with no visible error. That's now impossible: the
+    two files can't disagree because there's only one definition."""
+    return not app_update_repo_is_placeholder()
+
+
+def check_app_update(current_version: str, channel: str, repo: Optional[str] = None,
+                      proxy: str = "") -> dict:
+    """Check APP_UPDATE_REPO's GitHub releases for a newer version.
+
+    Returns a *typed* result so the three distinct outcomes can't be
+    collapsed into one, which is what the previous version did by
+    returning None for both "nothing newer" and every failure:
+
+        {"status": "update_available", "release": {...}}
+            release is the same dict this function used to return:
+            {version, tag, notes, html_url, asset_url, expected_sha256,
+             prerelease}
+
+        {"status": "up_to_date"}
+            The API was reachable and no release is newer than
+            current_version on the chosen channel.
+
+        {"status": "error", "error": "<human-readable message>"}
+            The check couldn't be completed - network, HTTP, or a
+            malformed API response. Callers should surface this rather
+            than pretending the version is current (M4).
+
+    Version comparison is numeric (parse_version, dots to int tuples),
+    not string equality, so a channel whose latest tag is "2026.8.19"
+    is not considered newer than a locally installed "2026.08.19", and
+    a release tagged "2026.09.0" is not offered as a downgrade from
+    "2026.10.1".
+
+    Meant to run on a background thread (it blocks on network I/O) -
+    see update_checker.UpdateCheckMixin._check_app_update, which wraps
+    this in run_in_background(). Callers should gate this on
+    app_update_repo_configured() - a placeholder repo will 404 and
+    come back as {"status": "error"}."""
+    import json
+    import urllib.request
+    import urllib.error
+
+    url = f"https://api.github.com/repos/{repo or APP_UPDATE_REPO}/releases"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            # GitHub's API 403s requests with no User-Agent at all.
+            "User-Agent": "media-downloader-ultra-update-check",
+        },
+    )
+    try:
+        opener = build_proxy_opener(proxy)
+        with opener.open(req, timeout=10) as resp:
+            releases = json.load(resp)
+    except urllib.error.HTTPError as e:
+        # HTTPError is a subclass of URLError, so it must be caught
+        # first to preserve the status code in the message.
+        reason = getattr(e, "reason", None) or "no reason given"
+        return {"status": "error", "error": f"GitHub API returned HTTP {e.code}: {reason}"}
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return {"status": "error", "error": clean_error_text(str(e))}
+    except ValueError as e:
+        return {"status": "error", "error": f"Couldn't parse GitHub API response: {e}"}
+    except Exception as e:  # noqa: BLE001
+        # Catch-all so a bug in a future proxy handler (or a
+        # monkeypatched opener in tests) can't escape. The caller is a
+        # background thread; anything raised here would vanish
+        # silently and leave the UI showing a stale "checking…".
+        return {
+            "status": "error",
+            "error": f"Unexpected error during update check: {clean_error_text(str(e))}",
+        }
+
+    if not isinstance(releases, list):
+        return {"status": "error", "error": "Unexpected response shape from GitHub API."}
+
+    include_prerelease = channel == "Beta"
+    current = parse_version(current_version)
+
+    # Collect every candidate first, then pick the highest. The GitHub
+    # API returns releases sorted by publish date, not by tag version,
+    # so "first one newer than current" could pick an older release if
+    # two were published out of tag order - e.g. a hotfix for an old
+    # line published after a new major. The comparison uses the same
+    # parse_version tuple as the per-release gate, so prereleases are
+    # ranked correctly against finals and each other.
+    candidates = []
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        if rel.get("prerelease") and not include_prerelease:
+            continue
+        tag = rel.get("tag_name", "")
+        version = parse_version(tag)
+        if version <= current:
+            continue
+        candidates.append((version, tag, rel))
+
+    if not candidates:
+        return {"status": "up_to_date"}
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    # Iterate highest-version first. A release whose asset list has
+    # nothing for this platform is skipped, so a higher-version
+    # release published for a different OS doesn't hide a usable
+    # update on an earlier release.
+    for _version, tag, rel in candidates:
+        assets = rel.get("assets", []) or []
+        # Platform-aware pick, not "first .zip" — see
+        # _pick_release_asset's docstring.
+        chosen_asset = _pick_release_asset(assets)
+        if chosen_asset is None:
+            # This release doesn't publish a bundle for our platform.
+            continue
+
+        asset_url = chosen_asset.get("browser_download_url")
+        asset_name = str(chosen_asset.get("name", ""))
+
+        expected_sha256 = None
+        if asset_url and _is_trusted_release_host(asset_url):
+            checksum_name = f"{asset_name}.sha256"
+            checksum_url = next(
+                (a.get("browser_download_url") for a in assets
+                 if isinstance(a, dict) and a.get("name") == checksum_name),
+                None,
+            )
+            if checksum_url and _is_trusted_release_host(checksum_url):
+                try:
+                    expected_sha256 = _fetch_checksum(
+                        checksum_url, asset_name, proxy=proxy,
+                    )
+                except Exception as error:  # noqa: BLE001
+                    return {
+                        "status": "error",
+                        "error": (
+                            "Couldn't fetch the release's checksum sidecar: "
+                            f"{clean_error_text(str(error))}"
+                        ),
+                    }
+
+        if channel == "Stable" and asset_url and expected_sha256 is None:
+            return {
+                "status": "error",
+                "error": (
+                    "The latest Stable release doesn't publish a "
+                    "checksum sidecar (<asset>.sha256), so the download "
+                    "cannot be verified. Switch to the Beta channel to "
+                    "install unverified, or wait for a release with a "
+                    "sidecar."
+                ),
+            }
+
+        return {
+            "status": "update_available",
+            "release": {
+                "version": tag.lstrip("vV") or tag,
+                "tag": tag,
+                "notes": rel.get("body", "") or "",
+                "html_url": rel.get("html_url", ""),
+                "asset_url": asset_url,
+                "expected_sha256": expected_sha256,
+                "prerelease": bool(rel.get("prerelease")),
+            },
+        }
+
+    # No candidate had a usable asset for this platform.
+    return {"status": "up_to_date"}
+
+# Filename fragments that identify a release asset as targeting a
+# specific platform. Matched case-insensitively against the asset
+# name. Kept short on purpose: this is a best-effort heuristic over
+# packagers' naming, not a parser, and a packager who uses none of
+# these still gets a hit via the "no known platform tag = generic"
+# fallback in _pick_release_asset.
+_PLATFORM_ASSET_TAGS = {
+    "windows": ("windows", "win64", "win32", "win-", "-win."),
+    "darwin": ("macos", "osx", "darwin", "-mac", "apple"),
+    "linux": ("linux", "-lin"),
+}
+
+
+def platform_asset_tag() -> str:
+    """Key of _PLATFORM_ASSET_TAGS that applies to the current
+    platform, or "" for a system we don't have tags for."""
+    system = platform.system()
+    if system == "Windows":
+        return "windows"
+    if system == "Darwin":
+        return "darwin"
+    if system == "Linux":
+        return "linux"
+    return ""
+
+
+def _pick_release_asset(assets: list, tag: Optional[str] = None) -> Optional[dict]:
+    """Choose the platform-appropriate .zip from a release's asset list.
+
+    Preference order:
+      1. A .zip whose name contains the current platform's tag
+         (e.g. "windows" on Windows).
+      2. A .zip that contains no known platform tag at all - a
+         generic name like "myapp-1.2.3.zip" that's presumably the
+         right binary for whatever platform the user is on.
+      3. None.
+
+    Assets naming a *different* platform are skipped outright. The
+    old code picked the first `.zip` in API order, which meant a
+    repo publishing several per-platform bundles could hand a Mac
+    user the Windows installer if GitHub happened to list it
+    first; installing it would replace their app with a binary
+    that won't run. Worse, it did so silently - the update looked
+    successful.
+
+    `tag` overrides the auto-detected platform (used by tests)."""
+    if tag is None:
+        tag = platform_asset_tag()
+    own_fragments = _PLATFORM_ASSET_TAGS.get(tag, ())
+    other_fragments = tuple(
+        fragment
+        for other_tag, fragments in _PLATFORM_ASSET_TAGS.items()
+        if other_tag != tag
+        for fragment in fragments
+    )
+
+    zips = [
+        asset for asset in assets
+        if isinstance(asset, dict) and str(asset.get("name", "")).endswith(".zip")
+    ]
+
+    def name_of(asset: dict) -> str:
+        return str(asset.get("name", "")).lower()
+
+    # Pass 1: platform-specific match.
+    for asset in zips:
+        if any(fragment in name_of(asset) for fragment in own_fragments):
+            return asset
+
+    # Pass 2: generic - nothing tells us it's for another platform.
+    for asset in zips:
+        if not any(fragment in name_of(asset) for fragment in other_fragments):
+            return asset
+
+    return None
+
+# Self-update downloads are only ever trusted from GitHub's own release
+# hosts - never from an arbitrary URL, even one that superficially looks
+# like a GitHub link (e.g. "github.com.evil.example"). Matched by exact
+# host or as a subdomain of one of these, never by substring.
+_TRUSTED_UPDATE_HOSTS = ("github.com", "githubusercontent.com")
+
+
+def _is_trusted_release_host(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in _TRUSTED_UPDATE_HOSTS)
+
+
+def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> Optional[str]:
+    """Downloads a small "<asset>.sha256" sidecar file and extracts the
+    hex digest from it. Tolerates both a bare hex digest and the
+    "<hash>  <filename>" form sha256sum(1) produces.
+
+    Returns the lowercase hex digest on success.
+
+    Returns None only for the *expected* absence of a sidecar:
+      * HTTP 404 - the release didn't publish one.
+      * A body that doesn't contain a valid 64-character hex digest -
+        the file exists but is empty or malformed.
+
+    Raises for a real failure to fetch (network error, HTTP 5xx,
+    proxy failure). The previous "return None on every error" was
+    the bug this fix exists to close: a transient network blip on
+    the checksum fetch silently downgraded a verified update to an
+    unverified one, and callers had no way to tell "no sidecar
+    published" apart from "couldn't reach GitHub to check."
+
+    `proxy` routes the fetch through the user's configured proxy, so a
+    corporate-network user whose only route to GitHub is the proxy
+    doesn't see the checksum silently go missing and thereby disable
+    the integrity check without realising it."""
+    import urllib.request
+    import urllib.error
+
+    req = urllib.request.Request(
+        checksum_url, headers={"User-Agent": "media-downloader-ultra-update-check"},
+    )
+    opener = build_proxy_opener(proxy)
+    try:
+        with opener.open(req, timeout=10) as resp:
+            raw = resp.read(4096)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None  # sidecar not published - expected absence
+        # Any other HTTP status is a real failure to check; bubble it
+        # up so the caller can decide (Stable will refuse to install,
+        # Beta will warn and proceed).
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError):
+        # Network failure while fetching a checksum that the API says
+        # exists. Do not silently return None.
+        raise
+
+    try:
+        text = raw.decode("utf-8", errors="replace")
+    except UnicodeDecodeError:
+        return None  # unreadable body; treat as malformed
+
+    first_token = text.strip().split()[0] if text.strip() else ""
+    if re.fullmatch(r"[0-9a-fA-F]{64}", first_token):
+        return first_token.lower()
+    return None
+
+
+def download_and_apply_app_update(asset_url: str, app_dir: str,
+                                    expected_sha256: Optional[str] = None,
+                                    proxy: str = "") -> Tuple[bool, str]:
+    """Downloads a release .zip and extracts it over app_dir, after
+    backing up every file it's about to overwrite into a timestamped
+    backups/ folder (so a bad update can be manually rolled back).
+    Meant to run on a background thread. Returns (ok, message).
+
+    This only overwrites files present in the zip; it never deletes
+    files that aren't in the update, and it refuses to extract anything
+    that would land outside app_dir (zip-slip guard).
+
+    SECURITY: this function overwrites the app's own files based on a
+    URL fetched from a network response - treat it as a supply-chain
+    edge, not a routine download:
+      - asset_url is only ever followed if it resolves to a GitHub
+        release host (see _is_trusted_release_host); anything else is
+        refused before a single byte is requested, so a compromised or
+        malformed API response can't redirect this into fetching (and
+        then running) an arbitrary payload from an arbitrary host.
+      - when the release published a "<asset>.sha256" sidecar
+        (expected_sha256, from check_app_update), the downloaded bytes
+        are hashed and compared before anything is extracted - a
+        mismatch aborts with no files touched. If the release didn't
+        publish one, the update still proceeds (there's no signature
+        scheme to fall back on here), but callers should make sure the
+        person sees that integrity couldn't be verified before they
+        confirm the install (update_checker._offer_app_update does this).
+            `proxy` routes the download and any integrity check through the
+        user's configured proxy. Note that both the zip and its sidecar
+        checksum travel through the same connection, so a malicious proxy
+        could in principle serve matching substitutes for both - the
+        checksum catches a compromised GitHub/asset, not a compromised
+        proxy. The user who configured the proxy is the one who decided
+        to trust it; refusing to use it here would break every corporate
+        network where it's the only route to GitHub.
+    """
+    import hashlib
+    import tempfile
+    import time
+    import zipfile
+    import urllib.request
+
+    if not _is_trusted_release_host(asset_url):
+        return False, "Refused to download update: asset URL is not a recognized GitHub release host."
+
+    # Stream to a temp file, hashing as bytes arrive, rather than
+    # resp.read() into memory and hashing afterwards. Three reasons:
+    #
+    #   * Memory: a 200 MB asset used to be held in full twice (the
+    #     raw bytes plus the BytesIO copy), on top of whatever the
+    #     extraction step was allocating. Streaming keeps the peak
+    #     footprint flat regardless of asset size.
+    #   * Size cap: the Content-Length header lets us refuse a
+    #     too-large download before reading a single body byte, and
+    #     the running total catches a server that lied about (or
+    #     omitted) the header.
+    #   * Integrity: hashing the stream as it lands means the
+    #     checksum mismatch is detected after one pass, not two.
+    tmp_path: Optional[Path] = None
+    try:
+        opener = build_proxy_opener(proxy)
+        with opener.open(asset_url, timeout=30) as resp:
+            declared_size = resp.headers.get("Content-Length")
+            if declared_size is not None:
+                try:
+                    declared_size = int(declared_size)
+                except (TypeError, ValueError):
+                    declared_size = None
+            if declared_size is not None and declared_size > _MAX_UPDATE_BYTES:
+                return False, (
+                    f"Update asset is {declared_size} bytes, above the "
+                    f"{_MAX_UPDATE_BYTES} byte cap. Refusing to download."
+                )
+
+            fd, tmp_name = tempfile.mkstemp(prefix="app_update_", suffix=".zip")
+            tmp_path = Path(tmp_name)
+            hasher = hashlib.sha256()
+            total = 0
+            with os.fdopen(fd, "wb") as out:
+                while True:
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_UPDATE_BYTES:
+                        return False, (
+                            f"Update asset exceeded the {_MAX_UPDATE_BYTES} "
+                            "byte cap while downloading. Refusing to continue."
+                        )
+                    hasher.update(chunk)
+                    out.write(chunk)
+    except Exception as e:  # noqa: BLE001
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return False, f"Download failed: {e}"
+
+    if expected_sha256:
+        actual = hasher.hexdigest()
+        if actual.lower() != expected_sha256.lower():
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False, (
+                "Update aborted: downloaded file's checksum doesn't match the "
+                "release's published checksum. No files were changed."
+            )
+
+    app_dir_path = Path(app_dir).resolve()
+    backup_dir = app_dir_path / "backups" / time.strftime("%Y%m%d_%H%M%S")
+    # (dest, staged) pairs for files that couldn't be overwritten in
+    # place because they were locked (e.g. the running executable or
+    # entry script on Windows) - finished off by apply_pending_app_update()
+    # on the next launch instead of failing the whole update.
+    pending_renames: list = []
+
+    try:
+        with zipfile.ZipFile(tmp_path) as zf:
+            names = zf.namelist()
+            # Only consider well-formed entries when detecting the
+            # release zip's top-level wrapper folder (if any) - an
+            # escaping entry (../evil.py) has no common prefix with the
+            # legitimate files, which would otherwise poison the prefix
+            # detection for everything else and leave real files
+            # un-stripped. The zip-slip guard below still independently
+            # blocks any escaping entry regardless of this detection.
+            safe_names = [n for n in names if not n.startswith("/") and ".." not in Path(n).parts]
+            common_prefix = os.path.commonpath(safe_names) if len(safe_names) > 1 else ""
+            if common_prefix and all(
+                n.startswith(common_prefix + "/") or n == common_prefix for n in safe_names
+            ):
+                strip_len = len(common_prefix) + 1
+            else:
+                strip_len = 0
+
+            for name in names:
+                if name.endswith("/"):
+                    continue
+                rel_name = name[strip_len:]
+                if not rel_name:
+                    continue
+                dest = (app_dir_path / rel_name).resolve()
+                if app_dir_path not in dest.parents and dest != app_dir_path:
+                    continue  # zip-slip guard: skip anything escaping app_dir
+
+                if dest.exists():
+                    backup_target = backup_dir / rel_name
+                    backup_target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(dest, backup_target)
+
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with zf.open(name) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                except (PermissionError, OSError):
+                    # File is locked (typically the running app's own
+                    # executable/script). Stage the new content next to
+                    # it and defer the actual replace to next startup
+                    # rather than aborting the whole update here.
+                    staged = dest.with_name(dest.name + ".update_staged")
+                    with zf.open(name) as src, open(staged, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    pending_renames.append((str(dest), str(staged)))
+    except Exception as e:  # noqa: BLE001
+        return False, f"Update failed while applying files (backups kept at {backup_dir}): {e}"
+    finally:
+        # The zip has been fully read into ZipFile's own structures
+        # by the time the `with` exits; the temp file is now dead
+        # weight. Remove it here so both the success and failure
+        # paths clean up.
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    if pending_renames:
+        try:
+            _save_pending_update(app_dir_path, pending_renames)
+        except OSError as e:
+            return False, (
+                f"Updated most files (backed up to {backup_dir}), but couldn't record "
+                f"{len(pending_renames)} locked file(s) to finish replacing on restart: {e}"
+            )
+        names = ", ".join(Path(dest).name for dest, _ in pending_renames)
+        return True, (
+            f"Updated. Previous files backed up to {backup_dir}. "
+            f"{len(pending_renames)} file(s) currently in use ({names}) will finish "
+            "updating automatically the next time you start the app."
+        )
+
+    return True, f"Updated. Previous files backed up to {backup_dir}."
+
+
+_PENDING_UPDATE_FILENAME = "_pending_update.json"
+# Hard ceiling on a release asset, checked against both the
+# server-declared Content-Length (before any bytes are read) and the
+# running total while streaming. 500 MB is generous for a
+# PyInstaller-bundled app; anything larger is either a mistake or a
+# hostile response, and either way the right move is to refuse
+# rather than let the download fill the disk.
+_MAX_UPDATE_BYTES = 500 * 1024 * 1024
+
+
+def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
+    """pending_renames: list of (dest_path_str, staged_path_str) pairs
+    still waiting to be swapped in - see apply_pending_app_update()."""
+    import json
+    path = app_dir_path / _PENDING_UPDATE_FILENAME
+    path.write_text(json.dumps(pending_renames), encoding="utf-8")
+
+
+def apply_pending_app_update(app_dir: str) -> None:
+    """Finishes an app self-update that couldn't overwrite some files
+    last run because they were locked (typically the running .exe or
+    the main script itself, on Windows, where an open file can't be
+    replaced in place). Call this once at startup, before anything else
+    has a chance to open those same files.
+
+    Safe to call even when there's nothing pending: it's a no-op if the
+    marker file from download_and_apply_app_update() isn't present.
+    """
+    import json
+    app_dir_path = Path(app_dir).resolve()
+    marker = app_dir_path / _PENDING_UPDATE_FILENAME
+    if not marker.exists():
+        return
+
+    try:
+        pending = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        marker.unlink(missing_ok=True)
+        return
+
+    still_pending = []
+    for dest_str, staged_str in pending:
+        dest, staged = Path(dest_str), Path(staged_str)
+        if not staged.exists():
+            continue  # nothing left to apply for this one
+        try:
+            os.replace(staged, dest)
+        except OSError:
+            # Still locked (e.g. still running under this same file
+            # name) - leave it queued for the next startup instead of
+            # losing track of it.
+            still_pending.append((dest_str, staged_str))
+
+    if still_pending:
+        marker.write_text(json.dumps(still_pending), encoding="utf-8")
+    else:
+        marker.unlink(missing_ok=True)
+
+
+def resolve_private_folder(base_folder: Path) -> Path:
+    """Private/incognito downloads go in a dedicated hidden subfolder of
+    the normal download folder rather than mixing into it, so a quick
+    glance at the regular folder doesn't reveal anything. On Unix a
+    leading dot already hides it from default file-manager/`ls` views;
+    on Windows the dot alone does nothing, so the folder's Windows
+    "hidden" attribute is also set (best-effort - failure to set the
+    attribute doesn't block the download, it just leaves the folder
+    visible like a normal one)."""
+    folder = base_folder / PRIVATE_DOWNLOAD_DIR_NAME
+    folder.mkdir(parents=True, exist_ok=True)
+    if platform.system() == "Windows":
+        _set_windows_hidden_attribute(folder)
+    return folder
+
+
+def _set_windows_hidden_attribute(path: Path) -> None:
+    try:
+        import ctypes
+        FILE_ATTRIBUTE_HIDDEN = 0x02
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_HIDDEN)
+    except Exception:  # noqa: BLE001 - best-effort only, never blocks a download
+        pass
+
+
+def write_netscape_cookiefile(cookies: list, path: str) -> None:
+    """Writes cookies in the Netscape cookies.txt format yt-dlp's
+    --cookies / cookiefile option expects. Each cookie is a plain dict
+    (not a Qt type) so this is independently testable and reusable from
+    anywhere - browser_login.py converts QNetworkCookie objects to this
+    shape before calling in.
+
+    Expected keys per cookie: domain, path, secure (bool), expiry (unix
+    timestamp int, 0/None for a session cookie), name, value.
+
+    SECURITY: this file contains live session credentials for whatever
+    site the cookies belong to - anyone who can read it can act as the
+    logged-in user. It's written with the process' default file
+    permissions (typically world/group-readable on POSIX), so we lock
+    it down to the owner only right after writing, best-effort: a
+    permissions failure here shouldn't block the save, since the file
+    still works for its intended purpose without it, just less safely.
+    """
+    lines = ["# Netscape HTTP Cookie File", ""]
+    skipped = 0
+    for c in cookies:
+        domain = c.get("domain", "")
+        http_only = bool(c.get("http_only"))
+        path_ = c.get("path") or "/"
+        secure = "TRUE" if c.get("secure") else "FALSE"
+        expiry = int(c.get("expiry") or 0)
+        name = c.get("name", "")
+        value = c.get("value", "")
+
+        # M17: reject any field containing a tab, newline, or carriage
+        # return. The Netscape format is tab-separated with newline-
+        # separated rows, so a tab or newline inside a cookie value
+        # would corrupt the file for every cookie after it (and, in
+        # the value case, could inject a fake cookie row). Real
+        # cookies can't contain these characters per RFC 6265; anything
+        # that does is malformed input, and skipping it is strictly
+        # better than writing a corrupt file.
+        if any("\t" in f or "\n" in f or "\r" in f
+               for f in (domain, path_, name, value)):
+            skipped += 1
+            continue
+
+        # M17: emit the "#HttpOnly_" prefix that yt-dlp and browsers
+        # use for HttpOnly cookies, so a cookie read back from a file
+        # we wrote round-trips through read_netscape_cookiefile below.
+        domain_line = f"#HttpOnly_{domain}" if http_only else domain
+
+        include_subdomains = "TRUE" if domain.startswith(".") else "FALSE"
+        lines.append("\t".join([
+            domain_line, include_subdomains, path_, secure,
+            str(expiry), name, value,
+        ]))
+
+    if skipped:
+        logging.getLogger("MediaDownloader").warning(
+            f"Skipped {skipped} malformed cookie(s) while writing {path}"
+        )
+    # Create the file with mode 0o600 atomically, rather than opening
+    # it with the process umask (typically 0o644 → world-readable) and
+    # chmod-ing afterwards. The file already contains live cookie
+    # data by the time the first byte is written, so any window where
+    # it exists with the default permissions is a window where another
+    # user on the same machine could read the session.
+    #
+    # os.open(O_CREAT, 0o600) is also subject to the umask on POSIX,
+    # but umask can only *narrow* the mode, never widen it - so the
+    # result is 0o600 or stricter, never 0o644. The chmod below stays
+    # as a belt-and-braces no-op for the POSIX case and the only
+    # mechanism available on Windows (where the mode argument is
+    # largely ignored and ACLs are the real story).
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception:
+        # If os.fdopen itself raised (rare), it never took ownership
+        # of the fd; close it here so we don't leak it. If the write
+        # inside the with-block raised, fdopen has already closed the
+        # fd and this becomes a harmless double-close that we swallow.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    _restrict_to_owner(path)
+
+
+def _restrict_to_owner(path: str) -> None:
+    """Best-effort lock-down of a sensitive file (cookies, saved
+    credentials) to owner-read/write only. No-op on failure - Windows'
+    permission model doesn't map onto POSIX chmod bits the same way,
+    and NTFS ACL surgery isn't worth the complexity for this; POSIX
+    (Linux/macOS, the common case for this app) gets real protection."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def read_netscape_cookiefile(path: str) -> list:
+    """Inverse of write_netscape_cookiefile(). Originally test/tooling-only
+    (yt-dlp reads the file directly, not this app), but cookie_profile_expiry_info()
+    now also uses it to read back a saved profile's cookies for the
+    "this profile's cookies expired on X" check in CookieProfilesDialog -
+    so unlike a pure test helper, a malformed line here can no longer be
+    allowed to blow up with an uncaught exception; it's just skipped
+    (and logged) like any other unreadable row, the same as a truncated
+    or hand-edited cookies.txt someone might have pointed a profile at."""
+    cookies = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line_no, line in enumerate(f, start=1):
+            line = line.rstrip("\n").rstrip("\r")
+            if not line:
+                continue
+
+            # M17: handle the "#HttpOnly_" prefix yt-dlp and browsers
+            # write for HttpOnly cookies. Treating these as comments
+            # (the previous behaviour) dropped every HttpOnly cookie
+            # from the parsed set - including the session cookies the
+            # profile most likely exists to preserve.
+            http_only = False
+            if line.startswith("#HttpOnly_"):
+                http_only = True
+                line = line[len("#HttpOnly_"):]
+            elif line.startswith("#"):
+                continue
+
+            parts = line.split("\t")
+            if len(parts) != 7:
+                continue
+            domain, include_subdomains, path_, secure, expiry, name, value = parts
+            try:
+                expiry_int = int(expiry)
+            except ValueError:
+                logging.getLogger("MediaDownloader").warning(
+                    f"Skipping malformed cookie line {line_no} in {path}: bad expiry {expiry!r}"
+                )
+                continue
+            cookies.append({
+                "domain": domain, "path": path_, "secure": secure == "TRUE",
+                "expiry": expiry_int, "name": name, "value": value,
+                "http_only": http_only,
+            })
+    return cookies
+
+
+def cookie_profile_expiry_info(profile: dict) -> Optional[dict]:
+    """Best-effort expiry summary for a saved cookie profile, used by
+    CookieProfilesDialog to warn "this profile's cookies expired on X"
+    instead of the user only finding out when downloads mysteriously
+    start failing with a login-required error.
+
+    Only "Cookies file..." profiles carry an inspectable expiry - a
+    cookiesfrombrowser profile reads live from the browser's own cookie
+    store at download time, so there's nothing fixed to report here.
+
+    Returns None when there's nothing to say (browser-sourced profile,
+    unreadable/missing file, or a file with no persistent cookies -
+    session-only cookies are expiry=0 and are excluded, since a 0 isn't
+    "expired", it's "not time-limited"). Otherwise returns:
+        {"expired": bool, "earliest_expiry": int (unix ts)}
+    where earliest_expiry is the soonest expiration among any of the
+    profile's persistent cookies (the whole session typically breaks
+    once its *first* required cookie expires, not its last).
+    """
+    if not profile or profile.get("source") != "Cookies file...":
+        return None
+    path = profile.get("file_path")
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        cookies = read_netscape_cookiefile(path)
+    except (OSError, UnicodeDecodeError):
+        return None
+
+    expiries = [c["expiry"] for c in cookies if c.get("expiry")]
+    if not expiries:
+        return None
+
+    import time as _time
+    earliest = min(expiries)
+    return {"expired": earliest <= _time.time(), "earliest_expiry": earliest}
+
+
+def check_yt_dlp() -> tuple:
+    try:
+        version = getattr(yt_dlp.version, "__version__", None) or "unknown version"
+        return True, f"Version {version}"
+    except Exception as e:
+        return False, f"Imported, but version check failed: {clean_error_text(str(e))}"
+
+
+def check_ffmpeg() -> tuple:
+    bundled = find_bundled_ffmpeg()
+    if bundled:
+        return True, f"Bundled ({bundled})"
+    system_path = shutil.which("ffmpeg")
+    if system_path:
+        return True, f"System install ({system_path})"
+    return False, "Not found - merging video+audio, remuxing, and MP3/M4A conversion won't work"
+
+
+def check_deno() -> tuple:
+    if os.path.isfile(deno_path):
+        return True, f"Bundled ({deno_path})"
+    system_path = shutil.which("deno")
+    if system_path:
+        return True, f"System install ({system_path})"
+    return False, "Not installed - only affects sites that need JS execution to resolve a link"
+
+
+def check_aria2c() -> tuple:
+    bundled = find_bundled_aria2c()
+    if bundled:
+        return True, f"Bundled ({bundled})"
+    system_path = shutil.which("aria2c")
+    if system_path:
+        return True, f"System install ({system_path})"
+    return False, "Not installed - only affects the 'Use aria2c' speed option; native downloads still work"
+
+
+def check_folder_writable(folder_path: str) -> tuple:
+    try:
+        folder = Path(folder_path)
+        folder.mkdir(parents=True, exist_ok=True)
+        probe = folder / f".ytdlp_gui_write_test_{os.getpid()}.tmp"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True, f"Writable ({folder})"
+    except Exception as e:
+        return False, f"Can't write to {folder_path}: {clean_error_text(str(e))}"
+
+
+def run_dependency_checks(folder_path: str) -> list:
+    yt_dlp_ok, yt_dlp_detail = check_yt_dlp()
+    ffmpeg_ok, ffmpeg_detail = check_ffmpeg()
+    deno_ok, deno_detail = check_deno()
+    aria2c_ok, aria2c_detail = check_aria2c()
+    folder_ok, folder_detail = check_folder_writable(folder_path)
+    return [
+        {"name": "yt-dlp", "ok": yt_dlp_ok, "detail": yt_dlp_detail, "required": True},
+        {"name": "ffmpeg", "ok": ffmpeg_ok, "detail": ffmpeg_detail, "required": True},
+        {"name": "Deno", "ok": deno_ok, "detail": deno_detail, "required": False},
+        {"name": "aria2c", "ok": aria2c_ok, "detail": aria2c_detail, "required": False},
+        {"name": "Download folder", "ok": folder_ok, "detail": folder_detail, "required": True},
+    ]
+
+
+def _diagnostic_result(name: str, check, required: bool = True) -> dict:
+    try:
+        ok, detail = check()
+        return {"name": name, "ok": bool(ok), "detail": str(detail), "required": required}
+    except Exception as error:
+        return {"name": name, "ok": False, "detail": clean_error_text(str(error)), "required": required}
+
+
+def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
+    request = urllib.request.Request(
+        url, method="GET", headers={"User-Agent": "MediaDownloader-Diagnostics/1.0", "Range": "bytes=0-0"},
+    )
+    try:
+        response = (opener or urllib.request).urlopen(request, timeout=timeout)
+        with response:
+            status = getattr(response, "status", 200)
+            return status < 500, f"HTTP {status}; connected to {response.geturl()}"
+    except urllib.error.HTTPError as error:
+        return error.code < 500, f"HTTP {error.code}; server responded at {error.geturl()}"
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
+        return False, clean_error_text(str(error))
+
+
+def _check_binary_version(binary: Optional[str], args: list, label: str) -> Tuple[bool, str]:
+    if not binary:
+        return False, f"{label} executable not found"
+    try:
+        result = subprocess.run([binary, *args], capture_output=True, text=True, timeout=8, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return False, clean_error_text(str(error))
+    output = (result.stdout or result.stderr).strip().splitlines()
+    detail = output[0] if output else f"Exited with code {result.returncode}"
+    return result.returncode == 0, detail[:300]
+
+
+def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: Optional[dict] = None,
+                          website_url: str = "https://www.youtube.com/",
+                          selected_tests: Optional[list] = None) -> list:
+    cookie_opts = cookie_opts or {}
+    selected = set(selected_tests) if selected_tests is not None else None
+    results = []
+
+    def add(name: str, check, required: bool = True) -> None:
+        if selected is not None and name not in selected:
+            results.append({"name": name, "ok": None, "detail": "Not run", "required": required, "skipped": True})
+        else:
+            results.append(_diagnostic_result(name, check, required))
+
+    # Route the two HTTP-based connectivity checks through the same
+    # opener the app actually uses for downloads, so a user whose only
+    # route to the internet is a configured proxy doesn't see
+    # "Internet: FAIL" in diagnostics while downloads work fine.
+    #
+    # Previously these went direct regardless of the proxy setting -
+    # the "Proxy test" that follows was the *only* check that used the
+    # proxy, which meant the diagnostic was really testing the direct
+    # path and reporting failure for a working proxy-only setup.
+    proxy_opener = build_proxy_opener(proxy)
+
+    add("Internet test", lambda: _probe_url(
+        "https://connectivitycheck.gstatic.com/generate_204",
+        opener=proxy_opener,
+    ))
+
+    def dns_check():
+        # DNS resolution is deliberately still done on the system
+        # resolver, not through the proxy: HTTP proxies get a hostname
+        # and resolve it themselves, so if this fails but the checks
+        # below succeed, the fix is on the resolver side (VPN, hosts
+        # file, corporate DNS), not the proxy.
+        addresses = sorted({record[4][0] for record in socket.getaddrinfo("www.youtube.com", 443, type=socket.SOCK_STREAM)})
+        return bool(addresses), ", ".join(addresses[:4]) or "No addresses returned"
+
+    add("DNS test", dns_check)
+    add("Website reachability test", lambda: _probe_url(website_url, opener=proxy_opener))
+
+    if proxy:
+        def proxy_check():
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+            return _probe_url("https://www.youtube.com/", opener=opener)
+        add("Proxy test", proxy_check, required=False)
+    else:
+        add("Proxy test", lambda: (True, "Skipped: no proxy is configured"), required=False)
+        results[-1]["skipped"] = True
+
+    if cookie_opts:
+        def cookie_check():
+            from yt_dlp.cookies import load_cookies
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+                jar = load_cookies(cookie_opts.get("cookiefile"), cookie_opts.get("cookiesfrombrowser"), ydl)
+                return True, f"Loaded {len(jar)} cookie(s) without making a site request"
+        add("Cookie test", cookie_check, required=False)
+    else:
+        add("Cookie test", lambda: (True, "Skipped: no cookie source is configured"), required=False)
+        results[-1]["skipped"] = True
+
+    add("yt-dlp test", check_yt_dlp)
+    add("FFmpeg test", lambda: _check_binary_version(
+        find_bundled_ffmpeg() or shutil.which("ffmpeg"), ["-version"], "FFmpeg",
+    ))
+    # FFprobe lives in the same bundle as ffmpeg but is resolved
+    # independently (it can be present without ffmpeg, or vice versa) -
+    # see find_bundled_ffprobe()'s note.
+    ffprobe = find_bundled_ffprobe() or shutil.which("ffprobe")
+    add("FFprobe test", lambda: _check_binary_version(ffprobe, ["-version"], "FFprobe"))
+    add("aria2c test", lambda: _check_binary_version(find_aria2c(), ["--version"], "aria2c"), required=False)
+    deno_binary = deno_path if os.path.isfile(deno_path) else shutil.which("deno")
+    add("Deno test", lambda: _check_binary_version(deno_binary, ["--version"], "Deno"), required=False)
+    add("Download folder", lambda: check_folder_writable(folder_path))
+    return results
+
+
+def build_aria2c_ydl_options(enabled: bool, connections: int) -> dict:
+    """Returns the yt-dlp options dict that routes downloads through
+    aria2c, or {} if the feature is off or no aria2c binary can be found
+    (bundled or on PATH) - callers should treat an empty dict as "fell
+    back to the native downloader" rather than an error.
+
+    Only http/https protocols are routed to aria2c. DASH/HLS fragments
+    are deliberately left on yt-dlp's native downloader: aria2c doesn't
+    handle fragmented/segmented streams well, and those already get
+    parallelized via concurrent_fragment_downloads. aria2c's value-add
+    is specifically splitting a single progressive file into multiple
+    ranged connections, which the native downloader (aside from
+    http_chunk_size's sequential chunking) doesn't do.
+    """
+    if not enabled:
+        return {}
+    exe = find_aria2c()
+    if not exe:
+        return {}
+
+    connections = max(1, min(int(connections), 16))
+
+    return {
+        "external_downloader": {"http": exe, "https": exe},
+        "external_downloader_args": {
+            "aria2c": [
+                f"--max-connection-per-server={connections}",
+                f"--split={connections}",
+                "--min-split-size=1M",
+                "--max-tries=5",
+                "--retry-wait=2",
+                # With stdout captured for queue progress, aria2c no longer
+                # redraws its TTY status line; periodic summaries keep its
+                # byte/speed/ETA information available to the adapter.
+                "--summary-interval=1",
+                "--console-log-level=warn",
+            ]
+        },
+    }
+
+
+_ENTRY_URL_TEMPLATES = {
+    "youtube": "https://www.youtube.com/watch?v={id}",
+    "vimeo": "https://vimeo.com/{id}",
+    "soundcloud": "https://soundcloud.com/{id}",
+    "dailymotion": "https://www.dailymotion.com/video/{id}",
+    "twitch": "https://www.twitch.tv/videos/{id}",
+}
+
+
+def resolve_entry_url(entry: dict) -> Optional[str]:
+    for key in ("webpage_url", "url", "original_url"):
+        val = entry.get(key)
+        if val and str(val).startswith(("http://", "https://")):
+            return val
+
+    vid = entry.get("id")
+    if not vid:
+        return None
+
+    extractor = (entry.get("ie_key") or entry.get("extractor") or "").lower()
+    for name, template in _ENTRY_URL_TEMPLATES.items():
+        if name in extractor:
+            return template.format(id=vid)
+
+    return None
+
+
+def resolve_outtmpl_for_entry(template: str, index: int) -> str:
+    def _sub(match):
+        width = match.group(1)
+        width = int(width) if width else 1
+        return f"{index:0{width}d}"
+    return re.sub(r"%\(playlist_index\)0?(\d*)d", _sub, template)
+
+
+def format_upload_date(raw) -> str:
+    if not raw or len(str(raw)) != 8:
+        return "Unknown"
+    raw = str(raw)
+    return f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
+
+
+def format_duration(seconds) -> str:
+    if not seconds:
+        return "Unknown"
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def format_count(n) -> str:
+    if n is None:
+        return "Unknown"
+    try:
+        return f"{int(n):,}"
+    except (ValueError, TypeError):
+        return str(n)
+
+
+def format_speed(bytes_per_sec) -> str:
+    if not bytes_per_sec:
+        return "-"
+    val = float(bytes_per_sec)
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+        if val < 1024:
+            return f"{val:.1f} {unit}"
+        val /= 1024
+    return f"{val:.1f} TB/s"
+
+
+# Multiplier per suffix for parse_speed. Binary units (1024-based) to
+# match format_speed above and SPEED_LIMIT_MAP in constants - using
+# decimal units here would make a "1M" custom limit 976 KB/s instead
+# of 1 MB/s and disagree with every other size in the app.
+_SPEED_UNIT_MULTIPLIERS = {
+    "": 1024,          # bare number = KB/s (matches the old field's behaviour)
+    "B": 1,
+    "K": 1024, "KB": 1024, "KIB": 1024,
+    "M": 1024 ** 2, "MB": 1024 ** 2, "MIB": 1024 ** 2,
+    "G": 1024 ** 3, "GB": 1024 ** 3, "GIB": 1024 ** 3,
+    "T": 1024 ** 4, "TB": 1024 ** 4, "TIB": 1024 ** 4,
+}
+# Number, optional unit letters, optional "/s" or "/sec". The slash
+# suffix is accepted so a user who pastes "1.5 M/s" (with a space, or
+# copying from a speedtest result) isn't silently rejected.
+_SPEED_RE = re.compile(
+    r"^\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)\s*(?:/\s*s(?:ec)?)?\s*$"
+)
+
+
+def parse_speed(text: str) -> Optional[int]:
+    """Parse a user-entered speed-limit string into bytes/sec.
+
+    Accepts:
+      "500"      -> 512000    (bare number = KB/s, matching the field's
+                               documented default unit)
+      "500K"     -> 512000
+      "500KB"    -> 512000
+      "1.5M"     -> 1572864   (the reported bug: this used to be
+                               rejected as unparseable)
+      "1,5M"     -> 1572864   (comma as decimal separator)
+      "2G"       -> 2147483648
+      "512B"     -> 512       (explicit bytes, for very small caps)
+      "1.5 M/s"  -> 1572864   (whitespace and trailing "/s" tolerated)
+      ""         -> None      (empty = no custom value)
+      "banana"   -> None
+
+    Returns None for empty input, unparseable text, zero, or a negative
+    value. Callers uniformly treat None as "no rate limit", which means
+    an invalid custom value degrades to unlimited rather than crashing
+    the download - the widget shows a red border to make the problem
+    visible (queue_widget._on_custom_speed_changed).
+
+    Binary (1024-based) multipliers, not decimal: a "1M" limit must
+    mean the same thing here as it does in format_speed and in
+    SPEED_LIMIT_MAP's "1 MB/s" entry, or a user comparing the two
+    would see numbers that don't quite line up."""
+    if not isinstance(text, str):
+        return None
+    match = _SPEED_RE.match(text)
+    if match is None:
+        return None
+    number_text = match.group(1).replace(",", ".")
+    try:
+        number = float(number_text)
+    except ValueError:
+        return None
+    if number <= 0:
+        return None
+    unit = match.group(2).upper()
+    # Bare number has no unit; "" is in the map as the KB/s default.
+    multiplier = _SPEED_UNIT_MULTIPLIERS.get(unit)
+    if multiplier is None:
+        return None
+    return int(number * multiplier)
+
+
+def format_eta(seconds) -> str:
+    if seconds is None:
+        return "-"
+    seconds = int(seconds)
+    m, s = divmod(seconds, 60)
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def format_size(size) -> str:
+    if not size:
+        return "Unknown"
+    size = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024:
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def format_bytes_progress(downloaded, total) -> str:
+    """'384.0 MB / 465.0 MB' for an in-flight download; just the
+    downloaded amount when the total isn't known (live/unsized streams);
+    empty string before any bytes have arrived."""
+    if not downloaded:
+        return ""
+    if total:
+        return f"{format_size(downloaded)} / {format_size(total)}"
+    return format_size(downloaded)
+
+
+def parse_language_list(text: str) -> list:
+    """'en, es;fr' -> ['en', 'es', 'fr']. Splits on commas, semicolons
+    and whitespace, drops blanks and repeats (keeping first-seen order).
+    yt-dlp's own patterns ('en.*', '-live_chat') pass through untouched
+    since they contain none of those separators."""
+    seen = []
+    for part in re.split(r"[,;\s]+", text or ""):
+        if part and part not in seen:
+            seen.append(part)
+    return seen
+
+
+def format_language_list(codes) -> str:
+    return ",".join(codes)
+
+
+def source_audio_family(fmt: Optional[dict]) -> Optional[str]:
+    """Codec family ('aac', 'opus', 'vorbis', 'flac', 'mp3', 'wav') of a
+    yt-dlp audio format dict, or None if it can't be told. Prefers the
+    reported acodec; falls back to the container extension, except for
+    .webm, which could hold Opus or Vorbis and so stays unknown."""
+    if not fmt:
+        return None
+    acodec = (fmt.get("acodec") or "").lower()
+    ext = (fmt.get("ext") or "").lower()
+    if acodec.startswith("mp4a") or acodec == "aac":
+        return "aac"
+    if acodec.startswith("opus"):
+        return "opus"
+    if acodec.startswith("vorbis"):
+        return "vorbis"
+    if acodec == "flac":
+        return "flac"
+    if acodec.startswith("mp3"):
+        return "mp3"
+    if acodec.startswith("pcm") or ext == "wav":
+        return "wav"
+    return {
+        "m4a": "aac", "aac": "aac", "opus": "opus", "ogg": "vorbis",
+        "flac": "flac", "mp3": "mp3", "wav": "wav",
+    }.get(ext)
+
+
+def build_audio_postprocessor(output_format: str, bitrate_label: str,
+                               source_fmt: Optional[dict] = None) -> Optional[dict]:
+    """The FFmpegExtractAudio postprocessor for an audio-only download,
+    or None when nothing should be converted ("Auto" keeps the source
+    audio exactly as downloaded).
+
+    A bitrate is only passed for lossy targets, only when one was
+    actually chosen (not "Auto"), and only when the source is a
+    *different* codec family - if the source is already in the target
+    family (say Opus source -> Opus target) yt-dlp can copy the stream,
+    and forcing a bitrate would just re-encode lossy audio for a worse
+    result at no benefit."""
+    codec = AUDIO_FORMAT_CODEC.get(output_format)
+    if codec is None:
+        return None
+    pp = {"key": "FFmpegExtractAudio", "preferredcodec": codec}
+    if output_format in AUDIO_FORMATS_WITH_BITRATE:
+        digits = re.match(r"\s*(\d+)", bitrate_label or "")
+        same_family = source_audio_family(source_fmt) == AUDIO_FORMAT_FAMILY[output_format]
+        if digits and not same_family:
+            pp["preferredquality"] = digits.group(1)
+    return pp
+
+
+_CLIP_PLAIN_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+def parse_clip_time(text: str) -> Optional[float]:
+    """Parse 'hh:mm:ss', 'mm:ss', or plain seconds into seconds.
+
+    Returns None for empty or invalid input.
+
+    M14: the previous implementation accepted several malformed inputs
+    it should have rejected:
+      * "1e3" was accepted as 1000.0 - Python's float() reads
+        scientific notation, which is not a time format.
+      * "1:60:00" was accepted as 7200.0 - the minute field was only
+        checked for non-negativity, not for the 0-59 range.
+      * Any number of colon-separated parts was accepted, so
+        "1:2:3:4:5" produced a nonsense result.
+
+    The parser is now strict:
+      * no colon: non-negative plain seconds
+      * one colon: mm:ss (seconds < 60)
+      * two colons: hh:mm:ss (minutes < 60, seconds < 60)
+      * anything else: None
+    """
+    text = (text or "").strip()
+    if not text:
+        return None
+
+    if ":" not in text:
+        if not _CLIP_PLAIN_NUMBER_RE.match(text):
+            return None
+        try:
+            value = float(text)
+        except ValueError:
+            return None
+        return value if value >= 0 else None
+
+    parts = text.split(":")
+    if len(parts) not in (2, 3):
+        return None
+
+    stripped_parts = [p.strip() for p in parts]
+    if any(not _CLIP_PLAIN_NUMBER_RE.match(p) for p in stripped_parts):
+        return None
+    try:
+        numbers = [float(p) for p in stripped_parts]
+    except ValueError:
+        return None
+
+    if len(parts) == 3:
+        hours, minutes, seconds = numbers
+        if minutes >= 60 or seconds >= 60:
+            return None
+        return hours * 3600 + minutes * 60 + seconds
+
+    # mm:ss - allow minutes > 59 as a practical convenience, but
+    # seconds must be < 60.
+    minutes, seconds = numbers
+    if seconds >= 60:
+        return None
+    return minutes * 60 + seconds
+
+
+def validate_clip(start_text: str, end_text: str) -> Tuple[bool, str]:
+    """Validate a clip range entered in the options panel.
+
+    Returns (ok, error_message). Checks:
+      * each non-blank side parses cleanly via parse_clip_time
+      * the resulting range is non-empty (end > start)
+      * the start side, if blank, defaults to 0.0 (start of video)
+      * the end side, if blank, means "to end of video"
+
+    Used by main.py before enqueue (to refuse the batch with a clear
+    dialog instead of silently downloading the whole video) and by
+    persistence.validate_settings (to fall back to defaults rather
+    than store a value the parser will reject on next load)."""
+    start_text = (start_text or "").strip()
+    end_text = (end_text or "").strip()
+
+    start = 0.0
+    if start_text:
+        start = parse_clip_time(start_text)
+        if start is None:
+            return False, f"Invalid start time: {start_text!r}"
+
+    if end_text:
+        end = parse_clip_time(end_text)
+        if end is None:
+            return False, f"Invalid end time: {end_text!r}"
+        if end <= start:
+            return False, f"End time ({end}s) must be after start time ({start}s)"
+
+    return True, ""
+
+
+def check_link_status(url, cookie_opts=None):
+    try:
+        selected_video_ids = parse_qs(urlparse(url).query).get("v", [])
+        selected_video_id = selected_video_ids[0] if selected_video_ids else None
+        base_opts = {
+            "quiet": True, "no_warnings": True, "logger": QuietLogger(),
+            **resolve_optional_ydl_extras(),
+            **(cookie_opts or {}),
+        }
+        with yt_dlp.YoutubeDL({**base_opts, "extract_flat": True}) as ydl:
+            flat_info = ydl.extract_info(url, download=False)
+            if (
+                flat_info.get("_type") == "url"
+                and flat_info.get("url")
+                and flat_info["url"] != url
+            ):
+                flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
+
+        is_playlist = flat_info.get("_type") == "playlist" or "entries" in flat_info
+        selected_video_entry = None
+
+        if is_playlist:
+            flat_entries = list(flat_info.get("entries") or [])
+            if selected_video_id:
+                selected_video_entry = next(
+                    (entry for entry in flat_entries if str(entry.get("id")) == selected_video_id),
+                    None,
+                )
+            playlist_count = len(flat_entries)
+            playlist_id = flat_info.get("id")
+            durations = [e.get("duration") for e in flat_entries if e.get("duration")]
+            total_duration = (
+                sum(durations) if durations and len(durations) == len(flat_entries) else None
+            )
+            first_titles = [e.get("title") or "Untitled" for e in flat_entries[:5]]
+
+            sample = {}
+            sample_entry = selected_video_entry or (flat_entries[0] if flat_entries else None)
+            if sample_entry:
+                first_url = resolve_entry_url(sample_entry)
+                if first_url:
+                    try:
+                        with yt_dlp.YoutubeDL(base_opts) as ydl2:
+                            sample = ydl2.extract_info(first_url, download=False) or {}
+                    except Exception:
+                        sample = {}
+            display_info = flat_info
+            formats = sample.get("formats", [])
+            entries = flat_entries
+        else:
+            playlist_count = None
+            playlist_id = None
+            total_duration = None
+            first_titles = []
+            sample = flat_info
+            display_info = flat_info
+            formats = flat_info.get("formats", [])
+            entries = None
+
+        website = display_info.get("extractor_key") or display_info.get("extractor")
+        if not website:
+            website = urlparse(url).netloc or "Unknown"
+
+        resolutions = set()
+        audio_formats = []
+        for fmt in formats:
+            height = fmt.get("height")
+            if height is not None and fmt.get("vcodec") != "none":
+                resolutions.add(height)
+            if fmt.get("vcodec") == "none" and fmt.get("acodec") != "none":
+                audio_formats.append(fmt)
+        audio_formats = dedupe_audio_formats(audio_formats)
+
+        manual_subs = set(sample.get("subtitles", {}).keys())
+        auto_subs = set(sample.get("automatic_captions", {}).keys())
+        subtitle_langs = sorted(manual_subs | auto_subs)
+
+        return {
+            "valid": True,
+            "is_playlist": is_playlist,
+            "url_type": detect_url_type(url, sample or flat_info),
+            "playlist_count": playlist_count,
+            "playlist_id": playlist_id,
+            "selected_video_id": selected_video_id,
+            "selected_video_entry": selected_video_entry,
+            "total_duration": total_duration,
+            "first_titles": first_titles,
+            "entries": entries,
+            "website": website,
+            "video_id": sample.get("id"),
+            "like_count": sample.get("like_count"),
+            "upload_date": sample.get("upload_date"),
+            "resolutions": sorted(resolutions, reverse=True),
+            "formats": formats,
+            "audio_formats": audio_formats,
+            "subtitle_langs": subtitle_langs,
+            "info": display_info,
+        }
+
+    except yt_dlp.utils.DownloadError as e:
+        return {"valid": False, "error": clean_error_text(str(e))}
+    except Exception as e:
+        return {"valid": False, "error": f"Unexpected error: {clean_error_text(str(e))}"}
+
+
+def audio_label(fmt: dict) -> str:
+    bitrate = fmt.get("abr")
+    bitrate_text = f"{bitrate:.0f} kbps" if bitrate else "Unknown bitrate"
+    return f"{bitrate_text} ({fmt.get('ext', 'unknown')})"
+
+
+_VCODEC_LABELS = (
+    (("avc1", "h264"), "H.264"),
+    (("vp9", "vp09"), "VP9"),
+    (("vp8", "vp08"), "VP8"),
+    (("av01", "av1"), "AV1"),
+    (("hev1", "hvc1", "h265", "hevc"), "HEVC"),
+)
+
+
+def simplify_vcodec(vcodec: str) -> Optional[str]:
+    if not vcodec or vcodec == "none":
+        return None
+    v = vcodec.lower()
+    for prefixes, label in _VCODEC_LABELS:
+        if v.startswith(prefixes):
+            return label
+    return vcodec.split(".")[0].upper()
+
+
+def format_bitrate(kbps) -> Optional[str]:
+    if not kbps:
+        return None
+    kbps = float(kbps)
+    if kbps >= 1000:
+        return f"{kbps / 1000:.1f} Mbps"
+    return f"{kbps:.0f} kbps"
+
+
+def is_hdr_format(fmt: dict) -> bool:
+    dynamic_range = (fmt.get("dynamic_range") or "").upper()
+    if dynamic_range and dynamic_range != "SDR":
+        return True
+    return "HDR" in (fmt.get("format_note") or "").upper()
+
+
+def build_video_format_label(fmt: dict) -> str:
+    parts = []
+    height = fmt.get("height")
+    parts.append(f"{height}p" if height else (fmt.get("format_note") or "Unknown"))
+
+    fps = fmt.get("fps")
+    if fps:
+        parts.append(f"{int(fps)} FPS")
+
+    codec = simplify_vcodec(fmt.get("vcodec"))
+    if codec:
+        parts.append(f"{codec} HDR" if is_hdr_format(fmt) else codec)
+
+    bitrate = format_bitrate(fmt.get("tbr") or fmt.get("vbr"))
+    if bitrate:
+        parts.append(bitrate)
+
+    return " \u2022 ".join(parts)
+
+
+def build_video_format_map(formats: list) -> "OrderedDict":
+    video_formats = [
+        f for f in formats
+        if f.get("vcodec") and f.get("vcodec") != "none" and f.get("height")
+    ]
+    video_formats.sort(
+        key=lambda f: (f.get("height") or 0, f.get("tbr") or f.get("vbr") or 0, f.get("fps") or 0),
+        reverse=True,
+    )
+
+    base_labels = [build_video_format_label(f) for f in video_formats]
+    counts = {}
+    for label in base_labels:
+        counts[label] = counts.get(label, 0) + 1
+
+    mapping = OrderedDict()
+    for fmt, label in zip(video_formats, base_labels):
+        fmt_id = fmt.get("format_id", "")
+        display = f"{label} [{fmt_id}]" if counts[label] > 1 else label
+        mapping[display] = {
+            "format_id": fmt_id,
+            "needs_audio": fmt.get("acodec") in (None, "none"),
+            "filesize": fmt.get("filesize") or fmt.get("filesize_approx"),
+            "height": fmt.get("height"),
+        }
+    return mapping
+
+
+def build_audio_format_map(audio_formats: list) -> "OrderedDict":
+    base_labels = [audio_label(fmt) for fmt in audio_formats]
+    counts = {}
+    for label in base_labels:
+        counts[label] = counts.get(label, 0) + 1
+
+    mapping = OrderedDict()
+    for fmt, label in zip(audio_formats, base_labels):
+        fmt_id = fmt.get("format_id", "")
+        display = f"{label} [{fmt_id}]" if counts[label] > 1 else label
+        mapping[display] = fmt_id
+    return mapping
+
+
+def dedupe_audio_formats(audio_formats: list) -> list:
+    """YouTube (and some other sites) list the same audio track multiple
+    times across HLS/DASH/progressive manifests, often with abr missing
+    on the HLS copies. Keep one representative format per (ext, rounded
+    bitrate) group - preferring the copy that actually has a known
+    bitrate and/or filesize - so the quality dropdown and info panel
+    don't show 20+ near-identical "Unknown bitrate" entries."""
+    best_by_key: "OrderedDict[tuple, dict]" = OrderedDict()
+    for fmt in audio_formats:
+        abr = fmt.get("abr")
+        ext = fmt.get("ext", "unknown")
+        key = (ext, round(abr / 5) * 5 if abr else None)
+        existing = best_by_key.get(key)
+        if existing is None:
+            best_by_key[key] = fmt
+            continue
+        existing_score = (existing.get("abr") is not None, bool(existing.get("filesize") or existing.get("filesize_approx")))
+        candidate_score = (fmt.get("abr") is not None, bool(fmt.get("filesize") or fmt.get("filesize_approx")))
+        if candidate_score > existing_score:
+            best_by_key[key] = fmt
+
+    deduped = list(best_by_key.values())
+    known_exts = {f.get("ext") for f in deduped if f.get("abr") is not None}
+    deduped = [
+        f for f in deduped
+        if f.get("abr") is not None or f.get("ext") not in known_exts
+    ]
+    deduped.sort(key=lambda f: f.get("abr") or 0, reverse=True)
+    return deduped
+
+
+def video_format_selector(quality_value: str, fps: Optional[int] = None,
+                           vcodec_label: Optional[str] = None,
+                           acodec_label: Optional[str] = None,
+                           max_vbr: Optional[int] = None) -> str:
+    """Builds a yt-dlp format-selector string for Simple-mode video
+    downloads. fps/vcodec_label/acodec_label are the friendly filter
+    dropdowns next to the Resolution combo (video_tab.py) - each is
+    "Any"/None unless the person actually narrowed it down, and each
+    just appends one more yt-dlp filter clause rather than requiring an
+    exact enumerated format_id the way Advanced mode or the Format
+    Explorer do. That makes this robust across sites/formats it's never
+    seen (unlike picking a specific format_id, a filter clause that
+    matches nothing just falls through to yt-dlp's own "best" fallback),
+    at the cost of not guaranteeing an exact match exists.
+
+    Note the "<=?" (rather than "<=") on the fps and vbr clauses.
+    yt-dlp treats a bare comparison against a field the format doesn't
+    report as a *failure* of that filter, so on sites whose video
+    streams don't publish fps and/or vbr, filtering on either silently
+    excluded every matching format and ended in "Requested format is
+    not available" - despite there being perfectly good streams below
+    the cap. The trailing "?" flips that so a missing field passes the
+    filter: it means "≤ N, or unknown", which is what a user typing a
+    cap actually intends (they want to avoid *known*-too-fast/too-big
+    formats, not to require the metadata to exist).
+
+    The height clause is deliberately left as a bare "<=" because real
+    video formats always report a height, and both sides of the "/"
+    already scope it to a stream type (video / combined) where that
+    field is guaranteed present. Same for the "vcodec^=" / "acodec^="
+    prefixes, which the surrounding bestvideo / bestaudio selectors
+    guarantee are always present.
+    """
+    height = None
+    if quality_value and quality_value != "Best":
+        try:
+            height = int(str(quality_value).rstrip("p"))
+        except ValueError:
+            height = None
+
+    video_clauses = []
+    audio_clauses = []
+    if height is not None:
+        video_clauses.append(f"height<={height}")
+        audio_clauses.append(f"height<={height}")
+    if fps:
+        # <=? : "at most N, or unknown" - see docstring.
+        video_clauses.append(f"fps<=?{int(fps)}")
+    if max_vbr:
+        # <=? : "at most N, or unknown" - see docstring.
+        video_clauses.append(f"vbr<=?{int(max_vbr)}")
+        audio_clauses.append(f"vbr<=?{int(max_vbr)}")
+    vcodec_prefix = VCODEC_SELECTOR_PREFIX.get(vcodec_label or "")
+    if vcodec_prefix:
+        video_clauses.append(f"vcodec^={vcodec_prefix}")
+    # acodec_prefix is only applied to the "bestaudio" side of the split
+    # below, not the combined-format fallback - a combined format's
+    # audio codec isn't filterable the same way without risking zero
+    # matches for a video whose "best" fallback never gets used anyway.
+    acodec_prefix = ACODEC_SELECTOR_PREFIX.get(acodec_label or "")
+    video_part = "bestvideo" + ("[" + "][".join(video_clauses) + "]" if video_clauses else "")
+    audio_part = "bestaudio" + (f"[acodec^={acodec_prefix}]" if acodec_prefix else "")
+    fallback_part = "best" + ("[" + "][".join(audio_clauses) + "]" if audio_clauses else "")
+    return f"{video_part}+{audio_part}/{fallback_part}"
+
+
+def available_video_bitrate_values(formats: list) -> list:
+    """Distinct video bitrates in kb/s, ordered from highest to lowest."""
+    values = {
+        int(round(float(fmt.get("vbr") or fmt.get("tbr"))))
+        for fmt in formats
+        if fmt.get("vcodec") not in (None, "none") and (fmt.get("vbr") or fmt.get("tbr"))
+    }
+    return sorted((value for value in values if value > 0), reverse=True)
+
+
+def available_fps_values(formats: list) -> list:
+    """Distinct FPS values actually present among a video's formats,
+    sorted descending - used to populate the friendly FPS filter combo
+    with only options that exist for *this* video, not a fixed generic
+    list that would mostly be dead ends."""
+    values = {int(f["fps"]) for f in formats if f.get("vcodec") not in (None, "none") and f.get("fps")}
+    return sorted(values, reverse=True)
+
+
+def available_vcodec_labels(formats: list) -> list:
+    """Distinct simplified video-codec labels present, in a fixed
+    sensible order (VCODEC_LABELS) rather than whatever order the
+    formats happened to list them in."""
+    from constants import VCODEC_LABELS
+    present = {simplify_vcodec(f.get("vcodec")) for f in formats if f.get("vcodec") not in (None, "none")}
+    return [label for label in VCODEC_LABELS if label in present]
+
+
+def available_acodec_labels(formats: list) -> list:
+    """Distinct simplified audio-codec labels present among a video's
+    audio-bearing formats (video+audio combined, or audio-only)."""
+    from constants import ACODEC_LABELS
+    present = set()
+    for f in formats:
+        family = source_audio_family(f)
+        if family == "aac":
+            present.add("AAC")
+        elif family == "opus":
+            present.add("Opus")
+        elif family == "vorbis":
+            present.add("Vorbis")
+        elif family == "mp3":
+            present.add("MP3")
+    return [label for label in ACODEC_LABELS if label in present]
+
+def build_technical_format_rows(formats: list) -> list:
+    """One row per yt-dlp format for the LinkInfoDialog's Formats tab.
+
+    Different from build_format_explorer_rows: that function is for
+    *picking* a format in the Explorer, so it collapses video and audio
+    codec into a single column. This one keeps them separate so a user
+    browsing "what do I actually get with this stream?" can see at a
+    glance that, say, format 137 is 1080p/30/avc1/with no audio, while
+    format 18 is 360p/30/avc1+aac combined.
+
+    Audio formats still get their own row here (as "Audio only"), which
+    is intentional: the audio tab shows the standalone streams in more
+    detail, but including them in the formats table too keeps the whole
+    picture in one place."""
+    rows = []
+    for f in formats:
+        vcodec = f.get("vcodec")
+        acodec = f.get("acodec")
+        has_video = vcodec not in (None, "none")
+        has_audio = acodec not in (None, "none")
+        if not has_video and not has_audio:
+            continue  # storyboard / metadata-only entries
+
+        row_type = (
+            "video_audio" if (has_video and has_audio)
+            else ("video" if has_video else "audio")
+        )
+        height = f.get("height")
+        tbr = f.get("tbr") or f.get("vbr") or f.get("abr")
+        filesize = f.get("filesize") or f.get("filesize_approx")
+
+        rows.append({
+            "format_id": f.get("format_id", ""),
+            "type": row_type,
+            "resolution": f"{height}p" if height else "—",
+            "height": height or 0,
+            "fps": int(f["fps"]) if f.get("fps") else None,
+            "fps_label": str(int(f["fps"])) if f.get("fps") else "—",
+            "vcodec": simplify_vcodec(vcodec) if has_video else "—",
+            "vcodec_raw": vcodec or "—",
+            "acodec": (
+                {"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis",
+                 "mp3": "MP3", "flac": "FLAC", "wav": "WAV"}
+                .get(source_audio_family(f)) or "—"
+            ) if has_audio else "—",
+            "acodec_raw": acodec or "—",
+            "bitrate": int(tbr) if tbr else 0,
+            "bitrate_label": format_bitrate(tbr) or "—",
+            "size": format_size(filesize) if filesize else "—",
+            "filesize": filesize or 0,
+            "container": (f.get("ext") or "").upper() or "—",
+            "hdr": is_hdr_format(f) if has_video else False,
+            "dynamic_range": (f.get("dynamic_range") or "").upper() or "",
+        })
+
+    rows.sort(key=lambda r: (
+        {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
+        -(r["height"] or 0),
+        -(r["fps"] or 0),
+        -(r["bitrate"] or 0),
+    ))
+    return rows
+
+def build_format_explorer_rows(formats: list) -> list:
+    """One row per yt-dlp format, for the Format Explorer table
+    (dialogs.FormatExplorerDialog): id/type/resolution/fps/codec/
+    bitrate/size/hdr/container, plus whether picking it needs
+    "+bestaudio/best" appended (a video-only stream) to actually
+    produce playable output. Rows are pre-sorted best-first (by
+    resolution, then bitrate) within each type, matching how the
+    existing quality dropdowns already order things."""
+    rows = []
+    for f in formats:
+        vcodec = f.get("vcodec")
+        acodec = f.get("acodec")
+        has_video = vcodec not in (None, "none")
+        has_audio = acodec not in (None, "none")
+        if not has_video and not has_audio:
+            continue  # a handful of sites list "storyboard"/metadata-only entries with neither
+        row_type = "video_audio" if (has_video and has_audio) else ("video" if has_video else "audio")
+        height = f.get("height")
+        rows.append({
+            "format_id": f.get("format_id", ""),
+            "type": row_type,
+            "resolution": f"{height}p" if height else "—",
+            "height": height or 0,
+            "fps": int(f["fps"]) if f.get("fps") else None,
+            "fps_label": str(int(f["fps"])) if f.get("fps") else "\u2014",
+            "vcodec": simplify_vcodec(vcodec) if has_video else "\u2014",
+            "acodec": ({"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3",
+                        "flac": "FLAC", "wav": "WAV"}.get(source_audio_family(f)) or "\u2014") if has_audio else "\u2014",
+            "bitrate": format_bitrate(f.get("tbr") or f.get("vbr") or f.get("abr")) or "—",
+            "size": format_size(f.get("filesize") or f.get("filesize_approx")),
+            "hdr": is_hdr_format(f) if has_video else False,
+            "container": (f.get("ext") or "").upper() or "—",
+            "needs_audio": has_video and not has_audio,
+        })
+    rows.sort(key=lambda r: (
+        {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
+        -(r["height"] or 0), -(r["fps"] or 0),
+    ))
+    return rows
+
+
+def format_selector_for_row(row: dict) -> str:
+    """The yt-dlp format string for a Format Explorer row the person
+    picked: a video-only row needs "+bestaudio/best" appended to
+    actually produce a playable file (mirrors build_video_format_map's
+    "needs_audio" handling), a combined or audio-only row is used as-is."""
+    fmt_id = row["format_id"]
+    return f"{fmt_id}+bestaudio/best" if row.get("needs_audio") else fmt_id
+
+
+def pick_quality_for_target(available_values: list, target: str) -> str:
+    if target == "Best" or target not in VIDEO_QUALITY_PRESETS:
+        return "Best" if "Best" in available_values else available_values[0]
+    try:
+        target_height = int(target.rstrip("p"))
+    except ValueError:
+        return "Best" if "Best" in available_values else available_values[0]
+
+    heights = []
+    for v in available_values:
+        if v == "Best":
+            continue
+        try:
+            heights.append(int(v.rstrip("p")))
+        except ValueError:
+            continue
+
+    at_or_below = [h for h in heights if h <= target_height]
+    if at_or_below:
+        return f"{max(at_or_below)}p"
+    if heights:
+        return f"{min(heights)}p"
+    return "Best" if "Best" in available_values else available_values[0]
+
+
+def estimate_video_size(formats: list, quality_value: str) -> Optional[float]:
+    def fmt_size(fmt):
+        return fmt.get("filesize") or fmt.get("filesize_approx")
+
+    video_only = [f for f in formats if f.get("vcodec") != "none" and f.get("acodec") == "none"]
+    combined = [f for f in formats if f.get("vcodec") != "none" and f.get("acodec") != "none"]
+    audio_only = [f for f in formats if f.get("vcodec") == "none" and f.get("acodec") != "none"]
+
+    if quality_value and quality_value != "Best":
+        try:
+            target_height = int(str(quality_value).rstrip("p"))
+        except ValueError:
+            target_height = None
+        if target_height is not None:
+            video_only = [f for f in video_only if (f.get("height") or 0) <= target_height] or video_only
+            combined = [f for f in combined if (f.get("height") or 0) <= target_height] or combined
+
+    best_video = max((fmt_size(f) or 0 for f in video_only), default=0)
+    best_audio = max((fmt_size(f) or 0 for f in audio_only), default=0)
+    best_combined = max((fmt_size(f) or 0 for f in combined), default=0)
+
+    total = best_video + best_audio
+    total = max(total, best_combined)
+    return total or None
+
+
+def estimate_playlist_total_size(sample_formats: list, quality_value: str, count: int) -> Optional[int]:
+    """Rough total-size estimate for a playlist about to be queued, used
+    by main.py's pre-enqueue "dry run" confirmation. Playlist entries
+    don't carry their own per-format info before they're actually
+    downloaded (only the first video, sampled when the link was
+    checked, does) - so this multiplies that one sample's estimated
+    size by how many entries will actually be queued. It's a rough
+    figure (real videos in the same playlist vary in length/bitrate),
+    which is why the confirmation dialog labels it with a "~".
+    """
+    if count <= 0:
+        return None
+    per_video = estimate_video_size(sample_formats, quality_value)
+    if per_video is None:
+        return None
+    return int(per_video * count)
+
+
+def free_disk_bytes(folder) -> Optional[int]:
+    """Shared with queue_manager.DownloadManager._free_disk_bytes (which
+    keeps its own copy to avoid a circular import) - walks up to the
+    nearest existing ancestor directory in case `folder` itself doesn't
+    exist yet, then reports that filesystem's free space."""
+    path = Path(folder)
+    while not path.exists():
+        if path.parent == path:
+            return None
+        path = path.parent
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def resolve_download_folder(base_folder: Path, folder_structure: str, website: str,
+                             media_type: str, subdirectory_extractor: bool = False) -> Path:
+    """Compute the actual destination folder for a single (non-playlist)
+    download given the chosen auto-organize mode. Playlist downloads
+    are handled separately by resolve_playlist_folder().
+
+    subdirectory_extractor nests everything under a per-site folder
+    first (Downloads/YouTube/...), independent of folder_structure. If
+    folder_structure is already "By website" this is skipped to avoid
+    nesting the same website folder twice.
+    """
+    root = base_folder
+    if subdirectory_extractor:
+        root = root / sanitize_filename(website or "Unknown")
+
+    if folder_structure == "By type (Videos/Audio)":
+        sub = "Audio" if media_type == "audio" else "Videos"
+        return root / sub
+    if folder_structure == "By website" and not subdirectory_extractor:
+        return root / sanitize_filename(website or "Unknown")
+    return root
+
+
+def resolve_playlist_folder(base_folder: Path, playlist_title: str, website: str,
+                             subdirectory_extractor: bool = False,
+                             subdirectory_playlist_title: bool = True) -> Path:
+    """Destination folder for a playlist's entries. Both layers are
+    independently toggleable - Seal calls these SUBDIRECTORY_EXTRACTOR
+    and SUBDIRECTORY_PLAYLIST_TITLE:
+
+      extractor=False, playlist=True  -> Downloads/My Playlist/
+      extractor=True,  playlist=True  -> Downloads/YouTube/My Playlist/
+      extractor=True,  playlist=False -> Downloads/YouTube/
+      extractor=False, playlist=False -> Downloads/  (flat, no grouping)
+    """
+    root = base_folder
+    if subdirectory_extractor:
+        root = root / sanitize_filename(website or "Unknown")
+    if subdirectory_playlist_title:
+        root = root / sanitize_filename(playlist_title or "Playlist")
+    return root
+
+
+def cookie_options_from_profile(profile: dict) -> dict:
+    """Same shape as options_panel's cookie_ydl_options(), but built
+    from a saved cookie profile dict instead of the quick-pick controls."""
+    if not profile:
+        return {}
+    source = profile.get("source")
+    if source == "Cookies file...":
+        path = profile.get("file_path", "")
+        return {"cookiefile": path} if path else {}
+    browser = profile.get("browser")
+    if browser:
+        browser_profile = profile.get("browser_profile") or None
+        return {"cookiesfrombrowser": (browser, browser_profile)}
+    return {}

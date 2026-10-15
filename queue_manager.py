@@ -1,0 +1,2678 @@
+"""
+Queue engine (no UI): item/group lifecycle, scheduling, concurrency
+limits, retries, title-collision avoidance.
+
+Threading note: QueueManager is a QObject living on the GUI thread, and
+DownloadWorker (workers.py) reports back via Qt signals, which Qt
+auto-queues onto the GUI thread. So every method here that mutates
+queue_items/pending_ids/etc. only ever runs on the GUI thread - no lock
+needed. The one exception: DownloadWorker's _progress_hook reads
+cancel_event.is_set()/pause_flag_getter() from inside yt-dlp's own
+download loop, on the worker thread; those reads race benignly with
+GUI-thread writes (see workers.py's DownloadWorker docstring).
+"""
+
+import copy
+import glob
+import itertools
+import math
+import os
+import re
+import shutil
+import threading
+import time
+from collections import deque
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+
+import yt_dlp
+from PySide6.QtCore import QObject, QTimer, Signal, QThreadPool
+
+from i18n import tr
+
+from constants import (
+    ERROR_CATEGORIES,
+    MAX_CONCURRENT_DOWNLOADS_CAP, MIN_FREE_DISK_BYTES, PRIORITY_RANK,
+    RETRY_BACKOFF_BASE_SECONDS, RETRY_CATEGORY_KEYS,
+)
+from persistence import (
+    save_queue_state, load_queue_state, clear_queue_state,
+    _history_safe_options,
+    _scrub_download_settings,
+)
+from utils import categorize_error, sanitize_filename
+from workers import DownloadWorker, run_in_background
+from group_tracker import GroupTracker
+from urllib.parse import urlparse
+
+
+# Strict 24-hour HH:MM. Used both by the runtime "is it time yet?" check
+# and by the public is_valid_schedule_time() that settings validation /
+# the scheduled-start line edit's editingFinished handler call. Kept
+# deliberately stricter than datetime.strptime("%H:%M") - strptime
+# accepts "2:30", "2:3", etc., which would let a half-typed value be
+# treated as a real schedule.
+_SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+# M7: how long a deferred item can sit before _try_start_next is woken
+# again to retry it. "Deferred" means the item couldn't be started in
+# this pass because its domain was at the per-site concurrency limit
+# or its folder was below the free-space floor. Either condition can
+# clear without any event firing (the competing download from the
+# same domain finishes, or the user frees disk space), so a timer
+# guarantees a retry instead of relying on a wake-up that might never
+# come.
+_WAKE_INTERVAL_MS = 30_000
+
+def _verify_downloaded_media(path: str, abort_event=None) -> dict:
+    """Runs on the helper pool. `abort_event` (optional threading.Event)
+    lets the verification subprocess be killed mid-decode - see
+    media_tools.verify_media_file's docstring."""
+    from media_tools import verify_media_file
+    return verify_media_file(path, abort_event=abort_event)
+
+def _container_label(item: dict) -> str:
+    """A short container label for stats and history - "MP4", "MKV",
+    "M4A", etc.
+
+    The item's format_info is yt-dlp's full format string
+    ("137+140 - 1920x1080 (1080p)"), which is useful on the queue card
+    but useless as a stats grouping key: every download ended up its
+    own bar in "Top formats", and the chart was unreadable past about
+    five rows.
+
+    The file extension is the authoritative answer for a successful
+    download - yt-dlp reports the actual output path after merging,
+    remuxing, and conversion. Failures have no file_path, so we fall
+    back to whatever the container option said, then to "Unknown"."""
+    path = item.get("file_path") or ""
+    ext = Path(path).suffix.lstrip(".").upper()
+    if ext:
+        return ext
+    merge = (item.get("options") or {}).get("merge_output_format")
+    if isinstance(merge, str) and merge.strip():
+        return merge.strip().upper()
+    return "Unknown"
+
+def _normalized_domain(url: str) -> str:
+    """Domain for per-site concurrency limits. Empty string for a URL
+    whose host can't be parsed, which is treated as its own bucket by
+    the caller - two unparseable URLs shouldn't be forced to share a
+    slot, since we have no way to know whether they're the same site."""
+    try:
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+    except (ValueError, AttributeError):
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+class QueueManager(QObject):
+    # item_id - widget should call get_item(item_id) for the current snapshot
+    item_added = Signal(str)
+    item_changed = Signal(str)
+    item_removed = Signal(str)
+
+    group_added = Signal(str)
+    group_changed = Signal(str)
+    group_removed = Signal(str)
+
+    # New order of *queued* items (pending_ids) after a manual reorder or
+    # a priority change - widget re-lays-out just the "Queued" rows.
+    queue_reordered = Signal()
+
+    log = Signal(str)
+    summary_changed = Signal()
+    overall_progress_changed = Signal()
+    # True when the whole queue is held by pause_all(); False when it's
+    # released by resume_all(). Distinct from item-level "Paused" status:
+    # items can individually be Queued (new downloads), Paused (their
+    # worker was told to stop), or even Downloading (in the microsecond
+    # before the worker actually reacts) while the queue itself is held.
+    # Widgets use this to show the hold state and to enable a Resume
+    # action even when there are zero Paused items to resume, which is
+    # the case that used to strand the user with no visible way out.
+    queue_paused_changed = Signal(bool)
+
+    # (title, message, success) - widget/main window decides how to show it
+    notify = Signal(str, str, bool)
+
+    # A finished (success or failure) item's history-worthy details, as a
+    # plain dict - {title, website, size, format, status, folder,
+    # file_path, url}. Stage 4 wires this to the history tree; for now
+    # main.py can just accumulate/save it.
+    history_entry = Signal(dict)
+
+    def __init__(self, parent: Optional[QObject] = None):
+        super().__init__(parent)
+
+        self.queue_items: Dict[str, Dict[str, Any]] = {}
+        self.pending_ids: Deque[str] = deque()
+        self.active_count = 0
+        self.active_by_domain: Dict[str, int] = {}
+        self.cancel_events: Dict[str, threading.Event] = {}
+        self.pause_flags: Dict[str, bool] = {}
+        self._id_counter = itertools.count(1)
+        self._reserved_titles: Dict[str, Set[str]] = {}
+        self._groups = GroupTracker(self.queue_items, self.cancel_item, self.remove_item)
+
+        self.max_concurrent = 2
+        self.max_concurrent_per_domain = 2
+        self.scheduled_start = ""  # "HH:MM" or ""
+        # Absolute datetime at which the schedule should fire, or None
+        # when no schedule is armed. Computed by set_scheduled_start()
+        # and restore_schedule_target() from the wall-clock at the
+        # moment the value was set, then fixed until the value changes.
+        # This is what makes "22:00" set at 09:00 stay blocked at 09:00
+        # - a purely time-of-day comparison ("now.time() >= 22:00", or
+        # the previous 12-hour lookback window) can't tell the
+        # difference between "yesterday's 22:00" and "tonight's 22:00".
+        self._schedule_target: Optional[datetime] = None
+        # Global "hold the whole queue" flag, set by pause_all() and
+        # cleared by resume_all(). While True, _try_start_next() refuses
+        # to pull anything off pending_ids, so pausing the last active
+        # download can't silently start a queued one in the slot it just
+        # freed. Individual pause_item()/resume_item() deliberately do
+        # NOT touch this flag - pausing one row is not the same as
+        # pausing the queue, and the scheduler is still free to fill
+        # that row's slot from the queue.
+        self.queue_paused = False
+        self._schedule_blocked = False
+        self._queue_had_work = False
+        # H17: set True by shutdown() before it cancels any active
+        # worker. _complete_download reads it to record an in-flight
+        # cancel as "Paused" (resumable on next launch) instead of
+        # "Canceled" (deliberately not persisted, see
+        # persistence.save_queue_state) - without this, closing the app
+        # mid-download would silently drop the item even though the
+        # .part file is still on disk.
+        self._shutting_down = False
+        # Dedup caches for the malformed-scheduled-time warning: the log
+        # line fires once per distinct bad value (so a per-keystroke
+        # set_scheduled_start doesn't spam), and the user-facing
+        # notification fires once per distinct bad value that is
+        # actually holding queued work back (see _try_start_next).
+        self._last_invalid_schedule: Optional[str] = None
+        self._last_invalid_schedule_notified: Optional[str] = None
+        self.max_retries = 3
+        self.retry_policy = {
+            "max_retries": 3, "retry_network": True, "retry_http": True,
+            "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
+            "retry_postprocessing": False, "retry_delay_seconds": 5,
+            "retry_delay_schedule": "", "resume_partial_downloads": True,
+        }
+        # Automatic verification rules (see media_tools.should_auto_verify).
+        # When set, the provider is called at completion time so the rules
+        # always reflect the user's current settings; verification_rules is
+        # the fallback (and what headless/test use gets).
+        self.verification_rules = {"enabled": True, "max_size_mb": 0, "scope": "All media"}
+        self.verification_rules_provider = None
+        # Optional callable returning the user's current speed limit in
+        # bytes/s (or None for "unlimited"). Consulted at _start_worker
+        # time rather than at enqueue time, so a limit change made
+        # while an item is queued is honoured when that item actually
+        # starts. See set_speed_limit_provider for why this can't also
+        # affect an already-running download.
+        self.speed_limit_provider = None
+        self._disk_warn_at = 0.0
+        # Mirrors the Tk app's two notification settings: by default a
+        # popup fires per completed download; if notify_only_when_all_done
+        # is turned on instead, only one popup fires once the whole queue
+        # drains. Neither the original nor this port expose a UI toggle
+        # for these (they're settings-file-only), but the *logic* still
+        # has to respect them - see _on_finished.
+        self.notify_on_complete = True
+        self.notify_only_when_all_done = False
+
+        # Dedicated pool for downloads (separate from workers.helper_pool
+        # used for link checks) so a burst of link-checks never delays a
+        # download slot, and vice versa. Sized to the hard concurrency
+        # cap; our own active_count bookkeeping is what actually enforces
+        # the user's chosen limit, same as the Tk version's manual gating.
+        self._download_pool = QThreadPool()
+        self._download_pool.setMaxThreadCount(MAX_CONCURRENT_DOWNLOADS_CAP)
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(15000)
+        self._schedule_timer.timeout.connect(self._try_start_next)
+        # M7: single-shot wake timer for deferred items. See
+        # _arm_wake_timer for why this exists alongside _schedule_timer.
+        self._wake_timer = QTimer(self)
+        self._wake_timer.setSingleShot(True)
+        self._wake_timer.setInterval(_WAKE_INTERVAL_MS)
+        self._wake_timer.timeout.connect(self._try_start_next)
+
+        # Keep worker objects alive until their signals fire (see
+        # workers.py's _inflight_jobs for why this is necessary).
+        self._inflight_workers: Dict[str, DownloadWorker] = {}
+        # Domain recorded at worker-start time, kept until the worker
+        # reports finished/paused. _on_finished/_on_paused decrement
+        # active_by_domain using THIS, not the queue_items entry: the
+        # entry can be gone (see remove_item's deferred-removal path)
+        # and relying on it would leak the per-domain slot forever,
+        # silently stalling every future download from that site.
+        self._inflight_domains: Dict[str, str] = {}
+        # Verification abort events, keyed by item_id, alive only while
+        # the item's status is "Verifying". Set by cancel_item /
+        # pause_item / remove_item / shutdown so the running ffmpeg
+        # decode terminates within ~250ms. See _on_verified for how the
+        # result is routed back into the item's terminal state.
+        self._verification_aborts: Dict[str, threading.Event] = {}
+        # M9: single-shot QTimers for pending auto-retries, keyed by
+        # item_id. Replaces the previous QTimer.singleShot call, whose
+        # handle we couldn't keep - so cancel_item / remove_item had no
+        # way to stop an in-flight retry. A "Failed" item with an
+        # entry here is not a terminal state; it's a scheduled one, and
+        # Cancel must be able to reach it.
+        self._retry_timers: Dict[str, QTimer] = {}
+    # ==================================================================
+    # Configuration
+    # ==================================================================
+
+    def set_max_concurrent(self, value: int) -> None:
+        self.max_concurrent = max(1, min(MAX_CONCURRENT_DOWNLOADS_CAP, value))
+        self._try_start_next()
+
+    def set_max_concurrent_per_domain(self, value: int) -> None:
+        self.max_concurrent_per_domain = max(1, value)
+        self._try_start_next()
+
+    def set_speed_limit_provider(self, provider) -> None:
+        """Register a zero-argument callable that returns the current
+        speed limit in bytes/s, or None for "unlimited".
+
+        Called once by DownloaderWindow.__init__ with a bound method on
+        the QueueWidget. Read at _start_worker time so a limit change
+        made while an item is queued is honoured when that item starts.
+
+        Running downloads keep whatever limit they started with: yt-dlp
+        reads the ratelimit option once during YoutubeDL construction
+        and doesn't expose a public API to change it mid-download. A
+        pause-and-resume cycle re-enters _start_worker and does pick up
+        the new value, which is the workaround the UI implies without
+        having to say so explicitly."""
+        self.speed_limit_provider = provider
+
+    def has_pending_retry(self, item_id: str) -> bool:
+        """True when an auto-retry timer is armed for this item.
+
+        Public so queue_widget can offer a "Cancel Retry" menu action
+        on a Failed row that would otherwise be retried automatically."""
+        return item_id in self._retry_timers
+
+    def _schedule_retry(self, item_id: str, delay_seconds: float) -> None:
+        """Arm a single-shot timer that will call _auto_retry_item after
+        delay_seconds. Replaces the previous bare QTimer.singleShot call
+        whose handle we couldn't keep, so a cancel could not actually
+        cancel a pending retry.
+
+        Any timer already registered for this item is replaced first -
+        the only current caller sets this at most once per failure, but
+        a future caller scheduling twice would otherwise leak the
+        first timer."""
+        self._cancel_retry_timer(item_id)
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(max(1, int(delay_seconds * 1000)))
+        timer.timeout.connect(lambda iid=item_id: self._auto_retry_item(iid))
+        self._retry_timers[item_id] = timer
+        timer.start()
+
+    def _cancel_retry_timer(self, item_id: str) -> None:
+        """Stop and drop the auto-retry timer registered for this item,
+        if any. Safe to call unconditionally - a no-op when the item
+        has no pending retry."""
+        timer = self._retry_timers.pop(item_id, None)
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+
+    def set_scheduled_start(self, hhmm: str) -> None:
+        """Sets the scheduled start time.
+
+        A blank string disables scheduling (downloads are always
+        allowed). A malformed non-blank value is stored as-is and
+        treated as "not allowed" by _is_within_schedule() - i.e. the
+        queue is held until the value is either corrected to a valid
+        HH:MM or cleared. This is deliberately fail-closed: the old
+        behavior of treating "not parseable" as "no schedule" meant
+        typing 22:00 started downloads the moment "2" was on screen.
+
+        A valid HH:MM is turned into an *absolute* datetime: today at
+        that time, or tomorrow if that time has already passed today.
+        That datetime is what _is_within_schedule() compares against,
+        so setting 22:00 at 09:00 blocks until tonight's 22:00 - the
+        previous time-of-day-only check couldn't distinguish "tonight"
+        from "yesterday", which is why it let the queue run
+        immediately.
+
+        The target is only recomputed when the value actually changes.
+        Every keystroke in the line edit calls this method, so an
+        unconditional recompute would push the target forward every
+        time Qt delivered the same string back (e.g. a settings
+        reload), silently re-arming an already-fired schedule for
+        tomorrow."""
+        new_value = (hhmm or "").strip()
+        if new_value == self.scheduled_start:
+            # Same value: keep the existing target. Notably, this is
+            # what keeps a fired schedule ("now >= target") from
+            # re-arming every time the widget re-emits the same text.
+            self._refresh_schedule_timer()
+            self._try_start_next()
+            return
+
+        self.scheduled_start = new_value
+        if new_value and _SCHEDULE_TIME_RE.match(new_value):
+            hh = int(new_value[:2])
+            mm = int(new_value[3:])
+            now = datetime.now()
+            target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if target <= now:
+                target += timedelta(days=1)
+            self._schedule_target = target
+        else:
+            # Blank or invalid. _is_within_schedule() handles both
+            # (allow for blank, block for invalid); the pin itself must
+            # not survive a change to a non-scheduled value, or a later
+            # call that goes back to a valid value without recomputing
+            # (impossible in practice, but cheap to guarantee) would
+            # compare against a stale target.
+            self._schedule_target = None
+
+        self._refresh_schedule_timer()
+        self._try_start_next()
+
+    def restore_schedule_target(self, iso_timestamp: str) -> None:
+        """Restores the pinned target from persistence.
+
+        Called from main.py *after* the scheduled-start line edit has
+        been re-populated, because setting that text already calls
+        set_scheduled_start() and computes a fresh target from "now".
+        This method then overrides it with the pin that was saved when
+        the value was originally entered.
+
+        This is what makes an overnight schedule survive a restart.
+        Without it, closing the app at 21:00 with "22:00" armed and
+        reopening at 02:00 would recompute the target as *tomorrow's*
+        22:00 (today's already passed), blocking for another 20 hours.
+        With it, the persisted pin (yesterday 22:00) is in the past, so
+        the schedule is treated as already fired.
+
+        A malformed persisted value is ignored: set_scheduled_start's
+        fresh target stays in effect, which is the safer default than
+        an unparseable datetime."""
+        text = (iso_timestamp or "").strip()
+        if not text:
+            return
+        try:
+            self._schedule_target = datetime.fromisoformat(text)
+        except ValueError:
+            pass
+
+    def get_schedule_target_iso(self) -> str:
+        """The pinned schedule target as an ISO-8601 string, or "" when
+        no schedule is armed. Exposed for persistence - see
+        main._current_settings_dict and persistence.validate_settings's
+        "scheduled_start_at" field."""
+        if self._schedule_target is None:
+            return ""
+        return self._schedule_target.isoformat()
+    
+    @staticmethod
+    def is_valid_schedule_time(hhmm: str) -> bool:
+        """True for blank ("no schedule") or a strict 24-hour HH:MM
+        string. Public so the settings-validation layer and the
+        scheduled-start line edit's editingFinished handler can reject a
+        typo at the source instead of persisting it and silently
+        disabling the schedule at runtime."""
+        text = (hhmm or "").strip()
+        if not text:
+            return True
+        return bool(_SCHEDULE_TIME_RE.match(text))
+
+    def set_max_retries(self, value: int) -> None:
+        self.max_retries = value
+        self.retry_policy["max_retries"] = value
+
+    def set_retry_policy(self, policy: dict) -> None:
+        self.retry_policy = dict(self.retry_policy, **(policy or {}))
+        self.max_retries = max(0, min(10, int(self.retry_policy.get("max_retries", 3))))
+        self.retry_policy["max_retries"] = self.max_retries
+
+    def set_notify_settings(self, on_complete: bool, only_when_all_done: bool) -> None:
+        self.notify_on_complete = on_complete
+        self.notify_only_when_all_done = only_when_all_done
+
+    # ==================================================================
+    # Shutdown (H17)
+    # ==================================================================
+
+    def shutdown(self, graceful_timeout_ms: int = 5000) -> bool:
+        """Cancel every active download and wait for the download worker
+        pool to actually drain before returning.
+
+        Why this exists: before this, closing the app just hid the
+        window and saved state; the QThreadPool owned by this manager
+        was left to its own devices, and its destructor blocks until
+        every queued worker finishes. The result was one of two bad
+        outcomes depending on timing:
+
+          * the process stayed alive for the full duration of a
+            multi-GB download, invisible because the window was gone;
+          * or, if the pool outlived the process's normal teardown in
+            some way, the download kept writing to its .part file while
+            a *new* instance of the app was already starting - and that
+            new instance would re-queue the same URL from saved state
+            and try to write the same output file, since the two
+            processes had no idea about each other.
+
+        The single-instance lock in main.py closes the second door; this
+        method closes the first. It's called from main.closeEvent after
+        the user confirms the "N downloads active, stop them?" prompt,
+        on the GUI thread.
+
+        Steps (order matters):
+          1. Set `_shutting_down` and `queue_paused` so the scheduler
+             refuses to start anything new, and so any worker that
+             finishes during the drain records itself as "Paused"
+             (resumable next launch) instead of "Canceled" (dropped
+             from the saved state).
+          2. Stop the schedule timer so a scheduled-start wake-up can't
+             fire mid-shutdown.
+          3. Set every active item's cancel event. DownloadWorker's
+             progress hook polls this on the worker thread and raises
+             DownloadCancelled at the next chunk boundary; yt-dlp's
+             partial-file handling leaves whatever was already written
+             on disk.
+          4. Clear `pending_ids`. Queued-but-not-yet-started items have
+             never touched the disk, so they can just be left for the
+             next launch; pulling them out now stops the scheduler from
+             starting a fresh download as the current workers finish.
+          5. `waitForDone(graceful_timeout_ms)`. This is the call that
+             actually blocks the process from exiting with a worker
+             still writing to a file. Bounded so a worker stuck in a
+             long socket read can't hang the app forever.
+          6. Force the status of any still-"Downloading"/"Verifying"
+             item to "Paused". `waitForDone` blocked the GUI thread, so
+             the `finished` signals the workers emitted are still
+             queued and won't run until we return to the event loop -
+             i.e. until *after* main.py's save_state call. Without this
+             fixup, save_state would see "Downloading" and write a
+             state file that the next launch would try to resume while
+             the old worker is (in the timeout case) still running.
+
+        Returns True if the pool drained within the timeout, False if
+        workers were still running when it expired. False isn't fatal -
+        the QThreadPool destructor will keep waiting anyway - but
+        main.py logs it so a hung download is visible in the log."""
+        self._shutting_down = True
+        # Belt-and-braces: even if some future code path calls
+        # _try_start_next during the drain, the paused flag stops it.
+        self.queue_paused = True
+        self._schedule_timer.stop()
+        # M9: stop any pending auto-retry timers so none of them fire
+        # after the pool has been told to drain. Their callbacks call
+        # retry_item -> enqueue -> _try_start_next, which is a no-op
+        # while queue_paused is set, but the timers themselves would
+        # still be alive in the QObject tree until the process exits.
+        for timer in self._retry_timers.values():
+            timer.stop()
+            timer.deleteLater()
+        self._retry_timers.clear()
+        # M7: the wake timer's only job is to re-run the scheduler. Its
+        # emit lands on the GUI thread after the pool has been told to
+        # stop, so it must be stopped alongside _schedule_timer.
+        self._wake_timer.stop()
+
+        active = [
+            item_id for item_id, item in self.queue_items.items()
+            if item.get("status") in ("Downloading", "Verifying")
+        ]
+        if active:
+            self.log.emit(
+                tr("Stopping {count} active download(s) before exit...", "QueueManager")
+                .format(count=len(active))
+            )
+
+        for item_id in active:
+            event = self.cancel_events.get(item_id)
+            if event is not None:
+                try:
+                    event.set()
+                except Exception:  # noqa: BLE001 - never let shutdown fail on a bad event
+                    pass
+            # Verifying items have no cancel_event (it was popped in
+            # _on_finished); they have a verification abort event
+            # instead. Set it so the ffmpeg decode terminates before
+            # the 5-second shutdown grace expires.
+            abort = self._verification_aborts.get(item_id)
+            if abort is not None:
+                try:
+                    abort.set()
+                except Exception:  # noqa: BLE001
+                    pass
+        # Queued-but-not-yet-started items have never touched the disk.
+        # They stay in queue_items (status "Queued") so the state save
+        # below records them; clearing pending_ids just stops the
+        # scheduler from picking them up as active workers finish.
+        self.pending_ids.clear()
+
+        drained = self._download_pool.waitForDone(graceful_timeout_ms)
+
+        # See docstring step 6 for why this fixup is necessary.
+        for item_id in active:
+            item = self.queue_items.get(item_id)
+            if item is None:
+                continue
+            if item.get("status") in ("Downloading", "Verifying"):
+                item["status"] = "Paused"
+                item.pop("_status_text_override", None)
+
+        if active:
+            if drained:
+                self.log.emit(
+                    tr("All in-flight downloads stopped.", "QueueManager")
+                )
+            else:
+                self.log.emit(
+                    tr(
+                        "One or more downloads didn't stop within {seconds}s; "
+                        "their partial files are left as-is and the queue "
+                        "state records them as Paused so they can be resumed "
+                        "next time.",
+                        "QueueManager",
+                    ).format(seconds=max(1, graceful_timeout_ms // 1000))
+                )
+        return drained
+
+    # ==================================================================
+    # Title-collision avoidance (ported from _apply_unique_outtmpl /
+    # _release_reserved_title)
+    # ==================================================================
+
+    def reserve_unique_title(self, folder: Path, outtmpl: str, title: str,
+                              avoid_overwrite: bool) -> Tuple[str, Optional[str]]:
+        """If avoid_overwrite is on and a file matching this title already
+        exists in folder (any extension), rewrite outtmpl to
+        "<title> (1).<ext>" etc. Also checks/updates an in-memory
+        reservation set so two videos queued back-to-back with the same
+        title don't race to write the same filename. Returns
+        (possibly-renumbered outtmpl, reserved title token or None)."""
+        if not avoid_overwrite or "%(title)s" not in outtmpl:
+            return outtmpl, None
+
+        try:
+            safe_title = yt_dlp.utils.sanitize_filename(title or "untitled", restricted=False)
+        except Exception:
+            safe_title = sanitize_filename(title or "untitled")
+
+        folder_key = str(folder)
+        reserved = self._reserved_titles.setdefault(folder_key, set())
+
+        def _on_disk(name: str) -> bool:
+            try:
+                if not folder.exists():
+                    return False
+                return any(folder.glob(f"{glob.escape(name)}.*"))
+            except OSError:
+                return False
+
+        if not _on_disk(safe_title) and safe_title not in reserved:
+            reserved.add(safe_title)
+            return outtmpl, safe_title
+
+        counter = 1
+        while True:
+            candidate = f"{safe_title} ({counter})"
+            if not _on_disk(candidate) and candidate not in reserved:
+                reserved.add(candidate)
+                return outtmpl.replace("%(title)s", candidate), candidate
+            counter += 1
+
+    def release_reserved_title(self, folder: Optional[str], title: Optional[str]) -> None:
+        if not folder or not title:
+            return
+        reserved = self._reserved_titles.get(folder)
+        if reserved is not None:
+            reserved.discard(title)
+            if not reserved:
+                self._reserved_titles.pop(folder, None)
+
+    def add_reservation(self, folder: Optional[str], title: Optional[str]) -> None:
+        """Re-claim a title (used when undoing a removal / retrying, to
+        keep the same reservation across the remove+re-enqueue)."""
+        if folder and title:
+            self._reserved_titles.setdefault(folder, set()).add(title)
+
+    def reserve_exact_title(self, folder: Path, title: str) -> str:
+        try:
+            safe_title = yt_dlp.utils.sanitize_filename(title or "untitled", restricted=False)
+        except Exception:
+            safe_title = sanitize_filename(title or "untitled")
+        self.add_reservation(str(folder), safe_title)
+        return safe_title
+
+    # ==================================================================
+    # Enqueue
+    # ==================================================================
+
+    def new_group_id(self) -> str:
+        return f"group{next(self._id_counter)}"
+
+    def is_already_queued(self, url: str) -> bool:
+        """True if the same URL is already in the queue in an
+        in-flight state. "Verifying" is included: the download part
+        has finished but the file is still being processed, and
+        enqueueing the same URL again would race the verification
+        pass and start writing the same output path."""
+        from utils import normalize_url
+        normalized = normalize_url(url)
+        active_states = ("Queued", "Downloading", "Verifying", "Paused")
+        return any(
+            normalize_url(item["url"]) == normalized and item["status"] in active_states
+            for item in self.queue_items.values()
+        )
+
+    def queued_item_for_video_id(self, video_id: Optional[str]) -> Optional[dict]:
+        if not video_id:
+            return None
+        return next((
+            item for item in self.queue_items.values()
+            if item.get("video_id") == video_id
+            and item.get("status") in ("Queued", "Downloading", "Verifying", "Paused")
+        ), None)
+
+    def title_is_reserved(self, folder: Path, title: str) -> bool:
+        try:
+            safe_title = yt_dlp.utils.sanitize_filename(title or "untitled", restricted=False)
+        except Exception:
+            safe_title = sanitize_filename(title or "untitled")
+        return safe_title in self._reserved_titles.get(str(folder), set())
+
+    def reserve_unique_output_template(self, folder: Path, outtmpl: str) -> Tuple[str, str]:
+        template_path = Path(outtmpl)
+        is_absolute = template_path.is_absolute()
+        full_path = template_path if is_absolute else folder / template_path
+        suffix = full_path.suffix
+        filename_stem = full_path.name[:-len(suffix)] if suffix else full_path.name
+        folder_key = str(folder)
+        reserved = self._reserved_titles.setdefault(folder_key, set())
+        for counter in itertools.count(1):
+            candidate_name = f"{filename_stem} ({counter}){suffix}"
+            token = candidate_name
+            if token in reserved:
+                continue
+            candidate = full_path.with_name(candidate_name)
+            wildcard = "__YTDLP_GLOB_WILDCARD__"
+            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, str(candidate))
+            pattern = glob.escape(pattern).replace(wildcard, "*")
+            if glob.glob(pattern):
+                continue
+            reserved.add(token)
+            returned = str(candidate) if is_absolute else str(candidate.relative_to(folder))
+            return returned, token
+
+    @staticmethod
+    def existing_files_for_title(folder: Path, outtmpl: str, title: str) -> List[Path]:
+        if "%(title)s" not in outtmpl:
+            return []
+        try:
+            safe_title = yt_dlp.utils.sanitize_filename(title or "untitled", restricted=False)
+        except Exception:
+            safe_title = sanitize_filename(title or "untitled")
+        wildcard = "__YTDLP_GLOB_WILDCARD__"
+        pattern = str(folder / outtmpl.replace("%(title)s", safe_title))
+        pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
+        pattern = glob.escape(pattern).replace(wildcard, "*")
+        matches = []
+        for filename in glob.glob(pattern):
+            path = Path(filename)
+            if not path.is_file():
+                continue
+            if path.name.endswith((".part", ".ytdl", ".aria2")) or ".part-Frag" in path.name:
+                continue
+            matches.append(path)
+        return sorted(matches)
+
+    def enqueue(self, url: str, options: dict, title: Optional[str] = None,
+                folder: Optional[str] = None, group_id: Optional[str] = None,
+                website: Optional[str] = None, reserved_folder: Optional[str] = None,
+                reserved_title: Optional[str] = None, priority: Optional[str] = None,
+                retry_count: int = 0, group_title: Optional[str] = None,
+                group_total_hint: Optional[int] = None, private: bool = False,
+                auto_start: bool = True, video_id: Optional[str] = None,
+                download_settings: Optional[dict] = None,
+                retry_policy: Optional[dict] = None) -> str:
+        item_id = f"item{next(self._id_counter)}"
+        # M12: resolve the group title now, at insert time, so it
+        # travels with the item through save/restore. Without this the
+        # persistence layer had nothing to write, and restore recreated
+        # every group as the default "Playlist" name.
+        if group_id:
+            existing_group = self._groups.get(group_id)
+            resolved_group_title = group_title or (existing_group.get("title") if existing_group else "") or "Playlist"
+        else:
+            resolved_group_title = ""
+        self.queue_items[item_id] = {
+            "url": url, "options": options, "title": title or url,
+            "status": "Queued", "error": None, "folder": folder,
+            "priority": priority if priority in PRIORITY_RANK else "Normal",
+            "retry_count": retry_count,
+            "percentage": 0, "speed": None, "eta": None,
+            "group_id": group_id, "group_title": resolved_group_title,
+            "average_speed": None, "peak_speed": None, "downloaded_time": 0.0,
+            "connection_count": None,
+            "website": website or "Unknown", "format_info": "Unknown",
+            "file_path": None, "file_size_bytes": 0,
+            # Normalized domain for the per-site concurrency limiter:
+            # strip "www.", strip port, strip userinfo. urlparse's
+            # netloc alone would treat "www.youtube.com" and
+            # "youtube.com" as different sites - they're not, and a
+            # site-specific limit that only fires on one of them is
+            # trivially bypassed by the site redirecting to the other.
+            "domain": _normalized_domain(url),
+            "reserved_folder": reserved_folder, "reserved_title": reserved_title,
+            "video_id": video_id,
+            "download_settings": dict(download_settings or {}),
+            "retry_policy": dict(self.retry_policy, **(retry_policy or {})),
+            # Private/incognito items never get a history_entry emitted
+            "private": private,
+        }
+        self.cancel_events[item_id] = threading.Event()
+        self.pause_flags[item_id] = False
+
+        if group_id:
+            is_new_group = self._groups.add_child(group_id, item_id, group_title or "Playlist")
+            if is_new_group:
+                self.group_added.emit(group_id)
+            else:
+                self.group_changed.emit(group_id)
+
+        self.pending_ids.append(item_id)
+        self._queue_had_work = True
+        self.item_added.emit(item_id)
+        self.log.emit(f"Queued: {self.queue_items[item_id]['title']}")
+        self.summary_changed.emit()
+        # Arm the periodic scheduler, since the item just became pending
+        # work. Needed even when auto_start=True (because _try_start_next
+        # refreshes it anyway) but essential when auto_start=False.
+        self._refresh_schedule_timer()
+        if auto_start:
+            self._try_start_next()
+        return item_id
+
+    # ==================================================================
+    # Scheduler
+    # ==================================================================
+
+    def _is_within_schedule(self) -> bool:
+        """True if a queued item may start right now.
+
+        Fail-CLOSED on a non-empty malformed schedule: an invalid value
+        holds the queue until it's corrected or cleared, rather than
+        being silently treated as "no schedule" (which, because
+        set_scheduled_start is wired to a per-keystroke textChanged,
+        meant typing 22:00 kicked off downloads at "2", "22", "22:" -
+        the exact opposite of what the user asked for).
+
+        A valid HH:MM is answered against the *pinned* target computed
+        when the value was set (or restored from persistence), not
+        against the time-of-day alone. This is the whole point of the
+        pin: "22:00" set at 09:00 has a pin of *tonight's* 22:00, and
+        the queue stays blocked until then. Once the pin passes, the
+        schedule has fired and remains satisfied - it is a one-shot
+        trigger per value, not a recurring daily window, so a queue
+        that's been running overnight doesn't spontaneously re-block
+        at midnight or the next morning."""
+        raw = (self.scheduled_start or "").strip()
+        if not raw:
+            # No schedule configured: always allowed.
+            self._last_invalid_schedule = None
+            return True
+        if not _SCHEDULE_TIME_RE.match(raw):
+            self._report_invalid_schedule(raw)
+            return False
+        if self._schedule_target is None:
+            # A valid HH:MM was set but no pin exists: this can only
+            # happen if something bypassed set_scheduled_start (direct
+            # attribute write, or a caller that forgot to go through
+            # restore_schedule_target). Defaulting to allowed is the
+            # safe choice - a missing pin can't be "the schedule the
+            # user wanted", and blocking would leave them stuck with a
+            # queue that never starts and no visible reason why.
+            return True
+        return datetime.now() >= self._schedule_target
+
+    def _report_invalid_schedule(self, raw: str) -> None:
+        """Logs a malformed scheduled-start value once per distinct bad
+        string, so a per-keystroke set_scheduled_start doesn't spam the
+        log. The user-facing notification is emitted from
+        _try_start_next only when the bad value is actually holding
+        queued work back - see _last_invalid_schedule_notified."""
+        if self._last_invalid_schedule == raw:
+            return
+        self._last_invalid_schedule = raw
+        self.log.emit(
+            f"Scheduled start time {raw!r} is not valid 24-hour HH:MM; "
+            "holding the queue until it is corrected or cleared."
+        )
+
+    def _free_disk_bytes(self, folder: str) -> Optional[int]:
+        path = Path(folder)
+        while not path.exists():
+            if path.parent == path:
+                return None
+            path = path.parent
+        try:
+            return shutil.disk_usage(path).free
+        except OSError:
+            return None
+
+    def _warn_low_disk(self, folder: str, free: int) -> None:
+        now = time.time()
+        if now - self._disk_warn_at < 30:
+            return
+        self._disk_warn_at = now
+        free_text = f"{free / (1024 ** 3):.1f} GB free"
+        self.log.emit(
+            f"Low disk space on {folder}: {free_text} - "
+            f"queue starts paused until at least {MIN_FREE_DISK_BYTES / (1024 ** 3):.1f} GB is available."
+        )
+        self.notify.emit(
+            tr("Storage Warning", "QueueManager"),
+            tr("Low disk space at {folder}: {free}", "QueueManager").format(folder=folder, free=free_text),
+            False,
+        )
+
+    def _refresh_schedule_timer(self) -> None:
+        """Keep the periodic scheduler running whenever there's queued
+        work OR an armed schedule.
+
+        Before this existed, the timer was started and stopped only by
+        set_scheduled_start, so a queue with no schedule and one item
+        deferred for low disk could sit indefinitely: nothing would fire
+        _try_start_next again until the user added another link, paused
+        and resumed, or changed the concurrency.
+
+        Two consequences of the new rule:
+          * A queue with pending work keeps the timer alive, so a
+            low-disk item is re-evaluated every tick and starts on its
+            own the moment space becomes available.
+          * A genuinely idle queue (no pending items, no schedule) stops
+            the timer, so an empty app doesn't burn a timer callback
+            every 15 seconds.
+
+        Cheap either way: _try_start_next short-circuits in O(1) when
+        pending_ids is empty, and the timer stops as soon as both
+        conditions go false."""
+        should_run = bool(self.pending_ids) or bool(self.scheduled_start)
+        if should_run and not self._schedule_timer.isActive():
+            self._schedule_timer.start()
+        elif not should_run and self._schedule_timer.isActive():
+            self._schedule_timer.stop()
+
+    def _arm_wake_timer(self) -> None:
+        """M7: schedule a retry for deferred items.
+
+        Called from _try_start_next when it left at least one item in
+        pending_ids because the item's domain was at its per-site limit
+        or its folder was below the free-space floor. Idempotent: if
+        the timer is already pending, this is a no-op, so a burst of
+        deferred passes does not keep extending the deadline.
+
+        Distinct from _schedule_timer, which exists to keep the
+        scheduler generally re-checking whenever there is queued work.
+        This timer exists specifically to guarantee a retry for items
+        whose *start condition* is currently blocked but might clear
+        with no event to tell us - a competing same-domain download
+        finishing, disk space being freed."""
+        if not self._wake_timer.isActive():
+            self._wake_timer.start()
+
+    def _try_start_next(self) -> None:
+        # Refresh the periodic scheduler first, so a low-disk deferred
+        # item is guaranteed to be re-evaluated on the next tick even if
+        # this invocation ends up early-returning (paused queue, no
+        # work, all slots busy). Putting this at the top rather than at
+        # the end covers every early-return path in one place.
+        self._refresh_schedule_timer()
+
+        # A paused queue refuses to pull anything off pending_ids - this
+        # is what makes "Pause All" actually hold the queue instead of
+        # just pausing the currently-active rows and immediately
+        # refilling their slots from the pending list. Individual
+        # pause_item()/resume_item() do NOT set or clear this flag, so
+        # pausing one row still lets the scheduler backfill normally.
+        if self.queue_paused:
+            self.summary_changed.emit()
+            return
+
+        any_deferred = False
+        within_schedule = self._is_within_schedule()
+        if self.pending_ids and not within_schedule:
+            self._schedule_blocked = True
+            # If a malformed scheduled-start value is what's holding the
+            # queue back, tell the user once per distinct bad value -
+            # otherwise a typo silently stalls every download with no
+            # visible explanation. (The per-keystroke log line in
+            # _report_invalid_schedule isn't enough for a user who
+            # never opens the log.)
+            if self._last_invalid_schedule and \
+                    self._last_invalid_schedule_notified != self._last_invalid_schedule:
+                self._last_invalid_schedule_notified = self._last_invalid_schedule
+                self.notify.emit(
+                    tr("Invalid Scheduled Time", "QueueManager"),
+                    tr(
+                        "Downloads are on hold because \"{value}\" isn't a "
+                        "valid start time. Use 24-hour HH:MM (e.g. 22:30), "
+                        "or clear the field to disable scheduling.",
+                        "QueueManager",
+                    ).format(value=self._last_invalid_schedule),
+                    False,
+                )
+        elif self._schedule_blocked and within_schedule and self.pending_ids:
+            self._schedule_blocked = False
+            self._last_invalid_schedule_notified = None
+            self.notify.emit(
+                tr("Scheduled Downloads Starting", "QueueManager"),
+                tr("The scheduled start time has arrived.", "QueueManager"),
+                True,
+            )
+
+        # M7: each pass starts at most one item, then re-snapshots
+        # pending_ids. Deferred candidates are *never* popped - they
+        # stay in the deque, in their original position, so the next
+        # pass (whether triggered by a finishing download, by
+        # _schedule_timer's 15 s tick, or by _wake_timer's 30 s tick)
+        # sees them where they were. The previous implementation popped
+        # every candidate before checking, then re-appended deferred
+        # ones at the tail, which silently reshuffled the FIFO order on
+        # every pass.
+        started_any = True
+        while (started_any
+               and self.active_count < self.max_concurrent
+               and self.pending_ids
+               and within_schedule):
+            started_any = False
+            waiting = [i for i in self.pending_ids if i in self.queue_items]
+            if not waiting:
+                self.pending_ids.clear()
+                break
+
+            # Deterministic priority order, with the item's current
+            # deque position as the tie-breaker, so two same-priority
+            # items keep their original FIFO order.
+            order = {item_id: idx for idx, item_id in enumerate(self.pending_ids)}
+            waiting.sort(key=lambda i: (
+                PRIORITY_RANK.get(self.queue_items[i].get("priority", "Normal"), 1),
+                order[i],
+            ))
+
+            for item_id in waiting:
+                item = self.queue_items[item_id]
+                domain = item.get("domain", "")
+                if self.active_by_domain.get(domain, 0) >= self.max_concurrent_per_domain:
+                    # Deferred: leave it in pending_ids. See the M7
+                    # comment above the outer loop.
+                    any_deferred = True
+                    continue
+
+                folder = item.get("folder") or str(Path.home())
+                free = self._free_disk_bytes(folder)
+                if free is not None and free < MIN_FREE_DISK_BYTES:
+                    self._warn_low_disk(folder, free)
+                    any_deferred = True
+                    continue
+
+                # This one can start. Pop it *now*, and only now.
+                try:
+                    self.pending_ids.remove(item_id)
+                except ValueError:
+                    # Defensive: another signal could have removed it
+                    # between the snapshot and here. Skip and try the
+                    # next candidate.
+                    continue
+
+                self.active_count += 1
+                self.active_by_domain[domain] = self.active_by_domain.get(domain, 0) + 1
+                self.pause_flags[item_id] = False
+                item["status"] = "Downloading"
+                self.item_changed.emit(item_id)
+                if item.get("group_id"):
+                    self.group_changed.emit(item["group_id"])
+                self._start_worker(item_id)
+                started_any = True
+                break
+
+        if any_deferred:
+            self._arm_wake_timer()
+        self.summary_changed.emit()
+
+    def _start_worker(self, item_id: str) -> None:
+        item = self.queue_items[item_id]
+        # Record the domain alongside the worker so the per-domain slot
+        # can be released even if this item is later removed from
+        # queue_items while the worker is still running (see
+        # remove_item's deferred-removal path). The queue_items entry's
+        # own "domain" field is gone by then.
+        self._inflight_domains[item_id] = item.get("domain", "")
+        # A retry/resume shouldn't briefly show the previous attempt's counts.
+        for stale in ("downloaded_bytes", "total_bytes", "fragment_index", "fragment_count"):
+            item.pop(stale, None)
+
+        # Refresh the speed limit from the current settings before
+        # building the worker. DownloadWorker.__init__ snapshots the
+        # options dict (dict(options)) and YoutubeDL reads ratelimit
+        # once during construction, so this is the last point at which
+        # a value change actually affects the download. Do it here
+        # rather than in _build_base_options (which runs at enqueue
+        # time) so an item queued under one limit but started under a
+        # different one uses the limit that was active when it started.
+        #
+        # Provider exceptions are swallowed and treated as "no limit":
+        # the alternative is that a bug in the provider crashes every
+        # download start, which is far worse than the download running
+        # without a rate cap.
+        if self.speed_limit_provider is not None:
+            try:
+                current_limit = self.speed_limit_provider()
+            except Exception:  # noqa: BLE001
+                current_limit = None
+            if current_limit:
+                item["options"]["ratelimit"] = current_limit
+            else:
+                item["options"].pop("ratelimit", None)
+
+        worker = DownloadWorker(
+            item_id, item["url"], item["options"],
+            self.cancel_events[item_id], lambda iid=item_id: self.pause_flags.get(iid, False),
+        )
+        self._inflight_workers[item_id] = worker
+        worker.signals.progress_detail.connect(self._on_progress_detail)
+        worker.signals.metrics.connect(self._on_metrics)
+        worker.signals.file_ready.connect(self._on_file_ready)
+        worker.signals.progress.connect(self._on_progress)
+        worker.signals.postprocessor_progress.connect(self._on_postprocessor)
+        worker.signals.finished.connect(self._on_finished)
+        worker.signals.paused.connect(self._on_paused)
+        worker.signals.debug_message.connect(self._on_debug_message)
+        self._download_pool.start(worker)
+
+    # ==================================================================
+    # Worker signal handlers
+    # ==================================================================
+
+    def _on_progress_detail(self, item_id: str, downloaded, total, fragment_index, fragment_count) -> None:
+        """Byte and fragment counts for the detail panel. Only stores them -
+        the `progress` signal that follows immediately triggers the one
+        item_changed refresh, so emitting here too would just double it."""
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        item["downloaded_bytes"] = downloaded
+        item["total_bytes"] = total
+        item["fragment_index"] = fragment_index
+        item["fragment_count"] = fragment_count
+
+    def _on_metrics(self, item_id: str, metrics: dict) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        item.update(metrics)
+
+    def _on_file_ready(self, item_id: str, filename: str) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        item["file_path"] = filename
+        try:
+            item["file_size_bytes"] = os.path.getsize(filename)
+        except OSError:
+            pass
+
+    def _on_progress(self, item_id: str, percentage: float, title, status_text, speed, eta) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        if title and item["title"] != title:
+            item["title"] = title
+        # Clamp at the source. yt-dlp's total_bytes_estimate can be
+        # under the actual downloaded amount (the estimate is derived
+        # from the manifest before segments are fetched, and some
+        # sites pad segments), which used to surface as "103.2%" in
+        # the detail text and could overflow the overall-progress
+        # arithmetic. Clamping here means every consumer downstream -
+        # the queue card, the detail text, the tray progress badge -
+        # sees a bounded value without each having to re-clamp.
+        item["percentage"] = max(0.0, min(100.0, float(percentage or 0.0)))
+        item["speed"] = speed
+        item["eta"] = eta
+        if status_text:
+            item["_status_text_override"] = status_text
+        else:
+            item.pop("_status_text_override", None)
+        self.item_changed.emit(item_id)
+
+    def _on_postprocessor(self, item_id: str, d: dict) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        info = d.get("info_dict") or {}
+        filepath = info.get("filepath") or (info.get("__files_to_move") or {})
+        if isinstance(filepath, dict):
+            filepath = next(iter(filepath.values()), None)
+        if not filepath:
+            filepath = info.get("_filename")
+        if not filepath:
+            return
+        item["file_path"] = filepath
+        try:
+            item["file_size_bytes"] = os.path.getsize(filepath)
+        except OSError:
+            item["file_size_bytes"] = info.get("filesize") or info.get("filesize_approx") or 0
+        item["website"] = info.get("extractor_key") or info.get("extractor") or item.get("website", "Unknown")
+        fmt_note = info.get("format") or info.get("ext") or ""
+        item["format_info"] = fmt_note or item.get("format_info", "Unknown")
+
+    def _on_debug_message(self, item_id: str, message: str) -> None:
+        """Raw yt-dlp warnings worth showing the user. Currently just
+        the thumbnail/embed ones forwarded by _ThumbnailAwareLogger.
+        Cheap and unconditional: the logger already filters."""
+        item = self.queue_items.get(item_id)
+        title = item["title"] if item else item_id
+        self.log.emit(f"[{title}] {message}")
+
+    def _release_worker(self, item_id: str) -> None:
+        self._inflight_workers.pop(item_id, None)
+
+    def _on_paused(self, item_id: str) -> None:
+        # Read the domain from the in-flight record BEFORE releasing it
+        # (see the _inflight_domains comment in __init__): the
+        # queue_items entry may already be gone if the user removed this
+        # item while it was Downloading.
+        domain = self._inflight_domains.pop(item_id, "")
+        self._release_worker(item_id)
+        self.active_count -= 1
+        self.cancel_events.pop(item_id, None)
+        if domain and self.active_by_domain.get(domain, 0) > 0:
+            self.active_by_domain[domain] -= 1
+        item = self.queue_items.get(item_id)
+        if item:
+            # If the user removed this item while it was Downloading,
+            # remove_item marked it and returned early; finish the job
+            # now that the worker has actually stopped.
+            if item.pop("_pending_removal", False):
+                self._remove_item_impl(item_id)
+                self.summary_changed.emit()
+                self._try_start_next()
+                return
+            item["status"] = "Paused"
+            item.pop("_status_text_override", None)
+            self.item_changed.emit(item_id)
+            self.log.emit(f"Paused: {item['title']} (resume to continue from where it left off)")
+            if item.get("group_id"):
+                self.group_changed.emit(item["group_id"])
+        self.summary_changed.emit()
+        # _try_start_next is safe to call unconditionally here: it
+        # returns immediately if queue_paused is True, so pausing the
+        # last active download during a "Pause All" no longer backfills
+        # the freed slot from the queue.
+        self._try_start_next()
+
+    def _on_finished(self, item_id: str, success: bool, error_message: str,
+                      canceled: bool, duration: float) -> None:
+        # Read the domain from the in-flight record BEFORE releasing it
+        # (see the _inflight_domains comment in __init__): the
+        # queue_items entry may already be gone if the user removed this
+        # item while it was Downloading, and reading the domain from
+        # there would skip the decrement and leak the per-domain slot
+        # forever - silently stalling every future download from that
+        # site until the app is restarted.
+        domain = self._inflight_domains.pop(item_id, "")
+        self._release_worker(item_id)
+        self.active_count -= 1
+        self.cancel_events.pop(item_id, None)
+        self.pause_flags.pop(item_id, None)
+        if domain and self.active_by_domain.get(domain, 0) > 0:
+            self.active_by_domain[domain] -= 1
+
+        item = self.queue_items.get(item_id)
+        if item is None:
+            self._try_start_next()
+            return
+
+        # If the user removed this item while it was Downloading,
+        # remove_item marked it and returned early; finish the job now
+        # that the worker has actually stopped. This is checked before
+        # the success/failure branches below because a deferred removal
+        # takes precedence: the user explicitly asked for the item to
+        # go away, so we don't emit a history entry or popup for it.
+        if item.pop("_pending_removal", False):
+            self._remove_item_impl(item_id)
+            self._try_start_next()
+            return
+
+        # The attempt is over one way or another - the reservation (if
+        # any) is no longer needed; a successful file is now on disk and
+        # will be caught by the filesystem check next time.
+        self.release_reserved_title(item.get("reserved_folder"), item.get("reserved_title"))
+        # Clear any transient label ("Canceling...") now that the
+        # attempt has actually concluded - the item dict below always
+        # sets `status` to a terminal value, but a stale override would
+        # otherwise keep showing in its place (see also _on_paused).
+        item.pop("_status_text_override", None)
+        # The attempt is over (success, cancel, or failure) - clear
+        # per-attempt byte/fragment counters here, once, rather than in
+        # each of the three branches below, so a Failed/Canceled/Done
+        # item's detail panel doesn't keep showing the last attempt's
+        # in-flight numbers.
+        for stale in ("downloaded_bytes", "total_bytes", "fragment_index", "fragment_count"):
+            if stale == "downloaded_bytes" and item.get(stale) is not None:
+                item["final_downloaded_bytes"] = item.get(stale)
+            elif stale == "total_bytes" and item.get(stale) is not None:
+                item["final_total_bytes"] = item.get(stale)
+            item.pop(stale, None)
+
+        if duration > 0:
+            item["downloaded_time"] = duration
+            final_size = item.get("file_size_bytes", 0) or item.get("downloaded_bytes", 0)
+            if final_size > 0:
+                item["average_speed"] = final_size / duration
+
+        if item.pop("_restart_requested", False):
+            self._restart_item_now(item_id)
+            return
+
+        if success and item.get("file_path") and not item.pop("_verification_finished", False):
+            from media_tools import should_auto_verify
+            allowed, skip_reason = should_auto_verify(
+                self._current_verification_rules(), item["file_path"], item.get("file_size_bytes") or None,
+            )
+            if not allowed:
+                item["verification_status"] = "skipped"
+                item["verification_error"] = skip_reason
+                self.log.emit(f"Verification skipped for {item['title']}: {skip_reason}")
+                self._complete_download(item_id, success, error_message, canceled, duration)
+                return
+            # Phase 6.2: an abort event for the verification subprocess.
+            # Registration happens BEFORE the async call so that a user
+            # click landing between run_in_background's dispatch and the
+            # slot running still finds the event and can set it.
+            abort_event = threading.Event()
+            self._verification_aborts[item_id] = abort_event
+            item["status"] = "Verifying"
+            item["verification_status"] = "running"
+            self.item_changed.emit(item_id)
+            self.log.emit(f"Verifying downloaded media: {item['file_path']}")
+            run_in_background(
+                _verify_downloaded_media, item["file_path"], abort_event,
+                on_done=lambda result, iid=item_id, elapsed=duration: self._on_verified(
+                    iid, elapsed, result,
+                ),
+                on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(
+                    iid, elapsed, message,
+                ),
+            )
+            self._try_start_next()
+            return
+
+        if success and not item.get("file_path"):
+            item["verification_status"] = "unavailable"
+            item["verification_error"] = tr(
+                "The downloader did not report a final file path, so the output could not be verified.",
+                "QueueManager",
+            )
+            self.log.emit(f"Media verification unavailable for {item['title']}: {item['verification_error']}")
+            self.notify.emit(
+                tr("Download Complete (not verified)", "QueueManager"),
+                item["verification_error"],
+                False,
+            )
+
+        self._complete_download(item_id, success, error_message, canceled, duration)
+
+    def _on_verified(self, item_id: str, duration: float, result: dict) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            # Verification finished after the item was removed; the
+            # abort event (if any) was cleaned up by remove_item.
+            return
+        # Always clear the abort event registration first, since we're
+        # the only consumer and every code path below finishes with it
+        # dead. If _on_verified never fires (e.g. worker crashed), the
+        # event leaks until shutdown - acceptable, since shutdown's
+        # final cleanups also clear it.
+        self._verification_aborts.pop(item_id, None)
+
+        # Deferred removal: the user removed this item while
+        # verification was running; the abort event killed ffmpeg and
+        # we now finish the removal that remove_item deferred.
+        if item.pop("_pending_removal", False):
+            self._remove_item_impl(item_id)
+            self.summary_changed.emit()
+            self._try_start_next()
+            return
+
+        # Aborted by user click (cancel or pause).
+        if result.get("aborted"):
+            action = item.pop("_verification_action", "cancel")
+            if action == "pause":
+                # Pause: the download succeeded but verification didn't.
+                # Leave _verification_finished unset so resume re-runs
+                # verification once the item is scheduled again. No
+                # history entry - not a terminal state.
+                item["status"] = "Paused"
+                item.pop("_status_text_override", None)
+                item.pop("verification_status", None)
+                item.pop("verification_error", None)
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Paused during verification: {item.get('title', '')}")
+                self.summary_changed.emit()
+                self._try_start_next()
+                return
+            # Cancel: the file is on disk, so treat the download as
+            # successful but record that verification was skipped. This
+            # keeps the item out of the "Failed" bucket (the download
+            # did complete) while making it clear that no verification
+            # ran. History entry is emitted as Completed.
+            item["_verification_finished"] = True
+            item["verification_status"] = "unavailable"
+            item["verification_error"] = tr("Verification was canceled.", "QueueManager")
+            self.log.emit(f"Verification canceled: {item.get('title', '')}")
+            self._complete_download(item_id, True, "", False, duration)
+            return
+
+        item["_verification_finished"] = True
+        item["verification_status"] = "passed" if result.get("ok") else (
+            "failed" if result.get("available") else "unavailable"
+        )
+        if result.get("sha256"):
+            item["file_sha256"] = result["sha256"]
+        if result.get("ok"):
+            self.log.emit(f"Media verification passed: {item.get('file_path')}")
+            self._complete_download(item_id, True, "", False, duration)
+        elif result.get("available"):
+            message = tr("Post-download media verification failed: {error}", "QueueManager").format(
+                error=result.get("error", tr("Unknown media decode error.", "QueueManager")),
+            )
+            self.log.emit(message)
+            # category_override="verification": the ffmpeg decode error
+            # text underneath `message` routinely contains substrings
+            # ("timeout", "connection reset", "invalid data") that would
+            # otherwise categorize this as network / timeout / ffmpeg.
+            # Two of those are retryable, which is wrong here - see
+            # _complete_download's docstring for why verification
+            # failures must not auto-retry.
+            self._complete_download(
+                item_id, False, message, False, duration,
+                category_override="verification",
+            )
+        else:
+            message = result.get("error", tr("Media verification could not run.", "QueueManager"))
+            item["verification_error"] = message
+            self.log.emit(f"Media verification unavailable for {item.get('file_path')}: {message}")
+            self.notify.emit(
+                tr("Download Complete (not verified)", "QueueManager"),
+                f"{item.get('title', '')[:45]}: {message[:100]}",
+                False,
+            )
+            self._complete_download(item_id, True, "", False, duration)
+
+    def _current_verification_rules(self) -> dict:
+        if self.verification_rules_provider is not None:
+            try:
+                return self.verification_rules_provider()
+            except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
+                pass
+        return self.verification_rules
+
+    def _on_verification_error(self, item_id: str, duration: float, message: str) -> None:
+        self._on_verified(item_id, duration, {
+            "available": False, "ok": False, "error": message,
+        })
+
+    def _complete_download(self, item_id: str, success: bool, error_message: str,
+                           canceled: bool, duration: float,
+                           *, category_override: Optional[str] = None) -> None:
+        """Finalize a download attempt.
+
+        `category_override`, when set, replaces whatever categorize_error
+        would have inferred from the raw error text with a specific
+        category from constants.ERROR_CATEGORIES. Overridden failures
+        are unconditionally non-retryable: the override exists to say
+        "the caller knows better than the pattern matcher," and the
+        only reason to override is to prevent a wrong auto-retry.
+
+        Currently used only by the verification-failure path in
+        _on_verified, where ffmpeg's decode error text often contains
+        substrings that match the network or timeout categories and
+        would otherwise trigger auto-retry on a file that already
+        failed one decode pass."""
+        item = self.queue_items.get(item_id)
+        if item is None:
+            self._try_start_next()
+            return
+
+        from persistence import update_stats
+        from utils import format_size
+
+        try:
+            if success:
+                item["status"] = "Done"
+                item["percentage"] = 100
+                item["speed"] = None
+                item["eta"] = None
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Finished: {item['title']}" + (" (private)" if item.get("private") else ""))
+                if not item.get("private"):
+                    self.history_entry.emit({
+                        "title": item["title"], "website": item.get("website", "Unknown"),
+                        "size": format_size(item.get("file_size_bytes", 0)),
+                        # Container/extension, not the yt-dlp format
+                        # string - see _container_label. The format
+                        # string made every download its own "Top
+                        # formats" bar in the stats dashboard.
+                        "format": _container_label(item), "status": "Completed",
+                        "folder": item.get("folder", ""), "file_path": item.get("file_path"),
+                        "url": item["url"], "video_id": item.get("video_id"),
+                        "file_sha256": item.get("file_sha256"),
+                        "verification_status": item.get("verification_status", "unavailable"),
+                        "verification_error": item.get("verification_error"),
+                        "download_settings": _scrub_download_settings(
+                            item.get("download_settings")
+                        ),
+                        "download_options": _history_safe_options(
+                            item.get("options", {}), item.get("title", ""), item_id,
+                        ),
+                    })
+                    try:
+                        update_stats(True, item.get("file_size_bytes", 0), duration,
+                                     item.get("website", ""), item.get("format_info", ""))
+                    except Exception as e:  # noqa: BLE001
+                        # Belt-and-braces: update_stats already swallows
+                        # its own internal failures, but a future change
+                        # to it (or an unexpected input) shouldn't be
+                        # allowed to skip the rest of the completion
+                        # bookkeeping below.
+                        self.log.emit(f"Stats update failed: {e}")
+                if self.notify_on_complete and not self.notify_only_when_all_done:
+                    self.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
+            elif canceled:
+                is_paused_for_shutdown = self._shutting_down
+                item["status"] = "Paused" if is_paused_for_shutdown else "Canceled"
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Canceled: {item['title']}")
+                # M11(a): emit a history row for user-cancelled items,
+                # so the History tab's "Canceled" filter has something
+                # to show. Skipped when the cancel is really a
+                # shutdown-driven pause - that item is resumable and
+                # will get a real terminal history row on the next run.
+                if not is_paused_for_shutdown and not item.get("private"):
+                    self.history_entry.emit({
+                        "title": item["title"],
+                        "website": item.get("website", "Unknown"),
+                        "size": "Canceled",
+                        "format": _container_label(item),
+                        "status": "Canceled",
+                        "folder": item.get("folder", ""),
+                        "file_path": item.get("file_path"),
+                        "file_sha256": item.get("file_sha256"),
+                        "verification_status": item.get("verification_status"),
+                        "url": item["url"],
+                        "video_id": item.get("video_id"),
+                        "download_settings": _scrub_download_settings(
+                            item.get("download_settings")
+                        ),
+                        "download_options": _history_safe_options(
+                            item.get("options", {}), item.get("title", ""), item_id,
+                        ),
+                    })
+            else:
+                error_info = categorize_error(error_message)
+                if category_override:
+                    # The caller knows better than the pattern matcher.
+                    # A category_override is only ever set when the
+                    # failure came from a code path whose classification
+                    # shouldn't be inferred from the raw error text -
+                    # currently just "verification", where the ffmpeg
+                    # decode error often contains words like "timeout"
+                    # or "connection reset" that would otherwise
+                    # categorize the failure as retryable and burn
+                    # retry attempts re-downloading a file whose decode
+                    # already failed.
+                    #
+                    # Any override forces retryable=False: the whole
+                    # point of overriding is to say "do not auto-retry
+                    # this." Manual retry from the queue is unaffected
+                    # (retry_item doesn't consult the retryable flag).
+                    meta = ERROR_CATEGORIES.get(category_override) or {}
+                    error_info = {
+                        "icon": meta.get("icon", "?"),
+                        "title": meta.get("title", category_override),
+                        "suggestion": meta.get("suggestion", ""),
+                        "category": category_override,
+                        "retryable": False,
+                    }
+                item["status"] = "Failed"
+                item["error"] = error_message
+                item["error_category"] = error_info["category"]
+                item["error_title"] = error_info["title"]
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Failed: {item['title']} - {error_info['icon']} {error_info['title']}: {error_message}")
+
+                attempt = item.get("retry_count", 0) + 1
+                item["retry_count"] = attempt
+
+                policy = item.get("retry_policy") or self.retry_policy
+                retry_key = RETRY_CATEGORY_KEYS.get(error_info["category"])
+                max_retries = max(0, int(policy.get("max_retries", self.max_retries)))
+                will_retry = (
+                    error_info.get("retryable", False)
+                    and retry_key
+                    and policy.get(retry_key, False)
+                    and attempt <= max_retries
+                )
+
+                # Only record the failure once we know this is the
+                # final attempt. Every transient failure used to write
+                # a history row, a stats entry, and pop a "Download
+                # Failed" notification - so a download that eventually
+                # succeeded on the third try showed two failed history
+                # rows and one completed one, three stats entries, and
+                # three popups. Retrying attempts are logged (below)
+                # but not recorded; the stats/history/notify block
+                # runs exactly once per logical download, whether that
+                # ends in success or in a final failure.
+                if will_retry:
+                    delay = self._retry_delay(policy, attempt)
+                    self.log.emit(f"  -> Transient error, auto-retry {attempt}/{max_retries} in {delay:.0f}s")
+                    item["_status_text_override"] = ("retry_in", delay)
+                    self.item_changed.emit(item_id)
+                    # M9: register the timer so a subsequent Cancel can
+                    # actually stop it. See _schedule_retry.
+                    self._schedule_retry(item_id, delay)
+                else:
+                    self.notify.emit(
+                        tr("Download Failed", "QueueManager"), item["title"][:80], False,
+                    )
+                    if not item.get("private"):
+                        try:
+                            update_stats(False, 0, duration, item.get("website", ""))
+                        except Exception as e:  # noqa: BLE001
+                            self.log.emit(f"Stats update failed: {e}")
+                        self.history_entry.emit({
+                            "title": item["title"], "website": item.get("website", "Unknown"),
+                            "size": "Failed", "format": _container_label(item),
+                            "status": "Failed", "error_category": error_info["category"],
+                            "folder": item.get("folder", ""),
+                            "file_path": item.get("file_path"),
+                            "file_sha256": item.get("file_sha256"),
+                            "verification_status": item.get("verification_status"),
+                            "url": item["url"],
+                            "video_id": item.get("video_id"),
+                            "download_settings": _scrub_download_settings(
+                                item.get("download_settings")
+                            ),
+                            "download_options": _history_safe_options(
+                                item.get("options", {}), item.get("title", ""), item_id,
+                            ),
+                        })
+
+            if item.get("group_id"):
+                self.group_changed.emit(item["group_id"])
+            self.summary_changed.emit()
+            self.overall_progress_changed.emit()
+
+            if self._queue_had_work and not self.queue_paused and self._queue_is_complete():
+                self._queue_had_work = False
+                if self.notify_on_complete:
+                    self.notify.emit(
+                        tr("Queue Complete", "QueueManager"),
+                        tr("All queued downloads have finished.", "QueueManager"),
+                        True,
+                    )
+        finally:
+            # Safety net: whatever happens inside the block above - a
+            # malformed stats file, a Qt signal with a broken receiver,
+            # an unexpected bug in a notification handler - the queue's
+            # scheduler must still be told that a slot just freed up.
+            # Before this was a finally, an exception anywhere in the
+            # body skipped the existing _try_start_next() call and left
+            # the queue stalled: no queued item would start until some
+            # unrelated event (a new enqueue, a pause/resume click, the
+            # 15-second timer if it happened to be armed) fired the
+            # scheduler again.
+            self._try_start_next()
+
+    def _auto_retry_item(self, item_id: str) -> None:
+        # M9: pop this item's timer from the registry first. The timer
+        # has just fired (single-shot) and we are its only consumer.
+        # Removing it here keeps the registry from growing across many
+        # retries, and means a subsequent cancel_item / remove_item on
+        # the same id doesn't try to stop an already-fired timer.
+        timer = self._retry_timers.pop(item_id, None)
+        if timer is not None:
+            timer.deleteLater()
+
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Failed":
+            return
+        policy = item.get("retry_policy") or self.retry_policy
+        retry_key = RETRY_CATEGORY_KEYS.get(item.get("error_category", ""))
+        if not retry_key or not policy.get(retry_key, False):
+            return
+        # Re-derive retryable from the item's stored error message.
+        # The scheduled callback runs on a later event-loop turn, and
+        # the item could have been re-categorised (or a future code
+        # path could schedule this without going through
+        # _complete_download's guard first) - so trusting only the
+        # category here would silently re-open the "404 retried three
+        # times" bug. categorize_error() is deterministic and cheap,
+        # so re-running it is safer than snapshotting a flag on the
+        # item just for this one check.
+        error_info = categorize_error(item.get("error", "") or "")
+        if not error_info.get("retryable", False):
+            return
+        attempt = item.get("retry_count", 0)
+        if attempt > int(policy.get("max_retries", self.max_retries)):
+            return
+        self.retry_item(item_id, is_auto=True)
+
+    @staticmethod
+    def _retry_delay(policy: dict, attempt: int) -> float:
+        raw_schedule = policy.get("retry_delay_schedule", "")
+        if isinstance(raw_schedule, str) and raw_schedule.strip():
+            delays = []
+            for value in raw_schedule.split(","):
+                try:
+                    delay = float(value.strip())
+                except ValueError:
+                    continue
+                if delay > 0:
+                    delays.append(delay)
+            if delays:
+                return min(delays[min(max(0, attempt - 1), len(delays) - 1)], 3600.0)
+        try:
+            delay = float(policy.get("retry_delay_seconds", RETRY_BACKOFF_BASE_SECONDS))
+        except (TypeError, ValueError):
+            delay = RETRY_BACKOFF_BASE_SECONDS
+        return min(max(1.0, delay), 3600.0)
+
+    # ==================================================================
+    # Item actions
+    # ==================================================================
+
+    def get_item(self, item_id: str) -> Optional[dict]:
+        return self.queue_items.get(item_id)
+
+    def apply_session_options(self, item_id: str, session_options: dict) -> None:
+        """Splices credential-bearing yt-dlp options into a restored item.
+
+        R2: proxy/cookies/etc. are filtered out of the on-disk queue-state
+        file (see persistence._QUEUE_SECRET_OPTION_KEYS), so an item
+        restored at startup is missing them. main.py calls this for each
+        restored item with whatever the live settings/panel currently has,
+        so the download can still authenticate. A later proxy change is
+        therefore picked up by the next restore, rather than a stale
+        credential sitting on disk from whenever the item was queued."""
+        item = self.queue_items.get(item_id)
+        if item is None or not session_options:
+            return
+        item["options"].update(session_options)
+        self.item_changed.emit(item_id)
+
+    def get_group(self, group_id: str) -> Optional[dict]:
+        return self._groups.get(group_id)
+
+    def _group_title_for(self, group_id: Optional[str]) -> Optional[str]:
+        """Looks up the current title of a group, so callers about to
+        remove an item can remember it across the removal. Needed because
+        removing the *last* child of a group tears the group down
+        entirely (GroupTracker.remove_child returns "removed"), and a
+        subsequent enqueue with the same group_id would recreate it with
+        the default "Playlist" name - silently losing whatever the user
+        had named it (the real playlist title, or a batch they'd
+        renamed)."""
+        if not group_id:
+            return None
+        group = self._groups.get(group_id)
+        if isinstance(group, dict):
+            return group.get("title") or group.get("name")
+        return None
+
+    def pause_item(self, item_id: str) -> None:
+        """Pauses an item.
+
+        Two valid states:
+          * Downloading - the pause flag is set and the download worker's
+            progress hook raises PauseException at the next chunk
+            boundary. Partial bytes are kept for later resume.
+          * Verifying - the download is done but a (potentially long)
+            ffmpeg decode is running. Pause here aborts the decode via
+            the item's verification abort event; resume re-runs it
+            (the download itself is a no-op on the second pass because
+            yt-dlp sees the output file already on disk).
+
+        Deliberately does NOT set self.queue_paused for either case:
+        pausing a single row is a per-row action, and the scheduler is
+        still free to fill the paused row's slot from the queue."""
+        item = self.queue_items.get(item_id)
+        if not item:
+            return
+
+        # Verify-pause path: signal the running ffmpeg decode to stop.
+        # We set a per-item action hint so _on_verified knows which
+        # terminal state to move the item to when the abort lands.
+        if item["status"] == "Verifying":
+            abort = self._verification_aborts.get(item_id)
+            if abort is not None:
+                item["_verification_action"] = "pause"
+                item["_status_text_override"] = ("pausing", None)
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Pausing verification: {item['title']}")
+                abort.set()
+            return
+
+        # Download-pause path (unchanged from before).
+        if item["status"] != "Downloading" or item_id not in self.pause_flags:
+            return
+        self.pause_flags[item_id] = True
+        item["_status_text_override"] = ("pausing", None)
+        self.item_changed.emit(item_id)
+        self.log.emit(f"Pausing: {item['title']}")
+
+    def resume_item(self, item_id: str) -> None:
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Paused":
+            return
+        # _on_paused() pops this item's cancel_event (the download that
+        # just stopped no longer needs one); a fresh one is required
+        # before this item can run again, or _start_worker's lookup
+        # raises KeyError. (The original Tk app had the same gap, but
+        # its progress hook used dict.get() instead of indexing, which
+        # silently no-opped cancellation for resumed items rather than
+        # crashing - recreating the event here is strictly better than
+        # reproducing that silent loss of functionality.)
+        self.cancel_events[item_id] = threading.Event()
+        self.pause_flags[item_id] = False
+        item["status"] = "Queued"
+        item.pop("_status_text_override", None)
+        self.pending_ids.append(item_id)
+        self.item_changed.emit(item_id)
+        self.log.emit(f"Resuming: {item['title']}")
+        if item.get("group_id"):
+            self.group_changed.emit(item["group_id"])
+        self.summary_changed.emit()
+        # Note: this does NOT clear self.queue_paused. If the whole queue
+        # was paused, individual resumes leave the queue held until the
+        # user clicks "Resume All" - that's the intended contract of a
+        # global pause, and clearing it here would silently un-pause the
+        # queue behind the user's back.
+        self._try_start_next()
+
+    def cancel_item(self, item_id: str) -> None:
+        """Cancels an item.
+
+        Five non-terminal states are cancellable:
+          * Downloading - the cancel event is set and the progress hook
+            raises CancelledError at the next chunk boundary.
+          * Verifying - the download is done; the running ffmpeg decode
+            is aborted via the item's verification abort event. The
+            resulting file is treated as a successful download with
+            verification "unavailable" (see _on_verified).
+          * Queued - there is no worker yet, so there is nothing to
+            signal. Remove the item outright. The old code fell through
+            to "set the cancel event and paint Canceling…", but a
+            Queued item has no worker running its progress hook to
+            observe the event - the label stuck forever and the row
+            stayed in the queue.
+          * Paused - the worker already stopped; remove the item
+            outright, which is what the user means by "cancel".
+          * Failed with an auto-retry timer pending - cancel the timer
+            first, then remove the item. Without this branch the retry
+            fired unconditionally a few seconds later (its callback
+            only checked that status was still "Failed", and nothing
+            during a cancel changes it) and the user's Cancel appeared
+            to have done nothing.
+
+        Terminal states (Done, Canceled, plain Failed) are no-ops: no
+        in-flight work, nothing scheduled. Use remove_item for the
+        "take it off the list" case in those states."""
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+
+        status = item["status"]
+
+        if status == "Verifying":
+            abort = self._verification_aborts.get(item_id)
+            if abort is not None:
+                item["_verification_action"] = "cancel"
+                item["_status_text_override"] = ("canceling", None)
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Canceling verification: {item['title']}")
+                abort.set()
+            return
+
+        if status == "Downloading":
+            event = self.cancel_events.get(item_id)
+            if event:
+                event.set()
+                item["_status_text_override"] = ("canceling", None)
+                self.item_changed.emit(item_id)
+                self.log.emit(f"Canceling: {item['title']}")
+            return
+
+        if status in ("Queued", "Paused"):
+            # No worker to signal; remove immediately. remove_item
+            # handles group teardown, reservation release, and the
+            # item_removed signal the widget needs to drop the card.
+            self.remove_item(item_id)
+            return
+
+        if item_id in self._retry_timers:
+            # Failed with an auto-retry pending: kill the timer, then
+            # remove the item. _remove_item_impl also calls
+            # _cancel_retry_timer (belt-and-braces), but being explicit
+            # here makes the "Cancel is final" guarantee obvious in
+            # this method.
+            self._cancel_retry_timer(item_id)
+            self.remove_item(item_id)
+            return
+
+        # Done / Canceled / plain Failed: no in-flight work, nothing
+        # scheduled. No-op.
+
+    def restart_item(self, item_id: str) -> bool:
+        item = self.queue_items.get(item_id)
+        if not item:
+            return False
+        if item["status"] == "Downloading":
+            item["_restart_requested"] = True
+            self.cancel_item(item_id)
+            self.log.emit(f"Restart requested: {item['title']}")
+            return True
+        if item["status"] not in ("Queued", "Paused", "Failed", "Canceled", "Done"):
+            return False
+        if item["status"] == "Done" and item.get("file_path") and Path(item["file_path"]).exists():
+            return False
+        self._restart_item_now(item_id)
+        return True
+
+    def _restart_item_now(self, item_id: str) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        if item_id in self.pending_ids:
+            self.pending_ids.remove(item_id)
+        self._clear_partial_download_files(item)
+        self.release_reserved_title(item.get("reserved_folder"), item.get("reserved_title"))
+        self.add_reservation(item.get("reserved_folder"), item.get("reserved_title"))
+
+        for key in (
+            "error", "error_category", "error_title", "_status_text_override",
+            "downloaded_bytes", "total_bytes", "final_downloaded_bytes", "final_total_bytes",
+            "fragment_index", "fragment_count", "connection_count",
+        ):
+            item.pop(key, None)
+        item.update({
+            "status": "Queued", "percentage": 0, "speed": None, "eta": None,
+            "average_speed": None, "peak_speed": None, "downloaded_time": 0.0,
+            "retry_count": 0,
+        })
+        item.pop("_restart_requested", None)
+        self.cancel_events[item_id] = threading.Event()
+        self.pause_flags[item_id] = False
+        self.pending_ids.append(item_id)
+        self.item_changed.emit(item_id)
+        if item.get("group_id"):
+            self.group_changed.emit(item["group_id"])
+        self.log.emit(f"Restarted from the beginning: {item['title']}")
+        self.summary_changed.emit()
+        self.overall_progress_changed.emit()
+        self._try_start_next()
+
+    def _clear_partial_download_files(self, item: dict) -> None:
+        """Remove this item's leftover partial files from disk.
+
+        Called before re-starting an item so a fresh download doesn't
+        silently resume a corrupted .part that was left by the previous
+        attempt. Getting this wrong is worse than doing nothing, so the
+        function is deliberately conservative:
+
+          * It prefers the item's own recorded output path
+            (item["file_path"], set by _on_file_ready /
+            _on_postprocessor) whenever it's present. That's the exact
+            filename yt-dlp reported, so no template expansion or
+            wildcard inference is needed to identify it.
+
+          * It only falls back to expanding the output template when
+            the template contains %(title)s. That field is what anchors
+            the pattern to *this* item; without it, every other yt-dlp
+            field in the template becomes a wildcard and the resulting
+            pattern can match any file in the folder. The old
+            implementation did exactly that and would happily delete
+            every ".part" file in the directory when asked to restart
+            an item whose template was, say, "%(id)s.%(ext)s".
+
+          * Even with an anchor, it refuses to proceed if the derived
+            pattern contains no literal alphanumeric character. A
+            pattern like "*.*" or "*" is a signal that the anchor was
+            lost somewhere upstream - deleting on it would be
+            collateral damage with extra steps.
+
+          * Every candidate is resolved and checked to lie inside the
+            item's own folder (or the pattern's own parent, when the
+            template was absolute) before being unlinked, and only
+            regular files are removed. A template like
+            "../../%(title)s.%(ext)s" therefore can't reach outside
+            where it should.
+
+        A skipped cleanup is logged but not treated as an error: a
+        stale .part on disk is annoying, but deleting a stranger's
+        partial download because we guessed at a filename is not
+        recoverable."""
+        options = item.get("options") or {}
+        output_template = options.get("outtmpl")
+        if isinstance(output_template, dict):
+            output_template = output_template.get("default")
+
+        # Prefer the exact path yt-dlp reported. When present this is
+        # all we need, and it's the common case for anything that got
+        # far enough along to have a file_path set.
+        known_path = item.get("file_path")
+        base_pattern: Optional[str] = None
+        folder_path: Optional[Path] = None
+
+        if isinstance(known_path, str) and known_path:
+            known = Path(known_path)
+            base_pattern = known.name
+            folder_path = known.parent
+
+        if base_pattern is None:
+            if not isinstance(output_template, str) or "%(title)s" not in output_template:
+                # No usable anchor: nothing tells us which files on
+                # disk belong to this item. Leave them alone.
+                self.log.emit(
+                    "Not removing leftover partial files for "
+                    f"{item.get('title', 'item')!r}: no recorded output path, "
+                    "and its filename template has no %(title)s field to "
+                    "anchor a safe pattern on."
+                )
+                return
+
+            try:
+                safe_title = yt_dlp.utils.sanitize_filename(
+                    item.get("title") or "untitled", restricted=False,
+                )
+            except Exception:
+                safe_title = sanitize_filename(item.get("title") or "untitled")
+
+            wildcard = "__YTDLP_GLOB_WILDCARD__"
+            pattern = output_template.replace("%(title)s", safe_title)
+            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
+            pattern = glob.escape(pattern).replace(wildcard, "*")
+
+            pattern_path = Path(pattern)
+            base_pattern = pattern_path.name
+            if pattern_path.is_absolute():
+                folder_path = pattern_path.parent
+            else:
+                folder = item.get("folder")
+                folder_path = Path(folder) if isinstance(folder, str) and folder else Path.cwd()
+
+        # Refuse a pattern that's nothing but wildcards and punctuation.
+        # This is the belt to the %(title)s brace above: if a future
+        # edit lets an unanchored pattern through, this is the last
+        # line of defence before it becomes a `*.*` delete.
+        if not re.search(r"[A-Za-z0-9]", base_pattern or ""):
+            self.log.emit(
+                "Not removing leftover partial files for "
+                f"{item.get('title', 'item')!r}: derived pattern "
+                f"{base_pattern!r} has no literal characters and would "
+                "match every file in the folder."
+            )
+            return
+
+        if folder_path is None:
+            # Shouldn't happen given the branches above, but keep the
+            # contract honest rather than crashing.
+            return
+
+        partial_suffixes = (
+            ".part", ".part.*", ".ytdl", ".aria2", ".part-Frag*", ".part-Frag*.ytdl",
+        )
+        roots = [base_pattern]
+        # yt-dlp names partials "<final>.<ext>.part" and similar, so a
+        # ".*"-suffixed template pattern also needs the bare form
+        # ("<title>.part" without an extension) tried.
+        if base_pattern.endswith(".*"):
+            roots.append(base_pattern[:-2])
+
+        candidates: Set[Path] = set()
+        for root in roots:
+            for suffix in partial_suffixes:
+                try:
+                    candidates.update(folder_path.glob(root + suffix))
+                except (OSError, ValueError):
+                    continue
+
+        try:
+            scope_resolved = folder_path.resolve()
+        except OSError:
+            return
+
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            # Scope guard: never touch anything that resolves outside
+            # the item's own folder. Path.resolve() collapses symlinks,
+            # so a candidate that points elsewhere is skipped rather
+            # than followed. `resolved == scope_resolved` is rejected
+            # too - we delete files, not the folder itself.
+            if resolved == scope_resolved or scope_resolved not in resolved.parents:
+                continue
+            try:
+                if resolved.is_file():
+                    resolved.unlink()
+            except OSError as error:
+                self.log.emit(f"Could not remove partial file {resolved}: {error}")
+
+    def delete_downloaded_file(self, item_id: str) -> bool:
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Done" or not item.get("file_path"):
+            return False
+        path = Path(item["file_path"])
+        try:
+            path.unlink()
+        except OSError as error:
+            self.log.emit(f"Could not delete {path}: {error}")
+            return False
+        item["file_path"] = None
+        item["file_size_bytes"] = 0
+        self.item_changed.emit(item_id)
+        self.log.emit(f"Deleted downloaded file: {path}")
+        return True
+
+    def remove_item(self, item_id: str) -> Optional[dict]:
+        """Removes the item and returns a snapshot dict (for undo), or
+        None if it didn't exist.
+
+        For an item whose status is not "Downloading", the removal
+        happens immediately - pending_ids/cancel_events/pause_flags are
+        cleaned up, item_removed fires, summary_changed fires.
+
+        For a Downloading item, the worker is still running and its
+        signals will fire later. Rather than pop the item out from under
+        the worker (which is what used to leak the per-domain slot:
+        _on_finished found item is None and skipped the active_by_domain
+        decrement, so after one such removal every later download from
+        that site stayed Queued until the app was restarted), this
+        defers: the item is marked _pending_removal, cancel_item is
+        called, and the snapshot is returned immediately (a copy, since
+        the live dict is still going to be mutated by the worker's
+        handlers). The actual removal happens in _on_finished/_on_paused
+        once the worker has actually stopped, at which point
+        item_removed fires and the widget drops the row.
+
+        A second call on an item that's already pending removal returns
+        None (idempotent - nothing new to undo)."""
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return None
+
+        if item["status"] in ("Downloading", "Verifying"):
+            if item.get("_pending_removal"):
+                # Already deferred; nothing new to do or to hand back.
+                return None
+            item["_pending_removal"] = True
+            # Abort whichever worker is running. cancel_item handles the
+            # two cases internally (cancel event for Downloading, abort
+            # event for Verifying); the result will arrive at
+            # _on_finished or _on_verified respectively, both of which
+            # check for _pending_removal and finish the removal.
+            self.cancel_item(item_id)
+            # Shallow copy: the caller's undo snapshot shouldn't be
+            # mutated by the worker's progress handlers between now and
+            # when the row actually disappears.
+            return dict(item)
+
+        return self._remove_item_impl(item_id)
+
+    def _remove_item_impl(self, item_id: str) -> Optional[dict]:
+        """The unconditional removal path. Callers must have already
+        decided this item is safe to remove right now (not Downloading,
+        or the worker has already stopped and _on_finished/_on_paused
+        has run its cleanup)."""
+        # M9: drop any pending auto-retry timer for this item. A direct
+        # remove_item on a Failed-with-retry-pending row (from the
+        # widget's Remove action, cancel_all, or remove_group) must
+        # also stop the timer; otherwise it fires a few seconds later
+        # on an item that's no longer in queue_items. _auto_retry_item
+        # guards against that, but the timer object leaks and "remove"
+        # is supposed to be final.
+        self._cancel_retry_timer(item_id)
+        if item_id in self.pending_ids:
+            try:
+                self.pending_ids.remove(item_id)
+            except ValueError:
+                pass
+        item = self.queue_items.pop(item_id, None)
+        self.cancel_events.pop(item_id, None)
+        self.pause_flags.pop(item_id, None)
+        if item is not None:
+            self.release_reserved_title(item.get("reserved_folder"), item.get("reserved_title"))
+
+        group_id = item.get("group_id") if item else None
+        if group_id:
+            result = self._groups.remove_child(item_id, group_id)
+            if result == "removed":
+                self.group_removed.emit(group_id)
+            elif result == "changed":
+                self.group_changed.emit(group_id)
+
+        if item is not None:
+            self.item_removed.emit(item_id)
+            self.summary_changed.emit()
+        # Pending work may have just dropped to zero; stop the timer if
+        # nothing else is keeping it alive.
+        self._refresh_schedule_timer()
+        return item
+
+    def retry_item(self, item_id: str, is_auto: bool = False) -> Optional[str]:
+        """Re-enqueues a fresh copy of this item, preserving every
+        per-item attribute that enqueue() understands.
+
+        The forwarding list is deliberately explicit rather than
+        letting enqueue() default a field or (worse) calling remove_item
+        then enqueue with only the "main" fields - the original bug here
+        was that priority, private and (via the group teardown)
+        group_title were silently dropped, so:
+          - a Failed private download came back as a public one and
+            landed in history/stats on retry,
+          - a Low/High-priority item reverted to Normal and could be
+            jumped by items it had been ahead of,
+          - removing the last child of a renamed group destroyed the
+            group, and the retried item recreated it as "Playlist".
+
+        group_title in particular has to be read BEFORE remove_item()
+        runs: if this is the last child, remove_child tears the group
+        down and self._groups.get(group_id) returns None afterwards, so
+        there would be nothing left to read the title off of."""
+        old = self.queue_items.get(item_id)
+        if not old:
+            return None
+
+        old_options = dict(old.get("options") or {})
+        retry_policy = old.get("retry_policy") or self.retry_policy
+        resume_partial = bool(is_auto and retry_policy.get("resume_partial_downloads", True))
+        if not resume_partial:
+            self._clear_partial_download_files(old)
+            old_options["continuedl"] = False
+
+        group_id = old.get("group_id")
+        # Snapshot the group title while the group still exists (see
+        # docstring): the retried enqueue() must recreate the group with
+        # the same name it had, not the default "Playlist".
+        group_title = self._group_title_for(group_id)
+        reserved_folder = old.get("reserved_folder")
+        reserved_title = old.get("reserved_title")
+        options = copy.deepcopy(old_options)
+        title = old["title"]
+        folder = old.get("folder")
+        website = old.get("website")
+        priority = old.get("priority")
+        private = bool(old.get("private", False))
+        self.remove_item(item_id)
+        if reserved_folder and reserved_title:
+            self.add_reservation(reserved_folder, reserved_title)
+        retry_count = old.get("retry_count", 0) if is_auto else 0
+        new_id = self.enqueue(
+            old["url"], options, title, folder, group_id=group_id, website=website,
+            reserved_folder=reserved_folder, reserved_title=reserved_title,
+            priority=priority, group_title=group_title, private=private,
+            retry_count=retry_count, video_id=old.get("video_id"),
+            download_settings=old.get("download_settings"),
+            retry_policy=retry_policy,
+            auto_start=False,
+        )
+        QTimer.singleShot(0, self._try_start_next)
+        return new_id
+
+    def redownload_item(self, item_id: str, new_options: dict, reserved_folder: Optional[str],
+                         reserved_title: Optional[str]) -> Optional[str]:
+        """Same shape of fix as retry_item - see its docstring. Priority,
+        private and the group title have to be read off the old item (and
+        the group, before it's torn down) and forwarded explicitly, or a
+        redownload silently resets them to the defaults."""
+        old = self.queue_items.get(item_id)
+        if not old:
+            return None
+        group_id = old.get("group_id")
+        group_title = self._group_title_for(group_id)
+        return self.enqueue(
+            old["url"], new_options, old["title"], old.get("folder"), group_id=group_id,
+            website=old.get("website"), reserved_folder=reserved_folder, reserved_title=reserved_title,
+            priority=old.get("priority"), group_title=group_title,
+            private=bool(old.get("private", False)),
+            video_id=old.get("video_id"), download_settings=old.get("download_settings"),
+            retry_policy=old.get("retry_policy"),
+        )
+
+    # ==================================================================
+    # Priority + reordering
+    # ==================================================================
+
+    def set_item_priority(self, item_id: str, level: str) -> bool:
+        if level not in PRIORITY_RANK:
+            return False
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Queued" or item_id not in self.pending_ids:
+            return False
+        item["priority"] = level
+        self.item_changed.emit(item_id)
+        self.log.emit(f"Priority set to {level}: {item['title']}")
+        self._try_start_next()
+        return True
+
+    def move_item(self, item_id: str, direction: str) -> bool:
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Queued" or item_id not in self.pending_ids:
+            return False
+
+        pending_list = list(self.pending_ids)
+        idx = pending_list.index(item_id)
+
+        if direction == "up" and idx > 0:
+            pending_list[idx - 1], pending_list[idx] = pending_list[idx], pending_list[idx - 1]
+        elif direction == "down" and idx < len(pending_list) - 1:
+            pending_list[idx], pending_list[idx + 1] = pending_list[idx + 1], pending_list[idx]
+        elif direction == "top":
+            pending_list.insert(0, pending_list.pop(idx))
+        elif direction == "bottom":
+            pending_list.append(pending_list.pop(idx))
+        else:
+            return False
+
+        self.pending_ids = deque(pending_list)
+        self.queue_reordered.emit()
+        return True
+
+    def get_pending_order(self) -> List[str]:
+        return list(self.pending_ids)
+
+    # ==================================================================
+    # Bulk actions
+    # ==================================================================
+
+    def pause_all(self) -> int:
+        """Pauses every currently-Downloading item AND holds the queue
+        (via self.queue_paused) so no queued item gets pulled into the
+        slot the pause just freed. Without the flag, pausing the last
+        active download from a max-2 / 5-item queue would immediately
+        promote a Queued item to Downloading - "Pause All" could never
+        actually leave the queue idle, which is what the user asked
+        for (and needed for things like reclaiming the bandwidth for
+        another app).
+
+        Emits queue_paused_changed(True) at the end *regardless of how
+        many items were paused*, and emits a summary_changed even when
+        nothing was. Both are needed to make a "held but empty" queue
+        visible: the previously-item-count-based Resume-All enablement
+        in the tray stayed disabled in exactly that case, so a user
+        who clicked Pause All when nothing was downloading saw a
+        greyed-out Resume All, no banner, no status text - and any new
+        links they added sat Queued forever with no explanation."""
+        # Set the flag FIRST, before any pause_item() call: pause_item
+        # only raises the per-worker flag, but the worker fires `paused`
+        # asynchronously via a queued Qt signal, and each _on_paused()
+        # ends with _try_start_next(). If the flag weren't already set
+        # by the time the first worker actually paused, that call would
+        # backfill the slot we just freed.
+        self.queue_paused = True
+        targets = [i for i, it in self.queue_items.items() if it["status"] == "Downloading"]
+        for item_id in targets:
+            self.pause_item(item_id)
+        self.queue_paused_changed.emit(True)
+        # pause_item()'s effects are delivered via async Qt signals
+        # (_on_paused), so when there's nothing to pause, no
+        # summary_changed fires and every widget showing queue state -
+        # the status bar, the tray icon, the QueueWidget summary line -
+        # would keep showing the pre-pause numbers. Emitting here
+        # covers that path.
+        if not targets:
+            self.summary_changed.emit()
+        return len(targets)
+
+    def resume_all(self) -> int:
+        """Clears the global paused flag and requeues every Paused item.
+
+        Emits queue_paused_changed(False) even when there were no
+        Paused items to requeue - the flag change is what unblocks a
+        held-but-empty queue, and a listener that shows a "queue is
+        held" banner needs to know the flag went down regardless of
+        item counts.
+
+        Also re-fires _try_start_next() once at the end: if the user
+        had individually resumed some Paused rows while the queue was
+        held (they're "Queued" now, not "Paused", so they're not in
+        `targets` and resume_item() never ran for them), the flag being
+        cleared is the only thing that unblocks them."""
+        self.queue_paused = False
+        targets = [i for i, it in self.queue_items.items() if it["status"] == "Paused"]
+        for item_id in targets:
+            self.resume_item(item_id)
+        self.queue_paused_changed.emit(False)
+        # Belt-and-braces: resume_item() calls _try_start_next() itself,
+        # so with any targets this is a no-op; with zero targets (all
+        # Paused rows were already individually resumed while held) it's
+        # the call that actually starts the queue back up. Also ensures
+        # summary_changed fires once the flag is down, so widgets redraw.
+        self._try_start_next()
+        return len(targets)
+
+    def cancel_all(self) -> Tuple[int, int]:
+        """Cancel every item that has something to cancel.
+
+        Covers every non-terminal state - Downloading, Verifying,
+        Queued, Paused, and Failed-with-retry-pending. Done and
+        Canceled items are already terminal and are left alone.
+
+        Returns (active_count, removed_count): active items were
+        signalled to stop and will land in their terminal state via
+        the normal finished / paused / verified signal path; removed
+        items were dropped from the queue immediately."""
+        active = 0
+        removed = 0
+        for item_id, item in list(self.queue_items.items()):
+            status = item["status"]
+            if status in ("Downloading", "Verifying"):
+                self.cancel_item(item_id)
+                active += 1
+            elif status in ("Queued", "Paused") or item_id in self._retry_timers:
+                self.cancel_item(item_id)
+                removed += 1
+        return active, removed
+
+    def retry_all_failed(self) -> int:
+        failed_ids = [i for i, it in self.queue_items.items() if it["status"] == "Failed"]
+        for item_id in failed_ids:
+            self.retry_item(item_id)
+        return len(failed_ids)
+
+    def ids_with_status(self, *statuses: str) -> List[str]:
+        return [i for i, it in self.queue_items.items() if it["status"] in statuses]
+
+    def cancel_group(self, group_id: str) -> None:
+        self._groups.cancel_group(group_id)
+
+    def clear_group_finished(self, group_id: str) -> None:
+        self._groups.clear_finished(group_id)
+
+    def remove_group(self, group_id: str) -> List[dict]:
+        return self._groups.remove_group(group_id)
+
+    # ==================================================================
+    # Summary / progress
+    # ==================================================================
+
+    def summary_counts(self) -> dict:
+        statuses = [item["status"] for item in self.queue_items.values()]
+        return {
+            "active": statuses.count("Downloading") + statuses.count("Verifying"),
+            "queued": statuses.count("Queued"),
+            "paused": statuses.count("Paused"),
+            "done": statuses.count("Done"),
+            "failed": statuses.count("Failed") + statuses.count("Canceled"),
+        }
+
+    def _queue_is_complete(self) -> bool:
+        """True when nothing is left to do - i.e. no item is in a
+        non-terminal state.
+
+        M11(b): the previous completion check counted only
+        Downloading, Verifying, and Queued. That missed:
+          * Paused items - a queue whose every remaining item was
+            Paused was reported complete even though the user could
+            hit Resume All and keep going.
+          * Failed items with an auto-retry timer pending - those
+            become Queued again a few seconds later, so "Queue
+            Complete" was misleading.
+
+        Terminal states are Done, Canceled, and Failed-with-no-retry-
+        pending. Everything else is non-terminal."""
+        for item_id, item in self.queue_items.items():
+            status = item["status"]
+            if status in ("Done", "Canceled"):
+                continue
+            if status == "Failed" and item_id not in self._retry_timers:
+                continue
+            return False
+        return True
+
+    def overall_progress(self) -> dict:
+        statuses = [item["status"] for item in self.queue_items.values()]
+        total = len(statuses)
+        done = statuses.count("Done")
+        downloading = statuses.count("Downloading")
+        queued = statuses.count("Queued")
+        pct = (done / total * 100) if total else 0
+        return {"done": done, "total": total, "downloading": downloading, "queued": queued, "pct": pct}
+
+    def queue_total_eta(self) -> Optional[int]:
+        active = [item for item in self.queue_items.values() if item["status"] == "Downloading"]
+        queued_count = sum(item["status"] == "Queued" for item in self.queue_items.values())
+        active_etas = [item["eta"] for item in active if isinstance(item.get("eta"), (int, float))]
+        active_eta = max(active_etas) if active_etas else None
+        if not queued_count:
+            return math.ceil(active_eta) if active_eta is not None else None
+
+        duration_samples = [
+            item["downloaded_time"] for item in self.queue_items.values()
+            if item["status"] == "Done" and item.get("downloaded_time", 0) > 0
+        ]
+        if not duration_samples:
+            for item in active:
+                percentage = item.get("percentage", 0)
+                elapsed = item.get("downloaded_time", 0)
+                if percentage >= 5 and elapsed > 0:
+                    duration_samples.append(elapsed / (percentage / 100))
+        if not duration_samples:
+            return math.ceil(active_eta) if active_eta is not None else None
+
+        average_duration = sum(duration_samples) / len(duration_samples)
+        queued_eta = math.ceil(queued_count * average_duration / max(1, self.max_concurrent))
+        return math.ceil(active_eta or 0) + queued_eta
+
+    def group_summary(self, group_id: str) -> Optional[dict]:
+        return self._groups.summary(group_id)
+
+    # ==================================================================
+    # Persistence (state save/restore across app restarts)
+    # ==================================================================
+
+    def save_state(self) -> None:
+        save_queue_state(self.queue_items, self.pending_ids)
+
+    @staticmethod
+    def load_saved_state() -> Optional[dict]:
+        return load_queue_state()
+
+    @staticmethod
+    def clear_saved_state() -> None:
+        clear_queue_state()
+
+    @staticmethod
+    def _restore_option_types(options: dict) -> dict:
+        """M12: yt-dlp options that are sets get serialized to JSON as
+        lists by persistence._json_safe_options. This rebuilds them on
+        restore so yt-dlp's set-membership checks (sponsorblock
+        removal, etc.) still work.
+
+        Covered fields: sponsorblock_remove, sponsorblock_mark,
+        sponsorblock_categories, and the "categories" field inside
+        SponsorBlock postprocessor dicts. A future set-valued option
+        needs adding here."""
+        for key in ("sponsorblock_remove", "sponsorblock_mark", "sponsorblock_categories"):
+            value = options.get(key)
+            if isinstance(value, list):
+                options[key] = set(value)
+        pps = options.get("postprocessors")
+        if isinstance(pps, list):
+            for pp in pps:
+                if isinstance(pp, dict):
+                    value = pp.get("categories")
+                    if isinstance(value, list):
+                        pp["categories"] = set(value)
+        return options
+
+    def restore_state(self, state: dict, on_item_restored=None) -> Tuple[int, int]:
+        """Re-enqueues items from a saved state dict (see
+        persistence.save_queue_state's shape), preserving order and
+        priority. Returns ``(restored_count, skipped_private_count)``.
+
+        R7: private items are no longer written to the state file at
+        all (persistence.save_queue_state drops them and records the
+        count in state["skipped_private"]). But a state file written by
+        an older version - the H7-era code that wrote redacted
+        placeholders, or a hand-edited file - can still contain entries
+        with the private flag set or with an empty URL. Both are
+        skipped here:
+
+          * a redacted placeholder has no URL to restore, so enqueue()
+            would produce a broken empty-URL download that failed
+            immediately and wrote a *public* "Failed" row to history;
+          * a non-redacted private entry would restore as a *public*
+            download, defeating the point of private mode.
+
+        The returned skipped count is the total the user should be told
+        about: it starts from state["skipped_private"] (what
+        persistence already dropped at save or migration time) and adds
+        anything this loop itself skips.
+        """
+        items = state.get("items", {})
+        saved_order = state.get("pending_ids", [])
+        ordered_ids = [i for i in saved_order if i in items] + [i for i in items if i not in saved_order]
+
+        # R7: pick up the count persistence already computed. Guard
+        # against a hand-built state dict that omits the key or puts
+        # something non-integer there.
+        raw_skipped = state.get("skipped_private", 0)
+        skipped = raw_skipped if isinstance(raw_skipped, int) and raw_skipped >= 0 else 0
+
+        restored = 0
+        for item_id in ordered_ids:
+            saved = items[item_id]
+            # R7: this check runs *before* the try/except below because
+            # an empty URL isn't an exception to recover from - it's the
+            # signal that the entry can't be restored and should be
+            # counted, not enqueued.
+            if not isinstance(saved, dict):
+                skipped += 1
+                continue
+            if saved.get("private") or not saved.get("url"):
+                skipped += 1
+                continue
+            try:
+                if saved["status"] in ("Queued", "Paused", "Downloading"):
+                    options = self._restore_option_types(dict(saved["options"]))
+                    # Reverse of persistence._json_safe_options: a saved
+                    # "clip_range" dict is turned back into the same shape
+                    # of download_ranges lambda options_panel.build_media_options
+                    # builds, so a clip-mode item resumed after an app
+                    # restart still downloads just the clip instead of the
+                    # full video.
+                    clip_range = options.pop("clip_range", None)
+                    if clip_range:
+                        end_time = clip_range.get("end_time")
+                        span = {
+                            "start_time": clip_range.get("start_time", 0.0),
+                            "end_time": end_time if end_time is not None else float("inf"),
+                        }
+                        options["download_ranges"] = lambda info, ydl, _s=span: [dict(_s)]
+                    # auto_start=False: do NOT dispatch the worker here.
+                    # on_item_restored fires on the *next* line and is what
+                    # splices the current session's proxy/cookies/user-agent
+                    # back into item["options"] (the R2 filter stripped them
+                    # from the state file, so an item restored without this
+                    # callback would run unauthenticated). If we let enqueue
+                    # call _try_start_next now, DownloadWorker.__init__ would
+                    # snapshot dict(options) *before* those credentials are
+                    # present and the worker would never see them. Deferring
+                    # the actual start to a single _try_start_next after the
+                    # loop guarantees every item has its session options in
+                    # place before any worker is created.
+                    new_id = self.enqueue(
+                        saved["url"], options, saved.get("title", saved["url"]),
+                        saved.get("folder"), group_id=saved.get("group_id"),
+                        group_title=saved.get("group_title") or None,
+                        priority=saved.get("priority"), video_id=saved.get("video_id"),
+                        download_settings=saved.get("download_settings"),
+                        retry_policy=saved.get("retry_policy"),
+                        auto_start=False,
+                    )
+                    if on_item_restored is not None:
+                        on_item_restored(new_id)
+                    # Preserve a saved "Paused" status. enqueue() always
+                    # creates the item as "Queued" and appends to
+                    # pending_ids, so a Paused item would silently become
+                    # eligible to auto-start on the next scheduler tick -
+                    # surprising for a user who paused it deliberately
+                    # before closing the app. Pull it back out of the
+                    # pending queue and restore "Paused"; the user must
+                    # click Resume to restart it.
+                    if saved["status"] == "Paused":
+                        item = self.queue_items.get(new_id)
+                        if item is not None:
+                            try:
+                                self.pending_ids.remove(new_id)
+                            except ValueError:
+                                pass
+                            item["status"] = "Paused"
+                            item.pop("_status_text_override", None)
+                            self.item_changed.emit(new_id)
+                    elif saved["status"] == "Verifying":
+                        # M12: a Verifying item was interrupted after its
+                        # bytes landed. Restore it as Queued so it
+                        # re-enters the normal pipeline; yt-dlp sees the
+                        # output file already on disk and skips straight
+                        # to verification.
+                        item = self.queue_items.get(new_id)
+                        if item is not None:
+                            item["status"] = "Queued"
+                            item.pop("_status_text_override", None)
+                            self.item_changed.emit(new_id)
+                    restored += 1
+            except (KeyError, TypeError) as e:
+                # persistence.load_queue_state() already normalizes every
+                # entry before this runs, so this should be unreachable in
+                # practice - but restore_state can also be called directly
+                # (tests, or a future caller) with a hand-built dict, and
+                # one malformed entry shouldn't take the rest of a restore
+                # down with it the way an uncaught KeyError would.
+                self.log.emit(f"Skipped a queue-state entry that couldn't be restored: {e}")
+                continue
+
+        # Kick the scheduler exactly once, after every restored item has
+        # had its session options spliced in. Deferring all starts to
+        # this single call closes the ordering window: by the time
+        # _start_worker runs for any item, item["options"] already
+        # contains the current session's proxy/cookies/user-agent. It
+        # also avoids firing _try_start_next N times for a batch of N
+        # restored items.
+        #
+        # Paused items were just pulled out of pending_ids above, so they
+        # remain Paused and are not affected by this call.
+        if restored:
+            self._try_start_next()
+
+        if skipped:
+            # Plain-text log line to match the other log.emit() calls in
+            # this file (the tr() calls are reserved for the user-facing
+            # notification signals main.py wires up to dialogs).
+            self.log.emit(
+                f"{skipped} private download(s) were not restored "
+                "(private items aren't saved to disk)."
+            )
+        return restored, skipped

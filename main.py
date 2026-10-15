@@ -1,0 +1,4244 @@
+"""
+Main window: sidebar-navigated app shell (Download / Queue / History /
+Settings pages), wiring the options panel, per-URL tabs with live
+quality/size info and debounced background link-checking, the queue
+manager, history, menu bar, and settings import/export.
+"""
+
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Dict, Optional
+
+from PySide6.QtCore import QEvent, Qt, QTimer, QSize, QRect, QLockFile
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QScrollArea, QLabel, QPushButton, QTextEdit, QLineEdit,
+    QFileDialog, QGroupBox, QTabWidget, QMessageBox, QCheckBox, QComboBox, QMenu, QInputDialog,
+    QStackedWidget, QListWidget, QListWidgetItem, QSystemTrayIcon, QStyle, QFrame, QToolButton,
+    QDialog, QDialogButtonBox, QRadioButton, QButtonGroup, QSpinBox,
+)
+from PySide6.QtGui import (
+    QAction, QIcon, QPainter, QColor, QPixmap, QFont,
+    QShortcut, QKeySequence,
+)
+
+from constants import (
+    APP_NAME, __version__, URL_SCAN_DEBOUNCE_MS, URL_CACHE_TTL_SECONDS,
+    MAX_PLAYLIST_ENTRIES_TO_QUEUE, WATCH_FOLDER_POLL_MS, WATCH_FOLDER_URL_RE,
+    LOG_PATH, PLAYLIST_DRY_RUN_THRESHOLD, QUALITY_PRESETS,
+    QUALITY_PRESET_MAP,
+    APP_UPDATE_CHANNELS,
+    # Used by __init__ to seed the speed-limit combo's current value
+    # from a fresh-or-missing "speed_limit" setting, and by
+    # _current_settings_dict / _apply_window_level_settings as the
+    # round-trip default. The custom-value parser (utils.parse_speed)
+    # is what actually converts the field's text into a rate; this
+    # list only supplies the fixed-rate preset names.
+    SPEED_LIMIT_OPTIONS,
+    # Used by the Downloads settings page's own copy of the
+    # parallel-downloads spinner - see _build_download_settings.
+    MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_CAP,
+    # Renamed "4K HDR" preset - see constants.LEGACY_QUALITY_PRESET_ALIASES.
+    normalize_quality_preset,
+)
+from persistence import (
+    load_settings, save_settings, logger, backup_config, load_ignored_urls, save_ignored_urls,
+    load_url_rules,
+    load_download_profiles, save_download_profiles, settings_diff,
+    _scrub_download_settings,
+)
+import theme
+import ui_kit
+import icons
+from sidebar_nav import NavItemDelegate
+from link_card import LinkCard
+from utils import (
+    validate_url, check_link_status, check_folder_writable, resolve_download_folder,
+    resolve_entry_url, resolve_outtmpl_for_entry, resolve_optional_ydl_extras,
+    build_aria2c_ydl_options, resolve_playlist_folder, normalize_url, extract_urls_from_text,
+    url_matches_host_rules, format_size,
+    estimate_playlist_total_size, free_disk_bytes,
+    app_update_repo_configured,
+     # Phase 6:
+    run_dependency_checks, categorize_error,
+)
+from workers import run_in_background
+from options_panel import OptionsPanel
+from advanced_options_dialog import AdvancedOptionsDialog
+from video_tab import VideoTabWidget
+from queue_manager import QueueManager
+from queue_widget import QueueWidget
+from history_widget import HistoryWidget
+from dialogs import (
+    DependencyDialog, show_about_dialog, show_shortcuts_dialog,
+    summarize_dependency_results, IgnoredLinksDialog, PlaylistDownloadDialog,
+    URLPreviewDialog, URLRulesDialog,
+)
+from url_drop_text_edit import UrlDropTextEdit
+from i18n import tr
+from update_checker import UpdateCheckMixin
+from download_job import DownloadJob
+from format_dialog import FormatDialog, format_summary_text
+
+try:
+    from plyer import notification as plyer_notification
+    TOAST_AVAILABLE = True
+except ImportError:
+    TOAST_AVAILABLE = False
+
+
+def _muted(text: str) -> QLabel:
+    lbl = QLabel(text)
+    lbl.setProperty("role", "muted")
+    lbl.setWordWrap(True)
+    return lbl
+
+
+# Phase 2: sidebar nav model. (key, icon_name, translated_label) rows.
+# Kept as one module constant so _build_sidebar and _build_ui agree on
+# order and count without threading tuples between them.
+_NAV_ITEMS = (
+    ("download", "download",    "Download"),
+    ("queue",    "list-checks", "Queue"),
+    ("history",  "history",     "History"),
+    ("tools",    "wrench",      "Tools"),
+    ("settings", "settings",    "Settings"),
+)
+
+# Phase 2: window sizing. 1280x820 matches the approved screenshot
+# target; 1024x680 is the smaller approved size and the hard minimum.
+DEFAULT_WINDOW_SIZE = (1280, 820)
+MIN_WINDOW_SIZE = (1024, 680)
+
+# Phase 3: thumbnail-fetch cap - a runaway 20MB "thumbnail" would sit in
+# memory forever, so cap at 2MB, which is plenty for a cover image.
+_MAX_THUMBNAIL_BYTES = 2_000_000
+
+
+class _ThumbnailEmbedChoiceDialog(QDialog):
+    """Small modal that explains the WebM/embed conflict and asks the
+    user how to proceed. Two non-cancel options, plus a remember
+    checkbox that persists the choice to settings.
+
+    Kept as a module-level class so it can be unit-tested without
+    spinning up the whole app. The static `ask` method returns
+    (choice, remember) where choice is "mkv" | "skip" | "cancel"."""
+
+    def __init__(self, reason: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Thumbnail embedding not supported", "MainWindow"))
+        self.setMinimumWidth(520)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 16)
+        layout.setSpacing(12)
+
+        header = QLabel(tr("Thumbnail embedding not supported for this format", "MainWindow"))
+        header.setProperty("role", "header")
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
+        body_text = {
+            "video_webm": tr(
+                "You've chosen WebM as the video container. WebM can't hold "
+                "an embedded thumbnail, so the thumbnail would be written "
+                "next to the video instead of attached to it.",
+                "MainWindow",
+            ),
+            "video_auto_maybe_webm": tr(
+                "Your container is set to \"Auto\". YouTube's higher-quality "
+                "streams (VP9 / AV1) merge into a .webm file, which can't "
+                "hold an embedded thumbnail. H.264-only sources are fine, "
+                "so this only affects some downloads.",
+                "MainWindow",
+            ),
+            "audio_auto_maybe_webm": tr(
+                "Your audio format is set to \"Auto (keep original)\". Most "
+                "video sites serve the audio inside a .webm container, "
+                "which can't hold an embedded thumbnail.",
+                "MainWindow",
+            ),
+            "audio_wav": tr(
+                "WAV files can't hold an embedded thumbnail. The thumbnail "
+                "would be written next to the audio instead.",
+                "MainWindow",
+            ),
+        }.get(reason, tr("The chosen format can't hold an embedded thumbnail.", "MainWindow"))
+
+        body = QLabel(body_text)
+        body.setWordWrap(True)
+        layout.addWidget(body)
+
+        layout.addSpacing(4)
+        prompt = QLabel(tr("What would you like to do?", "MainWindow"))
+        prompt.setProperty("role", "title")
+        layout.addWidget(prompt)
+
+        self.mkv_radio = QRadioButton(tr(
+            "Switch to a compatible container (MKV for video, Opus for audio) and embed",
+            "MainWindow",
+        ))
+        self.mkv_radio.setChecked(True)
+        layout.addWidget(self.mkv_radio)
+
+        mkv_hint = QLabel(tr(
+            "Lossless remux — no re-encoding, no quality change. Only the "
+            "container extension changes.",
+            "MainWindow",
+        ))
+        mkv_hint.setProperty("role", "muted")
+        mkv_hint.setWordWrap(True)
+        mkv_hint.setIndent(24)
+        layout.addWidget(mkv_hint)
+
+        self.skip_radio = QRadioButton(tr(
+            "Keep the current format and don't embed — download the thumbnail alongside",
+            "MainWindow",
+        ))
+        layout.addWidget(self.skip_radio)
+
+        skip_hint = QLabel(tr(
+            "The image file stays next to the video or audio file instead "
+            "of being attached.",
+            "MainWindow",
+        ))
+        skip_hint.setProperty("role", "muted")
+        skip_hint.setWordWrap(True)
+        skip_hint.setIndent(24)
+        layout.addWidget(skip_hint)
+
+        self.remember_check = QCheckBox(tr("Remember my choice for future downloads", "MainWindow"))
+        self.remember_check.setChecked(False)
+        layout.addSpacing(6)
+        layout.addWidget(self.remember_check)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
+        )
+        buttons.button(QDialogButtonBox.Ok).setText(tr("Continue", "MainWindow"))
+        buttons.button(QDialogButtonBox.Ok).setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @classmethod
+    def ask(cls, parent, reason: str):
+        dlg = cls(reason, parent)
+        accepted = dlg.exec() == QDialog.Accepted
+        if not accepted:
+            return "cancel", False
+        choice = "mkv" if dlg.mkv_radio.isChecked() else "skip"
+        return choice, dlg.remember_check.isChecked()
+
+class DownloaderWindow(QMainWindow, UpdateCheckMixin):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.resize(*self._initial_window_size())
+        self.setMinimumSize(*MIN_WINDOW_SIZE)
+
+        self.settings = load_settings()
+        self.dark_mode: bool = self.settings.get("dark_mode", False)
+        self.theme_mode: str = self.settings.get("theme_mode", "manual")
+
+        # Tool-card icon labels, tracked so they can be re-tinted when
+        # the theme flips. Populated lazily by _build_tool_card.
+        self._tool_card_icons: list = []
+
+        self._url_cache: Dict[str, tuple] = {}
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setSingleShot(True)
+        self._scan_timer.timeout.connect(self._scan_urls)
+
+        self.video_tabs: Dict[str, VideoTabWidget] = {}
+        # Phase 3: per-URL card widgets, keyed by URL. The tab is the
+        # state holder (check_result, format selection); the card is
+        # the visible summary.
+        self._link_cards: Dict[str, LinkCard] = {}
+        self._selected_url: Optional[str] = None
+        # Thumbnail caches. "pending" prevents a double-fetch on the
+        # same URL if the user re-checks a link quickly; the completed
+        # QPixmaps live in "_cache" so a re-created card can re-render
+        # immediately without another network round trip.
+        self._thumbnail_cache: Dict[str, QPixmap] = {}
+        self._thumbnail_pending: set = set()
+
+        self._pending_playlist_choices: Dict[str, dict] = {}
+        self._pending_history_settings: Dict[str, dict] = {}
+        # Set by _check_thumbnail_embed_compatibility when the user
+        # picks "skip embed this batch". Cleared at the end of
+        # _add_all_to_queue. See that method for the full flow.
+        self._skip_embed_this_batch: bool = False
+        self._checking_count = 0
+        self._pending_quality_preset: Optional[str] = None
+
+        self._aria2c_missing_warned = False
+
+        self._last_seen_clipboard = ""
+        self._clipboard_timer = QTimer(self)
+        self._clipboard_timer.timeout.connect(self._poll_clipboard)
+
+        self._watch_folder_seen: Dict[str, float] = {}
+        self._watch_folder_timer = QTimer(self)
+        self._watch_folder_timer.timeout.connect(self._poll_watch_folder)
+
+        self._ignored_urls: set = set(load_ignored_urls())
+        self._url_rules = load_url_rules()
+
+        self._theme_sync_timer = QTimer(self)
+        self._theme_sync_timer.timeout.connect(self._sync_theme_with_system)
+
+        self.queue_manager = QueueManager(self)
+        self.queue_manager.verification_rules_provider = self._verification_rules
+        self.queue_manager.log.connect(self.log)
+        self.queue_manager.notify.connect(self._show_notification)
+        # Surface the "whole queue is held" state everywhere it matters:
+        # a persistent banner on the Download page so a fresh user
+        # understands why their new link isn't starting, the status-bar
+        # text, and the tray tooltip / Resume-All enablement. See
+        # _on_queue_paused_changed for what each of those does.
+        self.queue_manager.queue_paused_changed.connect(self._on_queue_paused_changed)
+        # Phase 6: toasts + banners. The toast manager is created here
+        # so it exists before any notification can fire; banners are
+        # created on demand once _build_download_page has made the host.
+        self._toasts = ui_kit.ToastManager(self)
+        self._banners: Dict[str, ui_kit.Banner] = {}
+        self._failed_check_urls: set = set()
+        self._tray_icon = None
+        self._tray_status_action = None
+        self._force_exit = False
+
+        self.options_panel = OptionsPanel()
+        self.options_panel.retry_policy_changed.connect(self.queue_manager.set_retry_policy)
+        self.options_panel.quality_options_changed.connect(self._refresh_all_quality_options)
+        self.options_panel.apply_preferred_quality_requested.connect(self._apply_preferred_quality_to_all)
+        self.options_panel.quality_preset_applied.connect(self._apply_quality_preset_to_all)
+
+        # Phase 2: update actions must be built before _build_menu, since
+        # _build_update_menu now just adds the pre-built QAction objects.
+        self._build_update_actions()
+        self._build_menu()
+        self._build_ui()
+        # Phase 7: window-level shortcuts. Installed after _build_ui
+        # because some handlers reference widgets that only exist once
+        # the pages are built (add_all_btn, url_text, queue_widget, etc).
+        self._install_shortcuts()
+        self.queue_manager.history_entry.connect(self.history_widget.add_entry)
+        self._setup_tray()
+        self.options_panel.apply_settings(self.settings)
+        self.queue_manager.set_retry_policy(self.options_panel.retry_policy())
+        selected_profile_id = self.settings.get("download_profile_id", "")
+        if selected_profile_id:
+            self._apply_download_profile(selected_profile_id)
+        self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
+        self.queue_widget.concurrency_spin.setValue(
+            self.settings.get("max_concurrent_downloads", 2)
+        )
+
+        # ------------------------------------------------------------------
+        # H15: restore the speed limit + per-site cap.
+        # ------------------------------------------------------------------
+        if hasattr(self.queue_widget, "speed_limit_combo"):
+            self.queue_widget.speed_limit_combo.setCurrentText(
+                self.settings.get("speed_limit", SPEED_LIMIT_OPTIONS[0])
+            )
+        if hasattr(self.queue_widget, "custom_speed_edit"):
+            self.queue_widget.custom_speed_edit.setText(
+                self.settings.get("custom_speed", "")
+            )
+        # Give QueueManager a live view of the speed limit so
+        # _start_worker can read it at start-time rather than relying
+        # on whatever value was current when the item was enqueued.
+        # Bound method, not a lambda: the QueueWidget lives as long as
+        # the window, and a bound-method reference is what
+        # _speed_limit_provider expects.
+        self.queue_manager.set_speed_limit_provider(
+            self.queue_widget.speed_limit_bytes
+        )
+        per_domain_cap = int(self.settings.get("max_concurrent_per_domain", 2) or 2)
+        self.queue_widget.per_domain_spin.setValue(per_domain_cap)
+        self.queue_manager.set_max_concurrent_per_domain(per_domain_cap)
+        # load_scheduled_start commits the value to the manager
+        # unconditionally (unlike the edit's own editingFinished, which
+        # filters invalid text) so a malformed persisted value fires
+        # the manager's one-time "invalid schedule" notification. The
+        # restore_schedule_target call then overrides the pin with the
+        # persisted one - see QueueWidget.load_scheduled_start and
+        # QueueManager.restore_schedule_target for why both are needed.
+        self.queue_widget.load_scheduled_start(self.settings.get("scheduled_start", ""))
+        self.queue_manager.restore_schedule_target(self.settings.get("scheduled_start_at", ""))
+        self.queue_widget.notify_on_complete_check.setChecked(self.settings.get("notify_on_complete", True))
+        self.queue_widget.notify_all_done_check.setChecked(self.settings.get("notify_only_when_all_done", False))
+
+        self.clipboard_monitor_check.setChecked(self.settings.get("clipboard_monitor", False))
+        self.private_mode_check.setChecked(self.settings.get("private_mode", False))
+        self.watch_folder_edit.setText(self.settings.get("watch_folder_path", ""))
+        self.watch_folder_check.setChecked(self.settings.get("watch_folder_enabled", False))
+        self.follow_system_check.setChecked(self.theme_mode == "system")
+
+        self._apply_theme(self.dark_mode)
+        if self.theme_mode == "system":
+            self._sync_theme_with_system()
+
+        self._auto_update_check_enabled = self.settings.get("auto_check_ytdlp_updates", True)
+
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self._auto_save)
+        self._autosave_timer.start(30000)
+
+        QTimer.singleShot(150, self._startup_dependency_check)
+        QTimer.singleShot(300, self._check_saved_queue_state)
+        QTimer.singleShot(2000, self._maybe_auto_check_ytdlp_update)
+        QTimer.singleShot(2500, self._maybe_auto_check_app_update)
+
+    # ------------------------------------------------------------------
+    # Keyboard paths (Phase 7)
+    # ------------------------------------------------------------------
+
+    def _install_shortcuts(self) -> None:
+        """Window-level shortcuts for the app's primary actions, so a
+        user can reach everything without a mouse. Registered on the
+        window (not on the menus) so they work regardless of which
+        child widget has focus."""
+        QShortcut(QKeySequence("Ctrl+N"), self, self._focus_url_box)
+        QShortcut(QKeySequence("Ctrl+D"), self, self._focus_download_button)
+        QShortcut(QKeySequence("Ctrl+F"), self, self._focus_page_filter)
+        QShortcut(QKeySequence("F1"), self, lambda: show_shortcuts_dialog(self))
+        QShortcut(QKeySequence("Escape"), self, self._escape_current_page)
+
+        for index, (name, _icon, _label) in enumerate(_NAV_ITEMS, start=1):
+            QShortcut(
+                QKeySequence(f"Ctrl+{index}"), self,
+                lambda n=name: self._show_page(n),
+            )
+
+    def _focus_url_box(self) -> None:
+        self._show_page("download")
+        self.url_text.setFocus()
+
+    def _focus_download_button(self) -> None:
+        self._show_page("download")
+        if self.add_all_btn.isEnabled():
+            self.add_all_btn.setFocus()
+
+    def _focus_page_filter(self) -> None:
+        current = self.pages.currentIndex()
+        if current == self._nav_rows["queue"]:
+            self.queue_widget.filter_edit.setFocus()
+            self.queue_widget.filter_edit.selectAll()
+        elif current == self._nav_rows["history"]:
+            self.history_widget.search_edit.setFocus()
+            self.history_widget.search_edit.selectAll()
+
+    def _escape_current_page(self) -> None:
+        """Progressive 'back out': each press undoes one level of the
+        current page's state (filter -> selection -> nothing)."""
+        current = self.pages.currentIndex()
+        if current == self._nav_rows["queue"]:
+            if self.queue_widget.filter_edit.text():
+                self.queue_widget.filter_edit.clear()
+                return
+        if current == self._nav_rows["history"]:
+            if self.history_widget.search_edit.text():
+                self.history_widget.search_edit.clear()
+                return
+        if current == self._nav_rows["download"]:
+            if self._selected_url is not None:
+                self._selected_url = None
+                self._on_selection_changed()
+                return
+    # ------------------------------------------------------------------
+    # Window sizing
+    # ------------------------------------------------------------------
+
+    def _initial_window_size(self) -> tuple:
+        """Largest sensible default that still fits the current screen."""
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return DEFAULT_WINDOW_SIZE
+        available = screen.availableGeometry()
+        width = min(DEFAULT_WINDOW_SIZE[0], int(available.width() * 0.9))
+        height = min(DEFAULT_WINDOW_SIZE[1], int(available.height() * 0.9))
+        return max(width, MIN_WINDOW_SIZE[0]), max(height, MIN_WINDOW_SIZE[1])
+
+    # ------------------------------------------------------------------
+    # Menu bar
+    # ------------------------------------------------------------------
+
+    def _build_menu(self) -> None:
+        """Phase 2: trimmed from 5 menus / ~25 items to 2 menus / 6 items."""
+        menubar = self.menuBar()
+
+        file_menu = menubar.addMenu(tr("&File", "MenuBar"))
+        file_menu.addAction(QAction(
+            tr("Import URLs...", "MenuBar"), self,
+            shortcut="Ctrl+O", triggered=self._import_urls,
+        ))
+        file_menu.addAction(QAction(
+            tr("Export URLs...", "MenuBar"), self,
+            shortcut="Ctrl+S", triggered=self._export_urls,
+        ))
+        file_menu.addSeparator()
+        file_menu.addAction(QAction(
+            tr("Exit", "MenuBar"), self,
+            shortcut="Ctrl+Q", triggered=self._exit_application,
+        ))
+
+        help_menu = menubar.addMenu(tr("&Help", "MenuBar"))
+        help_menu.addAction(QAction(
+            tr("Keyboard Shortcuts", "MenuBar"), self,
+            triggered=lambda: show_shortcuts_dialog(self),
+        ))
+        help_menu.addSeparator()
+        help_menu.addAction(QAction(
+            tr("About", "MenuBar"), self,
+            triggered=lambda: show_about_dialog(self),
+        ))
+        self._build_update_menu(help_menu)
+
+        QShortcut(QKeySequence("F5"), self, self._manual_dependency_check)
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        root.addWidget(self._build_sidebar())
+
+        content_column = QWidget()
+        content_layout = QVBoxLayout(content_column)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        content_layout.addWidget(self._build_top_bar())
+
+        self.pages = QStackedWidget()
+        content_layout.addWidget(self.pages, 1)
+        root.addWidget(content_column, 1)
+
+        page_builders = {
+            "download": self._build_download_page,
+            "queue":    self._build_queue_page,
+            "history":  self._build_history_page,
+            "tools":    self._build_tools_page,
+            "settings": self._build_settings_page,
+        }
+        for name, _icon_name, _label in _NAV_ITEMS:
+            self.pages.addWidget(page_builders[name]())
+
+        self.nav_list.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self._show_page("download")
+
+        self._build_status_bar()
+
+    def _build_sidebar(self) -> QWidget:
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(200)
+        v = QVBoxLayout(sidebar)
+        v.setContentsMargins(10, 16, 10, 12)
+        v.setSpacing(4)
+
+        brand = QLabel(APP_NAME)
+        brand.setProperty("role", "title")
+        brand.setWordWrap(True)
+        v.addWidget(brand)
+        v.addSpacing(10)
+
+        self.nav_list = QListWidget()
+        self.nav_list.setObjectName("navList")
+        self.nav_list.setFrameShape(QListWidget.NoFrame)
+        self.nav_list.setIconSize(QSize(18, 18))
+
+        self._nav_delegate = NavItemDelegate(self.nav_list)
+        self.nav_list.setItemDelegate(self._nav_delegate)
+
+        self._nav_rows = {}
+        for row, (name, icon_name, label) in enumerate(_NAV_ITEMS):
+            item = QListWidgetItem(tr(label, "MainWindow"))
+            item.setData(Qt.UserRole, name)
+            item.setData(Qt.UserRole + 1, icon_name)
+            self.nav_list.addItem(item)
+            self._nav_rows[name] = row
+
+        v.addWidget(self.nav_list, 1)
+
+        self._refresh_nav_icons()
+        ui_kit.theme_changed().connect(self._refresh_nav_icons)
+        ui_kit.theme_changed().connect(self._refresh_tool_card_icons)
+        return sidebar
+
+    def _show_page(self, name: str) -> None:
+        row = self._nav_rows.get(name)
+        if row is not None:
+            self.nav_list.setCurrentRow(row)
+
+    def _refresh_nav_icons(self, *_args) -> None:
+        palette = ui_kit.palette()
+        for row in range(self.nav_list.count()):
+            item = self.nav_list.item(row)
+            icon_name = item.data(Qt.UserRole + 1)
+            icon = QIcon()
+            icon.addPixmap(
+                icons.pixmap(icon_name, palette["muted"], 18, 2),
+                QIcon.Normal, QIcon.Off,
+            )
+            icon.addPixmap(
+                icons.pixmap(icon_name, palette["on_container"], 18, 2),
+                QIcon.Selected, QIcon.Off,
+            )
+            item.setIcon(icon)
+        self._nav_delegate.set_colors(palette["accent"], palette["accent_fg"])
+        self.nav_list.viewport().update()
+
+    def _refresh_tool_card_icons(self, *_args) -> None:
+        """Re-tint the Tools page card-header icons for the current theme."""
+        if not self._tool_card_icons:
+            return
+        palette = ui_kit.palette()
+        for label, icon_name in self._tool_card_icons:
+            label.setPixmap(icons.pixmap(icon_name, palette["accent"], 22, 2))
+
+    def _refresh_nav_badge(self) -> None:
+        counts = self.queue_manager.summary_counts()
+        badge = counts["active"] + counts["queued"]
+        self._nav_delegate.set_badge(self._nav_rows["queue"], badge)
+        self.nav_list.viewport().update()
+
+    def _build_top_bar(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("topBar")
+        bar.setFixedHeight(max(48, self.fontMetrics().height() + 22))
+
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(16, 6, 16, 6)
+        layout.setSpacing(8)
+
+        self.topbar_context_label = QLabel("")
+        self.topbar_context_label.setProperty("role", "subtitle")
+        layout.addWidget(self.topbar_context_label)
+
+        layout.addStretch(1)
+
+        self.paste_link_btn = ui_kit.IconPushButton(
+            tr("Paste link", "MainWindow"), "clipboard-paste", "tonal",
+        )
+        self.paste_link_btn.setToolTip(
+            tr("Paste the first link from your clipboard", "MainWindow"),
+        )
+        self.paste_link_btn.clicked.connect(self._paste_link_from_clipboard)
+        layout.addWidget(self.paste_link_btn)
+
+        return bar
+
+    def _paste_link_from_clipboard(self) -> None:
+        try:
+            text = QApplication.clipboard().text()
+        except Exception:  # noqa: BLE001
+            text = ""
+        if not text.strip():
+            self._toast(tr("Clipboard is empty.", "MainWindow"), "info")
+            return
+        candidates = self._extract_url_candidates(text)
+        accepted = [url for url in candidates if self._url_allowed(url)]
+        if not accepted:
+            self._toast(tr("No links found in the clipboard.", "MainWindow"), "info")
+            return
+        for url in accepted:
+            self._insert_url_line(url)
+        self._show_page("download")
+        self.url_text.setFocus()
+        self._toast(
+            tr("Pasted {count} link(s) from the clipboard.", "MainWindow")
+                .format(count=len(accepted)),
+            "success",
+        )
+
+    def _page_header(self, text: str) -> QLabel:
+        header = QLabel(text)
+        header.setProperty("role", "header")
+        return header
+
+    # ------------------------------------------------------------------
+    # Download page (Phase 3)
+    # ------------------------------------------------------------------
+
+    def _build_download_page(self) -> QWidget:
+        """Download page: scroll area with the flow content, plus a
+        sticky bar pinned to the bottom holding the primary action so
+        it never scrolls off screen."""
+        page = QWidget()
+        page.setObjectName("pageRoot")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+
+        inner = QWidget()
+        inner.setObjectName("pageRoot")
+        scroll.setWidget(inner)
+
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        layout.addWidget(self._page_header(tr("Download", "MainWindow")))
+
+        # Phase 6: dynamic banner host. Missing-tool, network-failure,
+        # and folder problems appear here, above the URL box, where the
+        # user sees them without a modal stealing focus. Widget is kept
+        # empty until a banner is added, so it takes no vertical space
+        # in the common case.
+        self._banner_host_widget = QWidget()
+        self._banner_host = QVBoxLayout(self._banner_host_widget)
+        self._banner_host.setContentsMargins(0, 0, 0, 0)
+        self._banner_host.setSpacing(6)
+        layout.addWidget(self._banner_host_widget)
+
+        layout.addWidget(self._build_url_box())
+
+        choice_row = QHBoxLayout()
+        choice_row.addWidget(QLabel(tr("Download as", "MainWindow")))
+        self.media_type_combo = QComboBox()
+        self.media_type_combo.addItem(tr("Video", "MainWindow"), "video")
+        self.media_type_combo.addItem(tr("Audio only", "MainWindow"), "audio")
+        self.media_type_combo.currentIndexChanged.connect(self._on_media_type_choice_changed)
+        choice_row.addWidget(self.media_type_combo)
+
+        choice_row.addSpacing(12)
+        choice_row.addWidget(QLabel(tr("Profile", "MainWindow")))
+        self.download_preset_combo = QComboBox()
+        self.download_preset_combo.addItem(tr("Recommended", "MainWindow"), "")
+        for preset in QUALITY_PRESETS:
+            self.download_preset_combo.addItem(preset, preset)
+        self._refresh_download_profile_combo()
+        self.download_preset_combo.currentIndexChanged.connect(self._on_download_preset_changed)
+        choice_row.addWidget(self.download_preset_combo, 1)
+        save_profile_btn = QPushButton(tr("Save profile...", "MainWindow"))
+        save_profile_btn.setProperty("variant", "text")
+        save_profile_btn.clicked.connect(self._save_download_profile)
+        choice_row.addWidget(save_profile_btn)
+        manage_profiles_btn = QPushButton(tr("Manage", "MainWindow"))
+        manage_profiles_btn.setProperty("variant", "text")
+        manage_profiles_btn.clicked.connect(self._manage_download_profiles)
+        choice_row.addWidget(manage_profiles_btn)
+        layout.addLayout(choice_row)
+
+        # ---- Phase 3: link cards -----------------------------------
+        self._link_cards_frame = QFrame()
+        self._link_cards_frame.setObjectName("linkCardsFrame")
+        self._link_cards_frame.setFrameShape(QFrame.NoFrame)
+        self._link_cards_frame.setVisible(False)
+        self._link_cards_layout = QVBoxLayout(self._link_cards_frame)
+        self._link_cards_layout.setContentsMargins(0, 0, 0, 0)
+        self._link_cards_layout.setSpacing(8)
+        layout.addWidget(self._link_cards_frame)
+
+        # ---- Phase 3: shared format controls -----------------------
+        format_row = QHBoxLayout()
+        self._format_summary_label = _muted(tr("Add a link to choose its format", "MainWindow"))
+        format_row.addWidget(self._format_summary_label, 1)
+        self.apply_to_all_btn = QPushButton(tr("Apply to all", "MainWindow"))
+        self.apply_to_all_btn.setProperty("variant", "text")
+        self.apply_to_all_btn.setVisible(False)
+        self.apply_to_all_btn.clicked.connect(self._apply_selected_format_to_all)
+        format_row.addWidget(self.apply_to_all_btn)
+        advanced_options_btn = QPushButton(tr("Advanced options...", "MainWindow"))
+        advanced_options_btn.setProperty("variant", "text")
+        advanced_options_btn.clicked.connect(self._open_advanced_options)
+        format_row.addWidget(advanced_options_btn)
+        layout.addLayout(format_row)
+
+        layout.addWidget(self._build_folder_box())
+        layout.addStretch(1)
+
+        page_layout.addWidget(scroll, 1)
+
+        # ---- Phase 3: sticky download bar ---------------------------
+        sticky = QFrame()
+        sticky.setObjectName("downloadStickyBar")
+        sticky_layout = QHBoxLayout(sticky)
+        sticky_layout.setContentsMargins(18, 10, 18, 10)
+        sticky_layout.setSpacing(10)
+
+        self.private_mode_check = QCheckBox(tr("Private download", "MainWindow"))
+        self.private_mode_check.setToolTip(
+            tr(
+                "Saves to a hidden folder and excludes this download from history and statistics.",
+                "MainWindow",
+            )
+        )
+        sticky_layout.addWidget(self.private_mode_check)
+
+        self._sticky_summary = QLabel("")
+        self._sticky_summary.setProperty("role", "muted")
+        sticky_layout.addWidget(self._sticky_summary)
+
+        sticky_layout.addStretch(1)
+
+        self.add_all_btn = ui_kit.IconPushButton(
+            tr("Download", "MainWindow"), "download", "accent",
+        )
+        self.add_all_btn.setEnabled(False)
+        self.add_all_btn.clicked.connect(self._add_all_to_queue)
+        sticky_layout.addWidget(self.add_all_btn)
+
+        page_layout.addWidget(sticky)
+
+        return page
+
+    def _build_url_box(self) -> QGroupBox:
+        box = QGroupBox(tr("Add links", "MainWindow"))
+        v = QVBoxLayout(box)
+
+        self.url_text = UrlDropTextEdit()
+        self.url_text.setFixedHeight(90)
+        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line...", "MainWindow"))
+        self.url_text.textChanged.connect(self._schedule_scan)
+        self.url_text.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.url_text.customContextMenuRequested.connect(self._show_url_context_menu)
+        v.addWidget(self.url_text)
+
+        # Phase 3: the three competing buttons (Clean / Preview / Rules)
+        # collapse into one labelled overflow menu.
+        tools_row = QHBoxLayout()
+        self._url_tools_btn = QToolButton()
+        self._url_tools_btn.setText(tr("URL tools", "MainWindow"))
+        self._url_tools_btn.setPopupMode(QToolButton.InstantPopup)
+        tools_menu = QMenu(self._url_tools_btn)
+        tools_menu.addAction(tr("Clean URL List", "MainWindow"), self._clean_url_list)
+        tools_menu.addAction(tr("Preview / Normalize...", "MainWindow"), self._preview_urls)
+        tools_menu.addAction(tr("URL Allow/Block Rules...", "MainWindow"), self._manage_url_rules)
+        tools_menu.addSeparator()
+        tools_menu.addAction(tr("Clear all links", "MainWindow"), self._clear_urls)
+        self._url_tools_btn.setMenu(tools_menu)
+        tools_row.addWidget(self._url_tools_btn)
+        tools_row.addStretch(1)
+        v.addLayout(tools_row)
+
+        v.addWidget(_muted(
+            "Paste one or more links, one per line - each is checked automatically. "
+            "Drag-and-drop is enabled."
+        ))
+
+        self._url_status_label = _muted("")
+        v.addWidget(self._url_status_label)
+
+        return box
+
+    def _build_folder_box(self) -> QGroupBox:
+        box = QGroupBox(tr("Save location", "MainWindow"))
+        row = QHBoxLayout(box)
+
+        self.folder_edit = QLineEdit(self.settings.get("folder", str(Path.home() / "Downloads")))
+        row.addWidget(self.folder_edit, 1)
+
+        browse_btn = ui_kit.IconPushButton(
+            tr("Browse...", "MainWindow"), "folder-open", None,
+        )
+        browse_btn.clicked.connect(self._browse_folder)
+        row.addWidget(browse_btn)
+
+        return box
+
+    def _build_queue_page(self) -> QWidget:
+        self.queue_widget = QueueWidget(self.queue_manager, lambda: self.dark_mode)
+        self.queue_widget.open_folder_requested.connect(self._open_save_folder)
+        # Phase 4: let queue cards reuse the same thumbnail cache the
+        # Download page populates - a video whose card has a thumbnail on
+        # the Download page gets the same image in the queue.
+        self.queue_widget.thumbnail_provider = self._thumbnail_for_url
+        return self.queue_widget
+
+    def _thumbnail_for_url(self, url: str):
+        """Thumbnail lookup for QueueWidget. Returns a QPixmap or None;
+        None just means the queue card keeps its placeholder."""
+        return self._thumbnail_cache.get(url)
+
+    def _build_history_page(self) -> QWidget:
+        self.history_widget = HistoryWidget()
+        self.history_widget.redownload_requested.connect(self._redownload_from_history)
+        self.history_widget.history_action_requested.connect(self._handle_history_action)
+        return self.history_widget
+
+    def _build_tools_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+
+        page = QWidget()
+        scroll.setWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(16)
+
+        layout.addWidget(self._page_header(tr("Tools", "MainWindow")))
+        layout.addWidget(_muted(tr(
+            "Utilities for diagnosing problems and managing authentication - not "
+            "things you need for a normal download.", "MainWindow",
+        )))
+
+        # Phase 5: grouped into three sections so a first-time user can
+        # see at a glance what belongs to what, instead of eight equal
+        # cards in two ambiguous rows.
+        layout.addWidget(self._build_tool_section(
+            tr("Diagnostics", "MainWindow"),
+            [
+                ("stethoscope", tr("Diagnostics Center", "MainWindow"),
+                 tr("Test network access, proxy, cookies, and download dependencies.", "MainWindow"),
+                 self._manual_dependency_check),
+                ("chart-column", tr("Statistics", "MainWindow"),
+                 tr("Download counts, totals, and recent activity.", "MainWindow"),
+                 self._show_stats),
+            ],
+        ))
+
+        auth_items = [
+            ("cookie", tr("Cookie Profiles", "MainWindow"),
+             tr("Manage saved cookie profiles for sites that need a login.", "MainWindow"),
+             self._open_cookie_profiles_dialog),
+        ]
+        from browser_login import webengine_available
+        if webengine_available():
+            auth_items.append(
+                ("key-round", tr("Log In & Save Cookies", "MainWindow"),
+                 tr("Log into a site inside the app and save the session as a cookie profile.", "MainWindow"),
+                 self._open_login_browser),
+            )
+        layout.addWidget(self._build_tool_section(tr("Authentication", "MainWindow"), auth_items))
+
+        layout.addWidget(self._build_tool_section(
+            tr("Media", "MainWindow"),
+            [
+                ("scan-search", tr("Media Inspector", "MainWindow"),
+                 tr("Explore media streams, metadata, chapters, color details, and export a report.", "MainWindow"),
+                 self._open_media_inspector),
+                ("tags", tr("Metadata Editor", "MainWindow"),
+                 tr("Edit and preview tags, batch-edit safe copies, and reuse metadata templates.", "MainWindow"),
+                 self._open_metadata_editor),
+                ("file-json", tr("FFprobe", "MainWindow"),
+                 tr("View complete technical probe output as JSON.", "MainWindow"),
+                 self._open_ffprobe),
+                ("files", tr("Duplicate File Finder", "MainWindow"),
+                 tr("Find repeated filenames and byte-identical files by SHA-256; nothing is deleted.", "MainWindow"),
+                 self._open_duplicate_file_finder),
+            ],
+        ))
+
+        layout.addStretch(1)
+        self._refresh_tool_card_icons()
+        return scroll
+
+    def _build_tool_section(self, title: str, items: list) -> QWidget:
+        """A titled section containing one or more tool cards.
+
+        Phase 5: cards used to be laid out as one flat grid with no
+        grouping - reading order was inferred, and Diagnostics /
+        Authentication / Media were mixed together. A section header
+        makes the grouping explicit and is what the plan calls for."""
+        section = QFrame()
+        section.setProperty("toolSection", True)
+        section.setFrameShape(QFrame.NoFrame)
+        section_layout = QVBoxLayout(section)
+        section_layout.setContentsMargins(0, 0, 0, 0)
+        section_layout.setSpacing(10)
+
+        header = QLabel(title)
+        header.setProperty("role", "title")
+        section_layout.addWidget(header)
+
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(12)
+        for icon_name, translated_title, translated_description, callback in items:
+            cards_row.addWidget(self._build_tool_card(
+                icon_name, translated_title, translated_description, callback,
+            ))
+        cards_row.addStretch(1)
+        section_layout.addLayout(cards_row)
+        return section
+
+    def _build_tool_card(self, icon_name: str, title: str, description: str, on_click) -> QGroupBox:
+        box = QGroupBox()
+        v = QVBoxLayout(box)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+        icon_label = QLabel()
+        icon_label.setFixedSize(24, 24)
+        icon_label.setAlignment(Qt.AlignCenter)
+        icon_label.setPixmap(icons.pixmap(icon_name, ui_kit.palette()["accent"], 22, 2))
+        header.addWidget(icon_label, 0, Qt.AlignVCenter)
+        title_label = QLabel(title)
+        title_label.setProperty("role", "title")
+        header.addWidget(title_label, 1)
+        v.addLayout(header)
+
+        v.addWidget(_muted(description))
+        btn = QPushButton(tr("Open", "MainWindow"))
+        btn.clicked.connect(on_click)
+        v.addWidget(btn, 0, Qt.AlignLeft)
+
+        self._tool_card_icons.append((icon_label, icon_name))
+        return box
+
+    def _open_cookie_profiles_dialog(self) -> None:
+        from dialogs import CookieProfilesDialog
+        CookieProfilesDialog(parent=self).exec()
+
+    def _open_login_browser(self) -> None:
+        from browser_login import LoginBrowserDialog
+        LoginBrowserDialog(parent=self).exec()
+
+    def _open_media_inspector(self) -> None:
+        from media_tools import MediaInspectorDialog
+        MediaInspectorDialog(parent=self).exec()
+
+    def _open_metadata_editor(self) -> None:
+        from media_tools import MetadataEditorDialog
+        MetadataEditorDialog(parent=self).exec()
+
+    def _open_ffprobe(self) -> None:
+        from media_tools import FFprobeDialog
+        FFprobeDialog(parent=self).exec()
+
+    def _open_duplicate_file_finder(self) -> None:
+        from media_tools import DuplicateFilesDialog
+        DuplicateFilesDialog(parent=self).exec()
+
+    def _build_settings_page(self) -> QWidget:
+        """Phase 5: the middle nav column is gone. Categories are tabs at
+        the top of the page, so Settings no longer forms a three-column
+        layout (main sidebar + settings nav + settings content)."""
+        root = QWidget()
+        root.setObjectName("pageRoot")
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(18, 18, 18, 18)
+        outer.setSpacing(12)
+
+        outer.addWidget(self._page_header(tr("Settings", "MainWindow")))
+
+        self.settings_tabs = QTabWidget()
+        self.settings_tabs.setObjectName("settingsTabs")
+        self.settings_tabs.setDocumentMode(True)
+        categories = (
+            (tr("General", "SettingsNavigation"), self._build_general_settings),
+            (tr("Downloads", "SettingsNavigation"), self._build_download_settings),
+            (tr("Network", "SettingsNavigation"), self._build_network_settings),
+            (tr("Authentication", "SettingsNavigation"), self._build_authentication_settings),
+            (tr("Appearance", "SettingsNavigation"), self._build_appearance_settings),
+            (tr("Automation", "SettingsNavigation"), self._build_automation_settings),
+            (tr("Notifications", "SettingsNavigation"), self._build_notifications_settings),
+            (tr("Privacy", "SettingsNavigation"), self._build_privacy_settings),
+            (tr("Dependencies", "SettingsNavigation"), self._build_dependencies_settings),
+            (tr("Developer", "SettingsNavigation"), self._build_developer_settings),
+        )
+        self._settings_category_rows = {}
+        for name, builder in categories:
+            self._settings_category_rows[name] = self.settings_tabs.count()
+            self.settings_tabs.addTab(builder(), name)
+
+        outer.addWidget(self.settings_tabs, 1)
+        return root
+
+    def _show_settings_category(self, name: str) -> None:
+        """Select a settings tab by its translated category name. Kept
+        because _show_developer_log and the AdvancedOptions dialog's
+        "Open diagnostics and logs" button both call it."""
+        row = self._settings_category_rows.get(name)
+        if row is not None and hasattr(self, "settings_tabs"):
+            self.settings_tabs.setCurrentIndex(row)
+
+    def _settings_page(self, title: str) -> tuple:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        page = QWidget()
+        page.setObjectName("pageRoot")
+        scroll.setWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+        layout.addWidget(self._page_header(title))
+        return scroll, layout
+
+    def _build_general_settings(self) -> QWidget:
+        """Phase 5: the General page used to be a single "Settings files"
+        box with three buttons and nothing else. It now also carries the
+        app info (About / Shortcuts) and every update-related control -
+        which used to only be reachable from the Help menu."""
+        scroll, layout = self._settings_page(tr("General", "SettingsNavigation"))
+
+        # -- Application ------------------------------------------------
+        app_box = QGroupBox(tr("Application", "MainWindow"))
+        app_content = QVBoxLayout(app_box)
+        app_content.addWidget(QLabel(f"{APP_NAME} {__version__}"))
+        app_content.addWidget(_muted(tr(
+            "A yt-dlp-powered downloader for video and audio.", "MainWindow",
+        )))
+        app_row = QHBoxLayout()
+        about_btn = QPushButton(tr("About...", "MainWindow"))
+        about_btn.clicked.connect(lambda: show_about_dialog(self))
+        app_row.addWidget(about_btn)
+        shortcuts_btn = QPushButton(tr("Keyboard shortcuts...", "MainWindow"))
+        shortcuts_btn.clicked.connect(lambda: show_shortcuts_dialog(self))
+        app_row.addWidget(shortcuts_btn)
+        app_row.addStretch(1)
+        app_content.addLayout(app_row)
+        layout.addWidget(app_box)
+
+        # -- Updates ----------------------------------------------------
+        update_box = QGroupBox(tr("Updates", "MainWindow"))
+        update_content = QVBoxLayout(update_box)
+
+        # Two-way binding with the QActions that drive the Help menu, so
+        # toggling either control updates the other.
+        self._general_auto_ytdlp_check = QCheckBox(
+            tr("Auto-check for yt-dlp updates daily", "MainWindow"),
+        )
+        self._general_auto_ytdlp_check.setChecked(self._auto_update_action.isChecked())
+        self._general_auto_ytdlp_check.toggled.connect(self._auto_update_action.setChecked)
+        self._auto_update_action.toggled.connect(self._general_auto_ytdlp_check.setChecked)
+        update_content.addWidget(self._general_auto_ytdlp_check)
+
+        self._general_auto_app_check = QCheckBox(
+            tr("Auto-check for app updates daily", "MainWindow"),
+        )
+        self._general_auto_app_check.setChecked(self._auto_app_update_action.isChecked())
+        self._general_auto_app_check.toggled.connect(self._auto_app_update_action.setChecked)
+        self._auto_app_update_action.toggled.connect(self._general_auto_app_check.setChecked)
+        update_content.addWidget(self._general_auto_app_check)
+
+        channel_row = QHBoxLayout()
+        channel_row.addWidget(QLabel(tr("Update channel:", "MainWindow")))
+        self._general_channel_combo = QComboBox()
+        for channel in APP_UPDATE_CHANNELS:
+            self._general_channel_combo.addItem(channel)
+        self._general_channel_combo.setCurrentText(
+            self.settings.get("app_update_channel", "Stable")
+        )
+        self._general_channel_combo.currentTextChanged.connect(self._on_app_update_channel_changed)
+        channel_row.addWidget(self._general_channel_combo)
+        channel_row.addStretch(1)
+        update_content.addLayout(channel_row)
+
+        check_row = QHBoxLayout()
+        check_ytdlp_btn = QPushButton(tr("Check for yt-dlp updates now", "MainWindow"))
+        check_ytdlp_btn.clicked.connect(lambda: self._check_ytdlp_update(silent=False))
+        check_row.addWidget(check_ytdlp_btn)
+        check_app_btn = QPushButton(tr("Check for app updates now", "MainWindow"))
+        check_app_btn.clicked.connect(lambda: self._check_app_update(silent=False))
+        check_row.addWidget(check_app_btn)
+        check_row.addStretch(1)
+        update_content.addLayout(check_row)
+        layout.addWidget(update_box)
+
+        # -- Settings files ---------------------------------------------
+        actions = QGroupBox(tr("Settings files", "MainWindow"))
+        actions_row = QHBoxLayout(actions)
+        for label, callback in (
+            (tr("Import...", "MainWindow"), self._import_settings),
+            (tr("Export...", "MainWindow"), self._export_settings),
+            (tr("Restore backup...", "MainWindow"), self._restore_settings_backup),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            actions_row.addWidget(button)
+        layout.addWidget(actions)
+
+        layout.addStretch(1)
+        return scroll
+
+    def _build_download_settings(self) -> QWidget:
+        scroll, layout = self._settings_page(tr("Downloads", "SettingsNavigation"))
+        destination = QGroupBox(tr("Default destination", "MainWindow"))
+        destination_row = QHBoxLayout(destination)
+        self.settings_folder_edit = QLineEdit(self.folder_edit.text())
+        self.settings_folder_edit.textChanged.connect(self.folder_edit.setText)
+        self.folder_edit.textChanged.connect(self.settings_folder_edit.setText)
+        destination_row.addWidget(self.settings_folder_edit, 1)
+        browse = QPushButton(tr("Browse...", "MainWindow"))
+        browse.clicked.connect(self._browse_settings_folder)
+        destination_row.addWidget(browse)
+        layout.addWidget(destination)
+
+        # Queue behavior: own spinner here, kept in two-way sync with
+        # the Queue page's spinner. The previous code reparented the
+        # Queue page's spinner into this group, which left the Queue
+        # toolbar with an orphaned "Parallel:" label and made Qt log
+        # "widget is already in a layout" warnings whenever either
+        # page was shown. Two controls bound to the same state is what
+        # the auto-update checkboxes on the General page already do,
+        # and it means either page can be opened independently without
+        # caring about the other's widget tree.
+        concurrency = QGroupBox(tr("Queue behavior", "MainWindow"))
+        concurrency_row = QHBoxLayout(concurrency)
+        concurrency_row.addWidget(QLabel(tr("Parallel downloads:", "MainWindow")))
+        self.settings_concurrency_spin = QSpinBox()
+        self.settings_concurrency_spin.setRange(
+            MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_CAP,
+        )
+        self.settings_concurrency_spin.setValue(
+            self.queue_widget.concurrency_spin.value()
+        )
+        # The Queue page's spinner is the one wired to
+        # QueueManager.set_max_concurrent, so updates flow through it
+        # in both directions and the settings page never needs to know
+        # about the manager.
+        self.settings_concurrency_spin.valueChanged.connect(
+            self.queue_widget.concurrency_spin.setValue
+        )
+        self.queue_widget.concurrency_spin.valueChanged.connect(
+            self.settings_concurrency_spin.setValue
+        )
+        concurrency_row.addWidget(self.settings_concurrency_spin)
+        concurrency_row.addStretch(1)
+        layout.addWidget(concurrency)
+
+        # Scheduled start: own line edit, two-way bound to the Queue
+        # page's edit. Same reasoning as the concurrency spinner
+        # above - the Queue page's edit is what feeds
+        # QueueManager.set_scheduled_start, so its textChanged is the
+        # signal that actually changes state.
+        schedule = QGroupBox(tr("Scheduled start", "MainWindow"))
+        schedule_row = QHBoxLayout(schedule)
+        schedule_row.addWidget(QLabel(tr("Start at:", "MainWindow")))
+        self.settings_schedule_edit = QLineEdit()
+        self.settings_schedule_edit.setFixedWidth(60)
+        self.settings_schedule_edit.setPlaceholderText(tr("HH:MM", "MainWindow"))
+        self.settings_schedule_edit.setText(
+            self.queue_widget.scheduled_start_edit.text()
+        )
+        self.settings_schedule_edit.textChanged.connect(
+            self.queue_widget.scheduled_start_edit.setText
+        )
+        self.queue_widget.scheduled_start_edit.textChanged.connect(
+            self.settings_schedule_edit.setText
+        )
+        # R8: the two-way textChanged above keeps the two fields in
+        # sync, but textChanged no longer commits to the manager on
+        # the QueueWidget side (see _on_schedule_text_changed). The
+        # mirror edit's own editingFinished has to route into the
+        # same commit path, otherwise a value typed into the Settings
+        # field would sync across visually but never reach the
+        # manager. commit_scheduled_start reads whichever field the
+        # user last touched - the two are guaranteed equal by the
+        # bindings above - so no additional state needs to be carried.
+        self.settings_schedule_edit.editingFinished.connect(
+            self.queue_widget.commit_scheduled_start
+        )
+        schedule_row.addWidget(self.settings_schedule_edit)
+        schedule_row.addWidget(_muted(tr(
+            "HH:MM (optional) - leave blank to start immediately",
+            "MainWindow",
+        )))
+        schedule_row.addStretch(1)
+        layout.addWidget(schedule)
+
+        profiles = QGroupBox(tr("Download profiles", "MainWindow"))
+        profiles_row = QHBoxLayout(profiles)
+        profiles_row.addWidget(_muted(tr("Save and reuse format, processing, and destination choices.", "MainWindow")), 1)
+        manage = QPushButton(tr("Manage profiles...", "MainWindow"))
+        manage.clicked.connect(self._manage_download_profiles)
+        profiles_row.addWidget(manage)
+        advanced = QPushButton(tr("Advanced defaults...", "MainWindow"))
+        advanced.clicked.connect(self._open_advanced_options)
+        profiles_row.addWidget(advanced)
+        layout.addWidget(profiles)
+        layout.addStretch(1)
+        return scroll
+
+    def _settings_action_page(self, title: str, description: str, actions: list) -> QWidget:
+        scroll, layout = self._settings_page(title)
+        box = QGroupBox(title)
+        content = QVBoxLayout(box)
+        content.addWidget(_muted(description))
+        for label, callback in actions:
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            content.addWidget(button, 0, Qt.AlignLeft)
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return scroll
+
+    def _build_network_settings(self) -> QWidget:
+        return self._settings_action_page(
+            tr("Network", "SettingsNavigation"),
+            tr("Proxy, user-agent, retries, and downloader connections.", "SettingsNavigation"),
+            [(tr("Open network options...", "SettingsNavigation"), lambda: self._open_advanced_options(tr("Network", "SettingsNavigation")))],
+        )
+
+    def _build_authentication_settings(self) -> QWidget:
+        return self._settings_action_page(
+            tr("Authentication", "SettingsNavigation"),
+            tr("Cookie profiles and login options for restricted media.", "SettingsNavigation"),
+            [
+                (tr("Manage cookie profiles...", "SettingsNavigation"), self._open_cookie_profiles_dialog),
+                (tr("Open authentication options...", "SettingsNavigation"), lambda: self._open_advanced_options(tr("Authentication", "SettingsNavigation"))),
+            ],
+        )
+
+    def _build_appearance_settings(self) -> QWidget:
+        scroll, layout = self._settings_page(tr("Appearance", "SettingsNavigation"))
+        layout.addWidget(self._build_appearance_box())
+        layout.addStretch(1)
+        return scroll
+
+    def _build_automation_settings(self) -> QWidget:
+        scroll, layout = self._settings_page(tr("Automation", "SettingsNavigation"))
+        layout.addWidget(self._build_automation_box())
+        layout.addStretch(1)
+        return scroll
+
+    def _build_notifications_settings(self) -> QWidget:
+        """Own checkboxes here, two-way bound to the Queue page's.
+
+        The previous code reparented `queue_widget.notify_settings_widget`
+        into this page, which left the Queue page's notification block
+        empty and made Qt log "widget is already in a layout" warnings.
+        Two independent control sets that share state is what the
+        General page's auto-update checkboxes do; the pattern is the
+        same and it means neither page's layout has to know about the
+        other's widget tree.
+
+        The "only when all done" checkbox is only meaningful when its
+        parent "notify on complete" is on. The Queue page keeps that
+        enablement in sync via `_on_notify_settings_changed`, and this
+        page mirrors it by connecting to the same toggled signal -
+        `setEnabled` takes a bool, which is exactly what toggled
+        emits, so the two stay in lockstep without a custom slot."""
+        scroll, layout = self._settings_page(tr("Notifications", "SettingsNavigation"))
+        box = QGroupBox(tr("Completion notifications", "MainWindow"))
+        content = QVBoxLayout(box)
+
+        self.settings_notify_on_complete_check = QCheckBox(
+            tr("Notify when a download completes", "MainWindow"),
+        )
+        self.settings_notify_on_complete_check.setChecked(
+            self.queue_widget.notify_on_complete_check.isChecked()
+        )
+        self.settings_notify_on_complete_check.toggled.connect(
+            self.queue_widget.notify_on_complete_check.setChecked
+        )
+        self.queue_widget.notify_on_complete_check.toggled.connect(
+            self.settings_notify_on_complete_check.setChecked
+        )
+        content.addWidget(self.settings_notify_on_complete_check)
+
+        self.settings_notify_all_done_check = QCheckBox(
+            tr("Only notify once, when the whole queue finishes", "MainWindow"),
+        )
+        self.settings_notify_all_done_check.setChecked(
+            self.queue_widget.notify_all_done_check.isChecked()
+        )
+        self.settings_notify_all_done_check.setEnabled(
+            self.queue_widget.notify_all_done_check.isEnabled()
+        )
+        self.settings_notify_all_done_check.toggled.connect(
+            self.queue_widget.notify_all_done_check.setChecked
+        )
+        self.queue_widget.notify_all_done_check.toggled.connect(
+            self.settings_notify_all_done_check.setChecked
+        )
+        # Mirror the Queue page's enablement rule: the "only when all
+        # done" checkbox is only meaningful when its parent is on.
+        self.queue_widget.notify_on_complete_check.toggled.connect(
+            self.settings_notify_all_done_check.setEnabled
+        )
+        content.addWidget(self.settings_notify_all_done_check)
+
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return scroll
+
+    def _build_privacy_settings(self) -> QWidget:
+        scroll, layout = self._settings_page(tr("Privacy", "SettingsNavigation"))
+        box = QGroupBox(tr("Private downloads", "MainWindow"))
+        content = QVBoxLayout(box)
+        self.private_mode_settings_check = QCheckBox(tr("Exclude new downloads from history and statistics", "MainWindow"))
+        self.private_mode_settings_check.setChecked(self.private_mode_check.isChecked())
+        self.private_mode_settings_check.toggled.connect(self.private_mode_check.setChecked)
+        self.private_mode_check.toggled.connect(self.private_mode_settings_check.setChecked)
+        content.addWidget(self.private_mode_settings_check)
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return scroll
+
+    def _build_dependencies_settings(self) -> QWidget:
+        return self._settings_action_page(
+            tr("Diagnostics Center", "SettingsNavigation"),
+            tr("Test connectivity, authentication, tools, and the destination folder.", "SettingsNavigation"),
+            [(tr("Open Diagnostics Center...", "SettingsNavigation"), self._manual_dependency_check)],
+        )
+
+    def _build_developer_settings(self) -> QWidget:
+        scroll, layout = self._settings_page(tr("Developer", "SettingsNavigation"))
+        layout.addWidget(self._build_log_box())
+        layout.addStretch(1)
+        return scroll
+
+    def _show_developer_log(self) -> None:
+        self._show_page("settings")
+        self._show_settings_category("Developer")
+        self.log_box.setFocus()
+
+    def _browse_settings_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Choose download folder", self.settings_folder_edit.text())
+        if chosen:
+            self.settings_folder_edit.setText(chosen)
+
+    def _build_appearance_box(self) -> QGroupBox:
+        box = QGroupBox(tr("Appearance", "MainWindow"))
+        row = QHBoxLayout(box)
+
+        self.theme_btn = QPushButton("\U0001f319  " + tr("Dark mode", "MainWindow"))
+        self.theme_btn.clicked.connect(self._toggle_theme)
+        row.addWidget(self.theme_btn)
+
+        self.follow_system_check = QCheckBox(tr("Follow system", "MainWindow"))
+        self.follow_system_check.toggled.connect(self._on_follow_system_toggled)
+        row.addWidget(self.follow_system_check)
+        row.addStretch(1)
+        return box
+
+    def _build_automation_box(self) -> QGroupBox:
+        box = QGroupBox(tr("Automation", "MainWindow"))
+        v = QVBoxLayout(box)
+
+        self.clipboard_monitor_check = QCheckBox(tr("Watch clipboard for new video links", "MainWindow"))
+        self.clipboard_monitor_check.toggled.connect(self._on_clipboard_monitor_toggled)
+        v.addWidget(self.clipboard_monitor_check)
+
+        watch_row = QHBoxLayout()
+        self.watch_folder_check = QCheckBox(tr("Watch folder for link files (.txt/.url/.list):", "MainWindow"))
+        self.watch_folder_check.toggled.connect(self._on_watch_folder_toggled)
+        watch_row.addWidget(self.watch_folder_check)
+        self.watch_folder_edit = QLineEdit()
+        self.watch_folder_edit.setEnabled(False)
+        # React to the path changing, regardless of how it changed:
+        # typing, pasting, or Browse. Before this, the timer was only
+        # started from the checkbox's toggled handler, so the "check
+        # the box, then Browse to pick a folder" flow left the timer
+        # stopped with the checkbox on and a valid path set - the
+        # feature looked enabled but did nothing.
+        self.watch_folder_edit.textChanged.connect(self._on_watch_folder_path_changed)
+        watch_row.addWidget(self.watch_folder_edit, 1)
+        self.watch_folder_browse_btn = QPushButton(tr("Browse...", "MainWindow"))
+        self.watch_folder_browse_btn.setEnabled(False)
+        self.watch_folder_browse_btn.clicked.connect(self._browse_watch_folder)
+        watch_row.addWidget(self.watch_folder_browse_btn)
+        v.addLayout(watch_row)
+
+        ignored_btn = QPushButton(tr("Ignored links...", "MainWindow"))
+        ignored_btn.setProperty("variant", "text")
+        ignored_btn.setToolTip(
+            tr("Manage links that clipboard watching / the watch folder should never auto-add", "MainWindow")
+        )
+        ignored_btn.clicked.connect(self._manage_ignored_links)
+        v.addWidget(ignored_btn, 0, Qt.AlignLeft)
+
+        return box
+
+    def _build_status_bar(self) -> None:
+        self.statusBar().showMessage(tr("Ready", "MainWindow"))
+        self._queue_status_label = QLabel("")
+        self.statusBar().addPermanentWidget(self._queue_status_label)
+        self.queue_manager.summary_changed.connect(self._update_queue_status_label)
+        self.queue_manager.summary_changed.connect(self._refresh_nav_badge)
+        self._update_queue_status_label()
+        self._refresh_nav_badge()
+
+    def _update_queue_status_label(self) -> None:
+        active = self.queue_manager.active_count
+        queued = len(self.queue_manager.pending_ids)
+        held = self.queue_manager.queue_paused
+        if held and (active or queued):
+            self._queue_status_label.setText(
+                tr("Queue paused \u2022 {active} active \u2022 {queued} queued",
+                   "MainWindow").format(active=active, queued=queued)
+            )
+        elif held:
+            # Held-but-empty: this is the case the tray used to strand
+            # the user in. Show the state explicitly so Pause All
+            # doesn't look like a no-op.
+            self._queue_status_label.setText(tr("Queue paused", "MainWindow"))
+        elif active or queued:
+            self._queue_status_label.setText(
+                tr("{active} active \u2022 {queued} queued", "MainWindow").format(active=active, queued=queued)
+            )
+        else:
+            self._queue_status_label.setText("")
+
+    def _on_queue_paused_changed(self, paused: bool) -> None:
+        """React to the whole-queue hold flag going up or down.
+
+        Shows or hides a persistent banner on the Download page with a
+        one-click Resume All. The banner is the primary user-facing
+        surface for the hold state - the status bar's short text and
+        the tray tooltip are secondary. Without this, the only way to
+        discover that a new link is being held was to notice that it
+        never progressed, which was the exact bug.
+
+        Guarded on _banner_host existing because this signal is
+        connected during __init__ *before* _build_ui runs. Nothing
+        actually emits queue_paused_changed until a user clicks Pause
+        All, so in practice the host is always there - the guard is
+        just insurance against a future caller that fires the signal
+        earlier in the lifecycle."""
+        if not hasattr(self, "_banner_host"):
+            return
+        if paused:
+            self._show_banner(
+                "queue_paused", "info",
+                tr(
+                    "The queue is paused. New downloads will stay queued "
+                    "until you resume it.", "MainWindow",
+                ),
+                tr("Resume All", "MainWindow"),
+                self.queue_manager.resume_all,
+            )
+        else:
+            self._dismiss_banner("queue_paused")
+        self._update_queue_status_label()
+        self._refresh_tray_state()
+
+    def _build_log_box(self) -> QGroupBox:
+        box = QGroupBox(tr("Developer console", "MainWindow"))
+        v = QVBoxLayout(box)
+
+        toolbar = QHBoxLayout()
+        copy_btn = ui_kit.IconPushButton(
+            tr("Copy Log", "MainWindow"), "copy", "text",
+        )
+        copy_btn.clicked.connect(self._copy_log)
+        clear_btn = ui_kit.IconPushButton(
+            tr("Clear Log", "MainWindow"), "trash-2", "text",
+        )
+        clear_btn.clicked.connect(self._clear_log)
+        toolbar.addWidget(copy_btn)
+        toolbar.addWidget(clear_btn)
+        toolbar.addStretch(1)
+        v.addLayout(toolbar)
+
+        self.log_box = QTextEdit()
+        self.log_box.setObjectName("logBox")
+        self.log_box.setReadOnly(True)
+        self.log_box.setFixedHeight(140)
+        v.addWidget(self.log_box)
+
+        return box
+
+    # ------------------------------------------------------------------
+    # Small helpers
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Phase 6: toasts + banners
+    # ------------------------------------------------------------------
+
+    def _toast(self, message: str, level: str = "info",
+               action_text: str = "", on_action=None,
+               duration_ms: Optional[int] = None) -> None:
+        """Non-blocking feedback. Safe to call before the toast manager
+        exists (falls back to the status bar) so startup paths don't
+        need to worry about ordering."""
+        if not hasattr(self, "_toasts"):
+            self.statusBar().showMessage(message, 5000)
+            return
+        self._toasts.show(message, level, action_text, on_action, duration_ms)
+
+    def _show_banner(self, banner_id: str, level: str, message: str,
+                     action_text: str = "", on_action=None) -> None:
+        """Insert (or update) a persistent banner on the Download page.
+
+        Calling with the same id twice updates the existing banner's
+        text instead of stacking a second one, so a stream of similar
+        failures reads as one row that refreshes."""
+        existing = self._banners.get(banner_id)
+        if existing is not None:
+            existing.set_message(message, level)
+            return
+        banner = ui_kit.Banner(message, level, action_text)
+        if on_action is not None:
+            banner.action_clicked.connect(on_action)
+        banner.dismissed.connect(lambda bid=banner_id: self._remove_banner(bid))
+        self._banners[banner_id] = banner
+        # Prepend so the newest banner sits at the top of the page.
+        self._banner_host.insertWidget(0, banner)
+
+    def _remove_banner(self, banner_id: str) -> None:
+        banner = self._banners.pop(banner_id, None)
+        if banner is not None:
+            self._banner_host.removeWidget(banner)
+            banner.deleteLater()
+
+    def _dismiss_banner(self, banner_id: str) -> None:
+        self._remove_banner(banner_id)
+
+    def log(self, message: str) -> None:
+        self.log_box.append(message)
+
+    def _copy_log(self) -> None:
+        text = self.log_box.toPlainText().strip()
+        if not text:
+            return
+        QApplication.clipboard().setText(text)
+        self.log("Log copied to clipboard.")
+
+    def _clear_log(self) -> None:
+        self.log_box.clear()
+
+    def _browse_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Choose download folder", self.folder_edit.text())
+        if chosen:
+            self.folder_edit.setText(chosen)
+
+    def _clear_urls(self) -> None:
+        self.url_text.clear()
+
+    def _clean_url_list(self) -> None:
+        candidates = self._extract_url_candidates(self.url_text.toPlainText())
+        unique = []
+        seen = set()
+        blocked = 0
+        for url in candidates:
+            valid, checked = validate_url(url)
+            if not valid or not self._url_allowed(checked):
+                blocked += 1
+                continue
+            normalized = normalize_url(checked)
+            if normalized not in seen:
+                seen.add(normalized)
+                unique.append(normalized)
+        self.url_text.setPlainText("\n".join(unique))
+        self.log(f"Cleaned URL list: kept {len(unique)}, removed {len(candidates) - len(unique)} duplicate/invalid/rule-blocked entries.")
+        if blocked:
+            self._url_status_label.setText(tr("{count} URL(s) removed by host rules or validation.", "MainWindow").format(count=blocked))
+
+    @staticmethod
+    def _extract_url_candidates(text: str) -> list:
+        candidates = extract_urls_from_text(text)
+        for line in (text or "").splitlines():
+            raw = line.strip().strip("{}[]()<>\"'")
+            valid, checked = validate_url(raw)
+            if valid:
+                candidates.append(checked)
+        unique = []
+        seen = set()
+        for url in candidates:
+            key = normalize_url(url)
+            if key and key not in seen:
+                seen.add(key)
+                unique.append(url)
+        return unique
+
+    def _url_allowed(self, url: str) -> bool:
+        return url_matches_host_rules(
+            url, self._url_rules.get("allowlist", []), self._url_rules.get("blocklist", []),
+        )
+
+    def _preview_urls(self) -> None:
+        urls = self._extract_url_candidates(self.url_text.toPlainText())
+        if not urls:
+            QMessageBox.information(self, tr("URL Preview", "MainWindow"), tr("No URLs were found in the input.", "MainWindow"))
+            return
+        dialog = URLPreviewDialog(urls, self, proxy=self.options_panel.proxy())
+        if dialog.exec():
+            accepted = [url for url in dialog.selected_urls() if self._url_allowed(url)]
+            self.url_text.setPlainText("\n".join(accepted))
+
+    def _manage_url_rules(self) -> None:
+        dialog = URLRulesDialog(self)
+        dialog.rules_changed.connect(self._on_url_rules_changed)
+        dialog.exec()
+
+    def _on_url_rules_changed(self, rules: dict) -> None:
+        self._url_rules = rules
+        self._schedule_scan()
+
+    def _insert_url_line(self, url: str) -> None:
+        current = self.url_text.toPlainText()
+        if url in current.splitlines():
+            return
+        if current.strip():
+            self.url_text.appendPlainText(url)
+        else:
+            self.url_text.setPlainText(url)
+
+    # ------------------------------------------------------------------
+    # Ignore list
+    # ------------------------------------------------------------------
+
+    def _show_url_context_menu(self, pos) -> None:
+        cursor = self.url_text.cursorForPosition(pos)
+        cursor.select(cursor.SelectionType.LineUnderCursor)
+        line = cursor.selectedText().strip()
+
+        menu = QMenu(self)
+        menu.addAction(tr("Cut", "MainWindow"), self.url_text.cut)
+        menu.addAction(tr("Copy", "MainWindow"), self.url_text.copy)
+        menu.addAction(tr("Paste", "MainWindow"), self.url_text.paste)
+        menu.addSeparator()
+        ignore_action = None
+        if line:
+            shown = line if len(line) <= 50 else line[:47] + "..."
+            ignore_action = menu.addAction(tr('Don\u2019t auto-add "{line}" again', "MainWindow").format(line=shown))
+        menu.addAction(tr("Manage Ignored Links...", "MainWindow"), self._manage_ignored_links)
+
+        chosen = menu.exec(self.url_text.viewport().mapToGlobal(pos))
+        if ignore_action is not None and chosen is ignore_action:
+            self._add_to_ignore_list(line)
+
+    def _add_to_ignore_list(self, url: str) -> None:
+        normalized = normalize_url(url)
+        self._ignored_urls.add(normalized)
+        save_ignored_urls(list(self._ignored_urls))
+        remaining = [ln for ln in self.url_text.toPlainText().splitlines() if ln.strip() != url.strip()]
+        self.url_text.setPlainText("\n".join(remaining))
+        self.log(f"Won't auto-add {normalized} again (clipboard/watch folder).")
+
+    def _manage_ignored_links(self) -> None:
+        dlg = IgnoredLinksDialog(parent=self)
+        dlg.ignored_changed.connect(lambda: setattr(self, "_ignored_urls", set(load_ignored_urls())))
+        dlg.exec()
+        self._ignored_urls = set(load_ignored_urls())
+
+    # ------------------------------------------------------------------
+    # Clipboard watching
+    # ------------------------------------------------------------------
+
+    def _on_clipboard_monitor_toggled(self, checked: bool) -> None:
+        if checked:
+            try:
+                self._last_seen_clipboard = QApplication.clipboard().text()
+            except Exception:  # noqa: BLE001
+                self._last_seen_clipboard = ""
+            self._clipboard_timer.start(1200)
+            self.log("Clipboard watching enabled - copy a video link to auto-add it.")
+        else:
+            self._clipboard_timer.stop()
+
+    def _poll_clipboard(self) -> None:
+        try:
+            current = QApplication.clipboard().text()
+        except Exception:  # noqa: BLE001
+            current = self._last_seen_clipboard
+        if current != self._last_seen_clipboard:
+            self._last_seen_clipboard = current
+            candidate = current.strip()
+            already_in_box = candidate in self.url_text.toPlainText()
+            if already_in_box:
+                return
+            for url in self._extract_url_candidates(candidate):
+                if normalize_url(url) in self._ignored_urls:
+                    continue
+                if not self._url_allowed(url):
+                    self.log(f"Clipboard: blocked by URL host rules: {url}")
+                    continue
+                if self.history_widget.url_in_history(url):
+                    self.log(f"Clipboard: {url} was already downloaded before - added anyway, remove if not wanted.")
+                self._insert_url_line(url)
+                self.log(f"Clipboard: added {url}")
+                self._toast(
+                    tr("Added from clipboard: {url}", "MainWindow").format(url=url),
+                    "info",
+                )
+
+    # ------------------------------------------------------------------
+    # Watch folder
+    # ------------------------------------------------------------------
+
+    def _browse_watch_folder(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Choose folder to watch", self.watch_folder_edit.text())
+        if path:
+            self.watch_folder_edit.setText(path)
+
+    def _on_watch_folder_toggled(self, checked: bool) -> None:
+        self.watch_folder_edit.setEnabled(checked)
+        self.watch_folder_browse_btn.setEnabled(checked)
+        self._refresh_watch_folder_timer()
+
+    def _on_watch_folder_path_changed(self, _text: str) -> None:
+        """Restart the watch-folder poll when the path edit changes.
+
+        Called for every keystroke, paste, and Browse-selected path.
+        Clearing `_watch_folder_seen` here means a file that was
+        already sitting in the newly-picked folder is processed on the
+        next tick rather than being skipped as if it had been seen
+        before - the seen-cache is keyed by full path, so the entries
+        from a previous folder would never have matched anyway, but
+        clearing it makes the transition explicit.
+        """
+        self._watch_folder_seen.clear()
+        self._refresh_watch_folder_timer()
+
+    def _refresh_watch_folder_timer(self) -> None:
+        """Start or stop the watch-folder poll from the current state.
+
+        Shared by the checkbox's toggled handler and the path edit's
+        textChanged handler so the timer's state always matches
+        (checkbox checked AND path non-empty). The log line fires only
+        on the inactive-to-active transition, so typing a path one
+        character at a time doesn't spam the developer console.
+
+        Before this existed, the timer was started or stopped only
+        from the checkbox handler. Every way of arriving at
+        "checked + non-empty path" that didn't go through that handler
+        - most notably Browse-picking a folder after ticking the box -
+        silently left the timer stopped."""
+        should_run = (
+            self.watch_folder_check.isChecked()
+            and bool(self.watch_folder_edit.text().strip())
+        )
+        if should_run:
+            if not self._watch_folder_timer.isActive():
+                self.log("Watch folder enabled - links added to files there will be queued automatically.")
+                self._watch_folder_timer.start(WATCH_FOLDER_POLL_MS)
+        else:
+            self._watch_folder_timer.stop()
+
+    def _poll_watch_folder(self) -> None:
+        # M20: bail out early on an empty path or a path that isn't a
+        # real directory. Path("").glob("*.txt") either raises or (on
+        # some platforms) silently resolves to the cwd and starts
+        # watching the app folder; a typo'd or deleted path was
+        # quietly skipped with no indication the feature was doing
+        # nothing.
+        text = self.watch_folder_edit.text().strip()
+        if not text:
+            return
+        folder = Path(text)
+        if not folder.is_dir():
+            # The folder may have been deleted or renamed after being
+            # chosen. Stop the timer so we're not waking up every
+            # WATCH_FOLDER_POLL_MS to do nothing; toggling the checkbox
+            # or fixing the path restarts it.
+            if self._watch_folder_timer.isActive():
+                self._watch_folder_timer.stop()
+                self.log(f"Watch folder stopped: {folder} is not a directory.")
+            return
+        try:
+            candidates = list(folder.glob("*.txt")) + list(folder.glob("*.url")) + list(folder.glob("*.list"))
+        except OSError:
+            candidates = []
+
+        for path in candidates:
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if self._watch_folder_seen.get(str(path)) == mtime:
+                continue
+            self._watch_folder_seen[str(path)] = mtime
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            links = [u.rstrip(").,;'\"") for u in WATCH_FOLDER_URL_RE.findall(text)]
+            links = [u for u in links if u.startswith("http")]
+            links = [u for u in links if normalize_url(u) not in self._ignored_urls]
+            links = [u for u in links if self._url_allowed(u)]
+            if links:
+                for url in links:
+                    self._insert_url_line(url)
+                self.log(f"Watch folder: added {len(links)} link(s) from {path.name}")
+                self._toast(
+                    tr("Added {count} link(s) from {name}", "MainWindow")
+                        .format(count=len(links), name=path.name),
+                    "info",
+                )
+
+    def _import_urls(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, tr("Import URLs", "MainWindow"), "", tr("Text files (*.txt);;All files (*)", "MainWindow"))
+        if not path:
+            return
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig", errors="ignore")
+        except OSError as e:
+            self.log(f"Import failed: {e}")
+            return
+        urls = self._extract_url_candidates(text)
+        accepted = [url for url in urls if self._url_allowed(url)]
+        for url in accepted:
+            self._insert_url_line(url)
+        self.log(f"Imported {len(accepted)} URL(s) from {path}; filtered {len(urls) - len(accepted)} by host rules.")
+
+    def _export_urls(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export URLs", "MainWindow"), "urls.txt", tr("Text files (*.txt)", "MainWindow"))
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.url_text.toPlainText())
+            self.log(f"Exported URLs to {path}")
+        except OSError as e:
+            self.log(f"Export failed: {e}")
+
+    # ------------------------------------------------------------------
+    # Theming
+    # ------------------------------------------------------------------
+
+    def _apply_theme(self, dark: bool) -> None:
+        self.dark_mode = dark
+        name = "dark" if dark else "light"
+        QApplication.instance().setStyleSheet(theme.build_stylesheet(name))
+        ui_kit.set_theme(name)
+        self.theme_btn.setText("\u2600  Light mode" if dark else "\U0001f319  Dark mode")
+
+    def _toggle_theme(self) -> None:
+        self.theme_mode = "manual"
+        if self.follow_system_check.isChecked():
+            self.follow_system_check.blockSignals(True)
+            self.follow_system_check.setChecked(False)
+            self.follow_system_check.blockSignals(False)
+            self._theme_sync_timer.stop()
+        self._apply_theme(not self.dark_mode)
+
+    def _on_follow_system_toggled(self, checked: bool) -> None:
+        self.theme_mode = "system" if checked else "manual"
+        if checked:
+            self._sync_theme_with_system()
+        else:
+            self._theme_sync_timer.stop()
+
+    def _detect_system_dark_mode(self) -> bool:
+        try:
+            import platform
+            system = platform.system()
+            if system == "Windows":
+                import winreg
+                key = winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                )
+                value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                return value == 0
+            if system == "Darwin":
+                import subprocess
+                result = subprocess.run(
+                    ["defaults", "read", "-g", "AppleInterfaceStyle"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                return "dark" in result.stdout.lower()
+        except Exception:
+            pass
+        return self.dark_mode
+
+    def _sync_theme_with_system(self) -> None:
+        if self.theme_mode == "system":
+            self._apply_theme(self._detect_system_dark_mode())
+        self._theme_sync_timer.start(30000)
+
+    # ------------------------------------------------------------------
+    # App-update check guard (H16)
+    # ------------------------------------------------------------------
+
+    def _maybe_auto_check_app_update(self) -> None:
+        if not app_update_repo_configured():
+            self.log(
+                "App update check skipped: constants.APP_UPDATE_REPO is still "
+                "the shipped placeholder. Set it to the real GitHub "
+                "\"owner/repo\" before publishing a release."
+            )
+            return
+        super()._maybe_auto_check_app_update()
+
+    # ------------------------------------------------------------------
+    # URL scanning (Phase 3: drives link cards)
+    # ------------------------------------------------------------------
+
+    def _schedule_scan(self) -> None:
+        self._scan_timer.start(URL_SCAN_DEBOUNCE_MS)
+
+    def _scan_urls(self) -> None:
+        raw = self.url_text.toPlainText()
+        candidates = self._extract_url_candidates(raw)
+        urls = [url for url in candidates if self._url_allowed(url)]
+        rejected = len(candidates) - len(urls)
+        self._url_status_label.setText(
+            tr("{count} URL(s) hidden by allow/block rules.", "MainWindow").format(count=rejected)
+            if rejected else ""
+        )
+
+        for url in list(self.video_tabs.keys()):
+            if url not in urls:
+                self._remove_video_tab(url)
+
+        for url in urls:
+            if url not in self.video_tabs:
+                self._add_video_tab(url)
+
+        # Reorder cards to match the URL box order, then re-sync the
+        # selection - the selected card may have been removed above.
+        self._reorder_cards(urls)
+        if self._selected_url not in self.video_tabs:
+            self._selected_url = urls[0] if urls else None
+        self._link_cards_frame.setVisible(bool(urls))
+        self._on_selection_changed()
+        self._update_add_all_button()
+
+    def _add_video_tab(self, url: str) -> None:
+        # The state-holder tab. Never parented, never added to a layout,
+        # never shown - VideoTabWidget's own widgets are what main.py and
+        # FormatDialog read from and write to, but they aren't painted.
+        tab = VideoTabWidget(url)
+        tab.quality_selected.connect(lambda u=url: self._on_quality_selected(u))
+        self.video_tabs[url] = tab
+        if self._pending_quality_preset:
+            tab.apply_preset_format_selector(self._pending_quality_preset)
+
+        # The visible summary card.
+        card = LinkCard(url)
+        card.clicked.connect(self._on_card_clicked)
+        card.change_format_requested.connect(self._on_card_change_format)
+        card.more_info_requested.connect(self._on_card_more_info)
+        self._link_cards[url] = card
+        self._link_cards_layout.addWidget(card)
+
+        if self._selected_url is None:
+            self._selected_url = url
+
+        tab.set_checking()
+        card.set_checking()
+        self._checking_count += 1
+        self._update_add_all_button()
+
+        cached = self._url_cache.get(url)
+        if cached is not None and (time.time() - cached[0]) < URL_CACHE_TTL_SECONDS:
+            self._on_tab_check_complete(url, cached[1])
+        else:
+            cookie_opts = self.options_panel.cookie_ydl_options()
+            run_in_background(
+                check_link_status, url, cookie_opts,
+                on_done=lambda result, u=url: self._on_tab_check_complete(u, result),
+                on_error=lambda err, u=url: self._on_tab_check_complete(u, {"valid": False, "error": err}),
+            )
+
+    def _reorder_cards(self, urls: list) -> None:
+        """Inserts each URL's card at its URL-box index, which Qt
+        interprets as "move the widget" when the card is already in the
+        layout. Result: card order always matches URL-box order."""
+        for index, url in enumerate(urls):
+            card = self._link_cards.get(url)
+            if card is not None:
+                self._link_cards_layout.insertWidget(index, card)
+
+    def _remove_video_tab(self, url: str) -> None:
+        tab = self.video_tabs.pop(url, None)
+        if tab is not None:
+            tab.deleteLater()
+        card = self._link_cards.pop(url, None)
+        if card is not None:
+            self._link_cards_layout.removeWidget(card)
+            card.deleteLater()
+        if self._selected_url == url:
+            self._selected_url = None
+        self._update_add_all_button()
+
+    def _selected_tab(self) -> Optional[VideoTabWidget]:
+        if self._selected_url is None:
+            return None
+        return self.video_tabs.get(self._selected_url)
+
+    def _on_card_clicked(self, url: str) -> None:
+        self._selected_url = url
+        self._on_selection_changed()
+
+    def _on_card_change_format(self, url: str) -> None:
+        self._selected_url = url
+        self._on_selection_changed()
+        self._open_format_dialog()
+
+    def _on_card_more_info(self, url: str) -> None:
+        """Open the read-only Link Info dialog for this URL. Reads the
+        live check_result off the tab so the dialog reflects whatever
+        the latest check returned, not a stale snapshot from when the
+        card was built."""
+        tab = self.video_tabs.get(url)
+        if tab is None or not tab.check_result:
+            return
+        from link_info_dialog import LinkInfoDialog
+        LinkInfoDialog(url, tab.check_result, self).exec()
+
+    def _on_selection_changed(self) -> None:
+        for url, card in self._link_cards.items():
+            card.set_selected(url == self._selected_url)
+        self._refresh_format_summary()
+        if hasattr(self, "apply_to_all_btn"):
+            self.apply_to_all_btn.setVisible(len(self._link_cards) > 1)
+            tab = self._selected_tab()
+            self.apply_to_all_btn.setEnabled(
+                len(self._link_cards) > 1
+                and bool(tab and tab.check_result and tab.check_result.get("valid"))
+            )
+
+    # ------------------------------------------------------------------
+    # Thumbnails (Phase 3)
+    # ------------------------------------------------------------------
+
+    def _maybe_fetch_thumbnail(self, url: str, info: dict) -> None:
+        thumbnail_url = (info or {}).get("thumbnail")
+        if not thumbnail_url:
+            return
+        # Already rendered (a re-check of the same URL) - re-apply and return.
+        if url in self._thumbnail_cache:
+            card = self._link_cards.get(url)
+            if card is not None:
+                card.set_thumbnail(self._thumbnail_cache[url])
+            return
+        # Already in flight - the eventual _on_thumbnail_ready will
+        # update every card for this URL.
+        if url in self._thumbnail_pending:
+            return
+        self._thumbnail_pending.add(url)
+        run_in_background(
+            self._fetch_thumbnail_bytes, thumbnail_url,
+            on_done=lambda data, u=url: self._on_thumbnail_ready(u, data),
+        )
+
+    def _on_thumbnail_ready(self, url: str, data) -> None:
+        self._thumbnail_pending.discard(url)
+        if not data:
+            return
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return
+        # The cached pixmap is just the raw raster from the network -
+        # no DPR tag here. The previous code set the pixmap's DPR from
+        # the primary screen, which is what made the card render at
+        # half size: the card scales to a *physical* target and reads
+        # back physical .width()/.height(), but Qt's QPainter draws a
+        # pixmap at its *logical* size (physical / DPR). The mismatch
+        # put an 80x45 image in the top-left of a 160x90 slot on any
+        # 2x display. DPR handling now lives entirely in the card,
+        # which is the only thing that knows the target size and the
+        # display it will actually be shown on.
+        self._thumbnail_cache[url] = pixmap
+        card = self._link_cards.get(url)
+        if card is not None:
+            card.set_thumbnail(pixmap)
+        # Phase 4: if any queue card is using this URL, give it the image
+        # too, so a video that finished checking after it was queued
+        # still gets its thumbnail.
+        queue_widget = getattr(self, "queue_widget", None)
+        if queue_widget is not None:
+            queue_widget.apply_thumbnail(url, pixmap)
+
+    def _fetch_thumbnail_bytes(self, thumb_url: str) -> Optional[bytes]:
+        """Downloads a thumbnail image on a worker thread. Returns None
+        on any failure (the card's placeholder then just stays in place
+        - a missing thumbnail is never worth surfacing as an error).
+
+        Two defensive measures that used to be missing:
+
+          * The URL must have an http/https scheme. Thumbnail URLs come
+            from extractor metadata, which is attacker-influenced - a
+            malicious playlist can supply any string in a "thumbnail"
+            field. Passing a file:// URL to urlopen reads a local file
+            and hands the bytes back to the caller, which then tries
+            to decode them as a QPixmap. That's a file-disclosure
+            primitive for whatever an extractor wanted to read, so the
+            scheme is checked before the request goes out.
+
+          * The request goes through the user's configured proxy when
+            one is set. Before this, the thumbnail fetch silently
+            bypassed the proxy entirely - the panel proxy was passed to
+            yt-dlp for the download itself, but the thumbnail preview
+            that fires before the download connected directly, telling
+            every CDN the extractor named the user's real IP. The same
+            is true of the redirect-preview path; see utils.
+            expand_url_redirect."""
+        from utils import _is_http_url, build_proxy_opener
+
+        if not _is_http_url(thumb_url):
+            return None
+        import urllib.request
+        try:
+            request = urllib.request.Request(
+                thumb_url, headers={"User-Agent": "Mozilla/5.0"},
+            )
+            opener = build_proxy_opener(self.options_panel.proxy())
+            with opener.open(request, timeout=8) as response:
+                data = response.read(_MAX_THUMBNAIL_BYTES)
+                return data or None
+        except Exception:  # noqa: BLE001
+            return None
+
+    # ------------------------------------------------------------------
+    # Card lifecycle / status
+    # ------------------------------------------------------------------
+
+    def _refresh_card_for_url(self, url: str) -> None:
+        """Re-renders a single card from the current state of its tab.
+        Called after every check completion - a full rebuild would lose
+        card selection and re-request thumbnails for every URL."""
+        card = self._link_cards.get(url)
+        tab = self.video_tabs.get(url)
+        if card is None or tab is None:
+            return
+        if tab.check_result is None:
+            card.set_checking()
+            return
+        if not tab.check_result.get("valid"):
+            card.set_result(tab.check_result)
+            return
+        summary = format_summary_text(tab, self.options_panel)
+        card.set_result(tab.check_result, summary)
+        info = tab.check_result.get("info") or {}
+        self._maybe_fetch_thumbnail(url, info)
+
+    def _refresh_format_summary(self) -> None:
+        tab = self._selected_tab()
+        if tab is None:
+            self._format_summary_label.setText(
+                tr("Add a link to choose its format", "MainWindow")
+            )
+            return
+        self._format_summary_label.setText(
+            tr("Selected: {summary}", "MainWindow").format(
+                summary=format_summary_text(tab, self.options_panel),
+            )
+        )
+
+    def _on_tab_check_complete(self, url: str, result: dict) -> None:
+        self._checking_count = max(0, self._checking_count - 1)
+        tab = self.video_tabs.get(url)
+        if tab is None:
+            self._update_add_all_button()
+            return
+
+        self._url_cache[url] = (time.time(), result)
+        tab.set_result(result)
+
+        if not result.get("valid"):
+            self.log(f"Check failed: {url} - {result.get('error', '')}")
+            self._refresh_card_for_url(url)
+            self._update_add_all_button()
+            # Phase 6: a network failure is the one class of error the
+            # user can usually fix and re-try immediately, so it earns a
+            # persistent banner with a Retry action instead of a toast
+            # that vanishes before they can act on it.
+            category = categorize_error(result.get("error", "")).get("category")
+            if category in ("network", "timeout"):
+                self._failed_check_urls.add(url)
+                self._show_banner(
+                    "check_failed", "error",
+                    tr(
+                        "{count} link check(s) failed due to a network problem.",
+                        "MainWindow",
+                    ).format(count=len(self._failed_check_urls)),
+                    tr("Retry", "MainWindow"),
+                    self._retry_failed_checks,
+                )
+            return
+
+        tab.refresh_quality_options(
+            self.options_panel.media_type(),
+            self.options_panel.advanced_formats(),
+            self.options_panel.preferred_quality(),
+        )
+        saved_settings = self._pending_history_settings.pop(url, None)
+        if saved_settings:
+            self._restore_history_tab_settings(tab, saved_settings)
+        self.log(f"Checked: {result['info'].get('title', url)}")
+        self._refresh_card_for_url(url)
+        if url == self._selected_url:
+            self._refresh_format_summary()
+        self._update_add_all_button()
+
+    def _restore_history_tab_settings(self, tab: VideoTabWidget, settings: dict) -> None:
+        tab.apply_preset_format_selector(settings.get("selector") or None)
+        tab.video_bitrate_limit = settings.get("video_bitrate_limit")
+        for combo, key in (
+            (tab.fps_combo, "fps"),
+            (tab.vcodec_combo, "vcodec"),
+            (tab.acodec_combo, "acodec"),
+        ):
+            value = settings.get(key)
+            if value is not None:
+                combo.setCurrentText(str(value))
+        quality = settings.get("quality")
+        if quality and tab.quality_combo.findText(quality) >= 0:
+            tab.quality_combo.setCurrentText(quality)
+        tab.update_size_estimate(
+            self.options_panel.media_type(), self.options_panel.advanced_formats(),
+        )
+
+    def _on_media_type_choice_changed(self, _index: int) -> None:
+        media_type = self.media_type_combo.currentData()
+        self.options_panel.video_radio.setChecked(media_type == "video")
+        self.options_panel.audio_radio.setChecked(media_type == "audio")
+
+    def _on_download_preset_changed(self, _index: int) -> None:
+        preset = self.download_preset_combo.currentData() or ""
+        if preset.startswith("custom:"):
+            profile_id = preset.split(":", 1)[1]
+            self.settings["download_profile_id"] = profile_id
+            self._apply_download_profile(profile_id)
+            return
+
+        self.settings["download_profile_id"] = ""
+        if preset == "Audio only":
+            self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("audio"))
+        else:
+            self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("video"))
+
+        self.options_panel.quality_preset_combo.setCurrentText(preset)
+        if not preset:
+            self._pending_quality_preset = None
+            for tab in self.video_tabs.values():
+                tab.apply_preset_format_selector(None)
+            self._refresh_all_quality_options()
+
+    def _refresh_download_profile_combo(self) -> None:
+        current = self.download_preset_combo.currentData() if hasattr(self, "download_preset_combo") else ""
+        saved_id = self.settings.get("download_profile_id", "")
+        profiles = load_download_profiles()
+
+        self.download_preset_combo.blockSignals(True)
+        self.download_preset_combo.clear()
+        self.download_preset_combo.addItem(tr("Recommended", "MainWindow"), "")
+        for preset in QUALITY_PRESETS:
+            self.download_preset_combo.addItem(preset, preset)
+        for profile in profiles:
+            self.download_preset_combo.addItem(profile["name"], f"custom:{profile['id']}")
+        wanted = current if self.download_preset_combo.findData(current) >= 0 else (
+            f"custom:{saved_id}" if saved_id else ""
+        )
+        self.download_preset_combo.setCurrentIndex(max(0, self.download_preset_combo.findData(wanted)))
+        self.download_preset_combo.blockSignals(False)
+
+    def _save_download_profile(self) -> None:
+        selected = self.download_preset_combo.currentData() or ""
+        existing = next(
+            (profile for profile in load_download_profiles() if f"custom:{profile['id']}" == selected),
+            None,
+        )
+        name, ok = QInputDialog.getText(
+            self, tr("Save Download Profile", "MainWindow"),
+            tr("Profile name:", "MainWindow"), text=existing["name"] if existing else "",
+        )
+        name = name.strip()
+        if not ok or not name:
+            return
+
+        profiles = load_download_profiles()
+        same_name = next((p for p in profiles if p["name"].casefold() == name.casefold()), None)
+        if same_name and (existing is None or same_name["id"] != existing["id"]):
+            answer = QMessageBox.question(
+                self, tr("Replace Profile", "MainWindow"),
+                tr("A profile named '{name}' already exists. Replace it?", "MainWindow").format(name=name),
+            )
+            if answer != QMessageBox.Yes:
+                return
+            existing = same_name
+
+        settings = self.options_panel.current_settings_dict()
+        settings["folder"] = self.folder_edit.text()
+        tab = self._selected_tab()
+        format_intent = {key: "" for key in ("quality", "height", "bitrate", "vbr", "selector", "fps", "vcodec", "acodec", "format_id")}
+        if tab is not None:
+            format_intent["quality"] = tab.quality_combo.currentText()
+            format_intent["selector"] = tab.preset_format_selector or ""
+            fps, vcodec, acodec = tab.friendly_filters()
+            format_intent.update({"fps": str(fps or ""), "vcodec": vcodec or "", "acodec": acodec or ""})
+            if self.options_panel.media_type() == "video":
+                video_info = tab.video_format_map.get(tab.quality_combo.currentText()) or {}
+                format_intent["height"] = str(video_info.get("height") or "")
+                format_intent["format_id"] = str(video_info.get("format_id") or "")
+                format_intent["vbr"] = str(tab.video_bitrate_limit or "")
+            else:
+                format_id = tab.audio_format_map.get(tab.quality_combo.currentText())
+                audio_info = next(
+                    (item for item in (tab.check_result or {}).get("audio_formats", [])
+                     if item.get("format_id") == format_id),
+                    {},
+                )
+                format_intent["bitrate"] = str(audio_info.get("abr") or "")
+
+        profile = {
+            "id": existing["id"] if existing else uuid.uuid4().hex[:12],
+            "name": name,
+            "settings": settings,
+            "destination": self.folder_edit.text(),
+            "quick_preset": self.options_panel.quality_preset_combo.currentText(),
+            "format": format_intent,
+        }
+        profiles = [p for p in profiles if p["id"] != profile["id"]]
+        profiles.append(profile)
+        if not save_download_profiles(profiles):
+            QMessageBox.warning(self, tr("Save Profile", "MainWindow"), tr("Could not save the profile.", "MainWindow"))
+            return
+        self._refresh_download_profile_combo()
+        self.download_preset_combo.setCurrentIndex(self.download_preset_combo.findData(f"custom:{profile['id']}"))
+
+    def _manage_download_profiles(self) -> None:
+        from dialogs import DownloadProfilesDialog
+        DownloadProfilesDialog(self).exec()
+        selected = self.download_preset_combo.currentData() or ""
+        self._refresh_download_profile_combo()
+        if selected.startswith("custom:") and self.download_preset_combo.findData(selected) < 0:
+            self.download_preset_combo.setCurrentIndex(0)
+
+    def _apply_download_profile(self, profile_id: str) -> None:
+        profile = next((p for p in load_download_profiles() if p["id"] == profile_id), None)
+        if profile is None:
+            self._refresh_download_profile_combo()
+            return
+
+        # Map legacy preset names ("4K HDR") to their current form
+        # ("4K") before using the value anywhere. Profiles saved under
+        # the old name still carry it, and without this normalization
+        # the combo's setCurrentText would silently no-op (the item no
+        # longer exists in the combo) and QUALITY_PRESET_MAP.get would
+        # return None, dropping the selector and reverting the profile
+        # to "Recommended". See constants.LEGACY_QUALITY_PRESET_ALIASES.
+        quick_preset = normalize_quality_preset(profile.get("quick_preset", ""))
+        self.options_panel.apply_settings(profile["settings"])
+        self.media_type_combo.setCurrentIndex(
+            self.media_type_combo.findData(self.options_panel.media_type())
+        )
+        self.folder_edit.setText(profile.get("destination") or profile["settings"].get("folder", ""))
+        self.options_panel.quality_preset_combo.setCurrentText(quick_preset)
+        format_intent = profile.get("format", {})
+        selector = format_intent.get("selector") or QUALITY_PRESET_MAP.get(quick_preset)
+        if quick_preset == "Audio only":
+            selector = None
+        self._pending_quality_preset = selector
+        media_type = self.options_panel.media_type()
+        advanced = self.options_panel.advanced_formats()
+
+        for url, tab in self.video_tabs.items():
+            if not tab.check_result or not tab.check_result.get("valid"):
+                tab.apply_preset_format_selector(selector)
+                tab.video_bitrate_limit = int(format_intent["vbr"]) if format_intent.get("vbr", "").isdigit() else None
+                continue
+            tab.apply_preset_format_selector(selector)
+            tab.video_bitrate_limit = int(format_intent["vbr"]) if format_intent.get("vbr", "").isdigit() else None
+            quality = format_intent.get("quality", "")
+            if media_type == "video":
+                if advanced and tab.video_format_map:
+                    format_id = format_intent.get("format_id", "")
+                    label = next(
+                        (name for name, info in tab.video_format_map.items() if info.get("format_id") == format_id),
+                        None,
+                    )
+                    height = int(format_intent["height"]) if format_intent.get("height", "").isdigit() else None
+                    if label:
+                        tab.quality_combo.setCurrentText(label)
+                    elif height:
+                        label = min(
+                            tab.video_format_map,
+                            key=lambda name: abs((tab.video_format_map[name].get("height") or 0) - height),
+                        )
+                        tab.quality_combo.setCurrentText(label)
+                else:
+                    if quality not in [tab.quality_combo.itemText(i) for i in range(tab.quality_combo.count())]:
+                        height = format_intent.get("height", "")
+                        quality = f"{height}p" if height else self.options_panel.preferred_quality()
+                    tab.apply_preferred_quality("video", False, quality)
+                for combo, key in ((tab.fps_combo, "fps"), (tab.vcodec_combo, "vcodec"), (tab.acodec_combo, "acodec")):
+                    index = combo.findText(format_intent.get(key, ""))
+                    if index >= 0:
+                        combo.setCurrentIndex(index)
+            else:
+                wanted_bitrate = float(format_intent.get("bitrate") or 0)
+                audio_formats = tab.check_result.get("audio_formats", [])
+                if wanted_bitrate and audio_formats:
+                    nearest = min(audio_formats, key=lambda item: abs((item.get("abr") or 0) - wanted_bitrate))
+                    label = next((name for name, fid in tab.audio_format_map.items() if fid == nearest.get("format_id")), None)
+                    if label:
+                        tab.quality_combo.setCurrentText(label)
+            tab.update_size_estimate(media_type, advanced)
+            self._refresh_card_for_url(url)
+
+        self._refresh_all_quality_options()
+
+    def _open_advanced_options(self, initial_category: str = "") -> None:
+        dialog = AdvancedOptionsDialog(
+            self.options_panel.current_settings_dict(),
+            self.options_panel.quality_preset_combo.currentText(),
+            initial_category,
+            self,
+        )
+        dialog.tools_requested.connect(
+            lambda: (self._show_page("settings"), self._show_settings_category("Developer"))
+        )
+        if not dialog.exec():
+            return
+
+        self.options_panel.apply_settings(dialog.options_panel.current_settings_dict())
+        preset = dialog.options_panel.quality_preset_combo.currentText()
+        self.download_preset_combo.setCurrentIndex(
+            max(0, self.download_preset_combo.findData(preset))
+        )
+        self.media_type_combo.setCurrentIndex(
+            self.media_type_combo.findData(self.options_panel.media_type())
+        )
+        self._refresh_all_quality_options()
+
+    def _open_format_dialog(self) -> None:
+        tab = self._selected_tab()
+        if tab is None:
+            QMessageBox.information(
+                self, tr("Format", "MainWindow"),
+                tr("Select a link card first.", "MainWindow"),
+            )
+            return
+        dlg = FormatDialog(tab, self.options_panel, self)
+        if dlg.exec():
+            self._refresh_all_quality_options()
+            self._refresh_format_summary()
+            if self._selected_url:
+                self._refresh_card_for_url(self._selected_url)
+
+    def _update_add_all_button(self) -> None:
+        self._refresh_format_summary()
+        total = len(self.video_tabs)
+        if self._checking_count > 0:
+            done = max(0, total - self._checking_count)
+            self.add_all_btn.set_icon_name(None)
+            self.add_all_btn.setText(
+                tr("Checking links... ({done}/{total})", "MainWindow").format(done=done, total=total)
+            )
+            self.add_all_btn.setEnabled(False)
+            self._sticky_summary.setText(
+                tr("Checking {checking} of {total} link(s)...", "MainWindow").format(
+                    checking=self._checking_count, total=total,
+                )
+            )
+            return
+        if total == 0:
+            self.add_all_btn.set_icon_name("download")
+            self.add_all_btn.setText(tr("Download", "MainWindow"))
+            self.add_all_btn.setEnabled(False)
+            self._sticky_summary.setText("")
+            return
+        valid_count = sum(
+            1 for t in self.video_tabs.values() if t.check_result and t.check_result.get("valid")
+        )
+        if valid_count == 0:
+            self.add_all_btn.set_icon_name("download")
+            self.add_all_btn.setText(tr("Download", "MainWindow"))
+            self.add_all_btn.setEnabled(False)
+            self._sticky_summary.setText(tr("No valid links.", "MainWindow"))
+        else:
+            label = (
+                tr("Download ({count} video)", "MainWindow") if valid_count == 1
+                else tr("Download ({count} videos)", "MainWindow")
+            )
+            self.add_all_btn.set_icon_name("download")
+            self.add_all_btn.setText(label.format(count=valid_count))
+            self.add_all_btn.setEnabled(True)
+            self._sticky_summary.setText(
+                tr("{count} link(s) ready.", "MainWindow").format(count=valid_count)
+            )
+
+    def _retry_failed_checks(self) -> None:
+        """Drops the cached failure for each failed URL so _scan_urls
+        will actually re-run the check instead of hitting the cache,
+        then clears the banner.
+
+        Also removes each failed URL's tab/card first. _scan_urls only
+        creates a tab for URLs not already in video_tabs (see its
+        `if url not in self.video_tabs: self._add_video_tab(url)`
+        loop), and a failed check leaves the tab in place in the
+        invalid state - so without this, "Retry" would clear the cache,
+        call _scan_urls, and dispatch nothing, because the existing
+        (failed) tab would be reused as-is. Popping the tab forces
+        _scan_urls to re-add it, which is what actually triggers the
+        background check."""
+        for url in list(self._failed_check_urls):
+            self._url_cache.pop(url, None)
+            self._remove_video_tab(url)
+        self._failed_check_urls.clear()
+        self._dismiss_banner("check_failed")
+        self._scan_urls()
+
+    def _on_quality_selected(self, url: str) -> None:
+        tab = self.video_tabs.get(url)
+        if tab is not None:
+            tab.update_size_estimate(self.options_panel.media_type(), self.options_panel.advanced_formats())
+
+    # ------------------------------------------------------------------
+    # Options-panel-driven refresh across all tabs
+    # ------------------------------------------------------------------
+
+    def _refresh_all_quality_options(self) -> None:
+        for url, tab in self.video_tabs.items():
+            tab.refresh_quality_options(
+                self.options_panel.media_type(),
+                self.options_panel.advanced_formats(),
+                self.options_panel.preferred_quality(),
+            )
+            self._refresh_card_for_url(url)
+        self._refresh_format_summary()
+
+    def _apply_preferred_quality_to_all(self) -> None:
+        if self.options_panel.advanced_formats():
+            self.log(
+                "Preferred quality applies to the simple resolution list - uncheck "
+                "'Show advanced formats' to use it, or set each tab's format by hand."
+            )
+            return
+        target = self.options_panel.preferred_quality()
+        applied = sum(
+            1 for tab in self.video_tabs.values()
+            if tab.apply_preferred_quality(self.options_panel.media_type(), False, target)
+        )
+        if applied:
+            self.log(f"Applied preferred quality ({target}) to {applied} checked video(s).")
+            for url in self.video_tabs:
+                self._refresh_card_for_url(url)
+        else:
+            self.log("No checked videos to apply preferred quality to yet.")
+
+    def _apply_selected_format_to_all(self) -> None:
+        """Phase 3: "Apply to all" button handler.
+
+        Copies the selected card's format choices (quality, bitrate
+        limit, fps, codecs) to every other card that has a valid check
+        result. Source card comes from self._selected_tab() (a lookup
+        by self._selected_url) instead of Phase 2's
+        video_stack.currentWidget(), and each affected card is
+        re-rendered at the end so its "1080p · H.264" summary chip
+        reflects the newly-copied format."""
+        source = self._selected_tab()
+        if source is None or not source.check_result or not source.check_result.get("valid"):
+            return
+
+        media_type = self.options_panel.media_type()
+        advanced = self.options_panel.advanced_formats()
+        source_quality = source.quality_combo.currentText()
+        selector = source.preset_format_selector
+        applied = 0
+
+        for target in self.video_tabs.values():
+            if target is source or not target.check_result or not target.check_result.get("valid"):
+                continue
+
+            target.apply_preset_format_selector(selector)
+            if media_type == "video":
+                target.video_bitrate_limit = source.video_bitrate_limit
+                if advanced:
+                    source_info = source.video_format_map.get(source_quality) or {}
+                    wanted_height = source_info.get("height")
+                    choices = target.video_format_map
+                    if source_quality in choices:
+                        target.quality_combo.setCurrentText(source_quality)
+                    elif choices and wanted_height:
+                        nearest = min(
+                            choices,
+                            key=lambda label: abs((choices[label].get("height") or 0) - wanted_height),
+                        )
+                        target.quality_combo.setCurrentText(nearest)
+                else:
+                    target.apply_preferred_quality("video", False, source_quality)
+                    if not advanced:
+                        for source_combo, target_combo in (
+                            (source.fps_combo, target.fps_combo),
+                            (source.vcodec_combo, target.vcodec_combo),
+                            (source.acodec_combo, target.acodec_combo),
+                        ):
+                            index = target_combo.findText(source_combo.currentText())
+                            if index >= 0:
+                                target_combo.setCurrentIndex(index)
+            else:
+                source_id = source.audio_format_map.get(source_quality)
+                source_format = next(
+                    (fmt for fmt in source.check_result.get("audio_formats", [])
+                     if fmt.get("format_id") == source_id),
+                    None,
+                )
+                if source_format and target.audio_format_map:
+                    source_bitrate = source_format.get("abr") or 0
+                    target_formats = target.check_result.get("audio_formats", [])
+                    nearest_format = min(
+                        target_formats,
+                        key=lambda fmt: abs((fmt.get("abr") or 0) - source_bitrate),
+                    ) if target_formats else None
+                    if nearest_format:
+                        label = next(
+                            (name for name, format_id in target.audio_format_map.items()
+                             if format_id == nearest_format.get("format_id")),
+                            None,
+                        )
+                        if label:
+                            target.quality_combo.setCurrentText(label)
+
+            target.update_size_estimate(media_type, advanced)
+            # Re-render every affected card so its format summary chip
+            # reflects the newly-copied format.
+            url_for_target = next(
+                (u for u, t in self.video_tabs.items() if t is target), None,
+            )
+            if url_for_target:
+                self._refresh_card_for_url(url_for_target)
+            applied += 1
+
+        self.log(tr("Applied the selected format to {count} other link(s).", "MainWindow").format(count=applied))
+        self._refresh_format_summary()
+
+    def _apply_quality_preset_to_all(self, selector: Optional[str]) -> None:
+        preset_name = self.options_panel.quality_preset_combo.currentText()
+        if selector is None:
+            self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("audio"))
+            self.log(f"Applied preset '{preset_name}': media type set to Audio.")
+            return
+        self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("video"))
+        applied = sum(1 for tab in self.video_tabs.values() if tab.apply_preset_format_selector(selector))
+        if applied:
+            self.log(f"Applied preset '{preset_name}' to {applied} checked video(s).")
+            for url in self.video_tabs:
+                self._refresh_card_for_url(url)
+        else:
+            self.log(f"Preset '{preset_name}' will apply to videos as they finish checking.")
+        self._pending_quality_preset = selector
+
+    # ------------------------------------------------------------------
+    # Building yt-dlp options for the queue
+    # ------------------------------------------------------------------
+
+    def _build_base_options(self, folder: Path, outtmpl: str) -> dict:
+        retry_policy = self.options_panel.retry_policy()
+        self.queue_manager.set_retry_policy(retry_policy)
+        opts = {
+            **resolve_optional_ydl_extras(),
+            "outtmpl": str(folder / outtmpl),
+            "noplaylist": True,
+            "quiet": True, "no_warnings": True,
+            "retries": 0,
+            "fragment_retries": 0,
+            "extractor_retries": 0,
+            "socket_timeout": 30, "continuedl": retry_policy["resume_partial_downloads"],
+            "concurrent_fragment_downloads": 4,
+            "http_chunk_size": 10 * 1024 * 1024,
+        }
+        aria2c_opts = build_aria2c_ydl_options(
+            self.options_panel.aria2c_enabled(), self.options_panel.aria2c_connections()
+        )
+        if aria2c_opts:
+            opts.update(aria2c_opts)
+        elif self.options_panel.aria2c_enabled_check.isChecked() and not self._aria2c_missing_warned:
+            self.log("aria2c is enabled but its binary wasn't found - falling back to the native downloader.")
+            self._aria2c_missing_warned = True
+
+        # ratelimit is deliberately NOT set here. It used to be, which
+        # baked the speed limit in at enqueue time: an item queued
+        # under a 2 MB/s limit kept that limit forever, even if the
+        # user changed the limit to 500 KB/s before it ever started.
+        # QueueManager now reads the current limit from
+        # speed_limit_provider at _start_worker time instead - see
+        # that method and set_speed_limit_provider for the full story.
+        proxy = self.options_panel.proxy()
+        if proxy:
+            opts["proxy"] = proxy
+        user_agent = self.options_panel.user_agent()
+        if user_agent:
+            opts["user_agent"] = user_agent
+        opts.update(self.options_panel.cookie_ydl_options())
+        return opts
+
+    def _history_duplicate(self, url: str, video_id: Optional[str]) -> Optional[dict]:
+        normalized = normalize_url(url)
+        return next((
+            entry for entry in reversed(self.history_widget.history)
+            if entry.get("status") == "Completed" and (
+                (video_id and entry.get("video_id") == video_id)
+                or (normalized and normalize_url(entry.get("url", "")) == normalized)
+            )
+        ), None)
+
+    def _duplicate_action(self, url: str, video_id: Optional[str], title: str,
+                          folder: Path, outtmpl: str, allow_overwrite: bool = True) -> str:
+        files = self.queue_manager.existing_files_for_title(folder, outtmpl, title)
+        queued = self.queue_manager.is_already_queued(url) or self.queue_manager.queued_item_for_video_id(video_id)
+        history_entry = self._history_duplicate(url, video_id)
+        reserved = self.queue_manager.title_is_reserved(folder, title)
+        if not (files or queued or history_entry or reserved):
+            return "download"
+
+        reasons = []
+        if history_entry:
+            reasons.append(tr("This video appears in completed download history.", "MainWindow"))
+            self._show_notification(tr("Already downloaded", "MainWindow"), title, False)
+        if queued:
+            reasons.append(tr("This video is already in the queue.", "MainWindow"))
+        if files:
+            reasons.append(tr("A file with this output name already exists:", "MainWindow") + "\n" + str(files[0]))
+            self._show_notification(tr("File already exists", "MainWindow"), files[0].name, False)
+        elif reserved:
+            reasons.append(tr("Another queued download has reserved this filename.", "MainWindow"))
+
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("Possible duplicate download", "MainWindow"))
+        box.setText("\n\n".join(reasons))
+        skip_btn = box.addButton(tr("Skip", "MainWindow"), QMessageBox.RejectRole)
+        overwrite_btn = box.addButton(tr("Overwrite", "MainWindow"), QMessageBox.DestructiveRole)
+        anyway_btn = box.addButton(tr("Download Anyway", "MainWindow"), QMessageBox.AcceptRole)
+        overwrite_btn.setEnabled(bool(
+            allow_overwrite and (files or history_entry) and not queued and not reserved
+        ))
+        box.setDefaultButton(skip_btn)
+        box.exec()
+        if box.clickedButton() is overwrite_btn:
+            return "overwrite"
+        if box.clickedButton() is anyway_btn:
+            return "anyway"
+        return "skip"
+
+    def _download_settings_snapshot(self, tab: VideoTabWidget, folder: Path) -> dict:
+        """Snapshot of the options panel for this download. Persisted to
+        the queue-state file and to every history entry, so the panel
+        dict is scrubbed of credential-bearing fields before it leaves
+        this method. See persistence._scrub_download_settings.
+
+        Scrub here (at the source) rather than only at the persistence
+        boundary, so the in-memory snapshot agrees with what ends up on
+        disk: any future code that inspects item["download_settings"]
+        sees the same scrubbed shape the file has, and there's exactly
+        one place to reason about what's in it."""
+        fps, vcodec, acodec = tab.friendly_filters()
+        return _scrub_download_settings({
+            "panel": self.options_panel.current_settings_dict(),
+            "folder": str(folder),
+            "quick_preset": self.options_panel.quality_preset_combo.currentText(),
+            "quality": tab.quality_combo.currentText(),
+            "selector": tab.preset_format_selector or "",
+            "video_bitrate_limit": tab.video_bitrate_limit,
+            "fps": fps,
+            "vcodec": vcodec,
+            "acodec": acodec,
+        })
+
+    def _build_download_options(self, tab: VideoTabWidget, folder: Path,
+                                title_override: Optional[str] = None,
+                                duplicate_action: str = "download",
+                                outtmpl_override: Optional[str] = None):
+        title = title_override or (tab.check_result["info"].get("title", "") if tab.check_result else "")
+        base_outtmpl = outtmpl_override or self.options_panel.current_outtmpl()
+        if duplicate_action == "overwrite":
+            outtmpl = base_outtmpl
+            reserved_title = self.queue_manager.reserve_exact_title(folder, title)
+        elif duplicate_action == "anyway" and "%(title)s" not in base_outtmpl:
+            outtmpl, reserved_title = self.queue_manager.reserve_unique_output_template(folder, base_outtmpl)
+        else:
+            outtmpl, reserved_title = self.queue_manager.reserve_unique_title(
+                folder, base_outtmpl, title,
+                self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
+            )
+        options = self._build_base_options(folder, outtmpl)
+        if duplicate_action == "overwrite":
+            options["overwrites"] = True
+            options["continuedl"] = False
+        result = tab.check_result
+        media_type = self.options_panel.media_type()
+        audio_formats = result["audio_formats"] if media_type == "audio" else None
+        audio_format_id = tab.audio_format_map.get(tab.quality_combo.currentText()) if audio_formats else None
+        video_format_info = None
+        if media_type == "video" and self.options_panel.advanced_formats():
+            video_format_info = tab.video_format_map.get(tab.quality_combo.currentText())
+        fps, vcodec, acodec = tab.friendly_filters()
+        options.update(self.options_panel.build_media_options(
+            tab.quality_combo.currentText(), audio_formats, audio_format_id, video_format_info,
+            format_selector_override=tab.preset_format_selector,
+            fps=fps, vcodec=vcodec, acodec=acodec, max_vbr=tab.video_bitrate_limit,
+        ))
+        # If the user chose "skip embed, keep current format" from the
+        # compatibility prompt, strip the EmbedThumbnail postprocessor
+        # here. writethumbnail stays on so the thumbnail still lands as
+        # a side file - only the attachment step is removed.
+        if getattr(self, "_skip_embed_this_batch", False):
+            pps = options.get("postprocessors")
+            if isinstance(pps, list):
+                options["postprocessors"] = [
+                    pp for pp in pps if pp.get("key") != "EmbedThumbnail"
+                ]
+        return options, str(folder), reserved_title
+
+    def _resolve_standalone_folder(self, base_folder: Path, website: str) -> Path:
+        folder = resolve_download_folder(
+            base_folder, self.options_panel.folder_structure(), website, self.options_panel.media_type(),
+            subdirectory_extractor=self.options_panel.subdirectory_extractor(),
+        )
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return base_folder
+        return folder
+
+    def _open_save_folder(self, _unused: str = "") -> None:
+        folder = Path(self.folder_edit.text())
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            QMessageBox.critical(self, tr("Invalid folder", "MainWindow"), tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+            return
+        from utils import open_folder
+        open_folder(str(folder))
+
+    # ------------------------------------------------------------------
+    # Add to Queue
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Thumbnail-embed compatibility (WebM output can't hold a cover)
+    # ------------------------------------------------------------------
+
+    def _check_thumbnail_embed_compatibility(self) -> bool:
+        """Return False if the user cancels the enqueue.
+
+        Runs before any download is queued. Detects the case where the
+        user has embed-thumbnail on but the output container can't hold
+        an attached picture (WebM), and either recalls a saved
+        preference or shows a dialog asking what to do.
+
+        Also handles the audio side: with "Save as: Auto (keep
+        original)" on a source whose audio lives in a .webm container,
+        the output is likewise .webm and the embed fails. That case is
+        flagged as "audio_auto" and worded slightly differently in the
+        dialog, but the choices are the same."""
+        if not self.options_panel.embed_thumb_in_file():
+            return True
+
+        reason = self._detect_thumbnail_incompatibility()
+        if not reason:
+            return True
+
+        # Recall the saved preference before showing the dialog.
+        saved_choice = self.settings.get("thumbnail_webm_choice", "")
+        if saved_choice == "mkv":
+            self._apply_thumbnail_embed_container_choice()
+            return True
+        if saved_choice == "skip":
+            self._skip_embed_this_batch = True
+            return True
+
+        # No saved choice: ask.
+        choice, remember = _ThumbnailEmbedChoiceDialog.ask(self, reason)
+        if choice == "cancel":
+            return False
+        if remember:
+            self.settings["thumbnail_webm_choice"] = choice
+        if choice == "mkv":
+            self._apply_thumbnail_embed_container_choice()
+        elif choice == "skip":
+            self._skip_embed_this_batch = True
+        return True
+
+    def _detect_thumbnail_incompatibility(self) -> str:
+        """Returns "" if the current settings will produce a
+        compatible container, or a short reason code:
+        "video_webm", "video_auto_maybe_webm", "audio_auto_maybe_webm",
+        "audio_wav". The reason code selects the wording in the dialog.
+
+        Uses the container / audio-format settings rather than
+        inspecting individual sources, because those are the only
+        things that reliably determine the output container
+        independent of which site the user pasted. A per-source check
+        would be more precise but would also mean a different dialog
+        per URL in a mixed batch - too much friction for too little
+        gain."""
+        if self.options_panel.media_type() == "video":
+            container = self.options_panel.container()
+            if container == "WebM":
+                return "video_webm"
+            if container == "Auto":
+                # Auto can produce either .mp4 (H.264+AAC sources) or
+                # .webm (VP9/AV1 + Opus sources). We can't tell which
+                # without per-URL inspection, so warn once and let the
+                # user's saved preference carry forward.
+                return "video_auto_maybe_webm"
+            return ""
+        # Audio
+        audio_format = self.options_panel.audio_format()
+        if audio_format == "WAV":
+            return "audio_wav"
+        if audio_format == "Auto":
+            # Auto keeps the source container. On most video sites the
+            # source is opus-in-webm, so embedding breaks there too.
+            return "audio_auto_maybe_webm"
+        return ""
+
+    def _apply_thumbnail_embed_container_choice(self) -> None:
+        """Switch the container combo to MKV (video) or Opus (audio)
+        so the embed works. Called when the user picks "switch format"
+        from the compatibility dialog, or when a saved "mkv" preference
+        exists."""
+        if self.options_panel.media_type() == "video":
+            if self.options_panel.container_combo.currentText() in ("Auto", "WebM"):
+                self.options_panel.container_combo.setCurrentText("MKV")
+        else:
+            if self.options_panel.audio_format_combo.currentData() == "Auto":
+                # Switch to a compatible lossy container. Opus preserves
+                # the source quality 1:1 (the file is re-containerized,
+                # not re-encoded) and needs mutagen, which is now a
+                # declared dependency.
+                idx = self.options_panel.audio_format_combo.findData("Opus")
+                if idx >= 0:
+                    self.options_panel.audio_format_combo.setCurrentIndex(idx)
+
+    def _add_all_to_queue(self) -> None:
+        # Reset the per-batch "skip embed" flag BEFORE anything can
+        # early-return. _check_thumbnail_embed_compatibility (called a
+        # few lines below) sets this flag again when the user - or a
+        # saved preference - asks for the embed to be skipped. Doing
+        # the reset here, rather than at the end of the method,
+        # guarantees that a cancelled or failed previous run can't leak
+        # the flag into this one. The early returns below are: no
+        # links, still checking, cancelled compatibility prompt,
+        # unwritable folder, cancelled playlist dialog, declined large-
+        # playlist confirmation - every one of them used to skip the
+        # trailing reset and leave the flag True, which silently
+        # stripped EmbedThumbnail from the *next* batch's options even
+        # when the user had picked "switch to MKV".
+        self._skip_embed_this_batch = False
+
+        if not self.video_tabs:
+            QMessageBox.warning(self, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow"))
+            return
+        if self._checking_count > 0:
+            QMessageBox.information(self, tr("Still checking", "MainWindow"), tr("Some links are still being checked - please wait a moment.", "MainWindow"))
+            return
+        # NEW: ask about the WebM-thumbnail conflict before doing any
+        # of the enqueue work. Returns False if the user cancels; may
+        # set self._skip_embed_this_batch if they choose "skip embed";
+        # may change the container choice if they choose "switch to
+        # MKV"; may save a persistent preference if they tick
+        # "remember my choice".
+        if not self._check_thumbnail_embed_compatibility():
+            return
+        # M14: validate the clip range before doing any enqueue work.
+        # An invalid clip time used to be silently coerced to 0.0 (or
+        # to "no clip at all"), which meant a typo downloaded the
+        # whole video. Fail loud instead, and point at the field
+        # that needs fixing.
+        if self.options_panel.clip_enabled():
+            from utils import validate_clip
+            ok, error = validate_clip(
+                self.options_panel.clip_start(), self.options_panel.clip_end(),
+            )
+            if not ok:
+                QMessageBox.warning(
+                    self, tr("Invalid clip range", "MainWindow"),
+                    tr(
+                        "The clip time range is invalid: {error}\n\n"
+                        "Fix the clip fields in Advanced options, or uncheck "
+                        "\"Clip a time range only\".", "MainWindow",
+                    ).format(error=error),
+                )
+                return
+
+        base_folder = Path(self.folder_edit.text())
+
+        try:
+            base_folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            QMessageBox.critical(self, tr("Invalid folder", "MainWindow"), tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+            return
+
+        is_private = self.private_mode_check.isChecked()
+        if is_private:
+            from utils import resolve_private_folder
+            base_folder = resolve_private_folder(base_folder)
+
+        writable_ok, writable_detail = check_folder_writable(str(base_folder))
+        if not writable_ok:
+            QMessageBox.critical(self, tr("Invalid folder", "MainWindow"), writable_detail)
+            return
+
+        self._pending_playlist_choices = {}
+        if not self._choose_playlist_downloads():
+            return
+        if not self._confirm_playlist_dry_run(base_folder):
+            return
+
+        added = 0
+        skipped_invalid = 0
+        skipped_duplicate = 0
+        skipped_by_rules = 0
+
+        for url, tab in list(self.video_tabs.items()):
+            if not self._url_allowed(url):
+                skipped_by_rules += 1
+                continue
+            result = tab.check_result
+            if not result or not result.get("valid"):
+                skipped_invalid += 1
+                continue
+
+            is_playlist = result["is_playlist"]
+            playlist_choice = self._pending_playlist_choices.get(url)
+            if is_playlist and playlist_choice:
+                if playlist_choice["mode"] == "video":
+                    added += self._enqueue_selected_playlist_video(
+                        tab, result, base_folder, private=is_private,
+                        naming_template=playlist_choice.get("naming_template"),
+                    )
+                elif playlist_choice["mode"] == "selected":
+                    added += self._enqueue_selected_playlist_entries(
+                        tab, result, base_folder, private=is_private,
+                        selected_entries=playlist_choice.get("entries", []),
+                        naming_template=playlist_choice.get("naming_template"),
+                    )
+                else:
+                    added += self._enqueue_playlist_group(
+                        tab, result, base_folder, private=is_private,
+                        selected_range=(playlist_choice["start"], playlist_choice["end"]),
+                        naming_template=playlist_choice.get("naming_template"),
+                    )
+                continue
+
+            folder = self._resolve_standalone_folder(base_folder, result.get("website", ""))
+            title = result["info"].get("title", url)
+            website = result.get("website", "Unknown")
+            duplicate_action = self._duplicate_action(
+                url, result.get("video_id"), title, folder, self.options_panel.current_outtmpl(),
+            )
+            if duplicate_action == "skip":
+                skipped_duplicate += 1
+                continue
+            options, reserved_folder, reserved_title = self._build_download_options(
+                tab, folder, duplicate_action=duplicate_action,
+            )
+            job = DownloadJob(
+                url=url, options=options, title=title, folder=str(folder), website=website,
+                reserved_folder=reserved_folder, reserved_title=reserved_title,
+                private=is_private, video_id=result.get("video_id"),
+                download_settings=self._download_settings_snapshot(tab, folder),
+                retry_policy=self.options_panel.retry_policy(),
+            )
+            job.enqueue_with(self.queue_manager)
+            added += 1
+
+        notes = []
+        if skipped_invalid:
+            notes.append(f"skipped {skipped_invalid} link(s) still checking or invalid")
+        if skipped_duplicate:
+            notes.append(f"skipped {skipped_duplicate} already-queued video(s)")
+        if skipped_by_rules:
+            notes.append(f"skipped {skipped_by_rules} URL(s) blocked by host rules")
+        if notes:
+            self.log("Add to queue: " + ", ".join(notes) + ".")
+        if added == 0 and not notes:
+            QMessageBox.information(self, tr("Nothing to add", "MainWindow"), tr("None of the links have finished checking yet.", "MainWindow"))
+        elif added:
+            # If the queue is held, a plain "Added N" success toast is
+            # actively misleading: the user has just been told their
+            # download was accepted, and it's sitting Queued because
+            # pause_all is still holding the queue. Say so explicitly,
+            # and use the warning level so it doesn't get lost.
+            if self.queue_manager.queue_paused:
+                self._toast(
+                    tr(
+                        "Added {count} to the queue. The queue is paused, "
+                        "so they will wait until you resume it.", "MainWindow",
+                    ).format(count=added),
+                    "warning",
+                )
+            else:
+                self._toast(
+                    tr("Added {count} to the queue.", "MainWindow").format(count=added),
+                    "success",
+                )
+
+    def _choose_playlist_downloads(self) -> bool:
+        self._pending_playlist_choices = {}
+        for url, tab in self.video_tabs.items():
+            result = tab.check_result
+            if not (result and result.get("valid") and result.get("is_playlist") and result.get("entries")):
+                continue
+            entries = result["entries"]
+            selected = result.get("selected_video_entry")
+            if selected is None and result.get("selected_video_id"):
+                selected = next(
+                    (entry for entry in entries if str(entry.get("id")) == result["selected_video_id"]),
+                    None,
+                )
+            selected_label = (
+                selected.get("title") or selected.get("id") or resolve_entry_url(selected)
+                if selected else ""
+            )
+            dialog = PlaylistDownloadDialog(
+                result["info"].get("title", "Playlist"), len(entries),
+                selected_label, entries, self,
+            )
+            if not dialog.exec():
+                self._pending_playlist_choices.clear()
+                return False
+            choice = dialog.choice()
+            if choice["mode"] == "video":
+                choice["entry"] = selected
+            elif choice["mode"] == "selected":
+                choice["entries"] = [entry for entry in choice.get("entries", []) if entry]
+            self._pending_playlist_choices[url] = choice
+        return True
+
+    def _confirm_playlist_dry_run(self, base_folder: Path) -> bool:
+        specs = []
+        for tab in self.video_tabs.values():
+            result = tab.check_result
+            choice = self._pending_playlist_choices.get(tab.url)
+            if not (
+                result and result.get("valid") and result.get("is_playlist")
+                and choice and choice["mode"] in ("all", "range", "selected")
+            ):
+                continue
+            entries = result.get("entries") or []
+            if choice["mode"] == "selected":
+                selected_entries = list(choice.get("entries") or [])
+                count = min(len(selected_entries), MAX_PLAYLIST_ENTRIES_TO_QUEUE)
+                if count <= 0:
+                    continue
+                estimate = estimate_playlist_total_size(
+                    result.get("formats") or [], tab.quality_combo.currentText(), count
+                )
+                specs.append({
+                    "title": result["info"].get("title") or "Playlist",
+                    "count": count,
+                    "estimate": estimate,
+                })
+                continue
+            start, end = choice["start"], choice["end"]
+            if start > 1 or end < len(entries):
+                entries = entries[start - 1:end]
+            count = min(len(entries), MAX_PLAYLIST_ENTRIES_TO_QUEUE)
+            if count <= 0:
+                continue
+            estimate = estimate_playlist_total_size(
+                result.get("formats") or [], tab.quality_combo.currentText(), count
+            )
+            specs.append({
+                "title": result["info"].get("title") or "Playlist",
+                "count": count,
+                "estimate": estimate,
+            })
+
+        total_items = sum(s["count"] for s in specs)
+        if total_items <= PLAYLIST_DRY_RUN_THRESHOLD:
+            return True
+
+        known_estimates = [s["estimate"] for s in specs if s["estimate"]]
+        total_bytes = sum(known_estimates) if known_estimates else None
+        size_is_partial = total_bytes is not None and len(known_estimates) < len(specs)
+
+        lines = [
+            f"  \u2022 {s['title']}: {s['count']} item(s)"
+            + (f", ~{format_size(s['estimate'])}" if s["estimate"] else "")
+            for s in specs
+        ]
+        message = f"About to queue {total_items} playlist items:\n\n" + "\n".join(lines)
+        if total_bytes:
+            message += f"\n\nEstimated total size: ~{format_size(total_bytes)}"
+            if size_is_partial:
+                message += " (some videos couldn't be estimated, so the real total may be higher)"
+
+        free = free_disk_bytes(str(base_folder))
+        if free is not None:
+            message += f"\nFree disk space: {format_size(free)}"
+            if total_bytes and total_bytes > free:
+                message += "\n\n\u26a0 This may not fit in the available free space."
+
+        message += "\n\nContinue?"
+
+        reply = QMessageBox.question(
+            self, tr("Confirm large playlist download", "MainWindow"), message,
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+
+    def _enqueue_playlist_group(self, tab: VideoTabWidget, result: dict, base_folder: Path,
+                                 private: bool = False,
+                                 selected_range: Optional[tuple] = None,
+                                 naming_template: Optional[str] = None) -> int:
+        entries = result.get("entries") or []
+        start, end = selected_range or (1, len(entries))
+        if start > 1 or end < len(entries):
+            entries = entries[start - 1:end]
+            self.log(f"Playlist range: queuing items {start}-{end} of the playlist.")
+
+        total_found = len(entries)
+        if total_found > MAX_PLAYLIST_ENTRIES_TO_QUEUE:
+            self.log(
+                f"Playlist has {total_found} videos - only queuing the first "
+                f"{MAX_PLAYLIST_ENTRIES_TO_QUEUE} to keep the queue manageable. "
+                "Run Add All to Queue again later to queue more (duplicates are skipped)."
+            )
+            entries = entries[:MAX_PLAYLIST_ENTRIES_TO_QUEUE]
+
+        playlist_title = result["info"].get("title") or "Playlist"
+        playlist_folder = resolve_playlist_folder(
+            base_folder, playlist_title, result.get("website", ""),
+            subdirectory_extractor=self.options_panel.subdirectory_extractor(),
+            subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
+        )
+        template = naming_template or self.options_panel.current_outtmpl()
+        group_id = self.queue_manager.new_group_id()
+
+        playlist_quality_value = tab.quality_combo.currentText()
+        preset_override = tab.preset_format_selector
+        if self.options_panel.media_type() == "video" and self.options_panel.advanced_formats():
+            info = tab.video_format_map.get(tab.quality_combo.currentText())
+            height = info.get("height") if info else None
+            playlist_quality_value = f"{height}p" if height else "Best"
+            self.log(
+                f"'{playlist_title}': advanced format picks are only sampled from the first "
+                f"video, so playlist entries will target {playlist_quality_value} instead."
+            )
+
+        playlist_fps, playlist_vcodec, playlist_acodec = tab.friendly_filters()
+
+        added = 0
+        skipped_duplicate = 0
+        skipped_unresolved = 0
+        skipped_by_rules = 0
+        for index, entry in enumerate(entries, start=start):
+            video_url = resolve_entry_url(entry)
+            if not video_url:
+                skipped_unresolved += 1
+                continue
+            if not self._url_allowed(video_url):
+                skipped_by_rules += 1
+                continue
+            title = entry.get("title") or "Untitled"
+            entry_template = resolve_outtmpl_for_entry(template, index)
+            duplicate_action = self._duplicate_action(
+                video_url, str(entry.get("id") or "") or None, title,
+                playlist_folder, entry_template,
+            )
+            if duplicate_action == "skip":
+                skipped_duplicate += 1
+                continue
+
+            if duplicate_action == "overwrite":
+                reserved_title = self.queue_manager.reserve_exact_title(playlist_folder, title)
+            elif duplicate_action == "anyway" and "%(title)s" not in entry_template:
+                entry_template, reserved_title = self.queue_manager.reserve_unique_output_template(
+                    playlist_folder, entry_template,
+                )
+            else:
+                entry_template, reserved_title = self.queue_manager.reserve_unique_title(
+                    playlist_folder, entry_template, title,
+                    self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
+                )
+            options = self._build_base_options(playlist_folder, entry_template)
+            if duplicate_action == "overwrite":
+                options["overwrites"] = True
+                options["continuedl"] = False
+            options.update(self.options_panel.build_media_options(
+                playlist_quality_value, audio_formats=None, format_selector_override=preset_override,
+                fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
+                max_vbr=tab.video_bitrate_limit,
+            ))
+
+            job = DownloadJob(
+                url=video_url, options=options, title=title, folder=str(playlist_folder),
+                group_id=group_id, website=result.get("website", "Unknown"),
+                reserved_folder=str(playlist_folder), reserved_title=reserved_title,
+                group_title=playlist_title, private=private,
+                video_id=str(entry.get("id") or "") or None,
+                download_settings=self._download_settings_snapshot(tab, playlist_folder),
+                retry_policy=self.options_panel.retry_policy(),
+            )
+            job.enqueue_with(self.queue_manager)
+            added += 1
+
+        if skipped_duplicate or skipped_unresolved or skipped_by_rules:
+            self.log(
+                f"'{playlist_title}': skipped {skipped_duplicate} already-queued and "
+                f"{skipped_unresolved} unresolvable and {skipped_by_rules} blocked video(s)."
+            )
+        if added == 0:
+            self.log(f"'{playlist_title}': nothing new to queue.")
+
+        return added
+
+    def _enqueue_selected_playlist_entries(self, tab: VideoTabWidget, result: dict, base_folder: Path,
+                                           private: bool = False,
+                                           selected_entries: Optional[list] = None,
+                                           naming_template: Optional[str] = None) -> int:
+        entries = list(selected_entries or [])
+        if not entries:
+            return 0
+        playlist_title = result["info"].get("title") or "Playlist"
+        playlist_folder = resolve_playlist_folder(
+            base_folder, playlist_title, result.get("website", ""),
+            subdirectory_extractor=self.options_panel.subdirectory_extractor(),
+            subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
+        )
+        template = naming_template or self.options_panel.current_outtmpl()
+        group_id = self.queue_manager.new_group_id()
+        playlist_quality_value = tab.quality_combo.currentText()
+        preset_override = tab.preset_format_selector
+        if self.options_panel.media_type() == "video" and self.options_panel.advanced_formats():
+            info = tab.video_format_map.get(tab.quality_combo.currentText())
+            height = info.get("height") if info else None
+            playlist_quality_value = f"{height}p" if height else "Best"
+        playlist_fps, playlist_vcodec, playlist_acodec = tab.friendly_filters()
+
+        added = 0
+        skipped_duplicate = 0
+        skipped_unresolved = 0
+        skipped_by_rules = 0
+        for index, entry in enumerate(entries, start=1):
+            video_url = resolve_entry_url(entry)
+            if not video_url:
+                skipped_unresolved += 1
+                continue
+            if not self._url_allowed(video_url):
+                skipped_by_rules += 1
+                continue
+            title = entry.get("title") or "Untitled"
+            item_index = (result.get("entries") or []).index(entry) + 1 if entry in (result.get("entries") or []) else index
+            entry_template = resolve_outtmpl_for_entry(template, item_index)
+            duplicate_action = self._duplicate_action(
+                video_url, str(entry.get("id") or "") or None, title,
+                playlist_folder, entry_template,
+            )
+            if duplicate_action == "skip":
+                skipped_duplicate += 1
+                continue
+            if duplicate_action == "overwrite":
+                reserved_title = self.queue_manager.reserve_exact_title(playlist_folder, title)
+            elif duplicate_action == "anyway" and "%(title)s" not in entry_template:
+                entry_template, reserved_title = self.queue_manager.reserve_unique_output_template(
+                    playlist_folder, entry_template,
+                )
+            else:
+                entry_template, reserved_title = self.queue_manager.reserve_unique_title(
+                    playlist_folder, entry_template, title,
+                    self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
+                )
+            options = self._build_base_options(playlist_folder, entry_template)
+            if duplicate_action == "overwrite":
+                options["overwrites"] = True
+                options["continuedl"] = False
+            options.update(self.options_panel.build_media_options(
+                playlist_quality_value, audio_formats=None, format_selector_override=preset_override,
+                fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
+                max_vbr=tab.video_bitrate_limit,
+            ))
+
+            job = DownloadJob(
+                url=video_url, options=options, title=title, folder=str(playlist_folder),
+                group_id=group_id, website=result.get("website", "Unknown"),
+                reserved_folder=str(playlist_folder), reserved_title=reserved_title,
+                group_title=playlist_title, private=private,
+                video_id=str(entry.get("id") or "") or None,
+                download_settings=self._download_settings_snapshot(tab, playlist_folder),
+                retry_policy=self.options_panel.retry_policy(),
+            )
+            job.enqueue_with(self.queue_manager)
+            added += 1
+
+        if skipped_duplicate or skipped_unresolved or skipped_by_rules:
+            self.log(
+                f"'{playlist_title}': skipped {skipped_duplicate} already-queued and "
+                f"{skipped_unresolved} unresolvable and {skipped_by_rules} blocked video(s)."
+            )
+        if added == 0:
+            self.log(f"'{playlist_title}': nothing new to queue.")
+        return added
+
+    def _enqueue_selected_playlist_video(self, tab: VideoTabWidget, result: dict,
+                                         base_folder: Path, private: bool = False,
+                                         naming_template: Optional[str] = None) -> int:
+        choice = self._pending_playlist_choices.get(tab.url, {})
+        entry = choice.get("entry")
+        video_url = resolve_entry_url(entry) if entry else None
+        if not video_url:
+            self.log("Selected playlist video could not be resolved; nothing was queued.")
+            return 0
+        if not self._url_allowed(video_url):
+            self.log(f"Selected playlist video blocked by URL host rules: {video_url}")
+            return 0
+        title = entry.get("title") or video_url
+        folder = self._resolve_standalone_folder(base_folder, result.get("website", ""))
+        video_id = str(entry.get("id") or "") or result.get("video_id")
+        template = naming_template or self.options_panel.current_outtmpl()
+        playlist_entries = result.get("entries") or []
+        entry_index = next(
+            (index for index, candidate in enumerate(playlist_entries, start=1) if candidate is entry),
+            None,
+        )
+        if entry_index is None:
+            entry_index = next(
+                (
+                    index for index, candidate in enumerate(playlist_entries, start=1)
+                    if entry.get("id") and str(candidate.get("id")) == str(entry.get("id"))
+                ),
+                1,
+            )
+        template = resolve_outtmpl_for_entry(template, entry_index)
+        duplicate_action = self._duplicate_action(
+            video_url, video_id, title, folder, template,
+        )
+        if duplicate_action == "skip":
+            return 0
+        options, reserved_folder, reserved_title = self._build_download_options(
+            tab, folder, title, duplicate_action, outtmpl_override=template,
+        )
+        DownloadJob(
+            url=video_url, options=options, title=title, folder=str(folder),
+            website=result.get("website", "Unknown"), reserved_folder=reserved_folder,
+            reserved_title=reserved_title, private=private, video_id=video_id,
+            download_settings=self._download_settings_snapshot(tab, folder),
+            retry_policy=self.options_panel.retry_policy(),
+        ).enqueue_with(self.queue_manager)
+        return 1
+
+    # ------------------------------------------------------------------
+    # Notifications / persistence
+    # ------------------------------------------------------------------
+
+    def _setup_tray(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self._tray_icon = QSystemTrayIcon(self)
+        self._tray_icon.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        self._tray_icon.setToolTip(APP_NAME)
+        menu = QMenu(self)
+        restore_action = menu.addAction(tr("Restore Window", "MainWindow"))
+        restore_action.triggered.connect(self._restore_from_tray)
+        self._tray_status_action = menu.addAction(tr("No downloads", "MainWindow"))
+        self._tray_status_action.setEnabled(False)
+        menu.addSeparator()
+        self._tray_pause_action = menu.addAction(tr("Pause All", "MainWindow"))
+        self._tray_pause_action.triggered.connect(self.queue_manager.pause_all)
+        self._tray_resume_action = menu.addAction(tr("Resume All", "MainWindow"))
+        self._tray_resume_action.triggered.connect(self.queue_manager.resume_all)
+        menu.addSeparator()
+        exit_action = menu.addAction(tr("Exit", "MainWindow"))
+        exit_action.triggered.connect(self._exit_from_tray)
+        self._tray_icon.setContextMenu(menu)
+        self._tray_icon.activated.connect(self._on_tray_activated)
+        self._tray_icon.show()
+        QApplication.instance().setQuitOnLastWindowClosed(False)
+        self.queue_manager.summary_changed.connect(self._refresh_tray_state)
+        self.queue_manager.item_changed.connect(lambda _item_id: self._refresh_tray_state())
+        self.queue_manager.item_added.connect(lambda _item_id: self._refresh_tray_state())
+        self._refresh_tray_state()
+
+    def _refresh_tray_state(self, *_args) -> None:
+        if self._tray_icon is None:
+            return
+        items = list(self.queue_manager.queue_items.values())
+        active_items = [item for item in items if item["status"] == "Downloading"]
+        queued = sum(item["status"] == "Queued" for item in items)
+        paused = sum(item["status"] == "Paused" for item in items)
+        active = len(active_items)
+        tracked = active + queued + paused
+        progress = int(sum(item.get("percentage", 0) for item in active_items) / active) if active else 0
+        status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
+            active=active, queued=queued, paused=paused,
+        )
+        if self.queue_manager.queue_paused:
+            status = tr("{status} \u2022 queue held", "MainWindow").format(status=status)
+        tooltip = f"{APP_NAME}\n{status}"
+        if active:
+            tooltip += f"\nProgress: {progress}%"
+        self._tray_icon.setToolTip(tooltip[:127])
+        self._tray_status_action.setText(status)
+        self._tray_pause_action.setEnabled(active > 0)
+        # Enable Resume when there are Paused items *or* when the queue
+        # itself is held. The old check ("paused > 0") left the tray's
+        # only way to release a held-but-empty queue greyed out - a
+        # user who clicked Pause All when nothing was downloading had
+        # no tray-side way back, and might not even realise the tray
+        # was the wrong place to look.
+        self._tray_resume_action.setEnabled(paused > 0 or self.queue_manager.queue_paused)
+
+        pixmap = self.style().standardIcon(QStyle.SP_MediaPlay).pixmap(64, 64)
+        if pixmap.isNull():
+            pixmap = QPixmap(64, 64)
+            pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#202124"))
+        badge = QRect(38, 0, 26, 22)
+        painter.drawRoundedRect(badge, 10, 10)
+        painter.setPen(QColor("white"))
+        painter.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        painter.drawText(badge, Qt.AlignCenter, str(min(tracked, 99)))
+        track = QRect(2, 58, 60, 5)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#737373"))
+        painter.drawRoundedRect(track, 2, 2)
+        if active:
+            painter.setBrush(QColor("#2E8B57"))
+            painter.drawRoundedRect(QRect(2, 58, max(3, int(60 * progress / 100)), 5), 2, 2)
+        painter.end()
+        self._tray_icon.setIcon(QIcon(pixmap))
+
+    def _restore_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self._restore_from_tray()
+
+    def _exit_application(self) -> None:
+        """File → Exit / Ctrl+Q / tray Exit.
+
+        Sets _force_exit so closeEvent doesn't divert to
+        hide-to-tray, then quits only if the window actually closes.
+        Before this, File → Exit and Ctrl+Q called self.close()
+        directly; with minimize_to_tray on, closeEvent saw the tray
+        icon and a clean close-event and hid the window instead - so
+        the menu action and Ctrl+Q both looked identical to the X
+        button and the app never quit.
+
+        The reset on cancel handles the other half of the bug: if the
+        user answered No to the "downloads still running" prompt,
+        close() returns False and _force_exit was left True. The next
+        X-button click would then skip minimize-to-tray and re-ask the
+        same question - surprising, since that click was supposed to
+        hide the window. Resetting here restores the normal behavior
+        for the next click."""
+        self._force_exit = True
+        if self.close():
+            QApplication.quit()
+        else:
+            self._force_exit = False
+
+    def _exit_from_tray(self) -> None:
+        """Tray menu's Exit. Delegates to _exit_application so the two
+        entry points share the same contract - setting _force_exit,
+        closing, quitting on success, and clearing the flag on
+        cancel."""
+        self._exit_application()
+
+    def _show_notification(self, title: str, message: str, success: bool) -> None:
+        """Phase 6: prefer an in-window toast when the user can see it,
+        and only fall back to a tray balloon when the window is hidden
+        or minimized - a balloon for something already on screen is
+        just noise. The status bar remains the last-resort fallback."""
+        window_visible = self.isVisible() and not self.isMinimized()
+        level = "success" if success else "error"
+
+        if window_visible and hasattr(self, "_toasts"):
+            self._toasts.show(f"{title}: {message}", level)
+            return
+
+        if self._tray_icon is not None and self._tray_icon.supportsMessages():
+            icon = QSystemTrayIcon.Information if success else QSystemTrayIcon.Warning
+            self._tray_icon.showMessage(title, message, icon, 6000)
+            return
+        try:
+            if TOAST_AVAILABLE:
+                plyer_notification.notify(title=title, message=message, timeout=5)
+                return
+        except Exception as e:  # noqa: BLE001
+            logger.debug(f"Notification error: {e}")
+        self.statusBar().showMessage(f"{title}: {message}", 5000)
+
+    def _check_saved_queue_state(self) -> None:
+        state = QueueManager.load_saved_state()
+        if not state:
+            return
+        items = state.get("items", {})
+        raw_skipped = state.get("skipped_private", 0)
+        skipped_private = raw_skipped if isinstance(raw_skipped, int) and raw_skipped >= 0 else 0
+
+        if not items:
+            if skipped_private:
+                QMessageBox.information(
+                    self, tr("Resume Previous Session", "MainWindow"),
+                    tr(
+                        "{count} private download(s) from the previous session "
+                        "can't be resumed (private items aren't saved to disk). "
+                        "They have been discarded.",
+                        "MainWindow",
+                    ).format(count=skipped_private),
+                )
+            QueueManager.clear_saved_state()
+            return
+
+        reply = QMessageBox.question(
+            self, tr("Resume Previous Session", "MainWindow"),
+            tr(
+                "A previous session had {count} download(s) in progress.\n\n"
+                "Would you like to restore them to the queue?", "MainWindow",
+            ).format(count=len(items)),
+        )
+        if reply == QMessageBox.Yes:
+            session_options = self._current_session_options()
+            restored, skipped = self.queue_manager.restore_state(
+                state,
+                on_item_restored=lambda item_id: self.queue_manager.apply_session_options(
+                    item_id, session_options,
+                ),
+            )
+            self.log(f"Restored {restored} download(s) from previous session.")
+            if skipped:
+                QMessageBox.information(
+                    self, tr("Resume Previous Session", "MainWindow"),
+                    tr(
+                        "{count} private download(s) can't be resumed and were discarded.",
+                        "MainWindow",
+                    ).format(count=skipped),
+                )
+        QueueManager.clear_saved_state()
+
+    def _auto_save(self) -> None:
+        try:
+            self.queue_manager.save_state()
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Auto-save error: {e}")
+
+    # ------------------------------------------------------------------
+    # History tab wiring
+    # ------------------------------------------------------------------
+
+    def _handle_history_action(self, action: str, entry: dict) -> None:
+        url = entry.get("url")
+        if not url:
+            return
+
+        if action == "redownload_current":
+            self._redownload_from_history([url])
+            return
+
+        settings = entry.get("download_settings") or {}
+        if action == "use_settings":
+            panel_settings = settings.get("panel") or settings
+            if not panel_settings:
+                QMessageBox.information(
+                    self, tr("Previous Settings", "MainWindow"),
+                    tr("This history entry does not contain saved settings.", "MainWindow"),
+                )
+            else:
+                self.options_panel.apply_settings(panel_settings)
+                self.media_type_combo.setCurrentIndex(
+                    self.media_type_combo.findData(self.options_panel.media_type())
+                )
+                if settings.get("folder"):
+                    self.folder_edit.setText(settings["folder"])
+                quick_preset = settings.get("quick_preset")
+                if quick_preset is not None:
+                    self.options_panel.quality_preset_combo.setCurrentText(quick_preset)
+                self._refresh_all_quality_options()
+                tab = self.video_tabs.get(url)
+                if tab and tab.check_result and tab.check_result.get("valid"):
+                    self._restore_history_tab_settings(tab, settings)
+                else:
+                    self._pending_history_settings[url] = settings
+            self._redownload_from_history([url])
+            return
+
+        if action not in ("clone", "redownload_previous"):
+            return
+        raw_options = entry.get("download_options")
+        if not isinstance(raw_options, dict) or not raw_options:
+            QMessageBox.information(
+                self, tr("Clone Previous Download", "MainWindow"),
+                tr("This history entry does not contain saved download options.", "MainWindow"),
+            )
+            return
+
+        options = dict(raw_options)
+        clip_range = options.pop("clip_range", None)
+        if clip_range:
+            end_time = clip_range.get("end_time")
+            span = {
+                "start_time": clip_range.get("start_time", 0.0),
+                "end_time": end_time if end_time is not None else float("inf"),
+            }
+            options["download_ranges"] = lambda info, ydl, _span=span: [dict(_span)]
+
+        folder = Path(entry.get("folder") or settings.get("folder") or self.folder_edit.text())
+        title = entry.get("title") or url
+        video_id = entry.get("video_id")
+        outtmpl = options.get("outtmpl")
+        if isinstance(outtmpl, dict):
+            outtmpl = outtmpl.get("default")
+        outtmpl = outtmpl if isinstance(outtmpl, str) else self.options_panel.current_outtmpl()
+        duplicate_action = self._duplicate_action(
+            url, video_id, title, folder, outtmpl, allow_overwrite=action != "clone",
+        )
+        if duplicate_action == "skip":
+            return
+        reserved_title = None
+        if duplicate_action == "overwrite":
+            options["overwrites"] = True
+            options["continuedl"] = False
+            reserved_title = self.queue_manager.reserve_exact_title(folder, title)
+        elif action == "clone" or duplicate_action == "anyway":
+            if "%(title)s" in outtmpl:
+                outtmpl, reserved_title = self.queue_manager.reserve_unique_title(
+                    folder, outtmpl, title, True,
+                )
+            else:
+                outtmpl, reserved_title = self.queue_manager.reserve_unique_output_template(folder, outtmpl)
+        else:
+            reserved_title = self.queue_manager.reserve_exact_title(folder, title)
+
+        # R3: build the full base options dict first, then overlay the
+        # history's per-download options on top. Before this, the code
+        # set options["outtmpl"] = outtmpl directly (a *relative*
+        # template like "%(title)s.%(ext)s") and never called
+        # _build_base_options, so:
+        #   * yt-dlp wrote the file into the process working directory
+        #     instead of the entry's folder - outtmpl was never joined
+        #     with `folder`;
+        #   * ffmpeg_location / js_runtimes were missing, so merge and
+        #     thumbnail-embed steps failed on any machine that relied on
+        #     the bundled ffmpeg (which is exactly the configuration
+        #     where users tend to hit this path);
+        #   * socket_timeout, retries: 0, concurrent_fragment_downloads,
+        #     aria2c, speed limit, and the current session's proxy /
+        #     cookies / user-agent were all absent.
+        #
+        # The two-source overlay works because _history_safe_options
+        # filters out outtmpl, proxy, cookiefile, cookiesfrombrowser,
+        # and user_agent - none of those keys exist in `options`, so
+        # base's values (outtmpl = str(folder / outtmpl), the current
+        # session's proxy/cookies) survive the update. Everything else
+        # in the history (format, postprocessors, merge_output_format,
+        # writesubtitles, embedmetadata, sponsorblock_*, and the
+        # overwrites/continuedl flags set above for the overwrite
+        # branch) lands on top and wins, which is what we want - the
+        # history entry is a snapshot of *how* the download was made,
+        # and a clone should reproduce that.
+        merged_options = self._build_base_options(folder, outtmpl)
+        merged_options.update(options)
+        DownloadJob(
+            url=url, options=merged_options, title=title, folder=str(folder),
+            website=entry.get("website", "Unknown"),
+            reserved_folder=str(folder), reserved_title=reserved_title,
+            video_id=video_id, download_settings=settings,
+            retry_policy=settings.get("panel") or self.options_panel.retry_policy(),
+        ).enqueue_with(self.queue_manager)
+        self.statusBar().showMessage(tr("Cloned download added to the queue.", "MainWindow"), 5000)
+
+    def _redownload_from_history(self, urls: list) -> None:
+        existing = self.url_text.toPlainText()
+        current_lines = set(existing.splitlines())
+        new_urls = [u for u in urls if u not in current_lines]
+        if new_urls:
+            joined = "\n".join(new_urls)
+            self.url_text.setPlainText((existing + "\n" + joined) if existing.strip() else joined)
+        self._show_page("download")
+        self.log(f"Re-queued {len(urls)} URL(s) from history.")
+        self._toast(
+            tr("Re-queued {count} URL(s) from history.", "MainWindow").format(count=len(urls)),
+            "info",
+        )
+
+    # ------------------------------------------------------------------
+    # Dependency checking
+    # ------------------------------------------------------------------
+
+    def _startup_dependency_check(self) -> None:
+        """Phase 6: quietly check for required tools in the background
+        and surface a banner if anything is missing, instead of always
+        opening a modal dialog. The dialog is still one click away via
+        the banner's "Fix it" button."""
+        run_in_background(
+            run_dependency_checks, self.folder_edit.text(),
+            on_done=self._on_startup_dependencies_ready,
+        )
+
+    def _on_startup_dependencies_ready(self, results: list) -> None:
+        self.log("Startup dependency check: " + summarize_dependency_results(results))
+        missing = [r for r in results if r.get("required") and not r.get("ok")]
+        if not missing:
+            self._dismiss_banner("dependencies")
+            return
+        names = ", ".join(r["name"] for r in missing)
+        self._show_banner(
+            "dependencies", "warning",
+            tr(
+                "Some required tools are missing ({names}). Downloads that need "
+                "them will fail until they're installed.", "MainWindow",
+            ).format(names=names),
+            tr("Fix it", "MainWindow"),
+            self._manual_dependency_check,
+        )
+        self._toast(
+            tr("Missing required tools: {names}", "MainWindow").format(names=names),
+            "warning",
+        )
+
+    def _manual_dependency_check(self) -> None:
+        dlg = DependencyDialog(
+            self.folder_edit.text(), self.options_panel.proxy(),
+            self.options_panel.cookie_ydl_options(), self,
+        )
+        dlg.results_ready.connect(
+            lambda results: self.log("Dependency check: " + summarize_dependency_results(results))
+        )
+        dlg.exec()
+
+    def _show_stats(self) -> None:
+        from stats_dashboard import StatisticsDashboard
+        StatisticsDashboard(self).exec()
+
+    # ------------------------------------------------------------------
+    # Settings export/import/restore
+    # ------------------------------------------------------------------
+
+    def _apply_window_level_settings(self, s: dict) -> None:
+        self.dark_mode = s.get("dark_mode", False)
+        self.theme_mode = s.get("theme_mode", "manual")
+        self.options_panel.apply_settings(s)
+        self._refresh_download_profile_combo()
+        selected_profile_id = s.get("download_profile_id", "")
+        if selected_profile_id:
+            self._apply_download_profile(selected_profile_id)
+        self.media_type_combo.setCurrentIndex(
+            self.media_type_combo.findData(self.options_panel.media_type())
+        )
+        self.folder_edit.setText(s.get("folder", str(Path.home() / "Downloads")))
+        self.queue_widget.concurrency_spin.setValue(s.get("max_concurrent_downloads", 2))
+        if hasattr(self.queue_widget, "speed_limit_combo"):
+            self.queue_widget.speed_limit_combo.setCurrentText(
+                s.get("speed_limit", SPEED_LIMIT_OPTIONS[0])
+            )
+        if hasattr(self.queue_widget, "custom_speed_edit"):
+            self.queue_widget.custom_speed_edit.setText(
+                s.get("custom_speed", "")
+            )
+        per_domain_cap = int(s.get("max_concurrent_per_domain", 2) or 2)
+        self.queue_widget.per_domain_spin.setValue(per_domain_cap)
+        self.queue_manager.set_max_concurrent_per_domain(per_domain_cap)
+        # Same pattern as __init__ - see the comment there.
+        self.queue_widget.load_scheduled_start(s.get("scheduled_start", ""))
+        self.queue_manager.restore_schedule_target(s.get("scheduled_start_at", ""))
+
+        self.queue_widget.notify_on_complete_check.setChecked(s.get("notify_on_complete", True))
+        self.queue_widget.notify_all_done_check.setChecked(s.get("notify_only_when_all_done", False))
+        self.clipboard_monitor_check.setChecked(s.get("clipboard_monitor", False))
+        self.private_mode_check.setChecked(s.get("private_mode", False))
+        self.watch_folder_edit.setText(s.get("watch_folder_path", ""))
+        self.watch_folder_check.setChecked(s.get("watch_folder_enabled", False))
+        self.follow_system_check.setChecked(self.theme_mode == "system")
+        if hasattr(self, "_auto_update_action"):
+            self._auto_update_action.setChecked(s.get("auto_check_ytdlp_updates", True))
+        if hasattr(self, "_auto_app_update_action"):
+            self._auto_app_update_action.setChecked(s.get("auto_check_app_updates", True))
+        if hasattr(self, "_app_update_channel_group"):
+            wanted = s.get("app_update_channel", "Stable")
+            for action in self._app_update_channel_group.actions():
+                action.setChecked(action.text() == wanted)
+            # Phase 5: keep the Settings → General channel dropdown in
+            # sync too - it's a second view onto the same setting.
+            if hasattr(self, "_general_channel_combo"):
+                self._general_channel_combo.blockSignals(True)
+                self._general_channel_combo.setCurrentText(wanted)
+                self._general_channel_combo.blockSignals(False)
+        self._apply_theme(self.dark_mode)
+        if self.theme_mode == "system":
+            self._sync_theme_with_system()
+        else:
+            self._theme_sync_timer.stop()
+
+    def _restore_settings_backup(self) -> None:
+        from constants import CONFIG_BACKUP_PATH
+        from persistence import restore_config_backup
+        if not CONFIG_BACKUP_PATH.exists():
+            QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("No settings backup was found yet.", "MainWindow"))
+            return
+        reply = QMessageBox.question(
+            self, tr("Restore Settings", "MainWindow"),
+            tr("Restore settings from the last backup? This will overwrite your current settings.", "MainWindow"),
+        )
+        if reply != QMessageBox.Yes:
+            return
+        if restore_config_backup():
+            self.settings = load_settings()
+            self._apply_window_level_settings(self.settings)
+            self.log("Settings restored from backup.")
+            QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow"))
+        else:
+            QMessageBox.critical(self, tr("Restore Settings", "MainWindow"), tr("Could not restore settings from backup.", "MainWindow"))
+
+    def _verification_rules(self) -> dict:
+        from media_tools import verification_rules_from_settings
+        return verification_rules_from_settings(self.options_panel.current_settings_dict())
+
+    def _current_session_options(self) -> dict:
+        options: dict = {}
+        proxy = self.options_panel.proxy()
+        if proxy:
+            options["proxy"] = proxy
+        user_agent = self.options_panel.user_agent()
+        if user_agent:
+            options["user_agent"] = user_agent
+        options.update(self.options_panel.cookie_ydl_options())
+        return options
+
+    def _current_settings_dict(self) -> dict:
+        d = dict(self.settings)
+        d["dark_mode"] = self.dark_mode
+        d["theme_mode"] = self.theme_mode
+        d["folder"] = self.folder_edit.text()
+        d["max_concurrent_downloads"] = self.queue_widget.concurrency_spin.value()
+        d["speed_limit"] = (
+            self.queue_widget.speed_limit_combo.currentText()
+            if hasattr(self.queue_widget, "speed_limit_combo")
+            else self.settings.get("speed_limit", SPEED_LIMIT_OPTIONS[0])
+        )
+        d["custom_speed"] = (
+            self.queue_widget.custom_speed_edit.text()
+            if hasattr(self.queue_widget, "custom_speed_edit")
+            else self.settings.get("custom_speed", "")
+        )
+        d["max_concurrent_per_domain"] = self.queue_widget.per_domain_spin.value()
+        d["scheduled_start"] = self.queue_widget.scheduled_start_edit.text()
+        d["scheduled_start_at"] = self.queue_manager.get_schedule_target_iso()
+        d["auto_check_ytdlp_updates"] = self._auto_update_action.isChecked()
+        d["auto_check_app_updates"] = self._auto_app_update_action.isChecked()
+        d["app_update_channel"] = self.settings.get("app_update_channel", "Stable")
+        d["last_app_update_check"] = self.settings.get("last_app_update_check", "")
+        d["clipboard_monitor"] = self.clipboard_monitor_check.isChecked()
+        d["private_mode"] = self.private_mode_check.isChecked()
+        d["minimize_to_tray"] = bool(self.settings.get("minimize_to_tray", True))
+        selected_profile = self.download_preset_combo.currentData() or ""
+        d["download_profile_id"] = selected_profile.split(":", 1)[1] if selected_profile.startswith("custom:") else ""
+        d["watch_folder_enabled"] = self.watch_folder_check.isChecked()
+        d["watch_folder_path"] = self.watch_folder_edit.text()
+        d["notify_on_complete"] = self.queue_manager.notify_on_complete
+        d["notify_only_when_all_done"] = self.queue_manager.notify_only_when_all_done
+        d.update(self.options_panel.current_settings_dict())
+        return d
+
+    def _export_settings(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export Settings", "ytdlp_gui_settings_export.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            import json
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self._current_settings_dict(), f, indent=2)
+            self.log(f"Settings exported to {path}")
+        except OSError as e:
+            QMessageBox.critical(self, tr("Export Settings", "MainWindow"), str(e))
+
+    def _import_settings(self) -> None:
+        from persistence import validate_settings
+        path, _ = QFileDialog.getOpenFileName(self, "Import Settings", "", "JSON (*.json);;All files (*)")
+        if not path:
+            return
+        try:
+            import json
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError) as e:
+            QMessageBox.critical(self, tr("Import Settings", "MainWindow"), str(e))
+            return
+        if not isinstance(raw, dict):
+            QMessageBox.critical(
+                self, tr("Import Settings", "MainWindow"),
+                tr("That file doesn't look like an exported settings file.", "MainWindow"),
+            )
+            return
+
+        current = self._current_settings_dict()
+        merged = validate_settings(raw, base=current)
+
+        risky_command = (merged.get("post_download_command") or "").strip()
+        current_command = (current.get("post_download_command") or "").strip()
+        if risky_command and risky_command != current_command:
+            keep = QMessageBox.warning(
+                self, tr("Import Settings - Command Found", "MainWindow"),
+                tr(
+                    "This settings file includes a post-download command:\n\n"
+                    "    {command}\n\n"
+                    "This is a command that would run on your computer after each download. "
+                    "Only keep it if you trust where this settings file came from.\n\n"
+                    "Keep this command?", "MainWindow",
+                ).format(command=risky_command),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if keep != QMessageBox.Yes:
+                merged["post_download_command"] = current_command
+                self.log("Import Settings: discarded post-download command from imported file (not confirmed).")
+
+        diff = settings_diff(current, merged)
+        if not diff:
+            self._toast(
+                tr("Nothing to change - the imported file matches your current settings.", "MainWindow"),
+                "info",
+            )
+            return
+
+        def _short(value, limit: int = 60) -> str:
+            text = value if isinstance(value, str) else repr(value)
+            text = text.replace("\n", " ")
+            return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+        max_rows = 25
+        rows = [f"  \u2022 {key}: {_short(old)} \u2192 {_short(new)}" for key, old, new in diff[:max_rows]]
+        if len(diff) > max_rows:
+            rows.append(tr("  \u2026 and {count} more change(s).", "MainWindow").format(count=len(diff) - max_rows))
+
+        message = tr(
+            "The imported file would change {count} setting(s):\n\n{rows}",
+            "MainWindow",
+        ).format(count=len(diff), rows="\n".join(rows))
+        reply = QMessageBox.question(
+            self, tr("Confirm Settings Import", "MainWindow"),
+            message + "\n\n" + tr("Apply these changes?", "MainWindow"),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        self.settings = merged
+        self._apply_window_level_settings(self.settings)
+        self.log(f"Settings imported from {path} ({len(diff)} change(s)).")
+
+    # ------------------------------------------------------------------
+    # Shutdown
+    # ------------------------------------------------------------------
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.WindowStateChange
+            and self.isMinimized()
+            and self._tray_icon is not None
+            and self.settings.get("minimize_to_tray", True)
+        ):
+            QTimer.singleShot(0, self.hide)
+
+    def closeEvent(self, event) -> None:
+        if (self._tray_icon is not None
+                and not self._force_exit
+                and self.settings.get("minimize_to_tray", True)):
+            event.ignore()
+            self.hide()
+            return
+        active = self.queue_manager.active_count
+        if active > 0:
+            reply = QMessageBox.question(
+                self, tr("Downloads Still Running", "MainWindow"),
+                tr(
+                    "{count} download(s) are still running.\n\n"
+                    "Quit and stop them? Progress so far is kept on disk and "
+                    "the queue state records them as Paused, so they can be "
+                    "resumed next time the app starts.",
+                    "MainWindow",
+                ).format(count=active),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                event.ignore()
+                # If this close was triggered by _exit_application (which
+                # set _force_exit=True) and the user just declined to
+                # quit, reset the flag so the next X-button click goes
+                # back to normal minimize-to-tray behavior instead of
+                # re-asking the same question. Without this, one cancelled
+                # "Exit" turned every future X-click into a "quit?"
+                # prompt.
+                self._force_exit = False
+                return
+
+        try:
+            drained = self.queue_manager.shutdown(graceful_timeout_ms=5000)
+            if active and not drained:
+                self.log(
+                    "Shutdown: one or more downloads didn't stop within 5s. "
+                    "Partial files are left as-is; the queue state records "
+                    "them as Paused so they can be resumed next launch."
+                )
+
+            if not save_settings(self._current_settings_dict()):
+                QMessageBox.warning(
+                    self, tr("Settings Not Saved", "MainWindow"),
+                    tr(
+                        "Your settings couldn't be saved (disk full, permissions, or a similar "
+                        "issue - see {log_path} for details). The app will still close, but "
+                        "your changes from this session may not be there next time.", "MainWindow",
+                    ).format(log_path=LOG_PATH),
+                )
+            self.queue_manager.save_state()
+            backup_config()
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Error during shutdown: {e}")
+        super().closeEvent(event)
+
+        # With a tray icon present, _setup_tray calls
+        # setQuitOnLastWindowClosed(False) so Qt doesn't exit the event
+        # loop when the last window closes - the process would otherwise
+        # stay alive with only a tray icon and the single-instance lock
+        # would block a relaunch. Without this explicit quit(), turning
+        # "Minimize to tray" off didn't actually make the X button quit
+        # the app the way the onboarding tooltip promises; it just
+        # closed the window and left the process running.
+        #
+        # Idempotent: if the tray isn't available (and Qt's default
+        # quitOnLastWindowClosed is still True), the event loop would
+        # have quit on its own; this call is a harmless no-op in that
+        # case. If the user cancelled the "downloads still running"
+        # prompt above, we never reach this line.
+        QApplication.quit()
+
+def main() -> None:
+    # get_app_install_dir, not get_base_path: a pending update from
+    # last run is staged next to the *executable*, not in the
+    # (already-deleted) _MEIPASS extraction directory. See
+    # utils.get_app_install_dir for the full distinction.
+    from utils import apply_pending_app_update, get_app_install_dir
+    apply_pending_app_update(get_app_install_dir())
+
+    # Configure logging now that we know we're starting the app (and
+    # not just importing a module for tests). See
+    # persistence.configure_logging.
+    from persistence import configure_logging
+    configure_logging()
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+
+    from constants import CONFIG_PATH
+    lock_path = CONFIG_PATH.with_suffix(".lock")
+    instance_lock = QLockFile(str(lock_path))
+    if not instance_lock.tryLock(100):
+        QMessageBox.critical(
+            None,
+            tr("Already running", "MainWindow"),
+            tr(
+                "{app} is already running.\n\n"
+                "Only one instance can use the same settings and download "
+                "queue at a time - otherwise two copies of the app would "
+                "race over the same partial download files.",
+                "MainWindow",
+            ).format(app=APP_NAME),
+        )
+        return
+    _ = instance_lock
+
+    # Phase 6: three-step first-run wizard replaces the single legal
+    # disclaimer. Existing users skip it (CONFIG_PATH exists); the
+    # wizard's resulting settings are written to disk so DownloaderWindow
+    # picks them up normally on construction.
+    if not CONFIG_PATH.exists():
+        from onboarding import run_first_run_wizard
+        result = run_first_run_wizard()
+        if result is None:
+            return
+        from persistence import validate_settings as _validate_settings
+        save_settings(_validate_settings(result))
+
+    window = DownloaderWindow()
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

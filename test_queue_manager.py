@@ -1,0 +1,1139 @@
+"""
+Unit tests for QueueManager.restore_state's skip logic (R7) - the code
+path that decides which entries in a loaded state dict actually become
+queue items, and reports the ones that can't be.
+
+QueueManager.__init__ creates QTimers, which require a QApplication;
+the offscreen platform plugin keeps this headless. The tests stub out
+_start_worker on each instance so that enqueue()'s auto-start path
+doesn't try to open a real network connection to the fake URLs used
+here.
+"""
+
+import os
+import sys
+import unittest
+import threading
+from pathlib import Path
+
+# Ensure a QApplication exists before any QueueManager is constructed.
+# QT_QPA_PLATFORM=offscreen makes this work in headless CI without a
+# real display. setdefault so an outer environment can override it.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+_app = QApplication.instance() or QApplication([])
+
+from queue_manager import QueueManager  # noqa: E402
+
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+# ...existing imports...
+
+import queue_manager  # noqa: E402
+from utils import categorize_error  # noqa: E402
+
+class _FakeClock:
+    """Stand-in for the `datetime` class in queue_manager so tests can
+    pin "now" to a fixed instant. Only `now()` and `fromisoformat()`
+    need to behave differently from the real class; everything else
+    (including `timedelta` arithmetic, which is a separate class)
+    falls through to the real datetime via inheritance.
+
+    Tests set `_FakeClock._now` to the desired instant before calling
+    set_scheduled_start / _is_within_schedule, and advance it to assert
+    how the pin behaves across time."""
+
+    _now = datetime(2026, 1, 1, 9, 0, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls._now
+
+    @classmethod
+    def fromisoformat(cls, text):
+        return datetime.fromisoformat(text)
+
+
+class ScheduleTargetTests(unittest.TestCase):
+    """R1: the schedule must be pinned to an absolute datetime, so a
+    value set in the morning doesn't unblock the queue until the
+    evening."""
+
+    def setUp(self):
+        self._mgr = QueueManager()
+        # _try_start_next → _start_worker would open a real network
+        # connection for the fake URLs used here; scheduling logic is
+        # what's under test, not the worker.
+        self._mgr._start_worker = lambda item_id: None  # type: ignore[method-assign]
+        self._patch = patch.object(queue_manager, "datetime", _FakeClock)
+        self._patch.start()
+
+    def tearDown(self):
+        self._patch.stop()
+
+    def test_22_00_set_at_09_00_is_blocked_until_22_00(self):
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        # Pin is tonight at 22:00, not "12 hours ago or later".
+        self.assertEqual(self._mgr._schedule_target, datetime(2026, 1, 1, 22, 0, 0))
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        # Still blocked at 15:00, 21:59, and one second before 22:00.
+        for t in (datetime(2026, 1, 1, 15, 0, 0),
+                  datetime(2026, 1, 1, 21, 59, 59)):
+            _FakeClock._now = t
+            self.assertFalse(self._mgr._is_within_schedule(), msg=str(t))
+
+        # Allowed exactly at 22:00.
+        _FakeClock._now = datetime(2026, 1, 1, 22, 0, 0)
+        self.assertTrue(self._mgr._is_within_schedule())
+
+        # And stays allowed afterwards (one-shot semantics: the target
+        # does not re-arm for tomorrow).
+        _FakeClock._now = datetime(2026, 1, 2, 3, 0, 0)
+        self.assertTrue(self._mgr._is_within_schedule())
+
+    def test_22_00_set_at_23_00_targets_tomorrow(self):
+        """A value whose time-of-day has already passed today must
+        target tomorrow, not "today, which already passed" - otherwise
+        the pin would be satisfied immediately and the queue would run
+        the moment it was set."""
+        _FakeClock._now = datetime(2026, 1, 1, 23, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        self.assertEqual(self._mgr._schedule_target, datetime(2026, 1, 2, 22, 0, 0))
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        _FakeClock._now = datetime(2026, 1, 2, 21, 59, 0)
+        self.assertFalse(self._mgr._is_within_schedule())
+        _FakeClock._now = datetime(2026, 1, 2, 22, 0, 0)
+        self.assertTrue(self._mgr._is_within_schedule())
+
+    def test_08_00_set_in_afternoon_is_blocked_until_tomorrow(self):
+        """The old 12-hour lookback allowed this; the pin must not."""
+        _FakeClock._now = datetime(2026, 1, 1, 14, 0, 0)
+        self._mgr.set_scheduled_start("08:00")
+        self.assertEqual(self._mgr._schedule_target, datetime(2026, 1, 2, 8, 0, 0))
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        _FakeClock._now = datetime(2026, 1, 1, 20, 0, 0)
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        _FakeClock._now = datetime(2026, 1, 2, 8, 0, 0)
+        self.assertTrue(self._mgr._is_within_schedule())
+
+    def test_blank_clears_the_pin_and_allows(self):
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        self._mgr.set_scheduled_start("")
+        self.assertIsNone(self._mgr._schedule_target)
+        self.assertTrue(self._mgr._is_within_schedule())
+
+    def test_invalid_still_fails_closed(self):
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:")
+        self.assertIsNone(self._mgr._schedule_target)
+        self.assertFalse(self._mgr._is_within_schedule())
+
+    def test_same_value_does_not_recompute_the_pin(self):
+        """A setText("22:00") fired at 23:00 - e.g. from a settings
+        reload - must not push an already-fired schedule forward to
+        tomorrow."""
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        target = self._mgr._schedule_target
+        self.assertEqual(target, datetime(2026, 1, 1, 22, 0, 0))
+
+        _FakeClock._now = datetime(2026, 1, 1, 23, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        self.assertEqual(self._mgr._schedule_target, target)
+
+    def test_restore_schedule_target_honors_a_past_pin(self):
+        """Simulates an overnight restart: the queue was armed last
+        evening, was closed at 21:00, and the app reopens at 02:00. The
+        pin saved from the previous session is in the past, so the
+        schedule is treated as fired and the queue runs."""
+        _FakeClock._now = datetime(2026, 1, 2, 2, 0, 0)
+        # setText during startup: fresh pin would be tonight at 22:00.
+        self._mgr.set_scheduled_start("22:00")
+        self.assertEqual(self._mgr._schedule_target, datetime(2026, 1, 2, 22, 0, 0))
+        self.assertFalse(self._mgr._is_within_schedule())
+
+        # restore_schedule_target then overrides with the saved pin.
+        self._mgr.restore_schedule_target("2026-01-01T22:00:00")
+        self.assertEqual(self._mgr._schedule_target, datetime(2026, 1, 1, 22, 0, 0))
+        self.assertTrue(self._mgr._is_within_schedule())
+
+    def test_restore_schedule_target_ignores_malformed_value(self):
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        fresh = self._mgr._schedule_target
+        self._mgr.restore_schedule_target("not-a-datetime")
+        self.assertEqual(self._mgr._schedule_target, fresh)
+
+    def test_get_schedule_target_iso_round_trips(self):
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:00")
+        iso = self._mgr.get_schedule_target_iso()
+        self.assertEqual(iso, "2026-01-01T22:00:00")
+
+        # The other direction: a fresh manager restoring that string
+        # ends up with the same pin.
+        other = QueueManager()
+        other._start_worker = lambda item_id: None  # type: ignore[method-assign]
+        other.set_scheduled_start("22:00")
+        other.restore_schedule_target(iso)
+        self.assertEqual(other._schedule_target, self._mgr._schedule_target)
+
+    def test_get_schedule_target_iso_empty_when_unarmed(self):
+        self.assertEqual(self._mgr.get_schedule_target_iso(), "")
+        _FakeClock._now = datetime(2026, 1, 1, 9, 0, 0)
+        self._mgr.set_scheduled_start("22:")
+        self.assertEqual(self._mgr.get_schedule_target_iso(), "")
+
+class RestoreStateTests(unittest.TestCase):
+    """R7: restore_state must (a) return a skipped count alongside the
+    restored count and (b) refuse to enqueue any entry that has no URL
+    or is marked private, even if a caller hands it an un-migrated
+    state dict."""
+
+    def _make_manager(self) -> QueueManager:
+        mgr = QueueManager()
+        # enqueue() calls _try_start_next() when auto_start is True
+        # (the default). In production that eventually calls
+        # _start_worker() and spins up a DownloadWorker on a real
+        # thread pool against a real URL. In tests the URLs are fake,
+        # so stub the worker start out entirely - the restore logic is
+        # what's under test, not scheduling.
+        mgr._start_worker = lambda item_id: None  # type: ignore[method-assign]
+        return mgr
+
+    def test_restore_state_returns_restored_and_skipped_counts(self):
+        mgr = self._make_manager()
+        state = {
+            "items": {
+                "ok": {
+                    "url": "https://ok.test/v", "options": {"format": "best"},
+                    "title": "OK", "status": "Queued",
+                },
+            },
+            "pending_ids": ["ok"],
+            "skipped_private": 3,
+        }
+        restored, skipped = mgr.restore_state(state)
+        self.assertEqual(restored, 1)
+        # The count carried over from persistence.migrate_queue_state
+        # (via state["skipped_private"]) is preserved in the return.
+        self.assertEqual(skipped, 3)
+
+    def test_restore_state_skips_empty_url_and_private_entries(self):
+        """Defensive: a hand-built state dict that bypasses
+        persistence.migrate_queue_state can't trick the restore loop
+        into enqueueing an empty URL or restoring a private entry as a
+        public download."""
+        mgr = self._make_manager()
+        state = {
+            "items": {
+                "empty": {"url": "", "options": {}, "title": "", "status": "Queued"},
+                "private": {
+                    "url": "https://x.test/v", "options": {},
+                    "title": "X", "status": "Queued", "private": True,
+                },
+                "ok": {
+                    "url": "https://ok.test/v", "options": {"format": "best"},
+                    "title": "OK", "status": "Queued",
+                },
+            },
+            "pending_ids": ["empty", "private", "ok"],
+        }
+        restored, skipped = mgr.restore_state(state)
+        self.assertEqual(restored, 1)
+        self.assertEqual(skipped, 2)
+
+        # Only the OK item landed in the queue, with its URL intact and
+        # private set to False (the default for a public item).
+        self.assertEqual(len(mgr.queue_items), 1)
+        only = next(iter(mgr.queue_items.values()))
+        self.assertEqual(only["url"], "https://ok.test/v")
+        self.assertFalse(only["private"])
+
+    def test_restore_state_returns_zero_skipped_for_clean_state(self):
+        mgr = self._make_manager()
+        state = {
+            "items": {
+                "a": {"url": "https://a.test/v", "options": {}, "title": "A", "status": "Queued"},
+                "b": {"url": "https://b.test/v", "options": {}, "title": "B", "status": "Paused"},
+            },
+            "pending_ids": ["a", "b"],
+        }
+        restored, skipped = mgr.restore_state(state)
+        self.assertEqual(restored, 2)
+        self.assertEqual(skipped, 0)
+
+def test_restore_state_defers_start_until_after_session_options(self):
+    """Regression: restored items must have their session options
+    applied BEFORE the worker is created. Before the fix, enqueue
+    auto-started the worker inside the loop, and DownloadWorker's
+    dict(options) snapshot missed the proxy/cookies that
+    on_item_restored installs on the very next line."""
+    mgr = self._make_manager()
+    started = []
+    mgr._start_worker = lambda item_id: started.append(item_id)
+    seen_options_at_start = {}
+
+    def on_restored(item_id):
+        # The item must still be queued at callback time - if the worker
+        # had already started, _start_worker would have appended first.
+        self.assertNotIn(item_id, started)
+        mgr.apply_session_options(item_id, {"proxy": "http://user:pw@proxy.test"})
+
+    def capture_start(item_id):
+        seen_options_at_start[item_id] = dict(mgr.queue_items[item_id]["options"])
+        started.append(item_id)
+
+    mgr._start_worker = capture_start
+    state = {
+        "items": {
+            "a": {"url": "https://a.test/v", "options": {"format": "best"},
+                  "title": "A", "status": "Queued"},
+        },
+        "pending_ids": ["a"],
+    }
+    restored, _ = mgr.restore_state(state, on_item_restored=on_restored)
+    self.assertEqual(restored, 1)
+    # The worker must have been started exactly once, with the proxy
+    # already present in the options it will actually use.
+    self.assertEqual(len(started), 1)
+    self.assertEqual(
+        seen_options_at_start[started[0]].get("proxy"),
+        "http://user:pw@proxy.test",
+    )        
+
+class LowDiskRetryTests(unittest.TestCase):
+    """Regression: a low-disk deferred item must be retried by the
+    periodic scheduler, without any other event having to fire
+    _try_start_next first. Before this, the scheduler only ran while
+    scheduled_start was set, so a queue with no schedule and one
+    deferred item could sit indefinitely."""
+
+    def test_pending_work_arms_the_scheduler(self):
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        self.assertFalse(mgr._schedule_timer.isActive())
+        item_id = mgr.enqueue("https://x.test/v", {}, "Example", auto_start=False)
+        self.assertTrue(mgr._schedule_timer.isActive())
+        mgr.remove_item(item_id)
+        self.assertFalse(mgr._schedule_timer.isActive())
+
+    def test_armed_schedule_alone_keeps_the_scheduler_running(self):
+        mgr = QueueManager()
+        mgr.set_scheduled_start("22:00")
+        self.assertTrue(mgr._schedule_timer.isActive())
+        mgr.set_scheduled_start("")
+        self.assertFalse(mgr._schedule_timer.isActive())
+
+    def test_low_disk_item_starts_after_disk_frees_up(self):
+        """Full end-to-end: enqueue under low disk, confirm the item is
+        deferred and the timer is armed, free the disk, call the
+        scheduler once, confirm the item starts."""
+        mgr = QueueManager()
+        mgr.max_concurrent = 1
+
+        # Simulate a full disk for the first tick.
+        with patch.object(mgr, "_free_disk_bytes", return_value=0):
+            item_id = mgr.enqueue("https://x.test/v", {}, "Example")
+
+        # The item is deferred, not started.
+        self.assertIn(item_id, mgr.pending_ids)
+        self.assertEqual(mgr.queue_items[item_id]["status"], "Queued")
+        # And the scheduler is armed so it will be retried.
+        self.assertTrue(mgr._schedule_timer.isActive())
+
+        # Disk has space now; the next _try_start_next call picks it up.
+        with patch.object(mgr, "_free_disk_bytes", return_value=10 ** 12), \
+             patch.object(mgr, "_start_worker"):  # don't actually download
+            mgr._try_start_next()
+
+        self.assertNotIn(item_id, mgr.pending_ids)
+        self.assertEqual(mgr.queue_items[item_id]["status"], "Downloading")
+
+class VerificationAbortTests(unittest.TestCase):
+    """Phase 6.2: cancel and pause during verification must kill the
+    ffmpeg decode and move the item to the right terminal state.
+
+    The verification pass runs on the helper thread pool with an
+    optional abort threading.Event. Setting that event makes
+    media_tools.verify_media_file terminate the running ffmpeg within
+    ~250 ms. These tests exercise the QueueManager wiring: cancel_item,
+    pause_item, and remove_item must set the event when the item's
+    status is "Verifying", and _on_verified must route the resulting
+    `aborted` result to the correct terminal state."""
+
+    def _setup_verifying_item(self):
+        """Build a manager with one item in the "Verifying" state,
+        a registered abort event, and no worker. Clears the item from
+        pending_ids because in real life a Verifying item is already
+        out of the pending list."""
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        item_id = manager.enqueue("https://example.test/v", {}, "Example", ".")
+        item = manager.queue_items[item_id]
+        item["status"] = "Verifying"
+        item["verification_status"] = "running"
+        manager.active_count = 0
+        # A Verifying item has already been pulled off pending_ids by
+        # _try_start_next; keep the state consistent with production.
+        if item_id in manager.pending_ids:
+            manager.pending_ids.remove(item_id)
+        abort = threading.Event()
+        manager._verification_aborts[item_id] = abort
+        return manager, item_id, abort
+
+    def test_cancel_during_verification_sets_abort_event(self):
+        manager, item_id, abort = self._setup_verifying_item()
+        manager.cancel_item(item_id)
+        self.assertTrue(abort.is_set())
+        self.assertEqual(
+            manager.queue_items[item_id].get("_verification_action"), "cancel",
+        )
+
+    def test_pause_during_verification_sets_abort_event(self):
+        manager, item_id, abort = self._setup_verifying_item()
+        manager.pause_item(item_id)
+        self.assertTrue(abort.is_set())
+        self.assertEqual(
+            manager.queue_items[item_id].get("_verification_action"), "pause",
+        )
+
+    def test_remove_during_verification_defers_and_sets_abort(self):
+        manager, item_id, abort = self._setup_verifying_item()
+        snapshot = manager.remove_item(item_id)
+        self.assertIsNotNone(snapshot)
+        self.assertTrue(abort.is_set())
+        self.assertTrue(manager.queue_items[item_id].get("_pending_removal"))
+
+    def test_on_verified_cancel_marks_completed_with_unavailable_status(self):
+        manager, item_id, _abort = self._setup_verifying_item()
+        item = manager.queue_items[item_id]
+        item["_verification_action"] = "cancel"
+        with patch("persistence.update_stats"):
+            manager._on_verified(
+                item_id, 5.0,
+                {"available": True, "ok": False, "aborted": True,
+                 "error": "canceled"},
+            )
+        self.assertEqual(item["status"], "Done")
+        self.assertEqual(item["verification_status"], "unavailable")
+        self.assertNotIn(item_id, manager._verification_aborts)
+
+    def test_on_verified_pause_marks_paused_and_allows_resume(self):
+        manager, item_id, _abort = self._setup_verifying_item()
+        item = manager.queue_items[item_id]
+        item["_verification_action"] = "pause"
+        with patch("persistence.update_stats"):
+            manager._on_verified(
+                item_id, 5.0,
+                {"available": True, "ok": False, "aborted": True,
+                 "error": "paused"},
+            )
+        self.assertEqual(item["status"], "Paused")
+        # _verification_finished must stay unset so resume re-runs
+        # verification (see _on_verified's pause branch).
+        self.assertFalse(item.get("_verification_finished"))
+        self.assertNotIn(item_id, manager._verification_aborts)
+
+    def test_on_verified_removed_item_finishes_deferred_removal(self):
+        """The deferred-removal path: remove_item marked the item
+        _pending_removal and set the abort; when the abort lands and
+        _on_verified runs, the item should be fully removed rather than
+        transitioned to a terminal state."""
+        manager, item_id, _abort = self._setup_verifying_item()
+        manager.remove_item(item_id)
+        with patch("persistence.update_stats"):
+            manager._on_verified(
+                item_id, 5.0,
+                {"available": True, "ok": False, "aborted": True,
+                 "error": "removed"},
+            )
+        self.assertNotIn(item_id, manager.queue_items)
+        self.assertNotIn(item_id, manager._verification_aborts)
+
+class RestoreStateNonClippedTests(unittest.TestCase):
+    """Regression: restore_state must enqueue items that *don't* have a
+    clip_range. Before this, the self.enqueue(...) call was accidentally
+    nested inside `if clip_range:`, so a plain queued item was never
+    re-enqueued and the following on_item_restored(new_id) call raised
+    NameError."""
+
+    def test_restores_item_without_clip_range(self):
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        mgr._start_worker = lambda item_id: None
+
+        restored_ids = []
+        state = {
+            "items": {
+                "ok": {
+                    "url": "https://ok.test/v",
+                    "options": {"format": "best"},
+                    "title": "OK",
+                    "status": "Queued",
+                },
+            },
+            "pending_ids": ["ok"],
+        }
+        restored, skipped = mgr.restore_state(
+            state, on_item_restored=restored_ids.append,
+        )
+        self.assertEqual(restored, 1)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(len(restored_ids), 1)
+        self.assertEqual(len(mgr.queue_items), 1)
+
+class DownloadSettingsSecretTests(unittest.TestCase):
+    """Regression: proxy credentials, cookie file paths, and user-agent
+    strings must never appear in the queue-state file or in history
+    entries via the download_settings snapshot. The R2 filter
+    (_QUEUE_SECRET_OPTION_KEYS) covers item["options"]; download_settings
+    carries its own copy under download_settings["panel"], and that's
+    what leaked before this fix."""
+
+    def test_scrub_download_settings_removes_credentials(self):
+        from persistence import _scrub_download_settings
+        settings = {
+            "panel": {
+                "proxy": "http://user:secretpw@proxy.test:8080",
+                "cookiefile": "/home/user/.secrets/cookies.txt",
+                "cookie_file": "/home/user/.secrets/cookies.txt",
+                "cookiesfrombrowser": ("firefox",),
+                "username": "someuser",
+                "password": "hunter2",
+                "videopassword": "vp-secret",
+                "twofactor": "2fa-secret",
+                "http_headers": {"Authorization": "Bearer very-secret-token"},
+                "user_agent": "Mozilla/5.0 (custom)",
+                "cookie_profile_id": "abc123",
+                "cookie_source": "Chrome",
+                # Fields that must survive.
+                "media_type": "video",
+                "preferred_quality": "1080p",
+                "container": "MKV",
+            },
+            "folder": "/downloads",
+            "quality": "1080p",
+        }
+        scrubbed = _scrub_download_settings(settings)
+        panel = scrubbed["panel"]
+        for secret_key in (
+            "proxy", "cookiefile", "cookie_file", "cookiesfrombrowser",
+            "username", "password", "videopassword", "twofactor",
+            "http_headers", "user_agent", "cookie_profile_id", "cookie_source",
+        ):
+            self.assertNotIn(secret_key, panel, secret_key)
+        # Non-secret fields pass through.
+        self.assertEqual(panel["media_type"], "video")
+        self.assertEqual(panel["preferred_quality"], "1080p")
+        self.assertEqual(panel["container"], "MKV")
+        self.assertEqual(scrubbed["folder"], "/downloads")
+        self.assertEqual(scrubbed["quality"], "1080p")
+
+    def test_scrub_download_settings_is_a_noop_for_non_dict(self):
+        from persistence import _scrub_download_settings
+        self.assertEqual(_scrub_download_settings(None), {})
+        self.assertEqual(_scrub_download_settings("nope"), {})
+        # Missing panel: other fields still pass through.
+        self.assertEqual(
+            _scrub_download_settings({"folder": "/x"}), {"folder": "/x"},
+        )
+
+    def test_queue_state_file_does_not_contain_download_settings_secrets(self):
+        """End-to-end: enqueue an item whose download_settings snapshot
+        contains a credential-bearing proxy, save state, read the file
+        back as raw text, and confirm no secret leaks through."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import persistence
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            original_path = persistence.QUEUE_STATE_PATH
+            persistence.QUEUE_STATE_PATH = Path(tmpdir) / "queue_state.json"
+            try:
+                manager = QueueManager()
+                manager.max_concurrent = 0
+
+                snapshot = {
+                    "panel": {
+                        "proxy": "http://user:secretpw@proxy.test:8080",
+                        "cookie_file": "/home/user/.secrets/cookies.txt",
+                        "user_agent": "Mozilla/5.0 (custom)",
+                        "cookie_profile_id": "abc123",
+                        "media_type": "video",
+                    },
+                    "folder": "/downloads",
+                    "quality": "1080p",
+                }
+                manager.enqueue(
+                    "https://example.test/v", {"format": "best"}, "Example",
+                    folder="/downloads",
+                    auto_start=False,
+                    download_settings=snapshot,
+                )
+                manager.save_state()
+
+                raw_text = persistence.QUEUE_STATE_PATH.read_text(encoding="utf-8")
+                for secret in (
+                    "secretpw", "cookies.txt", "abc123",
+                    "Mozilla/5.0 (custom)",
+                ):
+                    self.assertNotIn(
+                        secret, raw_text,
+                        f"secret {secret!r} leaked into the queue-state file",
+                    )
+                # Sanity: the file was actually written and parsed.
+                parsed = json.loads(raw_text)
+                self.assertTrue(parsed["items"])
+            finally:
+                persistence.QUEUE_STATE_PATH = original_path
+
+class AutoRetryRespectsRetryableTests(unittest.TestCase):
+    """Regression: auto-retry must consult categorize_error()'s
+    per-error retryable flag, not just the category's checkbox.
+
+    The "http" category alone mixes permanent (400/401/403/404/410/451)
+    and transient (408/429/5xx) statuses behind one toggle. Before this
+    fix, `_complete_download` and `_auto_retry_item` only checked the
+    category, so a 404 could burn every configured retry attempt -
+    re-requesting the same URL with backoff, popping a "Download
+    Failed" notification on each attempt, and writing a Failed history
+    row and failed stat each time. utils._CATEGORY_RULES documents
+    ("the queue no longer burns retry attempts on 404/403") - these
+    tests are what actually enforce it."""
+
+    def _make_manager_with_failed_item(self, error_message: str,
+                                       *, retry_http: bool = True,
+                                       max_retries: int = 3,
+                                       retry_count: int = 1):
+        """Create a manager, put one item into the Failed state with the
+        given error message, and return (manager, item_id). Uses the
+        queue_manager's own categorize_error via _auto_retry_item's
+        re-derivation, so the item's error_category matches what the
+        production path would have set."""
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        item_id = manager.enqueue(
+            "https://example.test/v", {}, "Example", ".",
+            auto_start=False,
+        )
+        item = manager.queue_items[item_id]
+        error_info = categorize_error(error_message)
+        item["status"] = "Failed"
+        item["error"] = error_message
+        item["error_category"] = error_info["category"]
+        item["error_title"] = error_info["title"]
+        item["retry_count"] = retry_count
+        item["retry_policy"] = {
+            "max_retries": max_retries,
+            "retry_http": retry_http,
+            "retry_network": True,
+            "retry_timeout": True,
+            "retry_extraction": True,
+            "retry_fragments": True,
+            "retry_postprocessing": False,
+        }
+        return manager, item_id
+
+    # ------------------------------------------------------------------
+    # _auto_retry_item guards
+    # ------------------------------------------------------------------
+
+    def test_auto_retry_skips_http_404(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 404: Not Found",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    def test_auto_retry_skips_http_403(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 403: Forbidden",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    def test_auto_retry_skips_http_410(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 410: Gone",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    def test_auto_retry_skips_unsupported_url(self):
+        """Non-http categories are non-retryable too; the fixture's
+        category is 'unsupported', which no policy key maps to, so this
+        is really exercising the second guard (retry_key lookup fails
+        first). Kept as a boundary check that the new retryable test
+        doesn't accidentally permit a retry for a non-category case."""
+        manager, item_id = self._make_manager_with_failed_item(
+            "Unsupported URL: https://unsupported.test/",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # _auto_retry_item permits transient errors
+    # ------------------------------------------------------------------
+
+    def test_auto_retry_allows_http_503(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 503: Service Unavailable",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_called_once_with(item_id, is_auto=True)
+
+    def test_auto_retry_allows_http_429(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 429: Too Many Requests",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_called_once_with(item_id, is_auto=True)
+
+    def test_auto_retry_allows_network_error(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "Connection reset by peer",
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_called_once_with(item_id, is_auto=True)
+
+    # ------------------------------------------------------------------
+    # Policy still gates: a disabled category never retries, even for a
+    # retryable error.
+    # ------------------------------------------------------------------
+
+    def test_disabled_http_category_blocks_a_transient_error(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 503: Service Unavailable",
+            retry_http=False,
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    def test_max_retries_reached_blocks_a_transient_error(self):
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 503: Service Unavailable",
+            max_retries=2,
+            retry_count=3,  # already past the cap
+        )
+        with patch.object(manager, "retry_item") as retry_item:
+            manager._auto_retry_item(item_id)
+        retry_item.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # _complete_download doesn't schedule a retry for a permanent error
+    # ------------------------------------------------------------------
+
+    def test_complete_download_does_not_schedule_retry_for_404(self):
+        """End-to-end through the failure path: a permanent error must
+        not install a QTimer.singleShot that would fire _auto_retry_item
+        later. Checked by intercepting QTimer.singleShot at the
+        _complete_download call site (patch on the queue_manager
+        module's QTimer reference, since that's the one imported)."""
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 404: Not Found",
+        )
+        item = manager.queue_items[item_id]
+        item["status"] = "Downloading"
+        manager.active_count = 1
+        manager.active_by_domain[item["domain"]] = 1
+
+        scheduled = []
+
+        def capture_single_shot(ms, callback):
+            scheduled.append((ms, callback))
+
+        with patch.object(queue_manager, "QTimer") as timer_cls, \
+                patch("persistence.update_stats"):
+            timer_cls.singleShot = capture_single_shot
+            manager._on_finished(item_id, False, item["error"], False, 1.0)
+
+        # No retry callback was scheduled for a 404.
+        self.assertEqual(scheduled, [])
+
+    def test_complete_download_schedules_retry_for_503(self):
+        """Companion: a transient error must still schedule the retry.
+        Without this test, the guard could accidentally over-restrict
+        and silently disable auto-retry for everything."""
+        manager, item_id = self._make_manager_with_failed_item(
+            "HTTP Error 503: Service Unavailable",
+        )
+        item = manager.queue_items[item_id]
+        item["status"] = "Downloading"
+        manager.active_count = 1
+        manager.active_by_domain[item["domain"]] = 1
+
+        scheduled = []
+
+        def capture_single_shot(ms, callback):
+            scheduled.append((ms, callback))
+
+        with patch.object(queue_manager, "QTimer") as timer_cls, \
+                patch("persistence.update_stats"):
+            timer_cls.singleShot = capture_single_shot
+            manager._on_finished(item_id, False, item["error"], False, 1.0)
+
+        self.assertEqual(len(scheduled), 1)
+        # Sanity on the payload: positive ms, callable callback.
+        self.assertGreater(scheduled[0][0], 0)
+        self.assertTrue(callable(scheduled[0][1]))
+
+class StatsFailureDoesNotStallQueueTests(unittest.TestCase):
+    """Regression: an exception inside update_stats must not prevent
+    _try_start_next() from running. Before this fix, a malformed stats
+    file made _complete_download raise, skipping the mid-body
+    _try_start_next() call and stalling the queue."""
+
+    def test_complete_download_still_starts_next_item_when_stats_fails(self):
+        manager = QueueManager()
+        manager.max_concurrent = 1
+        manager._start_worker = lambda item_id: None  # type: ignore
+
+        # Two items: the first finishes, the second should start.
+        first = manager.enqueue(
+            "https://a.test/v", {}, "First", ".", auto_start=False,
+        )
+        second = manager.enqueue(
+            "https://b.test/v", {}, "Second", ".", auto_start=False,
+        )
+
+        # Simulate: first item is Downloading.
+        item = manager.queue_items[first]
+        item["status"] = "Downloading"
+        manager.active_count = 1
+        manager.active_by_domain[item["domain"]] = 1
+
+        # Force update_stats to raise, as a malformed stats file would
+        # have before the persistence fix.
+        started = []
+        manager._start_worker = lambda iid: started.append(iid)
+
+        with patch("persistence.update_stats", side_effect=RuntimeError("boom")), \
+             patch("persistence.save_queue_state", return_value=True):
+            manager._complete_download(first, True, "", False, 1.0)
+
+        # The queue must have moved on - the second item is now the
+        # active one, not stuck as "Queued".
+        self.assertEqual(manager.queue_items[second]["status"], "Downloading")
+        self.assertIn(second, started)
+
+class DeferredItemWakeTests(unittest.TestCase):
+    """M7: a queue item deferred by the per-domain limit or the
+    free-disk floor must be retried automatically, without relying on
+    another event (a download finishing, a new enqueue, a manual
+    pause/resume) to call _try_start_next again.
+
+    Before M7 the deferred item was popped, stashed, and re-appended at
+    the tail of pending_ids, and nothing guaranteed a later retry: if
+    the condition that caused the deferral cleared with no event to
+    fire _try_start_next, the item sat in the queue indefinitely."""
+
+    def setUp(self):
+        # Neutralise the disk check so it can't defer items on a
+        # machine whose free space happens to be low.
+        patcher = patch.object(QueueManager, "_free_disk_bytes", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _make_manager(self, per_domain: int = 1) -> QueueManager:
+        manager = QueueManager()
+        # Set attributes directly rather than via the public setters -
+        # the setters call _try_start_next, which would fire the
+        # scheduler before the test has enqueued anything.
+        manager.max_concurrent = 5
+        manager.max_concurrent_per_domain = per_domain
+        # Suppress the worker-thread side of starting an item; the
+        # scheduler's bookkeeping (active_count, active_by_domain,
+        # status) still runs.
+        manager._start_worker = lambda _item_id: None
+        return manager
+
+    def test_deferred_item_stays_in_pending_ids(self):
+        manager = self._make_manager(per_domain=1)
+        first = manager.enqueue("https://a.test/1", {}, "First", ".", auto_start=False)
+        second = manager.enqueue("https://a.test/2", {}, "Second", ".", auto_start=False)
+
+        manager._try_start_next()
+
+        self.assertEqual(manager.queue_items[first]["status"], "Downloading")
+        self.assertEqual(manager.queue_items[second]["status"], "Queued")
+        # The deferred item is still in pending_ids, in its original
+        # position - it was not popped and re-appended at the tail.
+        self.assertIn(second, manager.pending_ids)
+        self.assertNotIn(first, manager.pending_ids)
+
+    def test_wake_timer_is_armed_when_items_are_deferred(self):
+        manager = self._make_manager(per_domain=1)
+        manager.enqueue("https://a.test/1", {}, "First", ".", auto_start=False)
+        manager.enqueue("https://a.test/2", {}, "Second", ".", auto_start=False)
+
+        self.assertFalse(manager._wake_timer.isActive())
+        manager._try_start_next()
+        self.assertTrue(
+            manager._wake_timer.isActive(),
+            "leaving an item deferred must arm the wake timer",
+        )
+
+    def test_wake_timer_is_not_armed_when_nothing_is_deferred(self):
+        # Two different domains, one slot each - both start, nothing
+        # is deferred, so the wake timer must not be armed.
+        manager = self._make_manager(per_domain=1)
+        manager.enqueue("https://a.test/1", {}, "A", ".", auto_start=False)
+        manager.enqueue("https://b.test/1", {}, "B", ".", auto_start=False)
+
+        manager._try_start_next()
+        self.assertFalse(manager._wake_timer.isActive())
+
+    def test_wake_timer_tick_starts_deferred_item(self):
+        """Simulate the wake timer firing after the domain slot frees
+        up, without any download having finished (i.e. without
+        _on_finished firing _try_start_next)."""
+        manager = self._make_manager(per_domain=1)
+        first = manager.enqueue("https://a.test/1", {}, "First", ".", auto_start=False)
+        second = manager.enqueue("https://a.test/2", {}, "Second", ".", auto_start=False)
+        manager._try_start_next()
+
+        self.assertEqual(manager.queue_items[first]["status"], "Downloading")
+        self.assertEqual(manager.queue_items[second]["status"], "Queued")
+
+        # Free the domain slot manually; nothing in the app would fire
+        # an event to re-run the scheduler at this point.
+        manager.active_by_domain.clear()
+        manager.active_count = 0
+
+        # Emitting the timer signal is what a real 30 s tick does.
+        manager._wake_timer.timeout.emit()
+
+        self.assertEqual(manager.queue_items[second]["status"], "Downloading")
+        self.assertNotIn(second, manager.pending_ids)
+
+    def test_deferred_items_keep_relative_fifo_order(self):
+        manager = self._make_manager(per_domain=1)
+        a1 = manager.enqueue("https://a.test/1", {}, "A1", ".", auto_start=False)
+        b1 = manager.enqueue("https://b.test/1", {}, "B1", ".", auto_start=False)
+        a2 = manager.enqueue("https://a.test/2", {}, "A2", ".", auto_start=False)
+        b2 = manager.enqueue("https://b.test/2", {}, "B2", ".", auto_start=False)
+
+        # a1 and b1 start; a2 and b2 are both deferred.
+        manager._try_start_next()
+
+        self.assertEqual(manager.queue_items[a1]["status"], "Downloading")
+        self.assertEqual(manager.queue_items[b1]["status"], "Downloading")
+
+        pending = manager.get_pending_order()
+        # a2 was enqueued before b2, so it must still come first - the
+        # old pop-and-re-append logic could swap them.
+        self.assertLess(pending.index(a2), pending.index(b2))
+
+class CancelCoversAllStatesTests(unittest.TestCase):
+    """M9: cancel_item must be able to stop every non-terminal state,
+    and a cancelled item must not be resurrected by a pending
+    auto-retry timer."""
+
+    def setUp(self):
+        # Neutralise the disk check so it can't defer items on a
+        # machine whose free space happens to be low.
+        patcher = patch.object(QueueManager, "_free_disk_bytes", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _manager(self) -> QueueManager:
+        manager = QueueManager()
+        # max_concurrent = 0 keeps _try_start_next from ever starting
+        # anything, so enqueued items stay in a known state.
+        manager.max_concurrent = 0
+        # Suppress the worker-thread side; bookkeeping still runs.
+        manager._start_worker = lambda _item_id: None
+        return manager
+
+    def _failed_with_retry(self, manager, delay=60.0):
+        """Enqueue an item, mark it Failed, and arm a retry timer."""
+        item_id = manager.enqueue(
+            "https://example.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = manager.queue_items[item_id]
+        item["status"] = "Failed"
+        item["error"] = "Connection reset by peer"
+        item["error_category"] = "network"
+        item["retry_count"] = 1
+        item["retry_policy"] = {"retry_network": True, "max_retries": 3}
+        manager._schedule_retry(item_id, delay)
+        return item_id
+
+    def test_cancel_failed_with_retry_pending_removes_item_and_timer(self):
+        manager = self._manager()
+        item_id = self._failed_with_retry(manager)
+        self.assertTrue(manager.has_pending_retry(item_id))
+        self.assertIn(item_id, manager.queue_items)
+
+        manager.cancel_item(item_id)
+
+        self.assertNotIn(item_id, manager.queue_items)
+        self.assertFalse(manager.has_pending_retry(item_id))
+
+    def test_cancel_paused_removes_item(self):
+        manager = self._manager()
+        item_id = manager.enqueue(
+            "https://example.test/v", {}, "Example", ".", auto_start=False,
+        )
+        manager.queue_items[item_id]["status"] = "Paused"
+
+        manager.cancel_item(item_id)
+
+        self.assertNotIn(item_id, manager.queue_items)
+
+    def test_cancel_queued_removes_item(self):
+        manager = self._manager()
+        item_id = manager.enqueue(
+            "https://example.test/v", {}, "Example", ".", auto_start=False,
+        )
+        manager.cancel_item(item_id)
+        self.assertNotIn(item_id, manager.queue_items)
+
+    def test_cancel_done_is_a_noop(self):
+        manager = self._manager()
+        item_id = manager.enqueue(
+            "https://example.test/v", {}, "Example", ".", auto_start=False,
+        )
+        manager.queue_items[item_id]["status"] = "Done"
+
+        manager.cancel_item(item_id)
+
+        self.assertIn(item_id, manager.queue_items)
+        self.assertEqual(manager.queue_items[item_id]["status"], "Done")
+
+    def test_remove_item_also_cancels_pending_retry(self):
+        """Direct remove_item (e.g. the widget's Remove action) on a
+        Failed-with-retry-pending row must also kill the timer."""
+        manager = self._manager()
+        item_id = self._failed_with_retry(manager)
+        self.assertTrue(manager.has_pending_retry(item_id))
+
+        manager.remove_item(item_id)
+
+        self.assertNotIn(item_id, manager.queue_items)
+        self.assertFalse(manager.has_pending_retry(item_id))
+
+    def test_auto_retry_firing_pops_registry_entry(self):
+        manager = self._manager()
+        item_id = self._failed_with_retry(manager)
+        self.assertTrue(manager.has_pending_retry(item_id))
+
+        # The timer callback fires _auto_retry_item directly; it must
+        # clean up its own registry entry.
+        manager._auto_retry_item(item_id)
+
+        self.assertFalse(manager.has_pending_retry(item_id))
+
+    def test_cancel_all_covers_every_non_terminal_state(self):
+        manager = self._manager()
+        downloading = manager.enqueue("https://a.test/1", {}, "D", ".", auto_start=False)
+        verifying = manager.enqueue("https://a.test/2", {}, "V", ".", auto_start=False)
+        queued = manager.enqueue("https://a.test/3", {}, "Q", ".", auto_start=False)
+        paused = manager.enqueue("https://a.test/4", {}, "P", ".", auto_start=False)
+        failed_retry = self._failed_with_retry(manager)
+        done = manager.enqueue("https://a.test/6", {}, "Done", ".", auto_start=False)
+        canceled = manager.enqueue("https://a.test/7", {}, "X", ".", auto_start=False)
+
+        manager.queue_items[downloading]["status"] = "Downloading"
+        manager.queue_items[verifying]["status"] = "Verifying"
+        manager.queue_items[queued]["status"] = "Queued"
+        manager.queue_items[paused]["status"] = "Paused"
+        manager.queue_items[done]["status"] = "Done"
+        manager.queue_items[canceled]["status"] = "Canceled"
+
+        manager.cancel_events[downloading] = threading.Event()
+        manager._verification_aborts[verifying] = threading.Event()
+
+        active, removed = manager.cancel_all()
+
+        self.assertEqual(active, 2)     # downloading + verifying
+        self.assertEqual(removed, 3)    # queued + paused + failed-with-retry
+        # Active items are still in queue_items, waiting for their
+        # finished / verified signal.
+        self.assertIn(downloading, manager.queue_items)
+        self.assertIn(verifying, manager.queue_items)
+        # Removed items are gone, and the retry timer went with them.
+        self.assertNotIn(queued, manager.queue_items)
+        self.assertNotIn(paused, manager.queue_items)
+        self.assertNotIn(failed_retry, manager.queue_items)
+        self.assertFalse(manager.has_pending_retry(failed_retry))
+        # Terminal items were not touched.
+        self.assertIn(done, manager.queue_items)
+        self.assertIn(canceled, manager.queue_items)
+
+
+class CancelGroupCoversAllStatesTests(unittest.TestCase):
+    """M9: GroupTracker.cancel_group must reach Verifying items and
+    Failed items whose auto-retry timer is armed, not just Downloading
+    and Queued/Paused."""
+
+    def setUp(self):
+        patcher = patch.object(QueueManager, "_free_disk_bytes", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_cancel_group_covers_verifying_and_retry_pending(self):
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        manager._start_worker = lambda _i: None
+
+        gid = manager.new_group_id()
+        downloading = manager.enqueue(
+            "https://a.test/1", {}, "D", ".", group_id=gid, auto_start=False,
+        )
+        verifying = manager.enqueue(
+            "https://a.test/2", {}, "V", ".", group_id=gid, auto_start=False,
+        )
+        queued = manager.enqueue(
+            "https://a.test/3", {}, "Q", ".", group_id=gid, auto_start=False,
+        )
+        failed = manager.enqueue(
+            "https://a.test/4", {}, "F", ".", group_id=gid, auto_start=False,
+        )
+
+        manager.queue_items[downloading]["status"] = "Downloading"
+        manager.queue_items[verifying]["status"] = "Verifying"
+        manager.queue_items[queued]["status"] = "Queued"
+        manager.queue_items[failed]["status"] = "Failed"
+        manager.cancel_events[downloading] = threading.Event()
+        manager._verification_aborts[verifying] = threading.Event()
+        manager._schedule_retry(failed, 60.0)
+
+        manager.cancel_group(gid)
+
+        # Downloading / Verifying: signalled to stop, still present
+        # (their terminal state arrives via the normal signal path).
+        self.assertTrue(manager.cancel_events[downloading].is_set())
+        self.assertTrue(manager._verification_aborts[verifying].is_set())
+        # Queued and Failed-with-retry-pending: removed outright, and
+        # the retry timer went with the Failed one.
+        self.assertNotIn(queued, manager.queue_items)
+        self.assertNotIn(failed, manager.queue_items)
+        self.assertFalse(manager.has_pending_retry(failed))
+
+if __name__ == "__main__":
+    unittest.main()

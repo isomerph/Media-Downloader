@@ -1,0 +1,992 @@
+"""
+Load/save for settings, history, stats, and in-flight queue state.
+Pure JSON I/O - no UI toolkit dependency.
+"""
+
+import json
+import logging
+import os
+import shutil
+import time
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from constants import (
+    CONFIG_PATH, CONFIG_BACKUP_PATH, HISTORY_PATH, QUEUE_STATE_PATH, STATS_PATH, LOG_PATH,
+    SETTINGS_SCHEMA_VERSION, VERIFY_SCOPE_OPTIONS, VIDEO_QUALITY_PRESETS, CONTAINER_OPTIONS, MP3_QUALITIES,
+    SUBTITLE_FORMAT_OPTIONS, FOLDER_STRUCTURE_OPTIONS, MIN_CONCURRENT_DOWNLOADS,
+    MAX_CONCURRENT_DOWNLOADS_CAP, DEFAULT_MAX_CONCURRENT_DOWNLOADS, FILENAME_FORMAT_OPTIONS,
+    SPEED_LIMIT_OPTIONS, SPONSORBLOCK_PRESETS, MIN_ARIA2C_CONNECTIONS,
+    MAX_ARIA2C_CONNECTIONS, DEFAULT_ARIA2C_CONNECTIONS, COOKIE_PROFILES_PATH,
+    DOWNLOAD_PROFILES_PATH, DOWNLOAD_PROFILES_SCHEMA_VERSION,
+    QUEUE_STATE_SCHEMA_VERSION, COOKIE_PROFILES_SCHEMA_VERSION, IGNORED_URLS_PATH,
+    URL_RULES_PATH, APP_UPDATE_CHANNELS,
+    AUDIO_FORMAT_OPTIONS, COOKIE_SOURCE_OPTIONS,
+)
+
+def configure_logging() -> None:
+    """Attach the file + stderr handlers to the "MediaDownloader"
+    logger. Idempotent; safe to call more than once.
+
+    Called from main.main() at application startup. NOT called at
+    module import: the previous implementation did that, which meant
+    importing persistence from a test created ~/.ytdlp_gui.log and
+    installed handlers on the *root* logger as a side effect. The
+    root-logger part was the worse half - it silently redirected
+    every test module's logging to a user-home file. Attaching to
+    "MediaDownloader" specifically keeps the effect scoped to this
+    application's log records.
+
+    A NullHandler is installed unconditionally at module level (see
+    below) so logger.debug/error calls from this module never emit
+    Python's "no handlers" fallback warning when the app hasn't
+    started yet."""
+    app_logger = logging.getLogger("MediaDownloader")
+    if any(isinstance(h, RotatingFileHandler) for h in app_logger.handlers):
+        return  # already configured
+    app_logger.setLevel(logging.INFO)
+    try:
+        file_handler = RotatingFileHandler(
+            LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8",
+        )
+    except OSError:
+        # Home dir not writable (a locked-down CI runner, a read-only
+        # container). Fall back to stderr-only rather than crashing
+        # startup - the app is usable, the log just isn't persisted.
+        file_handler = None
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+    if file_handler is not None:
+        file_handler.setFormatter(formatter)
+        app_logger.addHandler(file_handler)
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(formatter)
+    app_logger.addHandler(stream_handler)
+
+
+logger = logging.getLogger("MediaDownloader")
+# Silence Python's "no handler" fallback when configure_logging hasn't
+# run yet (tests, import-time errors). NullHandler is a no-op.
+logger.addHandler(logging.NullHandler())
+
+_clip_range_warned_item_ids: set = set()
+
+
+_HISTORY_SAFE_OPTION_KEYS = frozenset({
+    "format", "format_sort", "merge_output_format",
+    "audioformat", "audioquality",
+    "prefer_free_formats", "prefer_ffmpeg",
+    "writesubtitles", "writeautomaticsub", "subtitleslangs", "subtitlesformat",
+    "writethumbnail", "writeinfojson",
+    "embedmetadata", "embedthumbnail", "embedsubtitles", "embedchapters",
+    "addmetadata", "addchapters",
+    "keepvideo", "keepfragments",
+    "nopart", "continuedl", "nooverwrites", "ignoreerrors", "noplaylist",
+    "ratelimit", "retries", "fragment_retries",
+    "concurrent_fragment_downloads",
+    "split_chapters",
+    "postprocessors",
+    "sponsorblock_mark", "sponsorblock_remove", "sponsorblock_categories",
+    "download_ranges", "clip_range",
+})
+
+# R2: Options that carry credentials or filesystem-sensitive paths and
+# must never be written to the plaintext queue-state file. Filtered in
+# save_queue_state and re-injected at restore time by main.py (see
+# QueueManager.apply_session_options / main._current_session_options),
+# so a restored item still authenticates with the *current* session's
+# proxy/cookies rather than stale credentials that were sitting on disk.
+_QUEUE_SECRET_OPTION_KEYS = frozenset({
+    "proxy", "cookiefile", "cookiesfrombrowser", "username", "password",
+    "videopassword", "twofactor", "http_headers",
+})
+
+# The same filter, extended for the *panel* dict that lives inside
+# download_settings. The panel's keys don't match yt-dlp's option names
+# - it uses "cookie_file" (with underscore, a filesystem path to the
+# cookie jar) and "user_agent" instead of the "cookiefile" / no-key
+# spellings in _QUEUE_SECRET_OPTION_KEYS. So reusing the yt-dlp set on
+# the panel dict let both of them through to the queue-state file and
+# to every history entry: an absolute path under the user's home
+# directory, plus whatever UA string they'd configured (often a
+# fingerprintable one they picked to work around a specific site's
+# bot detection). Both were already flagged as credentials by the R2
+# design; the key-name mismatch was the only reason they weren't being
+# filtered. cookie_path and custom_headers are pre-emptive - no current
+# writer emits them, but a future options-panel field with those names
+# would otherwise slip through the same gap.
+_DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
+    "cookie_file", "cookie_path", "user_agent", "custom_headers",
+})
+# ======================================================================
+# Atomic JSON I/O
+# ======================================================================
+
+def _fsync_dir(directory: Path) -> None:
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    bak = path.with_name(path.name + ".bak")
+
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=indent)
+            f.flush()
+            os.fsync(f.fileno())
+    except (OSError, TypeError, ValueError) as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        logger.error(f"Failed to write {tmp}: {e}")
+        return False
+
+    if path.exists():
+        try:
+            shutil.copy2(path, bak)
+        except OSError as e:
+            logger.warning(f"Could not back up {path} to {bak}: {e}")
+
+    try:
+        os.replace(tmp, path)
+    except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        logger.error(f"Failed to replace {path} with {tmp}: {e}")
+        return False
+
+    _fsync_dir(path.parent)
+    return True
+
+
+# ======================================================================
+# Strict settings-field parsers
+# ======================================================================
+
+def _coerce_bool(value: Any, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        return fallback
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1", "yes", "on"):
+            return True
+        if text in ("false", "0", "no", "off"):
+            return False
+    return fallback
+
+
+def _field_fallback(base: Optional[dict], key: str, builtin_default: Any) -> Any:
+    if base is not None and key in base:
+        return base[key]
+    return builtin_default
+
+
+def _raw_or_fallback(raw: dict, base: Optional[dict], key: str, builtin_default: Any) -> Any:
+    if key in raw:
+        return raw[key]
+    return _field_fallback(base, key, builtin_default)
+
+
+def _bool_field(raw: dict, base: Optional[dict], key: str, default: bool) -> bool:
+    fallback = _field_fallback(base, key, default)
+    return _coerce_bool(_raw_or_fallback(raw, base, key, default), fallback)
+
+
+def _str_field(raw: dict, base: Optional[dict], key: str, default: str, *,
+               allow_empty: bool = False) -> str:
+    fallback = _field_fallback(base, key, default)
+    value = _raw_or_fallback(raw, base, key, default)
+    if isinstance(value, str) and (allow_empty or value.strip()):
+        return value
+    return fallback
+
+
+def _enum_field(raw: dict, base: Optional[dict], key: str, options, default: str) -> str:
+    fallback = _field_fallback(base, key, default)
+    value = _raw_or_fallback(raw, base, key, default)
+    return value if value in options else fallback
+
+def _clip_time_field(raw: dict, base: Optional[dict], key: str, default: str) -> str:
+    """M14: validate a stored clip-time string. Blank is always valid
+    (means "no bound on this side"); anything else must parse via
+    utils.parse_clip_time. Invalid values fall back to the previous
+    value (base) or the built-in default, matching the other
+    _*_field parsers' contract."""
+    fallback = _field_fallback(base, key, default)
+    value = _raw_or_fallback(raw, base, key, default)
+    if not isinstance(value, str):
+        return fallback
+    stripped = value.strip()
+    if not stripped:
+        return "" if default == "" else fallback
+    from utils import parse_clip_time
+    if parse_clip_time(stripped) is None:
+        return fallback
+    return value
+
+def _int_field(raw: dict, base: Optional[dict], key: str, default: int, *,
+               min_val: Optional[int] = None, max_val: Optional[int] = None) -> int:
+    fallback = _field_fallback(base, key, default)
+    value = _raw_or_fallback(raw, base, key, default)
+    if isinstance(value, int) and not isinstance(value, bool):
+        if (min_val is None or value >= min_val) and (max_val is None or value <= max_val):
+            return value
+    return fallback
+
+
+def settings_diff(old: dict, new: dict) -> list:
+    diff = []
+    for key in sorted(set(old) | set(new)):
+        old_value = old.get(key)
+        new_value = new.get(key)
+        if old_value != new_value:
+            diff.append((key, old_value, new_value))
+    return diff
+
+
+# ======================================================================
+# History / ignored URLs / URL rules
+# ======================================================================
+
+def load_history() -> list:
+    try:
+        with open(HISTORY_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def save_history(history: list) -> bool:
+    return _atomic_write_json(HISTORY_PATH, history[-1000:])
+
+
+def load_ignored_urls() -> list:
+    try:
+        with open(IGNORED_URLS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return [u for u in data if isinstance(u, str)] if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def save_ignored_urls(urls: list) -> bool:
+    return _atomic_write_json(IGNORED_URLS_PATH, sorted(set(urls)))
+
+
+def load_url_rules() -> dict:
+    try:
+        with open(URL_RULES_PATH, "r", encoding="utf-8") as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            return {"allowlist": [], "blocklist": []}
+        return {
+            name: sorted({value.strip().lower() for value in data.get(name, []) if isinstance(value, str) and value.strip()})
+            for name in ("allowlist", "blocklist")
+        }
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {"allowlist": [], "blocklist": []}
+
+
+def save_url_rules(rules: dict) -> bool:
+    clean = {
+        name: sorted({value.strip().lower() for value in rules.get(name, []) if isinstance(value, str) and value.strip()})
+        for name in ("allowlist", "blocklist")
+    }
+    return _atomic_write_json(URL_RULES_PATH, clean)
+
+
+# ======================================================================
+# JSON-safe options for queue state (full) and history (whitelisted)
+# ======================================================================
+
+def _json_safe_options(options: dict, item_title: str = "", item_id: str = "") -> dict:
+    safe = {}
+    for key, value in options.items():
+        if key == "download_ranges":
+            try:
+                spans = value(None, None)
+                span = spans[0] if spans else None
+            except Exception as e:  # noqa: BLE001
+                span = None
+                if item_id not in _clip_range_warned_item_ids:
+                    _clip_range_warned_item_ids.add(item_id)
+                    logger.warning(
+                        f"Couldn't read clip range for '{item_title or 'item'}' while saving "
+                        f"queue state ({e}); it will download the FULL video if resumed. "
+                        "(This is logged once per item, not on every autosave.)"
+                    )
+            if span:
+                end_time = span.get("end_time")
+                safe["clip_range"] = {
+                    "start_time": span.get("start_time", 0.0),
+                    "end_time": end_time if end_time not in (None, float("inf")) else None,
+                }
+            continue
+        if isinstance(value, set):
+            safe[key] = sorted(value)
+        elif key == "postprocessors" and isinstance(value, list):
+            safe_pps = []
+            for pp in value:
+                pp = dict(pp)
+                for pp_key, pp_val in pp.items():
+                    if isinstance(pp_val, set):
+                        pp[pp_key] = sorted(pp_val)
+                safe_pps.append(pp)
+            safe[key] = safe_pps
+        else:
+            safe[key] = value
+    return safe
+
+
+def _history_safe_options(options: dict, item_title: str = "", item_id: str = "") -> dict:
+    filtered = {k: v for k, v in options.items() if k in _HISTORY_SAFE_OPTION_KEYS}
+    return _json_safe_options(filtered, item_title, item_id)
+
+
+# ======================================================================
+# Queue state
+# ======================================================================
+# NOTE (R7): persistence no longer has a "_redacted_private_entry"
+# helper. The previous approach was to write a redacted placeholder for
+# private items and rely on restore_state recognising and dropping it.
+# That round-tripped back to an empty-URL download on the next launch:
+# the placeholder was in the state file, restore_state passed it
+# through unchanged, and the queue ended up starting a download with no
+# URL that failed immediately, wrote a *public* "Failed" row into
+# history, and incremented the failure counter. Private items are now
+# skipped entirely at write time (see save_queue_state) and any
+# left-over private entries in older state files are dropped at load
+# time (see migrate_queue_state). Both paths count what they skip into
+# state["skipped_private"] so the caller can report it.
+
+def _scrub_download_settings(settings: Any) -> dict:
+    """Return a copy of a download_settings dict with credential-bearing
+    fields stripped.
+
+    download_settings is a snapshot of the options panel taken at
+    enqueue time (see main._download_settings_snapshot). It travels to
+    disk in two places - the queue-state file and every history entry -
+    so the same fields R2 filters out of item["options"] must be
+    filtered here too.
+
+    The panel dict (options_panel.current_settings_dict) is where the
+    leak lived: it holds proxy (whose URL often carries user:pass),
+    user_agent (a fingerprintable string, and one the user may have set
+    site-specifically), cookie_file (an absolute path under their home
+    directory), cookie_profile_id, and cookie_source. The panel's key
+    names don't match the yt-dlp option names that _QUEUE_SECRET_OPTION_KEYS
+    filters - cookie_file vs cookiefile; user_agent has no equivalent
+    at all - which is why _DOWNLOAD_SETTINGS_SECRET_KEYS exists as a
+    separate superset.
+
+    The scrub is a no-op when download_settings has no "panel" key, so
+    a hand-built state dict (tests, older formats) still passes
+    through unchanged."""
+    if not isinstance(settings, dict):
+        return {}
+    out = dict(settings)
+    panel = out.get("panel")
+    if isinstance(panel, dict):
+        scrubbed = {
+            key: value for key, value in panel.items()
+            if key not in _DOWNLOAD_SETTINGS_SECRET_KEYS
+        }
+        # cookie_profile_id and cookie_source aren't credentials per se,
+        # but restoring them would silently re-apply whatever cookies
+        # the referenced profile holds today - not the ones the download
+        # actually used. That's a data-consistency problem as much as a
+        # privacy one, so they're dropped alongside the secrets.
+        scrubbed.pop("cookie_profile_id", None)
+        scrubbed.pop("cookie_source", None)
+        out["panel"] = scrubbed
+    return out
+
+def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
+    skipped_private = 0
+    state = {
+        "schema_version": QUEUE_STATE_SCHEMA_VERSION,
+        "timestamp": time.time(),
+        "items": {},
+        "pending_ids": list(pending_ids),
+        # Overwritten below with the real count; initialised here so the
+        # key is present even when there's nothing to write.
+        "skipped_private": 0,
+    }
+    for item_id, item in queue_items.items():
+        # M12: also persist Verifying. A download that finished its
+        # bytes but was interrupted mid-verification is a resumable
+        # state - the file is on disk, only the decode pass is
+        # missing - but the previous filter dropped it, so the item
+        # vanished on restart and the file was orphaned.
+        if item["status"] in ("Queued", "Downloading", "Paused", "Verifying"):
+            # R7: private items are not written to disk at all. ...
+            if item.get("private"):
+                skipped_private += 1
+                continue
+            # R2: never persist credential-bearing options to the plaintext
+            # state file - see _QUEUE_SECRET_OPTION_KEYS above. The values
+            # are re-applied to the restored item from the *current*
+            # session's options panel (see main._current_session_options),
+            # so a restored download still authenticates.
+            safe_options = {
+                key: value for key, value in item["options"].items()
+                if key not in _QUEUE_SECRET_OPTION_KEYS
+            }
+            state["items"][item_id] = {
+                "url": item["url"],
+                "options": _json_safe_options(safe_options, item.get("title", ""), item_id),
+                "title": item["title"],
+                "status": item["status"],
+                "folder": item.get("folder"),
+                "group_id": item.get("group_id"),
+                "group_title": item.get("group_title") or "",
+                "priority": item.get("priority", "Normal"),
+                "video_id": item.get("video_id"),
+                # R2: scrub credentials from the nested panel dict too.
+                # See _scrub_download_settings' docstring for why the
+                # filter can't live on item["options"] alone.
+                "download_settings": _scrub_download_settings(
+                    item.get("download_settings")
+                ),
+                "retry_policy": item.get("retry_policy", {}),
+                "private": False,
+            }
+    state["skipped_private"] = skipped_private
+    return _atomic_write_json(QUEUE_STATE_PATH, state)
+
+def migrate_queue_state(state: dict) -> dict:
+    version = state.get("schema_version", 0)
+    if not isinstance(version, int) or version < 0:
+        version = 0
+
+    # R7: carry forward the count from save_queue_state (which tells the
+    # restore prompt how many private items were dropped at save time),
+    # and add to it any private entries we drop here while cleaning up
+    # an older state file. Either source means "N private items that
+    # couldn't be restored" from the user's point of view, so summing is
+    # what they want to see.
+    raw_skipped = state.get("skipped_private", 0)
+    skipped_private = raw_skipped if isinstance(raw_skipped, int) and raw_skipped >= 0 else 0
+
+    raw_items = state.get("items", {})
+    if not isinstance(raw_items, dict):
+        raw_items = {}
+
+    clean_items = {}
+    for item_id, item in raw_items.items():
+        if not isinstance(item, dict):
+            logger.warning(f"Dropping unrestorable queue-state entry '{item_id}' (not a dict).")
+            continue
+
+        # R7: private entries from older state files - H7-era redacted
+        # placeholders (empty url/title) or pre-H7 entries that carried
+        # a "private": True flag but weren't yet being filtered on save -
+        # are dropped here rather than restored. A redacted placeholder
+        # has nothing to restore, and a non-redacted private entry would
+        # be restored as a *public* download and defeat private mode.
+        # Both count into skipped_private so main can report them.
+        if item.get("private"):
+            skipped_private += 1
+            continue
+
+        if not item.get("url") or "options" not in item:
+            logger.warning(f"Dropping unrestorable queue-state entry '{item_id}' (missing required fields).")
+            continue
+        clean_items[item_id] = {
+            "url": item["url"],
+            "options": item.get("options") if isinstance(item.get("options"), dict) else {},
+            "title": item.get("title") or item["url"],
+            "status": item.get("status") if item.get("status") in
+            ("Queued", "Downloading", "Paused", "Verifying") else "Queued",
+            "folder": item.get("folder"),
+            "group_id": item.get("group_id"),
+            "group_title": item.get("group_title") if isinstance(item.get("group_title"), str) else "",
+            "priority": item.get("priority", "Normal"),
+            "video_id": item.get("video_id") if isinstance(item.get("video_id"), str) else None,
+            "download_settings": _scrub_download_settings(item.get("download_settings")),
+            "retry_policy": item.get("retry_policy") if isinstance(item.get("retry_policy"), dict) else {},
+            "private": False,
+        }
+
+    pending_ids = state.get("pending_ids", [])
+    if not isinstance(pending_ids, list):
+        pending_ids = []
+
+    return {
+        "schema_version": QUEUE_STATE_SCHEMA_VERSION,
+        "timestamp": state.get("timestamp", time.time()),
+        "items": clean_items,
+        "pending_ids": [i for i in pending_ids if isinstance(i, str)],
+        "skipped_private": skipped_private,
+    }
+
+
+def load_queue_state() -> Optional[dict]:
+    try:
+        with open(QUEUE_STATE_PATH, "r", encoding="utf-8") as f:
+            state = json.load(f)
+        if not isinstance(state, dict) or "items" not in state:
+            return None
+        return migrate_queue_state(state)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+
+
+def clear_queue_state() -> None:
+    try:
+        QUEUE_STATE_PATH.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ======================================================================
+# Cookie profiles
+# ======================================================================
+
+def normalize_cookie_profile(profile: Any) -> Optional[dict]:
+    if not isinstance(profile, dict):
+        return None
+    profile_id = profile.get("id")
+    name = profile.get("name")
+    source = profile.get("source")
+    if not isinstance(profile_id, str) or not isinstance(name, str) or not isinstance(source, str):
+        return None
+    normalized = {
+        "schema_version": COOKIE_PROFILES_SCHEMA_VERSION,
+        "id": profile_id,
+        "name": name,
+        "source": source,
+        "file_path": profile.get("file_path") if isinstance(profile.get("file_path"), str) else "",
+        "browser": profile.get("browser") if isinstance(profile.get("browser"), str) else "",
+        "browser_profile": profile.get("browser_profile") if isinstance(profile.get("browser_profile"), str) else "",
+    }
+    return normalized
+
+
+def load_cookie_profiles() -> list:
+    try:
+        with open(COOKIE_PROFILES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(data, list):
+        return []
+
+    profiles = []
+    for raw in data:
+        normalized = normalize_cookie_profile(raw)
+        if normalized is None:
+            logger.warning(f"Dropping unreadable cookie profile entry: {raw!r}")
+            continue
+        profiles.append(normalized)
+    return profiles
+
+
+def save_cookie_profiles(profiles: list) -> bool:
+    return _atomic_write_json(COOKIE_PROFILES_PATH, profiles)
+
+
+# ======================================================================
+# Download profiles
+# ======================================================================
+
+def normalize_download_profile(profile: Any) -> Optional[dict]:
+    if not isinstance(profile, dict):
+        return None
+    profile_id = profile.get("id")
+    name = profile.get("name")
+    settings = profile.get("settings")
+    if not isinstance(profile_id, str) or not isinstance(name, str) or not isinstance(settings, dict):
+        return None
+
+    raw_format = profile.get("format")
+    raw_format = raw_format if isinstance(raw_format, dict) else {}
+    return {
+        "schema_version": DOWNLOAD_PROFILES_SCHEMA_VERSION,
+        "id": profile_id,
+        "name": name,
+        "settings": validate_settings(settings),
+        "destination": profile.get("destination") if isinstance(profile.get("destination"), str) else "",
+        "quick_preset": profile.get("quick_preset") if isinstance(profile.get("quick_preset"), str) else "",
+        "format": {
+            key: raw_format.get(key) if isinstance(raw_format.get(key), str) else ""
+            for key in ("quality", "height", "bitrate", "vbr", "selector", "fps", "vcodec", "acodec", "format_id")
+        },
+    }
+
+
+def load_download_profiles() -> list:
+    try:
+        with open(DOWNLOAD_PROFILES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(data, list):
+        return []
+
+    profiles = []
+    for raw in data:
+        normalized = normalize_download_profile(raw)
+        if normalized is None:
+            logger.warning(f"Dropping unreadable download profile entry: {raw!r}")
+            continue
+        profiles.append(normalized)
+    return profiles
+
+
+def save_download_profiles(profiles: list) -> bool:
+    return _atomic_write_json(DOWNLOAD_PROFILES_PATH, profiles)
+
+
+# ======================================================================
+# Stats
+# ======================================================================
+
+def get_default_stats() -> dict:
+    return {
+        "total_downloads": 0,
+        "successful": 0,
+        "failed": 0,
+        "total_bytes": 0,
+        "total_time": 0,
+        "by_website": {},
+        "by_format": {},
+        "history": [],
+    }
+
+
+def load_stats() -> dict:
+    try:
+        with open(STATS_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return get_default_stats()
+    return _normalize_stats(raw)
+
+
+def _normalize_stats(raw: Any) -> dict:
+    """Return a stats dict with every expected key present and each
+    value the right type, layering whatever the on-disk file has over
+    get_default_stats().
+
+    Without this, a stats file that's empty ({}), missing keys, or has
+    a "history" that isn't a list makes load_stats() return a malformed
+    dict, and update_stats() then raises on its first
+    `stats["total_downloads"] += 1` (KeyError) or
+    `stats["history"].append(...)` (AttributeError). Before this guard
+    existed, that exception propagated up through
+    QueueManager._complete_download on the GUI thread and skipped
+    summary_changed and _try_start_next - so a single hand-edited or
+    truncated stats file could leave the queue permanently stalled
+    after the next download finished.
+
+    Unknown extra keys are dropped (there shouldn't be any); a
+    "history" list keeps only the dict entries so a stray string or
+    null in the middle of the list doesn't break per-entry reads in
+    stats_analytics."""
+    if not isinstance(raw, dict):
+        return get_default_stats()
+    result = dict(get_default_stats())
+    for key in ("total_downloads", "successful", "failed",
+                "total_bytes", "total_time"):
+        value = raw.get(key)
+        if isinstance(value, int) and not isinstance(value, bool):
+            result[key] = value
+    for key in ("by_website", "by_format"):
+        value = raw.get(key)
+        if isinstance(value, dict):
+            result[key] = {
+                str(k): int(v) for k, v in value.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+    history = raw.get("history")
+    if isinstance(history, list):
+        result["history"] = [h for h in history if isinstance(h, dict)]
+    return result
+
+
+def save_stats(stats: dict) -> bool:
+    return _atomic_write_json(STATS_PATH, stats)
+
+
+def update_stats(success: bool, file_size: int = 0, duration: float = 0,
+                  website: str = "", fmt: str = "") -> None:
+    """Append one download event to the persistent stats log.
+
+    Phase 6 (statistics dashboard): each history row now also carries
+    "duration" and "format" so the dashboard can compute average speed
+    per website and breakdowns by format without a separate store.
+    Older rows lacking those fields are handled by stats_analytics'
+    defensive reads, so no migration is needed.
+
+    The history cap is 5000 (up from 100). Each entry is ~120 bytes, so
+    the file stays under 1 MB even at the cap - small enough to load
+    synchronously on every stats read, large enough to give the "All
+    time" range meaningful data.
+
+    The whole body is wrapped in try/except because this runs on the
+    GUI thread from QueueManager._complete_download, and a raised
+    exception here would skip summary_changed and _try_start_next and
+    leave the queue stalled after the current download finishes.
+    load_stats() is now defensive so a malformed file doesn't raise,
+    but the belt-and-braces guard means a future change to this
+    function (or an unexpected input) still can't stall the pipeline.
+    Failures are logged and swallowed."""
+    try:
+        stats = load_stats()
+        stats["total_downloads"] += 1
+        if success:
+            stats["successful"] += 1
+            stats["total_bytes"] += file_size
+            stats["total_time"] += duration
+        else:
+            stats["failed"] += 1
+        if website:
+            stats["by_website"][website] = stats["by_website"].get(website, 0) + 1
+        if fmt:
+            stats["by_format"][fmt] = stats["by_format"].get(fmt, 0) + 1
+        stats["history"].append({
+            "time": datetime.now().isoformat(),
+            "success": success,
+            "size": file_size,
+            "website": website,
+            "duration": float(duration) if duration else 0.0,
+            "format": fmt or "",
+        })
+        stats["history"] = stats["history"][-5000:]
+        save_stats(stats)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Could not update stats: {e}")
+
+
+# ======================================================================
+# Settings
+# ======================================================================
+
+def backup_config() -> bool:
+    try:
+        if CONFIG_PATH.exists():
+            shutil.copy2(CONFIG_PATH, CONFIG_BACKUP_PATH)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def restore_config_backup() -> bool:
+    try:
+        if CONFIG_BACKUP_PATH.exists():
+            shutil.copy2(CONFIG_BACKUP_PATH, CONFIG_PATH)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def migrate_settings(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    version = raw.get("schema_version", 0)
+    if not isinstance(version, int) or version < 0:
+        version = 0
+    if version < SETTINGS_SCHEMA_VERSION:
+        raw["schema_version"] = SETTINGS_SCHEMA_VERSION
+    return raw
+
+
+def load_settings() -> dict:
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return validate_settings(migrate_settings(raw))
+
+
+def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
+    validated: Dict[str, Any] = {}
+    validated["schema_version"] = SETTINGS_SCHEMA_VERSION
+
+    validated["folder"] = _str_field(
+        raw, base, "folder", str(Path.home() / "Downloads"), allow_empty=True,
+    )
+    validated["media_type"] = _enum_field(raw, base, "media_type", ("video", "audio"), "video")
+    validated["preferred_quality"] = _enum_field(
+        raw, base, "preferred_quality", VIDEO_QUALITY_PRESETS, "Best",
+    )
+    validated["container"] = _enum_field(raw, base, "container", CONTAINER_OPTIONS, "Auto")
+
+    audio_default = _field_fallback(base, "audio_format", "MP3")
+    audio_value = _raw_or_fallback(raw, base, "audio_format", "MP3")
+    if audio_value == "WebM":
+        audio_value = "Opus"
+    validated["audio_format"] = audio_value if audio_value in AUDIO_FORMAT_OPTIONS else audio_default
+
+    validated["mp3_quality"] = _enum_field(raw, base, "mp3_quality", MP3_QUALITIES, "192 kbps")
+
+    validated["download_subs"] = _bool_field(raw, base, "download_subs", False)
+    validated["include_auto_captions"] = _bool_field(raw, base, "include_auto_captions", True)
+    validated["download_thumb"] = _bool_field(raw, base, "download_thumb", False)
+    validated["dark_mode"] = _bool_field(raw, base, "dark_mode", False)
+    validated["auto_check_ytdlp_updates"] = _bool_field(raw, base, "auto_check_ytdlp_updates", True)
+    validated["auto_check_app_updates"] = _bool_field(raw, base, "auto_check_app_updates", True)
+    validated["app_update_channel"] = _enum_field(
+        raw, base, "app_update_channel", APP_UPDATE_CHANNELS, "Stable",
+    )
+    validated["last_app_update_check"] = _str_field(
+        raw, base, "last_app_update_check", "", allow_empty=True,
+    )
+    validated["last_ytdlp_update_check"] = _str_field(
+        raw, base, "last_ytdlp_update_check", "", allow_empty=True,
+    )
+    validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
+    validated["minimize_to_tray"] = _bool_field(raw, base, "minimize_to_tray", True)
+    # "" = ask each time; "mkv" = auto-switch container when a WebM
+    # output would break thumbnail embedding; "skip" = never switch,
+    # just skip the embed for that download. Empty string keeps the
+    # original ask-every-time behaviour for existing users.
+    validated["thumbnail_webm_choice"] = _str_field(
+        raw, base, "thumbnail_webm_choice", "", allow_empty=True,
+    )
+    validated["advanced_formats"] = _bool_field(raw, base, "advanced_formats", False)
+
+    validated["sub_lang"] = _str_field(raw, base, "sub_lang", "en", allow_empty=False)
+    validated["sub_format"] = _enum_field(raw, base, "sub_format", SUBTITLE_FORMAT_OPTIONS, "SRT")
+    validated["folder_structure"] = _enum_field(
+        raw, base, "folder_structure", FOLDER_STRUCTURE_OPTIONS, FOLDER_STRUCTURE_OPTIONS[0],
+    )
+    validated["max_concurrent_downloads"] = _int_field(
+        raw, base, "max_concurrent_downloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+        min_val=MIN_CONCURRENT_DOWNLOADS, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
+    )
+    validated["max_concurrent_per_domain"] = _int_field(
+        raw, base, "max_concurrent_per_domain", 2,
+        min_val=1, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
+    )
+    validated["filename_format"] = _enum_field(
+        raw, base, "filename_format", FILENAME_FORMAT_OPTIONS, "Title",
+    )
+    validated["custom_filename_template"] = _str_field(
+        raw, base, "custom_filename_template", "%(title)s.%(ext)s", allow_empty=True,
+    )
+    validated["speed_limit"] = _enum_field(
+        raw, base, "speed_limit", SPEED_LIMIT_OPTIONS, "Unlimited",
+    )
+    validated["custom_speed"] = _str_field(raw, base, "custom_speed", "", allow_empty=True)
+
+    validated["notify_on_complete"] = _bool_field(raw, base, "notify_on_complete", True)
+    validated["notify_only_when_all_done"] = _bool_field(raw, base, "notify_only_when_all_done", False)
+    validated["scheduled_start"] = _str_field(raw, base, "scheduled_start", "", allow_empty=True)
+    # R1: the absolute datetime at which the schedule fires, stored as
+    # an ISO-8601 string. Restored by main.py via
+    # queue_manager.restore_schedule_target so a restart honors the
+    # original armed time rather than recomputing one from "now" - see
+    # the docstring on that method for the overnight case this makes
+    # work. Absent from older settings files, where it defaults to ""
+    # and the pin is recomputed from "now" as if the value had just
+    # been typed.
+    validated["scheduled_start_at"] = _str_field(
+        raw, base, "scheduled_start_at", "", allow_empty=True,
+    )
+    validated["post_download_command"] = _str_field(
+        raw, base, "post_download_command", "", allow_empty=True,
+    )
+    validated["avoid_overwrite"] = _bool_field(raw, base, "avoid_overwrite", True)
+    validated["embed_metadata"] = _bool_field(raw, base, "embed_metadata", False)
+    validated["embed_chapters"] = _bool_field(raw, base, "embed_chapters", False)
+    validated["embed_thumb_in_file"] = _bool_field(raw, base, "embed_thumb_in_file", False)
+    validated["embed_subs"] = _bool_field(raw, base, "embed_subs", False)
+    validated["clip_enabled"] = _bool_field(raw, base, "clip_enabled", False)
+    validated["clip_start"] = _clip_time_field(raw, base, "clip_start", "00:00:00")
+    validated["clip_end"] = _clip_time_field(raw, base, "clip_end", "")
+    validated["clip_keyframes"] = _bool_field(raw, base, "clip_keyframes", True)
+    validated["sponsorblock"] = _bool_field(raw, base, "sponsorblock", False)
+    validated["sponsorblock_cats"] = _enum_field(
+        raw, base, "sponsorblock_cats", SPONSORBLOCK_PRESETS, SPONSORBLOCK_PRESETS[0],
+    )
+    validated["clipboard_monitor"] = _bool_field(raw, base, "clipboard_monitor", False)
+    validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
+    validated["watch_folder_path"] = _str_field(
+        raw, base, "watch_folder_path", "", allow_empty=True,
+    )
+    validated["proxy"] = _str_field(raw, base, "proxy", "", allow_empty=True)
+    validated["user_agent"] = _str_field(raw, base, "user_agent", "", allow_empty=True)
+    validated["max_retries"] = _int_field(raw, base, "max_retries", 3, min_val=0, max_val=10)
+    for setting, default in (
+        ("retry_network", True), ("retry_http", True), ("retry_timeout", True),
+        ("retry_extraction", True), ("retry_fragments", True),
+        ("retry_postprocessing", False), ("resume_partial_downloads", True),
+    ):
+        validated[setting] = _bool_field(raw, base, setting, default)
+    validated["retry_delay_seconds"] = _int_field(
+        raw, base, "retry_delay_seconds", 5, min_val=1, max_val=3600,
+    )
+    validated["auto_verify_enabled"] = _bool_field(raw, base, "auto_verify_enabled", True)
+    validated["auto_verify_max_size_mb"] = _int_field(
+        raw, base, "auto_verify_max_size_mb", 0, min_val=0, max_val=1_000_000,
+    )
+    validated["auto_verify_scope"] = _enum_field(
+        raw, base, "auto_verify_scope", VERIFY_SCOPE_OPTIONS, VERIFY_SCOPE_OPTIONS[0],
+    )
+    validated["retry_delay_schedule"] = _str_field(
+        raw, base, "retry_delay_schedule", "", allow_empty=True,
+    )
+
+    validated["aria2c_enabled"] = _bool_field(raw, base, "aria2c_enabled", False)
+    validated["aria2c_connections"] = _int_field(
+        raw, base, "aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS,
+        min_val=MIN_ARIA2C_CONNECTIONS, max_val=MAX_ARIA2C_CONNECTIONS,
+    )
+
+    validated["subdirectory_extractor"] = _bool_field(raw, base, "subdirectory_extractor", False)
+    validated["subdirectory_playlist_title"] = _bool_field(raw, base, "subdirectory_playlist_title", True)
+    validated["private_mode"] = _bool_field(raw, base, "private_mode", False)
+
+    validated["cookie_profile_id"] = _str_field(
+        raw, base, "cookie_profile_id", "", allow_empty=True,
+    )
+    validated["download_profile_id"] = _str_field(
+        raw, base, "download_profile_id", "", allow_empty=True,
+    )
+    validated["cookie_source"] = _enum_field(
+        raw, base, "cookie_source", COOKIE_SOURCE_OPTIONS, COOKIE_SOURCE_OPTIONS[0],
+    )
+    validated["cookie_file"] = _str_field(
+        raw, base, "cookie_file", "", allow_empty=True,
+    )
+
+    validated["split_chapters"] = _bool_field(raw, base, "split_chapters", False)
+    validated["force_mkv_merge"] = _bool_field(raw, base, "force_mkv_merge", False)
+
+    return validated
+
+
+def save_settings(data: dict) -> bool:
+    return _atomic_write_json(CONFIG_PATH, data)
