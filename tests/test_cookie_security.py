@@ -37,7 +37,6 @@ from unittest.mock import patch
 # Offscreen QPA so the suite runs headless; must be set before any
 # PySide6 import. setdefault so an outer environment can override.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
