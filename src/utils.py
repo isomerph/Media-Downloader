@@ -278,6 +278,47 @@ _UNKNOWN_ERROR_META = {
 }
 
 
+def _find_source_root(start: Path) -> Path:
+    """Walk up from `start` looking for the project root of a source
+    checkout. Needed because the app's Python files may live in a
+    `src/` subfolder (a standard layout) while the bundled binaries
+    (`bin/ffmpeg`, `bin/aria2c`, `deno`) live at the project root.
+
+    Search order, first hit wins:
+
+      1. The nearest ancestor containing a project marker -
+         `pyproject.toml`, `setup.py`, `setup.cfg`, or `.git`. These
+         are decisive: a real Python project almost always has one,
+         and they can't appear by accident in an ancestor directory.
+
+      2. The nearest ancestor containing a `bin/` directory, if no
+         marker was found. This covers the "I just moved the .py
+         files into src/ and haven't added a pyproject.toml yet"
+         case, which is exactly the state this repo is in.
+
+    Returns `start` unchanged when neither is found, so a script that
+    has been copied out of any project context still gets a sensible
+    answer (and `_bundled_binary` correctly reports "not found")."""
+    home = Path.home()
+    # Collect the chain from `start` upward, stopping at $HOME so we
+    # never wander into unrelated directories (e.g. a `bin/` in the
+    # user's home folder being mistaken for the project's).
+    chain = []
+    for candidate in (start, *start.parents):
+        chain.append(candidate)
+        if candidate == home:
+            break
+
+    for candidate in chain:
+        if any((candidate / marker).exists()
+               for marker in ("pyproject.toml", "setup.py", "setup.cfg", ".git")):
+            return candidate
+    for candidate in chain:
+        if (candidate / "bin").is_dir():
+            return candidate
+    return start
+
+
 def get_base_path() -> str:
     """Directory where the app's *bundled resources* live.
 
@@ -287,6 +328,11 @@ def get_base_path() -> str:
     files that ship with the app: PyInstaller puts them there, and
     nothing else reads them.
 
+    Running from source, this is the project root - not the directory
+    this file happens to live in. Under a `src/` layout (`src/utils.py`,
+    `bin/ffmpeg`), returning `src/` would make every bundled-binary
+    lookup miss. See _find_source_root for the walk-up logic.
+
     Do NOT use this to decide where to write persistent files - see
     get_app_install_dir() below for why."""
     if getattr(sys, "frozen", False):
@@ -294,7 +340,7 @@ def get_base_path() -> str:
         if meipass:
             return meipass
         return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+    return str(_find_source_root(Path(__file__).resolve().parent))
 
 
 def get_app_install_dir() -> str:
