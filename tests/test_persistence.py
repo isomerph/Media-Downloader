@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import persistence
 from persistence import (
     validate_settings, migrate_settings, migrate_queue_state, normalize_cookie_profile,
+    _json_safe_options, _history_safe_options,
 )
 
 
@@ -541,6 +542,180 @@ class MalformedStatsFileTests(unittest.TestCase):
         self.assertEqual(len(saved["history"]), 3)
         for entry in saved["history"]:
             self.assertIsInstance(entry, dict)
+
+# ===========================================================================
+# New tests for recently-added persistence logic
+# ===========================================================================
+
+class JsonSafeOptionsTests(unittest.TestCase):
+    """Tests for the queue-state JSON serializer that converts sets to
+    sorted lists and clip_range lambdas back into plain data."""
+
+    def test_converts_sets_to_sorted_lists(self):
+        result = _json_safe_options({
+            "sponsorblock_remove": {"sponsor", "intro", "outro"},
+        })
+        self.assertEqual(result["sponsorblock_remove"], ["intro", "outro", "sponsor"])
+
+    def test_converts_postprocessor_sets(self):
+        result = _json_safe_options({
+            "postprocessors": [
+                {"key": "SponsorBlock", "categories": {"sponsor", "intro"}},
+            ],
+        })
+        self.assertEqual(
+            result["postprocessors"][0]["categories"], ["intro", "sponsor"],
+        )
+
+    def test_handles_download_ranges_lambda(self):
+        result = _json_safe_options({
+            "download_ranges": lambda info, ydl: [
+                {"start_time": 10.0, "end_time": 30.0}
+            ],
+        })
+        self.assertEqual(result["clip_range"], {"start_time": 10.0, "end_time": 30.0})
+
+    def test_infinity_end_becomes_none(self):
+        result = _json_safe_options({
+            "download_ranges": lambda info, ydl: [
+                {"start_time": 10.0, "end_time": float("inf")}
+            ],
+        })
+        self.assertIsNone(result["clip_range"]["end_time"])
+
+    def test_plain_values_pass_through(self):
+        result = _json_safe_options({
+            "format": "bestvideo+bestaudio/best",
+            "noplaylist": True,
+            "retries": 0,
+        })
+        self.assertEqual(result["format"], "bestvideo+bestaudio/best")
+        self.assertTrue(result["noplaylist"])
+        self.assertEqual(result["retries"], 0)
+
+
+class HistorySafeOptionsTests(unittest.TestCase):
+    """Tests for the whitelist-based filter applied to a history entry's
+    download_options. Credentials and session-sensitive options must be
+    dropped; format/postprocessor metadata must be preserved."""
+
+    def test_only_keeps_whitelisted_keys(self):
+        result = _history_safe_options({
+            "format": "bestvideo+bestaudio/best",
+            "proxy": "http://user:pass@host",       # NOT in whitelist
+            "user_agent": "CustomUA",                # NOT in whitelist
+            "cookiefile": "/secrets/cookies.txt",   # NOT in whitelist
+            "merge_output_format": "mkv",
+            "noplaylist": True,
+        })
+        self.assertEqual(result["format"], "bestvideo+bestaudio/best")
+        self.assertEqual(result["merge_output_format"], "mkv")
+        self.assertTrue(result["noplaylist"])
+        self.assertNotIn("proxy", result)
+        self.assertNotIn("user_agent", result)
+        self.assertNotIn("cookiefile", result)
+
+    def test_preserves_postprocessors(self):
+        result = _history_safe_options({
+            "postprocessors": [
+                {"key": "EmbedThumbnail"},
+                {"key": "FFmpegMetadata", "add_chapters": True},
+            ],
+        })
+        self.assertEqual(len(result["postprocessors"]), 2)
+
+    def test_preserves_subtitle_and_sponsorblock_fields(self):
+        result = _history_safe_options({
+            "writesubtitles": True,
+            "subtitleslangs": ["en", "es"],
+            "sponsorblock_remove": {"sponsor", "intro"},
+        })
+        self.assertTrue(result["writesubtitles"])
+        self.assertEqual(result["subtitleslangs"], ["en", "es"])
+        # Set is serialized to a sorted list.
+        self.assertEqual(result["sponsorblock_remove"], ["intro", "sponsor"])
+
+    def test_creates_clip_range_from_download_ranges(self):
+        result = _history_safe_options({
+            "download_ranges": lambda info, ydl: [
+                {"start_time": 5.0, "end_time": 15.0}
+            ],
+        })
+        self.assertEqual(result["clip_range"], {"start_time": 5.0, "end_time": 15.0})
+
+
+class DownloadProfileLegacyPresetTests(unittest.TestCase):
+    """Tests for the "4K HDR" → "4K" preset rename migration. A profile
+    saved under the old name must still resolve to the same selector."""
+
+    def test_legacy_preset_aliases_to_new(self):
+        from constants import normalize_quality_preset
+        self.assertEqual(normalize_quality_preset("4K HDR"), "4K")
+
+    def test_unknown_preset_passes_through(self):
+        from constants import normalize_quality_preset
+        self.assertEqual(normalize_quality_preset("1080p H.264"), "1080p H.264")
+        self.assertEqual(normalize_quality_preset(""), "")
+
+    def test_profile_with_legacy_preset_still_resolves(self):
+        """A saved download profile with quick_preset="4K HDR" should be
+        applied by _apply_download_profile to the "4K" preset (which has
+        a valid selector), not silently fall back to "Recommended"."""
+        from constants import normalize_quality_preset, QUALITY_PRESET_MAP
+        # The exact flow from main.py:_apply_download_profile:
+        quick_preset = normalize_quality_preset("4K HDR")
+        self.assertEqual(quick_preset, "4K")
+        self.assertIn(quick_preset, QUALITY_PRESET_MAP)
+        self.assertEqual(
+            QUALITY_PRESET_MAP[quick_preset],
+            "bestvideo[height<=2160]+bestaudio/best[height<=2160]",
+        )
+
+
+class DownloadProfileNormalizationTests(unittest.TestCase):
+    """Tests for normalize_download_profile, which validates every entry
+    loaded from the on-disk profile file."""
+
+    def test_valid_profile_normalized(self):
+        from persistence import normalize_download_profile
+        result = normalize_download_profile({
+            "id": "p1", "name": "Podcast",
+            "settings": {"media_type": "audio"},
+            "destination": "/downloads/audio",
+            "quick_preset": "Audio only",
+            "format": {"quality": "160 kbps"},
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["id"], "p1")
+        self.assertEqual(result["name"], "Podcast")
+        self.assertEqual(result["destination"], "/downloads/audio")
+        self.assertEqual(result["quick_preset"], "Audio only")
+        self.assertEqual(result["format"]["quality"], "160 kbps")
+        # Schema version is stamped onto every profile.
+        self.assertIn("schema_version", result)
+
+    def test_non_dict_returns_none(self):
+        from persistence import normalize_download_profile
+        self.assertIsNone(normalize_download_profile("not a dict"))
+        self.assertIsNone(normalize_download_profile(None))
+
+    def test_missing_required_fields_returns_none(self):
+        from persistence import normalize_download_profile
+        # Missing id
+        self.assertIsNone(normalize_download_profile({"name": "X", "settings": {}}))
+        # Missing name
+        self.assertIsNone(normalize_download_profile({"id": "p1", "settings": {}}))
+        # Missing settings
+        self.assertIsNone(normalize_download_profile({"id": "p1", "name": "X"}))
+
+    def test_format_fields_default_to_empty_string(self):
+        from persistence import normalize_download_profile
+        result = normalize_download_profile({
+            "id": "p1", "name": "X", "settings": {},
+        })
+        for key in ("quality", "height", "bitrate", "vbr", "selector",
+                    "fps", "vcodec", "acodec", "format_id"):
+            self.assertEqual(result["format"][key], "")
 
 if __name__ == "__main__":
     unittest.main()

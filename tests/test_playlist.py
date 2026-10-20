@@ -216,13 +216,22 @@ class UrlPreviewProxyTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_dialog_passes_proxy_to_batch(self):
+        # URLPreviewDialog does NOT call _preview_url_batch directly -
+        # it passes it as the first positional argument to
+        # run_in_background, which is what actually invokes it on the
+        # worker thread. Patching _preview_url_batch therefore replaces
+        # a name that is only ever handed to run_in_background, and the
+        # mock's .call_args stays None. Patch run_in_background instead
+        # and assert on the function, URL list, and proxy it received.
         from dialogs import URLPreviewDialog
-        with patch("dialogs._preview_url_batch") as batch:
+        import dialogs as dialogs_module
+        with patch("dialogs.run_in_background") as run:
             URLPreviewDialog(["https://a.test/x"], proxy="http://p.example:8080")
-        args, kwargs = batch.call_args
-        # First positional is the URL list, second is the proxy.
-        self.assertEqual(args[0], ["https://a.test/x"])
-        self.assertEqual(args[1], "http://p.example:8080")
+        args, kwargs = run.call_args
+        # run_in_background(fn, urls, proxy, on_done=...)
+        self.assertIs(args[0], dialogs_module._preview_url_batch)
+        self.assertEqual(args[1], ["https://a.test/x"])
+        self.assertEqual(args[2], "http://p.example:8080")
 
 if __name__ == "__main__":
     unittest.main()

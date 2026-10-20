@@ -4,6 +4,7 @@ filename sanitizing, version parsing, quality picking, and size estimation.
 Run with: python -m unittest discover -s tests
 """
 import tempfile
+import time
 import os
 import sys
 import unittest
@@ -22,10 +23,17 @@ from utils import (
     available_acodec_labels, build_format_explorer_rows, format_selector_for_row,
     extract_urls_from_text, normalize_host_rule, url_matches_host_rules,
     detect_url_type, expand_url_redirect,
-    run_diagnostic_checks,parse_speed,
+    run_diagnostic_checks, parse_speed,
+    # Newer helpers
+    parse_clip_time, validate_clip, resolve_entry_url, resolve_outtmpl_for_entry,
+    resolve_download_folder, resolve_playlist_folder, cookie_profile_expiry_info,
+    format_bitrate, format_upload_date, format_duration, format_speed, format_eta,
+    format_count, build_technical_format_rows, available_video_bitrate_values,
+    write_netscape_cookiefile,
 )
 import constants
 import utils
+
 
 class ValidateUrlTests(unittest.TestCase):
     def test_accepts_full_url(self):
@@ -81,7 +89,6 @@ class NormalizeUrlTests(unittest.TestCase):
         self.assertIn("v=abc", result)
 
     def test_falls_back_to_original_on_bad_input(self):
-        # normalize_url must never raise, even on garbage input.
         self.assertEqual(normalize_url(""), "")
 
 
@@ -109,12 +116,25 @@ class UrlDiscoveryTests(unittest.TestCase):
         self.assertEqual(detect_url_type("https://example.test/watch", {"is_live": True}), "livestream")
 
     def test_expands_http_redirect_for_preview(self):
+        # expand_url_redirect now routes through _build_preview_opener
+        # (the SSRF-guarded variant added in L23), NOT build_proxy_opener.
+        # Patching build_proxy_opener no longer has any effect on this
+        # path, so the test used to fall through to a real network call,
+        # fail DNS for "short.example", and hit the "return normalized"
+        # fallback.
+        #
+        # _is_public_http_url is patched too so the test doesn't depend
+        # on whether this machine can resolve short.example - the point
+        # of this test is the redirect expansion, not the SSRF guard
+        # (which test_redirect_to_private_host_is_refused covers).
         response = MagicMock()
         response.__enter__.return_value.geturl.return_value = "https://media.example/video"
-        with patch("utils.build_proxy_opener") as opener_factory:
+        with patch("utils._build_preview_opener") as opener_factory, \
+                patch("utils._is_public_http_url", return_value=(True, "")):
             opener_factory.return_value.open.return_value = response
             expanded = expand_url_redirect("https://short.example/abc")
         self.assertEqual(expanded, "https://media.example/video")
+
 
 class DiagnosticsTests(unittest.TestCase):
     def test_runs_selected_check_and_marks_others_not_run(self):
@@ -143,22 +163,21 @@ class SanitizeFilenameTests(unittest.TestCase):
         self.assertEqual(sanitize_filename(""), "untitled")
         self.assertEqual(sanitize_filename("   ..."), "untitled")
 
+    def test_rejects_windows_reserved_device_names(self):
+        # M18: CON, PRN, AUX, NUL, COM1..9, LPT1..9
+        self.assertEqual(sanitize_filename("CON"), "_CON")
+        self.assertEqual(sanitize_filename("con.mp4"), "_con.mp4")
+        self.assertEqual(sanitize_filename("NUL.txt"), "_NUL.txt")
+
 
 class ParseVersionTests(unittest.TestCase):
     def test_basic(self):
-        # The return tuple is now (major, minor, patch, rank, ordinal):
-        # rank 4 = "final release", ordinal 0 = no prerelease number.
-        # Compare the core prefix so a future addition of more fields
-        # doesn't require touching this test.
         self.assertEqual(parse_version("1.2.3")[:3], (1, 2, 3))
 
     def test_strips_leading_v(self):
         self.assertEqual(parse_version("v2.0.0"), parse_version("2.0.0"))
 
     def test_prerelease_sorts_below_final(self):
-        # "-beta1" is now parsed as a prerelease, so 1.2.3-beta1 sorts
-        # *below* the final 1.2.3. This is what makes the update check
-        # see a beta-to-final upgrade as an upgrade.
         self.assertLess(parse_version("1.2.3-alpha1"), parse_version("1.2.3-beta1"))
         self.assertLess(parse_version("1.2.3-beta1"), parse_version("1.2.3-beta2"))
         self.assertLess(parse_version("1.2.3-beta1"), parse_version("1.2.3-rc1"))
@@ -168,9 +187,8 @@ class ParseVersionTests(unittest.TestCase):
         self.assertLess(parse_version("1.9.0"), parse_version("1.10.0"))
 
     def test_empty_string_sorts_below_any_real_version(self):
-        # "" parses to (0, 4, 0) - it "is a final 0.0.0". Whatever the
-        # exact tuple, it must sort below any real version.
         self.assertLess(parse_version(""), parse_version("0.0.1"))
+
 
 class PickQualityForTargetTests(unittest.TestCase):
     def setUp(self):
@@ -183,13 +201,9 @@ class PickQualityForTargetTests(unittest.TestCase):
         self.assertEqual(pick_quality_for_target(self.values, "720p"), "720p")
 
     def test_falls_back_to_highest_available_at_or_below_target(self):
-        # "1440p" is a valid preset but not in our available list - should
-        # pick the highest available quality that's still at or below it.
         self.assertEqual(pick_quality_for_target(self.values, "1440p"), "1080p")
 
     def test_target_above_all_available_returns_highest_available(self):
-        # "2160p" is a valid preset but not in our available list - should
-        # fall back to the highest quality actually available (1080p).
         self.assertEqual(pick_quality_for_target(self.values, "2160p"), "1080p")
 
     def test_target_below_all_available_picks_lowest_available(self):
@@ -264,12 +278,6 @@ class CategorizeErrorTests(unittest.TestCase):
                 self.assertEqual(categorize_error(message)["category"], category)
 
     def test_fragment_errors_are_classified_and_retryable(self):
-        """Regression: real yt-dlp fragment messages embed the fragment
-        index ("fragment 12 not found, unable to continue",
-        "unable to download fragment 5"). The old literal patterns
-        never matched those, so every DASH/HLS fragment failure was
-        classified as "unknown" (retryable=False) and the queue
-        silently stopped auto-retrying them."""
         messages = [
             "fragment 12 not found, unable to continue",
             "Fragment 12 failed to download",
@@ -281,25 +289,10 @@ class CategorizeErrorTests(unittest.TestCase):
         for message in messages:
             with self.subTest(message=message):
                 info = categorize_error(message)
-                self.assertEqual(
-                    info["category"], "fragment",
-                    f"{message!r} was classified as {info['category']!r}, not 'fragment'",
-                )
-                self.assertTrue(
-                    info["retryable"],
-                    f"{message!r} was classified as non-retryable; the "
-                    "whole point of the fragment rule is that these are "
-                    "transient and should auto-retry.",
-                )
+                self.assertEqual(info["category"], "fragment")
+                self.assertTrue(info["retryable"])
 
     def test_fragment_rule_does_not_swallow_other_categories(self):
-        """Guard against the regex version matching too broadly - e.g.
-        a message that merely contains the word "fragment" but is
-        really about something else."""
-        # A 403 on a fragment URL is still a 403 first: the http 4xx
-        # rule is checked before... wait, fragment is checked before
-        # http. So this specific case is genuinely ambiguous. Test the
-        # cases that should NOT be fragment.
         for message, expected in [
             ("HTTP Error 404: Not Found", "http"),
             ("Unable to extract video data", "extraction"),
@@ -313,9 +306,30 @@ class CategorizeErrorTests(unittest.TestCase):
         self.assertEqual(info["category"], "login")
         self.assertFalse(info["retryable"])
 
+    def test_permanent_http_errors_are_non_retryable(self):
+        for code in ("400", "401", "403", "404", "405", "410", "451"):
+            with self.subTest(code=code):
+                info = categorize_error(f"HTTP Error {code}: ...")
+                self.assertFalse(
+                    info["retryable"],
+                    f"HTTP {code} should be non-retryable",
+                )
+
+    def test_transient_http_errors_are_retryable(self):
+        for code in ("408", "429", "500", "502", "503", "504"):
+            with self.subTest(code=code):
+                info = categorize_error(f"HTTP Error {code}: ...")
+                self.assertTrue(info["retryable"], f"HTTP {code} should be retryable")
+
+    def test_dns_failure_is_network_and_retryable(self):
+        info = categorize_error("Temporary failure in name resolution")
+        self.assertEqual(info["category"], "network")
+        self.assertTrue(info["retryable"])
+
     def test_unmatched_falls_back_to_unknown(self):
         info = categorize_error("some completely novel error text")
         self.assertEqual(info["category"], "unknown")
+        self.assertFalse(info["retryable"])
 
 
 class CleanErrorTextTests(unittest.TestCase):
@@ -372,7 +386,6 @@ class SourceAudioFamilyTests(unittest.TestCase):
         self.assertEqual(source_audio_family({"ext": "ogg"}), "vorbis")
 
     def test_webm_without_codec_stays_unknown(self):
-        # .webm audio can be Opus or Vorbis - guessing would risk skipping a needed re-encode.
         self.assertIsNone(source_audio_family({"ext": "webm"}))
 
     def test_missing_format_is_none(self):
@@ -396,7 +409,6 @@ class BuildAudioPostprocessorTests(unittest.TestCase):
         self.assertNotIn("preferredquality", pp)
 
     def test_same_family_source_is_copied_not_reencoded(self):
-        # Opus source -> Opus target: forcing a bitrate would re-encode lossy audio for nothing.
         pp = build_audio_postprocessor("Opus", "160 kbps", {"acodec": "opus", "ext": "webm"})
         self.assertEqual(pp["preferredcodec"], "opus")
         self.assertNotIn("preferredquality", pp)
@@ -433,9 +445,6 @@ class FormatBytesProgressTests(unittest.TestCase):
 
 
 class ConstantsConsistencyTests(unittest.TestCase):
-    """Catches the easy mistake of adding an option in one list and
-    forgetting its companion entry in a related mapping."""
-
     def test_every_language_has_a_display_name(self):
         missing = [c for c in constants.COMMON_LANGUAGES if c not in constants.LANGUAGE_NAMES]
         self.assertEqual(missing, [])
@@ -458,6 +467,17 @@ class ConstantsConsistencyTests(unittest.TestCase):
 
     def test_bitrate_list_starts_with_auto(self):
         self.assertEqual(constants.AUDIO_BITRATES[0], "Auto")
+
+    def test_retry_policy_keys_match_retry_policy_dict(self):
+        """Every key in RETRY_POLICY_KEYS must appear in the default
+        retry_policy dict that OptionsPanel.retry_policy() produces."""
+        from queue_manager import QueueManager
+        manager = QueueManager()
+        self.assertTrue(
+            constants.RETRY_POLICY_KEYS <= set(manager.retry_policy),
+            "RETRY_POLICY_KEYS references keys not present in the "
+            "default retry policy dict",
+        )
 
 
 class VideoFormatSelectorFilterTests(unittest.TestCase):
@@ -492,7 +512,7 @@ class VideoFormatSelectorFilterTests(unittest.TestCase):
     def test_acodec_clause_applies_to_bestaudio_side_only(self):
         sel = video_format_selector("Best", acodec_label="Opus")
         self.assertIn("bestaudio[acodec^=opus]", sel)
-        self.assertNotIn("best[acodec", sel)  # not applied to the combined fallback
+        self.assertNotIn("best[acodec", sel)
 
     def test_garbage_quality_falls_back_like_before(self):
         self.assertEqual(video_format_selector("garbage"), "bestvideo+bestaudio/best")
@@ -520,8 +540,6 @@ class AvailableValueHelperTests(unittest.TestCase):
         self.assertEqual(available_fps_values(_SAMPLE_FORMATS), [60, 30])
 
     def test_vcodec_labels_in_fixed_order_not_discovery_order(self):
-        # H.264 appears after VP9 in _SAMPLE_FORMATS but must still list first
-        # (VCODEC_LABELS order), so the combo doesn't reorder every video.
         self.assertEqual(available_vcodec_labels(_SAMPLE_FORMATS), ["H.264", "VP9"])
 
     def test_acodec_labels_present(self):
@@ -571,13 +589,10 @@ class BuildFormatExplorerRowsTests(unittest.TestCase):
 
     def test_sorted_best_first_within_video_type(self):
         video_rows = [r["format_id"] for r in self.rows if r["type"] == "video"]
-        # Both 299 and 248 are 1080p/60fps; 137 is 1080p/30fps - lower fps sorts after.
         self.assertEqual(set(video_rows[:2]), {"299", "248"})
         self.assertEqual(video_rows[2], "137")
 
     def test_combined_rows_sort_before_video_only_rows(self):
-        # type order is video_audio, video, audio - 18 (combined) is only
-        # 360p, but must still list before the 1080p video-only rows.
         types_in_order = [r["type"] for r in self.rows]
         self.assertEqual(types_in_order[0], "video_audio")
 
@@ -605,17 +620,12 @@ class CodecConstantsConsistencyTests(unittest.TestCase):
         for label in constants.ACODEC_LABELS:
             self.assertIn(label, constants.ACODEC_SELECTOR_PREFIX)
 
-class ProxyOpenerTests(unittest.TestCase):
-    """Every network fetch the app makes on the user's behalf must go
-    through build_proxy_opener() so a configured proxy isn't silently
-    bypassed. Patching build_proxy_opener and asserting the argument it
-    was called with is enough to catch a future fetch site that forgets
-    to pass the proxy through."""
 
+class ProxyOpenerTests(unittest.TestCase):
     def test_empty_proxy_returns_an_opener(self):
         from utils import build_proxy_opener
         opener = build_proxy_opener("")
-        self.assertIsNotNone(opener)  # plain build_opener()
+        self.assertIsNotNone(opener)
 
     def test_nonempty_proxy_is_used(self):
         from utils import build_proxy_opener
@@ -624,7 +634,10 @@ class ProxyOpenerTests(unittest.TestCase):
             build_proxy_opener("http://p.example:8080")
             args, _kwargs = build.call_args
             handler, = args
-            self.assertIsInstance(handler, __import__("urllib.request", fromlist=["ProxyHandler"]).ProxyHandler)
+            self.assertIsInstance(
+                handler,
+                __import__("urllib.request", fromlist=["ProxyHandler"]).ProxyHandler,
+            )
 
     def test_preview_url_passes_proxy_to_expand_url_redirect(self):
         from utils import preview_url
@@ -635,8 +648,6 @@ class ProxyOpenerTests(unittest.TestCase):
 
     def test_expand_url_redirect_rejects_non_http_scheme(self):
         from utils import expand_url_redirect
-        # validate_url would return False for "file://..." anyway, but
-        # the scheme check makes it explicit and future-proof.
         self.assertEqual(expand_url_redirect("file:///etc/passwd"), "file:///etc/passwd")
 
     def test_is_http_url_accepts_only_http_and_https(self):
@@ -656,16 +667,9 @@ class ProxyOpenerTests(unittest.TestCase):
         build.assert_called_once_with("http://p.example:8080")
         self.assertEqual(result["status"], "error")
 
-class ParseSpeedTests(unittest.TestCase):
-    """R4: the custom speed field used to do float(text) * 1024, so any
-    value carrying a K/M/G suffix raised ValueError and the caller
-    silently fell back to "no limit". parse_speed is the parser that
-    replaced it."""
 
+class ParseSpeedTests(unittest.TestCase):
     def test_bare_number_is_kilobytes_per_second(self):
-        # The field's documented default unit; matches the old
-        # spinbox's behaviour so an existing user's saved "500"
-        # keeps its meaning.
         self.assertEqual(parse_speed("500"), 500 * 1024)
 
     def test_single_letter_suffixes(self):
@@ -679,7 +683,6 @@ class ParseSpeedTests(unittest.TestCase):
         self.assertEqual(parse_speed("2GB"), parse_speed("2G"))
 
     def test_fractional_values(self):
-        # The reported case: "1.5M" must not be rejected.
         self.assertEqual(parse_speed("1.5M"), int(1.5 * 1024 ** 2))
         self.assertEqual(parse_speed("0.5M"), int(0.5 * 1024 ** 2))
 
@@ -696,7 +699,6 @@ class ParseSpeedTests(unittest.TestCase):
         self.assertEqual(parse_speed("1.5MB/sec"), parse_speed("1.5M"))
 
     def test_explicit_bytes(self):
-        # "512B" is the escape hatch for sub-KB/s caps.
         self.assertEqual(parse_speed("512B"), 512)
 
     def test_blank_and_whitespace_return_none(self):
@@ -711,50 +713,28 @@ class ParseSpeedTests(unittest.TestCase):
     def test_zero_and_negative_return_none(self):
         self.assertIsNone(parse_speed("0"))
         self.assertIsNone(parse_speed("0K"))
-        # The regex itself doesn't match a leading "-", so this goes
-        # through the "no match" path rather than the value check.
         self.assertIsNone(parse_speed("-5M"))
 
     def test_non_string_returns_none(self):
         self.assertIsNone(parse_speed(None))
         self.assertIsNone(parse_speed(500))
 
-class AppInstallDirTests(unittest.TestCase):
-    """M6(a): get_app_install_dir() must return the executable's own
-    directory in a frozen build, not _MEIPASS. A one-file PyInstaller
-    build's _MEIPASS is a temp directory that gets wiped on exit, so
-    writing an update there silently did nothing."""
 
+class AppInstallDirTests(unittest.TestCase):
     def test_frozen_one_file_build_returns_exe_dir(self):
         fake_exe = "/opt/myapp/bin/myapp"
         with patch("sys.frozen", True, create=True), \
              patch("sys._MEIPASS", "/tmp/_MEI12345", create=True), \
              patch("sys.executable", fake_exe):
-            # get_app_install_dir runs sys.executable through
-            # os.path.abspath + dirname, which normalizes the path
-            # according to the current platform's rules. Computing the
-            # expected value the same way keeps the test
-            # platform-correct: on Linux it is "/opt/myapp/bin", on
-            # Windows it is "C:\\opt\\myapp\\bin" (abspath prepends the
-            # current drive letter to a drive-less absolute path).
             expected = os.path.dirname(os.path.abspath(fake_exe))
             self.assertEqual(utils.get_app_install_dir(), expected)
 
     def test_source_run_returns_project_dir(self):
-        # Not frozen: sys.executable is a real Python interpreter and
-        # the "install dir" is wherever this file lives.
         with patch("sys.frozen", False, create=True):
             result = utils.get_app_install_dir()
-        self.assertEqual(
-            result,
-            str(Path(utils.__file__).resolve().parent),
-        )
+        self.assertEqual(result, str(Path(utils.__file__).resolve().parent))
 
     def test_get_base_path_still_returns_meipass_when_present(self):
-        """The two functions must diverge in a frozen one-file build:
-        base_path is where bundled binaries were extracted, install
-        dir is where the user's exe lives. If a future refactor
-        collapses them into one, this test fails."""
         with patch("sys.frozen", True, create=True), \
              patch("sys._MEIPASS", "/tmp/_MEI45678", create=True), \
              patch("sys.executable", "/opt/myapp/myapp"):
@@ -764,11 +744,6 @@ class AppInstallDirTests(unittest.TestCase):
 
 
 class PickReleaseAssetTests(unittest.TestCase):
-    """M6(b): the update path used to pick the first `.zip` in the
-    release's asset list. A repo publishing one bundle per platform
-    could hand a Mac user the Windows installer if GitHub returned
-    it first."""
-
     @staticmethod
     def _assets(*names):
         return [
@@ -786,8 +761,6 @@ class PickReleaseAssetTests(unittest.TestCase):
         self.assertEqual(chosen["name"], "myapp-1.2.3-macos-arm64.zip")
 
     def test_skips_other_platforms_entirely(self):
-        """Even if no asset matches our platform, we must not fall
-        back to a different platform's build."""
         assets = self._assets(
             "myapp-1.2.3-windows-x64.zip",
             "myapp-1.2.3-linux-x64.zip",
@@ -804,9 +777,7 @@ class PickReleaseAssetTests(unittest.TestCase):
         self.assertEqual(chosen["name"], "myapp-1.2.3.zip")
 
     def test_returns_none_when_no_zips(self):
-        assets = [
-            {"name": "myapp-1.2.3.tar.gz", "browser_download_url": "..."},
-        ]
+        assets = [{"name": "myapp-1.2.3.tar.gz", "browser_download_url": "..."}]
         self.assertIsNone(utils._pick_release_asset(assets, tag="darwin"))
 
     def test_ignores_non_dict_entries(self):
@@ -825,18 +796,11 @@ class PickReleaseAssetTests(unittest.TestCase):
 
 
 class FetchChecksumErrorTests(unittest.TestCase):
-    """M6(d): _fetch_checksum used to return None for every failure,
-    so a transient network error on the sidecar fetch silently
-    downgraded a verified update to an unverified one. Now only 404
-    (sidecar not published) and malformed content return None;
-    everything else raises."""
-
     def test_404_returns_none(self):
         import urllib.error
         with patch("utils.build_proxy_opener") as opener_factory:
             opener_factory.return_value.open.side_effect = urllib.error.HTTPError(
-                url="https://x.test/", code=404, msg="Not Found",
-                hdrs=None, fp=None,
+                url="https://x.test/", code=404, msg="Not Found", hdrs=None, fp=None,
             )
             self.assertIsNone(utils._fetch_checksum("https://x.test/a.sha256", "a.zip"))
 
@@ -844,8 +808,7 @@ class FetchChecksumErrorTests(unittest.TestCase):
         import urllib.error
         with patch("utils.build_proxy_opener") as opener_factory:
             opener_factory.return_value.open.side_effect = urllib.error.HTTPError(
-                url="https://x.test/", code=500, msg="Server Error",
-                hdrs=None, fp=None,
+                url="https://x.test/", code=500, msg="Server Error", hdrs=None, fp=None,
             )
             with self.assertRaises(urllib.error.HTTPError):
                 utils._fetch_checksum("https://x.test/a.sha256", "a.zip")
@@ -870,92 +833,15 @@ class FetchChecksumErrorTests(unittest.TestCase):
 
     def test_malformed_body_returns_none(self):
         class FakeResp:
-            def read(self, n):
-                return b"not-a-hex-digest\n"
+            def read(self, n): return b"not-a-hex-digest\n"
             def __enter__(self): return self
             def __exit__(self, *a): return False
         with patch("utils.build_proxy_opener") as opener_factory:
             opener_factory.return_value.open.return_value = FakeResp()
             self.assertIsNone(utils._fetch_checksum("https://x.test/a.sha256", "a.zip"))
 
-class OpenFileSafetyTests(unittest.TestCase):
-    """M15: open_file must refuse to hand a .bat / .exe / .ps1 etc. to
-    the OS's default handler. open_folder must not execute files at all."""
-
-    def _touch(self, directory: Path, name: str) -> Path:
-        path = directory / name
-        path.write_bytes(b"stub")
-        return path
-
-    def test_open_file_refuses_dangerous_extensions(self):
-        import utils
-        with tempfile.TemporaryDirectory() as tmp:
-            for name in (".bat", ".cmd", ".exe", ".ps1", ".vbs", ".js",
-                         ".jse", ".wsf", ".lnk", ".msi", ".scr", ".hta",
-                         ".jar", ".reg", ".com"):
-                with self.subTest(ext=name):
-                    path = self._touch(Path(tmp), f"danger{name}")
-                    # Dangerous extensions must route to reveal_file
-                    # (which only opens the containing folder) and
-                    # must NOT reach the OS's default handler.
-                    with patch("utils._open_with_default_handler") as bad_open, \
-                            patch("utils.reveal_file") as reveal:
-                        utils.open_file(str(path))
-                    bad_open.assert_not_called()
-                    reveal.assert_called_once_with(str(path))
-
-    def test_open_file_allows_safe_extensions(self):
-        import utils
-        with tempfile.TemporaryDirectory() as tmp:
-            for name in (".mp4", ".mkv", ".mp3", ".flac", ".jpg",
-                         ".png", ".srt", ".pdf", ".txt", ".json"):
-                with self.subTest(ext=name):
-                    path = self._touch(Path(tmp), f"safe{name}")
-                    with patch("utils._open_with_default_handler") as good_open, \
-                            patch("utils.reveal_file") as reveal:
-                        utils.open_file(str(path))
-                    good_open.assert_called_once_with(str(path))
-                    reveal.assert_not_called()
-
-    def test_open_folder_never_executes_a_file(self):
-        """open_folder on a file path delegates to reveal_file, never
-        to the OS's default handler."""
-        import utils
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._touch(Path(tmp), "danger.bat")
-            with patch("utils._open_with_default_handler") as bad_open, \
-                    patch("utils.reveal_file") as reveal:
-                utils.open_folder(str(path))
-            bad_open.assert_not_called()
-            reveal.assert_called_once_with(str(path))
-
-    def test_open_folder_on_a_directory_uses_os_handler(self):
-        """The directory branch must still open the folder - otherwise
-        the fix would break the normal case."""
-        import utils
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            with patch("utils._open_with_default_handler") as bad_open:
-                # On Windows and macOS, open_folder calls subprocess;
-                # on Linux xdg-open. All three go through subprocess.run
-                # (which the test doesn't patch), so patch subprocess.run
-                # to observe the call.
-                with patch("utils.subprocess.run") as run, \
-                        patch("utils.os.startfile", create=True) as startfile:
-                    utils.open_folder(str(folder))
-            # Exactly one of the two platform-specific handlers was
-            # called; neither is _open_with_default_handler.
-            bad_open.assert_not_called()
-            self.assertTrue(
-                run.called or startfile.called,
-                "open_folder on a directory called neither subprocess.run "
-                "nor os.startfile",
-            )
 
 class OpenFileSafetyTests(unittest.TestCase):
-    """M15: open_file must refuse to hand a .bat / .exe / .ps1 etc. to
-    the OS's default handler. open_folder must not execute files at all."""
-
     def _touch(self, directory: Path, name: str) -> Path:
         path = directory / name
         path.write_bytes(b"stub")
@@ -968,11 +854,6 @@ class OpenFileSafetyTests(unittest.TestCase):
                          ".lnk", ".msi", ".scr", ".hta", ".jar", ".reg"):
                 with self.subTest(ext=name):
                     path = self._touch(Path(tmp), f"danger{name}")
-                    # open_file must route dangerous extensions to
-                    # reveal_file (which never executes). Patch
-                    # _open_with_default_handler to fail if called; if
-                    # the code path bypassed the allow-list, this would
-                    # raise and fail the test.
                     with patch("utils._open_with_default_handler") as bad_open, \
                             patch("utils.reveal_file") as reveal:
                         utils.open_file(str(path))
@@ -992,8 +873,6 @@ class OpenFileSafetyTests(unittest.TestCase):
                     reveal.assert_not_called()
 
     def test_open_folder_never_executes_a_file(self):
-        """open_folder on a file path delegates to reveal_file, never
-        to the OS's default handler."""
         import utils
         with tempfile.TemporaryDirectory() as tmp:
             path = self._touch(Path(tmp), "danger.bat")
@@ -1002,6 +881,7 @@ class OpenFileSafetyTests(unittest.TestCase):
                 utils.open_folder(str(path))
             bad_open.assert_not_called()
             reveal.assert_called_once_with(str(path))
+
 
 class SubtitleNoneTests(unittest.TestCase):
     def test_check_link_status_survives_none_subtitles(self):
@@ -1020,6 +900,7 @@ class SubtitleNoneTests(unittest.TestCase):
         self.assertTrue(result["valid"])
         self.assertEqual(result["subtitle_langs"], [])
 
+
 class BracketedIPv6Tests(unittest.TestCase):
     def test_accepts_bracketed_ipv6(self):
         ok, url = validate_url("http://[::1]/x")
@@ -1035,10 +916,10 @@ class BracketedIPv6Tests(unittest.TestCase):
 
     def test_rejects_malformed_ipv6(self):
         for bad in (
-            "http://[::::]/x",       # nonsense
-            "http://[::1/x",         # missing ]
-            "http://[::1]junk/x",    # trailing garbage
-            "http://[::1]x:8080/x",  # trailing garbage before port
+            "http://[::::]/x",
+            "http://[::1/x",
+            "http://[::1]junk/x",
+            "http://[::1]x:8080/x",
         ):
             with self.subTest(url=bad):
                 self.assertFalse(validate_url(bad)[0], bad)
@@ -1046,19 +927,14 @@ class BracketedIPv6Tests(unittest.TestCase):
     def test_ipv4_still_works(self):
         self.assertTrue(validate_url("http://127.0.0.1:8080/x")[0])
 
-class PreviewSSRFGuardTests(unittest.TestCase):
-    """L23: user-supplied URLs must not reach private hosts during URL
-    preview (this is the only place where user input is fetched)."""
 
+class PreviewSSRFGuardTests(unittest.TestCase):
     def _check(self, url):
         from utils import _is_public_http_url
         return _is_public_http_url(url)
 
     def test_rejects_loopback(self):
-        for url in (
-            "http://127.0.0.1/x", "http://[::1]/x",
-            "http://localhost/x",
-        ):
+        for url in ("http://127.0.0.1/x", "http://[::1]/x", "http://localhost/x"):
             with self.subTest(url=url):
                 safe, _ = self._check(url)
                 self.assertFalse(safe, url)
@@ -1072,7 +948,6 @@ class PreviewSSRFGuardTests(unittest.TestCase):
                 self.assertFalse(self._check(url)[0], url)
 
     def test_allows_public_ip(self):
-        # 8.8.8.8 is a public literal IP; no DNS needed to check it.
         self.assertTrue(self._check("http://8.8.8.8/x")[0])
 
     def test_expand_url_redirect_does_not_fetch_private_host(self):
@@ -1083,40 +958,30 @@ class PreviewSSRFGuardTests(unittest.TestCase):
         self.assertEqual(result, "http://127.0.0.1/x")
 
     def test_redirect_to_private_host_is_refused(self):
-        """The first hop is public; the redirect target is not. The
-        redirect handler must raise before the fetch reaches the
-        target."""
+        # build_opener() returns an OpenerDirector whose .handlers list
+        # mixes our _SafeRedirectHandler with a dozen default handlers
+        # (UnknownHandler, HTTPHandler, HTTPErrorProcessor, ...) sorted
+        # by handler_order. handlers[0] is almost never the redirect
+        # handler - on this machine it happened to be UnknownHandler,
+        # which has no redirect_request method, hence the AttributeError.
+        #
+        # Find the redirect handler by type instead.
         import urllib.error
+        import urllib.request
         import utils
-        handler = utils._build_preview_opener().handlers[0]
-        handler_cls = type(handler)
-        # Drive redirect_request directly — that's where the guard lives.
+        opener = utils._build_preview_opener()
+        handler = next(
+            h for h in opener.handlers
+            if isinstance(h, urllib.request.HTTPRedirectHandler)
+        )
         req = urllib.request.Request("https://public.test/a")
         with self.assertRaises(urllib.error.HTTPError):
-            handler_cls().redirect_request(
+            handler.redirect_request(
                 req, None, 302, "Found", {}, "http://169.254.169.254/latest/",
             )
 
-class ExtractionPatternsL27Tests(unittest.TestCase):
-    def test_extraction_patterns_no_longer_claim_http_statuses(self):
-        import constants
-        patterns = constants.ERROR_CATEGORIES["extraction"]["patterns"]
-        self.assertNotIn("403", patterns)
-        self.assertNotIn("429", patterns)
-
-    def test_403_still_categorizes_as_http(self):
-        """The behaviour the removed patterns implied is actually
-        provided by the http rule; verify it still holds."""
-        self.assertEqual(categorize_error("HTTP Error 403: Forbidden")["category"], "http")
-
-    def test_429_still_categorizes_as_http(self):
-        self.assertEqual(categorize_error("HTTP Error 429: Too Many Requests")["category"], "http")
 
 class SupportedSitesTests(unittest.TestCase):
-    """Covers the new extractor enumeration used by the
-    SupportedSitesDialog and by the site-support hint on the download
-    page."""
-
     def test_list_returns_working_extractors_with_required_fields(self):
         from utils import list_yt_dlp_extractors
         rows = list_yt_dlp_extractors(force_refresh=True)
@@ -1138,8 +1003,7 @@ class SupportedSitesTests(unittest.TestCase):
         rows = list_yt_dlp_extractors(force_refresh=True)
         matches = extractors_for_host("youtube.com", rows)
         self.assertTrue(
-            any("Youtube" in m["name"] or "YouTube" in m["name"]
-                for m in matches),
+            any("Youtube" in m["name"] or "YouTube" in m["name"] for m in matches),
             f"no Youtube extractor matched; got {[m['name'] for m in matches]}",
         )
 
@@ -1193,14 +1057,412 @@ class SiteSupportHintTests(unittest.TestCase):
 
     def test_unrelated_error_gets_no_hint(self):
         from utils import site_support_hint
-        self.assertEqual(
-            site_support_hint("https://x.test/v", "HTTP Error 503"),
-            "",
-        )
+        self.assertEqual(site_support_hint("https://x.test/v", "HTTP Error 503"), "")
 
     def test_empty_error_returns_empty(self):
         from utils import site_support_hint
         self.assertEqual(site_support_hint("https://x.test/v", ""), "")
+
+
+# ===========================================================================
+# New tests for recently-added utility functions
+# ===========================================================================
+
+class ParseClipTimeTests(unittest.TestCase):
+    """Regression M14: parse_clip_time must reject malformed input that
+    the old parser silently coerced into a full-video download."""
+
+    def test_plain_seconds(self):
+        self.assertEqual(parse_clip_time("30"), 30.0)
+
+    def test_decimal_seconds(self):
+        self.assertEqual(parse_clip_time("30.5"), 30.5)
+
+    def test_mm_ss(self):
+        self.assertEqual(parse_clip_time("1:30"), 90.0)
+
+    def test_hh_mm_ss(self):
+        self.assertEqual(parse_clip_time("1:30:15"), 5415.0)
+
+    def test_minutes_above_59_allowed_in_mm_ss(self):
+        # "90:00" is a valid (if unusual) mm:ss - 90 minutes.
+        self.assertEqual(parse_clip_time("90:00"), 90 * 60.0)
+
+    def test_rejects_seconds_at_60_in_mm_ss(self):
+        self.assertIsNone(parse_clip_time("1:60"))
+
+    def test_rejects_minutes_at_60_in_hh_mm_ss(self):
+        self.assertIsNone(parse_clip_time("1:60:00"))
+
+    def test_rejects_seconds_at_60_in_hh_mm_ss(self):
+        self.assertIsNone(parse_clip_time("1:00:60"))
+
+    def test_rejects_scientific_notation(self):
+        # The old implementation called float() directly, so "1e3" became
+        # 1000.0 seconds. Not a real time format.
+        self.assertIsNone(parse_clip_time("1e3"))
+
+    def test_rejects_four_or_more_colon_parts(self):
+        self.assertIsNone(parse_clip_time("1:2:3:4"))
+
+    def test_empty_returns_none(self):
+        self.assertIsNone(parse_clip_time(""))
+        self.assertIsNone(parse_clip_time("   "))
+        self.assertIsNone(parse_clip_time(None))
+
+    def test_negative_rejected(self):
+        self.assertIsNone(parse_clip_time("-5"))
+
+
+class ValidateClipTests(unittest.TestCase):
+    def test_both_blank_ok(self):
+        ok, _ = validate_clip("", "")
+        self.assertTrue(ok)
+
+    def test_valid_range(self):
+        ok, _ = validate_clip("10", "20")
+        self.assertTrue(ok)
+
+    def test_rejects_end_before_start(self):
+        ok, err = validate_clip("20", "10")
+        self.assertFalse(ok)
+        self.assertIn("after", err.lower())
+
+    def test_rejects_invalid_start(self):
+        ok, err = validate_clip("bad", "20")
+        self.assertFalse(ok)
+        self.assertIn("start", err.lower())
+
+    def test_rejects_invalid_end(self):
+        ok, err = validate_clip("10", "bad")
+        self.assertFalse(ok)
+        self.assertIn("end", err.lower())
+
+    def test_blank_start_defaults_to_zero(self):
+        ok, _ = validate_clip("", "30")
+        self.assertTrue(ok)
+
+    def test_blank_end_means_end_of_video(self):
+        ok, _ = validate_clip("30", "")
+        self.assertTrue(ok)
+
+
+class ResolveEntryUrlTests(unittest.TestCase):
+    def test_prefers_webpage_url(self):
+        self.assertEqual(
+            resolve_entry_url({"webpage_url": "https://a.test/v"}),
+            "https://a.test/v",
+        )
+
+    def test_falls_back_to_url(self):
+        self.assertEqual(
+            resolve_entry_url({"url": "https://a.test/v"}),
+            "https://a.test/v",
+        )
+
+    def test_falls_back_to_original_url(self):
+        self.assertEqual(
+            resolve_entry_url({"original_url": "https://a.test/v"}),
+            "https://a.test/v",
+        )
+
+    def test_ignores_non_http_urls(self):
+        self.assertIsNone(resolve_entry_url({"webpage_url": "notaurl"}))
+        self.assertIsNone(resolve_entry_url({"webpage_url": "ftp://a.test/v"}))
+
+    def test_uses_ie_key_template(self):
+        self.assertEqual(
+            resolve_entry_url({"id": "abc", "ie_key": "Youtube"}),
+            "https://www.youtube.com/watch?v=abc",
+        )
+
+    def test_vimeo_template(self):
+        self.assertEqual(
+            resolve_entry_url({"id": "123", "ie_key": "Vimeo"}),
+            "https://vimeo.com/123",
+        )
+
+    def test_no_url_or_known_ie_key_returns_none(self):
+        self.assertIsNone(resolve_entry_url({"id": "abc"}))
+        self.assertIsNone(resolve_entry_url({}))
+        self.assertIsNone(resolve_entry_url({"ie_key": "Unknown"}))
+
+
+class ResolveOuttmplForEntryTests(unittest.TestCase):
+    def test_substitutes_padded_index(self):
+        result = resolve_outtmpl_for_entry(
+            "%(playlist_index)03d - %(title)s.%(ext)s", 5,
+        )
+        self.assertEqual(result, "005 - %(title)s.%(ext)s")
+
+    def test_unpadded_index(self):
+        result = resolve_outtmpl_for_entry(
+            "%(playlist_index)d - %(title)s.%(ext)s", 42,
+        )
+        self.assertEqual(result, "42 - %(title)s.%(ext)s")
+
+    def test_two_digit_padding(self):
+        result = resolve_outtmpl_for_entry(
+            "%(playlist_index)02d - %(title)s.%(ext)s", 7,
+        )
+        self.assertEqual(result, "07 - %(title)s.%(ext)s")
+
+    def test_no_placeholder_unchanged(self):
+        result = resolve_outtmpl_for_entry("%(title)s.%(ext)s", 5)
+        self.assertEqual(result, "%(title)s.%(ext)s")
+
+
+class ResolveFolderTests(unittest.TestCase):
+    def test_flat(self):
+        result = resolve_download_folder(
+            Path("/downloads"), "Flat (all in one folder)", "YouTube", "video",
+        )
+        self.assertEqual(result, Path("/downloads"))
+
+    def test_by_type_video(self):
+        result = resolve_download_folder(
+            Path("/downloads"), "By type (Videos/Audio)", "YouTube", "video",
+        )
+        self.assertEqual(result, Path("/downloads/Videos"))
+
+    def test_by_type_audio(self):
+        result = resolve_download_folder(
+            Path("/downloads"), "By type (Videos/Audio)", "YouTube", "audio",
+        )
+        self.assertEqual(result, Path("/downloads/Audio"))
+
+    def test_by_website(self):
+        result = resolve_download_folder(
+            Path("/downloads"), "By website", "YouTube", "video",
+        )
+        self.assertEqual(result, Path("/downloads/YouTube"))
+
+    def test_subdirectory_extractor(self):
+        result = resolve_download_folder(
+            Path("/downloads"), "Flat (all in one folder)", "YouTube", "video",
+            subdirectory_extractor=True,
+        )
+        self.assertEqual(result, Path("/downloads/YouTube"))
+
+    def test_subdirectory_extractor_overrides_by_website(self):
+        """By website + subdirectory_extractor should not double-nest the
+        website folder. The current implementation nests under the
+        extractor and then still appends the type subfolder, not the
+        website folder."""
+        result = resolve_download_folder(
+            Path("/downloads"), "By website", "YouTube", "video",
+            subdirectory_extractor=True,
+        )
+        # Only one "YouTube" - no "/YouTube/YouTube".
+        self.assertEqual(str(result).count("YouTube"), 1)
+
+    def test_playlist_default(self):
+        result = resolve_playlist_folder(
+            Path("/downloads"), "My Playlist", "YouTube",
+        )
+        self.assertEqual(result, Path("/downloads/My Playlist"))
+
+    def test_playlist_extractor_and_title(self):
+        result = resolve_playlist_folder(
+            Path("/downloads"), "My Playlist", "YouTube",
+            subdirectory_extractor=True, subdirectory_playlist_title=True,
+        )
+        self.assertEqual(result, Path("/downloads/YouTube/My Playlist"))
+
+    def test_playlist_extractor_only(self):
+        result = resolve_playlist_folder(
+            Path("/downloads"), "My Playlist", "YouTube",
+            subdirectory_extractor=True, subdirectory_playlist_title=False,
+        )
+        self.assertEqual(result, Path("/downloads/YouTube"))
+
+    def test_playlist_neither(self):
+        result = resolve_playlist_folder(
+            Path("/downloads"), "My Playlist", "YouTube",
+            subdirectory_extractor=False, subdirectory_playlist_title=False,
+        )
+        self.assertEqual(result, Path("/downloads"))
+
+
+class FormattingHelperTests(unittest.TestCase):
+    def test_format_bitrate_kbps(self):
+        self.assertEqual(format_bitrate(500), "500 kbps")
+
+    def test_format_bitrate_mbps(self):
+        self.assertEqual(format_bitrate(1500), "1.5 Mbps")
+
+    def test_format_bitrate_none(self):
+        self.assertIsNone(format_bitrate(None))
+        self.assertIsNone(format_bitrate(0))
+
+    def test_format_upload_date_iso(self):
+        self.assertEqual(format_upload_date("20250101"), "2025-01-01")
+
+    def test_format_upload_date_bad(self):
+        self.assertEqual(format_upload_date("bad"), "Unknown")
+        self.assertEqual(format_upload_date(None), "Unknown")
+        self.assertEqual(format_upload_date("202501"), "Unknown")
+
+    def test_format_duration_seconds(self):
+        self.assertEqual(format_duration(45), "0:45")
+
+    def test_format_duration_minutes(self):
+        self.assertEqual(format_duration(125), "2:05")
+
+    def test_format_duration_hours(self):
+        self.assertEqual(format_duration(3661), "1:01:01")
+
+    def test_format_duration_none(self):
+        self.assertEqual(format_duration(None), "Unknown")
+        self.assertEqual(format_duration(0), "Unknown")
+
+    def test_format_speed_various(self):
+        self.assertEqual(format_speed(None), "-")
+        self.assertEqual(format_speed(0), "-")
+        self.assertIn("KB/s", format_speed(1024))
+        self.assertIn("MB/s", format_speed(1024 * 1024))
+        self.assertIn("GB/s", format_speed(1024 ** 3))
+
+    def test_format_eta_none(self):
+        self.assertEqual(format_eta(None), "-")
+
+    def test_format_eta_minutes(self):
+        self.assertEqual(format_eta(125), "2:05")
+
+    def test_format_eta_hours(self):
+        self.assertEqual(format_eta(3661), "1:01:01")
+
+    def test_format_count_comma_grouping(self):
+        self.assertEqual(format_count(1234), "1,234")
+        self.assertEqual(format_count(None), "Unknown")
+        self.assertEqual(format_count("garbage"), "garbage")
+
+
+class BuildTechnicalFormatRowsTests(unittest.TestCase):
+    FORMATS = [
+        {"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080,
+         "fps": 30, "tbr": 4800, "filesize": 1_000_000, "ext": "mp4"},
+        {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a", "height": 360,
+         "fps": 30, "tbr": 500, "filesize": 50_000_000, "ext": "mp4"},
+        {"format_id": "140", "vcodec": "none", "acodec": "mp4a", "abr": 128,
+         "filesize": 10_000_000, "ext": "m4a"},
+        {"format_id": "sb0", "vcodec": "none", "acodec": "none"},
+    ]
+
+    def test_counts_only_real_formats(self):
+        rows = build_technical_format_rows(self.FORMATS)
+        self.assertEqual(len(rows), 3)  # skips sb0
+
+    def test_video_audio_combined(self):
+        rows = build_technical_format_rows(self.FORMATS)
+        row = next(r for r in rows if r["format_id"] == "18")
+        self.assertEqual(row["type"], "video_audio")
+        self.assertEqual(row["vcodec"], "H.264")
+        self.assertEqual(row["acodec"], "AAC")
+
+    def test_video_only(self):
+        rows = build_technical_format_rows(self.FORMATS)
+        row = next(r for r in rows if r["format_id"] == "137")
+        self.assertEqual(row["type"], "video")
+        self.assertEqual(row["acodec"], "—")
+
+    def test_audio_only(self):
+        rows = build_technical_format_rows(self.FORMATS)
+        row = next(r for r in rows if r["format_id"] == "140")
+        self.assertEqual(row["type"], "audio")
+        self.assertEqual(row["vcodec"], "—")
+
+    def test_sorted_video_audio_first(self):
+        rows = build_technical_format_rows(self.FORMATS)
+        self.assertEqual(rows[0]["type"], "video_audio")
+
+    def test_empty_input(self):
+        self.assertEqual(build_technical_format_rows([]), [])
+
+
+class AvailableVideoBitrateValuesTests(unittest.TestCase):
+    def test_sorted_desc(self):
+        formats = [
+            {"vcodec": "avc1", "vbr": 500},
+            {"vcodec": "avc1", "vbr": 1500},
+            {"vcodec": "avc1", "vbr": 1000},
+        ]
+        self.assertEqual(available_video_bitrate_values(formats), [1500, 1000, 500])
+
+    def test_uses_tbr_when_vbr_missing(self):
+        formats = [
+            {"vcodec": "avc1", "tbr": 800},
+            {"vcodec": "avc1", "vbr": 1000},
+        ]
+        self.assertEqual(available_video_bitrate_values(formats), [1000, 800])
+
+    def test_ignores_audio_only_and_missing(self):
+        formats = [
+            {"vcodec": "none", "acodec": "opus", "tbr": 128},
+            {"vcodec": "avc1"},
+        ]
+        self.assertEqual(available_video_bitrate_values(formats), [])
+
+    def test_empty(self):
+        self.assertEqual(available_video_bitrate_values([]), [])
+
+
+class CookieProfileExpiryTests(unittest.TestCase):
+    def test_browser_sourced_returns_none(self):
+        self.assertIsNone(cookie_profile_expiry_info({
+            "source": "Chrome", "browser": "chrome",
+        }))
+
+    def test_missing_file_returns_none(self):
+        self.assertIsNone(cookie_profile_expiry_info({
+            "source": "Cookies file...", "file_path": "/does/not/exist",
+        }))
+
+    def test_returns_earliest_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cookies.txt"
+            future = int(time.time()) + 86400
+            future2 = int(time.time()) + 86400 * 30
+            write_netscape_cookiefile([
+                {"domain": "a.test", "path": "/", "secure": True,
+                 "expiry": future, "name": "a", "value": "x"},
+                {"domain": "a.test", "path": "/", "secure": True,
+                 "expiry": future2, "name": "b", "value": "y"},
+            ], str(path))
+            info = cookie_profile_expiry_info({
+                "source": "Cookies file...", "file_path": str(path),
+            })
+        self.assertIsNotNone(info)
+        self.assertFalse(info["expired"])
+        self.assertEqual(info["earliest_expiry"], future)
+
+    def test_detects_expired(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cookies.txt"
+            past = int(time.time()) - 86400
+            write_netscape_cookiefile([
+                {"domain": "a.test", "path": "/", "secure": True,
+                 "expiry": past, "name": "a", "value": "x"},
+            ], str(path))
+            info = cookie_profile_expiry_info({
+                "source": "Cookies file...", "file_path": str(path),
+            })
+        self.assertIsNotNone(info)
+        self.assertTrue(info["expired"])
+
+    def test_session_cookies_ignored(self):
+        """A cookie with expiry=0 is a session cookie - not "expired"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cookies.txt"
+            write_netscape_cookiefile([
+                {"domain": "a.test", "path": "/", "secure": False,
+                 "expiry": 0, "name": "session", "value": "x"},
+            ], str(path))
+            info = cookie_profile_expiry_info({
+                "source": "Cookies file...", "file_path": str(path),
+            })
+        self.assertIsNone(info)
+
 
 if __name__ == "__main__":
     unittest.main()

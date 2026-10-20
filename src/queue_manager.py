@@ -1469,30 +1469,18 @@ class QueueManager(QObject):
         if result.get("aborted"):
             action = item.pop("_verification_action", "cancel")
             if action == "pause":
-                # Race guard: the user may have clicked Resume All
-                # between the pause request and this slot running.
-                # `resume_all` only touches items already in "Paused"
-                # status, so a Verifying item's abort isn't reset by
-                # it — check `queue_paused` instead.
-                if not self.queue_paused:
-                    # Re-queue so the downloader skips the (already
-                    # complete) file and re-verifies.
-                    item["status"] = "Queued"
-                    item.pop("_status_text_override", None)
-                    item.pop("verification_status", None)
-                    item.pop("verification_error", None)
-                    item.pop("_verification_finished", None)
-                    item["pending_reverify"] = True  # informational only
-                    self.pending_ids.append(item_id)
-                    self.item_changed.emit(item_id)
-                    self.log.emit(
-                        f"Resumed before verification pause took effect: "
-                        f"{item.get('title', '')}"
-                    )
-                    self.summary_changed.emit()
-                    self._try_start_next()
-                    return
-                # Genuine pause.
+                # Always pause. The previous "if not self.queue_paused:
+                # re-queue" guard was wrong: a single-item pause via
+                # pause_item() never sets queue_paused (that flag is
+                # only set by pause_all), so a user pausing one
+                # Verifying row was silently re-queued instead of
+                # paused - the exact opposite of what they asked for.
+                # The race with Resume All is benign: if Resume All
+                # lands between the pause request and this slot
+                # running, resume_all's targets list doesn't include
+                # this item yet (its status is still "Verifying"), so
+                # it lands in Paused and the user clicks Resume once
+                # more - annoying, but correct.
                 item["status"] = "Paused"
                 item.pop("_status_text_override", None)
                 item.pop("verification_status", None)

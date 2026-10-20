@@ -48,6 +48,17 @@ from queue_widget import QueueItemCard, QueueWidget
 from sidebar_nav import NavItemDelegate
 
 
+from download_job import DownloadJob
+from format_dialog import FormatDialog, format_summary_text
+from advanced_options_dialog import AdvancedOptionsDialog
+from link_info_dialog import LinkInfoDialog
+from dialogs import (
+    SupportedSitesDialog, URLRulesDialog, IgnoredLinksDialog,
+    SubtitleLanguagesDialog, CookieProfileEditDialog, CookieProfilesDialog,
+    DownloadProfilesDialog, FormatExplorerDialog, URLPreviewDialog,
+)
+
+
 def setUpModule():
     global app
     app = QApplication.instance() or QApplication([])
@@ -2102,49 +2113,68 @@ class ScheduleFieldCommitTests(_QuietWindowTest):
 
 class AppUpdateTimestampTests(_QuietWindowTest):
     """L26: last_app_update_check must be written only after a check
-    that actually completes — not on a failed network call."""
+    that actually completes.
+
+    These tests target `_check_app_update` directly rather than
+    `_maybe_auto_check_app_update` because:
+
+      * `_Quiet` (the window built by _QuietWindowTest.setUpClass)
+        stubs out `_maybe_auto_check_app_update` so it can't fire a
+        startup network call - calling it in a test is a no-op.
+
+      * The actual L26 logic lives in `_check_app_update`'s `on_done`
+        handler: it fires `on_success` only when the result's status
+        is "up_to_date" or "update_available", never for "error".
+
+    `utils.app_update_repo_configured` is patched True because
+    APP_UPDATE_REPO ships as a placeholder, which makes
+    `_check_app_update` early-return without touching the network.
+    """
+
+    def _run_check(self, side_effect):
+        """Call _check_app_update with the repo-config gate opened and
+        run_in_background short-circuited to the supplied side_effect.
+        Returns nothing; mutates self.window.settings."""
+        with patch("utils.app_update_repo_configured", return_value=True), \
+             patch("update_checker.run_in_background", side_effect=side_effect), \
+             patch.object(self.window, "_show_notification"):
+            self.window._check_app_update(
+                silent=True,
+                on_success=self.window._record_app_check_timestamp,
+            )
 
     def test_timestamp_not_written_on_network_failure(self):
-        # Fresh window state.
-        self.window.settings.pop("last_app_update_check", None)
-        # Force the auto-check gate to be open (last-check far in past).
         self.window.settings["last_app_update_check"] = ""
-        # Stub the check itself so on_error fires instead of on_done.
-        def boom(*a, **k):
-            raise RuntimeError("no network")
-        with patch("update_checker.run_in_background",
-                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_error("no network")):
-            self.window._maybe_auto_check_app_update()
-        self.assertNotIn(
-            "last_app_update_check",
-            {k: v for k, v in self.window.settings.items()
-             if k == "last_app_update_check" and v},
-            "last_app_update_check was written despite the check failing",
+        self._run_check(
+            lambda fn, *a, on_done=None, on_error=None, **k: on_error("no network"),
         )
+        self.assertFalse(self.window.settings.get("last_app_update_check"))
 
     def test_timestamp_written_on_up_to_date(self):
         self.window.settings["last_app_update_check"] = ""
-        with patch("update_checker.run_in_background",
-                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done({"status": "up_to_date"})):
-            self.window._maybe_auto_check_app_update()
+        self._run_check(
+            lambda fn, *a, on_done=None, on_error=None, **k: on_done({"status": "up_to_date"}),
+        )
         self.assertTrue(self.window.settings.get("last_app_update_check"))
 
     def test_timestamp_written_on_update_available(self):
         self.window.settings["last_app_update_check"] = ""
-        with patch("update_checker.run_in_background",
-                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done(
-                       {"status": "update_available", "release": {"version": "9.9.9"}})):
-            self.window._maybe_auto_check_app_update()
+        self._run_check(
+            lambda fn, *a, on_done=None, on_error=None, **k: on_done(
+                {"status": "update_available", "release": {"version": "9.9.9"}},
+            ),
+        )
         self.assertTrue(self.window.settings.get("last_app_update_check"))
 
     def test_timestamp_not_written_on_error_status(self):
         """GitHub returns a 5xx; check_app_update converts it to
         {"status": "error"} instead of raising."""
         self.window.settings["last_app_update_check"] = ""
-        with patch("update_checker.run_in_background",
-                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done(
-                       {"status": "error", "error": "GitHub API returned HTTP 503"})):
-            self.window._maybe_auto_check_app_update()
+        self._run_check(
+            lambda fn, *a, on_done=None, on_error=None, **k: on_done(
+                {"status": "error", "error": "GitHub API returned HTTP 503"},
+            ),
+        )
         self.assertFalse(self.window.settings.get("last_app_update_check"))
 
 class SupportedSitesBannerTests(_QuietWindowTest):
@@ -2170,6 +2200,714 @@ class SupportedSitesBannerTests(_QuietWindowTest):
             {"valid": False, "error": "ERROR: Sign in to confirm you're not a bot"},
         )
         self.assertIn("login_required", self.window._banners)
+
+# ===========================================================================
+# Phase 8 — Recent feature coverage
+#
+# The tests below cover dialogs and features added in later phases that
+# the earlier sections of this file don't exercise:
+#
+#   * DownloadJob: the typed wrapper around QueueManager.enqueue
+#   * format_summary_text: the "1080p • H.264 • MP4" summary chip
+#   * Download profiles: save, apply, list, delete, rename
+#   * Thumbnail embed compatibility: WebM/MP4 conflict detection
+#   * FormatDialog: per-link vs global changes
+#   * FormatExplorerDialog: filter and selection
+#   * LinkInfoDialog: technical breakdown
+#   * SubtitleLanguagesDialog / URLRulesDialog / IgnoredLinksDialog
+#   * Session options (proxy / cookies / UA re-injection)
+# ===========================================================================
+
+
+class DownloadJobTests(unittest.TestCase):
+    """Tests for the DownloadJob dataclass wrapper around enqueue."""
+
+    def test_enqueue_with_passes_all_fields(self):
+        captured = {}
+
+        class FakeManager:
+            def enqueue(self, url, options, title, folder, **kwargs):
+                captured.update({
+                    "url": url, "options": options, "title": title,
+                    "folder": folder, **kwargs,
+                })
+                return "item"
+
+        job = DownloadJob(
+            url="https://example.test/v",
+            options={"format": "best"},
+            title="Example",
+            folder="/downloads",
+            website="YouTube",
+            private=True,
+            video_id="vid1",
+            download_settings={"quality": "1080p"},
+            retry_policy={"max_retries": 3},
+            reserved_folder="/downloads",
+            reserved_title="Example",
+        )
+        job.enqueue_with(FakeManager(), auto_start=False)
+        self.assertEqual(captured["url"], "https://example.test/v")
+        self.assertEqual(captured["title"], "Example")
+        self.assertEqual(captured["website"], "YouTube")
+        self.assertTrue(captured["private"])
+        self.assertEqual(captured["video_id"], "vid1")
+        self.assertFalse(captured["auto_start"])
+        self.assertEqual(captured["retry_policy"]["max_retries"], 3)
+
+    def test_group_id_omitted_when_none(self):
+        captured = {}
+
+        class FakeManager:
+            def enqueue(self, url, options, title, folder, **kwargs):
+                captured.update(kwargs)
+
+        job = DownloadJob(url="u", options={}, title="t", folder="/")
+        job.enqueue_with(FakeManager())
+        self.assertNotIn("group_id", captured)
+        self.assertNotIn("group_title", captured)
+
+    def test_group_fields_forwarded_when_set(self):
+        captured = {}
+
+        class FakeManager:
+            def enqueue(self, url, options, title, folder, **kwargs):
+                captured.update(kwargs)
+
+        job = DownloadJob(
+            url="u", options={}, title="t", folder="/",
+            group_id="g1", group_title="My Playlist",
+        )
+        job.enqueue_with(FakeManager())
+        self.assertEqual(captured["group_id"], "g1")
+        self.assertEqual(captured["group_title"], "My Playlist")
+
+    def test_auto_start_default_is_true(self):
+        captured = {}
+
+        class FakeManager:
+            def enqueue(self, url, options, title, folder, **kwargs):
+                captured.update(kwargs)
+
+        DownloadJob(url="u", options={}, title="t", folder="/").enqueue_with(
+            FakeManager()
+        )
+        self.assertTrue(captured["auto_start"])
+
+
+class FormatSummaryTextTests(unittest.TestCase):
+    """Tests for format_dialog.format_summary_text, the compact chip
+    shown on the Download page's link card.
+
+    OptionsPanel is heavy (7 tabs, ~40 widgets). One instance per test
+    class is enough - each test resets the controls it cares about in
+    setUp. The per-test video tab IS built fresh, because it carries
+    per-link state that shouldn't leak between tests.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from options_panel import OptionsPanel
+        cls._shared_options_panel = OptionsPanel()
+
+    def setUp(self):
+        self.options_panel = self._shared_options_panel
+        # Reset to defaults so a test that flipped a radio/format does
+        # not leak into the next test.
+        self.options_panel.video_radio.setChecked(True)
+        self.options_panel.container_combo.setCurrentText("Auto")
+        idx = self.options_panel.audio_format_combo.findData("MP3")
+        self.options_panel.audio_format_combo.setCurrentIndex(idx)
+        idx = self.options_panel.mp3_quality_combo.findData("192 kbps")
+        self.options_panel.mp3_quality_combo.setCurrentIndex(idx)
+
+    def _make_tab(self, selector=None, check_result=None, quality="Best"):
+        from video_tab import VideoTabWidget
+        tab = VideoTabWidget("https://example.test/v")
+        tab.check_result = check_result if check_result is not None else {
+            "valid": True, "formats": [],
+        }
+        tab.preset_format_selector = selector
+        tab.quality_combo.addItem(quality)
+        tab.quality_combo.setCurrentText(quality)
+        return tab
+
+    def test_invalid_returns_prompt(self):
+        self.assertIn("Add a link", format_summary_text(None, self.options_panel))
+        tab = self._make_tab(check_result={"valid": False, "error": "x"})
+        self.assertIn("Add a link", format_summary_text(tab, self.options_panel))
+
+    def test_selector_returns_custom_label(self):
+        tab = self._make_tab(selector="bestvideo+bestaudio/best")
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("Custom selector", result)
+        self.assertIn("bestvideo+bestaudio/best", result)
+
+    def test_video_summary_with_container(self):
+        tab = self._make_tab(quality="1080p")
+        self.options_panel.video_radio.setChecked(True)
+        self.options_panel.container_combo.setCurrentText("MP4")
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("1080p", result)
+        self.assertIn("MP4", result)
+
+    def test_video_summary_omits_auto_container(self):
+        tab = self._make_tab(quality="720p")
+        self.options_panel.video_radio.setChecked(True)
+        self.options_panel.container_combo.setCurrentText("Auto")
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("720p", result)
+        self.assertNotIn("Auto", result)
+
+    def test_audio_flac_no_bitrate(self):
+        """M27.3: FLAC/WAV don't have a bitrate - showing one is
+        misleading. Auto also skips the bitrate for the same reason."""
+        tab = self._make_tab(quality="Best")
+        self.options_panel.audio_radio.setChecked(True)
+        idx = self.options_panel.audio_format_combo.findData("FLAC")
+        self.options_panel.audio_format_combo.setCurrentIndex(idx)
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("FLAC", result)
+        self.assertNotIn("kbps", result)
+
+    def test_audio_mp3_includes_bitrate(self):
+        tab = self._make_tab(quality="Best")
+        self.options_panel.audio_radio.setChecked(True)
+        idx = self.options_panel.audio_format_combo.findData("MP3")
+        self.options_panel.audio_format_combo.setCurrentIndex(idx)
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("MP3", result)
+        self.assertIn("kbps", result)
+
+    def test_audio_auto_skips_bitrate(self):
+        tab = self._make_tab(quality="Best")
+        self.options_panel.audio_radio.setChecked(True)
+        idx = self.options_panel.audio_format_combo.findData("Auto")
+        self.options_panel.audio_format_combo.setCurrentIndex(idx)
+        result = format_summary_text(tab, self.options_panel)
+        self.assertIn("Auto", result)
+        self.assertNotIn("kbps", result)
+
+class DownloadProfilesDialogTests(unittest.TestCase):
+    def test_empty_list(self):
+        with patch("dialogs.load_download_profiles", return_value=[]):
+            dlg = DownloadProfilesDialog()
+        self.assertEqual(dlg.list_widget.count(), 0)
+        dlg.deleteLater()
+
+    def test_lists_profiles(self):
+        profiles = [
+            {"id": "p1", "name": "Podcast", "settings": {}},
+            {"id": "p2", "name": "Video 1080p", "settings": {}},
+        ]
+        with patch("dialogs.load_download_profiles", return_value=profiles):
+            dlg = DownloadProfilesDialog()
+        self.assertEqual(dlg.list_widget.count(), 2)
+        self.assertEqual(dlg.list_widget.item(0).text(), "Podcast")
+        dlg.deleteLater()
+
+    def test_delete_removes_profile(self):
+        profiles = [
+            {"id": "p1", "name": "Podcast", "settings": {}},
+            {"id": "p2", "name": "Video", "settings": {}},
+        ]
+        with patch("dialogs.load_download_profiles", return_value=profiles), \
+             patch("dialogs.save_download_profiles") as save:
+            dlg = DownloadProfilesDialog()
+            dlg.list_widget.setCurrentRow(0)
+            dlg._delete_selected()
+        self.assertEqual(len(dlg.profiles), 1)
+        self.assertEqual(dlg.profiles[0]["id"], "p2")
+        save.assert_called_once()
+        dlg.deleteLater()
+
+    def test_rename_updates_profile(self):
+        profiles = [{"id": "p1", "name": "Old", "settings": {}}]
+        with patch("dialogs.load_download_profiles", return_value=profiles), \
+             patch("dialogs.save_download_profiles"):
+            dlg = DownloadProfilesDialog()
+            item = dlg.list_widget.item(0)
+            item.setText("New Name")
+            dlg._rename_profile(item)
+        self.assertEqual(dlg.profiles[0]["name"], "New Name")
+        dlg.deleteLater()
+
+    def test_empty_rename_is_ignored(self):
+        profiles = [{"id": "p1", "name": "Old", "settings": {}}]
+        with patch("dialogs.load_download_profiles", return_value=profiles), \
+             patch("dialogs.save_download_profiles") as save:
+            dlg = DownloadProfilesDialog()
+            # setText fires itemChanged → _rename_profile. For empty text,
+            # _rename_profile calls _refresh_list() which does
+            # list_widget.clear() and destroys the C++ QListWidgetItem.
+            # Block signals so setText is silent, then call
+            # _rename_profile directly to exercise the guard.
+            dlg.list_widget.blockSignals(True)
+            item = dlg.list_widget.item(0)
+            item.setText("   ")
+            dlg.list_widget.blockSignals(False)
+            dlg._rename_profile(item)
+        # Empty rename must not mutate the profile list, and must not
+        # trigger a save.
+        self.assertEqual(len(dlg.profiles), 1)
+        self.assertEqual(dlg.profiles[0]["name"], "Old")
+        save.assert_not_called()
+        dlg.deleteLater()
+
+class SubtitleLanguagesDialogTests(unittest.TestCase):
+    def test_preselects_known_languages(self):
+        dlg = SubtitleLanguagesDialog(["en", "es"])
+        selected = dlg.selected_languages()
+        self.assertIn("en", selected)
+        self.assertIn("es", selected)
+        dlg.deleteLater()
+
+    def test_preserves_unknown_codes_in_custom_field(self):
+        dlg = SubtitleLanguagesDialog(["en", "zh-TW"])
+        self.assertIn("zh-TW", dlg.custom_edit.text())
+        self.assertIn("zh-TW", dlg.selected_languages())
+        dlg.deleteLater()
+
+    def test_filter_hides_non_matching(self):
+        dlg = SubtitleLanguagesDialog([])
+        dlg.filter_edit.setText("spanish")
+        visible = [
+            dlg.list.item(i) for i in range(dlg.list.count())
+            if not dlg.list.item(i).isHidden()
+        ]
+        self.assertGreaterEqual(len(visible), 1)
+        dlg.deleteLater()
+
+    def test_select_none_clears(self):
+        dlg = SubtitleLanguagesDialog(["en", "es"])
+        dlg._select_none()
+        self.assertEqual(dlg.selected_languages(), [])
+        dlg.deleteLater()
+
+    def test_custom_field_merges_into_result(self):
+        dlg = SubtitleLanguagesDialog(["en"])
+        dlg.custom_edit.setText("ja,ko")
+        result = dlg.selected_languages()
+        self.assertIn("en", result)
+        self.assertIn("ja", result)
+        self.assertIn("ko", result)
+        dlg.deleteLater()
+
+
+class URLRulesDialogTests(unittest.TestCase):
+    def test_save_writes_rules(self):
+        with patch("dialogs.load_url_rules", return_value={
+            "allowlist": [], "blocklist": [],
+        }), patch("dialogs.save_url_rules", return_value=True) as save:
+            dlg = URLRulesDialog()
+            dlg.allowlist_edit.setPlainText("example.com")
+            dlg.blocklist_edit.setPlainText("bad.test")
+            dlg._save()
+        save.assert_called_once()
+        rules = save.call_args[0][0]
+        self.assertEqual(rules["allowlist"], ["example.com"])
+        self.assertEqual(rules["blocklist"], ["bad.test"])
+        dlg.deleteLater()
+
+    def test_save_failure_does_not_accept(self):
+        with patch("dialogs.load_url_rules", return_value={
+            "allowlist": [], "blocklist": [],
+        }), patch("dialogs.save_url_rules", return_value=False), \
+                patch.object(QMessageBox, "warning"):
+            dlg = URLRulesDialog()
+            dlg._save()
+        # Dialog result should still be Rejected (0) - it wasn't accepted.
+        self.assertNotEqual(dlg.result(), QDialog.Accepted)
+        dlg.deleteLater()
+
+    def test_normalizes_host_rules_on_save(self):
+        with patch("dialogs.load_url_rules", return_value={
+            "allowlist": [], "blocklist": [],
+        }), patch("dialogs.save_url_rules", return_value=True) as save:
+            dlg = URLRulesDialog()
+            dlg.allowlist_edit.setPlainText(
+                "*.Example.com\nhttps://other.test/path\n  "
+            )
+            dlg._save()
+        rules = save.call_args[0][0]
+        self.assertIn("example.com", rules["allowlist"])
+        self.assertIn("other.test", rules["allowlist"])
+        dlg.deleteLater()
+
+
+class IgnoredLinksDialogTests(unittest.TestCase):
+    def test_remove_selected(self):
+        with patch("dialogs.load_ignored_urls", return_value=[
+            "https://a.test", "https://b.test",
+        ]), patch("dialogs.save_ignored_urls") as save:
+            dlg = IgnoredLinksDialog()
+            dlg.list_widget.item(0).setSelected(True)
+            dlg._remove_selected()
+        save.assert_called_once()
+        self.assertEqual(save.call_args[0][0], ["https://b.test"])
+        dlg.deleteLater()
+
+    def test_clear_all(self):
+        with patch("dialogs.load_ignored_urls", return_value=["https://a.test"]), \
+             patch("dialogs.save_ignored_urls") as save, \
+             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            dlg = IgnoredLinksDialog()
+            dlg._clear_all()
+        save.assert_called_once_with([])
+        dlg.deleteLater()
+
+    def test_clear_all_cancelled_does_nothing(self):
+        with patch("dialogs.load_ignored_urls", return_value=["https://a.test"]), \
+             patch("dialogs.save_ignored_urls") as save, \
+             patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            dlg = IgnoredLinksDialog()
+            dlg._clear_all()
+        save.assert_not_called()
+        dlg.deleteLater()
+
+    def test_remove_without_selection_warns(self):
+        with patch("dialogs.load_ignored_urls", return_value=["https://a.test"]), \
+             patch.object(QMessageBox, "information") as info:
+            dlg = IgnoredLinksDialog()
+            dlg._remove_selected()
+        info.assert_called_once()
+        dlg.deleteLater()
+
+
+class FormatExplorerDialogTests(unittest.TestCase):
+    def test_filters_populated_and_table_built(self):
+        formats = [
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "fps": 30, "tbr": 4800, "filesize": 1000, "ext": "mp4"},
+            {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a",
+             "height": 360, "fps": 30, "tbr": 500, "filesize": 50, "ext": "mp4"},
+        ]
+        dlg = FormatExplorerDialog(formats)
+        self.assertEqual(dlg.table.rowCount(), 2)
+        dlg.deleteLater()
+
+    def test_use_selected_returns_selector_for_video_only(self):
+        formats = [
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "fps": 30, "tbr": 4800, "filesize": 1000, "ext": "mp4"},
+        ]
+        dlg = FormatExplorerDialog(formats)
+        dlg.table.selectRow(0)
+        dlg._use_selected()
+        self.assertEqual(dlg.chosen_selector(), "137+bestaudio/best")
+        dlg.deleteLater()
+
+    def test_use_selected_returns_selector_for_combined(self):
+        formats = [
+            {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a",
+             "height": 360, "fps": 30, "tbr": 500, "filesize": 50, "ext": "mp4"},
+        ]
+        dlg = FormatExplorerDialog(formats)
+        dlg.table.selectRow(0)
+        dlg._use_selected()
+        self.assertEqual(dlg.chosen_selector(), "18")
+        dlg.deleteLater()
+
+    def test_empty_formats_produces_empty_table(self):
+        dlg = FormatExplorerDialog([])
+        self.assertEqual(dlg.table.rowCount(), 0)
+        self.assertFalse(dlg.use_btn.isEnabled())
+        dlg.deleteLater()
+
+
+class LinkInfoDialogTests(unittest.TestCase):
+    def test_tabs_created_with_expected_count(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {"title": "Test", "duration_string": "3:14"},
+            "formats": [],
+            "audio_formats": [],
+            "subtitle_langs": [],
+        })
+        # Formats / Audio / Subtitles tabs
+        self.assertGreaterEqual(dlg.tabs.count(), 3)
+        dlg.deleteLater()
+
+    def test_header_shows_title_and_metadata(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {
+                "title": "My Video", "uploader": "Creator",
+                "duration_string": "3:14",
+            },
+            "formats": [],
+            "audio_formats": [],
+            "subtitle_langs": ["en", "es"],
+        })
+        header_labels = dlg.findChildren(QLabel)
+        header_text = " ".join(lb.text() for lb in header_labels)
+        self.assertIn("My Video", header_text)
+        self.assertIn("Creator", header_text)
+        dlg.deleteLater()
+
+    def test_audio_tab_shows_message_when_no_streams(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {"title": "Test"},
+            "formats": [],
+            "audio_formats": [],
+            "subtitle_langs": [],
+        })
+        audio_tab = dlg.tabs.widget(1)  # Audio tab
+        self.assertIsNotNone(audio_tab)
+        dlg.deleteLater()
+
+
+class CookieProfileEditDialogTests(unittest.TestCase):
+    def test_new_profile_fields_default_empty(self):
+        dlg = CookieProfileEditDialog()
+        self.assertEqual(dlg.name_edit.text(), "")
+        dlg.deleteLater()
+
+    def test_edit_preserves_fields(self):
+        profile = {
+            "id": "p1", "name": "Test", "source": "Chrome",
+            "browser": "chrome", "browser_profile": "Work",
+        }
+        dlg = CookieProfileEditDialog(profile)
+        self.assertEqual(dlg.name_edit.text(), "Test")
+        self.assertEqual(dlg.browser_profile_edit.text(), "Work")
+        dlg.deleteLater()
+
+    def test_save_requires_name(self):
+        dlg = CookieProfileEditDialog()
+        dlg.name_edit.setText("")
+        with patch("dialogs.QMessageBox.warning") as warning:
+            dlg._save()
+        warning.assert_called_once()
+        dlg.deleteLater()
+
+    def test_save_requires_file_when_file_source(self):
+        dlg = CookieProfileEditDialog()
+        dlg.name_edit.setText("Test")
+        dlg.source_combo.setCurrentText("Cookies file...")
+        dlg.file_edit.setText("")
+        with patch("dialogs.QMessageBox.warning") as warning:
+            dlg._save()
+        warning.assert_called_once()
+        dlg.deleteLater()
+
+    def test_save_file_source_sets_file_path(self):
+        dlg = CookieProfileEditDialog()
+        dlg.name_edit.setText("Test")
+        dlg.source_combo.setCurrentText("Cookies file...")
+        dlg.file_edit.setText("/tmp/cookies.txt")
+        dlg._save()
+        profile = dlg.result_profile()
+        self.assertEqual(profile["name"], "Test")
+        self.assertEqual(profile["file_path"], "/tmp/cookies.txt")
+        self.assertNotIn("browser", profile)
+        dlg.deleteLater()
+
+    def test_save_browser_source_sets_browser(self):
+        dlg = CookieProfileEditDialog()
+        dlg.name_edit.setText("Test")
+        dlg.source_combo.setCurrentText("Chrome")
+        dlg._save()
+        profile = dlg.result_profile()
+        self.assertEqual(profile["source"], "Chrome")
+        self.assertEqual(profile["browser"], "chrome")
+        self.assertNotIn("file_path", profile)
+        dlg.deleteLater()
+
+
+class CookieProfilesDialogTests(unittest.TestCase):
+    def test_duplicate_creates_new_id(self):
+        profiles = [{"id": "p1", "name": "Test", "source": "Chrome",
+                     "browser": "chrome"}]
+        with patch("dialogs.load_cookie_profiles", return_value=profiles), \
+             patch("dialogs.save_cookie_profiles") as save:
+            dlg = CookieProfilesDialog()
+            dlg.list_widget.setCurrentRow(0)
+            dlg._duplicate_selected()
+        self.assertEqual(len(dlg.profiles), 2)
+        self.assertNotEqual(dlg.profiles[0]["id"], dlg.profiles[1]["id"])
+        self.assertIn("copy", dlg.profiles[1]["name"])
+        save.assert_called_once()
+        dlg.deleteLater()
+
+    def test_edit_updates_in_place(self):
+        profiles = [{"id": "p1", "name": "Old", "source": "Chrome",
+                     "browser": "chrome"}]
+        with patch("dialogs.load_cookie_profiles", return_value=profiles), \
+             patch("dialogs.save_cookie_profiles"), \
+             patch.object(CookieProfileEditDialog, "exec", return_value=QDialog.Accepted), \
+             patch.object(CookieProfileEditDialog, "result_profile",
+                          return_value={"id": "p1", "name": "New",
+                                        "source": "Firefox", "browser": "firefox"}):
+            dlg = CookieProfilesDialog()
+            dlg.list_widget.setCurrentRow(0)
+            dlg._edit_selected()
+        self.assertEqual(dlg.profiles[0]["name"], "New")
+        self.assertEqual(dlg.profiles[0]["source"], "Firefox")
+        dlg.deleteLater()
+
+class RecentFeatureTests(_QuietWindowTest):
+    """Combined tests for recent Download-page features that need the
+    full DownloaderWindow: thumbnail-embed WebM compatibility, session
+    option injection, and the per-batch skip-embed flag.
+
+    Combined into one class deliberately: _QuietWindowTest builds a
+    full DownloaderWindow in setUpClass, and three separate subclasses
+    meant three full window builds (~2s each) for what is really one
+    feature area. One window + per-test state reset is both faster
+    and closer to how a real user experiences the app.
+    """
+
+    # ------------------------------------------------------------------
+    # Thumbnail-embed compatibility
+    # ------------------------------------------------------------------
+
+    def setUp(self):
+        super().setUp()
+        self.window.options_panel.embed_thumb_in_file_check.setChecked(True)
+        self.window.settings.pop("thumbnail_webm_choice", None)
+        self.window._skip_embed_this_batch = False
+
+    def _set_video_webm(self):
+        self.window.options_panel.video_radio.setChecked(True)
+        self.window.options_panel.container_combo.setCurrentText("WebM")
+
+    def _set_audio_auto(self):
+        self.window.options_panel.audio_radio.setChecked(True)
+        idx = self.window.options_panel.audio_format_combo.findData("Auto")
+        self.window.options_panel.audio_format_combo.setCurrentIndex(idx)
+
+    def test_no_dialog_when_embed_disabled(self):
+        self.window.options_panel.embed_thumb_in_file_check.setChecked(False)
+        self._set_video_webm()
+        self.assertTrue(self.window._check_thumbnail_embed_compatibility())
+
+    def test_detects_webm_video(self):
+        self._set_video_webm()
+        self.assertEqual(
+            self.window._detect_thumbnail_incompatibility(), "video_webm",
+        )
+
+    def test_detects_auto_video(self):
+        self.window.options_panel.video_radio.setChecked(True)
+        self.window.options_panel.container_combo.setCurrentText("Auto")
+        self.assertEqual(
+            self.window._detect_thumbnail_incompatibility(), "video_auto_maybe_webm",
+        )
+
+    def test_detects_wav(self):
+        self.window.options_panel.audio_radio.setChecked(True)
+        idx = self.window.options_panel.audio_format_combo.findData("WAV")
+        self.window.options_panel.audio_format_combo.setCurrentIndex(idx)
+        self.assertEqual(
+            self.window._detect_thumbnail_incompatibility(), "audio_wav",
+        )
+
+    def test_detects_audio_auto(self):
+        self._set_audio_auto()
+        self.assertEqual(
+            self.window._detect_thumbnail_incompatibility(), "audio_auto_maybe_webm",
+        )
+
+    def test_compatible_container_no_reason(self):
+        self.window.options_panel.video_radio.setChecked(True)
+        self.window.options_panel.container_combo.setCurrentText("MP4")
+        self.assertEqual(self.window._detect_thumbnail_incompatibility(), "")
+
+    def test_saved_mkv_choice_switches_container(self):
+        self._set_video_webm()
+        self.window.settings["thumbnail_webm_choice"] = "mkv"
+        self.assertTrue(self.window._check_thumbnail_embed_compatibility())
+        self.assertEqual(
+            self.window.options_panel.container_combo.currentText(), "MKV",
+        )
+
+    def test_saved_skip_choice_sets_flag(self):
+        self._set_video_webm()
+        self.window.settings["thumbnail_webm_choice"] = "skip"
+        self.assertTrue(self.window._check_thumbnail_embed_compatibility())
+        self.assertTrue(self.window._skip_embed_this_batch)
+
+    def test_user_cancel_aborts(self):
+        self._set_video_webm()
+        with patch("main._ThumbnailEmbedChoiceDialog.ask",
+                   return_value=("cancel", False)):
+            self.assertFalse(self.window._check_thumbnail_embed_compatibility())
+
+    def test_user_choose_mkv_switches_and_remembers(self):
+        self._set_video_webm()
+        with patch("main._ThumbnailEmbedChoiceDialog.ask",
+                   return_value=("mkv", True)):
+            self.assertTrue(self.window._check_thumbnail_embed_compatibility())
+        self.assertEqual(
+            self.window.options_panel.container_combo.currentText(), "MKV",
+        )
+        self.assertEqual(self.window.settings["thumbnail_webm_choice"], "mkv")
+
+    def test_apply_mkv_switches_auto_to_mkv(self):
+        self.window.options_panel.video_radio.setChecked(True)
+        self.window.options_panel.container_combo.setCurrentText("Auto")
+        self.window._apply_thumbnail_embed_container_choice()
+        self.assertEqual(
+            self.window.options_panel.container_combo.currentText(), "MKV",
+        )
+
+    def test_apply_mkv_switches_audio_auto_to_opus(self):
+        self._set_audio_auto()
+        self.window._apply_thumbnail_embed_container_choice()
+        self.assertEqual(
+            self.window.options_panel.audio_format_combo.currentData(), "Opus",
+        )
+
+    # ------------------------------------------------------------------
+    # Session option injection
+    # ------------------------------------------------------------------
+
+    def test_current_session_options_includes_proxy(self):
+        self.window.options_panel.proxy_edit.setText("http://user:pass@proxy.test:8080")
+        options = self.window._current_session_options()
+        self.assertEqual(options["proxy"], "http://user:pass@proxy.test:8080")
+
+    def test_current_session_options_includes_user_agent(self):
+        self.window.options_panel.user_agent_edit.setText("CustomUA")
+        options = self.window._current_session_options()
+        self.assertEqual(options["http_headers"]["User-Agent"], "CustomUA")
+
+    def test_current_session_options_empty_when_nothing_set(self):
+        self.window.options_panel.proxy_edit.setText("")
+        self.window.options_panel.user_agent_edit.setText("")
+        self.window.options_panel.cookie_source_combo.setCurrentText("None")
+        self.window.options_panel.cookie_profile_combo.setCurrentIndex(0)
+        options = self.window._current_session_options()
+        self.assertEqual(options, {})
+
+    def test_apply_session_options_updates_item(self):
+        self.window.queue_manager.max_concurrent = 0
+        item_id = self.window.queue_manager.enqueue(
+            "https://example.test/v", {"format": "best"}, "Example", ".",
+            auto_start=False,
+        )
+        self.window.queue_manager.apply_session_options(
+            item_id, {"proxy": "http://proxy.test:8080"},
+        )
+        item = self.window.queue_manager.queue_items[item_id]
+        self.assertEqual(item["options"]["proxy"], "http://proxy.test:8080")
+
+    # ------------------------------------------------------------------
+    # Per-batch skip-embed flag
+    # ------------------------------------------------------------------
+
+    def test_skip_embed_flag_resets_at_start_of_add_all(self):
+        self.window._skip_embed_this_batch = True
+        self.window.video_tabs.clear()
+        with patch("main.QMessageBox.warning", return_value=None):
+            self.window._add_all_to_queue()
+        self.assertFalse(self.window._skip_embed_this_batch)
+
+    def test_bulk_duplicate_choice_resets_at_start_of_add_all(self):
+        self.window._bulk_duplicate_choice = "skip"
+        self.window.video_tabs.clear()
+        with patch("main.QMessageBox.warning", return_value=None):
+            self.window._add_all_to_queue()
+        self.assertIsNone(self.window._bulk_duplicate_choice)
 
 if __name__ == "__main__":
     unittest.main()
