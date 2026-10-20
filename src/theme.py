@@ -12,6 +12,8 @@ Widgets opt into looks through dynamic properties rather than subclasses:
     QFrame[toast="true"][level=..]  transient message (see ui_kit.Toast)
 """
 
+import atexit
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -22,7 +24,16 @@ SPACE = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
 RADIUS = {"sm": 6, "md": 10, "lg": 14, "pill": 999}
 FONT_PT = {"caption": 9, "body": 10.5, "title": 11.5, "header": 20}
 
-_ASSET_ROOT = Path(tempfile.gettempdir()) / "media_downloader_ultra_theme"
+# L20: use a per-run, per-user temp directory. The old path
+# (gettempdir() / "media_downloader_ultra_theme") was predictable and
+# shared between users on multi-seat systems, so another local user
+# could pre-create it and plant SVG assets that the stylesheet would
+# then load — control-image subversion without code execution, but
+# still an attack surface. mkdtemp() creates a unique 0o700 directory
+# per run; atexit cleans it up on clean exit (a crash leaves it in
+# TMPDIR, where the OS's own cleanup handles it).
+_ASSET_ROOT = Path(tempfile.mkdtemp(prefix="mdu_theme_"))
+atexit.register(shutil.rmtree, str(_ASSET_ROOT), ignore_errors=True)
 
 
 def _font_family() -> str:

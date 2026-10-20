@@ -13,15 +13,24 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPlainTextEdit
 from utils import extract_urls_from_text, normalize_url, validate_url
 
+def _read_text_file_safely(path: str, max_bytes: int = 1024 * 1024) -> str:
+    """L4: read at most `max_bytes` of a .txt file, silently truncating
+    anything past the cap. A dropped 500 MB log file would otherwise
+    be read fully and regex-scanned synchronously, freezing the UI."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(max_bytes)
+        return data.decode("utf-8-sig", errors="ignore")
+    except OSError:
+        return ""
 
 def _extract_urls_from_mime(mime) -> List[str]:
     urls: List[str] = []
     if mime.hasUrls():
         for qurl in mime.urls():
             if qurl.isLocalFile() and Path(qurl.toLocalFile()).suffix.lower() == ".txt":
-                try:
-                    text = Path(qurl.toLocalFile()).read_text(encoding="utf-8-sig", errors="ignore")
-                except OSError:
+                text = _read_text_file_safely(qurl.toLocalFile())
+                if not text:
                     continue
                 urls.extend(extract_urls_from_text(text))
                 for line in text.splitlines():
@@ -48,11 +57,17 @@ def _extract_urls_from_mime(mime) -> List[str]:
     # matches what main._extract_url_candidates already does for URLs
     # typed into the box, so a URL pasted via drag-and-drop ends up
     # in the same shape as one typed by hand.
+    from urllib.parse import urlparse as _urlparse
     unique = []
     seen = set()
     for url in urls:
         ok, checked = validate_url(url)
         if not ok:
+            continue
+        # L4: drop non-http(s). validate_url accepts ftp:// (a valid URL
+        # form), but the download tab and yt-dlp don't — passing it
+        # through only creates a guaranteed-failing link check.
+        if _urlparse(checked).scheme not in ("http", "https"):
             continue
         key = normalize_url(checked)
         if key and key not in seen:
@@ -91,6 +106,14 @@ class UrlDropTextEdit(QPlainTextEdit):
         existing_lines = set(existing.splitlines())
         new_lines = [u for u in urls if u not in existing_lines]
         if new_lines:
-            joined = "\n".join(new_lines)
-            self.setPlainText((existing + "\n" + joined) if existing.strip() else joined)
+            # L4: insert at the cursor so the user's selection, cursor
+            # position, and undo history are preserved. setPlainText
+            # wiped all three and left the caret at the end of the
+            # rewritten document.
+            cursor = self.textCursor()
+            cursor.movePosition(cursor.End)
+            if existing.strip() and not existing.endswith("\n"):
+                cursor.insertText("\n")
+            cursor.insertText("\n".join(new_lines))
+            self.setTextCursor(cursor)
         self.urls_dropped.emit(urls)

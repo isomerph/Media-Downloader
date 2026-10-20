@@ -12,10 +12,10 @@ refresh hook.
 """
 
 import math
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from PySide6.QtCore import QRect, QSize, Qt, QPoint
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 import ui_kit

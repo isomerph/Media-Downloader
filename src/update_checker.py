@@ -10,7 +10,7 @@ object would just mean passing all of that back in through a constructor.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtWidgets import QMessageBox
 from PySide6.QtGui import QAction, QActionGroup
@@ -266,10 +266,13 @@ class UpdateCheckMixin:
                 # binary to be the standalone build (which is what a
                 # packager would drop into bin/) — a pip-installed
                 # console script would not support this.
+                from utils import _subprocess_creation_flags
                 try:
                     result = subprocess.run(
                         [bundled, "-U"],
-                        capture_output=True, text=True, timeout=180,
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=180,
+                        **_subprocess_creation_flags(),
                     )
                 except (OSError, subprocess.TimeoutExpired) as e:
                     return False, str(e)
@@ -310,25 +313,96 @@ class UpdateCheckMixin:
             run_in_background(worker, on_done=on_done, on_error=on_error)
             return
 
-        # Not frozen: the original pip path, unchanged in behaviour -
-        # except that worker() never had a try/except around
-        # subprocess.run, so a pip install that timed out or a
-        # sys.executable that no longer exists raised straight out of
-        # worker() and was swallowed by FunctionRunnable with no
-        # on_error to catch it. The user got the "Update available"
-        # prompt, clicked Yes, and then nothing happened - no dialog,
-        # no log line, no indication the update hadn't run.
+        # Not frozen: the original pip path. M5 changed what we do with
+        # the result: previously worker() returned a bare bool and threw
+        # stderr away, so on PEP 668 "externally-managed-environment"
+        # failures or a dead network the user saw "Update failed." with
+        # no explanation and no way forward. Now:
+        #
+        #   * --disable-pip-version-check stops pip wasting a network
+        #     round-trip on the "A new release of pip is available"
+        #     check on every update attempt.
+        #   * worker() returns (ok, stderr_tail) so on_done has the
+        #     actual error text to show.
+        #   * on_done recognises the externally-managed case and tells
+        #     the user to use a venv or pipx - the correct fix on
+        #     Debian 12 / Ubuntu 24.04 / Homebrew Python.
+        #   * The displayed stderr is capped at 600 chars to keep the
+        #     dialog readable; the full log line goes to the developer
+        #     console via self.log().
         def worker():
+            from utils import _subprocess_creation_flags
             result = subprocess.run(
-                [_sys.executable, "-m", "pip", "install", "-U", "yt-dlp"],
-                capture_output=True, text=True, timeout=120,
+                [
+                    _sys.executable, "-m", "pip",
+                    "install", "-U", "--disable-pip-version-check",
+                    "yt-dlp",
+                ],
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=120,
+                **_subprocess_creation_flags(),
             )
-            return result.returncode == 0
+            stderr_tail = (result.stderr or "").strip()[-600:]
+            return (result.returncode == 0, stderr_tail)
 
-        def on_done(ok):
-            QMessageBox.information(
-                self, tr("Update", "MainWindow"),
-                tr("yt-dlp updated. Restart the app to use the new version.", "MainWindow") if ok else tr("Update failed.", "MainWindow"),
+        def on_done(payload):
+            ok, stderr_tail = payload
+            if ok:
+                # Re-compare versions so a no-op "already up to date"
+                # install doesn't claim the app restarted onto a
+                # version it was already on.
+                try:
+                    import importlib
+                    import yt_dlp as _ytdlp
+                    importlib.reload(_ytdlp)
+                    current = getattr(
+                        getattr(_ytdlp, "version", None), "__version__", None,
+                    )
+                except Exception:  # noqa: BLE001
+                    current = None
+                if current:
+                    self.log(f"yt-dlp updated to {current}.")
+                QMessageBox.information(
+                    self, tr("Update", "MainWindow"),
+                    tr(
+                        "yt-dlp updated{to}. Restart the app to use the "
+                        "new version.", "MainWindow",
+                    ).format(
+                        to=f" to {current}" if current else "",
+                    ),
+                )
+                return
+
+            # Failure: try to name the cause from the stderr tail.
+            tail = stderr_tail or "(no stderr captured)"
+            self.log(f"yt-dlp update failed. pip stderr (tail):\n{tail}")
+            if "externally-managed-environment" in tail.lower():
+                reason = tr(
+                    "This Python installation is externally managed (PEP "
+                    "668), so pip refuses to install packages into it. "
+                    "Install yt-dlp inside a virtual environment (python "
+                    "-m venv), or use pipx to manage it, then re-run this "
+                    "check.", "MainWindow",
+                )
+            elif "no matching distribution" in tail.lower():
+                reason = tr(
+                    "PyPI doesn't have a yt-dlp release that matches this "
+                    "Python version, or the network is offline.", "MainWindow",
+                )
+            elif "could not find a version" in tail.lower():
+                reason = tr(
+                    "PyPI couldn't be reached, or no compatible yt-dlp "
+                    "release was found.", "MainWindow",
+                )
+            else:
+                reason = tr("pip exited with an error.", "MainWindow")
+
+            QMessageBox.critical(
+                self, tr("Update Failed", "MainWindow"),
+                tr(
+                    "Couldn't update yt-dlp.\n\n{reason}\n\n"
+                    "Last part of pip's output:\n{tail}", "MainWindow",
+                ).format(reason=reason, tail=tail),
             )
 
         def on_error(err):
@@ -389,10 +463,39 @@ class UpdateCheckMixin:
             last_dt = None
         if last_dt and (datetime.now() - last_dt).total_seconds() < APP_UPDATE_CHECK_INTERVAL_SECONDS:
             return
-        self.settings["last_app_update_check"] = datetime.now().isoformat()
-        self._check_app_update(silent=True)
+        # L26: DO NOT stamp the timestamp here. The old code did, and
+        # the consequence was that any failure to actually reach
+        # GitHub — offline startup, corporate proxy blocking the API,
+        # PyPI/CDN outage, malformed response — still marked the check
+        # as "done for today". The next startup saw a timestamp less
+        # than 24 hours old and skipped the check, so the user's app
+        # silently stopped updating until the day after the outage.
+        #
+        # The same bug was already fixed on the yt-dlp side: see
+        # _maybe_auto_check_ytdlp_update's on_success callback. Mirror
+        # that shape here — _check_app_update now takes an on_success
+        # callable, fired only when check_app_update returns a
+        # completed status ("up_to_date" or "update_available"), not
+        # when it returns "error".
+        self._check_app_update(
+            silent=True,
+            on_success=self._record_app_check_timestamp,
+        )
 
-    def _check_app_update(self, silent: bool = False) -> None:
+    def _record_app_check_timestamp(self) -> None:
+        """L26: stamp a successful app update check, so the 24-hour
+        auto-check window starts from a real check rather than an
+        attempted one. Called from _check_app_update's on_done handler
+        via the on_success callback; not called on the manual menu
+        path, so a manual "Check now" doesn't reset the daily cadence.
+
+        Mirrors _record_ytdlp_check_timestamp (see the yt-dlp side of
+        this mixin) — the two paths are deliberately identical in
+        shape so a future fix to one is easy to keep in sync."""
+        self.settings["last_app_update_check"] = datetime.now().isoformat()
+
+    def _check_app_update(self, silent: bool = False,
+                          on_success: Optional[Callable[[], None]] = None) -> None:
         from utils import check_app_update, app_update_repo_configured
         if not app_update_repo_configured():
             if not silent:
@@ -412,6 +515,20 @@ class UpdateCheckMixin:
             return check_app_update(current, channel, proxy=self.options_panel.proxy())
 
         def on_done(result):
+            # L26: fire on_success only when the check actually
+            # completed. "error" means we couldn't tell — network down,
+            # GitHub API unreachable, malformed response — and the
+            # 24-hour window must not start. Same shape as the yt-dlp
+            # path's on_success handling; a non-dict result (which
+            # shouldn't happen but is possible if the worker returns
+            # garbage) is treated the same as an error: don't stamp.
+            if (on_success is not None
+                    and isinstance(result, dict)
+                    and result.get("status") in ("up_to_date", "update_available")):
+                try:
+                    on_success()
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"{APP_NAME} update check: on_success callback failed: {e}")
             self._show_app_update_result(current, result, silent)
 
         def on_error(err):

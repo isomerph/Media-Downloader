@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
     QMessageBox, QFormLayout, QLineEdit, QComboBox, QFileDialog, QScrollArea,
     QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
-    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup,
+    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -138,6 +138,12 @@ class DependencyDialog(QDialog):
 
         startup_checks = ["yt-dlp test", "FFmpeg test", "FFprobe test", "aria2c test", "Deno test", "Download folder"]
         self._run_check(startup_checks if startup else list(self._CHECK_NAMES))
+        self.finished.connect(self.deleteLater)
+        # L10: defer-free ourselves on close so repeated opens don't
+        # accumulate dialog children under the main window.
+        # deleteLater is deferred one event-loop tick, so callers that
+        # read a result immediately after exec() still work.
+        self.finished.connect(self.deleteLater)
 
     def _selected_tests(self) -> list:
         return [
@@ -233,7 +239,190 @@ class DependencyDialog(QDialog):
         except OSError as error:
             QMessageBox.warning(self, tr("Diagnostics Report", "Dialogs"), str(error))
 
+
+class SupportedSitesDialog(QDialog):
+    """Searchable list of every site yt-dlp can download from.
+
+    Populated from yt-dlp's own extractor registry
+    (utils.list_yt_dlp_extractors, cached process-wide after the first
+    walk), so the list stays in sync with whichever yt-dlp version is
+    installed — no hand-maintained table to drift out of date.
+
+    Opening the dialog from the Download page's "unsupported URL"
+    banner passes an `initial_filter` set to the failing link's
+    hostname, so the user lands on the answer to their actual
+    question ("does yt-dlp support this site?") rather than on a
+    blank search box.
+
+    `initial_filter` is used as both the visible text in the filter
+    field and as a pre-applied filter — the dialog opens with the
+    filtered results already visible, which is what the banner
+    promises when it labels its action "View supported sites".
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None,
+                 initial_filter: str = "") -> None:
+        super().__init__(parent)
+        self.setWindowTitle(tr("Supported Sites", "Dialogs"))
+        self.resize(780, 640)
+        self.setMinimumSize(560, 460)
+        self._all_rows: list = []
+        self._initial_filter = (initial_filter or "").strip()
+
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(_muted(tr(
+            "Every site yt-dlp has an extractor for, straight from the "
+            "installed yt-dlp package. Filter by name, hostname, or "
+            "description.", "Dialogs",
+        )))
+
+        self.filter_edit = QLineEdit(self._initial_filter)
+        self.filter_edit.setPlaceholderText(tr(
+            "Filter by name, hostname, or description…", "Dialogs",
+        ))
+        self.filter_edit.setAccessibleName(tr(
+            "Filter extractors", "Dialogs",
+        ))
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        layout.addWidget(self.filter_edit)
+
+        self.count_label = _muted(tr(
+            "Loading extractor list…", "Dialogs",
+        ))
+        layout.addWidget(self.count_label)
+
+        self.list_widget = QListWidget()
+        self.list_widget.setAlternatingRowColors(True)
+        self.list_widget.itemSelectionChanged.connect(self._on_selection_changed)
+        layout.addWidget(self.list_widget, 1)
+
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setMaximumHeight(110)
+        self.detail.setPlaceholderText(tr(
+            "Select an extractor to see the URL pattern it matches.",
+            "Dialogs",
+        ))
+        layout.addWidget(self.detail)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.copy_btn = QPushButton(tr("Copy URL Pattern", "Dialogs"))
+        self.copy_btn.setEnabled(False)
+        self.copy_btn.clicked.connect(self._copy_pattern)
+        buttons.addWidget(self.copy_btn)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.setProperty("variant", "accent")
+        close_btn.clicked.connect(self.accept)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
+
+        self._load_extractors_async()
+
+    # ------------------------------------------------------------------
+    # Loading (background — first yt-dlp import is ~500ms–2s)
+    # ------------------------------------------------------------------
+
+    def _load_extractors_async(self) -> None:
+        from utils import list_yt_dlp_extractors
+        run_in_background(
+            list_yt_dlp_extractors,
+            on_done=self._on_extractors_loaded,
+            on_error=self._on_extractors_failed,
+        )
+
+    def _on_extractors_loaded(self, rows: list) -> None:
+        self._all_rows = rows
+        self._apply_filter()
+
+    def _on_extractors_failed(self, message: str) -> None:
+        self.count_label.setText(tr(
+            "Couldn't load the extractor list: {err}", "Dialogs",
+        ).format(err=message))
+
+    # ------------------------------------------------------------------
+    # Filtering + selection
+    # ------------------------------------------------------------------
+
+    def _apply_filter(self, *_args) -> None:
+        needle = self.filter_edit.text().strip().lower()
+        if not needle:
+            rows = self._all_rows
+        else:
+            rows = [
+                r for r in self._all_rows
+                if needle in r["name"].lower()
+                or needle in r["description"].lower()
+                or needle in r["hostname"].lower()
+                or needle in r["url_pattern"].lower()
+            ]
+        # Signal-blocked rebuild: without blockSignals the per-item
+        # clear+add would fire itemSelectionChanged for each removal,
+        # and each fire would clear the detail pane mid-rebuild.
+        self.list_widget.blockSignals(True)
+        self.list_widget.clear()
+        for row in rows:
+            label = row["name"]
+            if row["description"]:
+                label = f"{label} \u2014 {row['description']}"
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, row)
+            self.list_widget.addItem(item)
+        self.list_widget.blockSignals(False)
+
+        total = len(self._all_rows)
+        if total == 0:
+            self.count_label.setText(tr(
+                "No extractors found.", "Dialogs",
+            ))
+        else:
+            self.count_label.setText(tr(
+                "{shown} of {total} extractors", "Dialogs",
+            ).format(shown=len(rows), total=total))
+        self.detail.clear()
+        self.copy_btn.setEnabled(False)
+
+        # If the caller passed an initial filter (typically a
+        # hostname from the "unsupported URL" banner), select the
+        # first result so the answer is visible without a second
+        # click. Harmless when the filter is empty — that branch
+        # has nothing to select.
+        if needle and self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
+    def _on_selection_changed(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            self.detail.clear()
+            self.copy_btn.setEnabled(False)
+            return
+        row = item.data(Qt.UserRole) or {}
+        parts = []
+        if row.get("hostname"):
+            parts.append(
+                tr("Hostname: {host}", "Dialogs").format(host=row["hostname"])
+            )
+        parts.append(
+            tr("URL pattern: {pattern}", "Dialogs").format(
+                pattern=row.get("url_pattern") or "(none)",
+            )
+        )
+        self.detail.setPlainText("\n".join(parts))
+        self.copy_btn.setEnabled(bool(row.get("url_pattern")))
+
+    def _copy_pattern(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        row = item.data(Qt.UserRole) or {}
+        if row.get("url_pattern"):
+            QApplication.clipboard().setText(row["url_pattern"])
+
+
 def show_about_dialog(parent: Optional[QWidget] = None) -> None:
+    
     QMessageBox.information(
         parent, tr("About {app_name}", "Dialogs").format(app_name=APP_NAME),
         f"{APP_NAME} {__version__}\n\n" + tr(
@@ -375,6 +564,7 @@ class FormatExplorerDialog(QDialog):
         layout.addLayout(buttons)
 
         self._populate_table(self._all_rows)
+        self.finished.connect(self.deleteLater)
 
     def _make_filter_combo(self, label_text: str, values: list, target_layout: QHBoxLayout) -> QComboBox:
         col = QVBoxLayout()
@@ -689,6 +879,7 @@ class PlaylistDownloadDialog(QDialog):
         layout.addLayout(buttons)
 
         self._populate_selected_entries()
+        self.finished.connect(self.deleteLater)
 
     def _populate_selected_entries(self) -> None:
         self.selected_list.clear()
@@ -1108,6 +1299,7 @@ class SubtitleLanguagesDialog(QDialog):
         ok_btn.clicked.connect(self.accept)
         buttons.addWidget(ok_btn)
         layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
 
     def _apply_filter(self, text: str) -> None:
         needle = text.strip().lower()
@@ -1135,7 +1327,15 @@ class SubtitleLanguagesDialog(QDialog):
 
 
 def _preview_url_batch(urls: list, proxy: str = "") -> list:
-    return [preview_url(url, proxy=proxy) for url in urls]
+    if len(urls) <= 1:
+        return [preview_url(url, proxy=proxy) for url in urls]
+    # L23: parallelize — each URL's expansion is I/O-bound; running
+    # them sequentially made a 20-URL paste take ~20 s. Four workers
+    # is a compromise between throughput and hammering the same host.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(preview_url, url, proxy=proxy) for url in urls]
+        return [f.result() for f in futures]
 
 
 class URLPreviewDialog(QDialog):
@@ -1185,6 +1385,7 @@ class URLPreviewDialog(QDialog):
         layout.addLayout(buttons)
 
         self._selected_urls = []
+        self.finished.connect(self.deleteLater)
         run_in_background(
             _preview_url_batch, self.urls, self._proxy,
             on_done=self._show_results,
@@ -1247,6 +1448,7 @@ class URLRulesDialog(QDialog):
         save_button.clicked.connect(self._save)
         buttons.addWidget(save_button)
         layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
 
     @staticmethod
     def _read_hosts(edit: QPlainTextEdit) -> list:
@@ -1309,6 +1511,7 @@ class IgnoredLinksDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
 
     def _remove_selected(self) -> None:
         items = self.list_widget.selectedItems()
@@ -1384,6 +1587,7 @@ class CookieProfileEditDialog(QDialog):
         form.addRow(btn_row)
 
         self._on_source_changed(self.source_combo.currentText())
+        self.finished.connect(self.deleteLater)
 
     def _on_source_changed(self, source: str) -> None:
         is_file = source == "Cookies file..."
@@ -1466,6 +1670,7 @@ class CookieProfilesDialog(QDialog):
         layout.addLayout(btn_row)
 
         self._refresh_list()
+        self.finished.connect(self.deleteLater)
 
     def _refresh_list(self) -> None:
         import time
@@ -1598,6 +1803,7 @@ class DownloadProfilesDialog(QDialog):
         buttons.addWidget(close_btn)
         layout.addLayout(buttons)
         self._refresh_list()
+        self.finished.connect(self.deleteLater)
 
     def _refresh_list(self) -> None:
         self.list_widget.blockSignals(True)

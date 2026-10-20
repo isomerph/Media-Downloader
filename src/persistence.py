@@ -13,6 +13,34 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+
+class _OwnerOnlyRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler that creates the log file and every rotated
+    backup as owner-only (0o600).
+
+    The default RotatingFileHandler opens its file with the process
+    umask (typically 0o644 = world-readable). Log lines contain
+    titles, URLs, and full file paths - the same class of data the
+    other state files are protected against (see _atomic_write_json's
+    chmod comment). On a shared system where $HOME is traversable,
+    without this every launch would leave the log readable by other
+    users until they happened to be cleaned up.
+
+    `_open` is called on every rotation, so this also tightens each
+    new log file as it's created. Files renamed to `.1`, `.2`, etc.
+    by doRollover were already 0o600 (from the previous rotation's
+    `_open`), so they inherit correctly."""
+
+    def _open(self):
+        stream = super()._open()
+        try:
+            os.chmod(self.baseFilename, 0o600)
+        except OSError:
+            # Filesystem doesn't support chmod; the file is still
+            # written, just with the platform's default permissions.
+            pass
+        return stream
+
 from constants import (
     CONFIG_PATH, CONFIG_BACKUP_PATH, HISTORY_PATH, QUEUE_STATE_PATH, STATS_PATH, LOG_PATH,
     SETTINGS_SCHEMA_VERSION, VERIFY_SCOPE_OPTIONS, VIDEO_QUALITY_PRESETS, CONTAINER_OPTIONS, MP3_QUALITIES,
@@ -48,7 +76,7 @@ def configure_logging() -> None:
         return  # already configured
     app_logger.setLevel(logging.INFO)
     try:
-        file_handler = RotatingFileHandler(
+        file_handler = _OwnerOnlyRotatingFileHandler(
             LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8",
         )
     except OSError:
@@ -80,7 +108,7 @@ _HISTORY_SAFE_OPTION_KEYS = frozenset({
     "writesubtitles", "writeautomaticsub", "subtitleslangs", "subtitlesformat",
     "writethumbnail", "writeinfojson",
     "embedmetadata", "embedthumbnail", "embedsubtitles", "embedchapters",
-    "addmetadata", "addchapters",
+    "addmetadata",
     "keepvideo", "keepfragments",
     "nopart", "continuedl", "nooverwrites", "ignoreerrors", "noplaylist",
     "ratelimit", "retries", "fragment_retries",
@@ -157,11 +185,24 @@ def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
         logger.error(f"Failed to write {tmp}: {e}")
         return False
 
+    # The .bak file is the user's rollback point (restore_config_backup
+    # reads it). Writing it via shutil.copy2 leaves a torn .bak if the
+    # process crashes mid-copy, which the next restore would then blow
+    # away a good config with. Do the same tmp -> fsync -> replace dance
+    # we use for `path` itself, so a crash mid-backup leaves the old
+    # .bak intact rather than a half-written new one.
     if path.exists():
         try:
-            shutil.copy2(path, bak)
+            tmp_bak = bak.with_name(bak.name + ".tmp")
+            shutil.copy2(path, tmp_bak)
+            os.replace(tmp_bak, bak)
+            _fsync_dir(bak.parent)
         except OSError as e:
             logger.warning(f"Could not back up {path} to {bak}: {e}")
+            try:
+                tmp_bak.unlink(missing_ok=True)
+            except (OSError, UnboundLocalError):
+                pass
 
     try:
         os.replace(tmp, path)
@@ -172,6 +213,29 @@ def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
             pass
         logger.error(f"Failed to replace {path} with {tmp}: {e}")
         return False
+
+    # Tighten file permissions to owner-only. This module writes
+    # every JSON state file the app owns - settings (which holds the
+    # proxy URL, routinely "user:pass@host:port"), queue state (URLs,
+    # titles, folder paths), history (URLs, titles, file paths),
+    # cookie-profile lists (paths to live session cookie files),
+    # download-profile lists, URL rules, ignored URLs, and stats.
+    # None of that should be readable by other local users, but
+    # `open(tmp, "w")` above created `tmp` with the process umask
+    # (typically 0644 world-readable), and `os.replace` preserves
+    # the file's permissions. This chmod is the actual defense; it
+    # also upgrades files left at 0644 by an older build.
+    #
+    # `shutil.copy2(path, bak)` above inherits `path`'s permissions,
+    # so the .bak file is tightened automatically once this runs.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        # Filesystem doesn't support chmod (Windows ACLs are the
+        # real mechanism there, FAT/exFAT ignore mode entirely).
+        # Best-effort: the file is still written correctly, just
+        # with the platform's default permissions.
+        pass
 
     _fsync_dir(path.parent)
     return True
@@ -475,6 +539,13 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
                 ),
                 "retry_policy": item.get("retry_policy", {}),
                 "private": False,
+                # Reservation triple: needed so a restored item re-claims
+                # its title on the in-memory reservation set. Without it,
+                # a same-title enqueue during the restored item's first
+                # run could pick the same path (see _duplicate_action /
+                # title_is_reserved in main.py and queue_manager.py).
+                "reserved_folder": item.get("reserved_folder"),
+                "reserved_title": item.get("reserved_title"),
             }
     state["skipped_private"] = skipped_private
     return _atomic_write_json(QUEUE_STATE_PATH, state)
@@ -531,6 +602,8 @@ def migrate_queue_state(state: dict) -> dict:
             "download_settings": _scrub_download_settings(item.get("download_settings")),
             "retry_policy": item.get("retry_policy") if isinstance(item.get("retry_policy"), dict) else {},
             "private": False,
+            "reserved_folder": item.get("reserved_folder") if isinstance(item.get("reserved_folder"), str) else None,
+            "reserved_title": item.get("reserved_title") if isinstance(item.get("reserved_title"), str) else None,
         }
 
     pending_ids = state.get("pending_ids", [])
@@ -789,24 +862,53 @@ def update_stats(success: bool, file_size: int = 0, duration: float = 0,
 # ======================================================================
 
 def backup_config() -> bool:
+    """Copy the current settings file to CONFIG_BACKUP_PATH, atomically.
+
+    Before this, the copy was a bare shutil.copy2 — a crash mid-copy
+    left a torn CONFIG_BACKUP_PATH, and the next
+    restore_config_backup() would overwrite a good CONFIG_PATH with
+    that torn backup. Same failure shape as _atomic_write_json's own
+    .bak handling (fixed in the same batch): the .bak file is the
+    user's rollback point, so it must be written as atomically as the
+    file it backs up."""
     try:
-        if CONFIG_PATH.exists():
-            shutil.copy2(CONFIG_PATH, CONFIG_BACKUP_PATH)
-            return True
+        if not CONFIG_PATH.exists():
+            return False
+        tmp = CONFIG_BACKUP_PATH.with_name(CONFIG_BACKUP_PATH.name + ".tmp")
+        shutil.copy2(CONFIG_PATH, tmp)
+        os.replace(tmp, CONFIG_BACKUP_PATH)
+        _fsync_dir(CONFIG_BACKUP_PATH.parent)
+        return True
     except OSError:
-        pass
-    return False
+        try:
+            tmp.unlink(missing_ok=True)
+        except (OSError, UnboundLocalError):
+            pass
+        return False
 
 
 def restore_config_backup() -> bool:
-    try:
-        if CONFIG_BACKUP_PATH.exists():
-            shutil.copy2(CONFIG_BACKUP_PATH, CONFIG_PATH)
-            return True
-    except OSError:
-        pass
-    return False
+    """Replace CONFIG_PATH with CONFIG_BACKUP_PATH, atomically.
 
+    Same reasoning as backup_config — a crash mid-copy here would
+    leave CONFIG_PATH torn, destroying the user's current settings
+    even though the backup file itself is intact. Writing to a tmp
+    then os.replace-ing means the pre-restore CONFIG_PATH survives a
+    crash and can be recovered from its own .bak."""
+    try:
+        if not CONFIG_BACKUP_PATH.exists():
+            return False
+        tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
+        shutil.copy2(CONFIG_BACKUP_PATH, tmp)
+        os.replace(tmp, CONFIG_PATH)
+        _fsync_dir(CONFIG_PATH.parent)
+        return True
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except (OSError, UnboundLocalError):
+            pass
+        return False
 
 def migrate_settings(raw: dict) -> dict:
     if not isinstance(raw, dict):

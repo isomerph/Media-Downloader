@@ -24,9 +24,26 @@ from typing import Callable, Optional
 from PySide6.QtCore import QObject, QRunnable, Signal, QThreadPool
 
 import yt_dlp
-from yt_dlp.downloader.external import Aria2cFD, _BY_NAME
+# L19: _BY_NAME is a private yt-dlp symbol with no stability guarantee.
+# Before this guard, a future yt-dlp release that renamed or removed
+# it made the import fail at module load — the whole app refused to
+# start, with a traceback pointing at this line. Now the import is
+# best-effort: if it fails, aria2c downloads still work (using yt-dlp's
+# stock Aria2cFD), only the per-byte aria2c progress adapter is
+# unavailable. Aria2cProgressFD becomes None so callers can skip the
+# install step.
+try:
+    from yt_dlp.downloader.external import Aria2cFD, _BY_NAME
+    _ARIA2_ADAPTER_AVAILABLE = True
+except ImportError:
+    Aria2cFD = None  # type: ignore[assignment,misc]
+    _BY_NAME = None  # type: ignore[assignment]
+    _ARIA2_ADAPTER_AVAILABLE = False
 
-from utils import CancelledError, PauseException, QuietLogger, clean_error_text
+from utils import (
+    CancelledError, PauseException, QuietLogger, clean_error_text,
+    _subprocess_creation_flags,
+)
 
 
 _ARIA2_PROGRESS_RE = re.compile(
@@ -75,95 +92,107 @@ def parse_aria2c_progress(line: str) -> Optional[dict]:
     }
 
 
-class Aria2cProgressFD(Aria2cFD):
-    """Capture aria2c's console readout and forward it to yt-dlp hooks."""
+if _ARIA2_ADAPTER_AVAILABLE:
+    class Aria2cProgressFD(Aria2cFD):
+        """Capture aria2c's console readout and forward it to yt-dlp hooks."""
 
-    def _call_process(self, cmd, info_dict):
-        process = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-        )
-        stderr_chunks = deque(maxlen=64)
-        callback_errors = []
-        callback_lock = threading.Lock()
-        last_progress = None
+        def _call_process(self, cmd, info_dict):
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                **_subprocess_creation_flags(),
+            )
+            stderr_chunks = deque(maxlen=64)
+            callback_errors = []
+            callback_lock = threading.Lock()
+            last_progress = None
 
-        def consume(line: bytes) -> None:
-            nonlocal last_progress
-            text = line.decode("utf-8", errors="replace")
-            progress = parse_aria2c_progress(text)
-            if progress is None or callback_errors:
-                return
-            status = {"status": "downloading", **progress, "info_dict": info_dict}
-            try:
-                with callback_lock:
-                    # M10: call the hook BEFORE the dedup short-circuits.
-                    # The hook is what raises CancelledError/PauseException
-                    # on a user Cancel/Pause; deduping first meant a
-                    # cancel request was silently dropped whenever the
-                    # next aria2 read line happened to repeat the
-                    # previous one, leaving the aria2 process running
-                    # until a distinct update arrived - seconds to
-                    # minutes on a stable-rate download. The dedup still
-                    # suppresses redundant progress updates; it just no
-                    # longer suppresses the cancel check.
-                    self._hook_progress(status, info_dict)
-                    signature = tuple(progress[key] for key in (
-                        "downloaded_bytes", "total_bytes", "speed", "eta",
-                    ))
-                    if signature == last_progress:
-                        return
-                    if (last_progress is not None
-                            and progress["total_bytes"] == last_progress[1]
-                            and progress["downloaded_bytes"] < last_progress[0]):
-                        return
-                    last_progress = signature
-            except BaseException as error:  # pass pause/cancel back to DownloadWorker
-                callback_errors.append(error)
+            def consume(line: bytes) -> None:
+                nonlocal last_progress
+                text = line.decode("utf-8", errors="replace")
+                progress = parse_aria2c_progress(text)
+                if progress is None or callback_errors:
+                    return
+                status = {"status": "downloading", **progress, "info_dict": info_dict}
                 try:
-                    process.terminate()
-                except OSError:
-                    pass
+                    with callback_lock:
+                        # M10: call the hook BEFORE the dedup short-circuits.
+                        # The hook is what raises CancelledError/PauseException
+                        # on a user Cancel/Pause; deduping first meant a
+                        # cancel request was silently dropped whenever the
+                        # next aria2 read line happened to repeat the
+                        # previous one, leaving the aria2 process running
+                        # until a distinct update arrived - seconds to
+                        # minutes on a stable-rate download. The dedup still
+                        # suppresses redundant progress updates; it just no
+                        # longer suppresses the cancel check.
+                        self._hook_progress(status, info_dict)
+                        signature = tuple(progress[key] for key in (
+                            "downloaded_bytes", "total_bytes", "speed", "eta",
+                        ))
+                        if signature == last_progress:
+                            return
+                        if (last_progress is not None
+                                and progress["total_bytes"] == last_progress[1]
+                                and progress["downloaded_bytes"] < last_progress[0]):
+                            return
+                        last_progress = signature
+                except BaseException as error:  # pass pause/cancel back to DownloadWorker
+                    callback_errors.append(error)
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
 
-        def read_stream(stream, on_line=None, chunks=None) -> None:
-            pending = b""
-            while True:
-                chunk = stream.read(4096)
-                if not chunk:
-                    break
-                if chunks is not None:
-                    chunks.append(chunk)
-                if on_line is None:
-                    continue
-                pending += chunk
-                lines = re.split(br"[\r\n]+", pending)
-                pending = lines.pop()
-                for line in lines:
-                    if line:
-                        on_line(line)
-            if pending and on_line is not None:
-                on_line(pending)
+            def read_stream(stream, on_line=None, chunks=None) -> None:
+                pending = b""
+                while True:
+                    chunk = stream.read(4096)
+                    if not chunk:
+                        break
+                    if chunks is not None:
+                        chunks.append(chunk)
+                    if on_line is None:
+                        continue
+                    pending += chunk
+                    lines = re.split(br"[\r\n]+", pending)
+                    pending = lines.pop()
+                    for line in lines:
+                        if line:
+                            on_line(line)
+                if pending and on_line is not None:
+                    on_line(pending)
 
-        stdout_thread = threading.Thread(
-            target=read_stream, args=(process.stdout, consume), daemon=True,
-        )
-        stderr_thread = threading.Thread(
-            target=read_stream, args=(process.stderr, consume, stderr_chunks), daemon=True,
-        )
-        stdout_thread.start()
-        stderr_thread.start()
-        returncode = process.wait()
-        stdout_thread.join()
-        stderr_thread.join()
+            stdout_thread = threading.Thread(
+                target=read_stream, args=(process.stdout, consume), daemon=True,
+            )
+            stderr_thread = threading.Thread(
+                target=read_stream, args=(process.stderr, consume, stderr_chunks), daemon=True,
+            )
+            stdout_thread.start()
+            stderr_thread.start()
+            returncode = process.wait()
+            stdout_thread.join()
+            stderr_thread.join()
 
-        if callback_errors:
-            raise callback_errors[0]
-        return "", b"".join(stderr_chunks).decode("utf-8", errors="replace"), returncode
+            if callback_errors:
+                raise callback_errors[0]
+            return "", b"".join(stderr_chunks).decode("utf-8", errors="replace"), returncode
 
+else:
+    # L19: yt-dlp's private _BY_NAME symbol is gone. Keep the name
+    # defined (as None) so _install_aria2c_progress_adapter can guard
+    # on it and skip the install.
+    Aria2cProgressFD = None  # type: ignore[assignment,misc]
 
 _aria2_registry_lock = threading.Lock()
 
 
 def _install_aria2c_progress_adapter() -> None:
+    # L19: the private yt-dlp registry may not exist in a future
+    # release. Skip the install rather than crash — the download still
+    # runs via yt-dlp's stock Aria2cFD, just without per-byte progress.
+    if Aria2cProgressFD is None or _BY_NAME is None:
+        return
     # yt-dlp resolves external downloaders by executable basename.
     with _aria2_registry_lock:
         _BY_NAME["aria2c"] = Aria2cProgressFD
@@ -216,6 +245,16 @@ class FunctionRunnable(QRunnable):
 # burst of link-checks can never starve/queue behind active downloads.
 helper_pool = QThreadPool.globalInstance()
 
+# M27.4: dedicated pool for long-running subprocess work (post-download
+# verification, media probe, metadata writes, duplicate-file scanning,
+# post-download command). Without this, a burst of link checks could
+# queue behind (or starve) a verification that's needed to unblock a
+# finished download. Two workers is a deliberate cap: verification
+# spawns ffmpeg/ffprobe subprocesses, and running more than a couple at
+# once pegs the CPU without improving throughput.
+heavy_pool = QThreadPool()
+heavy_pool.setMaxThreadCount(2)
+
 # QThreadPool owns the QRunnable's C++ object (autoDelete), but nothing
 # else keeps the Python wrapper (or its `.signals` QObject) alive
 # between run() finishing and its queued signal actually being
@@ -226,11 +265,18 @@ _inflight_jobs: set = set()
 
 
 def run_in_background(fn: Callable, *args, on_done: Optional[Callable] = None,
-                       on_error: Optional[Callable[[str], None]] = None, **kwargs) -> FunctionRunnable:
-    """Convenience wrapper: fire-and-forget a function on helper_pool,
+                       on_error: Optional[Callable[[str], None]] = None,
+                       pool: Optional[QThreadPool] = None,
+                       **kwargs) -> FunctionRunnable:
+    """Convenience wrapper: fire-and-forget a function on a worker pool,
     wiring up on_done/on_error slots. Returns the runnable in case the
     caller wants to keep a reference (not required for it to run - see
-    _inflight_jobs above for why one isn't required)."""
+    _inflight_jobs above for why one isn't required).
+
+    `pool` selects the destination QThreadPool. Defaults to
+    helper_pool (fast jobs: link checks, dependency checks). Pass
+    heavy_pool for slow subprocess work (verification, probe,
+    metadata writes) so it can't be starved by a link-check burst."""
     job = FunctionRunnable(fn, *args, **kwargs)
     _inflight_jobs.add(job)
 
@@ -243,7 +289,7 @@ def run_in_background(fn: Callable, *args, on_done: Optional[Callable] = None,
         job.signals.failed.connect(on_error)
     job.signals.finished.connect(_release)
     job.signals.failed.connect(_release)
-    helper_pool.start(job)
+    (pool or helper_pool).start(job)
     return job
 
 

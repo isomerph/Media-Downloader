@@ -42,7 +42,7 @@ from persistence import (
     _scrub_download_settings,
 )
 from utils import categorize_error, sanitize_filename
-from workers import DownloadWorker, run_in_background
+from workers import DownloadWorker, run_in_background, heavy_pool
 from group_tracker import GroupTracker
 from urllib.parse import urlparse
 
@@ -106,6 +106,22 @@ def _normalized_domain(url: str) -> str:
     if host.startswith("www."):
         host = host[4:]
     return host
+
+
+# R-Private: redaction helper for log lines that would otherwise leak
+# a private item's title or file path into the on-disk log file (which
+# is on the user's home directory, may be world-readable on systems
+# where $HOME is traversable, and is never cleared by private mode).
+# Private mode's contract is "no trace"; the log is a trace. The log
+# line still fires - it's useful for diagnosing failures - but the
+# identifying payload is replaced.
+def _log_safe(item: Optional[dict], value: str) -> str:
+    """Return `value` for public items, "<private>" for private ones.
+    For None or an empty dict, returns `value` unchanged (defensive
+    call sites where the item may already have been popped)."""
+    if item and item.get("private"):
+        return "<private>"
+    return value or ""
 
 class QueueManager(QObject):
     # item_id - widget should call get_item(item_id) for the current snapshot
@@ -207,6 +223,13 @@ class QueueManager(QObject):
         # the fallback (and what headless/test use gets).
         self.verification_rules = {"enabled": True, "max_size_mb": 0, "scope": "All media"}
         self.verification_rules_provider = None
+        # M27.2: optional zero-arg callable returning the user's
+        # configured post-download shell command (or ""). Consulted
+        # after each successful download so a config-file edit takes
+        # effect on the next completion without restart. Provider is
+        # the only sane way to reach settings from QueueManager, which
+        # is Qt-only and doesn't own the settings dict.
+        self.post_download_command_provider = None
         # Optional callable returning the user's current speed limit in
         # bytes/s (or None for "unlimited"). Consulted at _start_worker
         # time rather than at enqueue time, so a limit change made
@@ -275,6 +298,13 @@ class QueueManager(QObject):
     def set_max_concurrent_per_domain(self, value: int) -> None:
         self.max_concurrent_per_domain = max(1, value)
         self._try_start_next()
+
+    def set_post_download_command_provider(self, provider) -> None:
+        """Register a zero-argument callable returning the user's
+        configured post-download command string. The command runs
+        (shlex-split, shell=False, 60s timeout) after each successful
+        non-private download. See utils.run_post_download_command."""
+        self.post_download_command_provider = provider
 
     def set_speed_limit_provider(self, provider) -> None:
         """Register a zero-argument callable that returns the current
@@ -399,14 +429,30 @@ class QueueManager(QObject):
 
         A malformed persisted value is ignored: set_scheduled_start's
         fresh target stays in effect, which is the safer default than
-        an unparseable datetime."""
+        an unparseable datetime.
+
+        Additionally kicks the scheduler after overriding the pin.
+        This makes the method self-contained: an already-fired schedule
+        (past pin) should start queued work immediately, regardless of
+        what a caller does afterwards. Today's callers happen to fire
+        `_try_start_next` on their own (set_scheduled_start earlier,
+        and restore_state at the end of the restore loop), so this is
+        belt-and-braces — but it removes the dependency on caller
+        sequencing, which is exactly the kind of thing a future
+        refactor quietly breaks.
+        """
         text = (iso_timestamp or "").strip()
-        if not text:
-            return
-        try:
-            self._schedule_target = datetime.fromisoformat(text)
-        except ValueError:
-            pass
+        if text:
+            try:
+                self._schedule_target = datetime.fromisoformat(text)
+            except ValueError:
+                pass
+        # Even on the empty-input or malformed-input paths, run the
+        # scheduler once: whichever pin is in effect (fresh or
+        # restored), it should be evaluated against any already-queued
+        # work. No-op if pending_ids is empty.
+        self._refresh_schedule_timer()
+        self._try_start_next()
 
     def get_schedule_target_iso(self) -> str:
         """The pinned schedule target as an ISO-8601 string, or "" when
@@ -609,10 +655,28 @@ class QueueManager(QObject):
         reserved = self._reserved_titles.setdefault(folder_key, set())
 
         def _on_disk(name: str) -> bool:
+            """M27.5: a file "belongs to this title" only when its
+            *stem* matches — not when its name merely starts with
+            "<name>.". The old glob-only check treated
+            Song.backup.mp4, Song.mp4.part, Song.notes.txt and a
+            directory named Song.mp4 as "already taken", and
+            needlessly renumbered the new download to Song (1).mp4."""
             try:
                 if not folder.exists():
                     return False
-                return any(folder.glob(f"{glob.escape(name)}.*"))
+                name_cf = name.casefold()
+                partial_suffixes = (".part", ".ytdl", ".aria2", ".tmp")
+                for path in folder.glob(f"{glob.escape(name)}.*"):
+                    try:
+                        if not path.is_file():
+                            continue
+                        if path.suffix.lower() in partial_suffixes:
+                            continue
+                        if path.stem.casefold() == name_cf:
+                            return True
+                    except OSError:
+                        continue
+                return False
             except OSError:
                 return False
 
@@ -790,7 +854,9 @@ class QueueManager(QObject):
         self.pending_ids.append(item_id)
         self._queue_had_work = True
         self.item_added.emit(item_id)
-        self.log.emit(f"Queued: {self.queue_items[item_id]['title']}")
+        self.log.emit(
+            f"Queued: {_log_safe(self.queue_items[item_id], self.queue_items[item_id]['title'])}"
+        )
         self.summary_changed.emit()
         # Arm the periodic scheduler, since the item just became pending
         # work. Needed even when auto_start=True (because _try_start_next
@@ -869,7 +935,19 @@ class QueueManager(QObject):
 
     def _warn_low_disk(self, folder: str, free: int) -> None:
         now = time.time()
-        if now - self._disk_warn_at < 30:
+        # A persistent low-disk condition used to produce a toast every
+        # 30 seconds. `_show_notification` routes this through the toast
+        # manager, whose max-4 visible slots cycled continuously — the
+        # user learned to dismiss reflexively, and a genuinely new
+        # warning would be lost in the noise. A 5-minute window lets the
+        # warning fire when it matters (once, on entry to the low-disk
+        # state, then every 5 min as a reminder) without becoming a
+        # background nuisance.
+        #
+        # Log line rate is unchanged in spirit — still bounded by the
+        # same window — because the developer console can hold many
+        # lines without scrolling anything important off-screen.
+        if now - self._disk_warn_at < 300:
             return
         self._disk_warn_at = now
         free_text = f"{free / (1024 ** 3):.1f} GB free"
@@ -1176,8 +1254,14 @@ class QueueManager(QObject):
     def _on_debug_message(self, item_id: str, message: str) -> None:
         """Raw yt-dlp warnings worth showing the user. Currently just
         the thumbnail/embed ones forwarded by _ThumbnailAwareLogger.
-        Cheap and unconditional: the logger already filters."""
+        Cheap and unconditional: the logger already filters. The title
+        prefix is redacted for private items - the message itself may
+        also embed a title, so private items get a fully sanitized
+        line rather than a partial one."""
         item = self.queue_items.get(item_id)
+        if item and item.get("private"):
+            self.log.emit(f"[private] yt-dlp: {message.split(':')[-1].strip()[:120]}")
+            return
         title = item["title"] if item else item_id
         self.log.emit(f"[{title}] {message}")
 
@@ -1205,10 +1289,30 @@ class QueueManager(QObject):
                 self.summary_changed.emit()
                 self._try_start_next()
                 return
+            # Race guard: the worker raised PauseException, but before
+            # this slot ran the user clicked Resume All — `resume_all`
+            # cleared `pause_flags[id]` and `queue_paused`, and the
+            # user's intent is "don't pause this after all". Re-queue
+            # instead of pausing so the item keeps downloading rather
+            # than requiring a second Resume All click.
+            if not self.pause_flags.get(item_id, False) and not self.queue_paused:
+                item["status"] = "Queued"
+                item.pop("_status_text_override", None)
+                self.pending_ids.append(item_id)
+                self.item_changed.emit(item_id)
+                self.log.emit(
+                    f"Pause was rescinded before it took effect: {item['title']}"
+                )
+                self.summary_changed.emit()
+                self._try_start_next()
+                return
             item["status"] = "Paused"
             item.pop("_status_text_override", None)
             self.item_changed.emit(item_id)
-            self.log.emit(f"Paused: {item['title']} (resume to continue from where it left off)")
+            self.log.emit(
+                f"Paused: {_log_safe(item, item['title'])} "
+                "(resume to continue from where it left off)"
+            )
             if item.get("group_id"):
                 self.group_changed.emit(item["group_id"])
         self.summary_changed.emit()
@@ -1290,7 +1394,10 @@ class QueueManager(QObject):
             if not allowed:
                 item["verification_status"] = "skipped"
                 item["verification_error"] = skip_reason
-                self.log.emit(f"Verification skipped for {item['title']}: {skip_reason}")
+                self.log.emit(
+                    f"Verification skipped for "
+                    f"{_log_safe(item, item['title'])}: {skip_reason}"
+                )
                 self._complete_download(item_id, success, error_message, canceled, duration)
                 return
             # Phase 6.2: an abort event for the verification subprocess.
@@ -1302,7 +1409,9 @@ class QueueManager(QObject):
             item["status"] = "Verifying"
             item["verification_status"] = "running"
             self.item_changed.emit(item_id)
-            self.log.emit(f"Verifying downloaded media: {item['file_path']}")
+            self.log.emit(
+                f"Verifying downloaded media: {_log_safe(item, item['file_path'])}"
+            )
             run_in_background(
                 _verify_downloaded_media, item["file_path"], abort_event,
                 on_done=lambda result, iid=item_id, elapsed=duration: self._on_verified(
@@ -1311,6 +1420,10 @@ class QueueManager(QObject):
                 on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(
                     iid, elapsed, message,
                 ),
+                # M27.4: run on the dedicated heavy pool so a burst of
+                # link checks can't delay verification past the point
+                # where the download's slot is already free.
+                pool=heavy_pool,
             )
             self._try_start_next()
             return
@@ -1356,10 +1469,30 @@ class QueueManager(QObject):
         if result.get("aborted"):
             action = item.pop("_verification_action", "cancel")
             if action == "pause":
-                # Pause: the download succeeded but verification didn't.
-                # Leave _verification_finished unset so resume re-runs
-                # verification once the item is scheduled again. No
-                # history entry - not a terminal state.
+                # Race guard: the user may have clicked Resume All
+                # between the pause request and this slot running.
+                # `resume_all` only touches items already in "Paused"
+                # status, so a Verifying item's abort isn't reset by
+                # it — check `queue_paused` instead.
+                if not self.queue_paused:
+                    # Re-queue so the downloader skips the (already
+                    # complete) file and re-verifies.
+                    item["status"] = "Queued"
+                    item.pop("_status_text_override", None)
+                    item.pop("verification_status", None)
+                    item.pop("verification_error", None)
+                    item.pop("_verification_finished", None)
+                    item["pending_reverify"] = True  # informational only
+                    self.pending_ids.append(item_id)
+                    self.item_changed.emit(item_id)
+                    self.log.emit(
+                        f"Resumed before verification pause took effect: "
+                        f"{item.get('title', '')}"
+                    )
+                    self.summary_changed.emit()
+                    self._try_start_next()
+                    return
+                # Genuine pause.
                 item["status"] = "Paused"
                 item.pop("_status_text_override", None)
                 item.pop("verification_status", None)
@@ -1388,13 +1521,20 @@ class QueueManager(QObject):
         if result.get("sha256"):
             item["file_sha256"] = result["sha256"]
         if result.get("ok"):
-            self.log.emit(f"Media verification passed: {item.get('file_path')}")
+            self.log.emit(
+                f"Media verification passed: "
+                f"{_log_safe(item, item.get('file_path') or '')}"
+            )
             self._complete_download(item_id, True, "", False, duration)
         elif result.get("available"):
             message = tr("Post-download media verification failed: {error}", "QueueManager").format(
                 error=result.get("error", tr("Unknown media decode error.", "QueueManager")),
             )
-            self.log.emit(message)
+            self.log.emit(
+                f"{_log_safe(item, item.get('title') or '')}: {message}"
+                if item.get("private")
+                else message
+            )
             # category_override="verification": the ffmpeg decode error
             # text underneath `message` routinely contains substrings
             # ("timeout", "connection reset", "invalid data") that would
@@ -1409,7 +1549,10 @@ class QueueManager(QObject):
         else:
             message = result.get("error", tr("Media verification could not run.", "QueueManager"))
             item["verification_error"] = message
-            self.log.emit(f"Media verification unavailable for {item.get('file_path')}: {message}")
+            self.log.emit(
+                f"Media verification unavailable for "
+                f"{_log_safe(item, item.get('file_path') or '')}: {message}"
+            )
             self.notify.emit(
                 tr("Download Complete (not verified)", "QueueManager"),
                 f"{item.get('title', '')[:45]}: {message[:100]}",
@@ -1462,7 +1605,12 @@ class QueueManager(QObject):
                 item["speed"] = None
                 item["eta"] = None
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Finished: {item['title']}" + (" (private)" if item.get("private") else ""))
+                # R-Private: title is redacted for private items - the
+                # log file lives on disk and (before Patch 2) was
+                # world-readable; even with 0600 the user themselves
+                # may share screenshots of the log, so private items
+                # should never surface their title there.
+                self.log.emit(f"Finished: {_log_safe(item, item['title'])}")
                 if not item.get("private"):
                     self.history_entry.emit({
                         "title": item["title"], "website": item.get("website", "Unknown"),
@@ -1494,13 +1642,33 @@ class QueueManager(QObject):
                         # allowed to skip the rest of the completion
                         # bookkeeping below.
                         self.log.emit(f"Stats update failed: {e}")
+                    # M27.2: run the user-configured post-download
+                    # command (config-file only — no UI yet). Gated on
+                    # "not private" to match the private-mode contract
+                    # that private downloads leave no trace and never
+                    # touch external processes. Asynchronous so a slow
+                    # command (up to 60 s) can't block the GUI.
+                    self._maybe_run_post_download_command(item)
                 if self.notify_on_complete and not self.notify_only_when_all_done:
-                    self.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
+                    # R-Private: a tray balloon or toast bearing a
+                    # private download's title defeats the point of
+                    # private mode. The user opted into "leave no
+                    # trace"; the OS notification center is a trace,
+                    # and a system tray balloon can sit on screen for
+                    # seconds with the title visible to anyone nearby.
+                    if item.get("private"):
+                        self.notify.emit(
+                            tr("Private Download Complete", "QueueManager"),
+                            tr("A private download finished.", "QueueManager"),
+                            True,
+                        )
+                    else:
+                        self.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
             elif canceled:
                 is_paused_for_shutdown = self._shutting_down
                 item["status"] = "Paused" if is_paused_for_shutdown else "Canceled"
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Canceled: {item['title']}")
+                self.log.emit(f"Canceled: {_log_safe(item, item['title'])}")
                 # M11(a): emit a history row for user-cancelled items,
                 # so the History tab's "Canceled" filter has something
                 # to show. Skipped when the cancel is really a
@@ -1557,7 +1725,10 @@ class QueueManager(QObject):
                 item["error_category"] = error_info["category"]
                 item["error_title"] = error_info["title"]
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Failed: {item['title']} - {error_info['icon']} {error_info['title']}: {error_message}")
+                self.log.emit(
+                    f"Failed: {_log_safe(item, item['title'])} - "
+                    f"{error_info['icon']} {error_info['title']}: {error_message}"
+                )
 
                 attempt = item.get("retry_count", 0) + 1
                 item["retry_count"] = attempt
@@ -1591,9 +1762,16 @@ class QueueManager(QObject):
                     # actually stop it. See _schedule_retry.
                     self._schedule_retry(item_id, delay)
                 else:
-                    self.notify.emit(
-                        tr("Download Failed", "QueueManager"), item["title"][:80], False,
-                    )
+                    if item.get("private"):
+                        self.notify.emit(
+                            tr("Private Download Failed", "QueueManager"),
+                            tr("A private download failed. Open the queue for details.", "QueueManager"),
+                            False,
+                        )
+                    else:
+                        self.notify.emit(
+                            tr("Download Failed", "QueueManager"), item["title"][:80], False,
+                        )
                     if not item.get("private"):
                         try:
                             update_stats(False, 0, duration, item.get("website", ""))
@@ -1642,6 +1820,40 @@ class QueueManager(QObject):
             # 15-second timer if it happened to be armed) fired the
             # scheduler again.
             self._try_start_next()
+
+    def _maybe_run_post_download_command(self, item: dict) -> None:
+        """M27.2: run the user-configured post-download command (if any)
+        on a completed file. Called only from the success branch of
+        _complete_download, only for non-private items. Runs in the
+        background so a long-running command can't freeze the GUI."""
+        provider = self.post_download_command_provider
+        if provider is None:
+            return
+        try:
+            command = (provider() or "").strip()
+        except Exception as e:  # noqa: BLE001
+            self.log.emit(f"Post-download command provider failed: {e}")
+            return
+        if not command:
+            return
+        file_path = item.get("file_path")
+        if not file_path:
+            return
+        title = item.get("title", "")
+        self.log.emit(f"Running post-download command for {title!r}")
+        from utils import run_post_download_command
+        run_in_background(
+            run_post_download_command, command, file_path, 60.0,
+            on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
+            pool=heavy_pool,
+        )
+
+    def _on_post_download_command_done(self, title: str, result) -> None:
+        ok, message = result
+        if ok:
+            self.log.emit(f"Post-download command completed for {title!r}.")
+        else:
+            self.log.emit(f"Post-download command failed for {title!r}: {message}")
 
     def _auto_retry_item(self, item_id: str) -> None:
         # M9: pop this item's timer from the registry first. The timer
@@ -1768,7 +1980,7 @@ class QueueManager(QObject):
                 item["_verification_action"] = "pause"
                 item["_status_text_override"] = ("pausing", None)
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Pausing verification: {item['title']}")
+                self.log.emit(f"Pausing verification: {_log_safe(item, item['title'])}")
                 abort.set()
             return
 
@@ -1778,7 +1990,7 @@ class QueueManager(QObject):
         self.pause_flags[item_id] = True
         item["_status_text_override"] = ("pausing", None)
         self.item_changed.emit(item_id)
-        self.log.emit(f"Pausing: {item['title']}")
+        self.log.emit(f"Pausing: {_log_safe(item, item['title'])}")
 
     def resume_item(self, item_id: str) -> None:
         item = self.queue_items.get(item_id)
@@ -1798,7 +2010,7 @@ class QueueManager(QObject):
         item.pop("_status_text_override", None)
         self.pending_ids.append(item_id)
         self.item_changed.emit(item_id)
-        self.log.emit(f"Resuming: {item['title']}")
+        self.log.emit(f"Resuming: {_log_safe(item, item['title'])}")
         if item.get("group_id"):
             self.group_changed.emit(item["group_id"])
         self.summary_changed.emit()
@@ -1849,7 +2061,7 @@ class QueueManager(QObject):
                 item["_verification_action"] = "cancel"
                 item["_status_text_override"] = ("canceling", None)
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Canceling verification: {item['title']}")
+                self.log.emit(f"Canceling verification: {_log_safe(item, item['title'])}")
                 abort.set()
             return
 
@@ -1859,7 +2071,7 @@ class QueueManager(QObject):
                 event.set()
                 item["_status_text_override"] = ("canceling", None)
                 self.item_changed.emit(item_id)
-                self.log.emit(f"Canceling: {item['title']}")
+                self.log.emit(f"Canceling: {_log_safe(item, item['title'])}")
             return
 
         if status in ("Queued", "Paused"):
@@ -1889,7 +2101,7 @@ class QueueManager(QObject):
         if item["status"] == "Downloading":
             item["_restart_requested"] = True
             self.cancel_item(item_id)
-            self.log.emit(f"Restart requested: {item['title']}")
+            self.log.emit(f"Restart requested: {_log_safe(item, item['title'])}")
             return True
         if item["status"] not in ("Queued", "Paused", "Failed", "Canceled", "Done"):
             return False
@@ -1926,10 +2138,19 @@ class QueueManager(QObject):
         self.item_changed.emit(item_id)
         if item.get("group_id"):
             self.group_changed.emit(item["group_id"])
-        self.log.emit(f"Restarted from the beginning: {item['title']}")
+        self.log.emit(f"Restarted from the beginning: {_log_safe(item, item['title'])}")
         self.summary_changed.emit()
         self.overall_progress_changed.emit()
         self._try_start_next()
+
+    def cleanup_partial_files(self, item_id: str) -> None:
+        """Public entry point for the queue-widget's "Clean Up Partial
+        Files" action. Safe to call on any item; the underlying helper
+        is a no-op when there's no anchor to work from."""
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        self._clear_partial_download_files(item)
 
     def _clear_partial_download_files(self, item: dict) -> None:
         """Remove this item's leftover partial files from disk.
@@ -2163,6 +2384,18 @@ class QueueManager(QObject):
         self.pause_flags.pop(item_id, None)
         if item is not None:
             self.release_reserved_title(item.get("reserved_folder"), item.get("reserved_title"))
+            # Sweep leftovers when the user removes a dead row.
+            # Retry and Restart are the "try again" paths — those keep
+            # partials so a resume is possible. Remove on a Canceled/
+            # Failed row means "I'm done with this", and the user is
+            # about to lose all UI reference to the file. Without this
+            # sweep, every cancelled download leaks its .part / .ytdl /
+            # .aria2 control file for the lifetime of the filesystem.
+            # Done items are excluded: their file is the output, not a
+            # temp, and deleting it here would surprise a user who
+            # meant only "hide this row".
+            if item.get("status") in ("Canceled", "Failed"):
+                self._clear_partial_download_files(item)
 
         group_id = item.get("group_id") if item else None
         if group_id:
@@ -2358,19 +2591,38 @@ class QueueManager(QObject):
         had individually resumed some Paused rows while the queue was
         held (they're "Queued" now, not "Paused", so they're not in
         `targets` and resume_item() never ran for them), the flag being
-        cleared is the only thing that unblocks them."""
+        cleared is the only thing that unblocks them.
+        Also un-pauses items that were *mid-pause* — status still
+        "Downloading" but `pause_flags[id]` set because the worker's
+        progress hook hasn't run yet. Without this, a rapid
+        Pause All → Resume All left those items transitioning into
+        Paused anyway: `resume_all`'s Paused-only `targets` list was
+        empty at the time, and `_on_paused` then flipped the status to
+        Paused unconditionally. The user's only clue was a queue that
+        said "not paused" but wouldn't advance; they had to click
+        Resume All a second time to fix it.
+        """
         self.queue_paused = False
         targets = [i for i, it in self.queue_items.items() if it["status"] == "Paused"]
+        # In-flight pauses: status still "Downloading" but the pause flag
+        # is set. Clearing the flag stops the worker from raising
+        # PauseException on its next progress tick; the `_on_paused`
+        # handler below additionally guards against a pause that had
+        # already been raised but not yet delivered.
+        in_flight_pausing = [
+            i for i, it in self.queue_items.items()
+            if it["status"] == "Downloading" and self.pause_flags.get(i, False)
+        ]
+        for item_id in in_flight_pausing:
+            self.pause_flags[item_id] = False
+            item = self.queue_items[item_id]
+            item.pop("_status_text_override", None)
+            self.item_changed.emit(item_id)
         for item_id in targets:
             self.resume_item(item_id)
         self.queue_paused_changed.emit(False)
-        # Belt-and-braces: resume_item() calls _try_start_next() itself,
-        # so with any targets this is a no-op; with zero targets (all
-        # Paused rows were already individually resumed while held) it's
-        # the call that actually starts the queue back up. Also ensures
-        # summary_changed fires once the flag is down, so widgets redraw.
         self._try_start_next()
-        return len(targets)
+        return len(targets) + len(in_flight_pausing)
 
     def cancel_all(self) -> Tuple[int, int]:
         """Cancel every item that has something to cancel.
@@ -2603,6 +2855,16 @@ class QueueManager(QObject):
                     # the actual start to a single _try_start_next after the
                     # loop guarantees every item has its session options in
                     # place before any worker is created.
+                    # Reclaim the title reservation the original session
+                    # held. The reservation is not re-computed by
+                    # enqueue(): enqueue only records the reserved_*
+                    # fields onto the item, it does not populate
+                    # _reserved_titles. Without this, a same-title
+                    # enqueue during the restored item's first run
+                    # could pick the same path (see _duplicate_action
+                    # and title_is_reserved).
+                    saved_reserved_folder = saved.get("reserved_folder")
+                    saved_reserved_title = saved.get("reserved_title")
                     new_id = self.enqueue(
                         saved["url"], options, saved.get("title", saved["url"]),
                         saved.get("folder"), group_id=saved.get("group_id"),
@@ -2610,8 +2872,12 @@ class QueueManager(QObject):
                         priority=saved.get("priority"), video_id=saved.get("video_id"),
                         download_settings=saved.get("download_settings"),
                         retry_policy=saved.get("retry_policy"),
+                        reserved_folder=saved_reserved_folder,
+                        reserved_title=saved_reserved_title,
                         auto_start=False,
                     )
+                    if saved_reserved_folder and saved_reserved_title:
+                        self.add_reservation(saved_reserved_folder, saved_reserved_title)
                     if on_item_restored is not None:
                         on_item_restored(new_id)
                     # Preserve a saved "Paused" status. enqueue() always

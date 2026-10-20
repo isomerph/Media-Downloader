@@ -5,8 +5,11 @@ import json
 import tempfile
 import unittest
 from unittest.mock import patch
+import sys
+from pathlib import Path
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # if UI-related
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication

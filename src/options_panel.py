@@ -738,6 +738,13 @@ class OptionsPanel(QGroupBox):
             if not custom:
                 return FILENAME_TEMPLATES["Title"]
             custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
+            # L5: a template like "%(title)s" produces a file with no
+            # extension. Players, "Open File", and SAFE_TO_OPEN_EXTENSIONS
+            # all rely on the extension — the last one then refuses to
+            # open such a file and only reveals it. Append the yt-dlp
+            # extension placeholder if the user didn't include one.
+            if "%(ext)s" not in custom:
+                custom = custom + ".%(ext)s"
             return custom
         return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
 
@@ -898,7 +905,23 @@ class OptionsPanel(QGroupBox):
         self._refresh_cookie_profile_combo()
         saved_profile_id = s.get("cookie_profile_id", "")
         idx = self.cookie_profile_combo.findData(saved_profile_id)
-        self.cookie_profile_combo.setCurrentIndex(idx if idx != -1 else 0)
+        if saved_profile_id and idx == -1:
+            # M24.5: the profile was saved earlier but is no longer in
+            # the cookie-profile list — most often because the user
+            # deleted it from the Cookie Profiles dialog. Silently
+            # falling back to "(None)" made downloads appear to
+            # authenticate with a profile the user thought was still
+            # active; the cookie jar came up empty and the only clue
+            # was a login-required error on the next link.
+            import logging
+            logging.getLogger("MediaDownloader").warning(
+                "Saved cookie profile %r is no longer present; "
+                "falling back to the quick-pick source.",
+                saved_profile_id,
+            )
+            self.cookie_profile_combo.setCurrentIndex(0)
+        else:
+            self.cookie_profile_combo.setCurrentIndex(idx if idx != -1 else 0)
 
         # H14: restore the quick-pick source and its companion cookie
         # file. setCurrentText fires _on_cookie_source_changed, which
@@ -1025,8 +1048,16 @@ class OptionsPanel(QGroupBox):
                 )
             if self.embed_subs() and self.media_type() == "video":
                 options["embedsubtitles"] = True
+                # M13: already_have_subtitle=True tells yt-dlp the
+                # subtitle file is user-owned and must NOT be deleted
+                # after being embedded. The previous False value made
+                # yt-dlp delete each subtitle file right after
+                # attaching it, silently destroying the standalone
+                # .srt/.vtt a user who enabled both "Download
+                # subtitles" and "Embed subtitles" reasonably expected
+                # to keep.
                 options.setdefault("postprocessors", []).append(
-                    {"key": "FFmpegEmbedSubtitle", "already_have_subtitle": False}
+                    {"key": "FFmpegEmbedSubtitle", "already_have_subtitle": True}
                 )
 
         if self.download_thumb():

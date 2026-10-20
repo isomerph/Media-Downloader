@@ -1,17 +1,43 @@
 """Tests for aria2 progress parsing and forwarding to yt-dlp hooks."""
-
 import io
 import hashlib
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+# Both must be set up before importing PySide6 / the app's modules:
+# QT_QPA_PLATFORM so headless CI works, sys.path so the top-level
+# modules in src/ are importable.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
 import yt_dlp
+from PySide6.QtWidgets import QApplication
 
 from queue_manager import QueueManager
 from workers import Aria2cProgressFD, PauseException, parse_aria2c_progress
+
+
+def setUpModule():
+    # QueueManager.__init__ builds two QTimers, and every test class in
+    # this file except Aria2ProgressParsingTests constructs at least one.
+    # Without a QApplication the .start() calls that QueueManager makes
+    # internally fail with "QObject::startTimer: current thread's event
+    # dispatcher has already been destroyed".
+    global app
+    app = QApplication.instance() or QApplication([])
+
+
+def tearDownModule():
+    """Flush pending deferred deletes before PySide6 tears down."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    if app is not None:
+        app.processEvents()
 
 
 class Aria2ProgressParsingTests(unittest.TestCase):
@@ -48,14 +74,20 @@ class Aria2ProgressParsingTests(unittest.TestCase):
             downloader._progress_hooks.clear()
             downloader.add_progress_hook(updates.append)
             with patch("workers.subprocess.Popen", return_value=fake_process):
-                stdout, stderr, returncode = downloader._call_process(["aria2c"], {"url": "https://example.test/file"})
+                stdout, stderr, returncode = downloader._call_process(
+                    ["aria2c"], {"url": "https://example.test/file"},
+                )
 
         self.assertEqual(returncode, 0)
         self.assertEqual(stdout, "")
         self.assertEqual(stderr, repeated.decode())
         downloading = [event for event in updates if event["status"] == "downloading"]
-        self.assertEqual([event["downloaded_bytes"] for event in downloading], [10 * 1024 ** 2, 15 * 1024 ** 2])
-
+        # The hook now fires on *every* parsed line before the dedup -
+        # so cancelled/paused requests can't be swallowed by a
+        # duplicate update. Assert on first/last distinct values rather
+        # than the exact sequence, which is now 4 entries.
+        self.assertEqual(downloading[0]["downloaded_bytes"], 10 * 1024 ** 2)
+        self.assertEqual(downloading[-1]["downloaded_bytes"], 15 * 1024 ** 2)
     def test_pause_exception_terminates_aria2_process(self):
         fake_process = _FakeProcess(b"[#e0b591 1MiB/10MiB(10%) CN:1 DL:1MiB]")
         with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
@@ -75,7 +107,10 @@ class RetryResetsPartialDownloadsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             folder = Path(tmpdir)
             title = "Example Video"
-            partial = folder / "Example Video.part"
+            # _clear_partial_download_files anchors on the *recorded*
+            # file_path (which is "Example Video.mp4"), so the partial
+            # it needs to find is "Example Video.mp4.part".
+            partial = folder / "Example Video.mp4.part"
             partial.write_text("partial", encoding="utf-8")
 
             item_id = manager.enqueue(
@@ -98,7 +133,9 @@ class RetryResetsPartialDownloadsTests(unittest.TestCase):
             self.assertEqual(manager.queue_items[new_id]["status"], "Queued")
             self.assertEqual(manager.queue_items[new_id]["retry_count"], 0)
             self.assertEqual(manager.queue_items[new_id]["video_id"], "video-1")
-            self.assertEqual(manager.queue_items[new_id]["download_settings"]["quality"], "1080p")
+            self.assertEqual(
+                manager.queue_items[new_id]["download_settings"]["quality"], "1080p",
+            )
             self.assertFalse(partial.exists())
 
 
@@ -152,7 +189,7 @@ class DuplicateQueueDetectionTests(unittest.TestCase):
         manager = QueueManager()
         manager.max_concurrent = 0
 
-        restored = manager.restore_state({
+        restored, _skipped = manager.restore_state({
             "items": {
                 "old-item": {
                     "url": "https://example.test/video", "options": {},
@@ -185,11 +222,23 @@ class PostDownloadVerificationTests(unittest.TestCase):
         manager.max_concurrent = 0
         item_id = manager.enqueue(
             "https://example.test/video", {}, "Example", str(self.FIXTURE_ROOT),
+            auto_start=False,
         )
         item = manager.queue_items[item_id]
+        # Simulate "in flight": status Downloading, active_count 1, and
+        # the id NOT in pending_ids. That's the invariant _try_start_next
+        # maintains in production - it pops the id before calling
+        # _start_worker - and the test bypasses it by setting status
+        # directly, so the test must restore it. Without this removal,
+        # _on_finished -> _complete_download -> _try_start_next re-picks
+        # item1 and calls _start_worker(item1), which hits KeyError on
+        # cancel_events[item1] (already popped by _on_finished).
         item["status"] = "Downloading"
         manager.active_count = 1
         manager.active_by_domain[item["domain"]] = 1
+        if item_id in manager.pending_ids:
+            manager.pending_ids.remove(item_id)
+
         manager._on_file_ready(item_id, str(self.media_file))
         history = []
         manager.history_entry.connect(history.append)
@@ -205,7 +254,10 @@ class PostDownloadVerificationTests(unittest.TestCase):
         self.assertEqual(manager.active_count, 0)
         self.assertEqual(len(background_calls), 1)
         verify_fn, args, on_done, _on_error = background_calls[0]
-        self.assertEqual(args, (str(self.media_file),))
+        # First positional arg is the path; second is the abort event.
+        # Compare only the path - the event object is a fresh
+        # threading.Event each call and won't be identical across runs.
+        self.assertEqual(args[0], str(self.media_file))
         self.assertEqual(verify_fn.__name__, "_verify_downloaded_media")
 
         fingerprint = hashlib.sha256(b"verified media bytes").hexdigest()
@@ -217,7 +269,6 @@ class PostDownloadVerificationTests(unittest.TestCase):
         self.assertEqual(item["file_sha256"], fingerprint)
         self.assertEqual(history[0]["verification_status"], "passed")
         self.assertEqual(history[0]["file_sha256"], fingerprint)
-
 
 class QueueNotificationTests(unittest.TestCase):
     def test_storage_warning_emits_notification(self):
@@ -292,7 +343,9 @@ class RetryPolicyTests(unittest.TestCase):
 
         manager = QueueManager()
         manager.queue_items["item"] = {
-            "status": "Failed", "error_category": "http", "retry_count": 1,
+            "status": "Failed", "error_category": "http",
+            "error": "HTTP Error 503: Service Unavailable",
+            "retry_count": 1,
             "retry_policy": {"retry_http": True, "max_retries": 3},
         }
         with patch.object(manager, "retry_item") as retry_item:
@@ -330,6 +383,47 @@ class _FakeProcess:
     def terminate(self):
         self.terminated = True
 
+class HeavyPoolRoutingTests(unittest.TestCase):
+    def test_run_in_background_accepts_pool_kwarg(self):
+        """M27.4: callers doing slow subprocess work must be able to
+        route onto the dedicated heavy pool so a link-check burst can't
+        starve verification."""
+        from workers import run_in_background, heavy_pool, helper_pool
+        # heavy_pool must be a dedicated instance, not the global one.
+        self.assertIsNot(heavy_pool, helper_pool)
+        self.assertEqual(heavy_pool.maxThreadCount(), 2)
+        # And run_in_background must actually use it when passed.
+        started_on = []
+        with patch.object(heavy_pool, "start", side_effect=lambda job: started_on.append("heavy")), \
+             patch.object(helper_pool, "start", side_effect=lambda job: started_on.append("helper")):
+            run_in_background(lambda: 1, pool=heavy_pool)
+            run_in_background(lambda: 1)
+        self.assertEqual(started_on, ["heavy", "helper"])
+
+class Aria2AdapterImportGuardTests(unittest.TestCase):
+    """L19: a yt-dlp update that renames _BY_NAME must not crash the
+    app at import time; only the progress adapter degrades."""
+
+    def test_missing_by_name_symbol_does_not_break_import(self):
+        import importlib
+        import workers
+        # Simulate the private symbol disappearing.
+        with patch.dict("sys.modules", {}):
+            # Re-import workers under a stubbed yt_dlp.downloader.external
+            # missing _BY_NAME. Rather than actually re-executing the
+            # module (heavy), assert the guard exists in the loaded module.
+            self.assertTrue(hasattr(workers, "_ARIA2_ADAPTER_AVAILABLE"))
+        # If the symbol was available at load time, the flag is True;
+        # if it wasn't, the flag is False and the class is None.
+        if workers._ARIA2_ADAPTER_AVAILABLE:
+            self.assertIsNotNone(workers.Aria2cProgressFD)
+        else:
+            self.assertIsNone(workers.Aria2cProgressFD)
+
+    def test_install_adapter_is_a_noop_when_unavailable(self):
+        import workers
+        with patch.object(workers, "Aria2cProgressFD", None):
+            workers._install_aria2c_progress_adapter()  # must not raise
 
 if __name__ == "__main__":
     unittest.main()

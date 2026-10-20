@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QLabel, QPushButton, QTextEdit, QLineEdit,
     QFileDialog, QGroupBox, QTabWidget, QMessageBox, QCheckBox, QComboBox, QMenu, QInputDialog,
     QStackedWidget, QListWidget, QListWidgetItem, QSystemTrayIcon, QStyle, QFrame, QToolButton,
-    QDialog, QDialogButtonBox, QRadioButton, QButtonGroup, QSpinBox,
+    QDialog, QDialogButtonBox, QRadioButton, QSpinBox,
 )
 from PySide6.QtGui import (
     QAction, QIcon, QPainter, QColor, QPixmap, QFont,
@@ -42,6 +42,9 @@ from constants import (
     MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_CAP,
     # Renamed "4K HDR" preset - see constants.LEGACY_QUALITY_PRESET_ALIASES.
     normalize_quality_preset,
+    # M24.1: filter a historical panel snapshot down to just the retry
+    # fields before it becomes an item's retry_policy.
+    RETRY_POLICY_KEYS,
 )
 from persistence import (
     load_settings, save_settings, logger, backup_config, load_ignored_urls, save_ignored_urls,
@@ -63,6 +66,8 @@ from utils import (
     app_update_repo_configured,
      # Phase 6:
     run_dependency_checks, categorize_error,
+    # R-Support: site-support diagnostic hint for the download card.
+    site_support_hint,
 )
 from workers import run_in_background
 from options_panel import OptionsPanel
@@ -222,6 +227,7 @@ class _ThumbnailEmbedChoiceDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.finished.connect(self.deleteLater)
 
     @classmethod
     def ask(cls, parent, reason: str):
@@ -271,6 +277,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # picks "skip embed this batch". Cleared at the end of
         # _add_all_to_queue. See that method for the full flow.
         self._skip_embed_this_batch: bool = False
+        # L22: sticky "skip all" / "download all anyway" choice for the
+        # current Add-to-Queue operation. Reset at the start of
+        # _add_all_to_queue so a single-batch decision doesn't leak into
+        # the next one.
+        self._bulk_duplicate_choice: Optional[str] = None
         self._checking_count = 0
         self._pending_quality_preset: Optional[str] = None
 
@@ -290,8 +301,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._theme_sync_timer = QTimer(self)
         self._theme_sync_timer.timeout.connect(self._sync_theme_with_system)
 
+        # L18: coalesce tray-state rebuilds. During a burst of
+        # completions, item_changed/summary_changed fire dozens of
+        # times per second; each rebuild re-lists the whole queue and
+        # regenerates the badge pixmap. A single-shot 200ms timer
+        # collapses the storm into one rebuild at the end.
+        self._tray_refresh_timer = QTimer(self)
+        self._tray_refresh_timer.setSingleShot(True)
+        self._tray_refresh_timer.setInterval(200)
+        self._tray_refresh_timer.timeout.connect(self._do_refresh_tray_state)
+
         self.queue_manager = QueueManager(self)
         self.queue_manager.verification_rules_provider = self._verification_rules
+        self.queue_manager.set_post_download_command_provider(
+            lambda: self.settings.get("post_download_command", "")
+        )
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
         # Surface the "whole queue is held" state everywhere it matters:
@@ -900,6 +924,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 ("chart-column", tr("Statistics", "MainWindow"),
                  tr("Download counts, totals, and recent activity.", "MainWindow"),
                  self._show_stats),
+                ("globe", tr("Supported Sites", "MainWindow"),
+                 tr(
+                     "Browse every site yt-dlp can download from, searchable by "
+                     "name, hostname, or description.", "MainWindow",
+                 ),
+                 self._open_supported_sites),
             ],
         ))
 
@@ -1031,22 +1061,33 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.settings_tabs = QTabWidget()
         self.settings_tabs.setObjectName("settingsTabs")
         self.settings_tabs.setDocumentMode(True)
+        # L13a: key the row-lookup dict by the stable English ID, not
+        # the translated display string. _show_settings_category is
+        # called with a fixed English name ("Developer", from
+        # _show_developer_log and the AdvancedOptions dialog's
+        # "Open diagnostics" button); if the tab label were
+        # tr("Developer") and the dict keyed by that, a loaded
+        # translator would change the key and the lookup would silently
+        # return None. Keying by ID and translating only for display
+        # keeps lookups working regardless of active language.
         categories = (
-            (tr("General", "SettingsNavigation"), self._build_general_settings),
-            (tr("Downloads", "SettingsNavigation"), self._build_download_settings),
-            (tr("Network", "SettingsNavigation"), self._build_network_settings),
-            (tr("Authentication", "SettingsNavigation"), self._build_authentication_settings),
-            (tr("Appearance", "SettingsNavigation"), self._build_appearance_settings),
-            (tr("Automation", "SettingsNavigation"), self._build_automation_settings),
-            (tr("Notifications", "SettingsNavigation"), self._build_notifications_settings),
-            (tr("Privacy", "SettingsNavigation"), self._build_privacy_settings),
-            (tr("Dependencies", "SettingsNavigation"), self._build_dependencies_settings),
-            (tr("Developer", "SettingsNavigation"), self._build_developer_settings),
+            ("General", self._build_general_settings),
+            ("Downloads", self._build_download_settings),
+            ("Network", self._build_network_settings),
+            ("Authentication", self._build_authentication_settings),
+            ("Appearance", self._build_appearance_settings),
+            ("Automation", self._build_automation_settings),
+            ("Notifications", self._build_notifications_settings),
+            ("Privacy", self._build_privacy_settings),
+            ("Dependencies", self._build_dependencies_settings),
+            ("Developer", self._build_developer_settings),
         )
         self._settings_category_rows = {}
-        for name, builder in categories:
-            self._settings_category_rows[name] = self.settings_tabs.count()
-            self.settings_tabs.addTab(builder(), name)
+        for stable_id, builder in categories:
+            self._settings_category_rows[stable_id] = self.settings_tabs.count()
+            self.settings_tabs.addTab(
+                builder(), tr(stable_id, "SettingsNavigation"),
+            )
 
         outer.addWidget(self.settings_tabs, 1)
         return root
@@ -1275,7 +1316,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         return self._settings_action_page(
             tr("Network", "SettingsNavigation"),
             tr("Proxy, user-agent, retries, and downloader connections.", "SettingsNavigation"),
-            [(tr("Open network options...", "SettingsNavigation"), lambda: self._open_advanced_options(tr("Network", "SettingsNavigation")))],
+            # L13b: pass the stable English ID to _open_advanced_options;
+            # the callee translates it under the OptionsPanel context.
+            # Passing tr(...) here caused double-translation: caller
+            # translated under SettingsNavigation, callee re-translated
+            # the result under OptionsPanel — a broken lookup whenever
+            # the two contexts translate the same word differently.
+            [(tr("Open network options...", "SettingsNavigation"),
+              lambda: self._open_advanced_options("Network"))],
         )
 
     def _build_authentication_settings(self) -> QWidget:
@@ -1284,7 +1332,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             tr("Cookie profiles and login options for restricted media.", "SettingsNavigation"),
             [
                 (tr("Manage cookie profiles...", "SettingsNavigation"), self._open_cookie_profiles_dialog),
-                (tr("Open authentication options...", "SettingsNavigation"), lambda: self._open_advanced_options(tr("Authentication", "SettingsNavigation"))),
+                # L13b: stable English ID, not tr() output.
+                (tr("Open authentication options...", "SettingsNavigation"),
+                 lambda: self._open_advanced_options("Authentication")),
             ],
         )
 
@@ -1840,7 +1890,17 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 continue
             self._watch_folder_seen[str(path)] = mtime
             try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
+                # R-DoS: cap the read at 1 MB, same as the drop handler
+                # (url_drop_text_edit._read_text_file_safely). A 1 GB
+                # .txt dropped into a watched folder would otherwise be
+                # read fully into memory and regex-scanned synchronously
+                # on the GUI thread, freezing the UI. Not a code-exec
+                # risk - extracted URLs go through the same validate_url
+                # / extract_urls_from_text gates as pasted links - but a
+                # filesystem-level DoS.
+                with open(path, "rb") as f:
+                    raw = f.read(1024 * 1024)
+                text = raw.decode("utf-8", errors="ignore")
             except OSError:
                 continue
             links = [u.rstrip(").,;'\"") for u in WATCH_FOLDER_URL_RE.findall(text)]
@@ -1926,7 +1986,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 import subprocess
                 result = subprocess.run(
                     ["defaults", "read", "-g", "AppleInterfaceStyle"],
-                    capture_output=True, text=True, timeout=2,
+                    capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=2,
                 )
                 return "dark" in result.stdout.lower()
         except Exception:
@@ -1935,7 +1996,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _sync_theme_with_system(self) -> None:
         if self.theme_mode == "system":
-            self._apply_theme(self._detect_system_dark_mode())
+            # L18: only re-apply when the detected mode actually
+            # changed. _apply_theme rebuilds the whole stylesheet
+            # (~100 KB of QSS) and re-tints every icon; doing it every
+            # 30 s even when nothing changed caused visible flicker on
+            # some compositors and a periodic UI stall on machines
+            # with large queues.
+            new_dark = self._detect_system_dark_mode()
+            if new_dark != self.dark_mode:
+                self._apply_theme(new_dark)
         self._theme_sync_timer.start(30000)
 
     # ------------------------------------------------------------------
@@ -2189,7 +2258,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             card.set_checking()
             return
         if not tab.check_result.get("valid"):
-            card.set_result(tab.check_result)
+            # Augment the raw yt-dlp error with a site-support hint
+            # for the categories users can act on. The card's
+            # meta_label wraps, so a two-paragraph error reads fine;
+            # the hint is what turns "Unsupported URL" into "here's
+            # why and here's where to check". Copy into a new dict
+            # rather than mutating tab.check_result - other views
+            # (LinkInfoDialog, FormatDialog) read the raw error for
+            # their own display, and shouldn't show the augmented
+            # text.
+            result_for_card = dict(tab.check_result)
+            raw_error = result_for_card.get("error", "")
+            hint = site_support_hint(url, raw_error)
+            if hint and raw_error:
+                result_for_card["error"] = f"{raw_error}\n\n{hint}"
+            card.set_result(result_for_card)
             return
         summary = format_summary_text(tab, self.options_panel)
         card.set_result(tab.check_result, summary)
@@ -2223,11 +2306,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.log(f"Check failed: {url} - {result.get('error', '')}")
             self._refresh_card_for_url(url)
             self._update_add_all_button()
+            category = categorize_error(result.get("error", "")).get("category")
+
             # Phase 6: a network failure is the one class of error the
             # user can usually fix and re-try immediately, so it earns a
             # persistent banner with a Retry action instead of a toast
             # that vanishes before they can act on it.
-            category = categorize_error(result.get("error", "")).get("category")
             if category in ("network", "timeout"):
                 self._failed_check_urls.add(url)
                 self._show_banner(
@@ -2238,6 +2322,58 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     ).format(count=len(self._failed_check_urls)),
                     tr("Retry", "MainWindow"),
                     self._retry_failed_checks,
+                )
+            elif category == "unsupported":
+                # Site-support diagnostic: yt-dlp has no suitable
+                # extractor for this URL. The banner's "View supported
+                # sites" action opens the extractor list pre-filtered
+                # to the failing host, so the user can immediately
+                # see whether (a) the site isn't supported at all, or
+                # (b) they pasted a URL shape the site's extractor
+                # doesn't match (e.g. a search page rather than a
+                # video page).
+                try:
+                    from urllib.parse import urlparse as _urlparse
+                    host = (_urlparse(url).hostname or "").lower()
+                except (ValueError, AttributeError):
+                    host = ""
+                if host.startswith("www."):
+                    host = host[4:]
+                self._show_banner(
+                    "unsupported_url", "warning",
+                    tr(
+                        "yt-dlp couldn't find an extractor for "
+                        "{host_or_url}. The URL may be to a page "
+                        "yt-dlp doesn't handle, or the site isn't "
+                        "supported at all.", "MainWindow",
+                    ).format(host_or_url=host or url),
+                    tr("View supported sites", "MainWindow"),
+                    lambda h=host: self._open_supported_sites(h),
+                )
+            elif category == "login":
+                # Login-required failures are the second class the
+                # user can usually fix themselves — with cookies.
+                # Give them a one-click route to the cookie profile
+                # manager instead of pointing at Advanced Options in
+                # the log.
+                self._show_banner(
+                    "login_required", "warning",
+                    tr(
+                        "This link needs a login. Save cookies for the "
+                        "site and pick the profile in Advanced options "
+                        "\u2192 Authentication.", "MainWindow",
+                    ),
+                    tr("Manage cookie profiles", "MainWindow"),
+                    self._open_cookie_profiles_dialog,
+                )
+            elif category == "region":
+                self._show_banner(
+                    "region_blocked", "warning",
+                    tr(
+                        "This content is blocked in your region. A VPN "
+                        "or proxy may help \u2014 configure one in "
+                        "Advanced options \u2192 Network.", "MainWindow",
+                    ),
                 )
             return
 
@@ -2277,6 +2413,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         media_type = self.media_type_combo.currentData()
         self.options_panel.video_radio.setChecked(media_type == "video")
         self.options_panel.audio_radio.setChecked(media_type == "audio")
+        # M24.4: a video-only format selector left over from a previous
+        # preset would otherwise ride along onto newly added audio tabs
+        # (harmless at the yt-dlp layer — build_media_options ignores
+        # format_selector_override for audio — but visible in state and
+        # reapplied if the user flips back to video, silently overriding
+        # whatever quality they had since picked by hand).
+        #
+        # Only clear tabs whose selector matches the preset's, so an
+        # explicitly-picked FormatDialog selector survives.
+        if media_type == "audio" and self._pending_quality_preset:
+            preset_selector = self._pending_quality_preset
+            self._pending_quality_preset = None
+            for tab in self.video_tabs.values():
+                if tab.preset_format_selector == preset_selector:
+                    tab.apply_preset_format_selector(None)
 
     def _on_download_preset_changed(self, _index: int) -> None:
         preset = self.download_preset_combo.currentData() or ""
@@ -2287,9 +2438,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             return
 
         self.settings["download_profile_id"] = ""
+
+        # M24.3: only flip the media-type combo when the *preset itself*
+        # implies a type. Picking "Recommended" (data="") used to force
+        # Video and silently undo a user's Audio selection; picking any
+        # video preset used to do the same. If the user is on Audio and
+        # wants no preset, they should stay on Audio.
         if preset == "Audio only":
             self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("audio"))
-        else:
+        elif preset:
             self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("video"))
 
         self.options_panel.quality_preset_combo.setCurrentText(preset)
@@ -2567,6 +2724,24 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _on_quality_selected(self, url: str) -> None:
         tab = self.video_tabs.get(url)
         if tab is not None:
+            # L6: any manual change to the quality / fps / codec combos
+            # means the user no longer wants whatever preset was active.
+            # Two problems if we don't clear it:
+            #  1. The preset combo keeps showing "1080p H.264" while the
+            #     tab's actual quality is different.
+            #  2. Worse: `preset_format_selector` still holds the
+            #     preset's full selector, and build_media_options uses
+            #     it in preference to the quality combo — so the manual
+            #     change was silently ignored at download time.
+            if tab.preset_format_selector is not None:
+                tab.apply_preset_format_selector(None)
+            # Clear the combo (blockSignals to avoid re-entering the
+            # preset-applied path via currentTextChanged). This is the
+            # "no preset is currently active" signal.
+            if self.options_panel.quality_preset_combo.currentText():
+                self.options_panel.quality_preset_combo.blockSignals(True)
+                self.options_panel.quality_preset_combo.setCurrentIndex(0)
+                self.options_panel.quality_preset_combo.blockSignals(False)
             tab.update_size_estimate(self.options_panel.media_type(), self.options_panel.advanced_formats())
 
     # ------------------------------------------------------------------
@@ -2744,7 +2919,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             opts["proxy"] = proxy
         user_agent = self.options_panel.user_agent()
         if user_agent:
-            opts["user_agent"] = user_agent
+            # M27.1: yt-dlp has no "user_agent" option — the setting is
+            # silently ignored. The UA must be set via the
+            # http_headers dict. Merge rather than replace so a future
+            # caller that has already populated http_headers isn't
+            # wiped out.
+            opts.setdefault("http_headers", {})["User-Agent"] = user_agent
         opts.update(self.options_panel.cookie_ydl_options())
         return opts
 
@@ -2760,6 +2940,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _duplicate_action(self, url: str, video_id: Optional[str], title: str,
                           folder: Path, outtmpl: str, allow_overwrite: bool = True) -> str:
+        # L22: if the user already chose "Skip all" or "Download all
+        # anyway" earlier in this batch, honour it silently.
+        if self._bulk_duplicate_choice is not None:
+            return self._bulk_duplicate_choice
         files = self.queue_manager.existing_files_for_title(folder, outtmpl, title)
         queued = self.queue_manager.is_already_queued(url) or self.queue_manager.queued_item_for_video_id(video_id)
         history_entry = self._history_duplicate(url, video_id)
@@ -2786,14 +2970,29 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         skip_btn = box.addButton(tr("Skip", "MainWindow"), QMessageBox.RejectRole)
         overwrite_btn = box.addButton(tr("Overwrite", "MainWindow"), QMessageBox.DestructiveRole)
         anyway_btn = box.addButton(tr("Download Anyway", "MainWindow"), QMessageBox.AcceptRole)
+        # L22: batch-scoped choices. "Skip all" and "Download all
+        # anyway" both stick for the rest of this Add-to-Queue call, so
+        # a 100-item playlist that's already been downloaded doesn't
+        # pop 100 identical dialogs.
+        skip_all_btn = box.addButton(tr("Skip All", "MainWindow"), QMessageBox.RejectRole)
+        anyway_all_btn = box.addButton(
+            tr("Download All Anyway", "MainWindow"), QMessageBox.AcceptRole,
+        )
         overwrite_btn.setEnabled(bool(
             allow_overwrite and (files or history_entry) and not queued and not reserved
         ))
         box.setDefaultButton(skip_btn)
         box.exec()
-        if box.clickedButton() is overwrite_btn:
+        clicked = box.clickedButton()
+        if clicked is overwrite_btn:
             return "overwrite"
-        if box.clickedButton() is anyway_btn:
+        if clicked is anyway_btn:
+            return "anyway"
+        if clicked is skip_all_btn:
+            self._bulk_duplicate_choice = "skip"
+            return "skip"
+        if clicked is anyway_all_btn:
+            self._bulk_duplicate_choice = "anyway"
             return "anyway"
         return "skip"
 
@@ -3003,6 +3202,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # stripped EmbedThumbnail from the *next* batch's options even
         # when the user had picked "switch to MKV".
         self._skip_embed_this_batch = False
+        # L22: reset the sticky duplicate choice at the start of each
+        # bulk operation. A "Skip all" from a previous playlist must not
+        # silently suppress every duplicate in this new one.
+        self._bulk_duplicate_choice = None
 
         if not self.video_tabs:
             QMessageBox.warning(self, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow"))
@@ -3340,6 +3543,19 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
                 max_vbr=tab.video_bitrate_limit,
             ))
+            # Match _build_download_options: a "skip embed" choice made
+            # for this batch is honored on every item, playlist entries
+            # included. Without this, a batch containing a playlist
+            # got EmbedThumbnail on every playlist entry even though
+            # the user had picked "skip embed" — which then silently
+            # no-ops on the WebM sources that triggered the prompt, and
+            # orphans the .webp side file next to the download.
+            if getattr(self, "_skip_embed_this_batch", False):
+                pps = options.get("postprocessors")
+                if isinstance(pps, list):
+                    options["postprocessors"] = [
+                        pp for pp in pps if pp.get("key") != "EmbedThumbnail"
+                    ]
 
             job = DownloadJob(
                 url=video_url, options=options, title=title, folder=str(playlist_folder),
@@ -3350,8 +3566,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
             )
-            job.enqueue_with(self.queue_manager)
+            # L21: enqueue without auto-start so a batch of N items
+            # doesn't call _try_start_next (O(n)) N times.
+            job.enqueue_with(self.queue_manager, auto_start=False)
             added += 1
+
+        # L21: single scheduler kick after the whole batch is queued.
+        if added:
+            self.queue_manager._try_start_next()
 
         if skipped_duplicate or skipped_unresolved or skipped_by_rules:
             self.log(
@@ -3390,6 +3612,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         skipped_duplicate = 0
         skipped_unresolved = 0
         skipped_by_rules = 0
+        # L21: precompute the (id -> index) map once so the per-item
+        # lookup is O(1) instead of O(n) x2 (the previous code did both
+        # `entry in list` and `list.index(entry)` for every entry — an
+        # effective O(n²) over the playlist).
+        original_entries = result.get("entries") or []
+        entries_by_id = {
+            entry.get("id"): idx
+            for idx, entry in enumerate(original_entries, start=1)
+            if entry.get("id")
+        }
         for index, entry in enumerate(entries, start=1):
             video_url = resolve_entry_url(entry)
             if not video_url:
@@ -3399,7 +3631,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 skipped_by_rules += 1
                 continue
             title = entry.get("title") or "Untitled"
-            item_index = (result.get("entries") or []).index(entry) + 1 if entry in (result.get("entries") or []) else index
+            # O(1) lookup; fallback to the enumerate index if the entry
+            # has no id or was not present in the original playlist.
+            item_index = entries_by_id.get(entry.get("id"), index)
             entry_template = resolve_outtmpl_for_entry(template, item_index)
             duplicate_action = self._duplicate_action(
                 video_url, str(entry.get("id") or "") or None, title,
@@ -3428,6 +3662,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
                 max_vbr=tab.video_bitrate_limit,
             ))
+            # See _enqueue_playlist_group: honor this batch's
+            # "skip embed" choice on playlist-selected entries too.
+            if getattr(self, "_skip_embed_this_batch", False):
+                pps = options.get("postprocessors")
+                if isinstance(pps, list):
+                    options["postprocessors"] = [
+                        pp for pp in pps if pp.get("key") != "EmbedThumbnail"
+                    ]
 
             job = DownloadJob(
                 url=video_url, options=options, title=title, folder=str(playlist_folder),
@@ -3438,8 +3680,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
             )
-            job.enqueue_with(self.queue_manager)
+            # L21: same auto_start suppression as _enqueue_playlist_group.
+            job.enqueue_with(self.queue_manager, auto_start=False)
             added += 1
+
+        # L21: single scheduler kick after the whole batch is queued.
+        if added:
+            self.queue_manager._try_start_next()
 
         if skipped_duplicate or skipped_unresolved or skipped_by_rules:
             self.log(
@@ -3527,9 +3774,18 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.queue_manager.summary_changed.connect(self._refresh_tray_state)
         self.queue_manager.item_changed.connect(lambda _item_id: self._refresh_tray_state())
         self.queue_manager.item_added.connect(lambda _item_id: self._refresh_tray_state())
-        self._refresh_tray_state()
+        self._do_refresh_tray_state()
 
     def _refresh_tray_state(self, *_args) -> None:
+        """L18: debounce entry point. Restarting the single-shot timer
+        on every item signal collapses a burst into one rebuild."""
+        if self._tray_icon is None:
+            return
+        self._tray_refresh_timer.start(200)
+
+    def _do_refresh_tray_state(self) -> None:
+        """The actual rebuild. Called from the coalesce timer, and
+        directly from _setup_tray for the initial render."""
         if self._tray_icon is None:
             return
         items = list(self.queue_manager.queue_items.values())
@@ -3815,12 +4071,28 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # and a clone should reproduce that.
         merged_options = self._build_base_options(folder, outtmpl)
         merged_options.update(options)
+
+        # M24.1: item["retry_policy"] is written verbatim into
+        # queue-state.json and is NOT covered by persistence's
+        # _scrub_download_settings filter. Passing the entire panel dict
+        # here (as the old code did when settings["panel"] existed)
+        # polluted every persisted retry_policy with the panel's
+        # media_type / container / preferred_quality / aria2c settings.
+        # Pull out only the keys the retry path actually consumes, and
+        # fall back to the live policy if the snapshot lacks them.
+        snapshot_panel = settings.get("panel") or {}
+        filtered_retry_policy = {
+            k: snapshot_panel[k] for k in RETRY_POLICY_KEYS if k in snapshot_panel
+        }
+        if not filtered_retry_policy:
+            filtered_retry_policy = self.options_panel.retry_policy()
+
         DownloadJob(
             url=url, options=merged_options, title=title, folder=str(folder),
             website=entry.get("website", "Unknown"),
             reserved_folder=str(folder), reserved_title=reserved_title,
             video_id=video_id, download_settings=settings,
-            retry_policy=settings.get("panel") or self.options_panel.retry_policy(),
+            retry_policy=filtered_retry_policy,
         ).enqueue_with(self.queue_manager)
         self.statusBar().showMessage(tr("Cloned download added to the queue.", "MainWindow"), 5000)
 
@@ -3887,11 +4159,30 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         from stats_dashboard import StatisticsDashboard
         StatisticsDashboard(self).exec()
 
+    def _open_supported_sites(self, initial_filter: str = "") -> None:
+        """Open the supported-sites dialog. `initial_filter` is used by
+        the "unsupported URL" banner's action to land the user on the
+        exact hostname that failed, rather than an unfiltered list."""
+        from dialogs import SupportedSitesDialog
+        SupportedSitesDialog(self, initial_filter=initial_filter).exec()
+
     # ------------------------------------------------------------------
     # Settings export/import/restore
     # ------------------------------------------------------------------
 
     def _apply_window_level_settings(self, s: dict) -> None:
+        # Take ownership of the settings dict up front. Before this,
+        # the method only *read* from `s` and relied on every caller
+        # having assigned `self.settings = s` first. Two paths today
+        # (`_import_settings`, `_restore_settings_backup`) happen to
+        # do that, but a future caller that didn't would leave
+        # `self.settings` and the widgets pointing at different data
+        # — and code that reads from `self.settings` (e.g.
+        # _check_thumbnail_embed_compatibility) would silently use
+        # the pre-apply value. Doing the assignment here makes the
+        # contract "the argument *is* the new settings" explicit and
+        # drops the implicit precondition.
+        self.settings = s
         self.dark_mode = s.get("dark_mode", False)
         self.theme_mode = s.get("theme_mode", "manual")
         self.options_panel.apply_settings(s)
@@ -3959,8 +4250,29 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if reply != QMessageBox.Yes:
             return
         if restore_config_backup():
-            self.settings = load_settings()
-            self._apply_window_level_settings(self.settings)
+            # Same reasoning as _import_settings: if the apply step
+            # raises, don't leave self.settings pointing at the
+            # restored file while some widgets still show the
+            # pre-restore values — the user would see a mix on the
+            # next save. The backup file itself is already in place
+            # (that's what restore_config_backup did), so "kept" here
+            # means "keep the restored file but don't persist a UI
+            # snapshot that doesn't match it".
+            try:
+                self.settings = load_settings()
+                self._apply_window_level_settings(self.settings)
+            except Exception as error:  # noqa: BLE001
+                logger.error(f"Failed to apply restored settings: {error}")
+                QMessageBox.critical(
+                    self, tr("Restore Settings", "MainWindow"),
+                    tr(
+                        "The backup file was restored but couldn't be "
+                        "fully applied (error: {err}). Restart the app "
+                        "to load it cleanly, or import the backup "
+                        "manually from Settings.", "MainWindow",
+                    ).format(err=error),
+                )
+                return
             self.log("Settings restored from backup.")
             QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow"))
         else:
@@ -3977,7 +4289,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             options["proxy"] = proxy
         user_agent = self.options_panel.user_agent()
         if user_agent:
-            options["user_agent"] = user_agent
+            # M27.1: same fix as _build_base_options — re-injected on
+            # restore via QueueManager.apply_session_options, so the
+            # legacy "user_agent" key here was dead. Must merge into
+            # http_headers, matching the shape yt-dlp actually reads.
+            options.setdefault("http_headers", {})["User-Agent"] = user_agent
         options.update(self.options_panel.cookie_ydl_options())
         return options
 
@@ -4058,7 +4374,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 tr(
                     "This settings file includes a post-download command:\n\n"
                     "    {command}\n\n"
-                    "This is a command that would run on your computer after each download. "
+                    "Once kept, this command is saved to your settings and runs on "
+                    "your computer after every successful download until you change "
+                    "or clear it in Settings.\n\n"
                     "Only keep it if you trust where this settings file came from.\n\n"
                     "Keep this command?", "MainWindow",
                 ).format(command=risky_command),
@@ -4098,8 +4416,37 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if reply != QMessageBox.Yes:
             return
 
-        self.settings = merged
-        self._apply_window_level_settings(self.settings)
+        # Apply the merged settings. If the apply step raises
+        # partway through — a widget removed in a future refactor,
+        # a value the widget refuses, an exception from the panel's
+        # own apply_settings — we must not leave self.settings set
+        # to the imported state while only some widgets reflect it:
+        # _current_settings_dict on the next save would write a mix
+        # of imported and pre-import values, and the user would
+        # think the import succeeded. Roll back to `current` so
+        # what's on disk matches what the widgets show.
+        previous_settings = current
+        try:
+            self.settings = merged
+            self._apply_window_level_settings(self.settings)
+        except Exception as error:  # noqa: BLE001
+            self.settings = previous_settings
+            try:
+                self._apply_window_level_settings(self.settings)
+            except Exception as rollback_error:  # noqa: BLE001
+                logger.error(
+                    f"Settings rollback after failed import also failed: "
+                    f"{rollback_error}"
+                )
+            QMessageBox.critical(
+                self, tr("Import Settings", "MainWindow"),
+                tr(
+                    "The imported settings couldn't be fully applied "
+                    "(error: {err}). Your previous settings have been "
+                    "kept.", "MainWindow",
+                ).format(err=error),
+            )
+            return
         self.log(f"Settings imported from {path} ({len(diff)} change(s)).")
 
     # ------------------------------------------------------------------
@@ -4157,6 +4504,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     "them as Paused so they can be resumed next launch."
                 )
 
+            # L17: flush any debounced history write before saving
+            # settings. Otherwise a burst of completions right before
+            # exit could leave the last few entries unsaved.
+            try:
+                self.history_widget.flush_pending_save()
+            except Exception as error:  # noqa: BLE001
+                logger.error(f"Error flushing history on exit: {error}")
+
             if not save_settings(self._current_settings_dict()):
                 QMessageBox.warning(
                     self, tr("Settings Not Saved", "MainWindow"),
@@ -4208,7 +4563,16 @@ def main() -> None:
     from constants import CONFIG_PATH
     lock_path = CONFIG_PATH.with_suffix(".lock")
     instance_lock = QLockFile(str(lock_path))
-    if not instance_lock.tryLock(100):
+    # Bump the timeout from 100ms to 1000ms: QLockFile's stale-lock
+    # detection runs at most once per tryLock, and the *first*
+    # tryLock after a crash may not see the stale file immediately
+    # (the default staleLockTime is 30 seconds). A 1-second window
+    # gives the detector more chances within one call, and a user
+    # staring at the "already running" dialog can decide whether to
+    # wait or investigate. Not a data-integrity issue — the lock is
+    # still held by exactly one process at a time — just a smoother
+    # post-crash recovery.
+    if not instance_lock.tryLock(1000):
         QMessageBox.critical(
             None,
             tr("Already running", "MainWindow"),

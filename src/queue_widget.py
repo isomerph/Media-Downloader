@@ -27,13 +27,13 @@ from constants import (
 )
 from utils import (
     format_speed, format_eta, format_size, format_bytes_progress,
-    format_duration, open_folder, categorize_error, parse_speed,
+    format_duration, open_folder, open_file, categorize_error, parse_speed,
 )
 from queue_manager import QueueManager
 from error_display import translated_error_text
 import theme
 import ui_kit
-
+import os
 
 def _group_status_display(summary: dict) -> str:
     """Translated text for a playlist-group's Status column, derived
@@ -1132,7 +1132,15 @@ class QueueWidget(QWidget):
         if bar is None:
             bar = QProgressBar()
             bar.setRange(0, 100)
-            bar.setTextVisible(True)
+            # M25.1: theme.py's QProgressBar rule sets max-height:8px and
+            # color:transparent, so even with setTextVisible(True) the
+            # percentage text was clipped out of the 8px box and drawn
+            # in transparent ink — the tree progress column looked empty.
+            # Every other bar in the app (queue card, group header,
+            # overall, detail) already passes setTextVisible(False).
+            # The setFormat() calls below remain as no-ops so this stays
+            # a one-line change if a future theme wants text back.
+            bar.setTextVisible(False)
             bar.setFixedHeight(18)
             self._progress_bars[key] = bar
             self.tree.setItemWidget(row, 3, bar)
@@ -1232,7 +1240,20 @@ class QueueWidget(QWidget):
 
         row = QTreeWidgetItem()
         row.setText(0, group["title"])
-        row.setText(1, tr("Queued", "QueueWidget"))
+        # M25.4: derive the status from the summary rather than
+        # hard-coding "Queued". For the very first item in a new group
+        # this looks identical (it really is Queued at emit time), but
+        # a batch restore enqueues every member with auto_start=False
+        # and only kicks the scheduler at the end — so if any member
+        # was already "Downloading" when restore ran, its group would
+        # show "Queued" until the next group_changed fired. Cheap and
+        # correct either way.
+        initial_summary = self.manager.group_summary(group_id)
+        row.setText(
+            1,
+            _group_status_display(initial_summary) if initial_summary
+            else tr("Queued", "QueueWidget"),
+        )
         self.tree.addTopLevelItem(row)
         row.setExpanded(True)
         self._tree_items[group_id] = row
@@ -1571,9 +1592,22 @@ class QueueWidget(QWidget):
             records.append({
                 "url": item["url"], "options": copy.deepcopy(item["options"]),
                 "title": item["title"], "folder": item.get("folder"),
-                "group_id": item.get("group_id"), "website": item.get("website"),
-                "reserved_folder": item.get("reserved_folder"), "reserved_title": item.get("reserved_title"),
-                "priority": item.get("priority", "Normal"), "retry_count": item.get("retry_count", 0),
+                "group_id": item.get("group_id"),
+                "group_title": item.get("group_title") or "",
+                "website": item.get("website"),
+                "reserved_folder": item.get("reserved_folder"),
+                "reserved_title": item.get("reserved_title"),
+                "priority": item.get("priority", "Normal"),
+                "retry_count": item.get("retry_count", 0),
+                # M25.2: fields that were silently dropped before.
+                # Private items came back public (defeating private
+                # mode); a video-only row lost its duplicate-detection
+                # id; a playlist child re-created its group under the
+                # default name "Playlist".
+                "video_id": item.get("video_id"),
+                "download_settings": copy.deepcopy(item.get("download_settings") or {}),
+                "retry_policy": copy.deepcopy(item.get("retry_policy") or {}),
+                "private": bool(item.get("private", False)),
             })
         if not records:
             return
@@ -1594,11 +1628,24 @@ class QueueWidget(QWidget):
                 continue
             if rec.get("reserved_folder") and rec.get("reserved_title"):
                 self.manager.add_reservation(rec["reserved_folder"], rec["reserved_title"])
+            # M25.2: preserve every field that made this item what it
+            # was. Without this an undone private item came back public
+            # (landed in history/stats, defeating private mode), an
+            # undone video-only row lost its duplicate-detection id (the
+            # next "Add all" from the same URL re-downloaded it), and
+            # an undone playlist child lost the group's real title
+            # because the group was torn down when it was removed and
+            # recreated as "Playlist" by the next enqueue.
             self.manager.enqueue(
                 rec["url"], rec["options"], rec["title"], rec.get("folder"),
                 group_id=rec.get("group_id"), website=rec.get("website"),
                 reserved_folder=rec.get("reserved_folder"), reserved_title=rec.get("reserved_title"),
                 priority=rec.get("priority"), retry_count=rec.get("retry_count", 0),
+                group_title=rec.get("group_title") or None,
+                private=rec.get("private", False),
+                video_id=rec.get("video_id"),
+                download_settings=rec.get("download_settings"),
+                retry_policy=rec.get("retry_policy"),
             )
             restored += 1
         self.manager.log.emit(f"Undo: restored {restored} item(s) to the end of the queue.")
@@ -1648,6 +1695,23 @@ class QueueWidget(QWidget):
             haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
         elif group:
             haystack = group.get("title", "").lower()
+            # L11: a group row should also be visible when any of its
+            # children matches, even if the group title doesn't. Before
+            # this, searching for a video inside a playlist hid the
+            # whole playlist in tree view (Qt hides a subtree whenever
+            # the parent is hidden, so the matching child was also
+            # gone). Computing the child match here rather than relying
+            # on the child's own isHidden() makes this independent of
+            # iteration order in _apply_filter.
+            for child_id in group.get("child_ids", []):
+                child_item = self.manager.get_item(child_id)
+                if child_item:
+                    child_haystack = (
+                        f"{child_item.get('title', '')} {child_item.get('url', '')}".lower()
+                    )
+                    if query in child_haystack:
+                        row.setHidden(False)
+                        return
         row.setHidden(query not in haystack)
 
     def _apply_filter_to_card(self, item_id: str, query: Optional[str] = None) -> None:
@@ -1750,12 +1814,21 @@ class QueueWidget(QWidget):
                     lambda: self.manager.cancel_item(item_id),
                 )
             menu.addAction(tr("Show Error Details", "QueueWidget"), lambda: self._show_error_details(item_id))
+            # Explicit partial-cleanup action: a cancelled or failed
+            # download leaves .part / .ytdl / .aria2 files behind so a
+            # later Retry can resume. When the user is done with the
+            # row entirely, they should have a one-click way to reclaim
+            # that space without opening the folder and hunting for
+            # matching filenames.
+            menu.addAction(
+                tr("Clean Up Partial Files", "QueueWidget"),
+                lambda: self._cleanup_partials(item_id),
+            )
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
         elif status == "Done":
-            import os
             menu.addAction(tr("Restart", "QueueWidget"), lambda: self._restart_item(item_id))
             if item.get("file_path") and os.path.isfile(item.get("file_path", "")):
-                menu.addAction(tr("Open File", "QueueWidget"), lambda: open_folder(item["file_path"]))
+                menu.addAction(tr("Open File", "QueueWidget"), lambda: open_file(item["file_path"]))
                 menu.addAction(tr("Delete File", "QueueWidget"), lambda: self._delete_item_file(item_id))
             if item.get("folder"):
                 menu.addAction(tr("Open Containing Folder", "QueueWidget"), lambda: open_folder(item["folder"]))
@@ -1796,7 +1869,7 @@ class QueueWidget(QWidget):
         item = self.manager.get_item(item_id)
         if not item:
             return
-        if item["status"] == "Done" and item.get("file_path") and __import__("os").path.isfile(item["file_path"]):
+        if item["status"] == "Done" and item.get("file_path") and os.path.isfile(item["file_path"]):
             reply = QMessageBox.question(
                 self, tr("Restart download", "QueueWidget"),
                 tr("Restarting will replace the existing downloaded file. Continue?", "QueueWidget"),
@@ -1805,6 +1878,32 @@ class QueueWidget(QWidget):
             if reply != QMessageBox.Yes or not self.manager.delete_downloaded_file(item_id):
                 return
         self.manager.restart_item(item_id)
+
+    def _cleanup_partials(self, item_id: str) -> None:
+        """Ask the manager to sweep this item's leftover partial files.
+
+        Delegates to QueueManager._clear_partial_download_files, which
+        already resolves against the item's known file_path / outtmpl
+        anchor, filters to partial suffixes, refuses wildcard-only
+        patterns, and refuses anything outside the item's own folder.
+        """
+        item = self.manager.get_item(item_id)
+        if not item:
+            return
+        reply = QMessageBox.question(
+            self, tr("Clean Up Partial Files", "QueueWidget"),
+            tr(
+                "Delete leftover partial files for '{title}'? "
+                "Any in-progress data from a previous attempt will be "
+                "lost, so a future re-download will start from scratch.",
+                "QueueWidget",
+            ).format(title=item["title"]),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self.manager.cleanup_partial_files(item_id)
+        self.manager.log.emit(f"Cleaned up partial files for {item['title']!r}")
 
     def _delete_item_file(self, item_id: str) -> None:
         item = self.manager.get_item(item_id)

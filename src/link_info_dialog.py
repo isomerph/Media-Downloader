@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
-    QHeaderView,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -294,7 +293,7 @@ class LinkInfoDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         row.addWidget(close_btn)
         layout.addLayout(row)
-
+        self.finished.connect(self.deleteLater)
     # ------------------------------------------------------------------
     # Copy-to-clipboard
     # ------------------------------------------------------------------

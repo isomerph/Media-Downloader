@@ -9,8 +9,10 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # if UI-related
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 

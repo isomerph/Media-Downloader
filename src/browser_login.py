@@ -29,12 +29,15 @@ from i18n import tr
 def webengine_available() -> bool:
     """options_panel.py checks this before showing the 'Log in and save
     cookies...' button, so the app degrades gracefully (button hidden,
-    no crash) if QtWebEngine isn't installed in this environment."""
-    try:
-        import PySide6.QtWebEngineWidgets  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    no crash) if QtWebEngine isn't installed in this environment.
+
+    L24: use importlib.util.find_spec instead of an import-and-discard.
+    pyflakes ignores `# noqa` (unlike ruff/flake8), so the bare
+    `import PySide6.QtWebEngineWidgets` was still flagged. find_spec
+    does exactly what the probe wants — "is this module importable?" —
+    without importing it, and returns None on a missing package."""
+    import importlib.util
+    return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
 
 
 def _qcookie_to_dict(qcookie) -> dict:
@@ -83,6 +86,16 @@ class LoginBrowserDialog(QDialog):
         # every login session and leaving the resulting session cookies
         # on disk forever. Nothing in the UI ever cleaned those up.
         self._qt_profile = QWebEngineProfile(self)
+        # M16(a): disable the disk HTTP cache entirely. The off-the-
+        # record constructor above already keeps cookies in memory, but
+        # the default cache policy can still write a cache directory
+        # under QStandardPaths::AppDataLocation. NoCache removes that
+        # path so a login session leaves no page content on disk.
+        try:
+            from PySide6.QtWebEngineCore import QWebEngineProfile as _Prof
+            self._qt_profile.setHttpCacheType(_Prof.HttpCacheType.NoCache)
+        except (ImportError, AttributeError):
+            pass
         self._collected_cookies: dict = {}  # keyed by (domain,path,name) to naturally de-dupe updates
 
         # Tracks the current site's domain and how many cookies have
@@ -93,6 +106,14 @@ class LoginBrowserDialog(QDialog):
         self._login_flagged = False
 
         self._qt_profile.cookieStore().cookieAdded.connect(self._on_cookie_added)
+        # M16(b): keep the accumulated set in sync when the browser
+        # removes a cookie. A re-login under the same (domain,path,name)
+        # is a no-op here (the subsequent cookieAdded puts the fresh
+        # value back). A real logout leaves the set with one fewer
+        # cookie, matching what the browser actually holds - before
+        # this, a logged-out session cookie was still exported with
+        # the profile.
+        self._qt_profile.cookieStore().cookieRemoved.connect(self._on_cookie_removed)
 
         layout = QVBoxLayout(self)
 
@@ -161,6 +182,23 @@ class LoginBrowserDialog(QDialog):
         btn_row.addWidget(self.save_btn)
         layout.addLayout(btn_row)
 
+
+    def closeEvent(self, event) -> None:
+        """M16: clear the profile's cookies when the dialog closes.
+
+        The profile is off-the-record so its cookies are discarded when
+        the profile is destroyed - but destruction timing isn't fully
+        deterministic (the QWebEnginePage can hold a reference). Calling
+        deleteAllCookies() explicitly guarantees the discard happens on
+        close rather than at some later Qt cleanup point. Any cookies
+        the user wanted to keep have already been serialised to a
+        cookie profile by _save_as_profile."""
+        try:
+            self._qt_profile.cookieStore().deleteAllCookies()
+        except (AttributeError, RuntimeError):
+            pass
+        super().closeEvent(event)
+
     def _on_quick_site_chosen(self, name: str) -> None:
         url = BROWSER_LOGIN_QUICK_SITES.get(name)
         if url:
@@ -170,13 +208,46 @@ class LoginBrowserDialog(QDialog):
     def _on_navigated(self, qurl) -> None:
         self._set_target_domain(qurl.toString())
 
+    # M16(c): known multi-part public suffixes. Small, deliberate set -
+    # the aim is to stop "bbc.co.uk" from being reduced to "co.uk", not
+    # to be a full PSL. Every entry here turns a two-label suffix into
+    # a three-label target; anything not listed falls back to the
+    # last-two-labels behaviour, same as before.
+    _MULTI_PART_SUFFIXES = frozenset({
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
+        "com.br", "net.br", "org.br", "gov.br",
+        "co.nz", "net.nz", "org.nz", "govt.nz",
+        "co.in", "net.in", "org.in", "gov.in",
+        "com.cn", "net.cn", "org.cn", "gov.cn",
+        "com.hk", "org.hk", "edu.hk", "gov.hk",
+        "co.kr", "or.kr", "ne.kr", "go.kr",
+        "com.mx", "net.mx", "org.mx", "gob.mx",
+        "co.za", "net.za", "org.za", "gov.za",
+        "com.sg", "net.sg", "org.sg", "gov.sg",
+        "com.tw", "net.tw", "org.tw", "gov.tw",
+        "co.il", "org.il", "net.il", "gov.il",
+    })
+
     def _set_target_domain(self, url: str) -> None:
         host = (urlparse(url).netloc or "").split("@")[-1].split(":")[0].lower()
-        # Track the registrable "site" (last two labels), not the exact
-        # host - Google's login flow (for the YouTube quick-site)
-        # redirects through accounts.google.com before landing back on
-        # youtube.com, and should still count as the same target.
-        site = ".".join(host.split(".")[-2:]) if host.count(".") >= 1 else host
+        # Track the registrable "site", not the exact host - Google's
+        # login flow (for the YouTube quick-site) redirects through
+        # accounts.google.com before landing back on youtube.com, and
+        # should still count as the same target. But reduce to the last
+        # THREE labels when the last two form a known multi-part suffix,
+        # so "bbc.co.uk" stays "bbc.co.uk" instead of collapsing to
+        # "co.uk" (which would treat every .co.uk site as the same
+        # target and export all their cookies as one profile).
+        labels = [l for l in host.split(".") if l]
+        if len(labels) >= 3:
+            last_two = ".".join(labels[-2:])
+            site = ".".join(labels[-3:]) if last_two in self._MULTI_PART_SUFFIXES else last_two
+        elif len(labels) == 2:
+            site = ".".join(labels)
+        else:
+            site = host
         if site and site != self._target_domain:
             self._target_domain = site
             self._target_domain_cookie_count = 0
@@ -214,6 +285,18 @@ class LoginBrowserDialog(QDialog):
                 f"{len(self._collected_cookies)} cookies captured so far. Log in normally, then click Save."
             )
         self._maybe_flag_login_success()
+
+    def _on_cookie_removed(self, qcookie) -> None:
+        """M16(b): drop a removed cookie from the accumulated set."""
+        cookie = _qcookie_to_dict(qcookie)
+        key = (cookie["domain"], cookie["path"], cookie["name"])
+        if key in self._collected_cookies:
+            del self._collected_cookies[key]
+            if not self._login_flagged:
+                self.status_label.setText(
+                    f"{len(self._collected_cookies)} cookies captured so far. "
+                    "Log in normally, then click Save."
+                )
 
     def _maybe_flag_login_success(self) -> None:
         """Heuristic only: several cookies landing for the current site

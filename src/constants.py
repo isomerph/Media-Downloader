@@ -7,7 +7,6 @@ identical in spirit to the original Tkinter app's top-of-file constants.
 
 import re
 from pathlib import Path
-from enum import Enum
 
 # ---------------------------------------------------------------------------
 # Configuration & Constants
@@ -50,6 +49,40 @@ PRIVATE_DOWNLOAD_DIR_NAME = ".private_downloads"
 # Where cookies captured via the in-app login browser get written before
 # being registered as a cookie profile.
 BROWSER_LOGIN_COOKIES_DIR = Path.home() / ".ytdlp_gui_login_cookies"
+
+# M15: extensions that are safe to hand to the OS's default handler.
+# Anything else is revealed in the file manager rather than executed.
+# A downloaded .exe / .bat / .js / .vbs / .lnk / .msi / .ps1 that gets
+# "Open File"'d would launch the binary; a media, image, or plain-text
+# file that gets "Open File"'d just opens. Only media, image, and
+# document extensions here. Add more only when you're certain the
+# format can't execute on any supported platform.
+SAFE_TO_OPEN_EXTENSIONS = frozenset({
+    # Video
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v", ".ts",
+    ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv",
+    # Audio
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav",
+    ".wma",
+    # Images
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff",
+    # Documents / sidecar files
+    ".txt", ".md", ".log", ".json", ".csv", ".srt", ".vtt", ".ass",
+    ".sub", ".pdf",
+})
+
+# Binaries (ffmpeg, ffprobe, aria2c, deno) are looked up in this order
+# at runtime by utils._binary_search_dirs:
+#   1. $MD_BIN_DIR (set this to point at a specific folder)
+#   2. <project root>/bin and <project root>
+#   3. <PyInstaller _MEIPASS>/bin and <exe dir> (frozen builds only)
+#   4. ~/Downloads/bin and ~/Downloads
+#   5. ~/bin
+#   6. /usr/local/bin, /opt/homebrew/bin (POSIX)
+#   7. PATH (via shutil.which)
+# Setting MD_BIN_DIR is the escape hatch for any location not covered
+# above (e.g. a network share).
+
 
 # Shortcuts shown in the in-app login browser's site picker.
 BROWSER_LOGIN_QUICK_SITES = {
@@ -293,6 +326,29 @@ RETRY_CATEGORY_KEYS = {
     "fragment": "retry_fragments",
     "postprocessing": "retry_postprocessing",
 }
+
+# M24.1: keys that make up a retry policy. Used by main.py when a
+# historical download-settings snapshot seeds a clone / redownload: the
+# snapshot's "panel" dict contains the retry fields (because
+# OptionsPanel.current_settings_dict() flattens retry_policy() into it)
+# but also media_type, container, preferred_quality, aria2c_connections,
+# and so on. Passing the whole panel as retry_policy produced a
+# semantically-polluted item["retry_policy"] that then round-tripped
+# through the plaintext queue-state file unfiltered (retry_policy is not
+# covered by persistence._scrub_download_settings). Filtering to this
+# set keeps only the fields the retry scheduler and _retry_delay read.
+RETRY_POLICY_KEYS = frozenset({
+    "max_retries",
+    "retry_network",
+    "retry_http",
+    "retry_timeout",
+    "retry_extraction",
+    "retry_fragments",
+    "retry_postprocessing",
+    "retry_delay_seconds",
+    "retry_delay_schedule",
+    "resume_partial_downloads",
+})
 QUEUE_FILTER_DEBOUNCE_MS = 250
 # The History page's search box. Same reasoning as QUEUE_FILTER_DEBOUNCE_MS:
 # the filter is per-keystroke, and rebuilding every card widget on every
@@ -435,7 +491,14 @@ ERROR_CATEGORIES = {
         "retryable": True,
     },
     "extraction": {
-        "patterns": ["extract", "parse", "decode", "format", "manifest", "403", "429"],
+        # L27: "403" and "429" used to be listed here. They have no
+        # effect — utils.categorize_error does the actual matching via
+        # its own ordered _CATEGORY_RULES table, where the "http"
+        # category (checked earlier) owns 403/429. The patterns here
+        # are documentation-only; keeping them accurate avoids
+        # misleading a future contributor into thinking extraction
+        # handles client errors or rate limits.
+        "patterns": ["extract", "parse", "decode", "format", "manifest"],
         "icon": "\u2699", "title": "Extraction Error",
         "suggestion": "Failed to extract video info. The site may have changed.",
         "retryable": True,
@@ -450,15 +513,21 @@ ERROR_CATEGORIES = {
 
 TRANSIENT_ERROR_TYPES = {"network", "http", "timeout", "extraction", "fragment", "postprocessing"}
 
-
-class DownloadStatus(str, Enum):
-    QUEUED = "Queued"
-    DOWNLOADING = "Downloading"
-    PAUSED = "Paused"
-    DONE = "Done"
-    FAILED = "Failed"
-    CANCELED = "Canceled"
-
+# L25: DownloadStatus (a str-based Enum) used to live here but was
+# never referenced outside this module. Every status comparison across
+# queue_manager, queue_widget, history_widget, group_tracker,
+# persistence, and main uses plain strings directly. The enum was also
+# incomplete — it lacked a Verifying member, which is a first-class
+# status in the queue. Half-migrated enums are worse than no enum:
+# they invite a future contributor to "just start using it" and
+# silently reintroduce the missing-member bug. VALID_QUEUE_STATUSES
+# below is the useful replacement — a single canonical frozenset any
+# future code can reference when it currently hand-rolls the same
+# literal list.
+VALID_QUEUE_STATUSES = frozenset({
+    "Queued", "Downloading", "Verifying", "Paused",
+    "Done", "Failed", "Canceled",
+})
 
 # ---------------------------------------------------------------------------
 # Material 3 Expressive tonal palettes

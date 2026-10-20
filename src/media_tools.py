@@ -22,14 +22,18 @@ from PySide6.QtWidgets import (
 
 from constants import VERIFY_SCOPE_OPTIONS
 from i18n import tr
-from utils import ffmpeg_path, find_bundled_ffmpeg, format_size
-from workers import run_in_background
+from utils import (
+    find_bundled_ffmpeg, find_bundled_ffprobe, format_size,
+    _subprocess_creation_flags,
+)
+from workers import run_in_background, heavy_pool
 
 
 def find_ffprobe() -> Optional[str]:
-    executable = "ffprobe.exe" if os.name == "nt" else "ffprobe"
-    bundled = os.path.join(ffmpeg_path, executable)
-    return bundled if os.path.isfile(bundled) else shutil.which("ffprobe")
+    """Find an ffprobe binary. Delegates to the shared search in
+    utils, which covers the project's bin/, ~/Downloads, ~/bin, the
+    standard POSIX bin dirs, PATH, and an MD_BIN_DIR override."""
+    return find_bundled_ffprobe()
 
 
 def ffprobe_version() -> str:
@@ -39,7 +43,9 @@ def ffprobe_version() -> str:
         return tr("FFprobe not found", "MediaTools")
     try:
         result = subprocess.run(
-            [executable, "-version"], capture_output=True, text=True, timeout=10,
+            [executable, "-version"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=10,
+            **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return tr("FFprobe unavailable: {error}", "MediaTools").format(error=error)
@@ -321,7 +327,9 @@ def probe_media_file(path: str) -> dict:
             executable, "-v", "error", "-show_format", "-show_streams",
             "-show_chapters", "-of", "json", path,
         ],
-        capture_output=True, text=True, timeout=90,
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=90,
+        **_subprocess_creation_flags(),
     )
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or tr("FFprobe could not read this file.", "MediaTools"))
@@ -463,7 +471,7 @@ def summarize_probe(data: dict) -> str:
         f"File: {fmt.get('filename', 'Unknown')}",
         f"Container: {fmt.get('format_long_name') or fmt.get('format_name') or 'Unknown'}",
         f"Duration: {_duration_text(fmt.get('duration'))}",
-        f"Size: {format_size(int(fmt.get('size') or 0))}",
+        f"Size: {format_size(_safe_int(fmt.get('size'), 0))}",
     ]
     if fmt.get("bit_rate"):
         lines.append(f"Overall bitrate: {_bitrate_text(fmt['bit_rate'])}")
@@ -624,6 +632,19 @@ def extract_standard_metadata(data: dict) -> dict:
     return result
 
 
+def _safe_int(value, default: int = 0) -> int:
+    """M22: best-effort int() for ffprobe fields. Some files report
+    'N/A', '' or an opaque string for size/bit_rate; a probe summary
+    that raises on that would take the entire Media Inspector down for
+    one uncooperative file. Same rationale as _bitrate_text/_fps_text —
+    the difference is that those return a formatted string and we want
+    a number to feed format_size()."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _duration_text(value) -> str:
     try:
         seconds = max(0, int(float(value)))
@@ -659,25 +680,44 @@ class _MediaFileDialog(QDialog):
         self.output = QTextEdit()
         self.output.setReadOnly(True)
         layout.addWidget(self.output, 1)
+        # L10: defer-free on close. Subclasses (MediaInspectorDialog,
+        # FFprobeDialog) and this base are all exec()'d from the Tools
+        # page repeatedly; without this they accumulate as children of
+        # the main window for the rest of the session. deleteLater is
+        # deferred one event-loop tick, so callers that read state
+        # immediately after exec() still work.
+        self.finished.connect(self.deleteLater)
 
     def _browse_input(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("Select media file", "MediaTools"))
         if path:
             self.path_edit.setText(path)
 
-    def _run(self) -> None:
+    def _run(self) -> bool:
+        """Dispatches a background probe. Returns True if a probe was
+        actually started, False on validation failure.
+
+        L12: the return value lets MediaInspectorDialog add its
+        loading tab only after validation succeeds, instead of
+        leaving a permanent fake loading tab on a bad path. Before
+        this, the inspector added the tab unconditionally, then
+        super()._run() showed the warning and returned without
+        touching self.tabs - so the tab survived and there was no
+        visible way to recover except typing a valid path."""
         path = self.path_edit.text().strip()
         if not path or not Path(path).is_file():
             QMessageBox.warning(self, tr("Media file required", "MediaTools"), tr("Choose an existing media file.", "MediaTools"))
-            return
+            return False
         self.run_button.setEnabled(False)
         self.output.setPlainText(tr("Reading media streams...", "MediaTools"))
         run_in_background(
             probe_media_file, path,
             on_done=self._show_result,
             on_error=self._show_error,
+            pool=heavy_pool,
         )
-
+        return True
+    
     def _show_result(self, data: dict) -> None:
         self.run_button.setEnabled(True)
         self.output.setPlainText(self._format_result(data))
@@ -727,11 +767,19 @@ class MediaInspectorDialog(_MediaFileDialog):
     def _run(self) -> None:
         self._invalidate_report(self.path_edit.text())
         self._clear_inspector_tabs()
+        # L12: only add the "Reading..." tab if validation actually
+        # passed. super()._run() is where the file path is checked;
+        # adding the tab before that check left a permanent fake
+        # loading state on a missing file - the warning was shown,
+        # super()._run() returned early without touching self.tabs,
+        # and copy/export stayed disabled with no visible way to
+        # recover except typing a valid path.
+        if not super()._run():
+            return
         loading = QTextEdit()
         loading.setReadOnly(True)
         loading.setPlainText(tr("Reading media streams...", "MediaTools"))
         self.tabs.addTab(loading, tr("Technical Summary", "MediaTools"))
-        super()._run()
 
     def _show_result(self, data: dict) -> None:
         self.run_button.setEnabled(True)
@@ -872,7 +920,11 @@ def write_metadata_copy(source: str, destination: str, metadata: dict,
         for arg in ("-metadata", f"{key}={value.strip()}")
     )
     command.append(destination)
-    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    result = subprocess.run(
+        command, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=600,
+        **_subprocess_creation_flags(),
+    )
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-3000:] or tr("FFmpeg could not write the output file.", "MediaTools"))
     return destination
@@ -937,7 +989,9 @@ def _probe_container_duration(path: str) -> Optional[float]:
                 "-of", "default=noprint_wrappers=1:nokey=1",
                 path,
             ],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
+            **_subprocess_creation_flags(),
         )
     except Exception:  # noqa: BLE001 - never let an ffprobe failure crash verification
         return None
@@ -1055,7 +1109,9 @@ def verify_media_file(path: str, abort_event: Optional[threading.Event] = None) 
     # retrying doesn't lose output.
     try:
         process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace",
+            **_subprocess_creation_flags(),
         )
     except OSError as error:
         return {"available": False, "ok": False, "error": str(error)}
@@ -1352,6 +1408,7 @@ class DuplicateFilesDialog(QDialog):
         self.output.setReadOnly(True)
         self.output.setPlaceholderText(tr("Duplicate groups will appear here. Nothing is deleted.", "MediaTools"))
         layout.addWidget(self.output, 1)
+        self.finished.connect(self.deleteLater)
 
     def _browse_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, tr("Select folder to scan", "MediaTools"))
@@ -1367,7 +1424,7 @@ class DuplicateFilesDialog(QDialog):
         self.output.setPlainText(tr("Scanning filenames and file contents...", "MediaTools"))
         run_in_background(
             find_duplicate_files, folder, self.recursive_check.isChecked(),
-            on_done=self._show_results, on_error=self._scan_failed,
+            on_done=self._show_results, on_error=self._scan_failed, pool=heavy_pool,
         )
 
     def _show_results(self, result: dict) -> None:
@@ -1513,6 +1570,7 @@ class MetadataEditorDialog(QDialog):
         self.save_button.setProperty("variant", "accent")
         self.save_button.clicked.connect(self._save_copy)
         layout.addWidget(self.save_button, 0)
+        self.finished.connect(self.deleteLater)
 
     def _browse_source(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("Select media file", "MediaTools"))
@@ -1544,6 +1602,7 @@ class MetadataEditorDialog(QDialog):
             probe_media_file, path,
             on_done=lambda data, source=path: self._source_metadata_loaded(source, data),
             on_error=lambda message, source=path: self._source_metadata_failed(source, message),
+            pool=heavy_pool,
         )
 
     def _source_metadata_loaded(self, path: str, data: dict) -> None:
@@ -1611,7 +1670,7 @@ class MetadataEditorDialog(QDialog):
                 tr("Could not copy metadata: {error}", "MediaTools").format(error=message)
             )
 
-        run_in_background(probe_media_file, path, on_done=loaded, on_error=failed)
+        run_in_background(probe_media_file, path, on_done=loaded, on_error=failed, pool=heavy_pool)
 
     def _browse_batch_sources(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, tr("Select media files", "MediaTools"))
@@ -1722,6 +1781,7 @@ class MetadataEditorDialog(QDialog):
                 preserve_metadata,
                 on_done=self._save_batch_complete,
                 on_error=self._save_failed,
+                pool=heavy_pool,
             )
         else:
             # render_metadata_template is total: it never raises on
@@ -1739,6 +1799,7 @@ class MetadataEditorDialog(QDialog):
                 preserve_metadata,
                 on_done=self._save_complete,
                 on_error=self._save_failed,
+                pool=heavy_pool,
             )
 
     def _save_complete(self, path: str) -> None:

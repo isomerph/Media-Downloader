@@ -1,5 +1,6 @@
 """Focused tests for metadata, duplicate discovery, and media verification."""
 
+import tempfile
 import hashlib
 import json
 import shutil
@@ -7,6 +8,10 @@ import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+import sys
+from PySide6.QtWidgets import QApplication
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import media_tools
 
@@ -78,7 +83,7 @@ class MediaToolsTests(unittest.TestCase):
         self.assertEqual(content_group["sha256"], hashlib.sha256(b"audio one").hexdigest())
         self.assertEqual(result["unreadable"], [])
 
-    def test_metadata_template_expands_supported_values_and_rejects_unknown_token(self):
+    def test_metadata_template_expands_supported_values_and_preserves_unknown_tokens(self):
         source = self._write("folder_a/a song.mp4", b"media")
 
         values = media_tools.render_metadata_template(
@@ -87,9 +92,13 @@ class MediaToolsTests(unittest.TestCase):
         )
 
         self.assertEqual(values, {"title": "a song (3)", "comment": "File: a song.mp4"})
-        with self.assertRaises(ValueError):
-            media_tools.render_metadata_template({"title": "{unknown}"}, str(source))
-
+        # Unknown tokens are literal text now - the regex only
+        # substitutes {stem}, {filename}, {index}. This is a deliberate
+        # change from the old str.format_map approach, which treated
+        # any brace sequence as a format field and raised.
+        result = media_tools.render_metadata_template({"title": "{unknown}"}, str(source))
+        self.assertEqual(result["title"], "{unknown}")
+        
     def test_extracts_standard_metadata_fields_and_common_tag_aliases(self):
         values = media_tools.extract_standard_metadata({
             "format": {"tags": {
@@ -326,8 +335,19 @@ class MediaToolsTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual(result["sha256"], hashlib.sha256(b"downloaded bytes").hexdigest())
-        command = popen.call_args.args[0]
-        self.assertIn("-xerror", command)
+        # verify_media_file now does two subprocess calls: ffmpeg (the
+        # actual decode) and ffprobe (the container-duration truncation
+        # check). Both go through subprocess.Popen, so
+        # popen.call_args / call_args_list[-1] point at ffprobe - not
+        # ffmpeg. Find the ffmpeg invocation by its distinctive
+        # "-xerror" flag instead of assuming a call position.
+        all_commands = [call.args[0] for call in popen.call_args_list]
+        ffmpeg_commands = [cmd for cmd in all_commands if "-xerror" in cmd]
+        self.assertTrue(
+            ffmpeg_commands,
+            f"no ffmpeg Popen call was recorded; got commands: {all_commands}",
+        )
+        self.assertIn("-xerror", ffmpeg_commands[0])
 
     def test_media_verification_reports_decoder_errors(self):
         source = self._write("broken.mp4", b"not really media")
@@ -357,6 +377,79 @@ class MediaToolsTests(unittest.TestCase):
         self.assertFalse(result.get("ok"))
         self.assertTrue(fake.terminated)
 
+class ProbeNonNumericTests(unittest.TestCase):
+    def test_summarize_probe_tolerates_non_numeric_size(self):
+        text = media_tools.summarize_probe({
+            "format": {"size": "N/A", "duration": "3", "filename": "x"},
+            "streams": [], "chapters": [],
+        })
+        self.assertIn("Size: Unknown", text)
+
+class SubprocessUtf8DecodeTests(unittest.TestCase):
+    def test_probe_media_file_uses_utf8_encoding(self):
+        """A subprocess call without explicit encoding uses the OS code
+        page on Windows (cp1252/cp1251/cp1256), which either garbles
+        non-Western output or raises UnicodeDecodeError on it. Probe
+        output routinely contains Cyrillic/Arabic/Urdu tags."""
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured.update(kwargs)
+            class R:
+                returncode = 0
+                stdout = '{"format": {}, "streams": [], "chapters": []}'
+                stderr = ""
+            return R()
+
+        with patch("media_tools.find_ffprobe", return_value="ffprobe"), \
+             patch("media_tools.subprocess.run", side_effect=fake_run):
+            media_tools.probe_media_file("fake.mp4")
+
+        self.assertEqual(captured.get("encoding"), "utf-8")
+        self.assertEqual(captured.get("errors"), "replace")
+
+class MediaInspectorBadPathTests(unittest.TestCase):
+    """L12: a bad path must not leave a permanent fake "Reading media
+    streams..." tab. Before the fix, MediaInspectorDialog._run added
+    the tab *before* super()._run() validated the path; on failure the
+    tab survived the warning and copy/export stayed disabled with no
+    way to recover except typing a valid path."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_bad_path_leaves_no_loading_tab(self):
+        from media_tools import MediaInspectorDialog
+        dlg = MediaInspectorDialog()
+        try:
+            dlg.path_edit.setText(str(Path(tempfile.gettempdir()) / "does-not-exist.mp4"))
+            with patch("media_tools.QMessageBox.warning") as warn, \
+                 patch("media_tools.run_in_background") as dispatch:
+                dlg._run()
+            warn.assert_called_once()
+            dispatch.assert_not_called()
+            self.assertEqual(dlg.tabs.count(), 0)
+            self.assertFalse(dlg.copy_button.isEnabled())
+            self.assertFalse(dlg.export_button.isEnabled())
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
+    def test_valid_path_adds_loading_tab(self):
+        from media_tools import MediaInspectorDialog
+        dlg = MediaInspectorDialog()
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".mp4") as tmp:
+                dlg.path_edit.setText(tmp.name)
+                with patch("media_tools.run_in_background") as dispatch:
+                    dlg._run()
+                dispatch.assert_called_once()
+                self.assertEqual(dlg.tabs.count(), 1)
+                self.assertEqual(dlg.tabs.tabText(0), "Technical Summary")
+        finally:
+            dlg.close()
+            dlg.deleteLater()
 
 if __name__ == "__main__":
     unittest.main()

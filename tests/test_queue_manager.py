@@ -9,7 +9,7 @@ _start_worker on each instance so that enqueue()'s auto-start path
 doesn't try to open a real network connection to the fake URLs used
 here.
 """
-
+import tempfile
 import os
 import sys
 import unittest
@@ -20,7 +20,7 @@ from pathlib import Path
 # QT_QPA_PLATFORM=offscreen makes this work in headless CI without a
 # real display. setdefault so an outer environment can override it.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -276,44 +276,57 @@ class RestoreStateTests(unittest.TestCase):
         self.assertEqual(restored, 2)
         self.assertEqual(skipped, 0)
 
-def test_restore_state_defers_start_until_after_session_options(self):
+class RestoreStateDefersStartTests(unittest.TestCase):
     """Regression: restored items must have their session options
     applied BEFORE the worker is created. Before the fix, enqueue
     auto-started the worker inside the loop, and DownloadWorker's
     dict(options) snapshot missed the proxy/cookies that
-    on_item_restored installs on the very next line."""
-    mgr = self._make_manager()
-    started = []
-    mgr._start_worker = lambda item_id: started.append(item_id)
-    seen_options_at_start = {}
+    on_item_restored installs on the very next line.
 
-    def on_restored(item_id):
-        # The item must still be queued at callback time - if the worker
-        # had already started, _start_worker would have appended first.
-        self.assertNotIn(item_id, started)
-        mgr.apply_session_options(item_id, {"proxy": "http://user:pw@proxy.test"})
+    N4: this test used to be module-level (and `self`-typed), so it
+    was collected by nothing and never ran."""
 
-    def capture_start(item_id):
-        seen_options_at_start[item_id] = dict(mgr.queue_items[item_id]["options"])
-        started.append(item_id)
+    def _make_manager(self):
+        mgr = QueueManager()
+        mgr._start_worker = lambda item_id: None
+        return mgr
 
-    mgr._start_worker = capture_start
-    state = {
-        "items": {
-            "a": {"url": "https://a.test/v", "options": {"format": "best"},
-                  "title": "A", "status": "Queued"},
-        },
-        "pending_ids": ["a"],
-    }
-    restored, _ = mgr.restore_state(state, on_item_restored=on_restored)
-    self.assertEqual(restored, 1)
-    # The worker must have been started exactly once, with the proxy
-    # already present in the options it will actually use.
-    self.assertEqual(len(started), 1)
-    self.assertEqual(
-        seen_options_at_start[started[0]].get("proxy"),
-        "http://user:pw@proxy.test",
-    )        
+    def test_restore_state_defers_start_until_after_session_options(self):
+        mgr = self._make_manager()
+        started = []
+        mgr._start_worker = lambda item_id: started.append(item_id)
+        seen_options_at_start = {}
+
+        def on_restored(item_id):
+            # The item must still be queued at callback time - if the
+            # worker had already started, _start_worker would have
+            # appended first.
+            self.assertNotIn(item_id, started)
+            mgr.apply_session_options(
+                item_id, {"proxy": "http://user:pw@proxy.test"},
+            )
+
+        def capture_start(item_id):
+            seen_options_at_start[item_id] = dict(mgr.queue_items[item_id]["options"])
+            started.append(item_id)
+
+        mgr._start_worker = capture_start
+        state = {
+            "items": {
+                "a": {"url": "https://a.test/v", "options": {"format": "best"},
+                      "title": "A", "status": "Queued"},
+            },
+            "pending_ids": ["a"],
+        }
+        restored, _ = mgr.restore_state(state, on_item_restored=on_restored)
+        self.assertEqual(restored, 1)
+        # The worker must have been started exactly once, with the
+        # proxy already present in the options it will actually use.
+        self.assertEqual(len(started), 1)
+        self.assertEqual(
+            seen_options_at_start[started[0]].get("proxy"),
+            "http://user:pw@proxy.test",
+        )
 
 class LowDiskRetryTests(unittest.TestCase):
     """Regression: a low-disk deferred item must be retried by the
@@ -749,10 +762,13 @@ class AutoRetryRespectsRetryableTests(unittest.TestCase):
 
     def test_complete_download_does_not_schedule_retry_for_404(self):
         """End-to-end through the failure path: a permanent error must
-        not install a QTimer.singleShot that would fire _auto_retry_item
-        later. Checked by intercepting QTimer.singleShot at the
-        _complete_download call site (patch on the queue_manager
-        module's QTimer reference, since that's the one imported)."""
+        not arm a retry timer.
+
+        M9 changed how retries are scheduled - they're now real QTimers
+        in manager._retry_timers (so cancel can stop them), not
+        QTimer.singleShot calls. Assert on the registry, not on the
+        now-unused singleShot interception (which would pass trivially
+        because singleShot is never called for any reason)."""
         manager, item_id = self._make_manager_with_failed_item(
             "HTTP Error 404: Not Found",
         )
@@ -761,23 +777,20 @@ class AutoRetryRespectsRetryableTests(unittest.TestCase):
         manager.active_count = 1
         manager.active_by_domain[item["domain"]] = 1
 
-        scheduled = []
-
-        def capture_single_shot(ms, callback):
-            scheduled.append((ms, callback))
-
-        with patch.object(queue_manager, "QTimer") as timer_cls, \
-                patch("persistence.update_stats"):
-            timer_cls.singleShot = capture_single_shot
+        with patch("persistence.update_stats"):
             manager._on_finished(item_id, False, item["error"], False, 1.0)
 
-        # No retry callback was scheduled for a 404.
-        self.assertEqual(scheduled, [])
+        # No retry was registered for a 404.
+        self.assertNotIn(item_id, manager._retry_timers)
 
     def test_complete_download_schedules_retry_for_503(self):
         """Companion: a transient error must still schedule the retry.
         Without this test, the guard could accidentally over-restrict
-        and silently disable auto-retry for everything."""
+        and silently disable auto-retry for everything.
+
+        The retry is registered as a real QTimer in manager._retry_timers
+        (M9), not via QTimer.singleShot, so a later Cancel can actually
+        stop it. Assert on that registry."""
         manager, item_id = self._make_manager_with_failed_item(
             "HTTP Error 503: Service Unavailable",
         )
@@ -786,33 +799,24 @@ class AutoRetryRespectsRetryableTests(unittest.TestCase):
         manager.active_count = 1
         manager.active_by_domain[item["domain"]] = 1
 
-        scheduled = []
-
-        def capture_single_shot(ms, callback):
-            scheduled.append((ms, callback))
-
-        with patch.object(queue_manager, "QTimer") as timer_cls, \
-                patch("persistence.update_stats"):
-            timer_cls.singleShot = capture_single_shot
+        with patch("persistence.update_stats"):
             manager._on_finished(item_id, False, item["error"], False, 1.0)
 
-        self.assertEqual(len(scheduled), 1)
-        # Sanity on the payload: positive ms, callable callback.
-        self.assertGreater(scheduled[0][0], 0)
-        self.assertTrue(callable(scheduled[0][1]))
-
+        self.assertIn(item_id, manager._retry_timers)
+        timer = manager._retry_timers[item_id]
+        self.assertTrue(timer.isActive())
+        self.assertGreater(timer.interval(), 0)
 class StatsFailureDoesNotStallQueueTests(unittest.TestCase):
     """Regression: an exception inside update_stats must not prevent
     _try_start_next() from running. Before this fix, a malformed stats
     file made _complete_download raise, skipping the mid-body
     _try_start_next() call and stalling the queue."""
 
-    def test_complete_download_still_starts_next_item_when_stats_fails(self):
+    def test_stats_failure_does_not_stall_queue(self):
         manager = QueueManager()
         manager.max_concurrent = 1
-        manager._start_worker = lambda item_id: None  # type: ignore
+        manager._start_worker = lambda item_id: None  # type: ignore[method-assign]
 
-        # Two items: the first finishes, the second should start.
         first = manager.enqueue(
             "https://a.test/v", {}, "First", ".", auto_start=False,
         )
@@ -820,25 +824,36 @@ class StatsFailureDoesNotStallQueueTests(unittest.TestCase):
             "https://b.test/v", {}, "Second", ".", auto_start=False,
         )
 
-        # Simulate: first item is Downloading.
+        # Simulate "first" as already in flight: it must not remain in
+        # pending_ids, or _try_start_next will pick it up again after
+        # _on_finished and re-start it (setting status back to
+        # "Downloading" and calling _start_worker on the wrong id). In
+        # production _try_start_next pops the id before calling
+        # _start_worker; the test bypasses that by mutating status
+        # directly, so we have to pop it ourselves.
         item = manager.queue_items[first]
         item["status"] = "Downloading"
         manager.active_count = 1
         manager.active_by_domain[item["domain"]] = 1
+        if first in manager.pending_ids:
+            manager.pending_ids.remove(first)
 
-        # Force update_stats to raise, as a malformed stats file would
-        # have before the persistence fix.
         started = []
         manager._start_worker = lambda iid: started.append(iid)
 
+        # update_stats raising is now caught by the inner guard in
+        # _complete_download's success branch (M11(c)), so _on_finished
+        # returns normally. The regression this test guards against is
+        # that the queue still moves on to the next item - which the
+        # "started == [second]" assertion below checks. The old
+        # assertRaises(RuntimeError) reflected the pre-guard behavior,
+        # when the exception escaped _on_finished entirely.
         with patch("persistence.update_stats", side_effect=RuntimeError("boom")), \
              patch("persistence.save_queue_state", return_value=True):
-            manager._complete_download(first, True, "", False, 1.0)
+            manager._on_finished(first, True, "", False, 1.0)
 
-        # The queue must have moved on - the second item is now the
-        # active one, not stuck as "Queued".
+        self.assertEqual(started, [second])
         self.assertEqual(manager.queue_items[second]["status"], "Downloading")
-        self.assertIn(second, started)
 
 class DeferredItemWakeTests(unittest.TestCase):
     """M7: a queue item deferred by the per-domain limit or the
@@ -1134,6 +1149,31 @@ class CancelGroupCoversAllStatesTests(unittest.TestCase):
         self.assertNotIn(queued, manager.queue_items)
         self.assertNotIn(failed, manager.queue_items)
         self.assertFalse(manager.has_pending_retry(failed))
+
+class TitleReservationFalseCollisionTests(unittest.TestCase):
+    def test_unrelated_prefixed_file_does_not_reserve_title(self):
+        manager = QueueManager()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            folder = Path(tmpdir)
+            (folder / "Song.backup.mp4").write_bytes(b"x")
+            (folder / "Song.mp4.part").write_bytes(b"x")
+            (folder / "Song.notes.txt").write_bytes(b"x")
+
+            outtmpl, reserved = manager.reserve_unique_title(
+                folder, "%(title)s.%(ext)s", "Song", avoid_overwrite=True,
+            )
+            self.assertEqual(outtmpl, "%(title)s.%(ext)s")
+            self.assertEqual(reserved, "Song")
+
+    def test_exact_title_still_reserves(self):
+        manager = QueueManager()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            folder = Path(tmpdir)
+            (folder / "Song.mp4").write_bytes(b"x")
+            outtmpl, _ = manager.reserve_unique_title(
+                folder, "%(title)s.%(ext)s", "Song", avoid_overwrite=True,
+            )
+            self.assertIn("Song (1)", outtmpl)
 
 if __name__ == "__main__":
     unittest.main()

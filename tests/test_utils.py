@@ -3,13 +3,14 @@ Unit tests for the Qt-free logic in utils.py - URL validation/normalization,
 filename sanitizing, version parsing, quality picking, and size estimation.
 Run with: python -m unittest discover -s tests
 """
-
+import tempfile
+import os
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from utils import (
     validate_url, normalize_url, sanitize_filename, parse_version,
@@ -110,10 +111,10 @@ class UrlDiscoveryTests(unittest.TestCase):
     def test_expands_http_redirect_for_preview(self):
         response = MagicMock()
         response.__enter__.return_value.geturl.return_value = "https://media.example/video"
-        with patch("utils.urllib.request.urlopen", return_value=response):
+        with patch("utils.build_proxy_opener") as opener_factory:
+            opener_factory.return_value.open.return_value = response
             expanded = expand_url_redirect("https://short.example/abc")
         self.assertEqual(expanded, "https://media.example/video")
-
 
 class DiagnosticsTests(unittest.TestCase):
     def test_runs_selected_check_and_marks_others_not_run(self):
@@ -145,22 +146,31 @@ class SanitizeFilenameTests(unittest.TestCase):
 
 class ParseVersionTests(unittest.TestCase):
     def test_basic(self):
-        self.assertEqual(parse_version("1.2.3"), (1, 2, 3))
+        # The return tuple is now (major, minor, patch, rank, ordinal):
+        # rank 4 = "final release", ordinal 0 = no prerelease number.
+        # Compare the core prefix so a future addition of more fields
+        # doesn't require touching this test.
+        self.assertEqual(parse_version("1.2.3")[:3], (1, 2, 3))
 
     def test_strips_leading_v(self):
-        self.assertEqual(parse_version("v2.0.0"), (2, 0, 0))
+        self.assertEqual(parse_version("v2.0.0"), parse_version("2.0.0"))
 
-    def test_handles_non_numeric_suffix_in_last_chunk(self):
-        # A trailing "-beta1" tag on the last dotted chunk still starts
-        # with a digit, so it's picked up rather than dropped.
-        self.assertEqual(parse_version("1.2.3-beta1"), (1, 2, 3))
+    def test_prerelease_sorts_below_final(self):
+        # "-beta1" is now parsed as a prerelease, so 1.2.3-beta1 sorts
+        # *below* the final 1.2.3. This is what makes the update check
+        # see a beta-to-final upgrade as an upgrade.
+        self.assertLess(parse_version("1.2.3-alpha1"), parse_version("1.2.3-beta1"))
+        self.assertLess(parse_version("1.2.3-beta1"), parse_version("1.2.3-beta2"))
+        self.assertLess(parse_version("1.2.3-beta1"), parse_version("1.2.3-rc1"))
+        self.assertLess(parse_version("1.2.3-rc1"), parse_version("1.2.3"))
 
     def test_ordering(self):
         self.assertLess(parse_version("1.9.0"), parse_version("1.10.0"))
 
-    def test_empty_string(self):
-        self.assertEqual(parse_version(""), (0,))
-
+    def test_empty_string_sorts_below_any_real_version(self):
+        # "" parses to (0, 4, 0) - it "is a final 0.0.0". Whatever the
+        # exact tuple, it must sort below any real version.
+        self.assertLess(parse_version(""), parse_version("0.0.1"))
 
 class PickQualityForTargetTests(unittest.TestCase):
     def setUp(self):
@@ -462,8 +472,15 @@ class VideoFormatSelectorFilterTests(unittest.TestCase):
 
     def test_fps_clause_added(self):
         sel = video_format_selector("1080p", fps=60)
-        self.assertIn("[fps<=60]", sel)
+        self.assertIn("[fps<=?60]", sel)
         self.assertIn("[height<=1080]", sel)
+
+    def test_all_filters_combined(self):
+        sel = video_format_selector("1080p", fps=60, vcodec_label="H.264", acodec_label="AAC")
+        self.assertEqual(
+            sel,
+            "bestvideo[height<=1080][fps<=?60][vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[height<=1080]",
+        )
 
     def test_vcodec_clause_uses_prefix_match(self):
         sel = video_format_selector("Best", vcodec_label="H.264")
@@ -476,13 +493,6 @@ class VideoFormatSelectorFilterTests(unittest.TestCase):
         sel = video_format_selector("Best", acodec_label="Opus")
         self.assertIn("bestaudio[acodec^=opus]", sel)
         self.assertNotIn("best[acodec", sel)  # not applied to the combined fallback
-
-    def test_all_filters_combined(self):
-        sel = video_format_selector("1080p", fps=60, vcodec_label="H.264", acodec_label="AAC")
-        self.assertEqual(
-            sel,
-            "bestvideo[height<=1080][fps<=60][vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[height<=1080]",
-        )
 
     def test_garbage_quality_falls_back_like_before(self):
         self.assertEqual(video_format_selector("garbage"), "bestvideo+bestaudio/best")
@@ -720,10 +730,15 @@ class AppInstallDirTests(unittest.TestCase):
         with patch("sys.frozen", True, create=True), \
              patch("sys._MEIPASS", "/tmp/_MEI12345", create=True), \
              patch("sys.executable", fake_exe):
-            self.assertEqual(
-                utils.get_app_install_dir(),
-                "/opt/myapp/bin",
-            )
+            # get_app_install_dir runs sys.executable through
+            # os.path.abspath + dirname, which normalizes the path
+            # according to the current platform's rules. Computing the
+            # expected value the same way keeps the test
+            # platform-correct: on Linux it is "/opt/myapp/bin", on
+            # Windows it is "C:\\opt\\myapp\\bin" (abspath prepends the
+            # current drive letter to a drive-less absolute path).
+            expected = os.path.dirname(os.path.abspath(fake_exe))
+            self.assertEqual(utils.get_app_install_dir(), expected)
 
     def test_source_run_returns_project_dir(self):
         # Not frozen: sys.executable is a real Python interpreter and
@@ -744,7 +759,8 @@ class AppInstallDirTests(unittest.TestCase):
              patch("sys._MEIPASS", "/tmp/_MEI45678", create=True), \
              patch("sys.executable", "/opt/myapp/myapp"):
             self.assertEqual(utils.get_base_path(), "/tmp/_MEI45678")
-            self.assertEqual(utils.get_app_install_dir(), "/opt/myapp")
+            expected = os.path.dirname(os.path.abspath("/opt/myapp/myapp"))
+            self.assertEqual(utils.get_app_install_dir(), expected)
 
 
 class PickReleaseAssetTests(unittest.TestCase):
@@ -861,6 +877,330 @@ class FetchChecksumErrorTests(unittest.TestCase):
         with patch("utils.build_proxy_opener") as opener_factory:
             opener_factory.return_value.open.return_value = FakeResp()
             self.assertIsNone(utils._fetch_checksum("https://x.test/a.sha256", "a.zip"))
+
+class OpenFileSafetyTests(unittest.TestCase):
+    """M15: open_file must refuse to hand a .bat / .exe / .ps1 etc. to
+    the OS's default handler. open_folder must not execute files at all."""
+
+    def _touch(self, directory: Path, name: str) -> Path:
+        path = directory / name
+        path.write_bytes(b"stub")
+        return path
+
+    def test_open_file_refuses_dangerous_extensions(self):
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (".bat", ".cmd", ".exe", ".ps1", ".vbs", ".js",
+                         ".jse", ".wsf", ".lnk", ".msi", ".scr", ".hta",
+                         ".jar", ".reg", ".com"):
+                with self.subTest(ext=name):
+                    path = self._touch(Path(tmp), f"danger{name}")
+                    # Dangerous extensions must route to reveal_file
+                    # (which only opens the containing folder) and
+                    # must NOT reach the OS's default handler.
+                    with patch("utils._open_with_default_handler") as bad_open, \
+                            patch("utils.reveal_file") as reveal:
+                        utils.open_file(str(path))
+                    bad_open.assert_not_called()
+                    reveal.assert_called_once_with(str(path))
+
+    def test_open_file_allows_safe_extensions(self):
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (".mp4", ".mkv", ".mp3", ".flac", ".jpg",
+                         ".png", ".srt", ".pdf", ".txt", ".json"):
+                with self.subTest(ext=name):
+                    path = self._touch(Path(tmp), f"safe{name}")
+                    with patch("utils._open_with_default_handler") as good_open, \
+                            patch("utils.reveal_file") as reveal:
+                        utils.open_file(str(path))
+                    good_open.assert_called_once_with(str(path))
+                    reveal.assert_not_called()
+
+    def test_open_folder_never_executes_a_file(self):
+        """open_folder on a file path delegates to reveal_file, never
+        to the OS's default handler."""
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._touch(Path(tmp), "danger.bat")
+            with patch("utils._open_with_default_handler") as bad_open, \
+                    patch("utils.reveal_file") as reveal:
+                utils.open_folder(str(path))
+            bad_open.assert_not_called()
+            reveal.assert_called_once_with(str(path))
+
+    def test_open_folder_on_a_directory_uses_os_handler(self):
+        """The directory branch must still open the folder - otherwise
+        the fix would break the normal case."""
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with patch("utils._open_with_default_handler") as bad_open:
+                # On Windows and macOS, open_folder calls subprocess;
+                # on Linux xdg-open. All three go through subprocess.run
+                # (which the test doesn't patch), so patch subprocess.run
+                # to observe the call.
+                with patch("utils.subprocess.run") as run, \
+                        patch("utils.os.startfile", create=True) as startfile:
+                    utils.open_folder(str(folder))
+            # Exactly one of the two platform-specific handlers was
+            # called; neither is _open_with_default_handler.
+            bad_open.assert_not_called()
+            self.assertTrue(
+                run.called or startfile.called,
+                "open_folder on a directory called neither subprocess.run "
+                "nor os.startfile",
+            )
+
+class OpenFileSafetyTests(unittest.TestCase):
+    """M15: open_file must refuse to hand a .bat / .exe / .ps1 etc. to
+    the OS's default handler. open_folder must not execute files at all."""
+
+    def _touch(self, directory: Path, name: str) -> Path:
+        path = directory / name
+        path.write_bytes(b"stub")
+        return path
+
+    def test_open_file_refuses_dangerous_extensions(self):
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (".bat", ".cmd", ".exe", ".ps1", ".vbs", ".js",
+                         ".lnk", ".msi", ".scr", ".hta", ".jar", ".reg"):
+                with self.subTest(ext=name):
+                    path = self._touch(Path(tmp), f"danger{name}")
+                    # open_file must route dangerous extensions to
+                    # reveal_file (which never executes). Patch
+                    # _open_with_default_handler to fail if called; if
+                    # the code path bypassed the allow-list, this would
+                    # raise and fail the test.
+                    with patch("utils._open_with_default_handler") as bad_open, \
+                            patch("utils.reveal_file") as reveal:
+                        utils.open_file(str(path))
+                    bad_open.assert_not_called()
+                    reveal.assert_called_once_with(str(path))
+
+    def test_open_file_allows_safe_extensions(self):
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in (".mp4", ".mp3", ".jpg", ".srt", ".pdf", ".txt"):
+                with self.subTest(ext=name):
+                    path = self._touch(Path(tmp), f"safe{name}")
+                    with patch("utils._open_with_default_handler") as good_open, \
+                            patch("utils.reveal_file") as reveal:
+                        utils.open_file(str(path))
+                    good_open.assert_called_once_with(str(path))
+                    reveal.assert_not_called()
+
+    def test_open_folder_never_executes_a_file(self):
+        """open_folder on a file path delegates to reveal_file, never
+        to the OS's default handler."""
+        import utils
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._touch(Path(tmp), "danger.bat")
+            with patch("utils._open_with_default_handler") as bad_open, \
+                    patch("utils.reveal_file") as reveal:
+                utils.open_folder(str(path))
+            bad_open.assert_not_called()
+            reveal.assert_called_once_with(str(path))
+
+class SubtitleNoneTests(unittest.TestCase):
+    def test_check_link_status_survives_none_subtitles(self):
+        import utils
+        fake = {
+            "_type": "video", "id": "v1", "title": "x",
+            "formats": [], "subtitles": None, "automatic_captions": None,
+        }
+        class FakeYDL:
+            def __init__(self, _o): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def extract_info(self, *_a, **_k): return fake
+        with patch.object(utils.yt_dlp, "YoutubeDL", FakeYDL):
+            result = utils.check_link_status("https://example.test/v")
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["subtitle_langs"], [])
+
+class BracketedIPv6Tests(unittest.TestCase):
+    def test_accepts_bracketed_ipv6(self):
+        ok, url = validate_url("http://[::1]/x")
+        self.assertTrue(ok, url)
+
+    def test_accepts_bracketed_ipv6_with_port(self):
+        ok, url = validate_url("http://[::1]:8080/x")
+        self.assertTrue(ok, url)
+
+    def test_accepts_ipv6_with_zone_suffix(self):
+        ok, _ = validate_url("http://[fe80::1%eth0]/x")
+        self.assertTrue(ok)
+
+    def test_rejects_malformed_ipv6(self):
+        for bad in (
+            "http://[::::]/x",       # nonsense
+            "http://[::1/x",         # missing ]
+            "http://[::1]junk/x",    # trailing garbage
+            "http://[::1]x:8080/x",  # trailing garbage before port
+        ):
+            with self.subTest(url=bad):
+                self.assertFalse(validate_url(bad)[0], bad)
+
+    def test_ipv4_still_works(self):
+        self.assertTrue(validate_url("http://127.0.0.1:8080/x")[0])
+
+class PreviewSSRFGuardTests(unittest.TestCase):
+    """L23: user-supplied URLs must not reach private hosts during URL
+    preview (this is the only place where user input is fetched)."""
+
+    def _check(self, url):
+        from utils import _is_public_http_url
+        return _is_public_http_url(url)
+
+    def test_rejects_loopback(self):
+        for url in (
+            "http://127.0.0.1/x", "http://[::1]/x",
+            "http://localhost/x",
+        ):
+            with self.subTest(url=url):
+                safe, _ = self._check(url)
+                self.assertFalse(safe, url)
+
+    def test_rejects_private_ranges(self):
+        for url in (
+            "http://192.168.1.1/x", "http://10.0.0.1/x",
+            "http://172.16.0.1/x", "http://169.254.169.254/latest/meta-data/",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(self._check(url)[0], url)
+
+    def test_allows_public_ip(self):
+        # 8.8.8.8 is a public literal IP; no DNS needed to check it.
+        self.assertTrue(self._check("http://8.8.8.8/x")[0])
+
+    def test_expand_url_redirect_does_not_fetch_private_host(self):
+        import utils
+        with patch("utils._build_preview_opener") as build:
+            result = utils.expand_url_redirect("http://127.0.0.1/x")
+        build.assert_not_called()
+        self.assertEqual(result, "http://127.0.0.1/x")
+
+    def test_redirect_to_private_host_is_refused(self):
+        """The first hop is public; the redirect target is not. The
+        redirect handler must raise before the fetch reaches the
+        target."""
+        import urllib.error
+        import utils
+        handler = utils._build_preview_opener().handlers[0]
+        handler_cls = type(handler)
+        # Drive redirect_request directly — that's where the guard lives.
+        req = urllib.request.Request("https://public.test/a")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler_cls().redirect_request(
+                req, None, 302, "Found", {}, "http://169.254.169.254/latest/",
+            )
+
+class ExtractionPatternsL27Tests(unittest.TestCase):
+    def test_extraction_patterns_no_longer_claim_http_statuses(self):
+        import constants
+        patterns = constants.ERROR_CATEGORIES["extraction"]["patterns"]
+        self.assertNotIn("403", patterns)
+        self.assertNotIn("429", patterns)
+
+    def test_403_still_categorizes_as_http(self):
+        """The behaviour the removed patterns implied is actually
+        provided by the http rule; verify it still holds."""
+        self.assertEqual(categorize_error("HTTP Error 403: Forbidden")["category"], "http")
+
+    def test_429_still_categorizes_as_http(self):
+        self.assertEqual(categorize_error("HTTP Error 429: Too Many Requests")["category"], "http")
+
+class SupportedSitesTests(unittest.TestCase):
+    """Covers the new extractor enumeration used by the
+    SupportedSitesDialog and by the site-support hint on the download
+    page."""
+
+    def test_list_returns_working_extractors_with_required_fields(self):
+        from utils import list_yt_dlp_extractors
+        rows = list_yt_dlp_extractors(force_refresh=True)
+        self.assertIsInstance(rows, list)
+        self.assertGreater(len(rows), 50, "expected hundreds of extractors")
+        for row in rows[:20]:
+            self.assertIsInstance(row["name"], str)
+            self.assertIsInstance(row["url_pattern"], str)
+            self.assertIn("hostname", row)
+
+    def test_list_is_sorted_by_name(self):
+        from utils import list_yt_dlp_extractors
+        rows = list_yt_dlp_extractors(force_refresh=True)
+        names = [r["name"].lower() for r in rows]
+        self.assertEqual(names, sorted(names))
+
+    def test_extractors_for_known_host(self):
+        from utils import list_yt_dlp_extractors, extractors_for_host
+        rows = list_yt_dlp_extractors(force_refresh=True)
+        matches = extractors_for_host("youtube.com", rows)
+        self.assertTrue(
+            any("Youtube" in m["name"] or "YouTube" in m["name"]
+                for m in matches),
+            f"no Youtube extractor matched; got {[m['name'] for m in matches]}",
+        )
+
+    def test_extractors_for_unknown_host_returns_empty(self):
+        from utils import list_yt_dlp_extractors, extractors_for_host
+        rows = list_yt_dlp_extractors(force_refresh=True)
+        self.assertEqual(
+            extractors_for_host("definitely-not-a-real-site.example", rows),
+            [],
+        )
+
+    def test_www_prefix_is_stripped(self):
+        from utils import list_yt_dlp_extractors, extractors_for_host
+        rows = list_yt_dlp_extractors(force_refresh=True)
+        bare = extractors_for_host("vimeo.com", rows)
+        prefixed = extractors_for_host("www.vimeo.com", rows)
+        self.assertEqual({m["name"] for m in bare}, {m["name"] for m in prefixed})
+
+    def test_cache_is_reused(self):
+        from utils import list_yt_dlp_extractors
+        first = list_yt_dlp_extractors(force_refresh=True)
+        second = list_yt_dlp_extractors()
+        self.assertIs(first, second)
+
+
+class SiteSupportHintTests(unittest.TestCase):
+    def test_unsupported_hint_mentions_hostname_and_action(self):
+        from utils import site_support_hint
+        hint = site_support_hint(
+            "https://not-a-real-site.example/v/123",
+            "ERROR: Unsupported URL: https://not-a-real-site.example/v/123",
+        )
+        self.assertIn("not-a-real-site.example", hint)
+        self.assertIn("Supported Sites", hint)
+
+    def test_login_hint_mentions_cookies(self):
+        from utils import site_support_hint
+        hint = site_support_hint(
+            "https://youtube.com/watch?v=x",
+            "ERROR: Sign in to confirm you're not a bot",
+        )
+        self.assertIn("cookies", hint.lower())
+
+    def test_region_hint_mentions_vpn_or_proxy(self):
+        from utils import site_support_hint
+        hint = site_support_hint(
+            "https://example.test/v",
+            "This video is not available in your country",
+        )
+        self.assertTrue("vpn" in hint.lower() or "proxy" in hint.lower())
+
+    def test_unrelated_error_gets_no_hint(self):
+        from utils import site_support_hint
+        self.assertEqual(
+            site_support_hint("https://x.test/v", "HTTP Error 503"),
+            "",
+        )
+
+    def test_empty_error_returns_empty(self):
+        from utils import site_support_hint
+        self.assertEqual(site_support_hint("https://x.test/v", ""), "")
 
 if __name__ == "__main__":
     unittest.main()

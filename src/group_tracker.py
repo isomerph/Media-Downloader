@@ -113,11 +113,17 @@ class GroupTracker:
         if total == 0:
             return None
         done = statuses.count("Done")
-        downloading = statuses.count("Downloading")
+        # M25.3: a Verifying child has finished its bytes but is still
+        # actively being processed. The previous count only saw literal
+        # "Downloading", so a group whose remaining items were verifying
+        # folded into the `else` branch below and reported "Queued" —
+        # the most misleading tag, because it looks like the scheduler
+        # is stalling.
+        active = statuses.count("Downloading") + statuses.count("Verifying")
+        downloading = active
         failed = statuses.count("Failed")
         canceled = statuses.count("Canceled")
         paused = statuses.count("Paused")
-
         if done == total:
             tag, status_text = "done", "Done"
         elif downloading:

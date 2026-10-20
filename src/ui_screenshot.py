@@ -1,15 +1,22 @@
 """
-Developer tool: renders every page of the real app to PNG files, for design review.
+Developer tool: renders every page of the real app to PNG files, for
+design review.
 
-    python ui_screenshot.py OUT_DIR [--size 1280x820] [--dark]
+    python ui_screenshot.py OUT_DIR [--size WIDTHxHEIGHT] [--dark]
 
-Runs headless (QT_QPA_PLATFORM=offscreen is set if unset). Uses a fake, already
-checked link so the Download page shows its "link detected" state, and never
-touches your real history file.
+Options:
+    --size WxH   Render at this size only. Default renders *both*
+                 1280x820 and 1024x680 — the app shell's navigation
+                 and top bar are reviewed at both sizes.
+    --dark       Render with the dark theme applied.
 
-Phase 2: when --size is omitted, both approved screenshot sizes (1280x820 and
-1024x680) are rendered, since the app shell's navigation and top bar have to be
-approved at both sizes.
+Runs headless (QT_QPA_PLATFORM=offscreen is set if unset). Uses a fake,
+already-checked link so the Download page shows its "link detected"
+state. Patches save_history so your real history file is never touched,
+and disables every startup timer that would otherwise hit the network
+or open a modal (update checks, dependency check, queue restore).
+
+Not imported by the app and not shipped in the frozen build.
 """
 
 import os

@@ -24,7 +24,10 @@ from PySide6.QtWidgets import (
     QPushButton, QLineEdit, QWidget, QMessageBox,
 )
 
-from constants import CONTAINER_OPTIONS, AUDIO_FORMAT_OPTIONS, AUDIO_BITRATES
+from constants import (
+    CONTAINER_OPTIONS, AUDIO_FORMAT_OPTIONS, AUDIO_BITRATES,
+    AUDIO_FORMATS_WITH_BITRATE,
+)
 from utils import available_video_bitrate_values
 from i18n import tr
 
@@ -60,10 +63,17 @@ def format_summary_text(tab, options_panel) -> str:
         if container != "Auto":
             parts.append(container)
     else:
-        parts.append(options_panel.audio_format())
-        bitrate = options_panel.mp3_quality()
-        if bitrate != "Auto":
-            parts.append(bitrate)
+        audio_format = options_panel.audio_format()
+        parts.append(audio_format)
+        # M27.3: bitrate is only meaningful for lossy formats. FLAC
+        # and WAV are lossless (no bitrate target), and Auto keeps
+        # the source as-is (no conversion). Showing "FLAC • 192 kbps"
+        # or "Auto • 192 kbps" is misleading — 192 kbps is a target
+        # for re-encoding, and neither of these re-encodes.
+        if audio_format in AUDIO_FORMATS_WITH_BITRATE:
+            bitrate = options_panel.mp3_quality()
+            if bitrate != "Auto":
+                parts.append(bitrate)
     return " \u2022 ".join(parts)
 
 
@@ -87,6 +97,7 @@ class FormatDialog(QDialog):
             layout.addLayout(btn_row)
             self.fps_combo = self.vcodec_combo = self.acodec_combo = None
             self.container_combo = None
+            self.finished.connect(self.deleteLater)
             return
 
         media_type = options_panel.media_type()
@@ -195,6 +206,7 @@ class FormatDialog(QDialog):
         apply_btn.clicked.connect(self._apply_and_accept)
         btn_row.addWidget(apply_btn)
         layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
 
     def _open_explorer(self) -> None:
         if not self.tab.check_result or not self.tab.check_result.get("valid"):

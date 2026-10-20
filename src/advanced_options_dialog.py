@@ -68,6 +68,7 @@ class AdvancedOptionsDialog(QDialog):
         apply_btn.clicked.connect(self.accept)
         buttons.addWidget(apply_btn)
         layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
 
     def _open_tools(self) -> None:
         self.tools_requested.emit()

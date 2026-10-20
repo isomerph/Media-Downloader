@@ -16,12 +16,11 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-import urllib.error
-import urllib.request
+import ipaddress
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse, parse_qs, urlencode
+from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode
 
 import yt_dlp
 
@@ -280,44 +279,40 @@ _UNKNOWN_ERROR_META = {
 
 def _find_source_root(start: Path) -> Path:
     """Walk up from `start` looking for the project root of a source
-    checkout. Needed because the app's Python files may live in a
-    `src/` subfolder (a standard layout) while the bundled binaries
-    (`bin/ffmpeg`, `bin/aria2c`, `deno`) live at the project root.
+    checkout. Needed because the app's Python files can live in a
+    `src/` subfolder while the bundled binaries (bin/ffmpeg,
+    bin/aria2c, deno) live at the project root.
 
     Search order, first hit wins:
 
       1. The nearest ancestor containing a project marker -
          `pyproject.toml`, `setup.py`, `setup.cfg`, or `.git`. These
-         are decisive: a real Python project almost always has one,
-         and they can't appear by accident in an ancestor directory.
+         are decisive: a real Python project almost always has one.
 
-      2. The nearest ancestor containing a `bin/` directory, if no
-         marker was found. This covers the "I just moved the .py
-         files into src/ and haven't added a pyproject.toml yet"
-         case, which is exactly the state this repo is in.
+      2. The nearest ancestor with a `bin/` subdirectory (but not the
+         filesystem root - `/bin` exists on every POSIX system, but
+         `/` is not a project).
 
-    Returns `start` unchanged when neither is found, so a script that
-    has been copied out of any project context still gets a sensible
-    answer (and `_bundled_binary` correctly reports "not found")."""
-    home = Path.home()
-    # Collect the chain from `start` upward, stopping at $HOME so we
-    # never wander into unrelated directories (e.g. a `bin/` in the
-    # user's home folder being mistaken for the project's).
-    chain = []
-    for candidate in (start, *start.parents):
-        chain.append(candidate)
-        if candidate == home:
-            break
+      3. If `start` is itself named `src`, its parent - covers a
+         plain `src/` layout with no project marker at all.
 
+    Returns `start` unchanged when nothing matches, so a script run
+    outside any project context still gets a sensible default."""
+    chain = [start, *start.parents]
     for candidate in chain:
         if any((candidate / marker).exists()
                for marker in ("pyproject.toml", "setup.py", "setup.cfg", ".git")):
             return candidate
     for candidate in chain:
+        if candidate.parent == candidate:
+            # Filesystem root - skip; a bin/ there is the system's,
+            # not a project's.
+            continue
         if (candidate / "bin").is_dir():
             return candidate
+    if start.name == "src":
+        return start.parent
     return start
-
 
 def get_base_path() -> str:
     """Directory where the app's *bundled resources* live.
@@ -371,7 +366,25 @@ def get_app_install_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
+# L8: subprocess.run/Popen kwarg that suppresses the console window
+# Windows otherwise creates for every child console process (ffmpeg,
+# ffprobe, pip, yt-dlp, aria2c). In a GUI build (pythonw or a
+# PyInstaller bundle with console=False), each such call flashes a
+# black window for the duration of the call. CREATE_NO_WINDOW is a
+# Windows-only constant; on every other platform this returns {} so
+# call sites can spread it unconditionally.
+def _subprocess_creation_flags() -> dict:
+    if platform.system() == "Windows":
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+# Backward-compatible module constants - still defined so any external
+# caller that reads them keeps working, but the *lookup* below searches
+# a much wider set of directories, and no runtime code should rely on
+# these pointing at the actual location a binary was found in.
 base_path = get_base_path()
+
 ffmpeg_path = os.path.join(base_path, "bin")
 deno_exe = "deno.exe" if platform.system() == "Windows" else "deno"
 deno_path = os.path.join(base_path, deno_exe)
@@ -379,28 +392,94 @@ aria2c_exe = "aria2c.exe" if platform.system() == "Windows" else "aria2c"
 aria2c_bundled_path = os.path.join(base_path, "bin", aria2c_exe)
 
 
+def _binary_search_dirs() -> list:
+    """Directories to check for bundled/app-supplied binaries, in
+    priority order. Recomputed on every lookup so an MD_BIN_DIR change
+    between test setup and lookup takes effect immediately.
+
+    Search order:
+
+      1. MD_BIN_DIR environment variable (explicit override - highest
+         priority so a user who's moved the binaries somewhere unusual
+         can point at them without touching code).
+      2. The project's bin/ then the project root (bundled layout).
+      3. Frozen-build directory and its bin/ (only when frozen).
+      4. ~/Downloads/bin, then ~/Downloads. Kept in the default list
+         because that's where people commonly dump portable binaries
+         they've just downloaded - and if there's a system ffmpeg too,
+         the earlier entries win.
+      5. ~/bin (POSIX convention for user-local binaries).
+      6. /usr/local/bin, /opt/homebrew/bin on POSIX (PATH usually
+         covers these, but a fresh test process might not inherit a
+         full PATH).
+
+    The final fallback is `shutil.which`, handled by _find_binary."""
+    dirs: list = []
+    seen: set = set()
+
+    def add(path) -> None:
+        p = Path(path)
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key not in seen and p.is_dir():
+            seen.add(key)
+            dirs.append(p)
+
+    override = os.environ.get("MD_BIN_DIR", "").strip()
+    if override:
+        add(override)
+
+    base = Path(get_base_path())
+    add(base / "bin")
+    add(base)
+
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        add(exe_dir / "bin")
+        add(exe_dir)
+
+    home = Path.home()
+    add(home / "Downloads" / "bin")
+    add(home / "Downloads")
+    add(home / "bin")
+
+    if platform.system() != "Windows":
+        add("/usr/local/bin")
+        add("/opt/homebrew/bin")
+
+    return dirs
+
+
+def _find_binary(name: str) -> Optional[str]:
+    """Find an executable called `name` in the search list or on PATH.
+    Tries both `name` and `name.exe` on Windows; returns the full path
+    of the first hit, or None."""
+    candidates = [name]
+    if platform.system() == "Windows" and not name.lower().endswith(".exe"):
+        candidates.insert(0, f"{name}.exe")
+
+    for directory in _binary_search_dirs():
+        for candidate in candidates:
+            path = directory / candidate
+            try:
+                if path.is_file():
+                    return str(path)
+            except OSError:
+                continue
+
+    return shutil.which(name)
+
 def _bundled_binary(name: str) -> Optional[str]:
-    """Path to a bundled executable in bin/, or None if bin/ doesn't
-    exist or the executable isn't in it.
+    """Path to a bundled or user-supplied executable, or None.
 
-    This exists so nothing in this module treats "the bin/ directory
-    exists" as a proxy for "the specific binary we want exists in it" -
-    bin/ can contain aria2c (or deno) without containing ffmpeg or
-    ffprobe, and mixing the two up used to make resolve_optional_ydl_extras
-    tell yt-dlp "look for ffmpeg in bin/" on machines that only had a
-    system-wide ffmpeg, which made yt-dlp stop falling back to PATH and
-    fail every merge/remux step.
-
-    Tries the Windows ".exe" suffix on Windows only, matching how the
-    binaries are actually named when bundled."""
-    if not os.path.isdir(ffmpeg_path):
-        return None
-    names = (f"{name}.exe", name) if platform.system() == "Windows" else (name,)
-    for candidate_name in names:
-        candidate = os.path.join(ffmpeg_path, candidate_name)
-        if os.path.isfile(candidate):
-            return candidate
-    return None
+    Delegates to _find_binary, which searches the project's bin/, the
+    project root, ~/Downloads, ~/bin, the standard POSIX bin dirs, and
+    PATH (in that order), plus an MD_BIN_DIR override. This is what
+    lets the user drop ffmpeg.exe into ~/Downloads and have it work
+    without configuring PATH or symlinking it into the project."""
+    return _find_binary(name)
 
 
 def find_bundled_ffmpeg() -> Optional[str]:
@@ -409,6 +488,11 @@ def find_bundled_ffmpeg() -> Optional[str]:
 
 def find_bundled_ffprobe() -> Optional[str]:
     return _bundled_binary("ffprobe")
+
+def find_bundled_deno() -> Optional[str]:
+    """Path to a Deno executable (bundled or on PATH), or None."""
+    return _bundled_binary("deno")
+
 
 def find_bundled_ytdlp() -> Optional[str]:
     """Path to a bundled yt-dlp executable in bin/, or None if bin/
@@ -427,25 +511,32 @@ def find_bundled_ytdlp() -> Optional[str]:
 
 def resolve_optional_ydl_extras() -> dict:
     extras: Dict[str, Any] = {}
-    # Only point yt-dlp at the bundled bin/ when the bundled ffmpeg is
-    # actually there. Setting ffmpeg_location to a directory that merely
-    # *exists* (a bundle with aria2c but no ffmpeg) makes yt-dlp look
-    # for ffmpeg exclusively in that directory and stop falling back to
-    # PATH, so merge/remux/embed-* silently fail on machines that have
-    # a perfectly good system-wide ffmpeg. Checking for the executable
-    # keeps PATH fallback available in that case.
-    if find_bundled_ffmpeg():
-        extras["ffmpeg_location"] = ffmpeg_path
-    if os.path.isfile(deno_path):
-        extras["js_runtimes"] = {"deno": {"path": deno_path}}
+    # Hand yt-dlp the directory containing the ffmpeg we actually found
+    # - which may be ~/Downloads/bin/, or the project's bin/, or a
+    # system path, depending on which search entry matched. Passing
+    # the *directory* (not the file path) lets yt-dlp locate ffprobe
+    # next to it if it's there too; otherwise yt-dlp still falls back
+    # to PATH for ffprobe.
+    ffmpeg_found = find_bundled_ffmpeg()
+    if ffmpeg_found:
+        extras["ffmpeg_location"] = os.path.dirname(ffmpeg_found)
+    deno_found = find_bundled_deno()
+    if deno_found:
+        extras["js_runtimes"] = {"deno": {"path": deno_found}}
     return extras
 
 
 def find_bundled_aria2c() -> Optional[str]:
-    if os.path.isfile(aria2c_bundled_path):
-        return aria2c_bundled_path
-    return None
+    """Path to an aria2c executable, or None.
 
+    Delegates to _bundled_binary, which searches the project's bin/,
+    the project root, ~/Downloads/bin, ~/Downloads, ~/bin, the
+    standard POSIX bin dirs, PATH, and an MD_BIN_DIR override. This
+    is the same search the ffmpeg / ffprobe / deno finders use -
+    the previous implementation hard-coded <base_path>/bin/aria2c.exe
+    and only fell back to PATH via find_aria2c, so an aria2c.exe
+    dropped into ~/Downloads was never found."""
+    return _bundled_binary("aria2c")
 
 def find_aria2c() -> Optional[str]:
     """Bundled copy takes priority over whatever's on PATH, matching
@@ -482,18 +573,120 @@ def clean_error_text(text: str) -> str:
     return _ANSI_RE.sub("", text).strip()
 
 
-def open_folder(path: str) -> None:
+def reveal_file(path: str) -> None:
+    """Show a file in the OS's file manager, without executing it.
+
+    Opens the containing folder and, where the platform supports it,
+    selects the file inside it. This is the safe primitive for any
+    code path that has a file path from a download - see open_file for
+    how the app decides whether opening is safe.
+
+    On Windows: `explorer /select,<path>` opens the containing folder
+    with the file highlighted. Opening a *file* directly on Windows is
+    what started this whole class of bug (os.startfile runs .exe /
+    .bat / .ps1 etc.), so we deliberately never do that here.
+    On macOS: `open -R <path>` reveals in Finder.
+    On Linux: `xdg-open <containing folder>` (no standard "select"
+    verb across file managers)."""
+    path = (path or "").strip()
+    if not path:
+        return
+    target = os.path.abspath(path)
+    if os.path.isfile(target):
+        folder = os.path.dirname(target)
+    elif os.path.isdir(target):
+        folder = target
+    else:
+        parent = os.path.dirname(target)
+        if not os.path.isdir(parent):
+            return
+        folder = parent
+
+    system = platform.system()
     try:
-        system = platform.system()
         if system == "Windows":
-            os.startfile(path)  # noqa: S606
+            if os.path.isfile(target):
+                subprocess.run(
+                    ["explorer", "/select,", target], check=False,
+                )
+            else:
+                os.startfile(folder)  # noqa: S606 - folder, not a file
+        elif system == "Darwin":
+            if os.path.isfile(target):
+                subprocess.run(["open", "-R", target], check=False)
+            else:
+                subprocess.run(["open", folder], check=False)
+        else:
+            subprocess.run(["xdg-open", folder], check=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _open_with_default_handler(path: str) -> None:
+    """Internal. Only called by open_file after the extension
+    allow-list has passed. Never called with a folder."""
+    system = platform.system()
+    try:
+        if system == "Windows":
+            os.startfile(path)  # noqa: S606 - allow-listed above
         elif system == "Darwin":
             subprocess.run(["open", path], check=False)
         else:
             subprocess.run(["xdg-open", path], check=False)
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
 
+
+def open_file(path: str) -> None:
+    """Open a file with the OS's default handler, refusing extensions
+    that could execute code.
+
+    M15: on Windows, os.startfile() runs the file with whatever
+    application is registered for its extension - and for .exe, .bat,
+    .cmd, .ps1, .lnk, .reg, .vbs, .js etc. that means executing it.
+    Downloads land in the user's chosen folder with a name derived from
+    a video title, so a malicious title like "video.mp4.exe" (yt-dlp's
+    sanitizer keeps .exe) becomes a double-click-to-run.
+
+    Only extensions on SAFE_TO_OPEN_EXTENSIONS are opened with their
+    default handler; everything else falls back to reveal_file, which
+    only ever opens the containing folder."""
+    from constants import SAFE_TO_OPEN_EXTENSIONS
+
+    path = (path or "").strip()
+    if not path or not os.path.isfile(path):
+        return
+    extension = os.path.splitext(path)[1].lower()
+    if extension not in SAFE_TO_OPEN_EXTENSIONS:
+        reveal_file(path)
+        return
+    _open_with_default_handler(path)
+
+
+def open_folder(path: str) -> None:
+    """Open a folder, or the containing folder of a file, in the OS's
+    file manager. Never executes the file.
+
+    M15: the previous implementation called os.startfile(path) for any
+    path, which on Windows means *execute* when the path happens to be
+    a file. This now delegates to reveal_file for file paths, and only
+    opens the path directly when it's a folder."""
+    path = (path or "").strip()
+    if not path:
+        return
+    if os.path.isfile(path):
+        reveal_file(path)
+        return
+    system = platform.system()
+    try:
+        if system == "Windows":
+            os.startfile(path)  # noqa: S606 - validated not-a-file above
+        elif system == "Darwin":
+            subprocess.run(["open", path], check=False)
+        else:
+            subprocess.run(["xdg-open", path], check=False)
+    except Exception:  # noqa: BLE001
+        pass
 
 def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> Tuple[bool, str]:
     """Safe primitive for the (currently unused - see settings key
@@ -536,7 +729,9 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
 
     try:
         result = subprocess.run(
-            args, shell=False, capture_output=True, text=True, timeout=timeout,
+            args, shell=False, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+            **_subprocess_creation_flags(),
         )
     except FileNotFoundError:
         return False, f"Command not found: {args[0]}"
@@ -649,6 +844,19 @@ def validate_url(url: str) -> Tuple[bool, str]:
     if not url:
         return False, "Empty URL"
 
+    # M19(c): strip a trailing ")" only when it is unmatched. A URL
+    # pasted from prose often ends in ")" that belongs to the
+    # surrounding sentence, but a path that legitimately contains
+    # balanced parens (".../File_(song).mp4") must be preserved. The
+    # subsequent punctuation strip runs again because a "url)." pattern
+    # leaves a "." exposed after the ")" comes off.
+    while url.endswith(")") and url.count(")") > url.count("("):
+        url = url[:-1]
+    while url and url[-1] in ".,;":
+        url = url[:-1]
+    if not url:
+        return False, "Empty URL"
+
     if any(c.isspace() for c in url):
         return False, "URL contains spaces"
 
@@ -665,14 +873,43 @@ def validate_url(url: str) -> Tuple[bool, str]:
         if not netloc:
             return False, "Invalid URL format"
 
-        host = netloc.rsplit("@", 1)[-1].split(":", 1)[0].strip()
+        # M19: extract the bracketed IPv6 host BEFORE splitting on ':',
+        # because the bracket form contains colons inside the brackets
+        # (which would be the first split point). The old code did
+        # `.split(":", 1)[0]` first, so for "[::1]:8080" the host came
+        # back as "[" — the bracket branch below never fired, and every
+        # valid bracketed-IPv6 URL was rejected as "Invalid URL format".
+        netloc_host = netloc.rsplit("@", 1)[-1].strip()
+
+        if netloc_host.startswith("["):
+            close = netloc_host.find("]")
+            if close == -1:
+                return False, "Invalid URL format"
+            host = netloc_host[:close + 1]
+            # Everything after the closing bracket must be optional
+            # ":port" (or empty) — anything else is malformed.
+            remainder = netloc_host[close + 1:]
+            if remainder and not remainder.startswith(":"):
+                return False, "Invalid URL format"
+        else:
+            host = netloc_host.split(":", 1)[0]
+        host = host.strip()
 
         # Bracketed IPv6 form. Handle it explicitly rather than
         # strip("[]"), which would strip all leading/trailing brackets
         # and produce a bare "::1" that then fails the dot check.
         if host.startswith("[") and host.endswith("]"):
             inner = host[1:-1]
-            if not _IPV6_BRACKETED_INNER_RE.match(inner):
+            # M19(a): use ipaddress.IPv6Address for validation rather
+            # than the character-class regex. The regex accepted
+            # nonsense like "::::" (four colons and nothing else) while
+            # in principle rejecting legitimate link-local addresses
+            # with a zone suffix ("fe80::1%eth0"). ipaddress does both
+            # correctly.
+            try:
+                import ipaddress
+                ipaddress.IPv6Address(inner)
+            except ValueError:
                 return False, "Invalid URL format"
             return True, url
 
@@ -703,31 +940,36 @@ def validate_url(url: str) -> Tuple[bool, str]:
         return False, "Invalid URL format"
 
 
-def normalize_url(url: str) -> str:
-    """Drop tracking parameters and blank-valued parameters from a
-    URL's query string.
+# M19(b): only tracking keys are dropped. Blank-valued parameters are
+# preserved (they can be meaningful: "?q=&page=2" is not the same query
+# as "?page=2" on several filter APIs), and bare "ref" is preserved
+# because it isn't always tracking (some sites use it as a real
+# identifier, e.g. a git commit ref). "ref_src" is kept in the drop
+# list - it's the Twitter/X "referring source" tag and never carries
+# meaning for the destination. "mc_eid" is Mailchimp's click id and is
+# added here so the drop list matches the audit's intent.
+_TRACKING_QUERY_KEYS = frozenset({
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "fbclid", "gclid", "mc_eid", "ref_src",
+})
 
-    parse_qs's default keep_blank_values=False is what drops "a=" from
-    "?a=&b=2"; the explicit filtered-dict rebuild below makes that
-    intent visible, and also drops any parameter whose *values* are
-    all blank (parse_qs can produce one of those when the same key
-    appears twice, e.g. "a=&a=")."""
+
+def normalize_url(url: str) -> str:
+    """Strip tracking parameters from a URL's query string.
+
+    Parameter order and blank values are preserved. Only keys in
+    _TRACKING_QUERY_KEYS are removed."""
     try:
         parsed = urlparse(url)
-        tracking_params = frozenset({
-            "utm_source", "utm_medium", "utm_campaign", "utm_term",
-            "utm_content", "fbclid", "gclid", "ref", "ref_src",
-        })
-        qs = parse_qs(parsed.query, keep_blank_values=True)
-        filtered = {}
-        for key, values in qs.items():
-            if key.lower() in tracking_params:
-                continue
-            non_blank = [v for v in values if v != ""]
-            if not non_blank:
-                continue
-            filtered[key] = non_blank
-        new_query = urlencode(filtered, doseq=True)
+        # parse_qsl preserves order and blank values, unlike parse_qs
+        # which builds a dict (losing order) and by default drops
+        # blanks. Both properties matter here.
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        filtered = [
+            (key, value) for key, value in pairs
+            if key.lower() not in _TRACKING_QUERY_KEYS
+        ]
+        new_query = urlencode(filtered)
         return parsed._replace(query=new_query).geturl()
     except Exception:
         return url
@@ -826,6 +1068,100 @@ def _is_http_url(url: str) -> bool:
         return False
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
+def _is_unsafe_ip(addr) -> bool:
+    """L23: True for IPs that a user-supplied URL must never reach —
+    private networks, loopback, link-local, multicast, reserved and
+    unspecified addresses. Errs on the side of blocking: on a corporate
+    network, blocking a private mirror of an *external* host is fine
+    because the preview is only for the user's own link expansion, not
+    for the app's own update/version checks (those still go through the
+    unguarded build_proxy_opener)."""
+    return (
+        addr.is_private or addr.is_loopback or addr.is_link_local
+        or addr.is_multicast or addr.is_reserved or addr.is_unspecified
+    )
+
+
+def _is_public_http_url(url: str) -> tuple:
+    """L23: (is_safe, reason) for a user-supplied URL. Rejects non-http(s)
+    schemes, empty hostnames, literal IPs in unsafe ranges, and hostnames
+    that resolve to such IPs (best-effort DNS check — unresolvable hosts
+    pass through and let the fetch fail naturally).
+
+    Both literal-IP and DNS-resolved checks are necessary: a literal
+    `http://192.168.1.1/` is caught by the first branch; a domain with
+    an A record pointing at 127.0.0.1 is caught by the second. The
+    redirect handler below re-checks each hop because a public hostname
+    can redirect to a private IP, and only checking the initial URL
+    would leave that open."""
+    if not _is_http_url(url):
+        return False, "not an http(s) URL"
+    try:
+        host = urlparse(url).hostname or ""
+    except (ValueError, AttributeError):
+        return False, "invalid URL"
+    if not host:
+        return False, "empty hostname"
+    # Literal IP: check directly, no DNS.
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        addr = None
+    if addr is not None:
+        if _is_unsafe_ip(addr):
+            return False, f"unsafe IP {addr}"
+        return True, ""
+    # Hostname: resolve and inspect every A/AAAA record.
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError):
+        # Can't resolve: not a security issue in itself — the actual
+        # fetch will fail with the same error. Let it through so the
+        # preview dialog shows the natural "couldn't reach" state
+        # instead of a spurious "blocked".
+        return True, ""
+    for info in infos:
+        try:
+            resolved = ipaddress.ip_address(info[4][0])
+        except (ValueError, TypeError):
+            continue
+        if _is_unsafe_ip(resolved):
+            return False, f"{host} resolves to unsafe IP {resolved}"
+    return True, ""
+
+
+def _build_preview_opener(proxy: str = ""):
+    """L23: preview-only opener with SSRF guards. Every redirect hop is
+    checked; the total chain is capped at 5 (urllib's default is 10).
+    Uses the same proxy plumbing as build_proxy_opener so a corporate
+    user's preview still goes through the configured proxy."""
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        max_redirections = 5
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not _is_http_url(newurl):
+                logging.getLogger("MediaDownloader").warning(
+                    f"Refusing non-http redirect {req.get_full_url()!r} -> {newurl!r}"
+                )
+                raise urllib.error.HTTPError(
+                    req.get_full_url(), code,
+                    "refused non-http redirect", headers, fp,
+                )
+            safe, reason = _is_public_http_url(newurl)
+            if not safe:
+                logging.getLogger("MediaDownloader").warning(
+                    f"Refusing redirect {req.get_full_url()!r} -> {newurl!r}: {reason}"
+                )
+                raise urllib.error.HTTPError(
+                    req.get_full_url(), code,
+                    f"refused unsafe redirect: {reason}", headers, fp,
+                )
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    handlers = [_SafeRedirectHandler()]
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(*handlers)
 
 def build_proxy_opener(proxy: str = ""):
     """Build a urllib opener that honours the user's configured proxy.
@@ -876,7 +1212,17 @@ def expand_url_redirect(url: str, timeout: float = 6.0, proxy: str = "") -> str:
         return url
     if not _is_http_url(normalized):
         return normalized
-    opener = build_proxy_opener(proxy)
+    # L23: refuse previews of private/loopback/reserved hosts.
+    # App-controlled fetches (GitHub updates, thumbnails) keep
+    # build_proxy_opener — a corporate DNS may legitimately point them
+    # at internal mirrors.
+    safe, reason = _is_public_http_url(normalized)
+    if not safe:
+        logging.getLogger("MediaDownloader").warning(
+            f"Refusing URL preview for {normalized!r}: {reason}"
+        )
+        return normalized
+    opener = _build_preview_opener(proxy)
     for method in ("HEAD", "GET"):
         request = urllib.request.Request(
             normalized, method=method,
@@ -999,6 +1345,15 @@ def parse_version(v: str) -> tuple:
     ranks below a final release of the same core, so the update is
     offered rather than suppressed."""
     v = (v or "").lstrip("vV")
+    if not v:
+        # Empty / scheme-stripped-to-nothing: sort below every real
+        # version. Without this early return, core.split(".") on ""
+        # produces [""], the loop appends a single 0, and the function
+        # falls into the "final release" branch and returns (0, 4, 0)
+        # - which actually sorts *above* any real multi-component
+        # version like (0, 0, 1, 4, 0). The old `if not parts: return
+        # (0,)` guard was dead code because parts was never empty.
+        return (0,)
     core, _sep, pre = v.partition("-")
     parts = []
     for chunk in core.split("."):
@@ -1074,8 +1429,6 @@ def check_app_update(current_version: str, channel: str, repo: Optional[str] = N
     app_update_repo_configured() - a placeholder repo will 404 and
     come back as {"status": "error"}."""
     import json
-    import urllib.request
-    import urllib.error
 
     url = f"https://api.github.com/repos/{repo or APP_UPDATE_REPO}/releases"
     req = urllib.request.Request(
@@ -1263,9 +1616,10 @@ def _pick_release_asset(assets: list, tag: Optional[str] = None) -> Optional[dic
 
     zips = [
         asset for asset in assets
-        if isinstance(asset, dict) and str(asset.get("name", "")).endswith(".zip")
+        if isinstance(asset, dict)
+        and str(asset.get("name", "")).lower().endswith(".zip")
     ]
-
+    
     def name_of(asset: dict) -> str:
         return str(asset.get("name", "")).lower()
 
@@ -1322,8 +1676,6 @@ def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> Opti
     corporate-network user whose only route to GitHub is the proxy
     doesn't see the checksum silently go missing and thereby disable
     the integrity check without realising it."""
-    import urllib.request
-    import urllib.error
 
     req = urllib.request.Request(
         checksum_url, headers={"User-Agent": "media-downloader-ultra-update-check"},
@@ -1396,7 +1748,6 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
     import tempfile
     import time
     import zipfile
-    import urllib.request
 
     if not _is_trusted_release_host(asset_url):
         return False, "Refused to download update: asset URL is not a recognized GitHub release host."
@@ -1521,9 +1872,60 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
                     staged = dest.with_name(dest.name + ".update_staged")
                     with zf.open(name) as src, open(staged, "wb") as out:
                         shutil.copyfileobj(src, out)
+                    # R-Update: owner-only. Staged files are replacement
+                    # binaries; they shouldn't be readable by other
+                    # local users on a shared system, and if they're
+                    # writeable by another user that user could replace
+                    # the staged content before apply_pending_app_update
+                    # runs at next startup - which would then install
+                    # whatever they wrote over the app's own binary.
+                    try:
+                        os.chmod(staged, 0o600)
+                    except OSError:
+                        pass
                     pending_renames.append((str(dest), str(staged)))
     except Exception as e:  # noqa: BLE001
-        return False, f"Update failed while applying files (backups kept at {backup_dir}): {e}"
+        # R-Update rollback: the exception fired mid-extraction, so the
+        # app is now a mix of old and new files. Every file that was
+        # already overwritten has a backup under backup_dir (created
+        # before each overwrite above); copy each one back over its
+        # target in app_dir_path, so the on-disk state matches the
+        # state before this call started. Files that weren't
+        # overwritten yet have no backup and are untouched.
+        #
+        # Rollback happens here, before the `finally` block deletes the
+        # downloaded zip, because the copies come from backup_dir (not
+        # from the zip). It runs synchronously on the caller's worker
+        # thread.
+        rollback_errors = []
+        try:
+            if backup_dir.exists():
+                for backup_file in backup_dir.rglob("*"):
+                    if not backup_file.is_file():
+                        continue
+                    try:
+                        rel = backup_file.relative_to(backup_dir)
+                        target = app_dir_path / rel
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(backup_file, target)
+                    except OSError as rb_err:
+                        rollback_errors.append(f"{backup_file}: {rb_err}")
+        except OSError as rb_err:
+            rollback_errors.append(f"backup walk: {rb_err}")
+
+        note = ""
+        if rollback_errors:
+            note = (
+                f" Rollback also failed for {len(rollback_errors)} file(s) "
+                f"(first error: {rollback_errors[0]}). The app may be in a "
+                f"partially-updated state - reinstall from the release page "
+                f"if it won't run."
+            )
+        elif backup_dir.exists():
+            note = " Attempted rollback from the backups folder."
+        return False, (
+            f"Update failed while applying files: {e}.{note}"
+        )
     finally:
         # The zip has been fully read into ZipFile's own structures
         # by the time the `with` exits; the temp file is now dead
@@ -1569,6 +1971,16 @@ def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
     import json
     path = app_dir_path / _PENDING_UPDATE_FILENAME
     path.write_text(json.dumps(pending_renames), encoding="utf-8")
+    # R-Update: owner-only. The file lists full paths under the
+    # install directory; not credentials, but on a shared system
+    # another user shouldn't be able to read the update history,
+    # and more importantly shouldn't be able to *write* it - a
+    # tampered marker file could point apply_pending_app_update at
+    # an attacker-controlled staged path on next startup.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def apply_pending_app_update(app_dir: str) -> None:
@@ -1840,11 +2252,9 @@ def check_ffmpeg() -> tuple:
 
 
 def check_deno() -> tuple:
-    if os.path.isfile(deno_path):
-        return True, f"Bundled ({deno_path})"
-    system_path = shutil.which("deno")
-    if system_path:
-        return True, f"System install ({system_path})"
+    found = find_bundled_deno()
+    if found:
+        return True, f"Found ({found})"
     return False, "Not installed - only affects sites that need JS execution to resolve a link"
 
 
@@ -1912,7 +2322,11 @@ def _check_binary_version(binary: Optional[str], args: list, label: str) -> Tupl
     if not binary:
         return False, f"{label} executable not found"
     try:
-        result = subprocess.run([binary, *args], capture_output=True, text=True, timeout=8, check=False)
+        result = subprocess.run(
+            [binary, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=8, check=False,
+            **_subprocess_creation_flags(),
+        )
     except (OSError, subprocess.TimeoutExpired) as error:
         return False, clean_error_text(str(error))
     output = (result.stdout or result.stderr).strip().splitlines()
@@ -1991,7 +2405,7 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: Option
     ffprobe = find_bundled_ffprobe() or shutil.which("ffprobe")
     add("FFprobe test", lambda: _check_binary_version(ffprobe, ["-version"], "FFprobe"))
     add("aria2c test", lambda: _check_binary_version(find_aria2c(), ["--version"], "aria2c"), required=False)
-    deno_binary = deno_path if os.path.isfile(deno_path) else shutil.which("deno")
+    deno_binary = find_bundled_deno()
     add("Deno test", lambda: _check_binary_version(deno_binary, ["--version"], "Deno"), required=False)
     add("Download folder", lambda: check_folder_writable(folder_path))
     return results
@@ -2441,8 +2855,15 @@ def check_link_status(url, cookie_opts=None):
                 audio_formats.append(fmt)
         audio_formats = dedupe_audio_formats(audio_formats)
 
-        manual_subs = set(sample.get("subtitles", {}).keys())
-        auto_subs = set(sample.get("automatic_captions", {}).keys())
+        # .get(key, {}) only supplies {} when the key is *missing*; several
+        # extractors explicitly set the key to None (e.g. yt-dlp's generic
+        # extractor, and some site-specific ones when a video has neither
+        # manual nor auto captions). `None.keys()` raised AttributeError and
+        # the whole link was reported invalid — exactly the M21 symptom.
+        # `(x or {})` collapses both "missing" and "explicitly None" to an
+        # empty dict.
+        manual_subs = set((sample.get("subtitles") or {}).keys())
+        auto_subs = set((sample.get("automatic_captions") or {}).keys())
         subtitle_langs = sorted(manual_subs | auto_subs)
 
         return {
@@ -2973,3 +3394,174 @@ def cookie_options_from_profile(profile: dict) -> dict:
         browser_profile = profile.get("browser_profile") or None
         return {"cookiesfrombrowser": (browser, browser_profile)}
     return {}
+# ---------------------------------------------------------------------------
+# Supported-sites diagnostics (added with the Supported Sites dialog)
+#
+# yt-dlp ships several hundred extractors, each with a name, a description,
+# and a _VALID_URL pattern. The supported-sites checker exposes them as a
+# searchable list, and the site-support hint uses the hostname embedded in
+# each pattern to say "there's (or isn't) a specific extractor for this host"
+# without having to run yt-dlp against the URL a second time.
+# ---------------------------------------------------------------------------
+
+# Cached after the first successful walk. yt-dlp's extractor package
+# takes ~500ms–2s to import cold; the set can't change without restarting
+# the app (the update flow's own dialog requires a restart), so a plain
+# process-lifetime cache is correct.
+_EXTRACTOR_CACHE: Optional[list] = None
+
+# Best-effort hostname extraction from a yt-dlp _VALID_URL pattern.
+# Matches sequences shaped like `sub\.domain\.tld` or `sub.domain.tld`
+# (each label separated by an escaped or literal dot) and picks the
+# longest, on the theory that the primary domain appears longer than
+# auxiliary hosts like www. or m. — which is true for the vast
+# majority of yt-dlp patterns. Non-matches (patterns with no dotted
+# hostname at all) yield "", and callers treat "" as "unknown host,
+# skip the host-based diagnostic."
+_EXTRACTOR_HOSTNAME_RE = re.compile(
+    r"(?:[a-z0-9-]+(?:\\.|\.))+[a-z]{2,}",
+    re.IGNORECASE,
+)
+
+
+def _extractor_hostname(url_pattern: str) -> str:
+    """Best-effort hostname from a yt-dlp _VALID_URL regex. Returns ""
+    for patterns that don't embed a recognizable host (rare — mostly
+    extractors keyed off an ID-only pattern)."""
+    if not url_pattern:
+        return ""
+    matches = _EXTRACTOR_HOSTNAME_RE.findall(url_pattern)
+    if not matches:
+        return ""
+    best = max(matches, key=len).replace("\\.", ".").lower()
+    # The regex only matches [a-z0-9-] + dots, so there's no path tail
+    # to strip. Return the whole match.
+    return best
+
+
+def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
+    """Sorted list of dicts describing every working yt-dlp extractor.
+
+    Each dict has: name, description, url_pattern (string), hostname
+    (best-effort inferred from url_pattern; "" when unknown).
+
+    Cached process-wide after the first call. The first call imports
+    yt-dlp's entire extractor package (several hundred modules) and
+    takes ~500ms–2s. Callers must therefore run this on a worker
+    thread — SupportedSitesDialog wraps it in run_in_background for
+    exactly that reason.
+
+    `force_refresh=True` bypasses the cache; intended for tests, not
+    for any production code path."""
+    global _EXTRACTOR_CACHE
+    if _EXTRACTOR_CACHE is not None and not force_refresh:
+        return _EXTRACTOR_CACHE
+    import yt_dlp.extractor  # local: first call is heavy, defer it
+    extractors = []
+    for extractor_class in yt_dlp.extractor.gen_extractor_classes():
+        # Skip extractors marked as broken in this yt-dlp version —
+        # they'd match a URL but fail extraction, and showing them as
+        # "supported" would be misleading.
+        if not getattr(extractor_class, "WORKING", True):
+            continue
+        name = (
+            getattr(extractor_class, "IE_NAME", "")
+            or getattr(extractor_class, "__name__", "")
+        )
+        description = getattr(extractor_class, "IE_DESC", "") or ""
+        valid_url = getattr(extractor_class, "_VALID_URL", "") or ""
+        # _VALID_URL is usually a string but occasionally a tuple of
+        # alternative patterns; join them so the dialog can display
+        # and copy one blob.
+        if isinstance(valid_url, (list, tuple)):
+            valid_url = " | ".join(str(p) for p in valid_url)
+        else:
+            valid_url = str(valid_url)
+        extractors.append({
+            "name": name,
+            "description": description if isinstance(description, str) else "",
+            "url_pattern": valid_url,
+            "hostname": _extractor_hostname(valid_url),
+        })
+    extractors.sort(key=lambda e: e["name"].lower())
+    _EXTRACTOR_CACHE = extractors
+    return extractors
+
+
+def extractors_for_host(hostname: str, extractors: Optional[list] = None) -> list:
+    """Every extractor whose inferred hostname is `hostname` or a
+    subdomain of it. `extractors` may be a pre-fetched list (from a
+    cached call to list_yt_dlp_extractors) or None (fetch fresh — the
+    first call is heavy, so callers on the GUI thread should pass a
+    cached list)."""
+    if not hostname:
+        return []
+    if extractors is None:
+        extractors = list_yt_dlp_extractors()
+    normalized = hostname.lower().strip(".").rstrip(".")
+    if normalized.startswith("www."):
+        normalized = normalized[4:]
+    matches = []
+    for extractor in extractors:
+        extractor_host = (extractor.get("hostname") or "").strip(".")
+        if not extractor_host:
+            continue
+        if normalized == extractor_host or normalized.endswith("." + extractor_host):
+            matches.append(extractor)
+    return matches
+
+
+# Short user-facing hint per categorize_error category. Only the
+# categories a user can meaningfully act on have entries; anything else
+# falls through to "" (no hint appended to the card, no banner
+# beyond the existing error message).
+_SITE_SUPPORT_HINTS = {
+    "unsupported": (
+        "yt-dlp has no specific extractor for this URL. "
+        "Browse the full list under Tools \u2192 Supported Sites to "
+        "check whether the site is supported at all."
+    ),
+    "login": (
+        "This link requires a login. Save cookies for the site via "
+        "the cookie profile manager, then pick the profile in "
+        "Advanced options \u2192 Authentication."
+    ),
+    "region": (
+        "This content is blocked in your region. A VPN or proxy may "
+        "help \u2014 configure one in Advanced options \u2192 Network."
+    ),
+    "unavailable": (
+        "The video has been removed or made private. Re-check the "
+        "URL, or try a different source."
+    ),
+}
+
+
+def site_support_hint(url: str, error_message: str) -> str:
+    """One-line user-facing diagnostic for a failed link check, or ""
+    when the failure isn't one of the categories users can act on.
+
+    Used by the Download page to augment the raw yt-dlp error text
+    with an explanation of *why* the site is failing and *what to do
+    about it*. The hostname is only used for the "unsupported" case:
+    we mention it so the user can see the exact host they pasted,
+    which catches typos and unsupported-regional-variants that look
+    right at a glance."""
+    category = categorize_error(error_message or "").get("category")
+    hint = _SITE_SUPPORT_HINTS.get(category, "")
+    if not hint:
+        return ""
+    if category == "unsupported":
+        try:
+            host = (urlparse(url).hostname or "").lower()
+        except (ValueError, AttributeError):
+            host = ""
+        if host.startswith("www."):
+            host = host[4:]
+        if host:
+            return (
+                f"yt-dlp has no specific extractor for {host}. "
+                f"Browse the full list under Tools \u2192 Supported "
+                f"Sites to check whether the site is supported at all."
+            )
+    return hint

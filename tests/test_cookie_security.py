@@ -37,7 +37,7 @@ from unittest.mock import patch
 # Offscreen QPA so the suite runs headless; must be set before any
 # PySide6 import. setdefault so an outer environment can override.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 
@@ -88,9 +88,40 @@ class LoginBrowserOffTheRecordProfileTests(unittest.TestCase):
                 "no storage name - to get an in-memory profile.",
             )
         finally:
+            # Flush the deferred deletes synchronously.
+            #
+            # QApplication.processEvents() does NOT flush DeferredDelete
+            # events posted by deleteLater() - that's a documented Qt
+            # quirk: DeferredDelete is skipped by processEvents unless
+            # it's specifically asked for. The only reliable way to
+            # force the deletes to happen *now*, before the test method
+            # returns, is QCoreApplication.sendPostedEvents with the
+            # explicit DeferredDelete event type.
+            #
+            # If we don't flush here, the dialog's C++ objects outlive
+            # the test and are eventually destroyed at interpreter exit
+            # (or when Python GC collects the last reference) - after
+            # PySide6 has begun tearing itself down. QtWebEngine then
+            # observes the profile being destroyed while its page is
+            # still alive and prints:
+            #   "Release of profile requested but WebEnginePage still
+            #    not deleted. Expect troubles !"
+            #
+            # Ordering: page first (it holds a reference to the
+            # profile), then view (hosts the page), then the dialog.
+            # Each deleteLater() is queued; sendPostedEvents(DeferredDelete)
+            # at the end flushes them in posting order.
+            from PySide6.QtCore import QCoreApplication, QEvent
+
+            page = getattr(dialog, "page", None)
+            if page is not None:
+                page.deleteLater()
+            view = getattr(dialog, "view", None)
+            if view is not None:
+                view.deleteLater()
             dialog.close()
             dialog.deleteLater()
-
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 # ---------------------------------------------------------------------------
 # 12c - Cookie file created atomically with mode 0o600

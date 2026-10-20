@@ -30,10 +30,16 @@ class DownloadJob:
     download_settings: Optional[dict] = None
     retry_policy: Optional[dict] = None
 
-    def enqueue_with(self, queue_manager) -> None:
+    def enqueue_with(self, queue_manager, auto_start: bool = True) -> None:
         """Hands this job to QueueManager.enqueue() using its existing
         keyword-argument signature - the one place a DownloadJob's
-        fields get unpacked back into that call."""
+        fields get unpacked back into that call.
+
+        L21: `auto_start` is forwarded so bulk enqueue paths can suppress
+        the per-item scheduler kick and call _try_start_next() once at
+        the end. Without this, a 300-video playlist ran _try_start_next
+        (O(n) each) 300 times, which is O(n²) and made the UI stall for
+        several seconds on large playlists."""
         kwargs = dict(
             website=self.website,
             reserved_folder=self.reserved_folder,
@@ -42,6 +48,7 @@ class DownloadJob:
             video_id=self.video_id,
             download_settings=self.download_settings,
             retry_policy=self.retry_policy,
+            auto_start=auto_start,
         )
         if self.group_id:
             kwargs["group_id"] = self.group_id

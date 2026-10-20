@@ -112,7 +112,8 @@ def _windows_reduced_motion() -> bool:
 def _macos_reduced_motion() -> bool:
     result = subprocess.run(
         ["defaults", "read", "-g", "com.apple.Accessibility", "ReduceMotionEnabled"],
-        capture_output=True, text=True, timeout=2,
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=2,
     )
     return "1" in (result.stdout or "")
 

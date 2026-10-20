@@ -29,8 +29,8 @@ from PySide6.QtGui import QColor, QFont
 
 from constants import HISTORY_SEARCH_DEBOUNCE_MS
 from persistence import load_history, save_history
-from utils import open_folder
-from workers import run_in_background
+from utils import open_folder, open_file
+from workers import run_in_background, heavy_pool
 from i18n import tr
 import ui_kit
 from history_card import HistoryCard
@@ -157,6 +157,10 @@ class VerificationHistoryDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(close_btn)
         layout.addLayout(buttons)
+        # L10: defer-free on close — this dialog is re-opened from the
+        # history context menu repeatedly and would otherwise stay
+        # parented to the main window forever.
+        self.finished.connect(self.deleteLater)
 
 
 class HistoryWidget(QWidget):
@@ -336,6 +340,18 @@ class HistoryWidget(QWidget):
         self._search_timer.setSingleShot(True)
         self._search_timer.timeout.connect(self._refresh)
 
+        # L17: debounce persistence. add_entry used to write the whole
+        # history file (atomic write = 2 fsyncs) on every completion.
+        # A 20-item burst meant 40 fsyncs in quick succession, and a
+        # "paste and go" playlist finishing all at once froze the UI
+        # for a second or more. A 500 ms coalesce window brings a
+        # 300-video playlist down to one write at the end of the
+        # burst. The window is short enough that a normal single
+        # completion still hits disk before the user can react.
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(500)
+        self._save_timer.timeout.connect(self._flush_save)
     # ------------------------------------------------------------------
     # View switching
     # ------------------------------------------------------------------
@@ -373,8 +389,35 @@ class HistoryWidget(QWidget):
         from media_tools import seed_verification_history
         seed_verification_history(entry)
         self.history.append(entry)
-        save_history(self.history)
+        # L17: coalesce the save. _refresh stays synchronous so the
+        # new card appears immediately; only the disk write is
+        # deferred. main.closeEvent calls flush_pending_save() so a
+        # clean shutdown always persists the last burst.
+        self._save_timer.start()
         self._refresh()
+
+    def _flush_save(self) -> None:
+        """L17: actually write the history file. Called from the
+        debounce timer and from flush_pending_save()."""
+        if not save_history(self.history):
+            QMessageBox.warning(
+                self, tr("Save History", "HistoryWidget"),
+                tr(
+                    "Could not save the download history to disk "
+                    "(disk full, permissions, or similar). Recent "
+                    "entries may not survive the next launch.",
+                    "HistoryWidget",
+                ),
+            )
+
+    def flush_pending_save(self) -> None:
+        """L17: force a save if a debounced one is still pending. Called
+        from main.closeEvent so a clean shutdown always persists the
+        last burst; the atomic write the debounce uses means a crash
+        just leaves the previous version intact."""
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self._flush_save()
 
     def url_in_history(self, url: str) -> bool:
         from utils import normalize_url
@@ -576,7 +619,7 @@ class HistoryWidget(QWidget):
         if not entry:
             return
         if entry.get("file_path") and os.path.isfile(entry["file_path"]):
-            open_folder(entry["file_path"])
+            open_file(entry["file_path"])
         elif entry.get("folder") and os.path.isdir(entry["folder"]):
             open_folder(entry["folder"])
 
@@ -629,7 +672,14 @@ class HistoryWidget(QWidget):
             return
         fields = ["date", "title", "website", "size", "format", "status", "folder", "url"]
         try:
-            with open(path, "w", encoding="utf-8", newline="") as f:
+            # L15: Excel on Windows defaults to the ANSI code page for
+            # CSV unless the file starts with a UTF-8 BOM. Without the
+            # BOM, Urdu/Arabic/accented titles come out as mojibake
+            # ("Ä€" for "آ"). utf-8-sig writes the 3-byte BOM; Excel
+            # (and LibreOffice) then decode the rest as UTF-8. Every
+            # other reader (Python csv, pandas) handles the BOM
+            # transparently.
+            with open(path, "w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
                 writer.writeheader()
                 for entry in rows:
@@ -724,6 +774,7 @@ class HistoryWidget(QWidget):
             _reverify_paths, [e["file_path"] for e in runnable],
             on_done=lambda results, ids=ids, missing=missing: self._on_reverified(ids, results, missing),
             on_error=lambda message: self._on_reverify_failed(message),
+            pool=heavy_pool,
         )
 
     def _reverify_selected(self) -> None:
@@ -825,7 +876,7 @@ class HistoryWidget(QWidget):
         folder = entry.get("folder")
 
         if file_path and os.path.isfile(file_path):
-            menu.addAction(tr("Open File", "HistoryWidget"), lambda p=file_path: open_folder(p))
+            menu.addAction(tr("Open File", "HistoryWidget"), lambda p=file_path: open_file(p))
         if folder and os.path.isdir(folder):
             menu.addAction(tr("Open Folder", "HistoryWidget"), lambda p=folder: open_folder(p))
         if file_path:
@@ -887,6 +938,6 @@ class HistoryWidget(QWidget):
         if not entry:
             return
         if entry.get("file_path") and os.path.isfile(entry["file_path"]):
-            open_folder(entry["file_path"])
+            open_file(entry["file_path"])
         elif entry.get("folder") and os.path.isdir(entry["folder"]):
             open_folder(entry["folder"])

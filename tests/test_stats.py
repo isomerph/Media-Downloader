@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from PySide6.QtWidgets import QApplication
 
@@ -193,11 +193,14 @@ class BreakdownTests(unittest.TestCase):
 
 class FormattingTests(unittest.TestCase):
     def test_format_bytes_short(self):
+        # The formatter uses 1024-based (binary) units to match
+        # utils.format_size and the rest of the app. 2_000_000 bytes
+        # is therefore "1.9 MB", not "2.0 MB".
         self.assertEqual(format_bytes_short(0), "0 B")
         self.assertEqual(format_bytes_short(500), "500 B")
         self.assertEqual(format_bytes_short(1_500), "1.5 KB")
-        self.assertEqual(format_bytes_short(2_000_000), "2.0 MB")
-        self.assertEqual(format_bytes_short(3_500_000_000), "3.5 GB")
+        self.assertEqual(format_bytes_short(2_000_000), "1.9 MB")
+        self.assertEqual(format_bytes_short(3_500_000_000), "3.3 GB")
 
     def test_format_speed_short(self):
         self.assertEqual(format_speed_short(0), "-")
@@ -246,15 +249,22 @@ class StatisticsDashboardTests(unittest.TestCase):
 
     def test_range_change_recomputes(self):
         entries = [_entry(days_ago=1), _entry(days_ago=100)]
-        dlg = self._make_dashboard(entries)
-        # Default range is 30 days -> only the recent entry counts.
-        self.assertIn("1", dlg._kpi_total.value_label.text())
-        # Switch to "all time"
-        dlg._range_buttons[3].setChecked(True)
-        dlg._on_range_changed(None)
-        self.assertIn("2", dlg._kpi_total.value_label.text())
-        dlg.close()
-        dlg.deleteLater()
+        # Keep load_stats patched for the whole test - _make_dashboard
+        # only patches during __init__, so the second refresh() (fired
+        # by _on_range_changed) would otherwise read the real stats
+        # file and show 0.
+        from stats_dashboard import StatisticsDashboard
+        with patch("stats_dashboard.load_stats", return_value={"history": entries}):
+            dlg = StatisticsDashboard()
+            try:
+                # Default range is 30 days -> only the recent entry counts.
+                self.assertIn("1", dlg._kpi_total.value_label.text())
+                dlg._range_buttons[3].setChecked(True)   # "All time"
+                dlg._on_range_changed(None)
+                self.assertIn("2", dlg._kpi_total.value_label.text())
+            finally:
+                dlg.close()
+                dlg.deleteLater()
 
 
 if __name__ == "__main__":

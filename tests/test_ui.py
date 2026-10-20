@@ -1,0 +1,2175 @@
+"""
+Combined UI tests for the whole app shell:
+
+  * design system (icons, theme, ui_kit components)
+  * Phase 2: sidebar, nav badge, top bar, menus, window sizing
+  * Phase 3: link cards, sticky download bar, Hi-DPI thumbnails
+  * Phase 4: queue cards, view toggle, detail panel
+  * Phase 5: History cards, Tools sections, Settings tabs
+  * Phase 6: first-run wizard, toasts, error banners
+  * Phase 7: accessibility, keyboard shortcuts, focus rings
+
+Merged from test_ui_kit.py, test_app_shell.py, test_download_page.py,
+test_queue_widget.py, test_phase5.py, test_phase6.py, test_phase7.py.
+
+The per-file `_QuietWindow.build()` helper (which each file rebuilt by hand
+and which stored its patcher on a shared class attribute) is now a single
+`_QuietWindowTest` base class that owns its own patcher instance.
+"""
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from PySide6.QtCore import Qt, QPoint, QRect, QSize
+from PySide6.QtGui import QColor, QKeySequence, QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QGroupBox, QLabel, QListWidget, QListWidgetItem,
+    QMessageBox, QTabWidget, QWidget,
+)
+
+import accessibility
+import icons
+import theme
+import ui_kit
+from constants import THEMES
+from history_card import HistoryCard
+from history_widget import HistoryWidget
+from link_card import LinkCard
+from onboarding import FirstRunWizard, run_first_run_wizard
+from queue_manager import QueueManager
+from queue_widget import QueueItemCard, QueueWidget
+from sidebar_nav import NavItemDelegate
+
+
+def setUpModule():
+    global app
+    app = QApplication.instance() or QApplication([])
+
+
+def tearDownModule():
+    """Final flush so pending DeferredDelete events and animations
+    complete before PySide6 starts tearing down at interpreter exit.
+    Without this, widgets from the last class's teardown can still be
+    alive when Qt cleanup runs, which is a common cause of a test
+    process not exiting."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    if app is not None:
+        app.processEvents()
+
+# ---------------------------------------------------------------------------
+# Shared test scaffolding
+# ---------------------------------------------------------------------------
+
+_FAKE_RESULT = {
+    "valid": True, "is_playlist": False,
+    "info": {"title": "A test video", "uploader": "The channel",
+             "duration_string": "3:14",
+             "thumbnail": "https://example.test/thumb.jpg"},
+    "resolutions": [1080, 720], "audio_formats": [], "like_count": 12,
+    "upload_date": "20250101", "video_id": "abc", "website": "YouTube",
+    "formats": [],
+}
+
+
+class _QuietWindowTest(unittest.TestCase):
+    """Base class that builds ONE DownloaderWindow per test class
+    rather than per test, plus a class-scoped blanket patch on every
+    QMessageBox method (see below).
+
+    Why one window per class instead of per test:
+
+      * Building a DownloaderWindow is heavy: OptionsPanel with seven
+        translated tabs, a HistoryWidget that reads its history file,
+        a QueueManager with two QTimers and a QThreadPool, the sidebar,
+        the top bar, five pages, ten settings tabs. On Windows that's
+        1-2 seconds per construction, and there are ~50 tests in this
+        module that use the class - so ~50-100 seconds of pure setup
+        time was dominating the run.
+
+      * The window is not stateless across tests, so the class-level
+        `setUp` calls `_reset_window_state` to bring it back to a
+        known-empty state: clears the queue, resets selection,
+        re-applies the theme (tests sometimes flip it), discards any
+        accumulated toasts and banners.
+
+    Why a class-scoped QMessageBox patch: offscreen QPA can't dismiss
+    a modal, so any unpatched QMessageBox anywhere in the app code -
+    whether the test intended to trigger it or not - hangs the run
+    forever. Patching at class scope means a test only needs to patch
+    further when it specifically asserts on *which* button was
+    returned."""
+
+    _shared_window = None
+    _class_patchers = []
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QMessageBox as _MB
+        cls._class_patchers = [
+            patch("history_widget.save_history", return_value=True),
+            patch("main.load_settings", return_value={}),
+            patch("main.save_settings", return_value=True),
+            patch("main.backup_config", return_value=None),
+            patch("queue_manager.save_queue_state", return_value=True),
+            patch.object(_MB, "question", return_value=_MB.Yes),
+            patch.object(_MB, "warning", return_value=_MB.Ok),
+            patch.object(_MB, "critical", return_value=_MB.Ok),
+            patch.object(_MB, "information", return_value=_MB.Ok),
+            patch.object(_MB, "exec", return_value=_MB.Ok),
+        ]
+        for p in cls._class_patchers:
+            p.start()
+
+        import main
+
+        class _Quiet(main.DownloaderWindow):
+            def _startup_dependency_check(self): pass
+            def _check_saved_queue_state(self): pass
+            def _maybe_auto_check_ytdlp_update(self): pass
+            def _maybe_auto_check_app_update(self): pass
+            def _setup_tray(self): pass
+
+        cls._shared_window = _Quiet()
+
+    @classmethod
+    def tearDownClass(cls):
+        window = cls._shared_window
+        if window is not None:
+            window._force_exit = True
+            for timer_name in (
+                "_scan_timer", "_clipboard_timer", "_watch_folder_timer",
+                "_theme_sync_timer", "_autosave_timer",
+            ):
+                timer = getattr(window, timer_name, None)
+                if timer is not None:
+                    timer.stop()
+            qm = getattr(window, "queue_manager", None)
+            if qm is not None:
+                for timer_name in ("_schedule_timer", "_wake_timer"):
+                    timer = getattr(qm, timer_name, None)
+                    if timer is not None:
+                        timer.stop()
+                for timer in list(qm._retry_timers.values()):
+                    timer.stop()
+                qm._retry_timers.clear()
+            if hasattr(window, "_toasts"):
+                window._toasts.dismiss_all()
+            window.close()
+            window.deleteLater()
+            QApplication.processEvents()
+        cls._shared_window = None
+        for p in cls._class_patchers:
+            p.stop()
+        cls._class_patchers = []
+
+    def setUp(self):
+        ui_kit.set_theme("light")
+        self.window = type(self)._shared_window
+        self._reset_window_state()
+
+    def _reset_window_state(self):
+        """Bring the shared window back to a known-empty state.
+
+        Called before every test. Covers the state tests actually
+        mutate: queue items, URL box contents, link cards, theme,
+        toasts, banners, the clipboard-monitor flag. Not exhaustive -
+        if a new test starts depending on some other piece of state,
+        add the reset here."""
+        w = self.window
+
+        # Queue: drop every item and stop its retry timers.
+        qm = w.queue_manager
+        qm.active_by_domain.clear()
+        qm.active_count = 0
+        qm._retry_timers.clear()
+        qm.queue_items.clear()
+        qm.pending_ids.clear()
+        qm.cancel_events.clear()
+        qm.pause_flags.clear()
+        qm._verification_aborts.clear()
+        qm._reserved_titles.clear()
+        qm._groups._groups.clear()
+        qm._queue_had_work = False
+        qm._schedule_blocked = False
+        qm.queue_paused = False
+
+        # Download page: no links, no cards, no failure cache.
+        w.url_text.clear()
+        for url in list(w.video_tabs.keys()):
+            w._remove_video_tab(url)
+        w._selected_url = None
+        w._failed_check_urls.clear()
+        w._url_cache.clear()
+
+        # Transient UI state.
+        if hasattr(w, "_toasts"):
+            w._toasts.dismiss_all()
+        for banner_id in list(w._banners):
+            w._remove_banner(banner_id)
+
+        # Clipboard / watch folder / private mode flags - reset so a
+        # test that toggled one doesn't leak into the next.
+        w.clipboard_monitor_check.setChecked(False)
+        w.watch_folder_check.setChecked(False)
+        w.watch_folder_edit.clear()
+        w.private_mode_check.setChecked(False)
+
+        # _force_exit is set True by ExitBehaviorTests.tearDown as a
+        # guard; leaving it True here would make the *next* test in
+        # that class see it set before its body starts.
+        w._force_exit = False
+
+        w._show_page("download")
+
+    def tearDown(self):
+        # Per-test cleanup only - the window itself is destroyed in
+        # tearDownClass. Reset the state *again* so a test that errored
+        # mid-execution doesn't leave anything behind for the next one.
+        if getattr(self, "window", None) is not None:
+            try:
+                self._reset_window_state()
+            except Exception:
+                pass
+
+# ===========================================================================
+# Design system — from test_ui_kit.py
+# ===========================================================================
+
+class IconTests(unittest.TestCase):
+    def test_every_icon_renders_a_non_empty_pixmap(self):
+        for name in icons.ICON_NAMES:
+            with self.subTest(icon=name):
+                pm = icons.pixmap(name, "#112233", 18, 2)
+                self.assertFalse(pm.isNull())
+                image = pm.toImage()
+                opaque = any(
+                    image.pixelColor(x, y).alpha() > 0
+                    for x in range(0, image.width(), 2)
+                    for y in range(0, image.height(), 2)
+                )
+                self.assertTrue(opaque, f"{name} rendered fully transparent")
+
+    def test_icons_take_the_requested_colour(self):
+        self.assertIn('stroke="#abcdef"', icons.svg_markup("download", "#abcdef"))
+
+    def test_pixmaps_are_cached(self):
+        self.assertIs(
+            icons.pixmap("play", "#000000", 18, 2),
+            icons.pixmap("play", "#000000", 18, 2),
+        )
+
+    def test_icon_names_used_by_the_ui_exist(self):
+        required = {
+            "download", "list-checks", "history", "wrench", "settings",
+            "play", "pause", "x", "rotate-ccw", "trash-2", "folder-open",
+            "plus", "search", "ellipsis", "info", "circle-check",
+            "triangle-alert", "circle-alert", "inbox", "shield-check",
+            "sliders-horizontal",
+        }
+        self.assertLessEqual(required, set(icons.ICON_NAMES))
+
+
+class ThemeTests(unittest.TestCase):
+    def test_both_themes_build_without_unresolved_placeholders(self):
+        for name in THEMES:
+            with self.subTest(theme=name):
+                css = theme.build_stylesheet(name)
+                self.assertGreater(len(css), 5000)
+                self.assertNotIn("{t[", css)
+                self.assertNotIn("{a[", css)
+                self.assertNotIn("{rs}", css)
+
+    def test_generated_control_images_exist(self):
+        for name in THEMES:
+            css = theme.build_stylesheet(name)
+            for asset in ("chevron-down", "chevron-up", "check-on",
+                          "check-off", "radio-on", "radio-off"):
+                self.assertTrue(
+                    (theme._ASSET_ROOT / name / f"{asset}.svg").exists(), asset,
+                )
+            self.assertIn("check-on.svg", css)
+
+    def test_assets_differ_between_themes(self):
+        theme.build_stylesheet("light")
+        theme.build_stylesheet("dark")
+        light = (theme._ASSET_ROOT / "light" / "check-on.svg").read_text(encoding="utf-8")
+        dark = (theme._ASSET_ROOT / "dark" / "check-on.svg").read_text(encoding="utf-8")
+        self.assertNotEqual(light, dark)
+
+    def test_existing_style_hooks_are_preserved(self):
+        css = theme.build_stylesheet("light")
+        for hook in ("#sidebar", "#downloadLinkList", "#settingsNavigation",
+                     "#logBox", "#undoBar", 'role="muted"', 'role="header"',
+                     'role="title"', 'role="chip"', 'role="emptyIcon"',
+                     'role="emptyTitle"', 'variant="accent"', 'variant="tonal"',
+                     'variant="danger"', 'variant="text"'):
+            self.assertIn(hook, css, hook)
+
+    def test_mix_blends_colours(self):
+        self.assertEqual(theme._mix("#FFFFFF", "#000000", 0.5), "#808080")
+        self.assertEqual(theme._mix("#FF0000", "#0000FF", 1.0), "#FF0000")
+        self.assertEqual(theme._mix("#FF0000", "#0000FF", 0.0), "#0000FF")
+
+    def test_level_colors_cover_every_level_in_both_themes(self):
+        for name in THEMES:
+            colors = theme.level_colors(name)
+            self.assertEqual(set(colors), {"info", "success", "warning", "error"})
+            for background, accent, text in colors.values():
+                for value in (background, accent, text):
+                    self.assertRegex(value, r"^#[0-9A-Fa-f]{6}$")
+
+    def test_status_colors_unchanged(self):
+        self.assertEqual(
+            set(theme.status_colors("light")),
+            {"queued", "downloading", "done", "failed", "canceled", "paused"},
+        )
+
+
+class ThemeStateTests(unittest.TestCase):
+    def tearDown(self):
+        ui_kit.set_theme("light")
+
+    def test_set_theme_emits_only_on_change(self):
+        seen = []
+        ui_kit.theme_changed().connect(seen.append)
+        ui_kit.set_theme("light")  # already light
+        ui_kit.set_theme("dark")
+        ui_kit.set_theme("dark")
+        ui_kit.set_theme("not-a-theme")
+        ui_kit.theme_changed().disconnect(seen.append)
+        self.assertEqual(seen, ["dark"])
+        self.assertEqual(ui_kit.current_theme(), "dark")
+        self.assertEqual(ui_kit.palette(), THEMES["dark"])
+
+    def test_icon_buttons_retint_when_the_theme_changes(self):
+        button = ui_kit.icon_button("play", "Resume")
+        before = button.icon().cacheKey()
+        ui_kit.set_theme("dark")
+        self.assertNotEqual(button.icon().cacheKey(), before)
+
+    def test_button_icon_follows_variant(self):
+        accent = ui_kit.IconPushButton("Go", "download", "accent")
+        plain = ui_kit.IconPushButton("Go", "download")
+        self.assertNotEqual(accent.icon().cacheKey(), plain.icon().cacheKey())
+
+
+class DestroyedWidgetTests(unittest.TestCase):
+    def tearDown(self):
+        ui_kit.set_theme("light")
+
+    def test_theme_changes_after_widgets_are_deleted_do_not_raise(self):
+        from PySide6.QtCore import QCoreApplication, QEvent
+        host = QWidget()
+        widgets = [ui_kit.icon_button("play", "Play")]
+        widgets += [ui_kit.Banner("x", "info"), ui_kit.EmptyState("inbox", "Empty")]
+        for widget in widgets:
+            widget.setParent(host)
+        errors = []
+        previous_hook = sys.excepthook
+        sys.excepthook = lambda *args: errors.append(args)
+        try:
+            host.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            ui_kit.set_theme("dark")
+            app.processEvents()
+        finally:
+            sys.excepthook = previous_hook
+        self.assertEqual(errors, [])
+
+
+class ComponentTests(unittest.TestCase):
+    def test_icon_button_has_tooltip_and_accessible_name(self):
+        clicks = []
+        button = ui_kit.icon_button("trash-2", "Delete file", lambda: clicks.append(1))
+        self.assertEqual(button.toolTip(), "Delete file")
+        self.assertEqual(button.accessibleName(), "Delete file")
+        self.assertEqual(button.text(), "")
+        button.click()
+        self.assertEqual(clicks, [1])
+
+    def test_card_selection_and_click(self):
+        card = ui_kit.Card(interactive=True)
+        clicked = []
+        card.clicked.connect(lambda: clicked.append(1))
+        self.assertFalse(card.property("selected"))
+        card.set_selected(True)
+        self.assertTrue(card.property("selected"))
+        card.resize(100, 40)
+        QTest.mouseClick(card, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
+        self.assertEqual(clicked, [1])
+
+    def test_non_interactive_card_does_not_emit_clicks(self):
+        card = ui_kit.Card()
+        clicked = []
+        card.clicked.connect(lambda: clicked.append(1))
+        card.resize(100, 40)
+        QTest.mouseClick(card, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
+        self.assertEqual(clicked, [])
+
+    def test_page_header_with_and_without_subtitle(self):
+        with_sub = ui_kit.page_header("Queue", "Everything downloading")
+        self.assertEqual(len(with_sub.findChildren(QLabel)), 2)
+        self.assertEqual(len(ui_kit.page_header("Queue").findChildren(QLabel)), 1)
+
+    def test_empty_state_action(self):
+        calls = []
+        empty = ui_kit.EmptyState(
+            "inbox", "Nothing here", "Add something", "Add",
+            lambda: calls.append(1),
+        )
+        self.assertEqual(empty.title_label.text(), "Nothing here")
+        self.assertTrue(empty.action_button is not None)
+        empty.action_button.click()
+        self.assertEqual(calls, [1])
+        self.assertFalse(empty.icon_label.pixmap().isNull())
+
+    def test_empty_state_without_action_or_hint(self):
+        empty = ui_kit.EmptyState("inbox", "Nothing here")
+        self.assertIsNone(empty.action_button)
+        self.assertTrue(empty.hint_label.isHidden())
+
+    def test_banner_action_dismiss_and_levels(self):
+        banner = ui_kit.Banner("FFmpeg missing", "warning", "Fix it")
+        host = QWidget()
+        banner.setParent(host)
+        host.show()
+        actions = []
+        banner.action_clicked.connect(lambda: actions.append(1))
+        banner.action_button.click()
+        self.assertEqual(actions, [1])
+        self.assertEqual(banner.property("level"), "warning")
+        banner.set_message("Now an error", "error")
+        self.assertEqual(banner.property("level"), "error")
+        self.assertEqual(banner.text_label.text(), "Now an error")
+        banner.close_button.click()
+        self.assertTrue(banner.isHidden())
+
+    def test_unknown_level_falls_back_to_info(self):
+        self.assertEqual(ui_kit.Banner("x", "bogus").level, "info")
+
+
+class ToastTests(unittest.TestCase):
+    def setUp(self):
+        self.window = QWidget()
+        self.window.resize(900, 600)
+        self.window.show()
+        self.manager = ui_kit.ToastManager(self.window)
+
+    def tearDown(self):
+        self.manager.dismiss_all()
+        self.window.close()
+
+    def test_toasts_stack_in_the_bottom_right_without_overlapping(self):
+        first = self.manager.show("One", "success", duration_ms=60000)
+        second = self.manager.show("Two", "info", duration_ms=60000)
+        for toast in (first, second):
+            self.assertLessEqual(toast.geometry().right(), self.window.width())
+            self.assertLessEqual(toast.geometry().bottom(), self.window.height())
+        self.assertFalse(first.geometry().intersects(second.geometry()))
+        self.assertGreater(second.y(), first.y())
+
+    def test_action_runs_callback_and_dismisses(self):
+        calls = []
+        toast = self.manager.show(
+            "Done", "success", "Open", lambda: calls.append(1),
+            duration_ms=60000,
+        )
+        toast.action_button.click()
+        self.assertEqual(calls, [1])
+        self.assertNotIn(toast, self.manager.toasts)
+
+    def test_close_button_dismisses(self):
+        toast = self.manager.show("Hi", duration_ms=60000)
+        toast.close_button.click()
+        self.assertEqual(self.manager.toasts, [])
+
+    def test_only_a_few_toasts_are_visible_at_once(self):
+        for index in range(ui_kit.ToastManager.MAX_VISIBLE + 3):
+            self.manager.show(f"Message {index}", duration_ms=60000)
+        self.assertEqual(len(self.manager.toasts), ui_kit.ToastManager.MAX_VISIBLE)
+        self.assertEqual(
+            self.manager.toasts[-1].text_label.text(),
+            f"Message {ui_kit.ToastManager.MAX_VISIBLE + 2}",
+        )
+
+    def test_errors_stay_longer_than_successes(self):
+        success = self.manager.show("ok", "success")
+        error = self.manager.show("bad", "error")
+        self.assertGreater(error.auto_timer.interval(), success.auto_timer.interval())
+
+    def test_auto_dismiss_timer_removes_toast(self):
+        toast = self.manager.show("brief", duration_ms=10)
+        # Poll instead of a fixed qWait. A fixed QTest.qWait(80) for a
+        # 10 ms auto-dismiss timer is normally fine but flaky on a
+        # loaded machine: 80 ms of wall time doesn't guarantee 10 ms
+        # of delivered timer events when the event loop is starved by
+        # a heavy test suite. Polling up to 600 ms keeps the test
+        # fast in the common case and reliable under load.
+        for _ in range(30):
+            if toast not in self.manager.toasts:
+                break
+            QTest.qWait(20)
+        self.assertNotIn(toast, self.manager.toasts)
+
+    def test_toasts_follow_window_resizes(self):
+        toast = self.manager.show("Hello", duration_ms=60000)
+        before = toast.x()
+        self.window.resize(1200, 700)
+        app.processEvents()
+        self.assertGreater(toast.x(), before)
+
+    def test_long_messages_wrap_instead_of_stretching(self):
+        toast = self.manager.show("word " * 80, duration_ms=60000)
+        self.assertLessEqual(toast.width(), ui_kit.ToastManager.TOAST_WIDTH)
+        self.assertGreater(toast.height(), 60)
+
+
+class EmbedMetadataChaptersTests(unittest.TestCase):
+    def _pp(self, panel, key):
+        for pp in panel.build_media_options("Best").get("postprocessors", []):
+            if pp.get("key") == key:
+                return pp
+        return None
+
+    def test_both_off_adds_no_metadata_postprocessor(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        panel.embed_metadata_check.setChecked(False)
+        panel.embed_chapters_check.setChecked(False)
+        self.assertIsNone(self._pp(panel, "FFmpegMetadata"))
+
+    def test_metadata_only_does_not_embed_chapters(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        panel.embed_metadata_check.setChecked(True)
+        panel.embed_chapters_check.setChecked(False)
+        pp = self._pp(panel, "FFmpegMetadata")
+        self.assertIsNotNone(pp)
+        self.assertTrue(pp["add_metadata"])
+        self.assertFalse(pp["add_chapters"])
+
+    def test_chapters_only_does_not_embed_metadata(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        panel.embed_metadata_check.setChecked(False)
+        panel.embed_chapters_check.setChecked(True)
+        pp = self._pp(panel, "FFmpegMetadata")
+        self.assertIsNotNone(pp, "chapters-only must still add the FFmpegMetadata PP")
+        self.assertFalse(pp["add_metadata"])
+        self.assertTrue(pp["add_chapters"])
+
+    def test_both_on_produce_one_combined_postprocessor(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        panel.embed_metadata_check.setChecked(True)
+        panel.embed_chapters_check.setChecked(True)
+        pps = [p for p in panel.build_media_options("Best").get("postprocessors", [])
+               if p.get("key") == "FFmpegMetadata"]
+        self.assertEqual(len(pps), 1, "FFmpegMetadata must not be added twice")
+        self.assertTrue(pps[0]["add_metadata"])
+        self.assertTrue(pps[0]["add_chapters"])
+
+    def test_no_legacy_cli_flag_keys_leak_into_options(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        panel.embed_metadata_check.setChecked(True)
+        panel.embed_chapters_check.setChecked(True)
+        options = panel.build_media_options("Best")
+        self.assertNotIn("addmetadata", options)
+        self.assertNotIn("addchapters", options)
+
+
+# ===========================================================================
+# Phase 2 — App shell — from test_app_shell.py
+# ===========================================================================
+
+class NavItemDelegateTests(unittest.TestCase):
+    def setUp(self):
+        self.widget = QListWidget()
+        self.widget.setObjectName("navList")
+        self.widget.resize(200, 120)
+        for label in ("Download", "Queue", "History"):
+            self.widget.addItem(QListWidgetItem(label))
+        self.widget.show()
+
+    def tearDown(self):
+        self.widget.close()
+        self.widget.deleteLater()
+
+    def test_set_badge_records_count(self):
+        delegate = NavItemDelegate(self.widget)
+        delegate.set_badge(1, 7)
+        self.assertEqual(delegate.badge_count(1), 7)
+
+    def test_zero_or_negative_clears_the_badge(self):
+        delegate = NavItemDelegate(self.widget)
+        delegate.set_badge(1, 7)
+        delegate.set_badge(1, 0)
+        self.assertEqual(delegate.badge_count(1), 0)
+        delegate.set_badge(1, -3)
+        self.assertEqual(delegate.badge_count(1), 0)
+
+    def test_paint_marks_the_badge_area(self):
+        delegate = NavItemDelegate(self.widget)
+        delegate.set_badge(0, 5)
+        delegate.set_colors("#FF00FF", "#FFFFFF")
+        self.widget.setItemDelegate(delegate)
+        self.widget.viewport().repaint()
+        app.processEvents()
+
+        row_rect = self.widget.visualItemRect(self.widget.item(0))
+        image = self.widget.viewport().grab(row_rect).toImage()
+
+        found_magenta = False
+        for x in range(image.width() - 40, image.width()):
+            for y in range(image.height()):
+                color = image.pixelColor(x, y)
+                if (color.alpha() > 0 and color.red() > 200
+                        and color.blue() > 200 and color.green() < 100):
+                    found_magenta = True
+                    break
+            if found_magenta:
+                break
+        self.assertTrue(found_magenta, "badge pill was not painted")
+
+    def test_no_badge_no_marker_colour(self):
+        delegate = NavItemDelegate(self.widget)
+        delegate.set_colors("#FF00FF", "#FFFFFF")
+        self.widget.setItemDelegate(delegate)
+        self.widget.viewport().repaint()
+        app.processEvents()
+
+        row_rect = self.widget.visualItemRect(self.widget.item(0))
+        image = self.widget.viewport().grab(row_rect).toImage()
+        for x in range(image.width()):
+            for y in range(image.height()):
+                color = image.pixelColor(x, y)
+                self.assertFalse(
+                    color.alpha() > 0 and color.red() > 200
+                    and color.blue() > 200 and color.green() < 100,
+                    "found badge pixels on a row with no badge",
+                )
+
+
+class SidebarTests(_QuietWindowTest):
+    def test_sidebar_has_five_rows_with_icons(self):
+        self.assertEqual(self.window.nav_list.count(), 5)
+        for row in range(self.window.nav_list.count()):
+            item = self.window.nav_list.item(row)
+            self.assertFalse(item.icon().isNull(), f"row {row} has no icon")
+
+    def test_nav_rows_dict_matches_labels(self):
+        expected = ["download", "queue", "history", "tools", "settings"]
+        self.assertEqual(
+            sorted(self.window._nav_rows.keys()), sorted(expected),
+        )
+        self.assertEqual(
+            [self.window._nav_rows[n] for n in expected], [0, 1, 2, 3, 4],
+        )
+
+    def test_theme_change_retints_icons(self):
+        before = self.window.nav_list.item(0).icon().cacheKey()
+        ui_kit.set_theme("dark")
+        after = self.window.nav_list.item(0).icon().cacheKey()
+        self.assertNotEqual(before, after)
+
+    def test_badge_reflects_queue_pipeline(self):
+        self.window.queue_manager.max_concurrent = 0
+        self.assertEqual(
+            self.window._nav_delegate.badge_count(
+                self.window._nav_rows["queue"]
+            ), 0,
+        )
+        self.window.queue_manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.assertEqual(
+            self.window._nav_delegate.badge_count(
+                self.window._nav_rows["queue"]
+            ), 1,
+        )
+
+    def test_badge_drops_when_item_finishes(self):
+        self.window.queue_manager.max_concurrent = 0
+        item_id = self.window.queue_manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.window.queue_manager.remove_item(item_id)
+        self.assertEqual(
+            self.window._nav_delegate.badge_count(
+                self.window._nav_rows["queue"]
+            ), 0,
+        )
+
+
+class TopBarTests(_QuietWindowTest):
+    def test_paste_button_click_inserts_and_navigates(self):
+        QApplication.clipboard().setText("see https://example.test/a")
+        self.window._show_page("queue")
+        self.window.paste_link_btn.click()
+        self.assertIn(
+            "https://example.test/a", self.window.url_text.toPlainText(),
+        )
+        self.assertEqual(
+            self.window.pages.currentIndex(),
+            self.window._nav_rows["download"],
+        )
+
+    def test_empty_clipboard_produces_a_toast(self):
+        QApplication.clipboard().setText("")
+        before = len(self.window._toasts.toasts)
+        self.window.paste_link_btn.click()
+        self.assertGreater(len(self.window._toasts.toasts), before)
+        latest = self.window._toasts.toasts[-1]
+        self.assertIn("empty", latest.text_label.text().lower())
+
+    def test_text_without_urls_produces_a_toast(self):
+        QApplication.clipboard().setText("just some words, no links")
+        before = len(self.window._toasts.toasts)
+        self.window.paste_link_btn.click()
+        self.assertGreater(len(self.window._toasts.toasts), before)
+        latest = self.window._toasts.toasts[-1]
+        self.assertIn("no links", latest.text_label.text().lower())
+
+class MenuBarTests(_QuietWindowTest):
+    def test_menu_bar_has_two_top_level_menus(self):
+        self.assertEqual(len(self.window.menuBar().actions()), 2)
+
+    def test_file_menu_has_import_export_exit(self):
+        file_menu = self.window.menuBar().actions()[0].menu()
+        labels = [a.text() for a in file_menu.actions() if a.text()]
+        self.assertIn("Import URLs...", labels)
+        self.assertIn("Export URLs...", labels)
+        self.assertIn("Exit", labels)
+
+    def test_update_actions_exist_on_self(self):
+        for attr in (
+            "_check_ytdlp_action", "_auto_update_action",
+            "_check_app_update_action", "_auto_app_update_action",
+            "_app_update_channel_group", "_app_update_channel_actions",
+        ):
+            self.assertTrue(hasattr(self.window, attr), attr)
+
+    def test_auto_update_state_matches_settings(self):
+        self.assertEqual(
+            self.window._auto_update_action.isChecked(),
+            self.window.settings.get("auto_check_ytdlp_updates", True),
+        )
+
+
+class WindowSizingTests(unittest.TestCase):
+    def test_falls_back_when_no_screen(self):
+        import main
+        with patch.object(main.QApplication, "primaryScreen", return_value=None):
+            w = main.DownloaderWindow.__new__(main.DownloaderWindow)
+            self.assertEqual(w._initial_window_size(), main.DEFAULT_WINDOW_SIZE)
+
+    def test_small_screen_never_drops_below_minimum(self):
+        import main
+
+        class FakeScreen:
+            def availableGeometry(self):
+                return QRect(0, 0, 1200, 900)
+
+        with patch.object(main.QApplication, "primaryScreen", return_value=FakeScreen()):
+            w = main.DownloaderWindow.__new__(main.DownloaderWindow)
+            width, height = w._initial_window_size()
+            self.assertGreaterEqual(width, main.MIN_WINDOW_SIZE[0])
+            self.assertGreaterEqual(height, main.MIN_WINDOW_SIZE[1])
+
+    def test_large_screen_uses_default_size(self):
+        import main
+
+        class FakeScreen:
+            def availableGeometry(self):
+                return QRect(0, 0, 3840, 2160)
+
+        with patch.object(main.QApplication, "primaryScreen", return_value=FakeScreen()):
+            w = main.DownloaderWindow.__new__(main.DownloaderWindow)
+            self.assertEqual(w._initial_window_size(), main.DEFAULT_WINDOW_SIZE)
+
+
+class HistoryClonePathTests(_QuietWindowTest):
+    def setUp(self):
+        super().setUp()
+        self.window.queue_manager.max_concurrent = 0
+
+    def _clone_entry_and_capture_options(self, download_options):
+        import tempfile
+        folder = tempfile.mkdtemp(prefix="clone-test-")
+        captured = {}
+
+        def capture_enqueue(url, options, *args, **kwargs):
+            captured["url"] = url
+            captured["options"] = dict(options)
+            captured["folder"] = kwargs.get("folder") or (args[2] if len(args) > 2 else None)
+            return "captured-item"
+
+        self.window.queue_manager.enqueue = capture_enqueue  # type: ignore[method-assign]
+
+        history_entry = {
+            "id": "h1",
+            "url": "https://example.test/v",
+            "title": "Example",
+            "folder": folder,
+            "website": "Example",
+            "status": "Completed",
+            "video_id": "vid-1",
+            "download_options": download_options,
+            "download_settings": {},
+        }
+        self.window._duplicate_action = lambda *a, **kw: "download"
+
+        self.window._handle_history_action("clone", history_entry)
+        return folder, captured
+
+    def test_clone_joins_outtmpl_with_history_folder(self):
+        folder, captured = self._clone_entry_and_capture_options({
+            "format": "bestvideo+bestaudio/best",
+            "merge_output_format": "mkv",
+        })
+        outtmpl = captured["options"].get("outtmpl")
+        self.assertIsNotNone(outtmpl)
+        self.assertTrue(outtmpl.startswith(folder))
+        self.assertIn("%(title)s", outtmpl)
+
+    def test_clone_carries_base_options_the_normal_path_uses(self):
+        _folder, captured = self._clone_entry_and_capture_options({
+            "format": "bestvideo+bestaudio/best",
+        })
+        options = captured["options"]
+        self.assertEqual(options.get("socket_timeout"), 30)
+        self.assertEqual(options.get("retries"), 0)
+        self.assertEqual(options.get("fragment_retries"), 0)
+        self.assertEqual(options.get("extractor_retries"), 0)
+        self.assertEqual(options.get("http_chunk_size"), 10 * 1024 * 1024)
+        self.assertEqual(options.get("concurrent_fragment_downloads"), 4)
+        self.assertTrue(options.get("noplaylist"))
+        self.assertTrue(options.get("quiet"))
+
+    def test_clone_preserves_history_format_and_postprocessors(self):
+        _folder, captured = self._clone_entry_and_capture_options({
+            "format": "bestvideo+bestaudio/best",
+            "merge_output_format": "mkv",
+            "postprocessors": [
+                {"key": "EmbedThumbnail"},
+                {"key": "FFmpegMetadata", "add_chapters": True},
+            ],
+        })
+        options = captured["options"]
+        self.assertEqual(options.get("format"), "bestvideo+bestaudio/best")
+        self.assertEqual(options.get("merge_output_format"), "mkv")
+        self.assertEqual(
+            options.get("postprocessors"),
+            [{"key": "EmbedThumbnail"},
+             {"key": "FFmpegMetadata", "add_chapters": True}],
+        )
+
+
+class ExitBehaviorTests(_QuietWindowTest):
+    def tearDown(self):
+        self.window._force_exit = True  # so close() doesn't hide to tray
+        super().tearDown()
+
+    def test_exit_application_sets_force_exit_and_quits(self):
+        with patch.object(type(self.window), "close", return_value=True), \
+                patch("main.QApplication") as app_cls:
+            self.window._exit_application()
+        self.assertTrue(self.window._force_exit)
+        app_cls.quit.assert_called_once()
+
+    def test_exit_application_resets_force_exit_when_close_cancelled(self):
+        with patch.object(type(self.window), "close", return_value=False):
+            self.window._exit_application()
+        self.assertFalse(self.window._force_exit)
+
+    def test_exit_from_tray_delegates_to_exit_application(self):
+        called = []
+        self.window._exit_application = lambda: called.append(1)
+        self.window._exit_from_tray()
+        self.assertEqual(called, [1])
+
+    def test_file_exit_menu_action_uses_exit_application(self):
+        file_menu = self.window.menuBar().actions()[0].menu()
+        exit_action = next(
+            (a for a in file_menu.actions() if a.text() == "Exit"), None,
+        )
+        self.assertIsNotNone(exit_action)
+        with patch.object(type(self.window), "close", return_value=False):
+            exit_action.trigger()
+        self.assertFalse(self.window._force_exit)
+
+
+class SiteLimitPersistenceTests(_QuietWindowTest):
+    def test_site_limit_spin_round_trips(self):
+        self.window.queue_widget.per_domain_spin.setValue(4)
+        d = self.window._current_settings_dict()
+        self.assertEqual(d["max_concurrent_per_domain"], 4)
+
+        self.window._apply_window_level_settings({**d, "max_concurrent_per_domain": 5})
+        self.assertEqual(self.window.queue_widget.per_domain_spin.value(), 5)
+        self.assertEqual(self.window.queue_manager.max_concurrent_per_domain, 5)
+
+
+class RetryFailedCheckTests(_QuietWindowTest):
+    def test_retry_failed_checks_dispatches_a_fresh_check(self):
+        self.window.url_text.setPlainText("https://example.test/v")
+        self.window._scan_urls()
+        self.window._on_tab_check_complete(
+            "https://example.test/v",
+            {"valid": False, "error": "Connection reset by peer"},
+        )
+        self.assertIn("https://example.test/v", self.window._failed_check_urls)
+
+        started = []
+        def fake_background(fn, *args, on_done=None, on_error=None, **kwargs):
+            started.append(args[0] if args else None)
+        with patch("main.run_in_background", side_effect=fake_background):
+            self.window._retry_failed_checks()
+        self.assertIn("https://example.test/v", started)
+
+
+class SkipEmbedFlagTests(_QuietWindowTest):
+    def test_skip_embed_flag_resets_at_start_of_add_all(self):
+        # _add_all_to_queue() opens a modal QMessageBox.warning when
+        # there are no tabs. Offscreen QPA can't dismiss it, so the
+        # suite hangs. Patch it.
+        self.window._skip_embed_this_batch = True
+        self.window.video_tabs.clear()
+        with patch("main.QMessageBox.warning", return_value=None):
+            self.window._add_all_to_queue()
+        self.assertFalse(self.window._skip_embed_this_batch)
+
+
+# ===========================================================================
+# Phase 3 — Download page — from test_download_page.py
+# ===========================================================================
+
+class LinkCardTests(unittest.TestCase):
+    def test_starts_in_checking_state(self):
+        card = LinkCard("https://example.test/v")
+        self.assertEqual(card.title_label.text(), "Checking link...")
+        self.assertFalse(card.change_btn.isVisible())
+        self.assertFalse(card.format_label.isVisible())
+        card.deleteLater()
+
+    def test_set_result_populates_title_meta_and_format(self):
+        card = LinkCard("https://example.test/v")
+        card.set_result(_FAKE_RESULT, "1080p \u2022 MP4")
+        self.assertEqual(card.title_label.text(), "A test video")
+        self.assertIn("3:14", card.meta_label.text())
+        self.assertIn("The channel", card.meta_label.text())
+        self.assertIn("YouTube", card.meta_label.text())
+        self.assertEqual(card.format_label.text(), "1080p \u2022 MP4")
+        card.deleteLater()
+
+    def test_set_result_error_path(self):
+        card = LinkCard("https://example.test/v")
+        card.set_result({"valid": False, "error": "No extractor found"})
+        self.assertIn("Could not read", card.title_label.text())
+        self.assertIn("No extractor", card.meta_label.text())
+        self.assertFalse(card.change_btn.isVisible())
+        card.deleteLater()
+
+    def test_playlist_result_shows_count_in_meta(self):
+        playlist_result = {
+            "valid": True, "is_playlist": True,
+            "playlist_count": 40, "info": {"title": "Sample playlist"},
+            "website": "YouTube", "formats": [],
+        }
+        card = LinkCard("https://example.test/playlist")
+        card.set_result(playlist_result, "")
+        self.assertIn("40", card.meta_label.text())
+        card.deleteLater()
+
+    def test_clicked_signal_emits_url(self):
+        card = LinkCard("https://example.test/v")
+        card.resize(400, 120)
+        received = []
+        card.clicked.connect(received.append)
+        QTest.mouseClick(card, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
+        self.assertEqual(received, ["https://example.test/v"])
+        card.deleteLater()
+
+    def test_set_selected_flips_property(self):
+        card = LinkCard("https://example.test/v")
+        card.set_selected(True)
+        self.assertTrue(card.property("selected"))
+        card.set_selected(False)
+        self.assertFalse(card.property("selected"))
+        card.deleteLater()
+
+    def test_set_thumbnail_falls_back_to_placeholder_on_null(self):
+        card = LinkCard("https://example.test/v")
+        card.set_thumbnail(QPixmap())  # null pixmap
+        self.assertFalse(card.thumbnail.pixmap().isNull())
+        card.deleteLater()
+
+
+class StickyBarTests(_QuietWindowTest):
+    def test_download_button_lives_in_the_sticky_bar(self):
+        parent = self.window.add_all_btn.parent()
+        found_sticky = False
+        while parent is not None:
+            if parent.objectName() == "downloadStickyBar":
+                found_sticky = True
+                break
+            parent = parent.parent()
+        self.assertTrue(found_sticky, "download button is not inside the sticky bar")
+
+    def test_private_checkbox_is_in_the_sticky_bar(self):
+        parent = self.window.private_mode_check.parent()
+        found_sticky = False
+        while parent is not None:
+            if parent.objectName() == "downloadStickyBar":
+                found_sticky = True
+                break
+            parent = parent.parent()
+        self.assertTrue(found_sticky, "private checkbox is not inside the sticky bar")
+
+    def test_sticky_bar_sits_outside_the_scroll_area(self):
+        parent = self.window.add_all_btn.parent()
+        while parent is not None:
+            self.assertNotEqual(
+                parent.__class__.__name__, "QScrollArea",
+                "download button is inside a scroll area - it can scroll off",
+            )
+            parent = parent.parent()
+
+
+class LinkCardsIntegrationTests(_QuietWindowTest):
+    def _add_link(self, url: str, result=_FAKE_RESULT):
+        from utils import check_link_status as _check_link_status
+
+        def run_now(fn, *args, on_done=None, on_error=None, **kwargs):
+            # Download-page code uses run_in_background for two different
+            # jobs per URL: check_link_status (expects a dict result) and
+            # _fetch_thumbnail_bytes (expects bytes). Firing on_done with
+            # the dict for *every* call fed the check result into
+            # QPixmap.loadFromData. Only the check should resolve; leave
+            # the thumbnail fetch unfired so the card keeps its
+            # placeholder.
+            if fn is _check_link_status:
+                on_done(result)
+
+        with patch("main.run_in_background", side_effect=run_now):
+            self.window.url_text.setPlainText(url)
+            self.window._scan_urls()
+
+    def test_adding_a_link_creates_a_card(self):
+        self._add_link("https://example.test/a")
+        self.assertIn("https://example.test/a", self.window._link_cards)
+        card = self.window._link_cards["https://example.test/a"]
+        self.assertEqual(card.title_label.text(), "A test video")
+
+    def test_removing_a_link_removes_its_card(self):
+        self._add_link("https://example.test/a")
+        self.assertIn("https://example.test/a", self.window._link_cards)
+        self.window.url_text.setPlainText("")
+        self.window._scan_urls()
+        self.assertNotIn("https://example.test/a", self.window._link_cards)
+
+    def test_first_card_is_auto_selected(self):
+        self._add_link("https://example.test/a")
+        self.assertEqual(self.window._selected_url, "https://example.test/a")
+
+    def test_clicking_a_card_selects_it(self):
+        self._add_link("https://example.test/a\nhttps://example.test/b")
+        self.window._on_card_clicked("https://example.test/b")
+        self.assertEqual(self.window._selected_url, "https://example.test/b")
+        for url, card in self.window._link_cards.items():
+            self.assertEqual(
+                bool(card.property("selected")),
+                url == "https://example.test/b",
+            )
+
+    def test_url_tools_overflow_menu_exists(self):
+        self.assertTrue(hasattr(self.window, "_url_tools_btn"))
+        menu = self.window._url_tools_btn.menu()
+        self.assertIsNotNone(menu)
+        labels = [action.text() for action in menu.actions() if action.text()]
+        self.assertIn("Clean URL List", labels)
+        self.assertIn("Preview / Normalize...", labels)
+        self.assertIn("URL Allow/Block Rules...", labels)
+        self.assertIn("Clear all links", labels)
+
+    def test_format_summary_reflects_selected_card(self):
+        self._add_link("https://example.test/a")
+        self.assertIn("Selected:", self.window._format_summary_label.text())
+
+    def test_download_button_enables_when_links_valid(self):
+        self._add_link("https://example.test/a")
+        self.assertTrue(self.window.add_all_btn.isEnabled())
+        self.assertIn("1", self.window.add_all_btn.text())
+
+
+    def _card_at_dpr(self, dpr: float) -> LinkCard:
+        """Create a LinkCard whose DPR reporting returns `dpr`.
+
+        Uses a dynamic subclass rather than mock.patch. Patching a
+        Python method on a Shiboken-backed QObject subclass (via
+        `setattr(cls, name, mock)` / `mock.patch.object`) does not
+        take effect at runtime on these classes - the instance still
+        calls the original method. A subclass that defines its own
+        `_device_pixel_ratio` is dispatched through the normal Python
+        class dict and does work.
+        """
+        class _ForcedDprCard(LinkCard):
+            def _device_pixel_ratio(self):
+                return dpr
+
+        card = _ForcedDprCard("https://example.test/v")
+        # Fail loudly if Shiboken is still bypassing the override,
+        # instead of letting the tests fail downstream with a
+        # misleading 160 != 320.
+        assert card._device_pixel_ratio() == dpr, (
+            f"_device_pixel_ratio override failed: got "
+            f"{card._device_pixel_ratio()!r}, expected {dpr!r}"
+        )
+        return card
+    
+    @staticmethod
+    def _solid(w: int, h: int, color: str = "#FF0000") -> QPixmap:
+        pm = QPixmap(w, h)
+        pm.fill(QColor(color))
+        return pm
+
+    def test_1x_display_renders_at_logical_size(self):
+        card = self._card_at_dpr(1.0)
+        card.set_thumbnail(self._solid(320, 180))
+        pm = card.thumbnail.pixmap()
+        self.assertEqual(pm.width(), 160)
+        self.assertEqual(pm.height(), 90)
+        self.assertAlmostEqual(pm.devicePixelRatio(), 1.0, places=3)
+        card.deleteLater()
+
+    def test_2x_display_renders_at_physical_size_with_matching_dpr(self):
+        card = self._card_at_dpr(2.0)
+        card.set_thumbnail(self._solid(320, 180))
+        pm = card.thumbnail.pixmap()
+        # set_thumbnail builds a canvas at (THUMB_WIDTH*dpr,
+        # THUMB_HEIGHT*dpr) with the DPR tag set on it. Its visible
+        # logical size is therefore THUMB_WIDTH x THUMB_HEIGHT.
+        #
+        # QLabel.pixmap() returns the pixmap *as displayed*, which Qt
+        # normalizes to the label's screen DPR: on a 1x offscreen
+        # screen (every headless CI) it returns 160x90 DPR=1 even
+        # though we set a 320x180 DPR=2 canvas. Assert on
+        # device-independent size instead, which is true regardless
+        # of the display the test runs on.
+        di = pm.deviceIndependentSize()
+        self.assertAlmostEqual(di.width(), float(card.THUMB_WIDTH), places=3)
+        self.assertAlmostEqual(di.height(), float(card.THUMB_HEIGHT), places=3)
+        card.deleteLater()
+
+    def test_source_dpr_does_not_halve_the_output(self):
+        card = self._card_at_dpr(2.0)
+        source = self._solid(320, 180)
+        source.setDevicePixelRatio(2.0)
+        card.set_thumbnail(source)
+        pm = card.thumbnail.pixmap()
+        # A source pixmap carrying its own DPR must not cause the
+        # output to come out at half size. If the source's DPR bled
+        # through and wasn't normalized, the resulting logical size
+        # would be 80x45 instead of 160x90. Same
+        # QLabel.pixmap() caveat as above applies to the physical
+        # size, so we assert on the device-independent size.
+        di = pm.deviceIndependentSize()
+        self.assertAlmostEqual(di.width(), float(card.THUMB_WIDTH), places=3)
+        self.assertAlmostEqual(di.height(), float(card.THUMB_HEIGHT), places=3)
+        card.deleteLater()
+
+    def test_square_source_is_letterboxed_within_physical_canvas(self):
+        card = self._card_at_dpr(2.0)
+        card.set_thumbnail(self._solid(640, 640))
+        pm = card.thumbnail.pixmap()
+        image = pm.toImage()
+        w, h = pm.width(), pm.height()
+        # Square source letterboxed into a 16:9 slot: transparent
+        # bars on left and right, opaque pink in the middle. Use
+        # w//2 / h//2 so the test works whatever physical size Qt
+        # renders the pixmap at on the current display.
+        self.assertEqual(image.pixelColor(0, h // 2).alpha(), 0)
+        self.assertEqual(image.pixelColor(w - 1, h // 2).alpha(), 0)
+        self.assertGreater(image.pixelColor(w // 2, h // 2).alpha(), 200)
+        card.deleteLater()
+
+    def test_placeholder_matches_target_dpr(self):
+        card = self._card_at_dpr(2.0)
+        card.set_thumbnail(QPixmap())
+        pm = card.thumbnail.pixmap()
+        self.assertFalse(pm.isNull())
+        di = pm.deviceIndependentSize()
+        self.assertAlmostEqual(di.width(), float(card.THUMB_WIDTH), places=3)
+        self.assertAlmostEqual(di.height(), float(card.THUMB_HEIGHT), places=3)
+        card.deleteLater()
+
+class ThumbnailProxyTests(_QuietWindowTest):
+    def test_thumbnail_fetch_uses_panel_proxy(self):
+        self.window.options_panel.proxy_edit.setText("http://p.example:8080")
+        seen = {}
+        class FakeOpener:
+            def open(self, request, timeout=None):
+                seen["url"] = request.full_url
+                raise RuntimeError("no net")
+        with patch("utils.build_proxy_opener", return_value=FakeOpener()) as build:
+            self.window._fetch_thumbnail_bytes("https://cdn.test/t.jpg")
+        build.assert_called_once_with("http://p.example:8080")
+        self.assertEqual(seen.get("url"), "https://cdn.test/t.jpg")
+
+    def test_thumbnail_fetch_rejects_file_scheme(self):
+        with patch("utils.build_proxy_opener") as build:
+            result = self.window._fetch_thumbnail_bytes("file:///etc/passwd")
+        self.assertIsNone(result)
+        build.assert_not_called()
+
+    def test_thumbnail_fetch_rejects_ftp_scheme(self):
+        with patch("utils.build_proxy_opener") as build:
+            result = self.window._fetch_thumbnail_bytes("ftp://cdn.test/t.jpg")
+        self.assertIsNone(result)
+        build.assert_not_called()
+
+    def test_thumbnail_fetch_accepts_http_and_https(self):
+        for scheme in ("http", "https"):
+            with self.subTest(scheme=scheme):
+                class FakeOpener:
+                    def open(self, request, timeout=None):
+                        class _Resp:
+                            def read(self, n): return b"fake"
+                            def __enter__(self): return self
+                            def __exit__(self, *a): return False
+                        return _Resp()
+                with patch("utils.build_proxy_opener", return_value=FakeOpener()):
+                    self.assertEqual(
+                        self.window._fetch_thumbnail_bytes(f"{scheme}://cdn.test/t.jpg"),
+                        b"fake",
+                    )
+
+
+# ===========================================================================
+# Phase 4 — Queue widget — from test_queue_widget.py
+# ===========================================================================
+
+def _make_queue_widget():
+    manager = QueueManager()
+    manager.max_concurrent = 0
+    widget = QueueWidget(manager, lambda: False)
+    return widget, manager
+
+
+class QueueItemCardTests(unittest.TestCase):
+    def test_card_updates_from_item_dict(self):
+        card = QueueItemCard("item1")
+        card.update_from_item({
+            "title": "A test video", "url": "https://example.test/v",
+            "status": "Downloading", "website": "YouTube",
+            "percentage": 42, "speed": 1024 * 1024, "eta": 30,
+        })
+        self.assertEqual(card.title_label.text(), "A test video")
+        self.assertIn("YouTube", card.meta_label.text())
+        self.assertIn("42%", card.meta_label.text())
+        self.assertEqual(card.progress_bar.value(), 42)
+        card.deleteLater()
+
+    def test_done_card_hides_quick_action(self):
+        card = QueueItemCard("item1")
+        card.update_from_item({
+            "title": "x", "url": "https://x", "status": "Done",
+            "percentage": 100, "file_size_bytes": 1024,
+        })
+        self.assertFalse(card.quick_btn.isVisible())
+        self.assertEqual(card.progress_bar.value(), 100)
+        card.deleteLater()
+
+    def test_status_property_is_set_for_qss(self):
+        card = QueueItemCard("item1")
+        card.update_from_item({
+            "title": "x", "url": "https://x", "status": "Failed",
+            "percentage": 0, "error_title": "Network Error",
+        })
+        self.assertEqual(card.property("status"), "failed")
+        self.assertIn("Network Error", card.meta_label.text())
+        card.deleteLater()
+
+    def test_primary_action_signal_emits_on_quick_click(self):
+        card = QueueItemCard("item1")
+        card.update_from_item({
+            "title": "x", "url": "https://x", "status": "Downloading",
+            "percentage": 10,
+        })
+        received = []
+        card.primary_action.connect(lambda iid, action: received.append((iid, action)))
+        card._on_quick_clicked()
+        self.assertEqual(received, [("item1", "pause")])
+        card.deleteLater()
+
+    def test_thumbnail_setter_falls_back_to_placeholder_on_null(self):
+        card = QueueItemCard("item1")
+        card.set_thumbnail(QPixmap())
+        self.assertFalse(card.thumbnail.pixmap().isNull())
+        self.assertFalse(card.has_thumbnail)
+        card.deleteLater()
+
+
+class QueueWidgetViewTests(unittest.TestCase):
+    def setUp(self):
+        ui_kit.set_theme("light")
+        self.widget, self.manager = _make_queue_widget()
+
+    def tearDown(self):
+        self.widget.close()
+        self.widget.deleteLater()
+
+    def test_default_view_is_cards(self):
+        self.assertEqual(self.widget._view_mode, QueueWidget.VIEW_CARDS)
+        self.assertTrue(self.widget.cards_view_btn.isChecked())
+
+    def test_switching_to_table_updates_state(self):
+        self.widget._switch_view(QueueWidget.VIEW_TABLE)
+        self.assertEqual(self.widget._view_mode, QueueWidget.VIEW_TABLE)
+        self.assertTrue(self.widget.table_view_btn.isChecked())
+
+    def test_adding_item_creates_a_card(self):
+        item_id = self.manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.assertIn(item_id, self.widget._cards)
+        self.assertIn(item_id, self.widget._tree_items)
+
+    def test_removing_item_removes_card(self):
+        item_id = self.manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.manager.remove_item(item_id)
+        self.assertNotIn(item_id, self.widget._cards)
+
+    def test_detail_container_hidden_when_nothing_selected(self):
+        # isVisible() reports False for any widget whose parent chain
+        # isn't shown, which offscreen never is. isHidden() reports the
+        # widget's *own* hidden state and is what we actually care about.
+        self.assertTrue(self.widget.detail_container.isHidden())
+        item_id = self.manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.assertTrue(self.widget.detail_container.isHidden())
+        self.widget._set_selected_item(item_id)
+        self.assertFalse(self.widget.detail_container.isHidden())
+        self.widget._set_selected_item(None)
+        self.assertTrue(self.widget.detail_container.isHidden())
+
+    def test_card_click_selects_card(self):
+        a = self.manager.enqueue("https://example.test/a", {}, "A", auto_start=False)
+        b = self.manager.enqueue("https://example.test/b", {}, "B", auto_start=False)
+        self.widget._on_card_clicked(b)
+        self.assertEqual(self.widget._selected_item_id, b)
+        self.assertTrue(self.widget._cards[b].property("selected"))
+        self.assertFalse(self.widget._cards[a].property("selected"))
+
+    def test_filter_hides_non_matching_cards(self):
+        self.manager.enqueue("https://example.test/apple", {}, "Apple video", auto_start=False)
+        self.manager.enqueue("https://example.test/banana", {}, "Banana video", auto_start=False)
+        self.widget.filter_edit.setText("apple")
+        self.widget._apply_filter()
+        widgets = list(self.widget._cards.values())
+        visible = [w for w in widgets if not w.isHidden()]
+        self.assertEqual(len(visible), 1)
+
+    def test_clear_completed_removes_only_finished_items(self):
+        a = self.manager.enqueue("https://example.test/a", {}, "A", auto_start=False)
+        b = self.manager.enqueue("https://example.test/b", {}, "B", auto_start=False)
+        self.manager.queue_items[a]["status"] = "Done"
+        self.widget._clear_completed()
+        self.assertNotIn(a, self.widget._cards)
+        self.assertIn(b, self.widget._cards)
+
+    def test_thumbnail_provider_populates_card(self):
+        pm = QPixmap(100, 60)
+        pm.fill(QColor("#FF0000"))
+        self.widget.thumbnail_provider = lambda url: pm if url.endswith("/v") else None
+        item_id = self.manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        self.widget._apply_thumbnail_to_card(item_id)
+        self.assertTrue(self.widget._cards[item_id].has_thumbnail)
+
+    def test_apply_thumbnail_pushes_to_matching_queue_cards(self):
+        item_id = self.manager.enqueue(
+            "https://example.test/v", {}, "Example", auto_start=False,
+        )
+        pm = QPixmap(100, 60)
+        pm.fill(QColor("#00FF00"))
+        self.widget.apply_thumbnail("https://example.test/v", pm)
+        self.assertTrue(self.widget._cards[item_id].has_thumbnail)
+
+    def test_move_up_reorders_cards_view(self):
+        a = self.manager.enqueue("https://example.test/a", {}, "A", auto_start=False)
+        b = self.manager.enqueue("https://example.test/b", {}, "B", auto_start=False)
+        c = self.manager.enqueue("https://example.test/c", {}, "C", auto_start=False)
+        self.widget._switch_view(QueueWidget.VIEW_CARDS)
+
+        self.manager.move_item(c, "top")
+        self.assertEqual(self.manager.get_pending_order(), [c, a, b])
+
+        layout = self.widget._cards_layout
+        ordered_ids = []
+        for i in range(layout.count()):
+            widget = layout.itemAt(i).widget()
+            if widget is None:
+                break
+            for item_id, card in self.widget._cards.items():
+                if card is widget:
+                    ordered_ids.append(item_id)
+                    break
+        self.assertEqual(ordered_ids, [c, a, b])
+
+    def test_move_down_reorders_cards_view(self):
+        a = self.manager.enqueue("https://example.test/a", {}, "A", auto_start=False)
+        b = self.manager.enqueue("https://example.test/b", {}, "B", auto_start=False)
+        self.widget._switch_view(QueueWidget.VIEW_CARDS)
+        self.manager.move_item(a, "down")
+        self.assertEqual(self.manager.get_pending_order(), [b, a])
+
+        layout = self.widget._cards_layout
+        ordered_ids = []
+        for i in range(layout.count()):
+            widget = layout.itemAt(i).widget()
+            if widget is None:
+                break
+            for item_id, card in self.widget._cards.items():
+                if card is widget:
+                    ordered_ids.append(item_id)
+                    break
+        self.assertEqual(ordered_ids, [b, a])
+
+    def test_non_queued_card_stays_in_place_during_reorder(self):
+        """Slot-filling contract: a Downloading / Done card keeps its
+        position relative to the layout when a queued item moves."""
+        a = self.manager.enqueue("https://example.test/a", {}, "A", auto_start=False)
+        done = self.manager.enqueue("https://example.test/done", {}, "Done", auto_start=False)
+        b = self.manager.enqueue("https://example.test/b", {}, "B", auto_start=False)
+
+        # Mark as Done and take it out of pending_ids - in production
+        # the scheduler has already removed it, and _reposition_cards
+        # assumes pending_ids only contains Queued items.
+        self.manager.queue_items[done]["status"] = "Done"
+        self.manager.pending_ids.remove(done)
+
+        self.widget._switch_view(QueueWidget.VIEW_CARDS)
+        self.widget._reposition_cards()
+
+        # Move B (last queued) to the top of the queued section; the
+        # Done card between a and b must stay between them.
+        self.manager.move_item(b, "top")
+        self.assertEqual(self.manager.get_pending_order(), [b, a])
+
+        layout = self.widget._cards_layout
+        ordered_ids = []
+        for i in range(layout.count()):
+            widget = layout.itemAt(i).widget()
+            if widget is None:
+                break
+            for item_id, card in self.widget._cards.items():
+                if card is widget:
+                    ordered_ids.append(item_id)
+                    break
+        self.assertEqual(ordered_ids, [b, done, a])
+
+
+# ===========================================================================
+# Phase 5 — History, Tools, Settings — from test_phase5.py
+# ===========================================================================
+
+class HistoryCardTests(unittest.TestCase):
+    def test_completed_entry_renders_status_and_verification(self):
+        card = HistoryCard("h1")
+        card.update_from_entry({
+            "title": "A test video", "website": "YouTube", "date": "2025-01-01 10:00",
+            "size": "250 MB", "format": "MP4", "status": "Completed",
+            "verification_status": "passed",
+        })
+        self.assertEqual(card.title_label.text(), "A test video")
+        self.assertIn("Completed", card.status_chip.text())
+        self.assertFalse(card.verification_chip.isHidden())
+        self.assertIn("Verified", card.verification_chip.text())
+        self.assertIn("YouTube", card.meta_label.text())
+        self.assertIn("250 MB", card.meta_label.text())
+        card.deleteLater()
+
+    def test_failed_entry_shows_failed_chip_and_verification_failure(self):
+        card = HistoryCard("h1")
+        card.update_from_entry({
+            "title": "Broken", "status": "Failed",
+            "verification_status": "failed",
+        })
+        self.assertIn("Failed", card.status_chip.text())
+        self.assertIn("Verification failed", card.verification_chip.text())
+        card.deleteLater()
+
+    def test_no_verification_hides_chip(self):
+        card = HistoryCard("h1")
+        card.update_from_entry({"title": "Old", "status": "Completed"})
+        self.assertFalse(card.verification_chip.isVisible())
+        card.deleteLater()
+
+    def test_clicked_signal_emits_entry_id(self):
+        card = HistoryCard("h1")
+        card.resize(400, 80)
+        received = []
+        card.clicked.connect(received.append)
+        QTest.mouseClick(card, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
+        self.assertEqual(received, ["h1"])
+        card.deleteLater()
+
+    def test_selected_property_toggles(self):
+        card = HistoryCard("h1")
+        card.set_selected(True)
+        self.assertTrue(card.property("selected"))
+        card.set_selected(False)
+        self.assertFalse(card.property("selected"))
+        card.deleteLater()
+
+class HistoryWidgetCardsTests(unittest.TestCase):
+    """The HistoryWidget container itself: cards view, filtering,
+    clear-history. Was accidentally dropped when test_phase5.py's three
+    classes were merged; the HistoryCardTests above only cover the
+    individual card, not the widget that owns them.
+
+    test_clear_history_resets_everything lives here because it needs
+    the self._add() / self.widget pair defined by this class."""
+
+    def setUp(self):
+        ui_kit.set_theme("light")
+        self._load_patcher = patch("history_widget.load_history", return_value=[])
+        self._save_patcher = patch("history_widget.save_history", return_value=True)
+        self._load_patcher.start()
+        self._save_patcher.start()
+        self.widget = HistoryWidget()
+
+    def tearDown(self):
+        self.widget.close()
+        self.widget.deleteLater()
+        self._load_patcher.stop()
+        self._save_patcher.stop()
+
+    def _add(self, **extra):
+        entry = {
+            "title": "Movie", "website": "Example", "size": "1 MB",
+            "format": "mp4", "status": "Completed", "folder": "/tmp",
+            "url": "https://example.test/x",
+        }
+        entry.update(extra)
+        self.widget.add_entry(entry)
+        return self.widget.history[-1]
+
+    def test_default_view_is_cards(self):
+        self.assertEqual(self.widget._view_mode, HistoryWidget.VIEW_CARDS)
+        self.assertTrue(self.widget.cards_view_btn.isChecked())
+
+    def test_switch_to_table_flips_view(self):
+        self.widget._switch_view(HistoryWidget.VIEW_TABLE)
+        self.assertEqual(self.widget._view_mode, HistoryWidget.VIEW_TABLE)
+        self.assertTrue(self.widget.table_view_btn.isChecked())
+
+    def test_adding_entry_creates_a_card(self):
+        entry = self._add()
+        self.assertIn(entry["id"], self.widget._cards)
+
+    def test_search_hides_non_matching_cards(self):
+        self._add(title="Apple video")
+        self._add(title="Banana video")
+        self.widget.search_edit.setText("apple")
+        self.widget._refresh()
+        # _rebuild_cards only creates a card for entries that survive
+        # _visible_rows, so len(self.widget._cards) IS the filtered
+        # count. isVisible() would report False for every card because
+        # offscreen never shows the parent widget - using it here (as
+        # the original code did) made this test fail regardless of
+        # whether the filter worked.
+        self.assertEqual(len(self.widget._cards), 1)
+
+    def test_status_filter_narrows_list(self):
+        self._add(title="A")
+        self._add(title="B", status="Failed")
+        self.widget.status_filter.setCurrentIndex(
+            self.widget.status_filter.findData("Failed"),
+        )
+        self.widget._refresh()
+        self.assertEqual(len(self.widget._cards), 1)
+
+    def test_clear_history_resets_everything(self):
+        self._add()
+        # _clear_history opens a blocking QMessageBox.question. Offscreen
+        # QPA can't dismiss it, so an unpatched call hangs the whole
+        # suite. Patch both branches:
+        #   * "No"  leaves history intact (regression check for the guard)
+        #   * "Yes" clears it (the positive path)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No), \
+                patch.object(self.widget, "_refresh"):
+            self.widget._clear_history()
+        self.assertGreaterEqual(len(self.widget.history), 1)
+
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                patch.object(self.widget, "_refresh"):
+            self.widget._clear_history()
+        self.assertEqual(self.widget.history, [])
+
+class ToolsPageTests(_QuietWindowTest):
+    def test_tools_page_has_three_section_headers(self):
+        from PySide6.QtWidgets import QFrame
+        headers = []
+        for frame in self.window.findChildren(QFrame):
+            if frame.property("toolSection"):
+                label = frame.findChild(QLabel)
+                if label:
+                    headers.append(label.text())
+        self.assertIn("Diagnostics", headers)
+        self.assertIn("Authentication", headers)
+        self.assertIn("Media", headers)
+
+
+class SettingsPageTests(_QuietWindowTest):
+    def test_settings_has_tabs_not_a_nav_column(self):
+        nav = self.window.findChild(type(self.window.nav_list), "settingsNavigation")
+        self.assertIsNone(nav)
+        tabs = self.window.findChild(QTabWidget, "settingsTabs")
+        self.assertIsNotNone(tabs)
+
+    def test_settings_has_a_tab_per_category(self):
+        tabs = self.window.findChild(QTabWidget, "settingsTabs")
+        expected = {"General", "Downloads", "Network", "Authentication",
+                    "Appearance", "Automation", "Notifications", "Privacy",
+                    "Dependencies", "Developer"}
+        actual = {tabs.tabText(i) for i in range(tabs.count())}
+        self.assertEqual(actual, expected)
+
+    def test_show_settings_category_selects_tab(self):
+        self.window._show_settings_category("Developer")
+        tabs = self.window.findChild(QTabWidget, "settingsTabs")
+        self.assertEqual(tabs.tabText(tabs.currentIndex()), "Developer")
+
+    def test_general_page_has_application_updates_and_files_boxes(self):
+        tabs = self.window.findChild(QTabWidget, "settingsTabs")
+        general_index = next(i for i in range(tabs.count()) if tabs.tabText(i) == "General")
+        general = tabs.widget(general_index)
+        titles = [b.title() for b in general.findChildren(QGroupBox)]
+        self.assertIn("Application", titles)
+        self.assertIn("Updates", titles)
+        self.assertIn("Settings files", titles)
+
+    def test_general_update_checkboxes_mirror_menu_actions(self):
+        self.window._auto_update_action.setChecked(True)
+        self.assertTrue(self.window._general_auto_ytdlp_check.isChecked())
+        self.window._general_auto_ytdlp_check.setChecked(False)
+        self.assertFalse(self.window._auto_update_action.isChecked())
+
+
+# ===========================================================================
+# Phase 6 — First-run, toasts, banners — from test_phase6.py
+# ===========================================================================
+
+class FirstRunWizardTests(unittest.TestCase):
+    def test_wizard_has_three_pages(self):
+        wizard = FirstRunWizard()
+        self.assertEqual(wizard.pages.count(), 3)
+        self.assertEqual(wizard.TOTAL_STEPS, 3)
+        wizard.deleteLater()
+
+    def test_next_disabled_until_terms_accepted(self):
+        wizard = FirstRunWizard()
+        self.assertFalse(wizard.next_btn.isEnabled())
+        wizard.accept_check.setChecked(True)
+        self.assertTrue(wizard.next_btn.isEnabled())
+        wizard.deleteLater()
+
+    def test_back_button_hidden_on_first_page(self):
+        wizard = FirstRunWizard()
+        # isHidden() reports the button's own hidden flag, which is what
+        # _update_buttons actually toggles. isVisible() is always False
+        # for a widget whose top-level parent hasn't been shown, and
+        # offscreen never shows one.
+        self.assertTrue(wizard.back_btn.isHidden())
+        wizard.pages.setCurrentIndex(1)
+        self.assertFalse(wizard.back_btn.isHidden())
+        wizard.deleteLater()
+
+    def test_step_label_tracks_current_page(self):
+        wizard = FirstRunWizard()
+        self.assertIn("1", wizard.step_label.text())
+        wizard.pages.setCurrentIndex(2)
+        self.assertIn("3", wizard.step_label.text())
+        wizard.deleteLater()
+
+    def test_result_settings_video_best(self):
+        wizard = FirstRunWizard()
+        wizard.accept_check.setChecked(True)
+        wizard.quality_combo.setCurrentIndex(0)  # video_best
+        wizard.tray_check.setChecked(True)
+        result = wizard.result_settings()
+        self.assertEqual(result["media_type"], "video")
+        self.assertEqual(result["preferred_quality"], "Best")
+        self.assertTrue(result["minimize_to_tray"])
+        wizard.deleteLater()
+
+    def test_result_settings_video_1080(self):
+        wizard = FirstRunWizard()
+        wizard.quality_combo.setCurrentIndex(1)  # video_1080
+        result = wizard.result_settings()
+        self.assertEqual(result["media_type"], "video")
+        self.assertEqual(result["preferred_quality"], "1080p")
+        wizard.deleteLater()
+
+    def test_result_settings_audio_only(self):
+        wizard = FirstRunWizard()
+        wizard.quality_combo.setCurrentIndex(2)  # audio
+        result = wizard.result_settings()
+        self.assertEqual(result["media_type"], "audio")
+        self.assertEqual(result["audio_format"], "MP3")
+        wizard.deleteLater()
+
+    def test_result_settings_tray_off(self):
+        wizard = FirstRunWizard()
+        wizard.tray_check.setChecked(False)
+        result = wizard.result_settings()
+        self.assertFalse(result["minimize_to_tray"])
+        wizard.deleteLater()
+
+    def test_cancel_returns_none(self):
+        with patch.object(FirstRunWizard, "exec", return_value=QDialog.Rejected):
+            self.assertIsNone(run_first_run_wizard())
+
+
+class ToastManagerWiringTests(_QuietWindowTest):
+    def test_toast_manager_is_created(self):
+        self.assertTrue(hasattr(self.window, "_toasts"))
+        self.assertIsNotNone(self.window._toasts)
+
+    def test_toast_method_creates_a_toast(self):
+        before = len(self.window._toasts.toasts)
+        self.window._toast("Hello world", "success")
+        self.assertEqual(len(self.window._toasts.toasts), before + 1)
+
+    def test_toast_falls_back_to_status_bar_when_manager_missing(self):
+        saved = self.window._toasts
+        del self.window._toasts
+        try:
+            self.window._toast("Fallback message")
+            self.assertIn("Fallback", self.window.statusBar().currentMessage())
+        finally:
+            self.window._toasts = saved
+
+    def test_paste_link_empty_clipboard_produces_a_toast(self):
+        QApplication.clipboard().setText("")
+        before = len(self.window._toasts.toasts)
+        self.window.paste_link_btn.click()
+        self.assertGreater(len(self.window._toasts.toasts), before)
+
+
+class ErrorBannerTests(_QuietWindowTest):
+    def test_show_banner_adds_banner_and_registers_it(self):
+        self.window._show_banner("test", "warning", "Something happened")
+        self.assertIn("test", self.window._banners)
+        self.assertEqual(self.window._banners["test"].level, "warning")
+
+    def test_show_banner_with_same_id_updates_not_stacks(self):
+        self.window._show_banner("test", "warning", "First message")
+        self.window._show_banner("test", "error", "Updated message")
+        self.assertEqual(len(self.window._banners), 1)
+        self.assertEqual(self.window._banners["test"].level, "error")
+        self.assertIn("Updated", self.window._banners["test"].text_label.text())
+
+    def test_dismiss_banner_removes_it(self):
+        self.window._show_banner("test", "info", "Hello")
+        self.assertIn("test", self.window._banners)
+        self.window._dismiss_banner("test")
+        self.assertNotIn("test", self.window._banners)
+
+    def test_dependency_missing_shows_banner(self):
+        self.window._on_startup_dependencies_ready([
+            {"name": "yt-dlp", "ok": True, "detail": "ok", "required": True},
+            {"name": "ffmpeg", "ok": False, "detail": "not found", "required": True},
+        ])
+        self.assertIn("dependencies", self.window._banners)
+        self.assertEqual(self.window._banners["dependencies"].level, "warning")
+        self.assertIn("ffmpeg", self.window._banners["dependencies"].text_label.text())
+
+    def test_dependencies_ok_dismisses_banner(self):
+        self.window._show_banner("dependencies", "warning", "old")
+        self.window._on_startup_dependencies_ready([
+            {"name": "yt-dlp", "ok": True, "detail": "ok", "required": True},
+            {"name": "ffmpeg", "ok": True, "detail": "ok", "required": True},
+        ])
+        self.assertNotIn("dependencies", self.window._banners)
+
+    def test_network_error_on_check_shows_retry_banner(self):
+        # _on_tab_check_complete early-returns unless a tab exists for
+        # the URL, so add one first. Patching run_in_background keeps
+        # _add_video_tab from kicking off a real check.
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v")
+        self.window._on_tab_check_complete(
+            "https://example.test/v",
+            {"valid": False, "error": "Connection reset by peer"},
+        )
+        self.assertIn("check_failed", self.window._banners)
+
+    def test_non_network_error_does_not_show_banner(self):
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v")
+        self.window._on_tab_check_complete(
+            "https://example.test/v",
+            {"valid": False, "error": "Unsupported URL"},
+        )
+        self.assertNotIn("check_failed", self.window._banners)
+
+    def test_retry_failed_checks_clears_cache_and_banner(self):
+        self.window._failed_check_urls.add("https://example.test/v")
+        self.window._url_cache["https://example.test/v"] = (0, {"valid": False})
+        self.window._show_banner("check_failed", "error", "old")
+        self.window._retry_failed_checks()
+        self.assertNotIn("https://example.test/v", self.window._url_cache)
+        self.assertEqual(self.window._failed_check_urls, set())
+        self.assertNotIn("check_failed", self.window._banners)
+
+
+# ===========================================================================
+# Phase 7 — Accessibility, keyboard, focus — from test_phase7.py
+# ===========================================================================
+
+class ContrastHelperTests(unittest.TestCase):
+    def test_black_on_white_is_maximum(self):
+        self.assertAlmostEqual(accessibility.contrast_ratio("#000000", "#FFFFFF"), 21.0, places=1)
+
+    def test_identical_colours_give_1(self):
+        self.assertAlmostEqual(accessibility.contrast_ratio("#6750A4", "#6750A4"), 1.0, places=3)
+
+    def test_order_independent(self):
+        a = accessibility.contrast_ratio("#1D1B20", "#FEF7FF")
+        b = accessibility.contrast_ratio("#FEF7FF", "#1D1B20")
+        self.assertAlmostEqual(a, b, places=6)
+
+    def test_meets_wcag_aa_body_text(self):
+        self.assertTrue(accessibility.meets_wcag_aa("#1D1B20", "#FEF7FF"))
+
+    def test_meets_wcag_aa_large_text(self):
+        self.assertTrue(accessibility.meets_wcag_aa("#6750A4", "#F7F2FA", large_text=True))
+
+    def test_fails_for_low_contrast_pair(self):
+        self.assertFalse(accessibility.meets_wcag_aa("#777777", "#888888"))
+
+
+class PaletteContrastTests(unittest.TestCase):
+    def test_fg_on_bg_meets_wcag_aa(self):
+        for name, palette in THEMES.items():
+            with self.subTest(theme=name):
+                self.assertTrue(
+                    accessibility.meets_wcag_aa(palette["fg"], palette["bg"]),
+                    f"fg on bg failed for theme {name}",
+                )
+
+    def test_accent_on_accent_fg_meets_wcag_aa(self):
+        for name, palette in THEMES.items():
+            with self.subTest(theme=name):
+                self.assertTrue(
+                    accessibility.meets_wcag_aa(palette["accent"], palette["accent_fg"]),
+                    f"accent_fg on accent failed for theme {name}",
+                )
+
+    def test_muted_on_surface_meets_large_text_threshold(self):
+        for name, palette in THEMES.items():
+            with self.subTest(theme=name):
+                self.assertTrue(
+                    accessibility.meets_wcag_aa(
+                        palette["muted"], palette["surface"], large_text=True,
+                    ),
+                    f"muted on surface failed for theme {name}",
+                )
+
+
+class ReducedMotionTests(unittest.TestCase):
+    def test_env_override_forces_true(self):
+        with patch.dict(os.environ, {"MD_REDUCED_MOTION": "1"}):
+            self.assertTrue(accessibility.reduced_motion_enabled())
+
+    def test_env_override_forces_false(self):
+        with patch.dict(os.environ, {"MD_REDUCED_MOTION": "0"}):
+            self.assertFalse(accessibility.reduced_motion_enabled())
+
+    def test_falls_through_when_env_unset(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MD_REDUCED_MOTION", None)
+            self.assertIsInstance(accessibility.reduced_motion_enabled(), bool)
+
+
+class ToastReducedMotionTests(unittest.TestCase):
+    def test_toast_fade_snaps_when_reduced_motion(self):
+        window = QWidget()
+        window.resize(400, 300)
+        window.show()
+        manager = ui_kit.ToastManager(window)
+        toast = manager.show("Hello", duration_ms=60000)
+        with patch.object(accessibility, "reduced_motion_enabled", return_value=True):
+            toast.fade_to(0.5)
+            self.assertAlmostEqual(toast._effect.opacity(), 0.5, places=2)
+            self.assertEqual(toast._fade.state(), toast._fade.State.Stopped)
+        manager.dismiss_all()
+        window.close()
+
+
+class FocusRingQssTests(unittest.TestCase):
+    def test_stylesheet_has_focus_rules_for_every_control_family(self):
+        css = theme.build_stylesheet("light")
+        required_selectors = [
+            "QPushButton:focus",
+            "QToolButton:focus",
+            "QCheckBox:focus",
+            "QRadioButton:focus",
+            'QFrame[card="true"][interactive="true"]:focus',
+            'QFrame[queueCard="true"]:focus',
+            'QFrame[historyCard="true"]:focus',
+            "QComboBox:focus",
+            "QTreeWidget:focus",
+            "QListWidget:focus",
+        ]
+        for selector in required_selectors:
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css, f"missing focus rule: {selector}")
+
+    def test_focus_rules_reference_accent(self):
+        css = theme.build_stylesheet("dark")
+        self.assertIn(":focus", css)
+        self.assertIn(THEMES["dark"]["accent"], css)
+
+
+class HighDpiPixmapTests(unittest.TestCase):
+    def test_pixmap_dpr_is_at_least_requested_scale(self):
+        pm = icons.pixmap("play", "#000000", 18, 2)
+        self.assertGreaterEqual(pm.devicePixelRatio(), 2.0)
+
+    def test_pixmap_dimensions_scale_with_dpr(self):
+        pm = icons.pixmap("play", "#000000", 18, 2)
+        self.assertEqual(pm.width(), int(18 * pm.devicePixelRatio()))
+
+    def test_device_pixel_ratio_override_is_respected(self):
+        with patch("PySide6.QtWidgets.QApplication.primaryScreen", return_value=None):
+            icons.pixmap.cache_clear()
+            pm = icons.pixmap("play", "#000000", 18, 2)
+            self.assertEqual(pm.devicePixelRatio(), 2.0)
+            icons.pixmap.cache_clear()
+
+
+class KeyboardShortcutTests(_QuietWindowTest):
+    def test_navigation_shortcuts_switch_pages(self):
+        for index, name in enumerate(
+            ("download", "queue", "history", "tools", "settings"), start=1,
+        ):
+            with self.subTest(page=name):
+                self.window._show_page("download")
+                self.window._show_page(name)
+                self.assertEqual(
+                    self.window.pages.currentIndex(),
+                    self.window._nav_rows[name],
+                )
+
+    def test_ctrl_n_focuses_url_box(self):
+        self.window._show_page("queue")
+        self.window._focus_url_box()
+        # focusWidget() reports the window's current focus target
+        # without requiring the window itself to be active, which
+        # offscreen never is. hasFocus() would always be False.
+        self.assertIs(self.window.focusWidget(), self.window.url_text)
+        self.assertEqual(
+            self.window.pages.currentIndex(),
+            self.window._nav_rows["download"],
+        )
+
+    def test_ctrl_d_focuses_download_button_when_enabled(self):
+        self.window.add_all_btn.setEnabled(True)
+        self.window._focus_download_button()
+        self.assertIs(self.window.focusWidget(), self.window.add_all_btn)
+
+    def test_escape_clears_queue_filter_first(self):
+        self.window._show_page("queue")
+        self.window.queue_widget.filter_edit.setText("abc")
+        self.window._escape_current_page()
+        self.assertEqual(self.window.queue_widget.filter_edit.text(), "")
+
+    def test_escape_clears_history_search(self):
+        self.window._show_page("history")
+        self.window.history_widget.search_edit.setText("abc")
+        self.window._escape_current_page()
+        self.assertEqual(self.window.history_widget.search_edit.text(), "")
+
+    def test_escape_clears_download_selection(self):
+        self.window._show_page("download")
+        self.window._selected_url = "https://example.test/v"
+        self.window._escape_current_page()
+        self.assertIsNone(self.window._selected_url)
+
+
+class InteractiveCardKeyboardTests(unittest.TestCase):
+    def test_card_emits_clicked_on_enter_key(self):
+        card = ui_kit.Card(interactive=True)
+        card.resize(200, 100)
+        received = []
+        card.clicked.connect(lambda: received.append(1))
+        QTest.keyPress(card, Qt.Key_Return)
+        self.assertEqual(received, [1])
+        card.deleteLater()
+
+    def test_card_emits_clicked_on_space_key(self):
+        card = ui_kit.Card(interactive=True)
+        card.resize(200, 100)
+        received = []
+        card.clicked.connect(lambda: received.append(1))
+        QTest.keyPress(card, Qt.Key_Space)
+        self.assertEqual(received, [1])
+        card.deleteLater()
+
+    def test_non_interactive_card_does_not_respond_to_keys(self):
+        card = ui_kit.Card(interactive=False)
+        card.resize(200, 100)
+        received = []
+        card.clicked.connect(lambda: received.append(1))
+        QTest.keyPress(card, Qt.Key_Return)
+        self.assertEqual(received, [])
+        card.deleteLater()
+
+    def test_interactive_card_is_tab_focusable(self):
+        card = ui_kit.Card(interactive=True)
+        self.assertEqual(card.focusPolicy(), Qt.StrongFocus)
+        card.deleteLater()
+
+
+# ===========================================================================
+# Schedule field commit — from test_ui_kit.py
+# ===========================================================================
+
+class ScheduleFieldCommitTests(_QuietWindowTest):
+    def setUp(self):
+        super().setUp()
+        self.edit = self.window.queue_widget.scheduled_start_edit
+        self.manager = self.window.queue_manager
+
+    def test_typing_does_not_commit_to_the_manager(self):
+        with patch.object(self.manager, "set_scheduled_start") as mock:
+            for partial in ("2", "22", "22:", "22:0"):
+                self.edit.setText(partial)
+        mock.assert_not_called()
+
+    def test_editing_finished_commits_a_valid_value(self):
+        self.edit.setText("22:00")
+        with patch.object(self.manager, "set_scheduled_start") as mock:
+            self.edit.editingFinished.emit()
+        mock.assert_called_once_with("22:00")
+
+    def test_editing_finished_skips_invalid_text(self):
+        self.edit.setText("22:")
+        with patch.object(self.manager, "set_scheduled_start") as mock:
+            self.edit.editingFinished.emit()
+        mock.assert_not_called()
+
+    def test_invalid_text_marks_the_field(self):
+        self.edit.setText("22:")
+        self.assertTrue(self.edit.property("invalid"))
+        self.edit.setText("22:00")
+        self.assertFalse(self.edit.property("invalid"))
+
+    def test_blank_text_is_valid_and_clears_the_border(self):
+        self.edit.setText("22:")
+        self.assertTrue(self.edit.property("invalid"))
+        self.edit.setText("")
+        self.assertFalse(self.edit.property("invalid"))
+
+    def test_load_scheduled_start_commits_even_invalid_values(self):
+        with patch.object(self.manager, "set_scheduled_start") as mock:
+            self.window.queue_widget.load_scheduled_start("22:")
+        mock.assert_called_once_with("22:")
+
+    def test_mirror_edit_commit_reaches_manager(self):
+        mirror = self.window.settings_schedule_edit
+        mirror.setText("23:30")
+        with patch.object(self.manager, "set_scheduled_start") as mock:
+            mirror.editingFinished.emit()
+        mock.assert_called_once_with("23:30")
+
+class AppUpdateTimestampTests(_QuietWindowTest):
+    """L26: last_app_update_check must be written only after a check
+    that actually completes — not on a failed network call."""
+
+    def test_timestamp_not_written_on_network_failure(self):
+        # Fresh window state.
+        self.window.settings.pop("last_app_update_check", None)
+        # Force the auto-check gate to be open (last-check far in past).
+        self.window.settings["last_app_update_check"] = ""
+        # Stub the check itself so on_error fires instead of on_done.
+        def boom(*a, **k):
+            raise RuntimeError("no network")
+        with patch("update_checker.run_in_background",
+                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_error("no network")):
+            self.window._maybe_auto_check_app_update()
+        self.assertNotIn(
+            "last_app_update_check",
+            {k: v for k, v in self.window.settings.items()
+             if k == "last_app_update_check" and v},
+            "last_app_update_check was written despite the check failing",
+        )
+
+    def test_timestamp_written_on_up_to_date(self):
+        self.window.settings["last_app_update_check"] = ""
+        with patch("update_checker.run_in_background",
+                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done({"status": "up_to_date"})):
+            self.window._maybe_auto_check_app_update()
+        self.assertTrue(self.window.settings.get("last_app_update_check"))
+
+    def test_timestamp_written_on_update_available(self):
+        self.window.settings["last_app_update_check"] = ""
+        with patch("update_checker.run_in_background",
+                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done(
+                       {"status": "update_available", "release": {"version": "9.9.9"}})):
+            self.window._maybe_auto_check_app_update()
+        self.assertTrue(self.window.settings.get("last_app_update_check"))
+
+    def test_timestamp_not_written_on_error_status(self):
+        """GitHub returns a 5xx; check_app_update converts it to
+        {"status": "error"} instead of raising."""
+        self.window.settings["last_app_update_check"] = ""
+        with patch("update_checker.run_in_background",
+                   side_effect=lambda fn, *a, on_done=None, on_error=None, **k: on_done(
+                       {"status": "error", "error": "GitHub API returned HTTP 503"})):
+            self.window._maybe_auto_check_app_update()
+        self.assertFalse(self.window.settings.get("last_app_update_check"))
+
+class SupportedSitesBannerTests(_QuietWindowTest):
+    def test_unsupported_failure_shows_banner_with_action(self):
+        from utils import list_yt_dlp_extractors
+        list_yt_dlp_extractors(force_fresh := True) if False else None  # noqa
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://not-a-real-site.example/v/1")
+        self.window._on_tab_check_complete(
+            "https://not-a-real-site.example/v/1",
+            {"valid": False, "error": "ERROR: Unsupported URL: https://not-a-real-site.example/v/1"},
+        )
+        self.assertIn("unsupported_url", self.window._banners)
+        banner = self.window._banners["unsupported_url"]
+        self.assertEqual(banner.level, "warning")
+        self.assertIn("not-a-real-site.example", banner.text_label.text())
+
+    def test_login_failure_shows_banner(self):
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v/1")
+        self.window._on_tab_check_complete(
+            "https://example.test/v/1",
+            {"valid": False, "error": "ERROR: Sign in to confirm you're not a bot"},
+        )
+        self.assertIn("login_required", self.window._banners)
+
+if __name__ == "__main__":
+    unittest.main()
