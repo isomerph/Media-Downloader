@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -716,6 +717,88 @@ class DownloadProfileNormalizationTests(unittest.TestCase):
         for key in ("quality", "height", "bitrate", "vbr", "selector",
                     "fps", "vcodec", "acodec", "format_id"):
             self.assertEqual(result["format"][key], "")
+
+# ===========================================================================
+# T7 gap: config backup/restore atomicity
+# ===========================================================================
+
+class ConfigBackupAtomicityTests(unittest.TestCase):
+    """backup_config and restore_config_backup must be atomic: a crash
+    mid-copy must never leave a torn backup (or a torn restored config).
+    Both use the tmp-then-replace dance so a failure leaves the
+    previous file intact."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._orig_config = persistence.CONFIG_PATH
+        self._orig_backup = persistence.CONFIG_BACKUP_PATH
+        persistence.CONFIG_PATH = Path(self._tmp.name) / "config.json"
+        persistence.CONFIG_BACKUP_PATH = Path(self._tmp.name) / "config.backup.json"
+
+    def tearDown(self):
+        persistence.CONFIG_PATH = self._orig_config
+        persistence.CONFIG_BACKUP_PATH = self._orig_backup
+        self._tmp.cleanup()
+
+    def test_backup_no_source_returns_false(self):
+        self.assertFalse(persistence.backup_config())
+
+    def test_backup_creates_backup_file(self):
+        persistence.CONFIG_PATH.write_text('{"a": 1}', encoding="utf-8")
+        self.assertTrue(persistence.backup_config())
+        self.assertEqual(
+            persistence.CONFIG_BACKUP_PATH.read_text(encoding="utf-8"),
+            '{"a": 1}',
+        )
+
+    def test_backup_failure_does_not_touch_existing_backup(self):
+        """A failed copy must leave the previous backup intact - a
+        half-written backup would be worse than no backup at all."""
+        persistence.CONFIG_BACKUP_PATH.write_text('{"old": true}', encoding="utf-8")
+        persistence.CONFIG_PATH.write_text('{"new": true}', encoding="utf-8")
+
+        with patch("persistence.shutil.copy2", side_effect=OSError("disk full")):
+            self.assertFalse(persistence.backup_config())
+
+        self.assertEqual(
+            persistence.CONFIG_BACKUP_PATH.read_text(encoding="utf-8"),
+            '{"old": true}',
+        )
+
+    def test_backup_cleans_up_tmp_on_failure(self):
+        persistence.CONFIG_PATH.write_text('{"a": 1}', encoding="utf-8")
+        with patch("persistence.shutil.copy2", side_effect=OSError("disk full")):
+            persistence.backup_config()
+        tmp = persistence.CONFIG_BACKUP_PATH.with_name(
+            persistence.CONFIG_BACKUP_PATH.name + ".tmp"
+        )
+        self.assertFalse(tmp.exists())
+
+    def test_restore_no_backup_returns_false(self):
+        self.assertFalse(persistence.restore_config_backup())
+
+    def test_restore_replaces_config(self):
+        persistence.CONFIG_BACKUP_PATH.write_text('{"restored": true}', encoding="utf-8")
+        persistence.CONFIG_PATH.write_text('{"current": true}', encoding="utf-8")
+        self.assertTrue(persistence.restore_config_backup())
+        self.assertEqual(
+            persistence.CONFIG_PATH.read_text(encoding="utf-8"),
+            '{"restored": true}',
+        )
+
+    def test_restore_failure_leaves_config_intact(self):
+        """A failed restore must leave the current config in place -
+        the user's settings survive a failed rollback attempt."""
+        persistence.CONFIG_BACKUP_PATH.write_text('{"restored": true}', encoding="utf-8")
+        persistence.CONFIG_PATH.write_text('{"current": true}', encoding="utf-8")
+
+        with patch("persistence.shutil.copy2", side_effect=OSError("disk full")):
+            self.assertFalse(persistence.restore_config_backup())
+
+        self.assertEqual(
+            persistence.CONFIG_PATH.read_text(encoding="utf-8"),
+            '{"current": true}',
+        )
 
 if __name__ == "__main__":
     unittest.main()

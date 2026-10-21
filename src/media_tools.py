@@ -1624,9 +1624,13 @@ class MetadataEditorDialog(QDialog):
             for field, edit in self.metadata_edits.items()
         }
         merged = {**preserved, **{key: value for key, value in values.items() if value}}
+        # L13c: iterate _fields() (which translates label at call time)
+        # rather than METADATA_FIELDS directly. The raw tuple holds
+        # English labels frozen at import; the preview would show them
+        # even when every other label in the dialog is translated.
         lines = [
-            f"{label}: {merged[field]}"
-            for field, _tag_name, label in METADATA_FIELDS
+            f"{translated_label}: {merged[field]}"
+            for field, translated_label, _tag_name in self._fields()
             if merged.get(field)
         ]
         if not self.preserve_metadata_check.isChecked():

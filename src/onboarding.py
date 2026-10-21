@@ -75,6 +75,11 @@ class FirstRunWizard(QDialog):
 
         self.pages.currentChanged.connect(self._update_buttons)
         self._update_buttons()
+        # L10: defensive deleteLater for symmetry with the other dialogs.
+        # Only runs once per process today, but a future "reset first-run
+        # wizard from Settings" flow would leak one wizard per reset
+        # without this.
+        self.finished.connect(self.deleteLater)
 
     # ------------------------------------------------------------------
     # Pages

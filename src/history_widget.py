@@ -313,8 +313,15 @@ class HistoryWidget(QWidget):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(8)
+        # L13b: header labels must go through tr() so a language change
+        # after startup (or a loaded .qm translator) updates them.
+        # Hardcoded English was frozen at widget-build time and never
+        # re-translated.
         self.tree.setHeaderLabels([
-            "Title", "Website", "Date/Time", "Size", "Format", "Status", "Verified", "Location",
+            tr("Title", "HistoryWidget"), tr("Website", "HistoryWidget"),
+            tr("Date/Time", "HistoryWidget"), tr("Size", "HistoryWidget"),
+            tr("Format", "HistoryWidget"), tr("Status", "HistoryWidget"),
+            tr("Verified", "HistoryWidget"), tr("Location", "HistoryWidget"),
         ])
         self.tree.setColumnWidth(0, 220)
         self.tree.setAlternatingRowColors(True)

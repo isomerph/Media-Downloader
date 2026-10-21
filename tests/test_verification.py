@@ -19,7 +19,6 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 import media_tools
 import persistence
 from queue_manager import QueueManager
-import queue_manager
 
 class VerificationRulesTests(unittest.TestCase):
     def test_settings_are_normalized(self):
@@ -509,27 +508,26 @@ class VerificationFailureNotRetriedTests(unittest.TestCase):
 
     def test_verification_failure_does_not_schedule_an_auto_retry(self):
         """End-to-end: the retry timer is the concrete thing that would
-        re-download the file. Intercepting QTimer.singleShot on the
-        queue_manager module is how the existing
-        AutoRetryRespectsRetryableTests detect it, so this reuses that
-        pattern."""
+        re-download the file.
+
+        T3: this test previously patched QTimer.singleShot, but
+        _complete_download's retry path (via _schedule_retry) uses
+        timer.start() on a QTimer instance, not QTimer.singleShot.
+        Patching singleShot therefore observed nothing and the test
+        passed trivially even when a retry WAS scheduled.
+
+        Assert directly on manager._retry_timers, which is the
+        registry _schedule_retry populates - the authoritative
+        "is a retry queued for this item" signal."""
         manager, item_id = self._setup_verifying_item()
-        scheduled = []
-
-        def capture_single_shot(ms, callback):
-            scheduled.append((ms, callback))
-
-        with patch.object(queue_manager, "QTimer") as timer_cls, \
-             patch("persistence.update_stats"):
-            timer_cls.singleShot = capture_single_shot
+        with patch("persistence.update_stats"):
             manager._on_verified(
                 item_id, 5.0,
                 {"available": True, "ok": False,
                  "error": "timeout waiting for the next segment"},
             )
-
-        self.assertEqual(
-            scheduled, [],
+        self.assertNotIn(
+            item_id, manager._retry_timers,
             "verification failure scheduled an auto-retry; the "
             "category_override is not being honoured",
         )

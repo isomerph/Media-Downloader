@@ -181,7 +181,11 @@ class LoginBrowserDialog(QDialog):
         self.save_btn.clicked.connect(self._save_as_profile)
         btn_row.addWidget(self.save_btn)
         layout.addLayout(btn_row)
-
+        # L10: defer-free on close. The dialog is parented to
+        # OptionsPanel and re-opened from the same button every time -
+        # without this, every login session leaves a dead child QDialog
+        # under the panel for the life of the process.
+        self.finished.connect(self.deleteLater)
 
     def closeEvent(self, event) -> None:
         """M16: clear the profile's cookies when the dialog closes.

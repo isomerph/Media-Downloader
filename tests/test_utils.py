@@ -1463,6 +1463,128 @@ class CookieProfileExpiryTests(unittest.TestCase):
             })
         self.assertIsNone(info)
 
+# ===========================================================================
+# T7 gaps: extractor hostname inference and updater rollback
+# ===========================================================================
+
+class ExtractorHostnameTests(unittest.TestCase):
+    """_extractor_hostname parses a yt-dlp _VALID_URL regex to pull out
+    the site's hostname for the site-support hint and the Supported
+    Sites filter."""
+
+    def test_extracts_primary_hostname(self):
+        from utils import _extractor_hostname
+        # yt-dlp patterns embed the hostname as escaped dots; the
+        # longest match is the primary domain.
+        result = _extractor_hostname(r"https?://(?:www\.)?youtube\.com/watch")
+        self.assertIn("youtube.com", result)
+
+    def test_returns_empty_for_non_hostname_pattern(self):
+        from utils import _extractor_hostname
+        self.assertEqual(_extractor_hostname(""), "")
+        self.assertEqual(_extractor_hostname(r"^[0-9]+$"), "")
+
+    def test_unescapes_backslash_dots(self):
+        from utils import _extractor_hostname
+        result = _extractor_hostname(r"https?://example\.com/x")
+        self.assertIn(".", result)
+        self.assertNotIn("\\.", result)
+
+    def test_lowercases_result(self):
+        from utils import _extractor_hostname
+        result = _extractor_hostname(r"https?://YouTube\.Com/x")
+        self.assertEqual(result, result.lower())
+
+
+class UpdateRollbackTests(unittest.TestCase):
+    """A failure mid-extraction during an app self-update must roll
+    back every file that was already overwritten, so the app is left
+    runnable rather than half-updated."""
+
+    def _build_zip(self, path: Path, files: dict) -> bytes:
+        import zipfile
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        return path.read_bytes()
+
+    def test_extraction_failure_restores_overwritten_files(self):
+        import utils
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "app"
+            app_dir.mkdir()
+            original_main = app_dir / "main.py"
+            original_main.write_text("original content", encoding="utf-8")
+            untouched = app_dir / "untouched.py"
+            untouched.write_text("untouched content", encoding="utf-8")
+
+            zip_bytes = self._build_zip(Path(tmp) / "u.zip", {
+                "main.py": "new content",         # would overwrite
+                "broken.py": "new broken content",  # triggers failure
+            })
+
+            class FakeResponse:
+                def __init__(self, data):
+                    self._data = data
+                    self._pos = 0
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n):
+                    end = min(self._pos + n, len(self._data))
+                    chunk = self._data[self._pos:end]
+                    self._pos = end
+                    return chunk
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            class FakeOpener:
+                def open(self, url, timeout=None):
+                    return FakeResponse(zip_bytes)
+
+            # Fail extraction on the SECOND file. Using RuntimeError
+            # (rather than OSError / PermissionError) bypasses the
+            # inner "stage for later" handler and hits the outer
+            # except, which is the rollback path.
+            original_open = zipfile.ZipFile.open
+            calls = [0]
+            def failing_open(self, name, mode="r", pwd=None,
+                             *, force_zip64=False):
+                calls[0] += 1
+                if calls[0] == 2:
+                    raise RuntimeError("simulated extraction failure")
+                return original_open(self, name, mode, pwd,
+                                     force_zip64=force_zip64)
+
+            with patch("utils._is_trusted_release_host", return_value=True), \
+                 patch("utils.build_proxy_opener", return_value=FakeOpener()), \
+                 patch.object(zipfile.ZipFile, "open", failing_open):
+                ok, message = utils.download_and_apply_app_update(
+                    "https://github.com/x/y/releases/download/v1/update.zip",
+                    str(app_dir),
+                )
+
+            self.assertFalse(ok)
+            self.assertIn("rollback", message.lower())
+            # The overwritten file was restored from backup.
+            self.assertEqual(original_main.read_text(encoding="utf-8"),
+                             "original content")
+            # The untouched file is still there.
+            self.assertEqual(untouched.read_text(encoding="utf-8"),
+                             "untouched content")
+            # The half-extracted second file is not present as a
+            # truncated stub.
+            self.assertFalse((app_dir / "broken.py").exists())
+
+    def test_refuses_untrusted_asset_host(self):
+        import utils
+        ok, message = utils.download_and_apply_app_update(
+            "https://evil.example/update.zip", "/tmp/x",
+        )
+        self.assertFalse(ok)
+        self.assertIn("not a recognized GitHub release host", message)
 
 if __name__ == "__main__":
     unittest.main()

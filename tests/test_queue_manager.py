@@ -1175,5 +1175,142 @@ class TitleReservationFalseCollisionTests(unittest.TestCase):
             )
             self.assertIn("Song (1)", outtmpl)
 
+# ===========================================================================
+# T7 gaps: recent additions that lacked direct test coverage
+# ===========================================================================
+
+class LogSafeTests(unittest.TestCase):
+    """_log_safe is the redaction helper used by every log line that
+    might carry a private item's title or file path."""
+
+    def test_public_item_returns_value_unchanged(self):
+        from queue_manager import _log_safe
+        self.assertEqual(_log_safe({"private": False}, "hello"), "hello")
+        self.assertEqual(_log_safe({}, "hello"), "hello")
+        self.assertEqual(_log_safe(None, "hello"), "hello")
+
+    def test_private_item_redacts_the_value(self):
+        from queue_manager import _log_safe
+        self.assertEqual(_log_safe({"private": True}, "secret title"), "<private>")
+        self.assertEqual(_log_safe({"private": True}, "/home/user/.private/x.mp4"),
+                         "<private>")
+
+    def test_empty_value_returns_empty_or_marker(self):
+        from queue_manager import _log_safe
+        self.assertEqual(_log_safe({}, ""), "")
+        self.assertEqual(_log_safe({"private": True}, ""), "<private>")
+
+
+class PartialCleanupSafetyTests(unittest.TestCase):
+    """_clear_partial_download_files must refuse to delete anything when
+    it can't safely anchor the pattern to this item's title, and must
+    honour the item's recorded file_path when present (even if the
+    outtmpl has no %(title)s)."""
+
+    def _make_manager(self):
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        manager._start_worker = lambda iid: None
+        return manager
+
+    def test_refuses_when_outtmpl_has_no_title_and_no_file_path(self):
+        """An outtmpl like "%(id)s.%(ext)s" has no title anchor. The
+        cleanup code must refuse to guess and leave disk alone - a
+        naive glob would delete every .part in the folder."""
+        manager = self._make_manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            item_id = manager.enqueue(
+                "https://x.test/v",
+                {"outtmpl": "%(id)s.%(ext)s"},
+                title="Example",
+                folder=str(folder),
+                auto_start=False,
+            )
+            # Plant two unrelated .part files that a careless glob
+            # would happily delete.
+            a = folder / "other-video.mp4.part"
+            b = folder / "unrelated.mp4.part"
+            a.write_text("data", encoding="utf-8")
+            b.write_text("data", encoding="utf-8")
+
+            manager.cleanup_partial_files(item_id)
+
+            # The safety guard skipped the cleanup entirely.
+            self.assertTrue(a.exists())
+            self.assertTrue(b.exists())
+
+    def test_removes_partials_when_title_anchored(self):
+        manager = self._make_manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            item_id = manager.enqueue(
+                "https://x.test/v",
+                {"outtmpl": "%(title)s.%(ext)s"},
+                title="Example",
+                folder=str(folder),
+                auto_start=False,
+            )
+            # The partial that belongs to this item.
+            partial = folder / "Example.mp4.part"
+            partial.write_text("partial", encoding="utf-8")
+            # An unrelated complete file that must NOT be removed.
+            keep = folder / "Other.mp4"
+            keep.write_text("done", encoding="utf-8")
+
+            manager.cleanup_partial_files(item_id)
+
+            self.assertFalse(partial.exists())
+            self.assertTrue(keep.exists())
+
+    def test_uses_file_path_when_template_has_no_title(self):
+        """An unanchored template is fine when file_path is set - the
+        path IS the anchor. Verify the fallback path works."""
+        manager = self._make_manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            item_id = manager.enqueue(
+                "https://x.test/v",
+                {"outtmpl": "%(id)s.%(ext)s"},
+                title="Example",
+                folder=str(folder),
+                auto_start=False,
+            )
+            manager.queue_items[item_id]["file_path"] = str(folder / "video.mp4")
+            partial = folder / "video.mp4.part"
+            partial.write_text("partial", encoding="utf-8")
+
+            manager.cleanup_partial_files(item_id)
+
+            self.assertFalse(partial.exists())
+
+
+class RestoreScheduleKickTests(unittest.TestCase):
+    """restore_schedule_target must call _try_start_next unconditionally,
+    so a fired pin (past datetime) starts queued work regardless of
+    what the caller does afterwards. This is belt-and-braces for the
+    already-fired-schedule case."""
+
+    def test_restore_schedule_target_always_kicks_scheduler(self):
+        manager = QueueManager()
+        manager.max_concurrent = 1
+        manager._start_worker = lambda iid: None
+        manager.enqueue("https://x.test/v", {}, "Example", ".", auto_start=False)
+
+        with patch.object(manager, "_try_start_next") as kick:
+            manager.restore_schedule_target("2020-01-01T00:00:00")
+
+        kick.assert_called_once()
+
+    def test_restore_schedule_target_kicks_even_on_malformed_input(self):
+        """The malformed branch skips the target override but still
+        runs the scheduler, because whatever pin is currently in
+        effect should be re-evaluated."""
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        with patch.object(manager, "_try_start_next") as kick:
+            manager.restore_schedule_target("not-a-datetime")
+        kick.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()
