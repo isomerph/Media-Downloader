@@ -425,5 +425,76 @@ class Aria2AdapterImportGuardTests(unittest.TestCase):
         with patch.object(workers, "Aria2cProgressFD", None):
             workers._install_aria2c_progress_adapter()  # must not raise
 
+class PostprocessorPauseBehaviorTests(unittest.TestCase):
+    """C.11: _postprocessor_hook fires at every PP step boundary and
+    honours the pause flag by raising PauseException. This is what
+    makes "pause takes effect after post-processing" work.
+
+    It CANNOT interrupt a running FFmpeg subprocess - the hook only
+    fires between steps - so pause latency equals the remaining
+    runtime of the current step. That's a documented yt-dlp limitation,
+    not an app bug, and the UI tells the user via the
+    "Pausing... (after post-processing)" status."""
+
+    def _worker(self, *, pause=False, cancel=False):
+        import threading
+        from workers import DownloadWorker
+        cancel_event = threading.Event()
+        if cancel:
+            cancel_event.set()
+        return DownloadWorker(
+            "item1", "https://x.test/v", {},
+            cancel_event, lambda: pause,
+        )
+
+    def test_pause_raises_on_started_boundary(self):
+        from workers import PauseException
+        worker = self._worker(pause=True)
+        with self.assertRaises(PauseException):
+            worker._postprocessor_hook({"status": "started"})
+
+    def test_pause_raises_on_finished_boundary(self):
+        from workers import PauseException
+        worker = self._worker(pause=True)
+        with self.assertRaises(PauseException):
+            worker._postprocessor_hook({"status": "finished"})
+
+    def test_cancel_wins_over_pause(self):
+        """If both flags are set, cancel takes priority - the item is
+        being abandoned, not paused."""
+        from utils import CancelledError
+        worker = self._worker(pause=True, cancel=True)
+        with self.assertRaises(CancelledError):
+            worker._postprocessor_hook({"status": "started"})
+
+    def test_no_raise_without_flags(self):
+        worker = self._worker()
+        # Must not raise on a "started" step.
+        worker._postprocessor_hook({"status": "started"})
+
+    def test_finished_step_emits_postprocessor_progress(self):
+        worker = self._worker()
+        received = []
+        worker.signals.postprocessor_progress.connect(
+            lambda iid, d: received.append((iid, d)),
+        )
+        worker._postprocessor_hook({
+            "status": "finished",
+            "info_dict": {"filepath": "/tmp/x.mp4"},
+        })
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0][0], "item1")
+
+    def test_started_step_does_not_emit_progress(self):
+        """Only finished steps are forwarded - a started event carries
+        no useful data for the UI (no final filepath)."""
+        worker = self._worker()
+        received = []
+        worker.signals.postprocessor_progress.connect(
+            lambda iid, d: received.append((iid, d)),
+        )
+        worker._postprocessor_hook({"status": "started"})
+        self.assertEqual(received, [])
+
 if __name__ == "__main__":
     unittest.main()

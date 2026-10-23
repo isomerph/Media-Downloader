@@ -61,6 +61,17 @@ def translated_error_text(error_info: dict) -> tuple:
             ),
         ),
 
+        # Item 8: stalled-download category.
+        "stalled": (
+            tr("Download Stalled", "ErrorCategories"),
+            tr(
+                "The download stopped making progress for too long. "
+                "Retrying usually resolves a stalled connection - "
+                "partial data is kept so the retry resumes where it "
+                "left off.", "ErrorCategories",
+            ),
+        ),
+
         "unknown": (
             tr("Unknown Error", "ErrorCategories"),
             tr("An unexpected error occurred. Check the log for details.", "ErrorCategories"),

@@ -62,6 +62,13 @@ def _status_display(item: dict) -> str:
         kind = override[0] if isinstance(override, tuple) else override
         if kind == "pausing":
             return tr("Pausing...", "QueueWidget")
+        # C.11: distinct message for pause-during-post-processing.
+        # The pause is set but won't take effect until the running
+        # FFmpeg step finishes; without this the user sees the same
+        # "Pausing..." during a 30-second merge as during a chunk
+        # download, and assumes the pause button is broken.
+        if kind == "pausing_after_pp":
+            return tr("Pausing... (after post-processing)", "QueueWidget")
         if kind == "canceling":
             return tr("Canceling...", "QueueWidget")
         if kind == "processing":
@@ -223,6 +230,10 @@ class QueueItemCard(QFrame):
         site = item.get("website") or ""
         if site and site != "Unknown":
             meta_parts.append(site)
+        # Item 6: surface a format-fallback warning inline. Shown as a
+        # distinct part so it doesn't get lost among the progress stats.
+        if item.get("format_warning"):
+            meta_parts.append(f"\u26a0 {item['format_warning']}")
         if status in ("Downloading", "Verifying"):
             speed = item.get("speed")
             if speed:
@@ -463,6 +474,8 @@ class QueueGroupHeader(QFrame):
 
 class QueueWidget(QWidget):
     open_folder_requested = Signal(str)
+    # Item 47: emitted from the More menu with a format string.
+    report_export_requested = Signal(str)
 
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
@@ -565,7 +578,9 @@ class QueueWidget(QWidget):
         self.scheduled_start_edit.setFixedWidth(60)
         self.scheduled_start_edit.setPlaceholderText(tr("HH:MM", "QueueWidget"))
         self.scheduled_start_edit.setToolTip(tr(
-            "HH:MM (optional) - leave blank to start immediately",
+            "HH:MM (optional) - leave blank to start immediately.\n"
+            "Recurring: append 'daily', 'weekdays', 'weekend', or a "
+            "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
             "QueueWidget",
         ))
         # R8: validate on every keystroke for the red-border feedback,
@@ -616,6 +631,21 @@ class QueueWidget(QWidget):
         more_menu = QMenu(more_btn)
         more_menu.addAction(tr("Retry Failed", "QueueWidget"), self._retry_all_failed)
         more_menu.addAction(tr("Remove Failed", "QueueWidget"), self._remove_all_failed)
+        # Item 47: report export hooks into a new signal the widget
+        # doesn't own; main.py connects it to _export_queue_report.
+        more_menu.addSeparator()
+        more_menu.addAction(
+            tr("Export report (JSON)...", "QueueWidget"),
+            lambda: self.report_export_requested.emit("json"),
+        )
+        more_menu.addAction(
+            tr("Export report (CSV)...", "QueueWidget"),
+            lambda: self.report_export_requested.emit("csv"),
+        )
+        more_menu.addAction(
+            tr("Export report (HTML)...", "QueueWidget"),
+            lambda: self.report_export_requested.emit("html"),
+        )
         more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
         bulk.addStretch(1)
@@ -810,12 +840,16 @@ class QueueWidget(QWidget):
         self.scheduled_start_edit.style().polish(self.scheduled_start_edit)
         self.scheduled_start_edit.setToolTip(
             tr(
-                "Not a valid time. Use HH:MM, or clear the field to "
-                "disable scheduling.", "QueueWidget",
+                "Not a valid schedule. Use HH:MM, or HH:MM followed by "
+                "daily / weekdays / weekend / a comma-separated day list "
+                "(e.g. '22:00 daily').",
+                "QueueWidget",
             )
             if invalid else
             tr(
-                "HH:MM (optional) - leave blank to start immediately",
+                "HH:MM (optional) - leave blank to start immediately.\n"
+                "Recurring: append 'daily', 'weekdays', 'weekend', or a "
+                "comma-separated day list (mon,wed,fri).",
                 "QueueWidget",
             )
         )

@@ -163,18 +163,24 @@ class VideoTabWidget(QWidget):
             self.playlist_scope_label.setVisible(False)
             return
 
-        info = result["info"]
+        # Every key accessed below is always present on a real
+        # check_link_status result. `.get()` defaults keep a partial
+        # result (tests, a hand-built dict, a check that aborts before
+        # the sample extract) from crashing the entire Download page,
+        # and render identically for real results because the keys
+        # exist with real values in that path.
+        info = result.get("info") or {}
         lines = []
         lines.append(f"Type: {result.get('url_type', 'video')}")
-        if result["is_playlist"]:
+        if result.get("is_playlist"):
             lines.append(f"Playlist: {info.get('title', 'Unknown')}")
             lines.append(f"Uploader: {info.get('uploader', 'Unknown')}")
-            lines.append(f"Playlist ID: {result['playlist_id'] or 'Unknown'}")
-            lines.append(f"Website: {result['website']}")
-            lines.append(f"Videos in playlist: {result['playlist_count']}")
-            if result["total_duration"]:
+            lines.append(f"Playlist ID: {result.get('playlist_id') or 'Unknown'}")
+            lines.append(f"Website: {result.get('website') or 'Unknown'}")
+            lines.append(f"Videos in playlist: {result.get('playlist_count', 0)}")
+            if result.get("total_duration"):
                 lines.append(f"Total duration: {format_duration(result['total_duration'])}")
-            if result["first_titles"]:
+            if result.get("first_titles"):
                 lines.append("First videos:")
                 for title in result["first_titles"]:
                     lines.append(f"  \u2022 {title}")
@@ -188,15 +194,28 @@ class VideoTabWidget(QWidget):
             lines.append(f"Uploader: {info.get('uploader', 'Unknown')}")
             lines.append(f"Duration: {info.get('duration_string') or format_duration(info.get('duration'))}")
             lines.append(f"Views: {format_count(info.get('view_count'))}")
-            lines.append(f"Likes: {format_count(result['like_count'])}")
-            lines.append(f"Upload date: {format_upload_date(result['upload_date'])}")
-            lines.append(f"Video ID: {result['video_id'] or 'Unknown'}")
-            lines.append(f"Website: {result['website']}")
+            # M-follow-up: `check_link_status` always sets these keys,
+            # but a synthetic result dict (tests, a future caller that
+            # builds a result by hand, a check that aborts before the
+            # sample extract) doesn't have to. Direct `[...]` access
+            # here used to crash the entire Download page on a minimal
+            # dict; `.get()` degrades gracefully - format_count(None)
+            # and format_upload_date(None) both return "Unknown", so
+            # the display is identical for real results.
+            lines.append(f"Likes: {format_count(result.get('like_count'))}")
+            lines.append(f"Upload date: {format_upload_date(result.get('upload_date'))}")
+            lines.append(f"Video ID: {result.get('video_id') or 'Unknown'}")
+            lines.append(f"Website: {result.get('website') or 'Unknown'}")
+            # Item 18: hint the chapter count if present so the user
+            # knows to look at the Chapters tab in Link Info.
+            _chapters = info.get("chapters") or []
+            if _chapters:
+                lines.append(f"Chapters: {len(_chapters)}")
             self.playlist_scope_label.setVisible(False)
 
-        if result["resolutions"]:
+        if result.get("resolutions"):
             lines.append(f"Available resolutions: {', '.join(f'{r}p' for r in result['resolutions'])}")
-        if result["audio_formats"]:
+        if result.get("audio_formats"):
             lines.append(
                 "Available audio qualities: "
                 + ", ".join(audio_label(f) for f in result["audio_formats"])
@@ -268,7 +287,9 @@ class VideoTabWidget(QWidget):
                         combo.setCurrentText(current)
                 else:
                     self.quality_label.setText(tr("Resolution:", "VideoTab"))
-                    values = ["Best"] + [f"{r}p" for r in result["resolutions"]]
+                    values = ["Best"] + [
+                        f"{r}p" for r in (result.get("resolutions") or [])
+                    ]
                     combo.clear()
                     combo.addItems(values)
                     if current not in values:
@@ -279,7 +300,9 @@ class VideoTabWidget(QWidget):
                 self.audio_format_map = {}
             else:
                 self.quality_label.setText(tr("Audio quality:", "VideoTab"))
-                self.audio_format_map = build_audio_format_map(result["audio_formats"])
+                self.audio_format_map = build_audio_format_map(
+                    result.get("audio_formats") or []
+                )
                 self.video_format_map = {}
                 values = list(self.audio_format_map.keys()) or ["Best available"]
                 combo.clear()
@@ -300,7 +323,9 @@ class VideoTabWidget(QWidget):
             return False
         if not self.check_result or not self.check_result.get("valid"):
             return False
-        values = ["Best"] + [f"{r}p" for r in self.check_result["resolutions"]]
+        values = ["Best"] + [
+            f"{r}p" for r in (self.check_result.get("resolutions") or [])
+        ]
         self.quality_combo.blockSignals(True)
         self.quality_combo.setCurrentText(pick_quality_for_target(values, target))
         self.quality_combo.blockSignals(False)
@@ -410,7 +435,10 @@ class VideoTabWidget(QWidget):
                 size = estimate_video_size(formats, self.quality_combo.currentText())
         else:
             fmt_id = self.audio_format_map.get(self.quality_combo.currentText())
-            chosen = next((f for f in result["audio_formats"] if f.get("format_id") == fmt_id), None)
+            chosen = next(
+                (f for f in (result.get("audio_formats") or []) if f.get("format_id") == fmt_id),
+                None,
+            )
             size = (chosen.get("filesize") or chosen.get("filesize_approx")) if chosen else None
 
         self.size_label.setText(f"Estimated size: {format_size(size)}")

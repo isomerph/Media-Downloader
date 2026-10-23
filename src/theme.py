@@ -122,13 +122,22 @@ def _write_assets(theme_name: str) -> dict:
     return urls
 
 
-def build_stylesheet(theme_name: str) -> str:
+def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     t = THEMES[theme_name]
     font = _font_family()
     a = _write_assets(theme_name)
     lv = level_colors(theme_name)
     rs, rm, rl = RADIUS["sm"], RADIUS["md"], RADIUS["lg"]
-    pt = FONT_PT
+    # Item 13: font-size scaling. When the scale is exactly 1.0 the
+    # raw FONT_PT dict is used verbatim, so the generated QSS is
+    # byte-identical to what it was before this feature existed -
+    # existing golden-file / snapshot style tests stay stable.
+    # Fractional values round to 2 decimal places, which is more than
+    # enough precision for pt sizes in a QSS sheet.
+    if font_scale == 1.0:
+        pt = FONT_PT
+    else:
+        pt = {k: round(v * font_scale, 2) for k, v in FONT_PT.items()}
 
     def level_rules(kind: str) -> str:
         return "\n".join(

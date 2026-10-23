@@ -800,5 +800,333 @@ class ConfigBackupAtomicityTests(unittest.TestCase):
             '{"current": true}',
         )
 
+# ===========================================================================
+# Items 8, 9, 10: new settings round-trip
+# ===========================================================================
+
+class NewSettingsValidationTests(unittest.TestCase):
+    """Defaults and clamping for the settings added by items 8-10."""
+
+    def test_stall_timeout_defaults_to_90(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({})["stall_timeout_seconds"], 90,
+        )
+
+    def test_stall_timeout_clamped(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"stall_timeout_seconds": 10})[
+                "stall_timeout_seconds"
+            ],
+            90,  # falls back to default; below the min
+        )
+        self.assertEqual(
+            validate_settings({"stall_timeout_seconds": 1000})[
+                "stall_timeout_seconds"
+            ],
+            90,
+        )
+
+    def test_retry_stalled_defaults_true(self):
+        from persistence import validate_settings
+        self.assertTrue(validate_settings({})["retry_stalled"])
+
+    def test_retry_stalled_false_accepted(self):
+        from persistence import validate_settings
+        self.assertFalse(
+            validate_settings({"retry_stalled": False})["retry_stalled"],
+        )
+
+    def test_network_controls_default_empty(self):
+        from persistence import validate_settings
+        result = validate_settings({})
+        self.assertEqual(result["referer"], "")
+        self.assertEqual(result["custom_headers"], "")
+        self.assertEqual(result["force_ip_mode"], "auto")
+        self.assertEqual(result["source_address"], "")
+
+    def test_network_controls_round_trip(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "referer": "https://example.test/",
+            "custom_headers": "Accept-Language: en-US",
+            "force_ip_mode": "ipv6",
+            "source_address": "::1",
+        })
+        self.assertEqual(result["referer"], "https://example.test/")
+        self.assertEqual(result["custom_headers"], "Accept-Language: en-US")
+        self.assertEqual(result["force_ip_mode"], "ipv6")
+        self.assertEqual(result["source_address"], "::1")
+
+    def test_invalid_force_ip_mode_falls_back_to_auto(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"force_ip_mode": "ipv7"})["force_ip_mode"],
+            "auto",
+        )
+
+    def test_concurrent_fragment_defaults_to_4(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({})["concurrent_fragment_downloads"], 4,
+        )
+
+    def test_concurrent_fragment_round_trips(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"concurrent_fragment_downloads": 8})[
+                "concurrent_fragment_downloads"
+            ],
+            8,
+        )
+
+
+class RefererSecretFilterTests(unittest.TestCase):
+    """Item 9: the Referer is treated as credential-bearing for the
+    _scrub_download_settings filter, because referer URLs sometimes
+    carry user/session tokens in the path/query."""
+
+    def test_referer_removed_from_download_settings(self):
+        from persistence import _scrub_download_settings
+        settings = {
+            "panel": {
+                "referer": "https://example.test/u/SESSION_ID/page",
+                "media_type": "video",
+            },
+        }
+        scrubbed = _scrub_download_settings(settings)
+        self.assertNotIn("referer", scrubbed["panel"])
+        self.assertEqual(scrubbed["panel"]["media_type"], "video")
+
+    def test_custom_headers_removed_from_download_settings(self):
+        from persistence import _scrub_download_settings
+        settings = {
+            "panel": {
+                "custom_headers": "Authorization: Bearer secret",
+                "media_type": "video",
+            },
+        }
+        scrubbed = _scrub_download_settings(settings)
+        self.assertNotIn("custom_headers", scrubbed["panel"])
+
+# ===========================================================================
+# T1: download archive round-trip
+# ===========================================================================
+
+class DownloadArchivePersistenceTests(unittest.TestCase):
+    def test_defaults_off(self):
+        from persistence import validate_settings
+        result = validate_settings({})
+        self.assertFalse(result["download_archive_enabled"])
+        self.assertEqual(result["download_archive_path"], "")
+
+    def test_enabled_and_path_round_trip(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "download_archive_enabled": True,
+            "download_archive_path": "/home/user/.ytdlp_gui_archive.txt",
+        })
+        self.assertTrue(result["download_archive_enabled"])
+        self.assertEqual(
+            result["download_archive_path"],
+            "/home/user/.ytdlp_gui_archive.txt",
+        )
+
+    def test_path_accepts_empty(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "download_archive_enabled": True,
+            "download_archive_path": "",
+        })
+        self.assertTrue(result["download_archive_enabled"])
+        self.assertEqual(result["download_archive_path"], "")
+
+# ===========================================================================
+# Item 13: font-scale validation
+# ===========================================================================
+
+class FontScaleValidationTests(unittest.TestCase):
+    def test_default_is_100(self):
+        from persistence import validate_settings
+        self.assertEqual(validate_settings({})["ui_font_scale"], 100)
+
+    def test_all_four_valid_values_accepted(self):
+        from persistence import validate_settings
+        for pct in (90, 100, 115, 130):
+            with self.subTest(pct=pct):
+                self.assertEqual(
+                    validate_settings({"ui_font_scale": pct})["ui_font_scale"],
+                    pct,
+                )
+
+    def test_out_of_whitelist_falls_back(self):
+        """A value inside _int_field's min/max (90..130) but not one of
+        the four offered by the combo must fall back to 100."""
+        from persistence import validate_settings
+        for bad in (95, 105, 110, 120, 125):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    validate_settings({"ui_font_scale": bad})["ui_font_scale"],
+                    100,
+                )
+
+    def test_out_of_range_falls_back(self):
+        from persistence import validate_settings
+        for bad in (50, 200, -10, 0):
+            with self.subTest(bad=bad):
+                self.assertEqual(
+                    validate_settings({"ui_font_scale": bad})["ui_font_scale"],
+                    100,
+                )
+
+    def test_string_value_falls_back(self):
+        """_int_field rejects non-int; the combo always writes ints,
+        so a string in the file is a hand-edit and 100 is the right
+        fallback."""
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"ui_font_scale": "115"})["ui_font_scale"],
+            100,
+        )
+
+# ===========================================================================
+# Items 19-22: new metadata settings
+# ===========================================================================
+
+class MediaInfoSettingsValidationTests(unittest.TestCase):
+    def test_thumbnail_format_default(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({})["thumbnail_format"], "Original",
+        )
+
+    def test_thumbnail_format_accepts_valid(self):
+        from persistence import validate_settings
+        for fmt in ("Original", "JPG", "PNG"):
+            with self.subTest(fmt=fmt):
+                self.assertEqual(
+                    validate_settings({"thumbnail_format": fmt})["thumbnail_format"],
+                    fmt,
+                )
+
+    def test_thumbnail_format_rejects_invalid(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"thumbnail_format": "webp"})["thumbnail_format"],
+            "Original",
+        )
+
+    def test_subtitle_delivery_default(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({})["subtitle_delivery_mode"], "sidecar",
+        )
+
+    def test_subtitle_delivery_accepts_valid(self):
+        from persistence import validate_settings
+        for mode in ("sidecar", "embed", "burn_in"):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    validate_settings({"subtitle_delivery_mode": mode})[
+                        "subtitle_delivery_mode"
+                    ],
+                    mode,
+                )
+
+    def test_old_embed_subs_true_migrates_to_embed(self):
+        """Backward compat: a pre-update settings file has only
+        "embed_subs": True. It must load as "embed" so existing users
+        don't lose their embed preference."""
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"embed_subs": True})["subtitle_delivery_mode"],
+            "embed",
+        )
+
+    def test_old_embed_subs_false_migrates_to_sidecar(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"embed_subs": False})["subtitle_delivery_mode"],
+            "sidecar",
+        )
+
+    def test_explicit_mode_overrides_old_bool(self):
+        """When both are present, the new enum wins."""
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({
+                "embed_subs": True,
+                "subtitle_delivery_mode": "burn_in",
+            })["subtitle_delivery_mode"],
+            "burn_in",
+        )
+
+    def test_comments_default_off(self):
+        from persistence import validate_settings
+        self.assertFalse(validate_settings({})["save_comments"])
+
+    def test_write_infojson_default_off(self):
+        from persistence import validate_settings
+        self.assertFalse(validate_settings({})["write_infojson"])
+
+    def test_write_description_default_off(self):
+        from persistence import validate_settings
+        self.assertFalse(validate_settings({})["write_description"])
+
+    def test_metadata_settings_round_trip(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "thumbnail_format": "PNG",
+            "subtitle_delivery_mode": "burn_in",
+            "save_comments": True,
+            "write_infojson": True,
+            "write_description": True,
+        })
+        self.assertEqual(result["thumbnail_format"], "PNG")
+        self.assertEqual(result["subtitle_delivery_mode"], "burn_in")
+        self.assertTrue(result["save_comments"])
+        self.assertTrue(result["write_infojson"])
+        self.assertTrue(result["write_description"])
+
+class CategorizationAndAuxSettingsTests(unittest.TestCase):
+    def test_categorization_defaults(self):
+        from persistence import validate_settings
+        result = validate_settings({})
+        self.assertFalse(result["categorize_enabled"])
+        self.assertEqual(result["category_folder_music"], "Music")
+        self.assertEqual(result["category_folder_podcast"], "Podcasts")
+        self.assertEqual(result["category_folder_tutorial"], "Tutorials")
+        self.assertEqual(result["category_folder_other"], "Other")
+
+    def test_categorization_round_trip(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "categorize_enabled": True,
+            "category_folder_music": "Tunes",
+            "category_folder_podcast": "Shows",
+        })
+        self.assertTrue(result["categorize_enabled"])
+        self.assertEqual(result["category_folder_music"], "Tunes")
+        self.assertEqual(result["category_folder_podcast"], "Shows")
+
+    def test_aux_subfolders_default_off(self):
+        from persistence import validate_settings
+        result = validate_settings({})
+        for key in ("subtitle", "thumbnail", "infojson", "description"):
+            self.assertFalse(result[f"aux_subfolder_{key}"])
+
+    def test_aux_subfolders_round_trip(self):
+        from persistence import validate_settings
+        result = validate_settings({
+            "aux_subfolder_subtitle": True,
+            "aux_subfolder_thumbnail": True,
+            "aux_subfolder_infojson": False,
+            "aux_subfolder_description": False,
+        })
+        self.assertTrue(result["aux_subfolder_subtitle"])
+        self.assertTrue(result["aux_subfolder_thumbnail"])
+        self.assertFalse(result["aux_subfolder_infojson"])
+
 if __name__ == "__main__":
     unittest.main()

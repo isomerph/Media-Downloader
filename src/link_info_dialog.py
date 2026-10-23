@@ -110,6 +110,13 @@ class LinkInfoDialog(QDialog):
         self.tabs.addTab(self._build_formats_tab(), tr("Formats", "LinkInfoDialog"))
         self.tabs.addTab(self._build_audio_tab(), tr("Audio", "LinkInfoDialog"))
         self.tabs.addTab(self._build_subtitles_tab(), tr("Subtitles", "LinkInfoDialog"))
+        # Item 18: only add the Chapters tab when the extractor
+        # actually reported chapters. A video without chapter markers
+        # has nothing to preview, and an empty tab is noise.
+        if (self.result.get("info") or {}).get("chapters"):
+            self.tabs.addTab(
+                self._build_chapters_tab(), tr("Chapters", "LinkInfoDialog"),
+            )
 
         layout.addWidget(self.tabs, 1)
 
@@ -274,6 +281,73 @@ class LinkInfoDialog(QDialog):
         for lang in langs:
             list_widget.addItem(QListWidgetItem(lang))
         host_layout.addWidget(list_widget, 1)
+        return host
+
+    def _build_chapters_tab(self) -> QWidget:
+        """Item 18: preview the chapter list before download.
+
+        The extractor reports chapters as a list of dicts with
+        start_time / end_time / title. Duration is derived here (the
+        extractor doesn't always provide one). If the split_chapters
+        option is enabled at download time, each chapter becomes its
+        own output file; this tab is the preview of what that would
+        produce."""
+        chapters = (self.result.get("info") or {}).get("chapters") or []
+        host = QWidget()
+        host_layout = QVBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+
+        if not chapters:
+            host_layout.addWidget(_muted(tr(
+                "This link has no chapter markers.",
+                "LinkInfoDialog",
+            )))
+            return host
+
+        host_layout.addWidget(_muted(tr(
+            "Chapter markers reported by the extractor. Enable "
+            "\u201cSplit into separate files by chapter\u201d in "
+            "Advanced options to produce one file per chapter.",
+            "LinkInfoDialog",
+        )))
+
+        table = QTableWidget(len(chapters), 4)
+        table.setHorizontalHeaderLabels([
+            tr("#", "LinkInfoDialog"),
+            tr("Title", "LinkInfoDialog"),
+            tr("Start", "LinkInfoDialog"),
+            tr("Duration", "LinkInfoDialog"),
+        ])
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setAlternatingRowColors(True)
+        table.verticalHeader().setVisible(False)
+        table.setColumnWidth(0, 40)
+        table.setColumnWidth(1, 400)
+        table.horizontalHeader().setStretchLastSection(True)
+
+        for r, ch in enumerate(chapters):
+            start = ch.get("start_time")
+            end = ch.get("end_time")
+            duration = None
+            try:
+                if start is not None and end is not None:
+                    duration = max(0.0, float(end) - float(start))
+            except (TypeError, ValueError):
+                duration = None
+            title = (ch.get("title") or "").strip() or tr(
+                "(untitled)", "LinkInfoDialog",
+            )
+            values = [
+                str(r + 1),
+                title,
+                format_duration(start) if start is not None else "\u2014",
+                format_duration(duration) if duration is not None else "\u2014",
+            ]
+            for c, value in enumerate(values):
+                table.setItem(r, c, QTableWidgetItem(value))
+
+        host_layout.addWidget(table, 1)
         return host
 
     def _build_footer(self, layout: QVBoxLayout) -> None:

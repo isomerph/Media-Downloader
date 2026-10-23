@@ -366,6 +366,64 @@ class CookieProfileDeletionTests(unittest.TestCase):
             dialog.close()
             dialog.deleteLater()
 
+# ===========================================================================
+# Item 17: login-success color follows the palette
+# ===========================================================================
+
+class LoginSuccessColorTests(unittest.TestCase):
+    """Item 17: the "logged in" hint used to hardcode #146C2E, which
+    matched the light theme's success green but became illegible on
+    the dark theme's surface. It now reads from ui_kit.palette()."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from browser_login import webengine_available
+        except ImportError as error:
+            raise unittest.SkipTest(f"browser_login not importable: {error}")
+        if not webengine_available():
+            raise unittest.SkipTest("QtWebEngine is not installed")
+
+    def test_no_hardcoded_success_greens_in_login_browser(self):
+        """The two specific hex values from the bug report must not
+        appear as literals in the LoginBrowserDialog source.
+
+        This is a guard against a regression to the pre-fix code, not
+        a general-purpose grep: the test is scoped to the class that
+        sets the stylesheet, so unrelated literals elsewhere in the
+        module can't trigger it."""
+        import inspect
+        from browser_login import LoginBrowserDialog
+        source = inspect.getsource(LoginBrowserDialog)
+        self.assertNotIn("#146C2E", source)
+        self.assertNotIn("#6DD58C", source)
+
+    def test_success_color_follows_theme(self):
+        """The success-color accessor returns whatever the current
+        palette declares, in both themes."""
+        import ui_kit
+        from browser_login import LoginBrowserDialog
+        try:
+            dialog = LoginBrowserDialog()
+        except Exception as error:  # noqa: BLE001
+            self.skipTest(f"could not instantiate LoginBrowserDialog: {error}")
+        try:
+            ui_kit.set_theme("light")
+            self.assertEqual(dialog._success_color(), ui_kit.palette()["success"])
+            ui_kit.set_theme("dark")
+            self.assertEqual(dialog._success_color(), ui_kit.palette()["success"])
+        finally:
+            ui_kit.set_theme("light")
+            from PySide6.QtCore import QCoreApplication, QEvent
+            page = getattr(dialog, "page", None)
+            if page is not None:
+                page.deleteLater()
+            view = getattr(dialog, "view", None)
+            if view is not None:
+                view.deleteLater()
+            dialog.close()
+            dialog.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 if __name__ == "__main__":
     unittest.main()

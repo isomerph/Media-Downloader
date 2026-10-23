@@ -191,6 +191,16 @@ _CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
         "segment not found",
     )),
 
+    # -- Stalled: our own synthetic error text from
+    # queue_manager._check_for_stalls. Matched only against the exact
+    # phrasing we emit, so a yt-dlp error that happens to contain the
+    # word "stall" doesn't get misclassified. Placed BEFORE the
+    # generic "timeout" and "network" rules because a stall is a
+    # distinct retry decision from either of those.
+    ("stalled", True, (
+        "download stalled for more than",
+    )),
+
     # -- Timeout: transient.
     ("timeout", True, (
         "timed out", "timeout", "time-out",
@@ -488,6 +498,24 @@ def find_bundled_ffmpeg() -> Optional[str]:
 
 def find_bundled_ffprobe() -> Optional[str]:
     return _bundled_binary("ffprobe")
+
+def find_ffmpeg() -> Optional[str]:
+    """Locate an ffmpeg binary - bundled copy first, then PATH.
+
+    Same precedence as find_aria2c(): a bundled/portable binary beats
+    whatever the system PATH happens to resolve to. Used by the audio
+    and video processing pipelines, which should not have to import a
+    UI-adjacent module (media_tools) just to locate a binary.
+
+    media_tools.find_ffmpeg has its own copy of this exact logic and
+    predates this helper. Both are correct and both work; the
+    duplication is left in place because consolidating them would be
+    an unrelated change with its own risk surface.
+    """
+    bundled = find_bundled_ffmpeg()
+    if bundled:
+        return bundled
+    return shutil.which("ffmpeg")
 
 def find_bundled_deno() -> Optional[str]:
     """Path to a Deno executable (bundled or on PATH), or None."""
@@ -1048,6 +1076,28 @@ def detect_url_type(url: str, info: Optional[dict] = None) -> str:
     if host.endswith("twitch.tv") and path.count("/") <= 1:
         return "channel"
     return "video"
+
+def build_channel_tab_url(url: str, tab: str) -> str:
+    """Build a URL for a specific channel tab.
+
+    tab is one of: "videos" (default), "shorts", "streams" (live).
+
+    Works for /@handle, /channel/UCxxx, /c/Name, /user/name - all the
+    URL shapes yt-dlp accepts as channel roots. Strips any existing
+    tab suffix first so switching back and forth doesn't accumulate
+    path segments, then appends the requested one.
+    """
+    parsed = urlparse(url)
+    path = parsed.path.rstrip("/")
+    for suffix in ("/videos", "/shorts", "/streams", "/live", "/featured"):
+        if path.endswith(suffix):
+            path = path[:-len(suffix)]
+            break
+    if tab and tab not in ("videos", ""):
+        path = f"{path}/{tab}"
+    else:
+        path = f"{path}/videos"
+    return parsed._replace(path=path).geturl()
 
 def _is_http_url(url: str) -> bool:
     """True when `url` is a well-formed http:// or https:// URL.
@@ -2636,6 +2686,34 @@ def parse_language_list(text: str) -> list:
 def format_language_list(codes) -> str:
     return ",".join(codes)
 
+def parse_custom_headers(text: str) -> dict:
+    """Parse a user-entered "Header: value" list into a dict.
+
+    One header per line; blank lines and lines without a colon are
+    silently ignored (this is a settings field, not a config file -
+    making a user dismiss a modal dialog for a typo'd header line
+    would be hostile). Duplicate header names: last one wins, which
+    matches how HTTP request builders typically merge.
+
+    Example:
+
+        User-Agent: MyCustomUA
+        Accept-Language: en-US,en;q=0.9
+        Referer: https://example.test/
+
+    Returns {} for empty input. Never raises.
+    """
+    headers: dict = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        name = name.strip()
+        value = value.strip()
+        if name and value:
+            headers[name] = value
+    return headers
 
 def source_audio_family(fmt: Optional[dict]) -> Optional[str]:
     """Codec family ('aac', 'opus', 'vorbis', 'flac', 'mp3', 'wav') of a
@@ -3031,7 +3109,8 @@ def dedupe_audio_formats(audio_formats: list) -> list:
 def video_format_selector(quality_value: str, fps: Optional[int] = None,
                            vcodec_label: Optional[str] = None,
                            acodec_label: Optional[str] = None,
-                           max_vbr: Optional[int] = None) -> str:
+                           max_vbr: Optional[int] = None,
+                           max_size_bytes: Optional[int] = None) -> str:
     """Builds a yt-dlp format-selector string for Simple-mode video
     downloads. fps/vcodec_label/acodec_label are the friendly filter
     dropdowns next to the Resolution combo (video_tab.py) - each is
@@ -3060,6 +3139,12 @@ def video_format_selector(quality_value: str, fps: Optional[int] = None,
     field is guaranteed present. Same for the "vcodec^=" / "acodec^="
     prefixes, which the surrounding bestvideo / bestaudio selectors
     guarantee are always present.
+    max_size_bytes, when set, adds a filesize_approx<=?N clause to both
+    the video side and the combined fallback. Same reasoning as fps/vbr:
+    a stream whose size is unknown passes the filter, because refusing
+    to download anything is worse than a download that might exceed the
+    cap. When that "unknown size" case fires, the caller should warn the
+    user - see utils.pick_format_under_size.
     """
     height = None
     if quality_value and quality_value != "Best":
@@ -3080,6 +3165,16 @@ def video_format_selector(quality_value: str, fps: Optional[int] = None,
         # <=? : "at most N, or unknown" - see docstring.
         video_clauses.append(f"vbr<=?{int(max_vbr)}")
         audio_clauses.append(f"vbr<=?{int(max_vbr)}")
+    if max_size_bytes:
+        # Same "at most N, or unknown" rule as fps/vbr. A known size
+        # over the cap is excluded; an unknown size passes through
+        # because refusing to download anything is worse than
+        # downloading a stream that might exceed the cap. The caller
+        # (pick_format_under_size / main._on_tab_check_complete)
+        # warns the user when the cap couldn't be enforced.
+        size_clause = f"filesize_approx<=?{int(max_size_bytes)}"
+        video_clauses.append(size_clause)
+        audio_clauses.append(size_clause)
     vcodec_prefix = VCODEC_SELECTOR_PREFIX.get(vcodec_label or "")
     if vcodec_prefix:
         video_clauses.append(f"vcodec^={vcodec_prefix}")
@@ -3093,6 +3188,110 @@ def video_format_selector(quality_value: str, fps: Optional[int] = None,
     fallback_part = "best" + ("[" + "][".join(audio_clauses) + "]" if audio_clauses else "")
     return f"{video_part}+{audio_part}/{fallback_part}"
 
+def pick_format_under_size(formats: list,
+                            max_size_bytes: Optional[int]) -> dict:
+    """Pick the highest-quality video format whose *estimated total*
+    size (video + best available audio, or a combined stream's own size)
+    fits under max_size_bytes.
+
+    Returns a dict with:
+
+        format_id        chosen format id, or None when nothing fits
+        needs_audio      True when the caller must add "+bestaudio"
+        estimated_size   bytes, or 0 when unknown
+        cap_enforced     True when every contributing size was known
+        warning          "" on success, else a short user-facing string
+
+    Policy notes:
+
+      * Best-to-worst by height, then fps, then tbr. A 4K stream that
+        doesn't fit falls to 1440p, then 1080p, and so on.
+
+      * A candidate whose size is *unknown* is treated as fitting (with
+        cap_enforced=False and a warning), because yt-dlp's own size
+        estimates are sometimes missing and refusing to download anything
+        is worse than downloading a stream that *might* exceed the cap.
+
+      * Returns format_id=None (with a warning) when no candidate fits.
+        The caller is expected to surface the warning to the user rather
+        than silently downloading something over the cap.
+    """
+    if not max_size_bytes:
+        return {
+            "format_id": None, "needs_audio": False,
+            "estimated_size": 0, "cap_enforced": True, "warning": "",
+        }
+
+    video_formats = [
+        f for f in formats
+        if f.get("vcodec") not in (None, "none") and f.get("height")
+    ]
+    if not video_formats:
+        return {
+            "format_id": None, "needs_audio": False,
+            "estimated_size": 0, "cap_enforced": False,
+            "warning": "No video formats available to cap.",
+        }
+
+    video_formats.sort(key=lambda f: (
+        -(f.get("height") or 0),
+        -(f.get("fps") or 0),
+        -(f.get("tbr") or f.get("vbr") or 0),
+    ))
+
+    audio_formats = [
+        f for f in formats
+        if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")
+    ]
+    best_audio_size = max(
+        (f.get("filesize") or f.get("filesize_approx") or 0
+         for f in audio_formats),
+        default=0,
+    )
+
+    for fmt in video_formats:
+        has_audio = fmt.get("acodec") not in (None, "none")
+        v_size = fmt.get("filesize") or fmt.get("filesize_approx") or 0
+
+        if v_size == 0:
+            # Unknown size: include, but flag that the cap isn't enforced.
+            return {
+                "format_id": fmt["format_id"],
+                "needs_audio": not has_audio,
+                "estimated_size": 0, "cap_enforced": False,
+                "warning": (
+                    "Some formats have no size information; the size "
+                    "cap may not be enforced."
+                ),
+            }
+
+        if has_audio:
+            total = v_size
+            cap_enforced = True
+        else:
+            total = v_size + best_audio_size
+            cap_enforced = best_audio_size > 0
+
+        if total <= max_size_bytes:
+            return {
+                "format_id": fmt["format_id"],
+                "needs_audio": not has_audio,
+                "estimated_size": total,
+                "cap_enforced": cap_enforced,
+                "warning": "" if cap_enforced else (
+                    "The selected format's size is an estimate; the "
+                    "actual download may exceed the cap."
+                ),
+            }
+
+    return {
+        "format_id": None, "needs_audio": False,
+        "estimated_size": 0, "cap_enforced": False,
+        "warning": (
+            "No format fits under the requested size cap; the download "
+            "may exceed it."
+        ),
+    }
 
 def available_video_bitrate_values(formats: list) -> list:
     """Distinct video bitrates in kb/s, ordered from highest to lowest."""
@@ -3220,6 +3419,8 @@ def build_format_explorer_rows(formats: list) -> list:
             continue  # a handful of sites list "storyboard"/metadata-only entries with neither
         row_type = "video_audio" if (has_video and has_audio) else ("video" if has_video else "audio")
         height = f.get("height")
+        tbr = f.get("tbr") or f.get("vbr") or f.get("abr")
+        filesize = f.get("filesize") or f.get("filesize_approx")
         rows.append({
             "format_id": f.get("format_id", ""),
             "type": row_type,
@@ -3230,11 +3431,22 @@ def build_format_explorer_rows(formats: list) -> list:
             "vcodec": simplify_vcodec(vcodec) if has_video else "\u2014",
             "acodec": ({"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3",
                         "flac": "FLAC", "wav": "WAV"}.get(source_audio_family(f)) or "\u2014") if has_audio else "\u2014",
-            "bitrate": format_bitrate(f.get("tbr") or f.get("vbr") or f.get("abr")) or "—",
-            "size": format_size(f.get("filesize") or f.get("filesize_approx")),
+            "bitrate": format_bitrate(tbr) or "—",
+            "bitrate_kbps": int(tbr) if tbr else 0,
+            "size": format_size(filesize),
+            "size_bytes": int(filesize) if filesize else 0,
             "hdr": is_hdr_format(f) if has_video else False,
             "container": (f.get("ext") or "").upper() or "—",
             "needs_audio": has_video and not has_audio,
+            # Item 7: audio details previously only visible in
+            # LinkInfoDialog; the Format Explorer now surfaces them too
+            # so a user picking a specific audio-only stream can see
+            # its channel count and sample rate without leaving the
+            # dialog.
+            "channels": f.get("audio_channels") if has_audio else None,
+            "sample_rate": (
+                (f.get("asr") or f.get("sample_rate")) if has_audio else None
+            ),
         })
     rows.sort(key=lambda r: (
         {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
@@ -3338,15 +3550,24 @@ def free_disk_bytes(folder) -> Optional[int]:
 
 
 def resolve_download_folder(base_folder: Path, folder_structure: str, website: str,
-                             media_type: str, subdirectory_extractor: bool = False) -> Path:
+                             media_type: str, subdirectory_extractor: bool = False,
+                             category_folder: str = "") -> Path:
     """Compute the actual destination folder for a single (non-playlist)
-    download given the chosen auto-organize mode. Playlist downloads
-    are handled separately by resolve_playlist_folder().
+    download given the chosen auto-organize mode.
+
+    Playlist downloads are handled separately by resolve_playlist_folder().
 
     subdirectory_extractor nests everything under a per-site folder
     first (Downloads/YouTube/...), independent of folder_structure. If
     folder_structure is already "By website" this is skipped to avoid
     nesting the same website folder twice.
+
+    Item 51: `category_folder` (when non-empty) is appended last so a
+    download lands at Downloads/<website>/<subtype>/<category>/. It's
+    applied after all other structural rules so the category forms the
+    innermost segment - that's what a user browsing to a category
+    expects (all videos in Downloads/Videos/Music, not
+    Downloads/Music/Videos).
     """
     root = base_folder
     if subdirectory_extractor:
@@ -3354,27 +3575,42 @@ def resolve_download_folder(base_folder: Path, folder_structure: str, website: s
 
     if folder_structure == "By type (Videos/Audio)":
         sub = "Audio" if media_type == "audio" else "Videos"
-        return root / sub
-    if folder_structure == "By website" and not subdirectory_extractor:
-        return root / sanitize_filename(website or "Unknown")
+        root = root / sub
+    elif folder_structure == "By website" and not subdirectory_extractor:
+        root = root / sanitize_filename(website or "Unknown")
+
+    if category_folder:
+        root = root / sanitize_filename(category_folder)
     return root
 
 
 def resolve_playlist_folder(base_folder: Path, playlist_title: str, website: str,
                              subdirectory_extractor: bool = False,
-                             subdirectory_playlist_title: bool = True) -> Path:
-    """Destination folder for a playlist's entries. Both layers are
-    independently toggleable - Seal calls these SUBDIRECTORY_EXTRACTOR
-    and SUBDIRECTORY_PLAYLIST_TITLE:
+                             subdirectory_playlist_title: bool = True,
+                             category_folder: str = "") -> Path:
+    """Destination folder for a playlist's entries.
+
+    Both layers are independently toggleable - Seal calls these
+    SUBDIRECTORY_EXTRACTOR and SUBDIRECTORY_PLAYLIST_TITLE:
 
       extractor=False, playlist=True  -> Downloads/My Playlist/
       extractor=True,  playlist=True  -> Downloads/YouTube/My Playlist/
       extractor=True,  playlist=False -> Downloads/YouTube/
       extractor=False, playlist=False -> Downloads/  (flat, no grouping)
+
+    Item 51: `category_folder` (when non-empty) is inserted BEFORE the
+    playlist title so a whole playlist groups under its category:
+
+      .../Playlists/<category>/<playlist_title>/
+
+    A playlist of music tracks lands under
+    Downloads/Music/My Album/ rather than Downloads/My Album/Music/.
     """
     root = base_folder
     if subdirectory_extractor:
         root = root / sanitize_filename(website or "Unknown")
+    if category_folder:
+        root = root / sanitize_filename(category_folder)
     if subdirectory_playlist_title:
         root = root / sanitize_filename(playlist_title or "Playlist")
     return root
@@ -3394,6 +3630,228 @@ def cookie_options_from_profile(profile: dict) -> dict:
         browser_profile = profile.get("browser_profile") or None
         return {"cookiesfrombrowser": (browser, browser_profile)}
     return {}
+
+
+
+# ---------------------------------------------------------------------------
+# Item 51: content categorisation
+# ---------------------------------------------------------------------------
+
+# Keyword sets used by detect_content_category() when the extractor
+# doesn't report an explicit category. Deliberately small and
+# lowercase - a false positive just routes a download to "Other"
+# instead of "Music", which is recoverable; a false negative is not.
+# The extractor's own `categories`/`category` field is preferred when
+# available.
+# C1: keyword lists are matched with \b word-boundary regexes, not
+# substring `in`. The old substring match scored false positives on:
+#
+#   "ost"    in "Most popular tips", "Post office hours"
+#   "single" in "Single player game"
+#   "ep."    in "step." (as part of "step by step")
+#
+# Substring matching meant a cooking video called "Most popular tips"
+# went to the Music folder. Word-boundary matching eliminates the
+# inside-a-word cases ("Most", "Post", "step") without needing to
+# enumerate every affix.
+#
+# "single" is additionally dropped entirely: even \bsingle\b matches
+# "Single player game", which is not a music signal at all. The loss
+# is that a title like "Taylor Swift - new single" no longer
+# auto-classifies as music unless another keyword fires; a false
+# negative (goes to "Other" folder) is much cheaper than a false
+# positive (a game review goes to the Music folder).
+#
+# Trailing spaces / periods in the old list ("learn ", "ep.",
+# " feat. ") were there to prevent substring matches; word
+# boundaries handle that more precisely, so those are now bare
+# words. "feat." and "ft." both match with \bfeat\b / \bft\b
+# (word char followed by non-word period or space is a boundary).
+# C5: "ep" and "ft" used to be bare keywords here. Bare word-boundary
+# matching made both fire in contexts where the word is a completely
+# different thing:
+#
+#   * "ep"  matches "New EP" (a music release) and "Debut EP", routing
+#           them to Podcasts. Podcast episode-number titles use a
+#           different shape ("Ep. 42", "Ep 12") - a bare "ep" is far
+#           more likely to be a music EP.
+#   * "ft"  matches "6 ft tall shelf" (a measurement), routing it to
+#           Music. Featuring credits use a period ("ft. Drake") or the
+#           spelled-out "feat" - a bare "ft" with no period is far
+#           more likely to be a feet measurement.
+#
+# Both are now matched via the contextual patterns below instead of
+# via this tuple. The "feat" keyword here still covers spelled-out
+# featuring credits ("feat. Drake", "feat Drake"), and the "episode"
+# keyword still covers spelled-out episode titles.
+_MUSIC_KEYWORDS = (
+    "official audio", "official video", "music video", "lyric video",
+    "lyrics video", "feat", "remix", "remastered",
+    "album", "soundtrack", "ost",
+)
+_PODCAST_KEYWORDS = (
+    "episode", "podcast", "interview", "talk show", "conversation",
+)
+_TUTORIAL_KEYWORDS = (
+    "how to", "tutorial", "guide", "walkthrough", "step by step",
+    "masterclass", "course", "lesson", "learn", "explainer",
+)
+
+# Contextual patterns for words that are too ambiguous to match on
+# their own. Each pattern is applied to the RAW (non-lowercased)
+# title, because two of them rely on case to disambiguate.
+#
+#   * `\bft\.[\s(]+[A-Z]` — featuring credit. Requires the period
+#     (distinguishes "Artist ft. Drake" from "6 ft tall") AND a
+#     following capital letter (the featured artist's name,
+#     distinguished from a lowercase measurement adjective such as
+#     "tall"). "6 Ft. Tall Shelf" (title-case measurement) is the
+#     one residual false positive this pattern still permits; it is
+#     far rarer than lowercase "6 ft tall" and the consequence
+#     (misfiled into Music/) is minor. "Artist ft. drake" (all
+#     lowercase) falls through, but so does any case-stripped
+#     measurement, so at least one of the two competing interpretations
+#     is always chosen consistently.
+#
+#   * `\bnew\s+single\b(?!...)` — music-release phrasing. The
+#     negative lookahead filters out the game-context false
+#     positive ("new single player mode", "new single game") that
+#     was the reason C2 dropped bare "single" in the first place.
+#
+#   * `\(\s*single\s*\)` — parenthesised music tag ("Song (Single)",
+#     "Track ( single )"). Parenthesised tags are essentially never
+#     used for game genres, so this needs no lookahead.
+_CONTEXTUAL_MUSIC_PATTERNS = (
+    re.compile(r"\bft\.[\s(]+[A-Z]"),
+    re.compile(
+        r"\bnew\s+single\b"
+        r"(?!\s*-?\s*(?:player|mode|game|track|piece|family|story|"
+        r"unit|lane|row|home|room|core|thread|task|page|file|"
+        r"source|seat|sign|line))",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\(\s*single\s*\)", re.IGNORECASE),
+)
+
+# Podcast episode-number pattern. Requires a digit after the "ep" or
+# "ep." so it matches "Ep. 42", "ep 12", "EP 5" but not "New EP",
+# "Debut EP", "step. by step" (which wouldn't match anyway).
+_CONTEXTUAL_PODCAST_PATTERNS = (
+    re.compile(r"\b[Ee][Pp]\.?\s*\d"),
+)
+
+
+def _contextual_match(raw_title: str, patterns: tuple) -> bool:
+    """True when any of the compiled regex `patterns` matches
+    `raw_title`. Used for the ambiguous keywords handled above,
+    where matching the *shape* the word appears in is what
+    distinguishes the correct category from a false positive."""
+    for pattern in patterns:
+        if pattern.search(raw_title):
+            return True
+    return False
+
+
+def detect_content_category(info: Optional[dict]) -> str:
+    """Return one of CONTENT_CATEGORIES ("music", "podcast",
+    "tutorial", "other") for a yt-dlp info dict.
+
+    Preference order:
+
+      1. The extractor's own `categories` / `category` field - the
+         most reliable signal because the site itself declared it.
+      2. Title-based keyword match for music and tutorials. These
+         keywords are strong: "Official music video" almost never
+         appears in a podcast.
+      3. Duration heuristic for podcasts: a >=30-minute video without
+         music/tutorial keywords and with "episode" / "podcast" in the
+         title is a podcast. A >=30-minute video with no other signal
+         is more likely a podcast than anything else - the alternative
+         is "other", which is what a first-time user would prefer to
+         see when they've watched a 45-minute interview.
+      4. "other" as the catch-all.
+
+    Never raises. Returns "other" for None or empty input.
+    """
+    if not info:
+        return "other"
+    # Extractor-reported category wins outright.
+    raw_category = (
+        info.get("categories") or info.get("category") or ""
+    )
+    if isinstance(raw_category, list):
+        category_text = " ".join(str(c) for c in raw_category).lower()
+    else:
+        category_text = str(raw_category).lower()
+
+    if category_text:
+        if "music" in category_text:
+            return "music"
+        if "podcast" in category_text:
+            return "podcast"
+        if "education" in category_text or "tutorial" in category_text:
+            return "tutorial"
+
+    # Contextual patterns need the original case to distinguish, e.g.,
+    # "ft. Drake" (featuring credit) from "ft. tall" (measurement), so
+    # keep both the raw title and a lowercased version.
+    raw_title = info.get("title") or ""
+    title = raw_title.lower()
+    if title:
+        if (_keyword_match(title, _MUSIC_KEYWORDS)
+                or _contextual_match(raw_title, _CONTEXTUAL_MUSIC_PATTERNS)):
+            return "music"
+        if _keyword_match(title, _TUTORIAL_KEYWORDS):
+            return "tutorial"
+        if (_keyword_match(title, _PODCAST_KEYWORDS)
+                or _contextual_match(raw_title, _CONTEXTUAL_PODCAST_PATTERNS)):
+            return "podcast"
+
+    # C2: a bare long duration is NOT a podcast signal. A 2-hour
+    # movie, documentary, or livestream used to fall into this branch
+    # and land under Podcasts/. Only classify as podcast when there's
+    # an additional hint beyond duration - a podcast-related word in
+    # the title (already checked above), the uploader, the channel,
+    # or the beginning of the description. Otherwise the file goes
+    # to Other/ where the user can move it (or rename their Other
+    # folder in Settings → Downloads) without an unexpected trip
+    # through the Podcasts/ folder first.
+    try:
+        duration = float(info.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    if duration >= 1800:  # 30 minutes
+        # Cheap concatenation of the three fields a podcast would
+        # plausibly name itself in. Description is capped so a huge
+        # metadata blob doesn't dominate the match cost.
+        combined = " ".join([
+            (info.get("uploader") or ""),
+            (info.get("channel") or ""),
+            (info.get("description") or "")[:200],
+        ]).lower()
+        if combined and _keyword_match(
+            combined, ("podcast", "episode", "radio show", "talk show"),
+        ):
+            return "podcast"
+
+    return "other"
+
+
+def _keyword_match(text: str, keywords: tuple) -> bool:
+    """Case-insensitive word-boundary match for any keyword.
+
+    Callers pass already-lowercased text. Each keyword is compiled as
+    \\b<keyword>\\b, so "ost" matches "The OST" but not "Most" or
+    "Post". Multi-word phrases work: "how to" matches "How to bake"
+    but not "show total".
+    """
+    for kw in keywords:
+        if re.search(r"\b" + re.escape(kw) + r"\b", text):
+            return True
+    return False
+
+
+
 # ---------------------------------------------------------------------------
 # Supported-sites diagnostics (added with the Supported Sites dialog)
 #
@@ -3422,6 +3880,7 @@ _EXTRACTOR_HOSTNAME_RE = re.compile(
     r"(?:[a-z0-9-]+(?:\\.|\.))+[a-z]{2,}",
     re.IGNORECASE,
 )
+
 
 
 def _extractor_hostname(url_pattern: str) -> str:

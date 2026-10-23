@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
     QMessageBox, QFormLayout, QLineEdit, QComboBox, QFileDialog, QScrollArea,
     QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
-    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication,
+    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication, QCheckBox,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -31,7 +31,8 @@ from constants import (
 from utils import (
     run_diagnostic_checks, cookie_profile_expiry_info, parse_language_list,
     build_format_explorer_rows, format_selector_for_row, preview_url, normalize_url,
-    validate_url, detect_url_type, normalize_host_rule,
+    validate_url, detect_url_type, normalize_host_rule, build_channel_tab_url,
+    open_folder,
 )
 from workers import run_in_background
 from persistence import (
@@ -463,6 +464,26 @@ def show_shortcuts_dialog(parent: Optional[QWidget] = None) -> None:
         ),
     )
 
+class _SortableTableItem(QTableWidgetItem):
+    """A QTableWidgetItem that sorts on a caller-supplied key rather
+    than on the display string. Needed because "1080p" < "720p"
+    lexically but 1080 > 720 numerically - the user expectation for a
+    resolution column is numeric sorting."""
+
+    def __init__(self, text: str, sort_key):
+        super().__init__(text)
+        self._sort_key = sort_key
+
+    def __lt__(self, other) -> bool:
+        if isinstance(other, _SortableTableItem):
+            try:
+                return self._sort_key < other._sort_key
+            except TypeError:
+                # Mixed types in a column (shouldn't happen, but be
+                # safe): fall back to string comparison.
+                return str(self._sort_key) < str(other._sort_key)
+        return super().__lt__(other)
+
 class FormatExplorerDialog(QDialog):
     """Full-detail table of every format yt-dlp reported for a video -
     ID/type/resolution/fps/codec/bitrate/size/HDR/container - with
@@ -477,7 +498,14 @@ class FormatExplorerDialog(QDialog):
     rather than typed or chosen from a preset.
     """
 
-    _COLUMNS = ["ID", "Type", "Resolution", "FPS", "Codec", "Bitrate", "Size", "HDR", "Container"]
+    # Item 7: split the old combined "Codec" column into Video/Audio
+    # and add Channels + Sample rate so a user picking a specific
+    # stream can see the audio details without opening LinkInfoDialog.
+    _COLUMNS = [
+        "ID", "Type", "Resolution", "FPS",
+        "Video", "Audio", "Bitrate", "Size",
+        "Channels", "Sample rate", "HDR", "Container",
+    ]
 
     def __init__(self, formats: list, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -534,10 +562,17 @@ class FormatExplorerDialog(QDialog):
 
         self.table = QTableWidget(0, len(self._COLUMNS))
         self.table.setHorizontalHeaderLabels([
-            tr("ID", "Dialogs"), tr("Type", "Dialogs"), tr("Resolution", "Dialogs"), tr("FPS", "Dialogs"),
-            tr("Codec", "Dialogs"), tr("Bitrate", "Dialogs"), tr("Size", "Dialogs"), tr("HDR", "Dialogs"),
-            tr("Container", "Dialogs"),
+            tr("ID", "Dialogs"), tr("Type", "Dialogs"),
+            tr("Resolution", "Dialogs"), tr("FPS", "Dialogs"),
+            tr("Video", "Dialogs"), tr("Audio", "Dialogs"),
+            tr("Bitrate", "Dialogs"), tr("Size", "Dialogs"),
+            tr("Channels", "Dialogs"), tr("Sample rate", "Dialogs"),
+            tr("HDR", "Dialogs"), tr("Container", "Dialogs"),
         ])
+        # Item 7: sortable columns. _SortableTableItem (defined below)
+        # compares on a numeric sort key so "1080p" sorts above "720p"
+        # numerically, not lexically.
+        self.table.setSortingEnabled(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -620,19 +655,40 @@ class FormatExplorerDialog(QDialog):
         self._populate_table([r for r in self._all_rows if matches(r)])
 
     def _populate_table(self, rows: list) -> None:
+        # Disable sorting during population - Qt re-sorts on every
+        # setItem when sorting is on, which is O(n² log n) on a large
+        # format list and can reorder rows mid-fill.
+        self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
-            values = [
-                row["format_id"], self._type_display(row["type"]), row["resolution"], row["fps_label"],
-                row["vcodec"] if row["type"] != "audio" else row["acodec"],
-                row["bitrate"], row["size"],
-                tr("Yes", "Dialogs") if row["hdr"] else "",
-                row["container"],
+            # Sort keys: prefer numeric where applicable so
+            # "1080p" doesn't sort between "100p" and "1440p".
+            channels = row.get("channels")
+            sample_rate = row.get("sample_rate")
+            cells = [
+                (row["format_id"],          row["format_id"]),
+                (self._type_display(row["type"]), row["type"]),
+                (row["resolution"],         row.get("height") or 0),
+                (row["fps_label"],          row.get("fps") or 0),
+                (row["vcodec"],             row["vcodec"]),
+                (row["acodec"],             row["acodec"]),
+                (row["bitrate"],            row.get("bitrate_kbps", 0)),
+                (row["size"],               row.get("size_bytes", 0)),
+                (str(channels) if channels else "—",
+                 channels or 0),
+                (f"{int(sample_rate)} Hz" if sample_rate else "—",
+                 sample_rate or 0),
+                (tr("Yes", "Dialogs") if row["hdr"] else "",
+                 int(bool(row["hdr"]))),
+                (row["container"],          row["container"]),
             ]
-            for c, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
+            for c, (display, sort_key) in enumerate(cells):
+                item = _SortableTableItem(display, sort_key)
                 item.setData(Qt.UserRole, row)
                 self.table.setItem(r, c, item)
+        # Re-enable sorting now that the rows are populated. The table
+        # will sort by the current sort indicator.
+        self.table.setSortingEnabled(True)
         self.count_label.setText(tr("{shown} of {total} formats", "Dialogs").format(
             shown=len(rows), total=len(self._all_rows),
         ))
@@ -720,7 +776,9 @@ class PlaylistDownloadDialog(QDialog):
     """Choose the selected video, a custom subset, a range, or the full playlist."""
 
     def __init__(self, title: str, total_entries: int, selected_title: str = "",
-                 entries: Optional[list] = None, parent: Optional[QWidget] = None):
+                 entries: Optional[list] = None, parent: Optional[QWidget] = None,
+                 is_channel: bool = False, url: str = "",
+                 cookie_opts: Optional[dict] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Playlist download", "Dialogs"))
         self.resize(760, 760)
@@ -737,6 +795,54 @@ class PlaylistDownloadDialog(QDialog):
         heading.setProperty("role", "title")
         heading.setWordWrap(True)
         layout.addWidget(heading)
+
+        # Item 4: channel URLs and playlists both come through this
+        # dialog (check_link_status reports both as is_playlist=True).
+        # Channels are typically huge and date-ordered, so the date
+        # filter is the most useful control on this page - call that
+        # out explicitly rather than making the user guess.
+        # Item 4: state needed for the channel tab feature.
+        self._is_channel = is_channel
+        self._channel_url = url
+        self._cookie_opts = cookie_opts or {}
+        self._current_tab = "videos"
+        self._previous_tab = "videos"
+        self._initial_selected_title = selected_title
+
+        if is_channel:
+            channel_hint = QLabel(tr(
+                "This is a channel. Use the tabs below to load the "
+                "Videos, Shorts, or Live listings, then pick which "
+                "items to download.",
+                "Dialogs",
+            ))
+            channel_hint.setWordWrap(True)
+            channel_hint.setProperty("role", "muted")
+            layout.addWidget(channel_hint)
+
+            # Tab buttons: each triggers a fresh flat extract of the
+            # corresponding channel listing.
+            tab_row = QHBoxLayout()
+            self._tab_group = QButtonGroup(self)
+            self._tab_group.setExclusive(True)
+            self._tab_buttons = {}
+            for tab_id, label in (
+                ("videos", tr("Videos", "Dialogs")),
+                ("shorts", tr("Shorts", "Dialogs")),
+                ("streams", tr("Live", "Dialogs")),
+            ):
+                btn = QPushButton(label)
+                btn.setCheckable(True)
+                if tab_id == "videos":
+                    btn.setChecked(True)
+                self._tab_group.addButton(btn)
+                self._tab_buttons[tab_id] = btn
+                btn.clicked.connect(
+                    lambda _c=False, t=tab_id: self._switch_channel_tab(t)
+                )
+                tab_row.addWidget(btn)
+            tab_row.addStretch(1)
+            layout.addLayout(tab_row)
 
         self.choice_group = QButtonGroup(self)
         self.video_radio = QRadioButton(
@@ -856,6 +962,24 @@ class PlaylistDownloadDialog(QDialog):
         ))
         naming_row.addWidget(self.naming_template_edit, 1)
         layout.addLayout(naming_row)
+
+        # Item 2: reverse playlist order. Downloads the last entry
+        # first, but keeps each entry's original playlist index for
+        # the filename template - useful for channels where new videos
+        # appear at the end of the list.
+        reverse_row = QHBoxLayout()
+        self.reverse_order_check = QCheckBox(tr(
+            "Reverse order (download the last entry first)",
+            "Dialogs",
+        ))
+        self.reverse_order_check.setToolTip(tr(
+            "Useful for channels where the newest videos appear last. "
+            "Filenames still use each entry's original playlist index.",
+            "Dialogs",
+        ))
+        reverse_row.addWidget(self.reverse_order_check)
+        reverse_row.addStretch(1)
+        layout.addLayout(reverse_row)
         config_row = QHBoxLayout()
         self.save_config_button = QPushButton(tr("Save playlist configuration...", "Dialogs"))
         self.save_config_button.clicked.connect(self._save_configuration)
@@ -1073,6 +1197,124 @@ class PlaylistDownloadDialog(QDialog):
                 tr("No failed or unavailable entries were identified.", "Dialogs")
             )
 
+    # ------------------------------------------------------------------
+    # Item 4: channel tab switching
+    # ------------------------------------------------------------------
+
+    def _switch_channel_tab(self, tab_id: str) -> None:
+        """Refetch the channel's tab listing and replace the entries."""
+        if tab_id == self._current_tab or not self._channel_url:
+            return
+        # Adopt the requested tab as current *now*, before the async
+        # fetch, and remember the tab we're leaving as _previous_tab.
+        #
+        # Without this the "_current_tab" field was never updated after
+        # a successful load (the old on_done ran `_previous_tab =
+        # _current_tab` but nothing ever assigned `_current_tab` to the
+        # new tab). Two consequences:
+        #   * a second click on the same tab re-triggered an unnecessary
+        #     fetch, because `tab_id == self._current_tab` was checked
+        #     against the *old* value;
+        #   * on a failed load, the revert (uncheck _current_tab, check
+        #     _previous_tab) un-checked the button that had never been
+        #     pressed and left the newly-selected one checked.
+        #
+        # Setting both fields here makes the click's *intent* the state,
+        # so the failure path restores the correct button, and lets a
+        # future caller read the dialog's current tab right after the
+        # click rather than after the network round-trip.
+        self._previous_tab = self._current_tab
+        self._current_tab = tab_id
+        self._set_tab_loading(True)
+        tab_url = build_channel_tab_url(self._channel_url, tab_id)
+        from workers import run_in_background
+        from utils import check_link_status as _check_link
+
+        def on_done(result):
+            self._set_tab_loading(False)
+            if not result.get("valid"):
+                QMessageBox.warning(
+                    self, tr("Channel tab load failed", "Dialogs"),
+                    result.get("error") or tr("Unknown error", "Dialogs"),
+                )
+                # Revert the button/state.
+                self._tab_buttons[self._current_tab].setChecked(False)
+                self._tab_buttons[self._previous_tab].setChecked(True)
+                self._current_tab = self._previous_tab
+                return
+            new_entries = result.get("entries") or []
+            self._apply_new_entries(new_entries)
+
+        def on_error(message):
+            self._set_tab_loading(False)
+            QMessageBox.warning(
+                self, tr("Channel tab load failed", "Dialogs"), message,
+            )
+            self._tab_buttons[self._current_tab].setChecked(False)
+            self._tab_buttons[self._previous_tab].setChecked(True)
+            self._current_tab = self._previous_tab
+
+        run_in_background(
+            _check_link, tab_url, self._cookie_opts,
+            on_done=on_done, on_error=on_error,
+        )
+
+    def _set_tab_loading(self, loading: bool) -> None:
+        for btn in getattr(self, "_tab_buttons", {}).values():
+            btn.setEnabled(not loading)
+        self.selected_list.setEnabled(not loading)
+        self.continue_button.setEnabled(not loading and self._has_valid_choice())
+        if loading:
+            self.selected_count_label.setText(tr("Loading...", "Dialogs"))
+
+    def _has_valid_choice(self) -> bool:
+        return (
+            self.video_radio.isChecked()
+            or self.range_radio.isChecked()
+            or self.all_radio.isChecked()
+            or (
+                self.selected_radio.isChecked()
+                and any(
+                    self.selected_list.item(i).checkState() == Qt.Checked
+                    for i in range(self.selected_list.count())
+                )
+            )
+        )
+
+    def _apply_new_entries(self, entries: list) -> None:
+        """Replace the entry list after a tab switch.
+
+        Preserves the current filter text (a user typing "2024" to find
+        last year's uploads shouldn't have to retype it after flipping
+        tabs), rebuilds the checkable list, and disables the
+        single-video mode when its target isn't in the new tab."""
+        current_filter = self.filter_edit.text()
+        self._entries = list(entries)
+
+        # Rebuild the list widget (drops old checkbox states - that's
+        # intentional: they belonged to the previous tab's entries).
+        self.selected_list.blockSignals(True)
+        self._populate_selected_entries()
+        self.selected_list.blockSignals(False)
+
+        # Re-apply the filter so the user's query is preserved.
+        if current_filter:
+            self._apply_filter(current_filter)
+
+        # video_radio targets a specific entry. Disable it if that
+        # entry isn't in the current tab, and fall back to "all" so
+        # Continue remains usable.
+        if self._initial_selected_title and not any(
+            (e.get("title") or e.get("id") or "") == self._initial_selected_title
+            for e in self._entries
+        ):
+            self.video_radio.setEnabled(False)
+            if self.video_radio.isChecked():
+                self.all_radio.setChecked(True)
+
+        self._refresh_playlist_stats()
+        self._update_selected_count()
+
     def _configuration_data(self) -> dict:
         selection_mode = next(
             (
@@ -1107,6 +1349,7 @@ class PlaylistDownloadDialog(QDialog):
             "index_from": self.index_from_edit.text(),
             "index_to": self.index_to_edit.text(),
             "naming_template": self.naming_template_edit.text(),
+            "reverse_order": self.reverse_order_check.isChecked(),
         }
 
     def _save_configuration(self) -> None:
@@ -1177,6 +1420,9 @@ class PlaylistDownloadDialog(QDialog):
                 if not isinstance(value, str):
                     raise ValueError(tr("Playlist configuration contains invalid filters.", "Dialogs"))
                 edit.setText(value)
+            # Item 2: reverse order is optional in saved configs so
+            # files from before the field existed still load.
+            self.reverse_order_check.setChecked(bool(config.get("reverse_order", False)))
             selected_keys = config.get("selected_entries", [])
             if not isinstance(selected_keys, list) or not all(isinstance(key, str) for key in selected_keys):
                 raise ValueError(tr("Playlist configuration contains an invalid selection.", "Dialogs"))
@@ -1205,6 +1451,34 @@ class PlaylistDownloadDialog(QDialog):
 
     def _accept_choice(self) -> None:
         if self.video_radio.isChecked():
+            # Item 4: after a tab switch, the previously-selected video
+            # may not be in the currently-loaded entries. Refuse rather
+            # than queue a "video" mode that has nothing to resolve.
+            #
+            # The `self._entries and` clause is deliberate: when the
+            # caller constructed the dialog with no entry list at all
+            # (entries=None or entries=[]), there is nothing to check
+            # against - the "not in the current tab" scenario can't
+            # apply. Without this clause the guard fired on every
+            # video-mode selection made by a caller that only had a
+            # selected_title, which blocked the mode entirely. The
+            # tab-switch safety itself is enforced separately in
+            # _apply_new_entries, which disables video_radio and
+            # switches to "all" when the selected title isn't in the
+            # new tab's entries.
+            if self._initial_selected_title and self._entries and not any(
+                (e.get("title") or e.get("id") or "") == self._initial_selected_title
+                for e in self._entries
+            ):
+                QMessageBox.warning(
+                    self, tr("Selected video not available", "Dialogs"),
+                    tr(
+                        "The selected video isn't in the current tab. "
+                        "Pick a different mode or switch tabs to find it.",
+                        "Dialogs",
+                    ),
+                )
+                return
             self._choice = {"mode": "video"}
         elif self.selected_radio.isChecked():
             selected = [
@@ -1239,6 +1513,11 @@ class PlaylistDownloadDialog(QDialog):
                 )
                 return
             self._choice["naming_template"] = naming_template
+        # Item 2: reverse_order only affects the range and "all" modes -
+        # "video" mode is one entry, and "selected" mode preserves the
+        # user's picked order.
+        if self._choice.get("mode") in ("all", "range"):
+            self._choice["reverse_order"] = self.reverse_order_check.isChecked()
         self.accept()
 
     def choice(self) -> dict:
@@ -1535,6 +1814,321 @@ class IgnoredLinksDialog(QDialog):
             self.list_widget.clear()
             self.ignored_changed.emit()
 
+class StorageCleanupDialog(QDialog):
+    """Item 44: three non-destructive ways to free space at the
+    download folder, offered from the low-disk toast.
+
+      * Open the folder in the OS file manager.
+      * Delete orphaned partial files (only those not owned by a
+        current queue item, so active downloads keep their .part).
+      * Delete the oldest completed downloads and their history
+        file references. History entries are kept; only the files on
+        disk are removed, and the affected entries are marked
+        verification_status="unavailable" so their "Verified" chip
+        stops claiming a file that no longer exists.
+    """
+
+    def __init__(self, folder: str, queue_manager,
+                 history: Optional[list] = None,
+                 on_changed=None,
+                 parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.folder = folder
+        self.queue_manager = queue_manager
+        # Item 44: this list is the caller's history_widget.history
+        # by reference. Mutating entries in place updates the widget,
+        # and `on_changed` (bound to HistoryWidget.save_now) persists
+        # the change without waiting for the 500 ms debounce.
+        self.history = history if history is not None else []
+        self._on_changed = on_changed
+        self._partial_count = 0
+        self._oldest_entries: list = []
+
+        from utils import free_disk_bytes, format_size  # local import
+        self._format_size = format_size
+        self._free_disk_bytes = free_disk_bytes
+
+        self.setWindowTitle(tr("Storage cleanup", "Dialogs"))
+        self.resize(540, 460)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "Free space at: {folder}", "Dialogs",
+        ).format(folder=folder)))
+
+        free = free_disk_bytes(folder)
+        self.free_label = QLabel(
+            tr("Currently free: {size}", "Dialogs").format(
+                size=format_size(free) if free is not None
+                else tr("unknown", "Dialogs"),
+            )
+        )
+        self.free_label.setProperty("role", "header")
+        layout.addWidget(self.free_label)
+
+        layout.addSpacing(10)
+
+        # ---- 1. Open folder ---------------------------------------
+        open_btn = QPushButton(tr("Open folder", "Dialogs"))
+        open_btn.clicked.connect(lambda: open_folder(folder))
+        layout.addWidget(open_btn)
+        layout.addWidget(_muted(tr(
+            "Inspect the folder manually in your file manager.", "Dialogs",
+        )))
+
+        layout.addSpacing(8)
+
+        # ---- 2. Delete orphaned partial files ---------------------
+        self.partial_label = _muted("")
+        self._refresh_partial_label()
+        partial_btn = QPushButton(tr("Remove orphaned partial files...", "Dialogs"))
+        partial_btn.setToolTip(tr(
+            "Deletes .part / .ytdl / .aria2 files that don't belong to any "
+            "item currently in the queue. Partial files that ARE owned by a "
+            "queued or active download are kept so it can still resume.",
+            "Dialogs",
+        ))
+        partial_btn.clicked.connect(self._remove_partials)
+        layout.addWidget(partial_btn)
+        layout.addWidget(self.partial_label)
+
+        layout.addSpacing(8)
+
+        # ---- 3. Delete oldest completed downloads -----------------
+        row = QHBoxLayout()
+        row.addWidget(QLabel(tr("Delete oldest completed downloads:", "Dialogs")))
+        self.count_spin = QSpinBox()
+        self.count_spin.setRange(1, 20)
+        self.count_spin.setValue(3)
+        row.addWidget(self.count_spin)
+        delete_btn = QPushButton(tr("Delete", "Dialogs"))
+        delete_btn.setProperty("variant", "danger")
+        delete_btn.clicked.connect(self._delete_oldest)
+        row.addWidget(delete_btn)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+        self.oldest_label = _muted("")
+        self._refresh_oldest_label()
+        layout.addWidget(self.oldest_label)
+
+        layout.addStretch(1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
+
+    # ------------------------------------------------------------------
+    # Partial files
+    # ------------------------------------------------------------------
+
+    def _partial_files(self) -> list:
+        folder_path = Path(self.folder)
+        found = []
+        for suffix in ("*.part", "*.ytdl", "*.aria2", "*.part-Frag*"):
+            try:
+                found.extend(folder_path.glob(suffix))
+            except (OSError, ValueError):
+                continue
+        return [p for p in found if p.is_file()]
+
+    def _refresh_partial_label(self) -> None:
+        partials = self._partial_files()
+        self._partial_count = len(partials)
+        try:
+            total = sum(p.stat().st_size for p in partials)
+        except OSError:
+            total = 0
+        self.partial_label.setText(tr(
+            "{count} partial file(s) on disk, {size} total.",
+            "Dialogs",
+        ).format(count=self._partial_count, size=self._format_size(total)))
+
+    def _remove_partials(self) -> None:
+        # Only orphaned partials are removed. `find_orphaned_partials`
+        # applies the same ownership rules as `_clear_partial_download_files`
+        # (recorded file_path + title-anchored outtmpl) and refuses to
+        # claim a file it can't safely attribute - which means any
+        # partial that MIGHT belong to a live download shows up as
+        # orphaned and is left for the confirmation dialog below,
+        # where the user sees exactly what will be deleted.
+        orphans = self.queue_manager.find_orphaned_partials(self.folder)
+        if not orphans:
+            QMessageBox.information(
+                self, tr("Remove partial files", "Dialogs"),
+                tr(
+                    "No orphaned partial files were found. Partial files "
+                    "belonging to active queue items are kept so their "
+                    "downloads can resume.",
+                    "Dialogs",
+                ),
+            )
+            return
+        try:
+            total = sum(p.stat().st_size for p in orphans)
+        except OSError:
+            total = 0
+        preview = "\n".join(f"  \u2022 {p.name}" for p in orphans[:10])
+        if len(orphans) > 10:
+            preview += tr(
+                "\n  \u2026 and {n} more", "Dialogs",
+            ).format(n=len(orphans) - 10)
+        reply = QMessageBox.question(
+            self, tr("Remove partial files", "Dialogs"),
+            tr(
+                "Delete {count} orphaned partial file(s) ({size})?\n\n"
+                "{preview}",
+                "Dialogs",
+            ).format(count=len(orphans), size=self._format_size(total), preview=preview),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
+        if errors:
+            QMessageBox.warning(
+                self, tr("Remove partial files", "Dialogs"),
+                tr(
+                    "Deleted {deleted} of {total} file(s). The rest could "
+                    "not be removed (first error: {err}).",
+                    "Dialogs",
+                ).format(
+                    deleted=deleted, total=len(orphans), err=errors[0],
+                ),
+            )
+        else:
+            QMessageBox.information(
+                self, tr("Remove partial files", "Dialogs"),
+                tr(
+                    "Deleted {count} orphaned partial file(s).",
+                    "Dialogs",
+                ).format(count=deleted),
+            )
+        self._refresh_partial_label()
+        self._refresh_oldest_label()
+
+    # ------------------------------------------------------------------
+    # Oldest completed downloads
+    # ------------------------------------------------------------------
+
+    def _completed_in_folder(self) -> list:
+        """Return [(mtime, path, entry), ...] oldest-first for every
+        Completed history entry whose file is still on disk inside
+        `self.folder`."""
+        folder_path = Path(self.folder).resolve()
+        rows = []
+        for entry in self.history:
+            if entry.get("status") != "Completed":
+                continue
+            file_path = entry.get("file_path")
+            if not file_path:
+                continue
+            try:
+                path = Path(file_path)
+                if not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if folder_path not in resolved.parents and resolved != folder_path:
+                    continue
+                rows.append((resolved.stat().st_mtime, resolved, entry))
+            except OSError:
+                continue
+        rows.sort(key=lambda row: row[0])
+        return rows
+
+    def _refresh_oldest_label(self) -> None:
+        rows = self._completed_in_folder()
+        self._oldest_entries = rows
+        if not rows:
+            self.oldest_label.setText(tr(
+                "No completed downloads with files in this folder.",
+                "Dialogs",
+            ))
+            return
+        try:
+            total = sum(p.stat().st_size for _, p, _ in rows)
+        except OSError:
+            total = 0
+        self.oldest_label.setText(tr(
+            "{count} completed download(s), {size} total. Oldest: {name}.",
+            "Dialogs",
+        ).format(count=len(rows), size=self._format_size(total), name=rows[0][1].name))
+
+    def _delete_oldest(self) -> None:
+        if not self._oldest_entries:
+            return
+        n = min(self.count_spin.value(), len(self._oldest_entries))
+        targets = self._oldest_entries[:n]
+        try:
+            total = sum(p.stat().st_size for _, p, _ in targets)
+        except OSError:
+            total = 0
+        preview = "\n".join(f"  \u2022 {p.name}" for _, p, _ in targets[:5])
+        if len(targets) > 5:
+            preview += tr(
+                "\n  \u2026 and {n} more", "Dialogs",
+            ).format(n=len(targets) - 5)
+        reply = QMessageBox.question(
+            self, tr("Delete oldest completed downloads", "Dialogs"),
+            tr(
+                "Permanently delete {count} file(s) ({size})?\n\n"
+                "{preview}\n\n"
+                "The corresponding history entries are kept, but the files "
+                "on disk will be removed and the entries will no longer show "
+                "as verified.",
+                "Dialogs",
+            ).format(count=n, size=self._format_size(total), preview=preview),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        deleted = 0
+        errors: list = []
+        for _, path, entry in targets:
+            try:
+                path.unlink()
+                deleted += 1
+                # Keep the entry in history, but stop it claiming a
+                # verified file that no longer exists. Downstream reads
+                # (verification chip, history tree, stats) treat an
+                # empty file_path / "unavailable" as "file gone", which
+                # is exactly the state we've created.
+                entry["file_path"] = ""
+                entry["verification_status"] = "unavailable"
+                entry["verification_error"] = tr(
+                    "File deleted to free space.", "Dialogs",
+                )
+                entry["file_sha256"] = None
+            except OSError as error:
+                errors.append(f"{path.name}: {error}")
+        if self._on_changed is not None:
+            try:
+                self._on_changed()
+            except Exception:  # noqa: BLE001 - a save failure must not crash the dialog
+                pass
+        if errors:
+            QMessageBox.warning(
+                self, tr("Delete oldest completed downloads", "Dialogs"),
+                tr(
+                    "Deleted {deleted} of {total} file(s). The rest could "
+                    "not be removed (first error: {err}).",
+                    "Dialogs",
+                ).format(deleted=deleted, total=n, err=errors[0]),
+            )
+        else:
+            QMessageBox.information(
+                self, tr("Delete oldest completed downloads", "Dialogs"),
+                tr(
+                    "Deleted {count} file(s), freeing roughly {size}.",
+                    "Dialogs",
+                ).format(count=deleted, size=self._format_size(total)),
+            )
+        self._refresh_partial_label()
+        self._refresh_oldest_label()
 
 class CookieProfileEditDialog(QDialog):
     """Add or edit a single saved cookie profile. Mirrors the fields the

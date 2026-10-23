@@ -51,7 +51,7 @@ from constants import (
     DOWNLOAD_PROFILES_PATH, DOWNLOAD_PROFILES_SCHEMA_VERSION,
     QUEUE_STATE_SCHEMA_VERSION, COOKIE_PROFILES_SCHEMA_VERSION, IGNORED_URLS_PATH,
     URL_RULES_PATH, APP_UPDATE_CHANNELS,
-    AUDIO_FORMAT_OPTIONS, COOKIE_SOURCE_OPTIONS,
+    AUDIO_FORMAT_OPTIONS, COOKIE_SOURCE_OPTIONS, THUMBNAIL_FORMAT_OPTIONS, SUBTITLE_DELIVERY_MODES,
 )
 
 def configure_logging() -> None:
@@ -146,6 +146,9 @@ _QUEUE_SECRET_OPTION_KEYS = frozenset({
 # would otherwise slip through the same gap.
 _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
     "cookie_file", "cookie_path", "user_agent", "custom_headers",
+    # Item 9: Referer URLs sometimes carry user/session identifiers
+    # in the path or query string. Treat as credential-bearing.
+    "referer",
 })
 # ======================================================================
 # Atomic JSON I/O
@@ -969,6 +972,13 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         raw, base, "last_ytdlp_update_check", "", allow_empty=True,
     )
     validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
+    # Item 13: font-size scale (percentage). The four values the
+    # Appearance tab offers are the only valid ones; anything else
+    # (a hand-edited file, a value from a future version we don't know
+    # about) falls back to 100 so the stylesheet can't be produced
+    # with an absurd font size.
+    _scale = _int_field(raw, base, "ui_font_scale", 100, min_val=90, max_val=130)
+    validated["ui_font_scale"] = _scale if _scale in (90, 100, 115, 130) else 100
     validated["minimize_to_tray"] = _bool_field(raw, base, "minimize_to_tray", True)
     # "" = ask each time; "mkv" = auto-switch container when a WebM
     # output would break thumbnail embedding; "skip" = never switch,
@@ -1035,6 +1045,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     )
     validated["clipboard_monitor"] = _bool_field(raw, base, "clipboard_monitor", False)
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
+    # Item 43: when True, main.py uses QNetworkInformation to hold the
+    # queue while the OS reports a metered connection. Default False
+    # so existing users see no behaviour change on first launch after
+    # upgrading.
+    validated["pause_on_metered"] = _bool_field(raw, base, "pause_on_metered", False)
     validated["watch_folder_path"] = _str_field(
         raw, base, "watch_folder_path", "", allow_empty=True,
     )
@@ -1045,10 +1060,17 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         ("retry_network", True), ("retry_http", True), ("retry_timeout", True),
         ("retry_extraction", True), ("retry_fragments", True),
         ("retry_postprocessing", False), ("resume_partial_downloads", True),
+        ("retry_stalled", True),
     ):
         validated[setting] = _bool_field(raw, base, setting, default)
     validated["retry_delay_seconds"] = _int_field(
         raw, base, "retry_delay_seconds", 5, min_val=1, max_val=3600,
+    )
+    # Item 8: stall detection. Bounded 30..600 s: below 30 s a slow
+    # but healthy download would be killed spuriously; above 600 s
+    # a genuinely dead connection wastes ten minutes before retry.
+    validated["stall_timeout_seconds"] = _int_field(
+        raw, base, "stall_timeout_seconds", 90, min_val=30, max_val=600,
     )
     validated["auto_verify_enabled"] = _bool_field(raw, base, "auto_verify_enabled", True)
     validated["auto_verify_max_size_mb"] = _int_field(
@@ -1065,6 +1087,18 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["aria2c_connections"] = _int_field(
         raw, base, "aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS,
         min_val=MIN_ARIA2C_CONNECTIONS, max_val=MAX_ARIA2C_CONNECTIONS,
+    )
+    # Item 1: max download size. 0 = disabled.
+    validated["max_size_mb"] = _int_field(
+        raw, base, "max_size_mb", 0, min_val=0, max_val=1_000_000,
+    )
+    # Item 3: download archive. The path is validated lazily (yt-dlp
+    # handles a missing file by creating it), so any string is fine.
+    validated["download_archive_enabled"] = _bool_field(
+        raw, base, "download_archive_enabled", False,
+    )
+    validated["download_archive_path"] = _str_field(
+        raw, base, "download_archive_path", "", allow_empty=True,
     )
 
     validated["subdirectory_extractor"] = _bool_field(raw, base, "subdirectory_extractor", False)
@@ -1087,7 +1121,85 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["split_chapters"] = _bool_field(raw, base, "split_chapters", False)
     validated["force_mkv_merge"] = _bool_field(raw, base, "force_mkv_merge", False)
 
+    # Item 19: thumbnail output format.
+    validated["thumbnail_format"] = _enum_field(
+        raw, base, "thumbnail_format", THUMBNAIL_FORMAT_OPTIONS, "Original",
+    )
+    # Item 20: subtitle delivery mode. Backwards compatible with the
+    # old bool "embed_subs" - if that was True but no new mode is
+    # stored, treat it as "embed". If False, "sidecar". The old bool
+    # is not read anywhere else, so no writer needs to keep it.
+    validated["subtitle_delivery_mode"] = _enum_field(
+        raw, base, "subtitle_delivery_mode", SUBTITLE_DELIVERY_MODES,
+        "embed" if _bool_field(raw, base, "embed_subs", False) else "sidecar",
+    )
+    # Item 21: comments (extracted into the .info.json sidecar).
+    validated["save_comments"] = _bool_field(raw, base, "save_comments", False)
+    # Item 22: sidecar files.
+    validated["write_infojson"] = _bool_field(raw, base, "write_infojson", False)
+    validated["write_description"] = _bool_field(raw, base, "write_description", False)
+
+    # Item 9: advanced network controls. Referer and custom_headers
+    # both go into yt-dlp's http_headers option; keeping them separate
+    # in settings lets the UI present them distinctly (Referer is
+    # commonly used alone; custom headers is a power feature).
+    validated["referer"] = _str_field(raw, base, "referer", "", allow_empty=True)
+    validated["custom_headers"] = _str_field(
+        raw, base, "custom_headers", "", allow_empty=True,
+    )
+    validated["force_ip_mode"] = _enum_field(
+        raw, base, "force_ip_mode", ("auto", "ipv4", "ipv6"), "auto",
+    )
+    validated["source_address"] = _str_field(
+        raw, base, "source_address", "", allow_empty=True,
+    )
+
+    # Item 10: fragments per download. Parallel to the aria2c
+    # connections setting but applies to yt-dlp's native DASH/HLS
+    # downloader, not aria2c.
+    validated["concurrent_fragment_downloads"] = _int_field(
+        raw, base, "concurrent_fragment_downloads", 4, min_val=1, max_val=16,
+    )
+
+    # Item 51: auto-categorisation. When enabled, downloads land in a
+    # per-category subfolder (Music/Podcasts/Tutorials/Other). The
+    # category folder names are user-configurable via the settings UI,
+    # but validation only ensures they're non-empty strings - a name
+    # that breaks the sanitizer is that function's problem, not ours.
+    validated["categorize_enabled"] = _bool_field(
+        raw, base, "categorize_enabled", False,
+    )
+    for _cat_key in ("music", "podcast", "tutorial", "other"):
+        validated[f"category_folder_{_cat_key}"] = _str_field(
+            raw, base, f"category_folder_{_cat_key}",
+            _default_category_folder(_cat_key),
+            allow_empty=False,
+        )
+
+    # Item 52: auxiliary-file subfolder toggles. Each maps a
+    # yt-dlp `paths` entry (subtitle / thumbnail / infojson /
+    # description) to "put in its own folder".
+    for _aux_key in ("subtitle", "thumbnail", "infojson", "description"):
+        validated[f"aux_subfolder_{_aux_key}"] = _bool_field(
+            raw, base, f"aux_subfolder_{_aux_key}", False,
+        )
+
     return validated
+
+
+def _default_category_folder(category: str) -> str:
+    """Map a CONTENT_CATEGORIES id to its default subfolder name.
+
+    Kept local rather than importing DEFAULT_CATEGORY_FOLDERS from
+    constants, so this module doesn't grow a runtime dependency on
+    constants that's only used for a default. If the two ever diverge
+    that's a bug in one of them; validation's fallback here is the
+    correct place to catch it.
+    """
+    return {
+        "music": "Music", "podcast": "Podcasts",
+        "tutorial": "Tutorials", "other": "Other",
+    }.get(category, "Other")
 
 
 def save_settings(data: dict) -> bool:

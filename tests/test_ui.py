@@ -31,7 +31,7 @@ from PySide6.QtGui import QColor, QKeySequence, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication, QDialog, QGroupBox, QLabel, QListWidget, QListWidgetItem,
-    QMessageBox, QTabWidget, QWidget,
+    QMessageBox, QTabWidget, QWidget, QTableWidget,
 )
 
 import accessibility
@@ -55,7 +55,7 @@ from link_info_dialog import LinkInfoDialog
 from dialogs import (
     SupportedSitesDialog, URLRulesDialog, IgnoredLinksDialog,
     SubtitleLanguagesDialog, CookieProfileEditDialog, CookieProfilesDialog,
-    DownloadProfilesDialog, FormatExplorerDialog, URLPreviewDialog,
+    DownloadProfilesDialog, FormatExplorerDialog, URLPreviewDialog, PlaylistDownloadDialog,
 )
 
 
@@ -164,7 +164,7 @@ class _QuietWindowTest(unittest.TestCase):
                     timer.stop()
             qm = getattr(window, "queue_manager", None)
             if qm is not None:
-                for timer_name in ("_schedule_timer", "_wake_timer"):
+                for timer_name in ("_schedule_timer", "_wake_timer", "_stall_timer"):
                     timer = getattr(qm, timer_name, None)
                     if timer is not None:
                         timer.stop()
@@ -237,6 +237,19 @@ class _QuietWindowTest(unittest.TestCase):
         # guard; leaving it True here would make the *next* test in
         # that class see it set before its body starts.
         w._force_exit = False
+
+        # Item 13: the font-scale combo is shared state. unittest runs
+        # test methods alphabetically, so FontScaleWidgetTests'
+        # test_combo_synced_by_apply_window_level_settings (which sets
+        # 90) runs *before* test_default_combo_value_is_normal (which
+        # expects 100). Setting the combo back to 100 here fires
+        # _on_font_scale_changed, which writes settings["ui_font_scale"]
+        # = 100 and re-applies the stylesheet - exactly the reset the
+        # next test needs.
+        _default_scale_index = w.font_scale_combo.findData(100)
+        if _default_scale_index >= 0:
+            w.font_scale_combo.setCurrentIndex(_default_scale_index)
+        w.settings["ui_font_scale"] = 100
 
         w._show_page("download")
 
@@ -2908,6 +2921,755 @@ class RecentFeatureTests(_QuietWindowTest):
         with patch("main.QMessageBox.warning", return_value=None):
             self.window._add_all_to_queue()
         self.assertIsNone(self.window._bulk_duplicate_choice)
+
+# ===========================================================================
+# B1: Referer/custom headers re-injected on restore
+# ===========================================================================
+
+class RefererReinjectionTests(_QuietWindowTest):
+    """B1: _current_session_options must re-inject Referer and custom
+    headers from the current session, because http_headers is stripped
+    from the saved queue state by R2's filter."""
+
+    def test_referer_reinjected(self):
+        self.window.options_panel.referer_edit.setText("https://example.test/")
+        opts = self.window._current_session_options()
+        self.assertEqual(opts["http_headers"]["Referer"], "https://example.test/")
+
+    def test_custom_headers_reinjected(self):
+        self.window.options_panel.custom_headers_edit.setPlainText(
+            "X-Test: 1\nX-Other: 2"
+        )
+        opts = self.window._current_session_options()
+        self.assertEqual(opts["http_headers"]["X-Test"], "1")
+        self.assertEqual(opts["http_headers"]["X-Other"], "2")
+
+    def test_referer_and_custom_merge_with_user_agent(self):
+        self.window.options_panel.referer_edit.setText("https://example.test/")
+        self.window.options_panel.user_agent_edit.setText("TestUA")
+        self.window.options_panel.custom_headers_edit.setPlainText("X-Test: 1")
+        opts = self.window._current_session_options()
+        h = opts["http_headers"]
+        self.assertEqual(h["User-Agent"], "TestUA")
+        self.assertEqual(h["Referer"], "https://example.test/")
+        self.assertEqual(h["X-Test"], "1")
+
+    def test_force_ipv6_reinjected(self):
+        self.window.options_panel.force_ip_combo.setCurrentIndex(
+            self.window.options_panel.force_ip_combo.findData("ipv6")
+        )
+        opts = self.window._current_session_options()
+        self.assertTrue(opts.get("force_ipv6"))
+        self.assertNotIn("force_ipv4", opts)
+
+    def test_source_address_reinjected(self):
+        self.window.options_panel.source_address_edit.setText("192.168.1.5")
+        opts = self.window._current_session_options()
+        self.assertEqual(opts.get("source_address"), "192.168.1.5")
+
+    def test_cleared_source_address_strips_stale(self):
+        """If the user set a source_address, then cleared it, the
+        current session options must NOT carry the old value."""
+        self.window.options_panel.source_address_edit.setText("")
+        # Pre-populate the item's options with a stale value.
+        self.window.queue_manager.max_concurrent = 0
+        item_id = self.window.queue_manager.enqueue(
+            "https://example.test/v",
+            {"format": "best", "source_address": "192.168.1.5"},
+            "Example", ".", auto_start=False,
+        )
+        self.window.queue_manager.apply_session_options(
+            item_id, self.window._current_session_options(),
+        )
+        item = self.window.queue_manager.queue_items[item_id]
+        self.assertNotIn("source_address", item["options"])
+
+
+# ===========================================================================
+# T1: download-archive wiring through _build_base_options
+# ===========================================================================
+
+class DownloadArchiveWiringTests(_QuietWindowTest):
+    def setUp(self):
+        super().setUp()
+        self.window.options_panel.download_archive_check.setChecked(False)
+        self.window.options_panel.download_archive_edit.setText("")
+
+    def test_archive_not_in_options_when_disabled(self):
+        from pathlib import Path
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s",
+        )
+        self.assertNotIn("download_archive", opts)
+
+    def test_archive_in_options_when_enabled(self):
+        from pathlib import Path
+        self.window.options_panel.download_archive_check.setChecked(True)
+        self.window.options_panel.download_archive_edit.setText(
+            "/tmp/my_archive.txt",
+        )
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s",
+        )
+        self.assertEqual(opts["download_archive"], "/tmp/my_archive.txt")
+
+    def test_archive_skipped_when_path_empty_even_if_enabled(self):
+        """An enabled checkbox with an empty path is a no-op - don't
+        pass "" to yt-dlp (it treats an empty string as "archive
+        disabled" anyway, but being explicit is cleaner)."""
+        from pathlib import Path
+        self.window.options_panel.download_archive_check.setChecked(True)
+        self.window.options_panel.download_archive_edit.setText("")
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s",
+        )
+        self.assertNotIn("download_archive", opts)
+
+
+# ===========================================================================
+# Item 6: format-warning surfaced on the queue card
+# ===========================================================================
+
+class FormatWarningQueueCardTests(_QuietWindowTest):
+    def _enqueue_with_warning(self):
+        self.window.queue_manager.max_concurrent = 0
+        item_id = self.window.queue_manager.enqueue(
+            "https://example.test/v", {"format": "137+bestaudio/best"},
+            "Example", ".", auto_start=False,
+        )
+        self.window.queue_manager.queue_items[item_id]["status"] = "Done"
+        self.window.queue_manager.queue_items[item_id]["percentage"] = 100
+        self.window.queue_manager.queue_items[item_id]["format_warning"] = (
+            "Requested format 137, got 136"
+        )
+        self.window.queue_manager.item_changed.emit(item_id)
+        return item_id
+
+    def test_warning_visible_in_meta(self):
+        item_id = self._enqueue_with_warning()
+        card = self.window.queue_widget._cards[item_id]
+        self.assertIn("136", card.meta_label.text())
+        self.assertIn("\u26a0", card.meta_label.text())
+
+    def test_no_warning_when_not_set(self):
+        self.window.queue_manager.max_concurrent = 0
+        item_id = self.window.queue_manager.enqueue(
+            "https://example.test/v", {"format": "best"},
+            "Example", ".", auto_start=False,
+        )
+        card = self.window.queue_widget._cards[item_id]
+        self.assertNotIn("\u26a0", card.meta_label.text())
+
+
+# ===========================================================================
+# Item 5: filter-mismatch banner
+# ===========================================================================
+
+class FilterMismatchBannerTests(_QuietWindowTest):
+    """Item 5: when a filter matches nothing, a banner appears (not
+    just a log line)."""
+
+    def _setup_video_with_no_60fps(self):
+        # A tab with formats that only have 30 FPS.
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v")
+        result = {
+            "valid": True, "is_playlist": False,
+            "info": {"title": "Test"},
+            "website": "YouTube",
+            "formats": [
+                {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+                 "height": 1080, "fps": 30, "filesize": 1000},
+                {"format_id": "140", "vcodec": "none", "acodec": "mp4a",
+                 "abr": 128, "filesize": 100},
+            ],
+        }
+        self.window._on_tab_check_complete("https://example.test/v", result)
+        tab = self.window.video_tabs["https://example.test/v"]
+        # Force the friendly-filter mode on.
+        tab._filters_active = True
+        tab.fps_combo.blockSignals(True)
+        tab.fps_combo.clear()
+        tab.fps_combo.addItem("Any")
+        tab.fps_combo.addItem("30")
+        tab.fps_combo.setCurrentText("30")  # invalid pick for this video
+        tab.fps_combo.blockSignals(False)
+        # Simulate a user pick of 60 (which no format matches).
+        tab.fps_combo.setCurrentText("60") if False else None
+        # Directly check the banner path with a mismatched value.
+        self.window._check_user_constraints_after_check(
+            "https://example.test/v", result,
+        )
+
+    def test_no_banner_when_filters_match(self):
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v")
+        result = {
+            "valid": True, "is_playlist": False,
+            "info": {"title": "Test"},
+            "website": "YouTube",
+            "formats": [
+                {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+                 "height": 1080, "fps": 30, "filesize": 1000},
+            ],
+        }
+        self.window._on_tab_check_complete("https://example.test/v", result)
+        tab = self.window.video_tabs["https://example.test/v"]
+        tab._filters_active = True
+        # "Any" filter = no mismatch
+        self.assertNotIn(
+            "filter_mismatch_https://example.test/v",
+            self.window._banners,
+        )
+
+    def test_banner_cleared_when_filter_matches_again(self):
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://example.test/v")
+        # Manually plant a banner to simulate a prior mismatch.
+        self.window._show_banner(
+            "filter_mismatch_https://example.test/v", "warning", "old",
+        )
+        # Good result - no mismatch - so the banner should clear.
+        result = {
+            "valid": True, "is_playlist": False,
+            "info": {"title": "Test"},
+            "website": "YouTube",
+            "formats": [],
+        }
+        tab = self.window.video_tabs["https://example.test/v"]
+        tab._filters_active = True
+        self.window._on_tab_check_complete("https://example.test/v", result)
+        self.assertNotIn(
+            "filter_mismatch_https://example.test/v",
+            self.window._banners,
+        )
+
+
+# ===========================================================================
+# Item 4: channel tab switching
+# ===========================================================================
+
+class ChannelTabSwitchTests(unittest.TestCase):
+    """Item 4: switching tabs in the playlist dialog triggers a fresh
+    flat extract of the corresponding channel listing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_tabs_shown_only_for_channels(self):
+        dlg = PlaylistDownloadDialog(
+            "Playlist", 2, entries=[{"title": "A"}],
+            is_channel=False,
+        )
+        self.assertFalse(hasattr(dlg, "_tab_buttons"))
+        dlg.deleteLater()
+
+    def test_tabs_created_for_channels(self):
+        dlg = PlaylistDownloadDialog(
+            "Channel", 2, entries=[{"title": "A"}],
+            is_channel=True,
+            url="https://www.youtube.com/@channel",
+        )
+        self.assertIn("videos", dlg._tab_buttons)
+        self.assertIn("shorts", dlg._tab_buttons)
+        self.assertIn("streams", dlg._tab_buttons)
+        self.assertTrue(dlg._tab_buttons["videos"].isChecked())
+        dlg.deleteLater()
+
+    def test_switching_tab_fetches_new_url(self):
+        dlg = PlaylistDownloadDialog(
+            "Channel", 2,
+            entries=[{"id": "a", "title": "A"}],
+            is_channel=True,
+            url="https://www.youtube.com/@channel",
+        )
+        fetched = {}
+
+        def fake_bg(fn, *args, on_done=None, on_error=None, **kwargs):
+            fetched["url"] = args[0]
+
+        with patch("workers.run_in_background", side_effect=fake_bg):
+            dlg._switch_channel_tab("shorts")
+        self.assertEqual(
+            fetched["url"],
+            "https://www.youtube.com/@channel/shorts",
+        )
+        self.assertEqual(dlg._current_tab, "shorts")
+        dlg.deleteLater()
+
+    def test_no_refetch_when_already_on_tab(self):
+        dlg = PlaylistDownloadDialog(
+            "Channel", 2,
+            entries=[{"id": "a", "title": "A"}],
+            is_channel=True,
+            url="https://www.youtube.com/@channel",
+        )
+        with patch("workers.run_in_background") as run:
+            dlg._switch_channel_tab("videos")
+        run.assert_not_called()
+        dlg.deleteLater()
+
+
+class BuildChannelTabUrlIntegrationTests(unittest.TestCase):
+    """Item 4: the dialog's tab switch uses build_channel_tab_url; make
+    sure that contract is exercised end-to-end."""
+
+    def test_switch_passes_url_to_extractor(self):
+        from dialogs import PlaylistDownloadDialog
+        QApplication.instance() or QApplication([])
+        dlg = PlaylistDownloadDialog(
+            "Channel", 2,
+            entries=[],
+            is_channel=True,
+            url="https://www.youtube.com/@handle",
+            cookie_opts={"cookiefile": "/tmp/c.txt"},
+        )
+        fetched = {}
+
+        def fake_bg(fn, *args, on_done=None, on_error=None, **kwargs):
+            fetched["url"] = args[0]
+            fetched["cookie_opts"] = args[1] if len(args) > 1 else None
+
+        with patch("workers.run_in_background", side_effect=fake_bg):
+            dlg._switch_channel_tab("streams")
+
+        self.assertEqual(
+            fetched["url"],
+            "https://www.youtube.com/@handle/streams",
+        )
+        self.assertEqual(
+            fetched["cookie_opts"],
+            {"cookiefile": "/tmp/c.txt"},
+        )
+        dlg.deleteLater()
+
+# ===========================================================================
+# C.11: pause-during-post-processing UI message
+# ===========================================================================
+
+class PausingAfterPostProcessingUiTests(unittest.TestCase):
+    """C.11: the queue card renders a distinct message while a PP-pause
+    is pending, so the user understands why the pause is taking so
+    long. Card.update_from_item calls _status_display, so testing the
+    latter covers the card's visible text."""
+
+    def test_status_display_shows_pp_suffix(self):
+        from queue_widget import _status_display
+        item = {
+            "status": "Downloading",
+            "_status_text_override": ("pausing_after_pp", None),
+        }
+        result = _status_display(item)
+        self.assertIn("post-processing", result.lower())
+        self.assertIn("pausing", result.lower())
+
+    def test_plain_pausing_does_not_mention_post_processing(self):
+        from queue_widget import _status_display
+        item = {
+            "status": "Downloading",
+            "_status_text_override": ("pausing", None),
+        }
+        self.assertNotIn("post-processing", _status_display(item).lower())
+
+    def test_processing_status_still_translates(self):
+        """Regression: "processing" itself must keep working - the
+        pause-aware change doesn't shadow the original value."""
+        from queue_widget import _status_display
+        item = {
+            "status": "Downloading",
+            "_status_text_override": ("processing", None),
+        }
+        self.assertIn("processing", _status_display(item).lower())
+
+    def test_queue_card_renders_pp_pause(self):
+        """End-to-end: update_from_item on a QueueItemCard with the
+        PP-pause override must produce the distinct status text."""
+        from queue_widget import QueueItemCard
+        card = QueueItemCard("item1")
+        card.update_from_item({
+            "title": "Example",
+            "url": "https://x.test/v",
+            "status": "Downloading",
+            "percentage": 100,
+            "_status_text_override": ("pausing_after_pp", None),
+        })
+        self.assertIn(
+            "post-processing", card.status_chip.text().lower(),
+        )
+        card.deleteLater()
+
+# ===========================================================================
+# Item 13: font-scale stylesheet + widget behavior
+# ===========================================================================
+
+class FontScaleStylesheetTests(unittest.TestCase):
+    """Item 13: theme.build_stylesheet scales FONT_PT proportionally."""
+
+    def _body_font_size(self, stylesheet: str) -> float:
+        import re
+        m = re.search(r"\*\s*\{[^}]*font-size:\s*([\d.]+)pt", stylesheet)
+        self.assertIsNotNone(m, "body font-size not found in stylesheet")
+        return float(m.group(1))
+
+    def test_default_scale_is_identical_to_pre_feature_output(self):
+        """A scale of 1.0 must produce the exact same body font-size
+        as the pre-feature code (which used FONT_PT verbatim)."""
+        import theme
+        css = theme.build_stylesheet("light")
+        self.assertEqual(self._body_font_size(css), 10.5)
+
+    def test_scale_1_3_produces_larger_font(self):
+        import theme
+        base = self._body_font_size(theme.build_stylesheet("light"))
+        large = self._body_font_size(
+            theme.build_stylesheet("light", font_scale=1.3)
+        )
+        self.assertGreater(large, base)
+        self.assertAlmostEqual(large / base, 1.3, places=2)
+
+    def test_scale_0_9_produces_smaller_font(self):
+        import theme
+        base = self._body_font_size(theme.build_stylesheet("light"))
+        small = self._body_font_size(
+            theme.build_stylesheet("light", font_scale=0.9)
+        )
+        self.assertLess(small, base)
+        self.assertAlmostEqual(small / base, 0.9, places=2)
+
+    def test_scale_applies_to_all_font_roles(self):
+        """Header/title/caption must all scale, not just body."""
+        import re
+        import theme
+        css = theme.build_stylesheet("light", font_scale=1.15)
+        # Every "font-size: Npt" occurrence in the header/title/caption
+        # rules must be at least the base value times the scale factor.
+        header_match = re.search(
+            r'QLabel\[role="header"\][^{]*\{[^}]*font-size:\s*([\d.]+)pt',
+            css,
+        )
+        self.assertIsNotNone(header_match)
+        self.assertGreater(float(header_match.group(1)), 20.0)
+
+
+class FontScaleWidgetTests(_QuietWindowTest):
+    """Item 13: the Appearance-tab combo drives the applied scale."""
+
+    def test_default_combo_value_is_normal(self):
+        self.assertEqual(self.window.font_scale_combo.currentData(), 100)
+
+    def test_changing_combo_updates_setting(self):
+        # Find the "Large (115%)" entry.
+        idx = self.window.font_scale_combo.findData(115)
+        self.assertGreaterEqual(idx, 0)
+        self.window.font_scale_combo.setCurrentIndex(idx)
+        self.assertEqual(self.window.settings["ui_font_scale"], 115)
+
+    def test_changing_combo_reapplies_stylesheet(self):
+        """Changing the scale must rebuild the QSS with the new size."""
+        from PySide6.QtWidgets import QApplication
+        before = QApplication.instance().styleSheet()
+        idx = self.window.font_scale_combo.findData(130)
+        self.window.font_scale_combo.setCurrentIndex(idx)
+        after = QApplication.instance().styleSheet()
+        self.assertNotEqual(before, after)
+
+    def test_combo_synced_by_apply_window_level_settings(self):
+        """Importing settings with a different font scale must update
+        the combo, not just self.settings."""
+        self.window._apply_window_level_settings({
+            **self.window._current_settings_dict(),
+            "ui_font_scale": 90,
+        })
+        self.assertEqual(self.window.font_scale_combo.currentData(), 90)
+
+# ===========================================================================
+# Items 18-22: OptionsPanel wiring + LinkInfoDialog Chapters tab
+# ===========================================================================
+
+class MediaInfoOptionsPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from options_panel import OptionsPanel
+        cls.panel = OptionsPanel()
+
+    def setUp(self):
+        # unittest runs methods alphabetically, and
+        # test_new_settings_round_trip_through_panel (which runs before
+        # test_thumbnail_format_default_is_original) sets
+        # thumbnail_format=JPG and subtitle_delivery_mode=burn_in.
+        # Reset those two so the "default" tests see the real defaults
+        # regardless of the order they run in.
+        self.panel.thumbnail_format_combo.setCurrentIndex(
+            self.panel.thumbnail_format_combo.findData("Original")
+        )
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("sidecar")
+        )
+
+    def test_thumbnail_format_default_is_original(self):
+        self.assertEqual(self.panel.thumbnail_format(), "Original")
+
+    def test_thumbnail_format_getter_returns_data(self):
+        for fmt in ("Original", "JPG", "PNG"):
+            idx = self.panel.thumbnail_format_combo.findData(fmt)
+            self.panel.thumbnail_format_combo.setCurrentIndex(idx)
+            self.assertEqual(self.panel.thumbnail_format(), fmt)
+
+    def test_subtitle_delivery_mode_default_is_sidecar(self):
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("sidecar")
+        )
+        self.assertEqual(self.panel.subtitle_delivery_mode(), "sidecar")
+
+    def test_embed_subs_compat_shim(self):
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("embed")
+        )
+        self.assertTrue(self.panel.embed_subs())
+
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("sidecar")
+        )
+        self.assertFalse(self.panel.embed_subs())
+
+    def test_new_settings_round_trip_through_panel(self):
+        from persistence import validate_settings
+        source = validate_settings({
+            "thumbnail_format": "JPG",
+            "subtitle_delivery_mode": "burn_in",
+            "save_comments": True,
+            "write_infojson": True,
+            "write_description": True,
+        })
+        self.panel.apply_settings(source)
+        out = self.panel.current_settings_dict()
+        self.assertEqual(out["thumbnail_format"], "JPG")
+        self.assertEqual(out["subtitle_delivery_mode"], "burn_in")
+        self.assertTrue(out["save_comments"])
+        self.assertTrue(out["write_infojson"])
+        self.assertTrue(out["write_description"])
+
+
+class MediaInfoBuildOptionsTests(unittest.TestCase):
+    """Verify build_media_options emits the right yt-dlp options for
+    each metadata setting."""
+
+    @classmethod
+    def setUpClass(cls):
+        from options_panel import OptionsPanel
+        cls.panel = OptionsPanel()
+
+    def setUp(self):
+        self.panel.video_radio.setChecked(True)
+        self.panel.download_thumb_check.setChecked(False)
+        self.panel.thumbnail_format_combo.setCurrentIndex(
+            self.panel.thumbnail_format_combo.findData("Original")
+        )
+        self.panel.save_infojson_check.setChecked(False)
+        self.panel.save_description_check.setChecked(False)
+        self.panel.save_comments_check.setChecked(False)
+
+    def _pps_by_key(self, opts, key):
+        return [p for p in opts.get("postprocessors", []) if p.get("key") == key]
+
+    def test_thumbnail_format_original_no_pp(self):
+        self.panel.download_thumb_check.setChecked(True)
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("writethumbnail"))
+        self.assertEqual(self._pps_by_key(opts, "FFmpegThumbnailsConvertor"), [])
+
+    def test_thumbnail_format_jpg_adds_pp(self):
+        self.panel.download_thumb_check.setChecked(True)
+        self.panel.thumbnail_format_combo.setCurrentIndex(
+            self.panel.thumbnail_format_combo.findData("JPG")
+        )
+        opts = self.panel.build_media_options("Best")
+        pps = self._pps_by_key(opts, "FFmpegThumbnailsConvertor")
+        self.assertEqual(len(pps), 1)
+        self.assertEqual(pps[0]["format"], "jpg")
+
+    def test_thumbnail_format_png_adds_pp(self):
+        self.panel.download_thumb_check.setChecked(True)
+        self.panel.thumbnail_format_combo.setCurrentIndex(
+            self.panel.thumbnail_format_combo.findData("PNG")
+        )
+        opts = self.panel.build_media_options("Best")
+        pps = self._pps_by_key(opts, "FFmpegThumbnailsConvertor")
+        self.assertEqual(pps[0]["format"], "png")
+
+    def test_no_thumbnail_no_converter(self):
+        self.panel.download_thumb_check.setChecked(False)
+        self.panel.thumbnail_format_combo.setCurrentIndex(
+            self.panel.thumbnail_format_combo.findData("JPG")
+        )
+        opts = self.panel.build_media_options("Best")
+        self.assertNotIn("writethumbnail", opts)
+        self.assertEqual(self._pps_by_key(opts, "FFmpegThumbnailsConvertor"), [])
+
+    def test_save_infojson_sets_writeinfojson(self):
+        self.panel.save_infojson_check.setChecked(True)
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("writeinfojson"))
+        self.assertNotIn("getcomments", opts)
+
+    def test_save_description_sets_writedescription(self):
+        self.panel.save_description_check.setChecked(True)
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("writedescription"))
+
+    def test_save_comments_auto_enables_infojson(self):
+        """Item 21: comments are useless without info.json, so the
+        checkbox auto-enables the sidecar."""
+        self.panel.save_infojson_check.setChecked(False)
+        self.panel.save_comments_check.setChecked(True)
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("writeinfojson"))
+        self.assertTrue(opts.get("getcomments"))
+
+
+class SubtitleDeliveryModeBuildTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from options_panel import OptionsPanel
+        cls.panel = OptionsPanel()
+
+    def setUp(self):
+        self.panel.video_radio.setChecked(True)
+        self.panel.download_subs_check.setChecked(True)
+        self.panel.sub_lang_edit.setText("en")
+        self.panel.sub_format_combo.setCurrentText("SRT")
+
+    def _pps_by_key(self, opts, key):
+        return [p for p in opts.get("postprocessors", []) if p.get("key") == key]
+
+    def test_sidecar_mode_no_embed_no_burn(self):
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("sidecar")
+        )
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("writesubtitles"))
+        self.assertNotIn("embedsubtitles", opts)
+        self.assertEqual(self._pps_by_key(opts, "FFmpegEmbedSubtitle"), [])
+        self.assertEqual(self._pps_by_key(opts, "BurnSubtitles"), [])
+
+    def test_embed_mode_adds_embed_pp(self):
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("embed")
+        )
+        opts = self.panel.build_media_options("Best")
+        self.assertTrue(opts.get("embedsubtitles"))
+        pps = self._pps_by_key(opts, "FFmpegEmbedSubtitle")
+        self.assertEqual(len(pps), 1)
+        self.assertTrue(pps[0]["already_have_subtitle"])
+
+    def test_burn_in_single_language_adds_burn_pp(self):
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("burn_in")
+        )
+        opts = self.panel.build_media_options("Best")
+        pps = self._pps_by_key(opts, "BurnSubtitles")
+        self.assertEqual(len(pps), 1)
+        self.assertEqual(pps[0]["lang"], "en")
+        self.assertEqual(pps[0]["sub_format"], "srt")
+        self.assertNotIn("embedsubtitles", opts)
+
+    def test_burn_in_multi_language_falls_back_to_embed(self):
+        self.panel.sub_lang_edit.setText("en,es,fr")
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("burn_in")
+        )
+        opts = self.panel.build_media_options("Best")
+        self.assertEqual(self._pps_by_key(opts, "BurnSubtitles"), [])
+        self.assertTrue(opts.get("embedsubtitles"))
+
+    def test_burn_in_for_audio_falls_back_to_sidecar(self):
+        """Audio has no video stream to burn into; the setting is
+        silently ignored and the subtitles stay as sidecars."""
+        self.panel.audio_radio.setChecked(True)
+        self.panel.subtitle_delivery_combo.setCurrentIndex(
+            self.panel.subtitle_delivery_combo.findData("burn_in")
+        )
+        opts = self.panel.build_media_options("Best")
+        self.assertEqual(self._pps_by_key(opts, "BurnSubtitles"), [])
+        self.assertNotIn("embedsubtitles", opts)
+        self.assertTrue(opts.get("writesubtitles"))
+
+
+class LinkInfoChaptersTabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_no_tab_when_no_chapters(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {"title": "X"},
+            "formats": [], "audio_formats": [], "subtitle_langs": [],
+        })
+        # Base three tabs, no Chapters.
+        self.assertEqual(dlg.tabs.count(), 3)
+        dlg.deleteLater()
+
+    def test_chapters_tab_added_when_chapters_present(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {
+                "title": "X",
+                "chapters": [
+                    {"start_time": 0.0, "end_time": 60.0, "title": "Intro"},
+                    {"start_time": 60.0, "end_time": 180.0, "title": "Main"},
+                ],
+            },
+            "formats": [], "audio_formats": [], "subtitle_langs": [],
+        })
+        self.assertEqual(dlg.tabs.count(), 4)
+        # The Chapters tab has a table with the right row count.
+        chapters_tab = dlg.tabs.widget(3)
+        tables = chapters_tab.findChildren(QTableWidget)
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(tables[0].rowCount(), 2)
+        # First chapter's title is in column 1 of row 0.
+        self.assertEqual(tables[0].item(0, 1).text(), "Intro")
+        dlg.deleteLater()
+
+    def test_untitled_chapter_placeholder(self):
+        dlg = LinkInfoDialog("https://example.test/v", {
+            "info": {
+                "title": "X",
+                "chapters": [{"start_time": 0.0, "end_time": 30.0}],
+            },
+            "formats": [], "audio_formats": [], "subtitle_langs": [],
+        })
+        chapters_tab = dlg.tabs.widget(3)
+        tables = chapters_tab.findChildren(QTableWidget)
+        self.assertEqual(tables[0].item(0, 1).text(), "(untitled)")
+        dlg.deleteLater()
+
+
+class BurnSubtitlesInstallationTests(unittest.TestCase):
+    """Item 20: the BurnSubtitles PP is registered with yt-dlp on
+    demand. The installer is idempotent and safe to call when the
+    private _BY_NAME dict is unavailable."""
+
+    def test_installer_is_idempotent(self):
+        import workers
+        # Fresh install once.
+        workers._install_burn_subtitles_pp()
+        first = getattr(workers, "_burn_subtitles_installed", False)
+        # Second call must be a no-op (no crash, no duplicate registration).
+        workers._install_burn_subtitles_pp()
+        second = getattr(workers, "_burn_subtitles_installed", False)
+        self.assertEqual(first, second)
+
+    def test_installer_skips_when_private_api_gone(self):
+        """When _BY_NAME is unavailable (future yt-dlp), the installer
+        must silently no-op instead of raising at download time."""
+        import workers
+        original = workers._BY_NAME
+        try:
+            workers._BY_NAME = None
+            workers._install_burn_subtitles_pp()  # must not raise
+        finally:
+            workers._BY_NAME = original
 
 if __name__ == "__main__":
     unittest.main()

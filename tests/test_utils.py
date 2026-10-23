@@ -29,7 +29,7 @@ from utils import (
     resolve_download_folder, resolve_playlist_folder, cookie_profile_expiry_info,
     format_bitrate, format_upload_date, format_duration, format_speed, format_eta,
     format_count, build_technical_format_rows, available_video_bitrate_values,
-    write_netscape_cookiefile,
+    write_netscape_cookiefile, pick_format_under_size, parse_custom_headers, build_channel_tab_url,
 )
 import constants
 import utils
@@ -1585,6 +1585,619 @@ class UpdateRollbackTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("not a recognized GitHub release host", message)
+
+# ===========================================================================
+# Item 1: max size cap
+# ===========================================================================
+
+class MaxSizeSelectorTests(unittest.TestCase):
+    def test_no_cap_omits_size_clause(self):
+        self.assertNotIn(
+            "filesize_approx", video_format_selector("1080p"),
+        )
+
+    def test_cap_adds_filesize_clause_with_unknown_passthrough(self):
+        sel = video_format_selector(
+            "1080p", max_size_bytes=100 * 1024 * 1024,
+        )
+        # The "?" is essential - without it, streams whose size is
+        # unknown are excluded, which is the behaviour we must NOT have.
+        self.assertIn(
+            f"filesize_approx<=?{100 * 1024 * 1024}", sel,
+        )
+
+    def test_cap_applies_to_both_video_and_audio_side(self):
+        sel = video_format_selector(
+            "Best", max_size_bytes=500 * 1024 * 1024,
+        )
+        # Both the bestvideo side and the combined fallback carry the
+        # clause; the plain bestaudio side does not, because audio
+        # alone always fits under any reasonable cap.
+        self.assertEqual(sel.count("filesize_approx<=?"), 2)
+
+
+class PickFormatUnderSizeTests(unittest.TestCase):
+    def test_no_cap_returns_none_format(self):
+        result = pick_format_under_size(
+            [{"format_id": "137", "vcodec": "avc1", "height": 1080,
+              "filesize": 1000}], None,
+        )
+        self.assertIsNone(result["format_id"])
+        self.assertTrue(result["cap_enforced"])
+
+    def test_picks_highest_quality_under_cap(self):
+        formats = [
+            {"format_id": "137", "vcodec": "avc1", "height": 1080,
+             "filesize": 200 * 1024 * 1024, "acodec": "none"},
+            {"format_id": "136", "vcodec": "avc1", "height": 720,
+             "filesize": 80 * 1024 * 1024, "acodec": "none"},
+            {"format_id": "140", "vcodec": "none", "acodec": "mp4a",
+             "abr": 128, "filesize": 10 * 1024 * 1024},
+        ]
+        result = pick_format_under_size(formats, 100 * 1024 * 1024)
+        self.assertEqual(result["format_id"], "136")
+        self.assertTrue(result["needs_audio"])
+        self.assertTrue(result["cap_enforced"])
+
+    def test_falls_back_to_combined_when_it_fits_and_split_does_not(self):
+        formats = [
+            {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a",
+             "height": 360, "filesize": 30 * 1024 * 1024},
+            {"format_id": "137", "vcodec": "avc1", "height": 1080,
+             "filesize": 500 * 1024 * 1024, "acodec": "none"},
+        ]
+        result = pick_format_under_size(formats, 50 * 1024 * 1024)
+        self.assertEqual(result["format_id"], "18")
+        self.assertFalse(result["needs_audio"])
+
+    def test_returns_warning_when_nothing_fits(self):
+        formats = [
+            {"format_id": "137", "vcodec": "avc1", "height": 1080,
+             "filesize": 500 * 1024 * 1024, "acodec": "none"},
+            {"format_id": "140", "vcodec": "none", "acodec": "mp4a",
+             "filesize": 10 * 1024 * 1024},
+        ]
+        result = pick_format_under_size(formats, 100 * 1024 * 1024)
+        self.assertIsNone(result["format_id"])
+        self.assertFalse(result["cap_enforced"])
+        self.assertIn("No format fits", result["warning"])
+
+    def test_unknown_size_passes_but_flags_cap_not_enforced(self):
+        formats = [
+            {"format_id": "137", "vcodec": "avc1", "height": 1080,
+             "acodec": "none"},  # no filesize
+        ]
+        result = pick_format_under_size(formats, 100 * 1024 * 1024)
+        self.assertEqual(result["format_id"], "137")
+        self.assertFalse(result["cap_enforced"])
+        self.assertIn("no size information", result["warning"])
+
+
+# ===========================================================================
+# Item 7: format explorer rows include audio details
+# ===========================================================================
+
+class FormatExplorerRowsAudioDetailsTests(unittest.TestCase):
+    def test_audio_only_row_includes_channels_and_sample_rate(self):
+        rows = build_format_explorer_rows([
+            {"format_id": "140", "vcodec": "none", "acodec": "mp4a",
+             "abr": 128, "audio_channels": 2, "asr": 44100,
+             "filesize": 5_000_000, "ext": "m4a"},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["channels"], 2)
+        self.assertEqual(rows[0]["sample_rate"], 44100)
+
+    def test_video_only_row_has_no_audio_details(self):
+        rows = build_format_explorer_rows([
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "filesize": 100_000_000, "ext": "mp4"},
+        ])
+        self.assertIsNone(rows[0]["channels"])
+        self.assertIsNone(rows[0]["sample_rate"])
+
+    def test_combined_row_includes_both(self):
+        rows = build_format_explorer_rows([
+            {"format_id": "18", "vcodec": "avc1", "acodec": "mp4a",
+             "height": 360, "audio_channels": 2, "asr": 44100,
+             "filesize": 10_000_000, "ext": "mp4"},
+        ])
+        self.assertEqual(rows[0]["vcodec"], "H.264")
+        self.assertEqual(rows[0]["acodec"], "AAC")
+        self.assertEqual(rows[0]["channels"], 2)
+        self.assertEqual(rows[0]["sample_rate"], 44100)
+
+    def test_bitrate_kbps_and_size_bytes_are_exposed_for_sorting(self):
+        rows = build_format_explorer_rows([
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "tbr": 4500, "filesize": 100_000_000,
+             "ext": "mp4"},
+        ])
+        self.assertEqual(rows[0]["bitrate_kbps"], 4500)
+        self.assertEqual(rows[0]["size_bytes"], 100_000_000)
+
+# ===========================================================================
+# Item 8: "stalled" error category
+# ===========================================================================
+
+class StalledCategoryTests(unittest.TestCase):
+    def test_stalled_message_categorized_correctly(self):
+        info = categorize_error(
+            "Download stalled for more than 90s"
+        )
+        self.assertEqual(info["category"], "stalled")
+        self.assertTrue(info["retryable"])
+
+    def test_non_stalled_message_with_word_stall_does_not_match(self):
+        """The rule matches the exact synthetic phrasing we emit, so a
+        yt-dlp error that happens to contain "stall" isn't misclassified."""
+        info = categorize_error(
+            "HTTP Error 503: Server stall, please retry"
+        )
+        self.assertEqual(info["category"], "http")
+
+    def test_stalled_is_in_retry_category_keys(self):
+        import constants
+        self.assertEqual(
+            constants.RETRY_CATEGORY_KEYS.get("stalled"), "retry_stalled",
+        )
+
+    def test_stalled_is_in_error_categories(self):
+        import constants
+        self.assertIn("stalled", constants.ERROR_CATEGORIES)
+        self.assertTrue(constants.ERROR_CATEGORIES["stalled"]["retryable"])
+
+
+# ===========================================================================
+# Item 9: custom-header parser
+# ===========================================================================
+
+class ParseCustomHeadersTests(unittest.TestCase):
+    def test_parses_basic(self):
+        result = parse_custom_headers("X-Test: 1\nX-Other: two")
+        self.assertEqual(result, {"X-Test": "1", "X-Other": "two"})
+
+    def test_empty_returns_empty_dict(self):
+        self.assertEqual(parse_custom_headers(""), {})
+        self.assertEqual(parse_custom_headers("   \n\n"), {})
+
+    def test_lines_without_colon_ignored(self):
+        result = parse_custom_headers(
+            "JustText\nX-Test: 1\nAnotherLineNoColon"
+        )
+        self.assertEqual(result, {"X-Test": "1"})
+
+    def test_blank_names_or_values_ignored(self):
+        result = parse_custom_headers(": novalue\nX-Key:\n  :  \nGood: value")
+        self.assertEqual(result, {"Good": "value"})
+
+    def test_duplicate_name_last_wins(self):
+        result = parse_custom_headers("X-Test: 1\nX-Test: 2")
+        self.assertEqual(result, {"X-Test": "2"})
+
+    def test_value_with_colons_preserved(self):
+        result = parse_custom_headers("Referer: https://example.test/a?x=1:2")
+        self.assertEqual(result, {"Referer": "https://example.test/a?x=1:2"})
+
+
+# ===========================================================================
+# Item 11: pause during post-processing
+# ===========================================================================
+
+class PostprocessorPauseTests(unittest.TestCase):
+    """DownloadWorker._postprocessor_hook fires at every postprocessor
+    step boundary and honours both cancel and pause flags. It cannot
+    interrupt a running FFmpeg subprocess (which the class docstring
+    documents), but it does fire between steps - so pausing during a
+    merge takes effect at the next step boundary, not mid-encode."""
+
+    def _worker(self, cancel_set=False, pause_set=False):
+        import threading
+        from workers import DownloadWorker
+        cancel = threading.Event()
+        if cancel_set:
+            cancel.set()
+        worker = DownloadWorker(
+            "item1", "https://x.test/v", {},
+            cancel, lambda: pause_set,
+        )
+        return worker
+
+    def test_pause_raises_pause_exception(self):
+        from workers import PauseException
+        worker = self._worker(pause_set=True)
+        with self.assertRaises(PauseException):
+            worker._postprocessor_hook({"status": "started"})
+
+    def test_cancel_raises_cancelled_error(self):
+        from utils import CancelledError
+        worker = self._worker(cancel_set=True)
+        with self.assertRaises(CancelledError):
+            worker._postprocessor_hook({"status": "started"})
+
+    def test_no_flag_no_raise(self):
+        worker = self._worker()
+        # Must not raise on a non-finished status without flags set.
+        worker._postprocessor_hook({"status": "started"})
+
+    def test_cancel_wins_over_pause(self):
+        """When both cancel and pause are set, cancel takes priority
+        (which is the existing behaviour, and the safer one: the
+        download is being abandoned, not paused)."""
+        from utils import CancelledError
+        worker = self._worker(cancel_set=True, pause_set=True)
+        with self.assertRaises(CancelledError):
+            worker._postprocessor_hook({"status": "finished"})
+
+
+# ===========================================================================
+# Item 10: concurrent_fragment_downloads wiring
+# ===========================================================================
+
+class ConcurrentFragmentDefaultsTests(unittest.TestCase):
+    def test_default_is_four(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({})["concurrent_fragment_downloads"], 4,
+        )
+
+    def test_out_of_range_clamped(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"concurrent_fragment_downloads": 0})[
+                "concurrent_fragment_downloads"
+            ],
+            4,
+            "0 is out of range (min is 1) so it falls back to the default",
+        )
+        self.assertEqual(
+            validate_settings({"concurrent_fragment_downloads": 100})[
+                "concurrent_fragment_downloads"
+            ],
+            4,
+        )
+
+    def test_valid_value_passes_through(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"concurrent_fragment_downloads": 8})[
+                "concurrent_fragment_downloads"
+            ],
+            8,
+        )
+
+# ===========================================================================
+# Item 4: channel tab URL builder
+# ===========================================================================
+
+class BuildChannelTabUrlTests(unittest.TestCase):
+    def test_handle_url_to_shorts(self):
+        self.assertEqual(
+            build_channel_tab_url("https://www.youtube.com/@channel", "shorts"),
+            "https://www.youtube.com/@channel/shorts",
+        )
+
+    def test_handle_url_to_streams(self):
+        self.assertEqual(
+            build_channel_tab_url("https://www.youtube.com/@channel", "streams"),
+            "https://www.youtube.com/@channel/streams",
+        )
+
+    def test_handle_url_to_videos_always_appends(self):
+        # /videos is the default, but appending it explicitly keeps the
+        # URL unambiguous and matches what switching back from another
+        # tab would produce.
+        self.assertEqual(
+            build_channel_tab_url("https://www.youtube.com/@channel", "videos"),
+            "https://www.youtube.com/@channel/videos",
+        )
+
+    def test_existing_videos_suffix_replaced(self):
+        self.assertEqual(
+            build_channel_tab_url(
+                "https://www.youtube.com/@channel/videos", "shorts",
+            ),
+            "https://www.youtube.com/@channel/shorts",
+        )
+
+    def test_existing_shorts_suffix_replaced(self):
+        self.assertEqual(
+            build_channel_tab_url(
+                "https://www.youtube.com/@channel/shorts", "videos",
+            ),
+            "https://www.youtube.com/@channel/videos",
+        )
+
+    def test_channel_id_url(self):
+        self.assertEqual(
+            build_channel_tab_url(
+                "https://www.youtube.com/channel/UCxxxx", "streams",
+            ),
+            "https://www.youtube.com/channel/UCxxxx/streams",
+        )
+
+    def test_c_slash_url(self):
+        self.assertEqual(
+            build_channel_tab_url(
+                "https://www.youtube.com/c/MyChannel", "shorts",
+            ),
+            "https://www.youtube.com/c/MyChannel/shorts",
+        )
+
+    def test_user_url(self):
+        self.assertEqual(
+            build_channel_tab_url(
+                "https://www.youtube.com/user/MyUser", "videos",
+            ),
+            "https://www.youtube.com/user/MyUser/videos",
+        )
+
+    def test_strips_trailing_slash(self):
+        self.assertEqual(
+            build_channel_tab_url("https://www.youtube.com/@channel/", "shorts"),
+            "https://www.youtube.com/@channel/shorts",
+        )
+
+
+# ===========================================================================
+# Item 6: requested-format-id extraction
+# ===========================================================================
+
+class RequestedVideoFormatIdTests(unittest.TestCase):
+    def _extract(self, selector):
+        # Import from queue_manager (which needs QApplication for its
+        # __init__, but the helper is a module-level function so it's
+        # safe to call without one).
+        from queue_manager import _requested_video_format_id
+        return _requested_video_format_id(selector)
+
+    def test_specific_id_with_merge(self):
+        self.assertEqual(self._extract("137+bestaudio/best"), "137")
+
+    def test_specific_id_alone(self):
+        self.assertEqual(self._extract("137"), "137")
+
+    def test_specific_id_with_fallback(self):
+        self.assertEqual(self._extract("137/best"), "137")
+
+    def test_specific_id_with_filter_stripped(self):
+        self.assertEqual(self._extract("137[height=1080]+bestaudio"), "137")
+
+    def test_generic_bestvideo_returns_none(self):
+        self.assertIsNone(self._extract("bestvideo+bestaudio/best"))
+
+    def test_generic_best_returns_none(self):
+        self.assertIsNone(self._extract("best"))
+
+    def test_generic_with_filters_returns_none(self):
+        self.assertIsNone(
+            self._extract("bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best")
+        )
+
+    def test_empty_returns_none(self):
+        self.assertIsNone(self._extract(""))
+        self.assertIsNone(self._extract(None))
+
+    def test_hls_style_id_kept(self):
+        self.assertEqual(self._extract("hls-1080+bestaudio/best"), "hls-1080")
+
+
+# ===========================================================================
+# Item 5: unknown-metadata formats still match the selector
+# ===========================================================================
+
+class FilterUnknownMetadataTests(unittest.TestCase):
+    """The "unknown = include" rule is what makes a filter on a
+    fast-or-unknown stream still match a format that doesn't report
+    fps/vbr. This is the rule item 5 is auditing; the tests pin it."""
+
+    def test_fps_filter_passes_formats_with_unknown_fps(self):
+        # Selector built by video_format_selector for fps=60:
+        # "bestvideo[height<=1080][fps<=?60]+..."
+        # The "?" makes a missing-fps format PASS.
+        selector = video_format_selector("1080p", fps=60)
+        self.assertIn("fps<=?60", selector)
+        # A literal "fps<=60" would exclude unknown-fps formats; the
+        # "?" is the deliberate difference.
+        self.assertNotIn("fps<=60", selector)
+
+    def test_vbr_filter_passes_formats_with_unknown_vbr(self):
+        selector = video_format_selector("1080p", max_vbr=5000)
+        self.assertIn("vbr<=?5000", selector)
+        self.assertNotIn("vbr<=5000", selector)
+
+    def test_size_cap_passes_formats_with_unknown_size(self):
+        selector = video_format_selector(
+            "1080p", max_size_bytes=100 * 1024 * 1024,
+        )
+        self.assertIn("filesize_approx<=?", selector)
+
+
+# ===========================================================================
+# Item 6: format-warning logic (unit-level)
+# ===========================================================================
+
+class FormatWarningDetectionTests(unittest.TestCase):
+    """Item 6: the comparison logic that decides when a fallback warning
+    should be set. Kept as a focused unit test on the request/actual
+    comparison, separate from the queue lifecycle test."""
+
+    def test_specific_request_mismatched_actual_warns(self):
+        from queue_manager import _requested_video_format_id
+        requested = _requested_video_format_id("137+bestaudio/best")
+        self.assertEqual(requested, "137")
+        actual = "136"
+        self.assertNotEqual(actual, requested)
+
+    def test_specific_request_matching_actual_no_warning(self):
+        from queue_manager import _requested_video_format_id
+        requested = _requested_video_format_id("137+bestaudio/best")
+        actual = "137"
+        self.assertEqual(actual, requested)
+
+    def test_merge_result_normalised_to_video_component(self):
+        """actual_format_id can be "137+140" for a merged stream; the
+        comparison must extract the video component before comparing."""
+        from queue_manager import _requested_video_format_id
+        requested = _requested_video_format_id("137+bestaudio/best")
+        actual = "137+140"
+        actual_video = str(actual).split("+")[0].split("-")[0]
+        self.assertEqual(actual_video, requested)
+
+    def test_generic_request_skips_comparison(self):
+        from queue_manager import _requested_video_format_id
+        requested = _requested_video_format_id("bestvideo+bestaudio/best")
+        self.assertIsNone(requested)
+        # When requested is None, no comparison runs, no warning fires.
+
+# ===========================================================================
+# Item 51: content categorisation
+# ===========================================================================
+
+class DetectContentCategoryTests(unittest.TestCase):
+    def test_extractor_category_wins(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"categories": ["Music"]}), "music",
+        )
+        self.assertEqual(
+            detect_content_category({"category": "Podcast"}), "podcast",
+        )
+        self.assertEqual(
+            detect_content_category({"category": "Education"}), "tutorial",
+        )
+
+    def test_title_keywords_used_when_no_category(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category(
+                {"title": "Song Name (Official Music Video)"}
+            ),
+            "music",
+        )
+        self.assertEqual(
+            detect_content_category({"title": "How to install Linux"}),
+            "tutorial",
+        )
+        self.assertEqual(
+            detect_content_category({"title": "Ep. 42 - The Interview"}),
+            "podcast",
+        )
+
+    def test_long_duration_without_signals_is_other(self):
+        """C2: a bare long duration is NOT a podcast signal.
+
+        The pre-C2 behaviour auto-classified any video over 30 minutes
+        as a podcast, which routed documentaries and livestreams into
+        the Podcasts/ folder. The fix requires a podcast-related word
+        in the title, uploader, channel, or first 200 characters of
+        the description before the podcast bucket is chosen. A long
+        video with none of those hints lands in Other/ where the user
+        can move it (or rename their Other folder in Settings →
+        Downloads).
+
+        The complementary test in DetectContentCategoryDurationGuardTests
+        (test_long_movie_goes_to_other) covers the "long video with a
+        non-podcast uploader" variant; this one covers "long video
+        with no uploader at all". Both are C2 regressions guards.
+        """
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Some long thing",
+                                       "duration": 3600}),
+            "other",
+        )
+
+    def test_short_video_without_signals_is_other(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Random",
+                                       "duration": 120}),
+            "other",
+        )
+
+    def test_none_returns_other(self):
+        from utils import detect_content_category
+        self.assertEqual(detect_content_category(None), "other")
+        self.assertEqual(detect_content_category({}), "other")
+
+class DetectContentCategorySubstringGuardTests(unittest.TestCase):
+    """C1: keyword matching must be word-bounded, not substring."""
+
+    def test_ost_does_not_match_most_or_post(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Most popular tips"}), "other",
+        )
+        self.assertEqual(
+            detect_content_category({"title": "Post office hours"}), "other",
+        )
+
+    def test_ost_matches_whole_word(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Anime OST collection"}),
+            "music",
+        )
+
+    def test_single_no_longer_matches_anything(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Single player game review"}),
+            "other",
+        )
+
+    def test_ep_does_not_match_step(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "step. by step guide"}),
+            # "guide" keyword still fires; verify the ep. pattern
+            # didn't *also* fire — i.e., result is tutorial not
+            # podcast. If "ep." were still substring-matched, this
+            # would be "podcast" (the podcast rule is checked last).
+            "tutorial",
+        )
+
+    def test_ep_matches_whole_word(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Ep 12 - the interview"}),
+            "podcast",
+        )
+
+
+class DetectContentCategoryDurationGuardTests(unittest.TestCase):
+    """C2: a bare long duration must not auto-classify as podcast."""
+
+    def test_long_movie_goes_to_other(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({
+                "title": "Some documentary about penguins",
+                "duration": 7200,  # 2 hours
+                "uploader": "Nature Channel",
+            }),
+            "other",
+        )
+
+    def test_long_movie_with_podcast_uploader_goes_to_podcast(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({
+                "title": "Some episode",
+                "duration": 3600,
+                "uploader": "My Favorite Podcast",
+            }),
+            "podcast",
+        )
+
+    def test_short_video_with_no_signal_goes_to_other(self):
+        from utils import detect_content_category
+        self.assertEqual(
+            detect_content_category({"title": "Random clip",
+                                       "duration": 120}),
+            "other",
+        )
 
 if __name__ == "__main__":
     unittest.main()

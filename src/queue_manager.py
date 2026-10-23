@@ -54,6 +54,88 @@ from urllib.parse import urlparse
 # accepts "2:30", "2:3", etc., which would let a half-typed value be
 # treated as a real schedule.
 _SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+# Item 42: recurring schedules. The scheduled-start field now accepts
+# "HH:MM" (one-shot, unchanged) or "HH:MM <recurrence>" where
+# <recurrence> is one of:
+#   daily / all          every day
+#   weekdays             Mon-Fri
+#   weekend              Sat-Sun
+#   mon,tue,...          explicit 3-letter day names (case-insensitive)
+# The pin stays an absolute datetime - "next fire" - but for a
+# recurring rule it is *re-armed* after each fire (see
+# _maybe_rearm_schedule) rather than staying permanently satisfied.
+_WEEKDAY_NAMES = {
+    "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
+}
+
+
+def _parse_schedule(raw: str) -> "Tuple[Optional[Tuple[int, int]], Optional[Set[int]], str]":
+    """Parse a scheduled-start string.
+
+    Returns (time, weekdays, normalized):
+      * (time, None, "HH:MM")     for a one-shot rule
+      * (time, {0..6}, "HH:MM x") for a recurring rule
+      * (None, None, raw)         for invalid or empty input
+
+    `time` is (hour, minute); `weekdays` is a set of Python weekday
+    indices (Mon=0 .. Sun=6), or None for one-shot. `normalized` is a
+    canonical form of the input, or the input unchanged when invalid.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None, None, ""
+    parts = text.split()
+    if not parts or not _SCHEDULE_TIME_RE.match(parts[0]):
+        return None, None, text
+    hh = int(parts[0][:2])
+    mm = int(parts[0][3:])
+    if len(parts) == 1:
+        return (hh, mm), None, text
+    if len(parts) != 2:
+        return None, None, text
+    spec = parts[1].lower()
+    if spec in ("daily", "all"):
+        weekdays = set(range(7))
+    elif spec == "weekdays":
+        weekdays = {0, 1, 2, 3, 4}
+    elif spec == "weekend":
+        weekdays = {5, 6}
+    else:
+        weekdays = set()
+        for name in spec.split(","):
+            if name not in _WEEKDAY_NAMES:
+                return None, None, text
+            weekdays.add(_WEEKDAY_NAMES[name])
+        if not weekdays:
+            return None, None, text
+    return (hh, mm), weekdays, f"{parts[0]} {spec}"
+
+
+def _compute_next_fire(hh: int, mm: int,
+                       weekdays: Optional[Set[int]],
+                       after: Optional[datetime] = None) -> datetime:
+    """Next datetime strictly after `after` (default: now) that
+    matches `hh:mm` and (if weekdays is not None) falls on one of those
+    weekday indices.
+
+    For weekdays=None this is "today at hh:mm if still upcoming, else
+    tomorrow" - the original one-shot behaviour. For a weekday set it
+    walks forward day by day, stopping on the first matching weekday
+    whose hh:mm is still in the future. A full week guarantees a hit;
+    the final `+ timedelta(days=7)` return is unreachable in practice
+    but keeps the function total."""
+    now = after or datetime.now()
+    base = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if weekdays is None:
+        if base <= now:
+            base += timedelta(days=1)
+        return base
+    for delta in range(8):
+        candidate = base + timedelta(days=delta)
+        if candidate > now and candidate.weekday() in weekdays:
+            return candidate
+    return base + timedelta(days=7)
 # M7: how long a deferred item can sit before _try_start_next is woken
 # again to retry it. "Deferred" means the item couldn't be started in
 # this pass because its domain was at the per-site concurrency limit
@@ -108,6 +190,41 @@ def _normalized_domain(url: str) -> str:
     return host
 
 
+def _requested_video_format_id(selector: str) -> Optional[str]:
+    """Item 6: extract the specific video format_id the user asked for
+    from a yt-dlp format selector, if any.
+
+    Returns None for generic selectors (best, bestvideo, worst, etc.)
+    or for selectors whose video side is just a filter - those don't
+    specify a *specific* format, so a mismatch against what yt-dlp
+    actually picked isn't meaningful.
+
+    Examples:
+
+        "137+bestaudio/best"         -> "137"
+        "137"                        -> "137"
+        "137/best"                   -> "137"
+        "bestvideo+bestaudio/best"   -> None
+        "bestvideo[height<=1080]+bestaudio/best" -> None
+        "137[height=1080]+bestaudio" -> "137"
+    """
+    if not selector:
+        return None
+    # Video side is the leftmost token before "+" or "/".
+    video_side = re.split(r"[+/]", selector, maxsplit=1)[0].strip()
+    # Strip bracket filters to expose the underlying format spec.
+    video_side = re.sub(r"\[.*?\]", "", video_side).strip()
+    if not video_side:
+        return None
+    generic = {
+        "best", "bestvideo", "bestaudio", "worst", "worstvideo",
+        "worstaudio", "bestvideo*", "bestaudio*", "worstvideo*",
+        "worstaudio*",
+    }
+    if video_side.lower() in generic:
+        return None
+    return video_side
+
 # R-Private: redaction helper for log lines that would otherwise leak
 # a private item's title or file path into the on-disk log file (which
 # is on the user's home directory, may be world-readable on systems
@@ -153,6 +270,13 @@ class QueueManager(QObject):
     # (title, message, success) - widget/main window decides how to show it
     notify = Signal(str, str, bool)
 
+    # Item 44: emitted when the destination folder is below the
+    # free-space floor. Payload is (folder, free_bytes). main.py turns
+    # this into an actionable toast ("Clean up...") plus a persistent
+    # banner. The generic `notify` above is still emitted so existing
+    # listeners (tray balloon, status bar fallback) keep working.
+    storage_warning = Signal(str, int)
+
     # A finished (success or failure) item's history-worthy details, as a
     # plain dict - {title, website, size, format, status, folder,
     # file_path, url}. Stage 4 wires this to the history tree; for now
@@ -195,6 +319,17 @@ class QueueManager(QObject):
         self.queue_paused = False
         self._schedule_blocked = False
         self._queue_had_work = False
+        # Item 42: parsed form of the current schedule, kept alongside
+        # `scheduled_start` so the re-arm path can recompute the next
+        # fire without re-parsing. None when no recurring rule is set
+        # (one-shot, blank, or invalid).
+        self._schedule_time: Optional[Tuple[int, int]] = None
+        self._schedule_weekdays: Optional[Set[int]] = None
+        # Item 43: independent from `queue_paused`. Set by main.py when
+        # the OS reports a metered connection and the user opted into
+        # pausing on metered. `resume_all` clears it because the user
+        # clicking "Resume All" is an explicit override.
+        self.metered_hold = False
         # H17: set True by shutdown() before it cancels any active
         # worker. _complete_download reads it to record an in-flight
         # cancel as "Paused" (resumable on next launch) instead of
@@ -214,7 +349,8 @@ class QueueManager(QObject):
         self.retry_policy = {
             "max_retries": 3, "retry_network": True, "retry_http": True,
             "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
-            "retry_postprocessing": False, "retry_delay_seconds": 5,
+            "retry_postprocessing": False, "retry_stalled": True,
+            "retry_delay_seconds": 5,
             "retry_delay_schedule": "", "resume_partial_downloads": True,
         }
         # Automatic verification rules (see media_tools.should_auto_verify).
@@ -237,6 +373,14 @@ class QueueManager(QObject):
         # starts. See set_speed_limit_provider for why this can't also
         # affect an already-running download.
         self.speed_limit_provider = None
+        # Item 8: stalled-download detection.
+        # stall_timeout_provider is the preferred way to read the
+        # user's configured timeout - it's consulted on every tick, so
+        # changing the setting takes effect within 30 s with no restart.
+        # The stored attribute is only a fallback for headless tests
+        # and for the brief window before main.py wires the provider.
+        self.stall_timeout_provider = None
+        self.stall_timeout_seconds = 90
         self._disk_warn_at = 0.0
         # Mirrors the Tk app's two notification settings: by default a
         # popup fires per completed download; if notify_only_when_all_done
@@ -263,6 +407,15 @@ class QueueManager(QObject):
         self._wake_timer.setSingleShot(True)
         self._wake_timer.setInterval(_WAKE_INTERVAL_MS)
         self._wake_timer.timeout.connect(self._try_start_next)
+
+        # Item 8: periodic stall check. 30 s interval is granular
+        # enough to detect a stall promptly without burning CPU on a
+        # cheap dict scan; the check itself bails in O(1) when no
+        # downloads are active.
+        self._stall_timer = QTimer(self)
+        self._stall_timer.setInterval(30_000)
+        self._stall_timer.timeout.connect(self._check_for_stalls)
+        self._stall_timer.start()
 
         # Keep worker objects alive until their signals fire (see
         # workers.py's _inflight_jobs for why this is necessary).
@@ -321,6 +474,78 @@ class QueueManager(QObject):
         the new value, which is the workaround the UI implies without
         having to say so explicitly."""
         self.speed_limit_provider = provider
+
+    def set_stall_timeout_provider(self, provider) -> None:
+        """Item 8: register a zero-argument callable returning the
+        stall timeout in seconds. Consulted on every stall-check tick
+        so a settings change takes effect within 30 s without restart.
+
+        Provider exceptions fall back to the stored default rather
+        than disabling stall detection - a broken provider shouldn't
+        silently disable a safety mechanism."""
+        self.stall_timeout_provider = provider
+
+    def _current_stall_timeout(self) -> int:
+        if self.stall_timeout_provider is not None:
+            try:
+                value = self.stall_timeout_provider()
+                if value and int(value) > 0:
+                    return int(value)
+            except Exception:  # noqa: BLE001
+                pass
+        return self.stall_timeout_seconds
+
+    def _check_for_stalls(self) -> None:
+        """Item 8: detect downloads with no byte progress for
+        `stall_timeout_seconds` and cancel them so auto-retry can start
+        a fresh attempt.
+
+        Distinguishes stall from "slow": only fires when zero bytes
+        have arrived (or zero fragments have been processed) for the
+        whole timeout window. A slow-but-alive download is never
+        touched.
+
+        When a stall is detected:
+          1. `_stall_kill_pending` is set on the item (checked in
+             _on_finished, which converts the canceled-event into a
+             "stalled" failure rather than a "Canceled" outcome).
+          2. The cancel_event is set. DownloadWorker's progress hook
+             raises CancelledError at the next hook invocation.
+          3. The user sees a "Download Stalled" Failed row and the
+             auto-retry logic takes over (if retry_stalled is on).
+
+        Safe to call repeatedly - items already flagged
+        `_stall_kill_pending` are skipped, so a burst of timer ticks
+        can't stack redundant kills."""
+        if self.active_count == 0:
+            return
+        now = time.monotonic()
+        timeout = self._current_stall_timeout()
+        for item_id in list(self.queue_items.keys()):
+            item = self.queue_items.get(item_id)
+            if item is None or item.get("status") != "Downloading":
+                continue
+            if item.get("_stall_kill_pending"):
+                continue
+            last = item.get("_last_progress_at")
+            if last is None:
+                # Not yet tracked (item just started). Give the first
+                # progress hook one tick to set it.
+                continue
+            stalled_for = now - last
+            if stalled_for < timeout:
+                continue
+            self.log.emit(
+                f"Stalled: {_log_safe(item, item['title'])} - no progress "
+                f"for {int(stalled_for)}s, restarting"
+            )
+            item["_stall_kill_pending"] = True
+            event = self.cancel_events.get(item_id)
+            if event is not None:
+                try:
+                    event.set()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def has_pending_retry(self, item_id: str) -> bool:
         """True when an auto-retry timer is armed for this item.
@@ -391,14 +616,13 @@ class QueueManager(QObject):
             return
 
         self.scheduled_start = new_value
-        if new_value and _SCHEDULE_TIME_RE.match(new_value):
-            hh = int(new_value[:2])
-            mm = int(new_value[3:])
-            now = datetime.now()
-            target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if target <= now:
-                target += timedelta(days=1)
-            self._schedule_target = target
+        parsed_time, parsed_weekdays, _normalized = _parse_schedule(new_value)
+        if parsed_time is not None:
+            self._schedule_time = parsed_time
+            self._schedule_weekdays = parsed_weekdays
+            self._schedule_target = _compute_next_fire(
+                *parsed_time, parsed_weekdays,
+            )
         else:
             # Blank or invalid. _is_within_schedule() handles both
             # (allow for blank, block for invalid); the pin itself must
@@ -406,6 +630,8 @@ class QueueManager(QObject):
             # call that goes back to a valid value without recomputing
             # (impossible in practice, but cheap to guarantee) would
             # compare against a stale target.
+            self._schedule_time = None
+            self._schedule_weekdays = None
             self._schedule_target = None
 
         self._refresh_schedule_timer()
@@ -444,9 +670,29 @@ class QueueManager(QObject):
         text = (iso_timestamp or "").strip()
         if text:
             try:
-                self._schedule_target = datetime.fromisoformat(text)
+                restored = datetime.fromisoformat(text)
             except ValueError:
-                pass
+                restored = None
+            if restored is not None:
+                # Item 42: a recurring rule whose saved pin is in the
+                # past means the fire happened while the app was
+                # closed. Treat it as *missed* and re-arm for the next
+                # occurrence, so work queued while the app was off
+                # waits for the next scheduled slot rather than
+                # starting immediately at whatever time the user
+                # happened to reopen the app. A fresh one-shot pin
+                # (weekdays is None) keeps the original behaviour: it
+                # fires the moment the app starts, which is what a
+                # one-shot schedule set to "run at 22:00 once"
+                # implies after reopening.
+                if (restored < datetime.now()
+                        and self._schedule_weekdays is not None
+                        and self._schedule_time is not None):
+                    self._schedule_target = _compute_next_fire(
+                        *self._schedule_time, self._schedule_weekdays,
+                    )
+                else:
+                    self._schedule_target = restored
         # Even on the empty-input or malformed-input paths, run the
         # scheduler once: whichever pin is in effect (fresh or
         # restored), it should be evaluated against any already-queued
@@ -465,16 +711,19 @@ class QueueManager(QObject):
     
     @staticmethod
     def is_valid_schedule_time(hhmm: str) -> bool:
-        """True for blank ("no schedule") or a strict 24-hour HH:MM
-        string. Public so the settings-validation layer and the
-        scheduled-start line edit's editingFinished handler can reject a
-        typo at the source instead of persisting it and silently
-        disabling the schedule at runtime."""
+        """True for blank ("no schedule") or a valid schedule string.
+
+        Item 42: accepts both the one-shot "HH:MM" form and the
+        recurring "HH:MM <recurrence>" form documented on
+        _parse_schedule. Public so the settings-validation layer and
+        the scheduled-start line edit's editingFinished handler can
+        reject a typo at the source instead of persisting it and
+        silently disabling the schedule at runtime."""
         text = (hhmm or "").strip()
         if not text:
             return True
-        return bool(_SCHEDULE_TIME_RE.match(text))
-
+        return _parse_schedule(text)[0] is not None
+    
     def set_max_retries(self, value: int) -> None:
         self.max_retries = value
         self.retry_policy["max_retries"] = value
@@ -555,6 +804,11 @@ class QueueManager(QObject):
         # _try_start_next during the drain, the paused flag stops it.
         self.queue_paused = True
         self._schedule_timer.stop()
+        # Item 8: stop stall detection. Firing during the drain would
+        # set _stall_kill_pending on already-canceling items, which
+        # would then be recorded as "stalled" failures instead of
+        # "Paused" (resumable next launch).
+        self._stall_timer.stop()
         # M9: stop any pending auto-retry timers so none of them fire
         # after the pool has been told to drain. Their callbacks call
         # retry_item -> enqueue -> _try_start_next, which is a no-op
@@ -894,7 +1148,7 @@ class QueueManager(QObject):
             # No schedule configured: always allowed.
             self._last_invalid_schedule = None
             return True
-        if not _SCHEDULE_TIME_RE.match(raw):
+        if _parse_schedule(raw)[0] is None:
             self._report_invalid_schedule(raw)
             return False
         if self._schedule_target is None:
@@ -918,8 +1172,10 @@ class QueueManager(QObject):
             return
         self._last_invalid_schedule = raw
         self.log.emit(
-            f"Scheduled start time {raw!r} is not valid 24-hour HH:MM; "
-            "holding the queue until it is corrected or cleared."
+            f"Scheduled start time {raw!r} is not valid; holding the "
+            "queue until it is corrected or cleared. Use HH:MM, or "
+            "HH:MM followed by daily / weekdays / weekend / a "
+            "comma-separated day list (e.g. \"22:00 daily\")."
         )
 
     def _free_disk_bytes(self, folder: str) -> Optional[int]:
@@ -960,6 +1216,13 @@ class QueueManager(QObject):
             tr("Low disk space at {folder}: {free}", "QueueManager").format(folder=folder, free=free_text),
             False,
         )
+        # Item 44: emit the actionable variant. main.py turns this into
+        # a toast with a "Clean up..." action that opens the storage
+        # cleanup dialog. The generic `notify` above is still emitted
+        # so headless callers / future listeners that don't handle
+        # `storage_warning` still get a signal; main.py suppresses the
+        # duplicate toast in _show_notification.
+        self.storage_warning.emit(folder, int(free))
 
     def _refresh_schedule_timer(self) -> None:
         """Keep the periodic scheduler running whenever there's queued
@@ -1006,6 +1269,82 @@ class QueueManager(QObject):
         if not self._wake_timer.isActive():
             self._wake_timer.start()
 
+    def _maybe_rearm_schedule(self) -> None:
+        """Item 42: after a recurring fire has drained, re-arm the pin
+        for the next occurrence.
+
+        Called at the top of _try_start_next, so the re-arm fires the
+        moment the last queued item finishes (the worker's finished
+        signal triggers _try_start_next via _complete_download's
+        finally block) rather than waiting for the 15-second tick.
+
+        Deliberately does *not* re-arm while work is in flight or
+        queued:
+          * `pending_ids` non-empty - the current fire still has
+            queued work to start.
+          * `active_count > 0` - a worker is running.
+          * any item "Verifying" - bytes have landed but the decode
+            pass is still running, and re-arming now would leave a
+            failed verification with nothing to retry against
+            (though it would still fall into the next fire).
+
+        Only re-arms when `now >= self._schedule_target`, i.e. the
+        current pin has already fired. Before that the pin is either
+        still upcoming (blocked) or freshly set (nothing to re-arm
+        yet)."""
+        if self._schedule_weekdays is None:
+            return  # one-shot or no schedule
+        if self._schedule_time is None or self._schedule_target is None:
+            return
+        if datetime.now() < self._schedule_target:
+            return  # fire hasn't happened yet
+        if self.pending_ids or self.active_count > 0:
+            return  # current fire still processing
+        if any(it.get("status") == "Verifying" for it in self.queue_items.values()):
+            return
+        next_fire = _compute_next_fire(*self._schedule_time, self._schedule_weekdays)
+        if next_fire > self._schedule_target:
+            self._schedule_target = next_fire
+            self.log.emit(
+                f"Recurring schedule re-armed for "
+                f"{next_fire.strftime('%Y-%m-%d %H:%M')}"
+            )
+            self.notify.emit(
+                tr("Schedule Re-armed", "QueueManager"),
+                tr(
+                    "The next scheduled download start is {when}.",
+                    "QueueManager",
+                ).format(when=next_fire.strftime("%Y-%m-%d %H:%M")),
+                True,
+            )
+
+    def set_metered_hold(self, on: bool) -> None:
+        """Item 43: hold the queue while the OS reports a metered
+        connection.
+
+        Independent from `queue_paused`: the two flags serve different
+        purposes (user-initiated vs. condition-detected), and a user
+        can pause the queue for their own reasons while metered is
+        also set. `_try_start_next` blocks if either is True.
+
+        `resume_all` clears this flag, because "Resume All" is an
+        explicit user decision to run downloads on the current
+        connection *regardless* of what the OS thinks of it."""
+        on = bool(on)
+        if on == self.metered_hold:
+            return
+        self.metered_hold = on
+        if on:
+            self.log.emit(
+                tr("Queue held: metered connection detected.", "QueueManager")
+            )
+        else:
+            self.log.emit(
+                tr("Queue released: connection is not metered.", "QueueManager")
+            )
+        self.summary_changed.emit()
+        self._try_start_next()
+
     def _try_start_next(self) -> None:
         # Refresh the periodic scheduler first, so a low-disk deferred
         # item is guaranteed to be re-evaluated on the next tick even if
@@ -1013,14 +1352,21 @@ class QueueManager(QObject):
         # work, all slots busy). Putting this at the top rather than at
         # the end covers every early-return path in one place.
         self._refresh_schedule_timer()
+        # Item 42: re-arm the recurring pin *before* checking the
+        # paused / metered gates, so a drained recurring fire moves to
+        # the next occurrence even while the queue is held. The re-arm
+        # itself bails when work is queued or active, so this is safe
+        # to run every call.
+        self._maybe_rearm_schedule()
 
-        # A paused queue refuses to pull anything off pending_ids - this
-        # is what makes "Pause All" actually hold the queue instead of
-        # just pausing the currently-active rows and immediately
-        # refilling their slots from the pending list. Individual
-        # pause_item()/resume_item() do NOT set or clear this flag, so
-        # pausing one row still lets the scheduler backfill normally.
-        if self.queue_paused:
+        # A paused queue (or a metered-connection hold) refuses to pull
+        # anything off pending_ids - this is what makes "Pause All"
+        # actually hold the queue instead of just pausing the
+        # currently-active rows and immediately refilling their slots
+        # from the pending list. Individual pause_item()/resume_item()
+        # do NOT touch either flag, so pausing one row still lets the
+        # scheduler backfill normally.
+        if self.queue_paused or self.metered_hold:
             self.summary_changed.emit()
             return
 
@@ -1041,8 +1387,11 @@ class QueueManager(QObject):
                     tr("Invalid Scheduled Time", "QueueManager"),
                     tr(
                         "Downloads are on hold because \"{value}\" isn't a "
-                        "valid start time. Use 24-hour HH:MM (e.g. 22:30), "
-                        "or clear the field to disable scheduling.",
+                        "valid schedule. Use 24-hour HH:MM (e.g. 22:30), "
+                        "or HH:MM followed by daily, weekdays, weekend, or "
+                        "a comma-separated day list (mon,wed,fri) - e.g. "
+                        "\"22:30 daily\". Clear the field to disable "
+                        "scheduling.",
                         "QueueManager",
                     ).format(value=self._last_invalid_schedule),
                     False,
@@ -1136,6 +1485,13 @@ class QueueManager(QObject):
         # A retry/resume shouldn't briefly show the previous attempt's counts.
         for stale in ("downloaded_bytes", "total_bytes", "fragment_index", "fragment_count"):
             item.pop(stale, None)
+        # Item 8: reset stall tracking for the fresh attempt. Clearing
+        # _stall_kill_pending here means a stall-killed item that gets
+        # auto-retried starts clean.
+        item["_last_downloaded_bytes"] = 0
+        item["_last_fragment_index"] = 0
+        item["_last_progress_at"] = time.monotonic()
+        item.pop("_stall_kill_pending", None)
 
         # Refresh the speed limit from the current settings before
         # building the worker. DownloadWorker.__init__ snapshots the
@@ -1190,6 +1546,23 @@ class QueueManager(QObject):
         item["total_bytes"] = total
         item["fragment_index"] = fragment_index
         item["fragment_count"] = fragment_count
+        # Item 8: update the stall-detection timestamp only when bytes
+        # (or fragments) have actually moved. Checking downloaded_bytes
+        # *and* fragment_index matters for HLS/DASH streams where
+        # fragment_index advances between byte-count reports. A
+        # "progress event with no movement" (which yt-dlp emits on
+        # throttled reporters) must NOT reset the timer, or a
+        # genuinely stalled download would never be flagged.
+        if isinstance(downloaded, (int, float)):
+            prev_bytes = item.get("_last_downloaded_bytes") or 0
+            prev_frag = item.get("_last_fragment_index") or 0
+            frag_moved = (
+                isinstance(fragment_index, int) and fragment_index > prev_frag
+            )
+            if downloaded > prev_bytes or frag_moved:
+                item["_last_downloaded_bytes"] = downloaded
+                item["_last_fragment_index"] = fragment_index or 0
+                item["_last_progress_at"] = time.monotonic()
 
     def _on_metrics(self, item_id: str, metrics: dict) -> None:
         item = self.queue_items.get(item_id)
@@ -1250,6 +1623,13 @@ class QueueManager(QObject):
         item["website"] = info.get("extractor_key") or info.get("extractor") or item.get("website", "Unknown")
         fmt_note = info.get("format") or info.get("ext") or ""
         item["format_info"] = fmt_note or item.get("format_info", "Unknown")
+        # Item 6: capture the format yt-dlp *actually* downloaded (as
+        # opposed to the selector we asked for). The fallback chain in
+        # a format selector is silent; logging the actual ID lets the
+        # user see if the exact requested format wasn't available.
+        actual_format = info.get("format_id")
+        if actual_format:
+            item["actual_format_id"] = str(actual_format)
 
     def _on_debug_message(self, item_id: str, message: str) -> None:
         """Raw yt-dlp warnings worth showing the user. Currently just
@@ -1441,7 +1821,28 @@ class QueueManager(QObject):
                 False,
             )
 
-        self._complete_download(item_id, success, error_message, canceled, duration)
+        # Item 8: stalled-download recovery. A stalled download gets
+        # its cancel_event set by _check_for_stalls, which causes the
+        # worker to raise CancelledError. That arrives here as
+        # canceled=True, but the user didn't ask to cancel - the
+        # download stalled. Convert it to a retryable "stalled"
+        # failure so the auto-retry logic kicks in. The .part file is
+        # kept (continuedl is still on), so the retry resumes rather
+        # than restarting from byte 0.
+        stall_category: Optional[str] = None
+        if canceled and item.pop("_stall_kill_pending", False):
+            success = False
+            canceled = False
+            error_message = (
+                f"Download stalled for more than "
+                f"{int(self._current_stall_timeout())}s"
+            )
+            stall_category = "stalled"
+
+        self._complete_download(
+            item_id, success, error_message, canceled, duration,
+            category_override=stall_category,
+        )
 
     def _on_verified(self, item_id: str, duration: float, result: dict) -> None:
         item = self.queue_items.get(item_id)
@@ -1592,13 +1993,46 @@ class QueueManager(QObject):
                 item["percentage"] = 100
                 item["speed"] = None
                 item["eta"] = None
+                # Item 6: detect a silent format fallback. yt-dlp's
+                # format selector falls back to "the next best" without
+                # any signal to the caller. When the user requested a
+                # *specific* format_id (via Advanced mode, the Format
+                # Explorer, or a custom selector) and the file that
+                # landed has a different video format_id, record a
+                # warning the queue card and history entry will show.
+                requested_selector = (item.get("options") or {}).get("format", "")
+                requested_video = _requested_video_format_id(requested_selector)
+                actual_format = item.get("actual_format_id")
+                if requested_video and actual_format:
+                    # yt-dlp reports actual_format as the merge result:
+                    # "137" for a video-only format, "137+140" for a
+                    # merged stream. Take the video component.
+                    actual_video = str(actual_format).split("+")[0].split("-")[0]
+                    if actual_video and actual_video != requested_video:
+                        item["format_warning"] = tr(
+                            "Requested format {wanted}, got {got}",
+                            "QueueManager",
+                        ).format(wanted=requested_video, got=actual_video)
+                        self.log.emit(
+                            f"Format fallback: {_log_safe(item, item['title'])} - "
+                            f"{item['format_warning']}"
+                        )
                 self.item_changed.emit(item_id)
-                # R-Private: title is redacted for private items - the
-                # log file lives on disk and (before Patch 2) was
-                # world-readable; even with 0600 the user themselves
-                # may share screenshots of the log, so private items
-                # should never surface their title there.
-                self.log.emit(f"Finished: {_log_safe(item, item['title'])}")
+                # Item 6: surface the actual downloaded format. yt-dlp's
+                # format selector falls back silently if the requested
+                # format isn't available; logging the actual format_id
+                # lets the user see when that happened (e.g. "requested
+                # 1080p H.264, downloaded 720p H.264 because the 1080p
+                # stream was region-locked").
+                actual_format = item.get("actual_format_id")
+                requested_selector = (item.get("options") or {}).get("format", "")
+                if actual_format and requested_selector:
+                    self.log.emit(
+                        f"Finished: {_log_safe(item, item['title'])} "
+                        f"(format {actual_format}; selector: {requested_selector!r})"
+                    )
+                else:
+                    self.log.emit(f"Finished: {_log_safe(item, item['title'])}")
                 if not item.get("private"):
                     self.history_entry.emit({
                         "title": item["title"], "website": item.get("website", "Unknown"),
@@ -1619,6 +2053,9 @@ class QueueManager(QObject):
                         "download_options": _history_safe_options(
                             item.get("options", {}), item.get("title", ""), item_id,
                         ),
+                        # Item 6: carry the format warning into history
+                        # so the entry can show a hint later.
+                        "format_warning": item.get("format_warning"),
                     })
                     try:
                         update_stats(True, item.get("file_size_bytes", 0), duration,
@@ -1686,27 +2123,33 @@ class QueueManager(QObject):
                 error_info = categorize_error(error_message)
                 if category_override:
                     # The caller knows better than the pattern matcher.
-                    # A category_override is only ever set when the
-                    # failure came from a code path whose classification
-                    # shouldn't be inferred from the raw error text -
-                    # currently just "verification", where the ffmpeg
-                    # decode error often contains words like "timeout"
-                    # or "connection reset" that would otherwise
-                    # categorize the failure as retryable and burn
-                    # retry attempts re-downloading a file whose decode
-                    # already failed.
+                    # A category_override is set when the failure came
+                    # from a code path whose classification shouldn't be
+                    # inferred from the raw error text.
                     #
-                    # Any override forces retryable=False: the whole
-                    # point of overriding is to say "do not auto-retry
-                    # this." Manual retry from the queue is unaffected
-                    # (retry_item doesn't consult the retryable flag).
+                    # Respect the category's own retryable flag rather
+                    # than unconditionally forcing False. Two current
+                    # users:
+                    #   * "verification" declares retryable=False - the
+                    #     ffmpeg decode error text often contains
+                    #     "timeout" or "connection reset" substrings
+                    #     that would otherwise burn retry attempts
+                    #     re-downloading a file that already failed
+                    #     to decode.
+                    #   * "stalled" declares retryable=True - a stalled
+                    #     connection usually resolves on retry, and
+                    #     because .part is kept the retry resumes
+                    #     rather than restarting from byte 0.
+                    #
+                    # Manual retry from the queue (retry_item) never
+                    # consults the retryable flag either way.
                     meta = ERROR_CATEGORIES.get(category_override) or {}
                     error_info = {
                         "icon": meta.get("icon", "?"),
                         "title": meta.get("title", category_override),
                         "suggestion": meta.get("suggestion", ""),
                         "category": category_override,
-                        "retryable": False,
+                        "retryable": bool(meta.get("retryable", False)),
                     }
                 item["status"] = "Failed"
                 item["error"] = error_message
@@ -1915,8 +2358,29 @@ class QueueManager(QObject):
         therefore picked up by the next restore, rather than a stale
         credential sitting on disk from whenever the item was queued."""
         item = self.queue_items.get(item_id)
-        if item is None or not session_options:
+        if item is None:
             return
+        # source_address / force_ipv4 / force_ipv6 are exclusively
+        # controlled by the *current* session - they survive the
+        # queue-state scrub (persistence only strips credentials), so
+        # a restored item still carries whatever value the previous
+        # session had. _current_session_options() omits them when the
+        # user hasn't set them (its "pop-then-set" comment describes
+        # the intent), but a plain .update() would leave the stale
+        # value on the item - i.e. a user who clears source_address
+        # in Options would find restored items still using the old
+        # address. Clear the three keys first so an empty current
+        # setting genuinely clears them.
+        #
+        # The empty-session_options case is deliberately NOT short-
+        # circuited: "the user cleared every credential" is exactly
+        # the situation where the exclusive-key clear has to run, so
+        # returning early on `not session_options` would leave the
+        # stale value in place for the one caller that most needs it
+        # removed. A caller with nothing to splice in still needs the
+        # clear to happen, and .update({}) is a no-op.
+        for _exclusive_key in ("source_address", "force_ipv4", "force_ipv6"):
+            item["options"].pop(_exclusive_key, None)
         item["options"].update(session_options)
         self.item_changed.emit(item_id)
 
@@ -1972,13 +2436,54 @@ class QueueManager(QObject):
                 abort.set()
             return
 
-        # Download-pause path (unchanged from before).
+        # Download-pause path. The pause flag is consulted by BOTH the
+        # progress hook (fires during download) and the postprocessor
+        # hook (fires between FFmpeg steps). The behaviour differs:
+        #
+        #   * During download: pause takes effect at the next chunk
+        #     boundary - typically sub-second.
+        #   * During post-processing (merge, remux, embed): FFmpeg's
+        #     subprocess can't be interrupted mid-encode, so pause
+        #     takes effect at the NEXT step boundary. For a stream-copy
+        #     merge that's still sub-second; for a full re-encode it's
+        #     the remaining runtime.
+        #
+        # Users staring at a "Pausing..." label during a long merge
+        # have no way to know whether the pause is stuck or deferred.
+        # Detect "we're in PP" (status override is ("processing", None),
+        # set by the progress hook when the download phase finished)
+        # and surface a distinct message.
         if item["status"] != "Downloading" or item_id not in self.pause_flags:
             return
+        current_override = item.get("_status_text_override")
+        # Item C.11 follow-up: a second pause click while the first is
+        # still pending must not downgrade the message. If we're already
+        # showing "Pausing..." (plain or after-PP), we've already done
+        # the work of setting pause_flags and picking the message;
+        # repeating it would only lose information (the after-PP variant
+        # downgrades to plain "Pausing..." because the override is no
+        # longer "processing").
+        if isinstance(current_override, tuple) and len(current_override) >= 1:
+            if current_override[0] in ("pausing", "pausing_after_pp"):
+                return
         self.pause_flags[item_id] = True
-        item["_status_text_override"] = ("pausing", None)
+        in_postprocessing = (
+            isinstance(current_override, tuple)
+            and len(current_override) >= 1
+            and current_override[0] == "processing"
+        )
+        item["_status_text_override"] = (
+            ("pausing_after_pp", None) if in_postprocessing else ("pausing", None)
+        )
         self.item_changed.emit(item_id)
-        self.log.emit(f"Pausing: {_log_safe(item, item['title'])}")
+        if in_postprocessing:
+            self.log.emit(
+                f"Pausing: {_log_safe(item, item['title'])} - will take effect "
+                "after the current post-processing step finishes (FFmpeg "
+                "can't be interrupted mid-encode)"
+            )
+        else:
+            self.log.emit(f"Pausing: {_log_safe(item, item['title'])}")
 
     def resume_item(self, item_id: str) -> None:
         item = self.queue_items.get(item_id)
@@ -2139,6 +2644,137 @@ class QueueManager(QObject):
         if item is None:
             return
         self._clear_partial_download_files(item)
+
+    def find_orphaned_partials(self, folder: str) -> list:
+        """Item 12: find .part / .ytdl / .aria2 files in `folder` that
+        don't belong to any queue item.
+
+        Ownership is determined the same way
+        _clear_partial_download_files determines it, just in bulk:
+        each item contributes its recorded file_path (with partial
+        suffixes attached) and its title-anchored outtmpl matches.
+        Any partial file on disk that no item claims is considered
+        orphaned.
+
+        Safety: if an item's outtmpl has no %(title)s anchor and no
+        file_path is recorded, that item contributes nothing to the
+        owned set - which means files that would have belonged to it
+        are never flagged as orphaned. That's the right failure mode:
+        leaving a stray .part behind is recoverable, but deleting a
+        live download's partial is not.
+
+        Returns a sorted list of Path objects. Non-recursive: only
+        scans the immediate folder, matching the safety scope of
+        _clear_partial_download_files (which never touches anything
+        outside the item's own folder either)."""
+        folder_path = Path(folder).resolve()
+        if not folder_path.is_dir():
+            return []
+
+        owned: set = set()
+
+        for item in self.queue_items.values():
+            # Path-based ownership: file_path + partial suffixes.
+            fp = item.get("file_path")
+            if fp:
+                try:
+                    fp_resolved = Path(fp).resolve()
+                except OSError:
+                    fp_resolved = None
+                if fp_resolved is not None:
+                    for suffix in (".part", ".ytdl", ".aria2"):
+                        owned.add(str(fp_resolved) + suffix)
+                    try:
+                        for match in fp_resolved.parent.glob(
+                            glob.escape(fp_resolved.name) + ".part-Frag*",
+                        ):
+                            try:
+                                owned.add(str(match.resolve()))
+                            except OSError:
+                                pass
+                    except (OSError, ValueError):
+                        pass
+
+            # Outtmpl-based ownership: expand the pattern, match siblings.
+            outtmpl = (item.get("options") or {}).get("outtmpl")
+            if isinstance(outtmpl, dict):
+                outtmpl = outtmpl.get("default")
+            if not isinstance(outtmpl, str) or "%(title)s" not in outtmpl:
+                continue
+            try:
+                safe_title = yt_dlp.utils.sanitize_filename(
+                    item.get("title") or "untitled", restricted=False,
+                )
+            except Exception:
+                safe_title = sanitize_filename(item.get("title") or "untitled")
+
+            wildcard = "__YTDLP_GLOB_WILDCARD__"
+            pattern = outtmpl.replace("%(title)s", safe_title)
+            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
+            pattern = glob.escape(pattern).replace(wildcard, "*")
+
+            pattern_path = Path(pattern)
+            if pattern_path.is_absolute():
+                search_root = pattern_path.parent
+                base_pattern = pattern_path.name
+            else:
+                item_folder = item.get("folder")
+                search_root = Path(item_folder) if item_folder else folder_path
+                base_pattern = pattern_path.name
+
+            # Refuse a pattern that's nothing but wildcards - the same
+            # belt-and-braces guard _clear_partial_download_files uses.
+            if not re.search(r"[A-Za-z0-9]", base_pattern):
+                continue
+
+            for suffix in (
+                ".part", ".part.*", ".ytdl", ".aria2",
+                ".part-Frag*", ".part-Frag*.ytdl",
+            ):
+                try:
+                    for match in search_root.glob(base_pattern + suffix):
+                        try:
+                            owned.add(str(match.resolve()))
+                        except OSError:
+                            pass
+                except (OSError, ValueError):
+                    continue
+
+        # Scan the target folder for partials.
+        candidates: set = set()
+        for suffix in ("*.part", "*.ytdl", "*.aria2", "*.part-Frag*"):
+            try:
+                candidates.update(folder_path.glob(suffix))
+            except (OSError, ValueError):
+                continue
+
+        orphaned = []
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if not resolved.is_file():
+                continue
+            if str(resolved) in owned:
+                continue
+            orphaned.append(resolved)
+        return sorted(orphaned)
+
+    def delete_orphaned_partials(self, paths: list) -> tuple:
+        """Item 12: delete the given orphaned partial files. Returns
+        (deleted_count, error_messages). Errors are non-fatal - one
+        locked file shouldn't stop the rest of the sweep."""
+        deleted = 0
+        errors: list = []
+        for p in paths:
+            try:
+                if p.is_file():
+                    p.unlink()
+                    deleted += 1
+            except OSError as e:
+                errors.append(f"{p}: {e}")
+        return deleted, errors
 
     def _clear_partial_download_files(self, item: dict) -> None:
         """Remove this item's leftover partial files from disk.
@@ -2591,6 +3227,12 @@ class QueueManager(QObject):
         Resume All a second time to fix it.
         """
         self.queue_paused = False
+        # Item 43: "Resume All" is the user's explicit override of the
+        # metered-connection hold. The OS still reports metered=True,
+        # but the user has said "I want to download anyway" - so we
+        # clear the hold and let the queue run. A subsequent
+        # metered=True transition (from unmetered) will hold again.
+        self.metered_hold = False
         targets = [i for i, it in self.queue_items.items() if it["status"] == "Paused"]
         # In-flight pauses: status still "Downloading" but the pause flag
         # is set. Clearing the flag stops the worker from raising

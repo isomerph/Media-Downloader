@@ -16,12 +16,12 @@ _refresh_all_quality_options() call sites).
 """
 
 from typing import Optional
-
+from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QGridLayout, QHBoxLayout, QGroupBox, QLabel,
     QComboBox, QCheckBox, QRadioButton, QButtonGroup, QLineEdit, QSpinBox,
-    QPushButton, QFileDialog, QToolButton, QTabWidget,
+    QPushButton, QFileDialog, QToolButton, QTabWidget, QPlainTextEdit, QMessageBox,
 )
 
 from constants import (
@@ -31,7 +31,7 @@ from constants import (
     FILENAME_FORMAT_OPTIONS, FILENAME_TEMPLATES,
     COOKIE_SOURCE_OPTIONS, SPONSORBLOCK_PRESETS, SPONSORBLOCK_PRESET_MAP,
     MIN_ARIA2C_CONNECTIONS, MAX_ARIA2C_CONNECTIONS, DEFAULT_ARIA2C_CONNECTIONS,
-    VERIFY_SCOPE_OPTIONS,
+    VERIFY_SCOPE_OPTIONS, THUMBNAIL_FORMAT_OPTIONS, SUBTITLE_DELIVERY_MODES,
 )
 from utils import (
     video_format_selector, find_aria2c, cookie_options_from_profile,
@@ -138,7 +138,22 @@ class OptionsPanel(QGroupBox):
         self.container_combo = QComboBox()
         self.container_combo.addItems(CONTAINER_OPTIONS)
         grid.addWidget(self.container_combo, row, 1)
+
+        # Item 1: best quality under a target size. 0 = no cap.
+        self.max_size_label = QLabel(tr("Max size (MB):", "OptionsPanel"))
+        grid.addWidget(self.max_size_label, row, 2)
+        self.max_size_spin = QSpinBox()
+        self.max_size_spin.setRange(0, 1_000_000)
+        self.max_size_spin.setSpecialValueText(tr("No limit", "OptionsPanel"))
+        self.max_size_spin.setToolTip(tr(
+            "Try to download the best format that fits under this size. "
+            "Falls back to a lower resolution when the best one is over "
+            "the limit; warns you when the cap can't be enforced.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.max_size_spin, row, 3)
         row += 1
+
         video_format_grid = grid
         video_format_row = row
 
@@ -230,9 +245,32 @@ class OptionsPanel(QGroupBox):
         self.auto_captions_check.setEnabled(False)
         grid.addWidget(self.auto_captions_check, row, 0, 1, 2)
 
-        self.embed_subs_check = QCheckBox(tr("Embed subtitles into the video file", "OptionsPanel"))
-        self.embed_subs_check.setEnabled(False)
-        grid.addWidget(self.embed_subs_check, row, 2, 1, 2)
+        # Item 20: three-way delivery mode replaces the old "Embed
+        # subtitles" checkbox. Sidecar saves the .srt/.vtt next to the
+        # video; embed attaches a soft track (MKV/MP4 only); burn-in
+        # re-encodes the video with subtitles permanently visible.
+        grid.addWidget(QLabel(tr("Delivery:", "OptionsPanel")), row, 2)
+        self.subtitle_delivery_combo = QComboBox()
+        self.subtitle_delivery_combo.addItem(
+            tr("Save as sidecar file", "OptionsPanel"), "sidecar",
+        )
+        self.subtitle_delivery_combo.addItem(
+            tr("Embed as soft track", "OptionsPanel"), "embed",
+        )
+        self.subtitle_delivery_combo.addItem(
+            tr("Burn into video (re-encodes)", "OptionsPanel"), "burn_in",
+        )
+        self.subtitle_delivery_combo.setToolTip(tr(
+            "Sidecar: save the subtitle as a separate file next to "
+            "the video.\n"
+            "Embed: attach the subtitle as a soft track inside the "
+            "container (MKV/MP4 only; ignored for audio).\n"
+            "Burn-in: re-encode the video with the subtitle permanently "
+            "visible. Slower and lossy; works with one language only.",
+            "OptionsPanel",
+        ))
+        self.subtitle_delivery_combo.setEnabled(False)
+        grid.addWidget(self.subtitle_delivery_combo, row, 3)
         row += 1
 
         # -- Thumbnail / metadata / chapters ---------------------------------
@@ -253,6 +291,55 @@ class OptionsPanel(QGroupBox):
 
         self.embed_thumb_in_file_check = QCheckBox(tr("Embed thumbnail into file (not just save alongside)", "OptionsPanel"))
         grid.addWidget(self.embed_thumb_in_file_check, row, 2, 1, 2)
+        row += 1
+
+        # Item 19: thumbnail output format.
+        grid.addWidget(QLabel(tr("Thumbnail format:", "OptionsPanel")), row, 0)
+        self.thumbnail_format_combo = QComboBox()
+        for _fmt in THUMBNAIL_FORMAT_OPTIONS:
+            _label = (
+                tr("Original (keep source)", "OptionsPanel")
+                if _fmt == "Original" else _fmt
+            )
+            self.thumbnail_format_combo.addItem(_label, _fmt)
+        self.thumbnail_format_combo.setToolTip(tr(
+            "Format to save the downloaded thumbnail in. 'Original' keeps "
+            "the source format (often .webp). JPG is required by many "
+            "players and by embedded cover art for MP3/M4A. When audio "
+            "thumbs are embedded, yt-dlp converts as needed regardless.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.thumbnail_format_combo, row, 1)
+        row += 1
+
+        # Item 22: sidecar files.
+        self.save_infojson_check = QCheckBox(tr("Save info.json (metadata sidecar)", "OptionsPanel"))
+        self.save_infojson_check.setToolTip(tr(
+            "Save the full extractor output (title, description, formats, "
+            "subtitles, chapters) as a .info.json file alongside the "
+            "download.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.save_infojson_check, row, 0, 1, 2)
+
+        self.save_description_check = QCheckBox(tr("Save description as .description file", "OptionsPanel"))
+        self.save_description_check.setToolTip(tr(
+            "Save just the video description text as a .description file.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.save_description_check, row, 2, 1, 2)
+        row += 1
+
+        # Item 21: comments.
+        self.save_comments_check = QCheckBox(tr("Download comments (into info.json)", "OptionsPanel"))
+        self.save_comments_check.setToolTip(tr(
+            "Extract comments and include them in the .info.json sidecar. "
+            "Automatically enables 'Save info.json'. Only works on sites "
+            "that expose comments (YouTube, Reddit, etc.). Can be slow on "
+            "videos with thousands of comments.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.save_comments_check, row, 0, 1, 4)
         row += 1
 
         # -- Filename template ------------------------------------------------
@@ -371,6 +458,69 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.user_agent_edit, row, 1, 1, 3)
         row += 1
 
+        # Item 9: Referer header - many sites reject requests without a
+        # plausible referer, and some content is only served when the
+        # referer matches the embedding page.
+        grid.addWidget(QLabel(tr("Referer (optional):", "OptionsPanel")), row, 0)
+        self.referer_edit = QLineEdit()
+        self.referer_edit.setPlaceholderText(
+            tr("e.g. https://example.test/", "OptionsPanel"),
+        )
+        self.referer_edit.setToolTip(tr(
+            "Sent as the HTTP Referer header. Some sites require it to "
+            "serve media or bypass a hotlink block.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.referer_edit, row, 1, 1, 3)
+        row += 1
+
+        # Custom headers - multi-line, one "Header: value" per line.
+        grid.addWidget(QLabel(tr("Custom headers (optional):", "OptionsPanel")), row, 0)
+        self.custom_headers_edit = QPlainTextEdit()
+        self.custom_headers_edit.setPlaceholderText(
+            tr("One header per line:\n"
+               "Accept-Language: en-US,en;q=0.9",
+               "OptionsPanel"),
+        )
+        self.custom_headers_edit.setFixedHeight(56)
+        self.custom_headers_edit.setToolTip(tr(
+            "Extra HTTP headers to send with every request. "
+            "One 'Name: value' pair per line.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.custom_headers_edit, row, 1, 1, 3)
+        row += 1
+
+        # IP force + source address.
+        grid.addWidget(QLabel(tr("Force address family:", "OptionsPanel")), row, 0)
+        self.force_ip_combo = QComboBox()
+        self.force_ip_combo.addItem(tr("Auto", "OptionsPanel"), "auto")
+        self.force_ip_combo.addItem(tr("IPv4 only", "OptionsPanel"), "ipv4")
+        self.force_ip_combo.addItem(tr("IPv6 only", "OptionsPanel"), "ipv6")
+        grid.addWidget(self.force_ip_combo, row, 1)
+        grid.addWidget(QLabel(tr("Source address:", "OptionsPanel")), row, 2)
+        self.source_address_edit = QLineEdit()
+        self.source_address_edit.setPlaceholderText(
+            tr("IP or interface", "OptionsPanel"),
+        )
+        self.source_address_edit.setToolTip(tr(
+            "Optional local IP address or network interface name to bind "
+            "the download socket to. Useful for VPN split-tunneling.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.source_address_edit, row, 3)
+        row += 1
+
+        # Item 9: proxy test button.
+        self.proxy_test_btn = QPushButton(tr("Test proxy", "OptionsPanel"))
+        self.proxy_test_btn.clicked.connect(self._test_proxy_connection)
+        self.proxy_test_btn.setToolTip(tr(
+            "Make a small test request through the configured proxy.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.proxy_test_btn, row, 0, 1, 2)
+        row += 1
+
         grid.addWidget(QLabel(tr("Max retries per item:", "OptionsPanel")), row, 0)
         self.max_retries_spin = QSpinBox()
         self.max_retries_spin.setRange(0, 10)
@@ -386,15 +536,37 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(_muted(tr("0 = no retries", "OptionsPanel")), row, 2, 1, 2)
         row += 1
 
+        # Item 8: stall timeout.
+        grid.addWidget(QLabel(tr("Stall timeout:", "OptionsPanel")), row, 0)
+        self.stall_timeout_spin = QSpinBox()
+        self.stall_timeout_spin.setRange(30, 600)
+        self.stall_timeout_spin.setValue(90)
+        self.stall_timeout_spin.setSuffix(tr(" s", "OptionsPanel"))
+        self.stall_timeout_spin.setToolTip(
+            tr(
+                "Cancel and retry a download that hasn't moved any bytes "
+                "for this long. Separate from the yt-dlp socket timeout, "
+                "which only fires on a stalled TCP read (a stalled segment "
+                "server can leave a TCP socket open but silent indefinitely).",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.stall_timeout_spin, row, 1)
+        grid.addWidget(_muted(tr("60-600 s", "OptionsPanel")), row, 2, 1, 2)
+        row += 1
+
         self.retry_network_check = QCheckBox(tr("Network", "OptionsPanel"))
         self.retry_http_check = QCheckBox(tr("HTTP", "OptionsPanel"))
         self.retry_timeout_check = QCheckBox(tr("Timeouts", "OptionsPanel"))
         self.retry_extraction_check = QCheckBox(tr("Extraction", "OptionsPanel"))
         self.retry_fragments_check = QCheckBox(tr("Fragments", "OptionsPanel"))
         self.retry_postprocessing_check = QCheckBox(tr("Post-processing", "OptionsPanel"))
+        # Item 8: separate stall retry toggle.
+        self.retry_stalled_check = QCheckBox(tr("Stalled downloads", "OptionsPanel"))
         for checkbox in (
             self.retry_network_check, self.retry_http_check, self.retry_timeout_check,
             self.retry_extraction_check, self.retry_fragments_check,
+            self.retry_stalled_check,
         ):
             checkbox.setChecked(True)
         self.retry_postprocessing_check.setChecked(False)
@@ -407,6 +579,8 @@ class OptionsPanel(QGroupBox):
             self.retry_extraction_check, self.retry_fragments_check, self.retry_postprocessing_check,
         )):
             grid.addWidget(checkbox, row, column)
+        row += 1
+        grid.addWidget(self.retry_stalled_check, row, 0, 1, 4)
         row += 1
 
         grid.addWidget(QLabel(tr("Fixed retry delay:", "OptionsPanel")), row, 0)
@@ -432,7 +606,8 @@ class OptionsPanel(QGroupBox):
         retry_controls = (
             self.max_retries_spin, self.retry_network_check, self.retry_http_check,
             self.retry_timeout_check, self.retry_extraction_check, self.retry_fragments_check,
-            self.retry_postprocessing_check, self.retry_delay_spin, self.retry_schedule_edit,
+            self.retry_postprocessing_check, self.retry_stalled_check,
+            self.retry_delay_spin, self.retry_schedule_edit,
             self.resume_partial_check,
         )
         for control in retry_controls:
@@ -474,6 +649,66 @@ class OptionsPanel(QGroupBox):
             tr("aria2c not found (bundled or on PATH) - install it to enable this.", "OptionsPanel")
         )
         grid.addWidget(aria2c_hint, row, 0, 1, 4)
+        row += 1
+
+        # Item 10: fragmented-stream parallelism. Separate from the
+        # aria2c connections above because they govern different
+        # things: aria2c opens parallel ranged HTTP connections to a
+        # single file; this controls how many DASH/HLS fragments
+        # yt-dlp fetches in parallel.
+        grid.addWidget(QLabel(tr("Parallel fragments:", "OptionsPanel")), row, 0)
+        self.fragment_downloads_spin = QSpinBox()
+        self.fragment_downloads_spin.setRange(1, 16)
+        self.fragment_downloads_spin.setValue(4)
+        self.fragment_downloads_spin.setToolTip(tr(
+            "How many DASH/HLS segments yt-dlp downloads in parallel. "
+            "Higher is usually faster on multi-segment streams, but "
+            "increases server load and memory. Ignored by aria2c, "
+            "which uses its own connections setting (above).",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.fragment_downloads_spin, row, 1)
+        grid.addWidget(_muted(tr(
+            "yt-dlp native downloader (aria2c uses the setting above)",
+            "OptionsPanel",
+        )), row, 2, 1, 2)
+        row += 1
+
+        # Item 3: yt-dlp download archive - skip videos already recorded
+        # as downloaded. Complements the existing per-item history check,
+        # and unlike the history check it survives being moved to another
+        # machine (the file is portable).
+        self.download_archive_check = QCheckBox(tr(
+            "Remember downloaded videos (skip on re-download)", "OptionsPanel",
+        ))
+        self.download_archive_check.setToolTip(tr(
+            "Records each downloaded video ID to an archive file. A "
+            "playlist re-run skips already-recorded videos without "
+            "re-checking the history file. The path can be set per "
+            "download profile.",
+            "OptionsPanel",
+        ))
+        self.download_archive_check.toggled.connect(self._on_archive_toggled)
+        grid.addWidget(self.download_archive_check, row, 0, 1, 2)
+        row += 1
+
+        self.download_archive_edit = QLineEdit()
+        self.download_archive_edit.setPlaceholderText(tr(
+            "Archive file path", "OptionsPanel",
+        ))
+        # Default to the shared archive path from constants; users who
+        # want per-profile isolation can change this and save the
+        # profile.
+        from constants import DEFAULT_DOWNLOAD_ARCHIVE_PATH as _archive_default
+        self.download_archive_edit.setText(str(_archive_default))
+        self.download_archive_edit.setEnabled(False)
+        grid.addWidget(self.download_archive_edit, row, 0, 1, 3)
+
+        self.download_archive_browse_btn = QPushButton(tr("...", "OptionsPanel"))
+        self.download_archive_browse_btn.setFixedWidth(32)
+        self.download_archive_browse_btn.setEnabled(False)
+        self.download_archive_browse_btn.clicked.connect(self._browse_download_archive)
+        grid.addWidget(self.download_archive_browse_btn, row, 3)
         row += 1
 
         self.sponsorblock_check = QCheckBox(tr("Skip sponsor segments (SponsorBlock)", "OptionsPanel"))
@@ -566,6 +801,10 @@ class OptionsPanel(QGroupBox):
         self.advanced_formats_check.setVisible(is_video)
         self.container_label.setVisible(is_video)
         self.container_combo.setVisible(is_video)
+        # Item 1: the size cap only applies to video; audio-only
+        # downloads are small enough that capping them is meaningless.
+        self.max_size_label.setVisible(is_video)
+        self.max_size_spin.setVisible(is_video)
         self.audio_format_label.setVisible(not is_video)
         self.audio_format_combo.setVisible(not is_video)
         self._on_audio_format_changed()
@@ -600,7 +839,9 @@ class OptionsPanel(QGroupBox):
         self.sub_lang_pick_btn.setEnabled(checked)
         self.sub_format_combo.setEnabled(checked)
         self.auto_captions_check.setEnabled(checked)
-        self.embed_subs_check.setEnabled(checked)
+        # Item 20: enable the delivery mode selector alongside the rest
+        # of the subtitle options.
+        self.subtitle_delivery_combo.setEnabled(checked)
 
     def _on_filename_format_changed(self, *_args) -> None:
         self.custom_filename_edit.setEnabled(self.filename_format_combo.currentText() == "Custom")
@@ -616,6 +857,101 @@ class OptionsPanel(QGroupBox):
         )
         if path:
             self.cookie_file_edit.setText(path)
+
+    def _test_proxy_connection(self) -> None:
+        """Item 9: verify the configured proxy can reach the internet.
+
+        Runs the test on a worker thread so a slow/dead proxy doesn't
+        freeze the UI. For HTTP/HTTPS proxies, uses a plain urllib
+        request through the same proxy-plumbing the app uses elsewhere.
+        For SOCKS proxies, uses yt-dlp's own pipeline (which supports
+        socks5:// via PySocks)."""
+        proxy = self.proxy_edit.text().strip()
+        if not proxy:
+            QMessageBox.information(
+                self,
+                tr("Proxy Test", "OptionsPanel"),
+                tr("No proxy is configured.", "OptionsPanel"),
+            )
+            return
+        from workers import run_in_background
+        self.proxy_test_btn.setEnabled(False)
+
+        def worker():
+            try:
+                if proxy.startswith(("socks4", "socks5", "socks")):
+                    # urllib can't speak SOCKS; use yt-dlp's extractor
+                    # pipeline which handles socks5:// natively.
+                    import yt_dlp
+                    with yt_dlp.YoutubeDL({
+                        "proxy": proxy,
+                        "quiet": True,
+                        "no_warnings": True,
+                        "skip_download": True,
+                        "extract_flat": True,
+                    }) as ydl:
+                        ydl.extract_info(
+                            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                            download=False,
+                        )
+                    return True, "SOCKS proxy reachable"
+                # HTTP/HTTPS proxy - plain urllib, matching the app's
+                # own proxy plumbing elsewhere.
+                import urllib.request
+                opener = urllib.request.build_opener(
+                    urllib.request.ProxyHandler({"http": proxy, "https": proxy})
+                )
+                with opener.open(
+                    "https://connectivitycheck.gstatic.com/generate_204",
+                    timeout=8,
+                ) as resp:
+                    status = getattr(resp, "status", 200)
+                    return status < 500, f"HTTP {status}"
+            except Exception as e:  # noqa: BLE001
+                return False, str(e)
+
+        def on_done(result):
+            self.proxy_test_btn.setEnabled(True)
+            ok, detail = result
+            if ok:
+                QMessageBox.information(
+                    self,
+                    tr("Proxy Test", "OptionsPanel"),
+                    tr("Proxy is reachable: {detail}", "OptionsPanel").format(detail=detail),
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    tr("Proxy Test", "OptionsPanel"),
+                    tr("Proxy test failed: {detail}", "OptionsPanel").format(detail=detail),
+                )
+
+        def on_error(err):
+            self.proxy_test_btn.setEnabled(True)
+            QMessageBox.warning(
+                self,
+                tr("Proxy Test", "OptionsPanel"),
+                tr("Proxy test failed: {err}", "OptionsPanel").format(err=err),
+            )
+
+        run_in_background(worker, on_done=on_done, on_error=on_error)
+
+    def _on_archive_toggled(self, checked: bool) -> None:
+        """Item 3: enabling the archive enables its path field and
+        browse button; disabling just hides them (the path is kept so
+        re-enabling doesn't lose the user's setting)."""
+        self.download_archive_edit.setEnabled(checked)
+        self.download_archive_browse_btn.setEnabled(checked)
+
+    def _browse_download_archive(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("Choose archive file", "OptionsPanel"),
+            self.download_archive_edit.text() or str(Path.home()),
+            tr("Text files (*.txt);;All files (*)", "OptionsPanel"),
+        )
+        if path:
+            self.download_archive_edit.setText(path)
 
     def _on_clip_toggled(self, checked: bool) -> None:
         self.clip_start_edit.setEnabled(checked)
@@ -707,8 +1043,29 @@ class OptionsPanel(QGroupBox):
     def sub_format(self) -> str:
         return self.sub_format_combo.currentText()
 
+    def subtitle_delivery_mode(self) -> str:
+        """Item 20: "sidecar" | "embed" | "burn_in"."""
+        return self.subtitle_delivery_combo.currentData() or "sidecar"
+
     def embed_subs(self) -> bool:
-        return self.embed_subs_check.isChecked()
+        """Backwards-compatible shim for code that used the old bool."""
+        return self.subtitle_delivery_mode() == "embed"
+
+    def thumbnail_format(self) -> str:
+        """Item 19: "Original" | "JPG" | "PNG"."""
+        return self.thumbnail_format_combo.currentData() or "Original"
+
+    def save_infojson(self) -> bool:
+        """Item 22: save .info.json sidecar."""
+        return self.save_infojson_check.isChecked()
+
+    def save_description(self) -> bool:
+        """Item 22: save .description sidecar."""
+        return self.save_description_check.isChecked()
+
+    def save_comments(self) -> bool:
+        """Item 21: extract comments into the info.json sidecar."""
+        return self.save_comments_check.isChecked()
 
     def download_thumb(self) -> bool:
         return self.download_thumb_check.isChecked()
@@ -798,6 +1155,30 @@ class OptionsPanel(QGroupBox):
     def user_agent(self) -> str:
         return self.user_agent_edit.text().strip()
 
+    def referer(self) -> str:
+        """Item 9: HTTP Referer header to send with every request."""
+        return self.referer_edit.text().strip()
+
+    def custom_headers(self) -> str:
+        """Item 9: multi-line "Header: value" text."""
+        return self.custom_headers_edit.toPlainText()
+
+    def force_ip_mode(self) -> str:
+        """Item 9: "auto" | "ipv4" | "ipv6"."""
+        return self.force_ip_combo.currentData() or "auto"
+
+    def source_address(self) -> str:
+        """Item 9: local IP or interface name to bind sockets to."""
+        return self.source_address_edit.text().strip()
+
+    def stall_timeout_seconds(self) -> int:
+        """Item 8: timeout in seconds for stall detection."""
+        return self.stall_timeout_spin.value()
+
+    def concurrent_fragment_downloads(self) -> int:
+        """Item 10: parallelism for yt-dlp's native DASH/HLS downloader."""
+        return self.fragment_downloads_spin.value()
+
     def max_retries(self) -> int:
         return self.max_retries_spin.value()
 
@@ -810,6 +1191,8 @@ class OptionsPanel(QGroupBox):
             "retry_extraction": self.retry_extraction_check.isChecked(),
             "retry_fragments": self.retry_fragments_check.isChecked(),
             "retry_postprocessing": self.retry_postprocessing_check.isChecked(),
+            # Item 8: stalled retries.
+            "retry_stalled": self.retry_stalled_check.isChecked(),
             "retry_delay_seconds": self.retry_delay_spin.value(),
             "retry_delay_schedule": self.retry_schedule_edit.text().strip(),
             "resume_partial_downloads": self.resume_partial_check.isChecked(),
@@ -817,6 +1200,23 @@ class OptionsPanel(QGroupBox):
 
     def aria2c_enabled(self) -> bool:
         return self._aria2c_available and self.aria2c_enabled_check.isChecked()
+
+    def max_size_mb(self) -> int:
+        """Item 1: user's max download size in MB, or 0 for no cap."""
+        return self.max_size_spin.value()
+
+    def max_size_bytes(self) -> Optional[int]:
+        """Item 1: user's max download size in bytes, or None for no cap."""
+        mb = self.max_size_spin.value()
+        return mb * 1024 * 1024 if mb > 0 else None
+
+    def download_archive_enabled(self) -> bool:
+        """Item 3: whether the yt-dlp download archive is active."""
+        return self.download_archive_check.isChecked()
+
+    def download_archive_path(self) -> str:
+        """Item 3: the archive file path, or "" when not configured."""
+        return self.download_archive_edit.text().strip()
 
     def aria2c_connections(self) -> int:
         return self.aria2c_connections_spin.value()
@@ -875,7 +1275,23 @@ class OptionsPanel(QGroupBox):
         scope_index = self.auto_verify_scope_combo.findData(s.get("auto_verify_scope", VERIFY_SCOPE_OPTIONS[0]))
         self.auto_verify_scope_combo.setCurrentIndex(scope_index if scope_index >= 0 else 0)
         self.auto_verify_max_size_spin.setValue(int(s.get("auto_verify_max_size_mb", 0) or 0))
-        self.embed_subs_check.setChecked(s.get("embed_subs", False))
+        # Item 20: restore the delivery mode. Falls back to translating
+        # the old bool setting so an upgraded settings file loads
+        # cleanly (which persistence.validate_settings also handles,
+        # but this keeps the widget consistent if someone calls
+        # apply_settings directly).
+        _mode = s.get("subtitle_delivery_mode")
+        if _mode not in SUBTITLE_DELIVERY_MODES:
+            _mode = "embed" if s.get("embed_subs", False) else "sidecar"
+        _idx = self.subtitle_delivery_combo.findData(_mode)
+        self.subtitle_delivery_combo.setCurrentIndex(_idx if _idx >= 0 else 0)
+        # Items 19/21/22.
+        _fmt = s.get("thumbnail_format", "Original")
+        _fmt_idx = self.thumbnail_format_combo.findData(_fmt)
+        self.thumbnail_format_combo.setCurrentIndex(_fmt_idx if _fmt_idx >= 0 else 0)
+        self.save_infojson_check.setChecked(s.get("write_infojson", False))
+        self.save_description_check.setChecked(s.get("write_description", False))
+        self.save_comments_check.setChecked(s.get("save_comments", False))
         self.clip_enabled_check.setChecked(s.get("clip_enabled", False))
         self.clip_start_edit.setText(s.get("clip_start", "00:00:00"))
         self.clip_end_edit.setText(s.get("clip_end", ""))
@@ -886,6 +1302,12 @@ class OptionsPanel(QGroupBox):
         self.sponsorblock_combo.setCurrentText(s.get("sponsorblock_cats", SPONSORBLOCK_PRESETS[0]))
         self.proxy_edit.setText(s.get("proxy", ""))
         self.user_agent_edit.setText(s.get("user_agent", ""))
+        # Item 9: advanced network controls.
+        self.referer_edit.setText(s.get("referer", ""))
+        self.custom_headers_edit.setPlainText(s.get("custom_headers", ""))
+        ip_idx = self.force_ip_combo.findData(s.get("force_ip_mode", "auto"))
+        self.force_ip_combo.setCurrentIndex(ip_idx if ip_idx >= 0 else 0)
+        self.source_address_edit.setText(s.get("source_address", ""))
         self.max_retries_spin.setValue(s.get("max_retries", 3))
         self.retry_network_check.setChecked(s.get("retry_network", True))
         self.retry_http_check.setChecked(s.get("retry_http", True))
@@ -893,7 +1315,9 @@ class OptionsPanel(QGroupBox):
         self.retry_extraction_check.setChecked(s.get("retry_extraction", True))
         self.retry_fragments_check.setChecked(s.get("retry_fragments", True))
         self.retry_postprocessing_check.setChecked(s.get("retry_postprocessing", False))
+        self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
         self.retry_delay_spin.setValue(s.get("retry_delay_seconds", 5))
+        self.stall_timeout_spin.setValue(int(s.get("stall_timeout_seconds", 90) or 90))
         self.retry_schedule_edit.setText(s.get("retry_delay_schedule", ""))
         self.resume_partial_check.setChecked(s.get("resume_partial_downloads", True))
         # setChecked no-ops if aria2c isn't available since the checkbox
@@ -901,6 +1325,18 @@ class OptionsPanel(QGroupBox):
         # that had aria2c won't silently misfire here on one that doesn't.
         self.aria2c_enabled_check.setChecked(s.get("aria2c_enabled", False))
         self.aria2c_connections_spin.setValue(s.get("aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS))
+        self.fragment_downloads_spin.setValue(
+            int(s.get("concurrent_fragment_downloads", 4) or 4)
+        )
+        self.max_size_spin.setValue(int(s.get("max_size_mb", 0) or 0))
+        self.download_archive_check.setChecked(s.get("download_archive_enabled", False))
+        if s.get("download_archive_path"):
+            self.download_archive_edit.setText(s.get("download_archive_path"))
+        # _on_archive_toggled is wired via the checkbox's toggled
+        # signal, but setChecked may not fire it when the value
+        # didn't change - call it explicitly so the enablement is
+        # always consistent.
+        self._on_archive_toggled(self.download_archive_check.isChecked())
 
         self._refresh_cookie_profile_combo()
         saved_profile_id = s.get("cookie_profile_id", "")
@@ -956,7 +1392,11 @@ class OptionsPanel(QGroupBox):
             "embed_metadata": self.embed_metadata(),
             "embed_chapters": self.embed_chapters(),
             "embed_thumb_in_file": self.embed_thumb_in_file(),
-            "embed_subs": self.embed_subs(),
+            "subtitle_delivery_mode": self.subtitle_delivery_mode(),
+            "thumbnail_format": self.thumbnail_format(),
+            "write_infojson": self.save_infojson(),
+            "write_description": self.save_description(),
+            "save_comments": self.save_comments(),
             "clip_enabled": self.clip_enabled(),
             "clip_start": self.clip_start(),
             "clip_end": self.clip_end(),
@@ -967,10 +1407,19 @@ class OptionsPanel(QGroupBox):
             "sponsorblock_cats": self.sponsorblock_combo.currentText(),
             "proxy": self.proxy(),
             "user_agent": self.user_agent(),
+            "referer": self.referer(),
+            "custom_headers": self.custom_headers(),
+            "force_ip_mode": self.force_ip_mode(),
+            "source_address": self.source_address(),
             "max_retries": self.max_retries(),
+            "stall_timeout_seconds": self.stall_timeout_seconds(),
             **self.retry_policy(),
             "aria2c_enabled": self.aria2c_enabled_check.isChecked(),
             "aria2c_connections": self.aria2c_connections(),
+            "concurrent_fragment_downloads": self.concurrent_fragment_downloads(),
+            "max_size_mb": self.max_size_mb(),
+            "download_archive_enabled": self.download_archive_enabled(),
+            "download_archive_path": self.download_archive_path(),
             "cookie_profile_id": self.cookie_profile_id(),
             # H14: the profile-less quick-pick selections need to survive
             # a restart too, not just saved profiles.
@@ -1006,6 +1455,7 @@ class OptionsPanel(QGroupBox):
                 options["format"] = video_format_selector(
                     quality_value, fps=fps, vcodec_label=vcodec,
                     acodec_label=acodec, max_vbr=max_vbr,
+                    max_size_bytes=self.max_size_bytes(),
                 )
             container = self.container()
             if container != "Auto":
@@ -1046,22 +1496,52 @@ class OptionsPanel(QGroupBox):
                 options.setdefault("postprocessors", []).append(
                     {"key": "FFmpegSubtitlesConvertor", "format": sub_format.lower()}
                 )
-            if self.embed_subs() and self.media_type() == "video":
-                options["embedsubtitles"] = True
-                # M13: already_have_subtitle=True tells yt-dlp the
-                # subtitle file is user-owned and must NOT be deleted
-                # after being embedded. The previous False value made
-                # yt-dlp delete each subtitle file right after
-                # attaching it, silently destroying the standalone
-                # .srt/.vtt a user who enabled both "Download
-                # subtitles" and "Embed subtitles" reasonably expected
-                # to keep.
-                options.setdefault("postprocessors", []).append(
-                    {"key": "FFmpegEmbedSubtitle", "already_have_subtitle": True}
-                )
+            # Item 20: three delivery modes.
+            #
+            #   sidecar  - .srt/.vtt lands next to the media file, no
+            #              embed step, no burn-in. What "Download
+            #              subtitles" alone used to do.
+            #
+            #   embed    - soft track inside the video container. Only
+            #              works for video (audio containers don't have
+            #              a subtitle track). "already_have_subtitle"
+            #              keeps the sidecar file (M13 fix, preserved).
+            #
+            #   burn_in  - permanently visible, re-encoded. Falls back
+            #              to embed for audio (subs can't be burned
+            #              into an audio-only file) and for multi-language
+            #              selections (each language would otherwise need
+            #              its own output file). The log message is added
+            #              at enqueue time (see main._add_all_to_queue).
+            mode = self.subtitle_delivery_mode()
+            if mode in ("embed", "burn_in") and self.media_type() == "video":
+                if mode == "embed" or len(langs) != 1:
+                    options["embedsubtitles"] = True
+                    options.setdefault("postprocessors", []).append(
+                        {"key": "FFmpegEmbedSubtitle", "already_have_subtitle": True}
+                    )
+                else:
+                    # Single-language burn-in. Requires the
+                    # BurnSubtitles PP to have been registered (the
+                    # worker does this at run() time; see workers.py).
+                    options.setdefault("postprocessors", []).append({
+                        "key": "BurnSubtitles",
+                        "lang": langs[0],
+                        "sub_format": sub_format.lower() if sub_format else "srt",
+                    })
 
         if self.download_thumb():
             options["writethumbnail"] = True
+            # Item 19: convert to the chosen format if not "Original".
+            # For audio embeds, yt-dlp's EmbedThumbnail PP will still
+            # convert to JPG for MP3/M4A internally regardless of this
+            # setting - this only affects the sidecar image file.
+            fmt = self.thumbnail_format()
+            if fmt in ("JPG", "PNG"):
+                options.setdefault("postprocessors", []).append({
+                    "key": "FFmpegThumbnailsConvertor",
+                    "format": fmt.lower(),
+                })
 
         if self.embed_metadata() or self.embed_chapters():
             # FFmpegMetadata is the *one* postprocessor that both
@@ -1138,5 +1618,15 @@ class OptionsPanel(QGroupBox):
             options.setdefault("postprocessors", []).append(
                 {"key": "FFmpegSplitChapters", "force_keyframes": self.clip_keyframes()}
             )
+
+        # Items 21 + 22: sidecar files. getcomments (item 21) needs
+        # writeinfojson to be useful, so enabling comments auto-enables
+        # the info.json sidecar - the tooltip says so.
+        if self.save_infojson() or self.save_comments():
+            options["writeinfojson"] = True
+            if self.save_comments():
+                options["getcomments"] = True
+        if self.save_description():
+            options["writedescription"] = True
 
         return options

@@ -1312,5 +1312,518 @@ class RestoreScheduleKickTests(unittest.TestCase):
             manager.restore_schedule_target("not-a-datetime")
         kick.assert_called_once()
 
+# ===========================================================================
+# Item 8: stalled-download recovery
+# ===========================================================================
+
+class StallDetectionTests(unittest.TestCase):
+    """Item 8: a download with no byte progress for the stall timeout
+    is cancelled and, if retry_stalled is enabled, auto-retried with
+    a "stalled" category."""
+
+    def setUp(self):
+        self._disk_patcher = patch.object(
+            QueueManager, "_free_disk_bytes", return_value=None,
+        )
+        self._disk_patcher.start()
+        self.addCleanup(self._disk_patcher.stop)
+
+    def _manager(self, timeout: int = 30) -> QueueManager:
+        mgr = QueueManager()
+        mgr.max_concurrent = 0  # keep items Queued, don't try to download
+        mgr.stall_timeout_seconds = timeout
+        mgr._start_worker = lambda iid: None
+        return mgr
+
+    def test_no_stall_when_active_count_zero(self):
+        mgr = self._manager()
+        # No items = nothing to check.
+        with patch.object(mgr, "cancel_events", {}):
+            mgr._check_for_stalls()  # should not raise
+
+    def test_fresh_progress_does_not_stall(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        # Simulate fresh progress: last_progress_at is "now".
+        import time as _time
+        item["_last_progress_at"] = _time.monotonic()
+        with patch.object(mgr, "cancel_events", {item_id: object()}):
+            mgr._check_for_stalls()
+        self.assertFalse(item.get("_stall_kill_pending", False))
+
+    def test_stale_item_gets_kill_flag_and_cancel_event(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        # Simulate stale: last_progress_at is well past the timeout.
+        import time as _time
+        item["_last_progress_at"] = _time.monotonic() - 60
+        import threading as _threading
+        event = _threading.Event()
+        mgr.cancel_events[item_id] = event
+        mgr._check_for_stalls()
+        self.assertTrue(item.get("_stall_kill_pending"))
+        self.assertTrue(event.is_set())
+
+    def test_item_without_progress_at_is_skipped(self):
+        """An item that just started (no _last_progress_at set yet)
+        shouldn't be killed on the first tick."""
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        mgr.queue_items[item_id]["status"] = "Downloading"
+        mgr.active_count = 1
+        # Deliberately leave _last_progress_at unset.
+        with patch.object(mgr, "cancel_events", {item_id: object()}):
+            mgr._check_for_stalls()
+        self.assertFalse(mgr.queue_items[item_id].get("_stall_kill_pending", False))
+
+    def test_double_check_does_not_double_flag(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        import time as _time
+        item["_last_progress_at"] = _time.monotonic() - 60
+        item["_stall_kill_pending"] = True  # pre-set
+        # Must not raise / re-set on the already-flagged item.
+        with patch.object(mgr, "cancel_events", {item_id: object()}):
+            mgr._check_for_stalls()
+
+    def test_stall_cancel_is_converted_to_stalled_failure(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        mgr.active_by_domain[item["domain"]] = 1
+        item["_stall_kill_pending"] = True
+        item["_last_progress_at"] = 0
+        with patch("persistence.update_stats"):
+            mgr._on_finished(item_id, False, "Canceled by user", True, 30.0)
+        # Converted to a Failed with the "stalled" category.
+        self.assertEqual(item["status"], "Failed")
+        self.assertEqual(item["error_category"], "stalled")
+        self.assertIn("stalled", item["error"].lower())
+
+    def test_stall_failure_auto_retries_when_enabled(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+            retry_policy={"retry_stalled": True, "max_retries": 3},
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        mgr.active_by_domain[item["domain"]] = 1
+        item["_stall_kill_pending"] = True
+        with patch("persistence.update_stats"):
+            mgr._on_finished(item_id, False, "Canceled by user", True, 30.0)
+        # A retry was scheduled.
+        self.assertIn(item_id, mgr._retry_timers)
+
+    def test_stall_failure_does_not_auto_retry_when_disabled(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+            retry_policy={"retry_stalled": False, "max_retries": 3},
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        mgr.active_count = 1
+        mgr.active_by_domain[item["domain"]] = 1
+        item["_stall_kill_pending"] = True
+        with patch("persistence.update_stats"):
+            mgr._on_finished(item_id, False, "Canceled by user", True, 30.0)
+        self.assertEqual(item["status"], "Failed")
+        self.assertNotIn(item_id, mgr._retry_timers)
+
+    def test_stall_kill_pending_cleared_on_start_worker(self):
+        mgr = self._manager(timeout=30)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["_stall_kill_pending"] = True
+        item["_last_downloaded_bytes"] = 500
+        # _start_worker resets stall tracking. `_manager()` stubs
+        # _start_worker on the instance for the other tests in this
+        # class (so enqueue's auto-start path doesn't try a real
+        # download); call the class method directly to bypass that
+        # stub. Stub only `_download_pool` so the worker is created
+        # but not actually dispatched - the previous version patched
+        # `_start_worker` itself, which meant the real body never ran
+        # and the assertions below were trivially true.
+        with patch.object(mgr, "_download_pool"):
+            QueueManager._start_worker(mgr, item_id)
+        self.assertNotIn("_stall_kill_pending", item)
+        self.assertEqual(item.get("_last_downloaded_bytes"), 0)
+        self.assertIsNotNone(item.get("_last_progress_at"))
+
+class StallTimeoutProviderTests(unittest.TestCase):
+    """The provider is how main.py gives QueueManager a live view of
+    the user's stall timeout setting."""
+
+    def test_provider_used_when_present(self):
+        mgr = QueueManager()
+        mgr.stall_timeout_provider = lambda: 45
+        self.assertEqual(mgr._current_stall_timeout(), 45)
+
+    def test_falls_back_to_stored_default_when_no_provider(self):
+        mgr = QueueManager()
+        mgr.stall_timeout_seconds = 120
+        self.assertEqual(mgr._current_stall_timeout(), 120)
+
+    def test_broken_provider_falls_back(self):
+        mgr = QueueManager()
+        mgr.stall_timeout_seconds = 90
+        def broken():
+            raise RuntimeError("boom")
+        mgr.stall_timeout_provider = broken
+        # Must not raise; falls back to stored value.
+        self.assertEqual(mgr._current_stall_timeout(), 90)
+
+    def test_provider_returning_zero_falls_back(self):
+        mgr = QueueManager()
+        mgr.stall_timeout_seconds = 90
+        mgr.stall_timeout_provider = lambda: 0
+        self.assertEqual(mgr._current_stall_timeout(), 90)
+
+
+# ===========================================================================
+# Item 12: orphaned partial-file sweep
+# ===========================================================================
+
+class OrphanedPartialTests(unittest.TestCase):
+    def _manager(self):
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        mgr._start_worker = lambda iid: None
+        return mgr
+
+    def test_no_orphans_when_queue_empty_and_folder_clean(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(mgr.find_orphaned_partials(tmp), [])
+
+    def test_finds_stray_partial_when_queue_empty(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            stray = folder / "unknown-video.mp4.part"
+            stray.write_text("x", encoding="utf-8")
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual([p.name for p in orphans], ["unknown-video.mp4.part"])
+
+    def test_item_with_title_anchored_outtmpl_claims_its_partial(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            partial = folder / "Example.mp4.part"
+            partial.write_text("x", encoding="utf-8")
+            mgr.enqueue(
+                "https://x.test/v",
+                {"outtmpl": str(folder / "%(title)s.%(ext)s")},
+                "Example", str(folder), auto_start=False,
+            )
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual(orphans, [])
+
+    def test_item_with_file_path_claims_its_partial(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            partial = folder / "video.mp4.part"
+            partial.write_text("x", encoding="utf-8")
+            item_id = mgr.enqueue(
+                "https://x.test/v",
+                {"outtmpl": "%(id)s.%(ext)s"},  # NOT title-anchored
+                "Example", str(folder), auto_start=False,
+            )
+            mgr.queue_items[item_id]["file_path"] = str(folder / "video.mp4")
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual(orphans, [])
+
+    def test_unanchored_outtmpl_and_no_file_path_does_not_claim(self):
+        """Safety: an item whose outtmpl has no %(title)s and no
+        file_path contributes nothing to the owned set, so a partial
+        that MIGHT belong to it isn't claimed (conservatively - it'll
+        show up as orphaned, which is safer to leave/delete than to
+        falsely attribute)."""
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            partial = folder / "video.mp4.part"
+            partial.write_text("x", encoding="utf-8")
+            mgr.enqueue(
+                "https://x.test/v",
+                {"outtmpl": "%(id)s.%(ext)s"},
+                "Example", str(folder), auto_start=False,
+            )
+            orphans = mgr.find_orphaned_partials(tmp)
+        # The partial shows up as orphaned. Safety rule: don't claim
+        # ownership when we can't anchor it.
+        self.assertEqual(len(orphans), 1)
+
+    def test_returns_paths_sorted(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "b.mp4.part").write_text("x", encoding="utf-8")
+            (folder / "a.mp4.part").write_text("x", encoding="utf-8")
+            (folder / "c.mp4.part").write_text("x", encoding="utf-8")
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual([p.name for p in orphans], [
+            "a.mp4.part", "b.mp4.part", "c.mp4.part",
+        ])
+
+    def test_does_not_scan_subfolders(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "top.mp4.part").write_text("x", encoding="utf-8")
+            sub = folder / "sub"
+            sub.mkdir()
+            (sub / "nested.mp4.part").write_text("x", encoding="utf-8")
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual([p.name for p in orphans], ["top.mp4.part"])
+
+    def test_delete_orphaned_partials_removes_files(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            a = folder / "a.mp4.part"
+            b = folder / "b.mp4.part"
+            a.write_text("x", encoding="utf-8")
+            b.write_text("x", encoding="utf-8")
+            deleted, errors = mgr.delete_orphaned_partials([a, b])
+        self.assertEqual(deleted, 2)
+        self.assertEqual(errors, [])
+
+    def test_delete_reports_errors_for_missing_files(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "does-not-exist.part"
+            # is_file() returns False, so no unlink attempt - no error.
+            deleted, errors = mgr.delete_orphaned_partials([missing])
+        self.assertEqual(deleted, 0)
+        self.assertEqual(errors, [])
+
+    def test_ignores_non_regular_files(self):
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            subdir = folder / "subdir.mp4.part"  # directory named .part
+            subdir.mkdir()
+            orphans = mgr.find_orphaned_partials(tmp)
+        self.assertEqual(orphans, [])
+
+# ===========================================================================
+# C.11: pause during post-processing
+# ===========================================================================
+
+class PauseDuringPostProcessingTests(unittest.TestCase):
+    """Item C.11: a user who pauses during FFmpeg post-processing (merge,
+    remux, embed) can't interrupt the running FFmpeg subprocess. The
+    pause takes effect at the next step boundary - the file is not
+    corrupted, no data is lost, and the item transitions cleanly to
+    Paused.
+
+    These tests cover the QueueManager side: pause_item sets the
+    distinct status override when the download phase is already done
+    (detected via the ("processing", None) override emitted by the
+    progress hook), and _on_paused transitions to Paused without
+    touching any partial files."""
+
+    def _manager(self) -> QueueManager:
+        mgr = QueueManager()
+        mgr.max_concurrent = 0  # items stay Queued unless we set status
+        mgr._start_worker = lambda iid: None
+        return mgr
+
+    def _item_in_pp(self, mgr):
+        """An item whose download phase has finished and whose PP is
+        running: status Downloading, override ("processing", None)."""
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        item["_status_text_override"] = ("processing", None)
+        mgr.pause_flags[item_id] = False
+        return item_id, item
+
+    # ------------------------------------------------------------------
+    # Status override selection
+    # ------------------------------------------------------------------
+
+    def test_pause_during_pp_uses_pausing_after_pp_override(self):
+        mgr = self._manager()
+        item_id, item = self._item_in_pp(mgr)
+        mgr.pause_item(item_id)
+        self.assertTrue(mgr.pause_flags[item_id])
+        self.assertEqual(
+            item["_status_text_override"], ("pausing_after_pp", None),
+        )
+
+    def test_pause_during_download_uses_plain_pausing_override(self):
+        mgr = self._manager()
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Downloading"
+        # No _status_text_override at all - we're mid-download, not
+        # mid-PP.
+        mgr.pause_flags[item_id] = False
+        mgr.pause_item(item_id)
+        self.assertEqual(item["_status_text_override"], ("pausing", None))
+
+    def test_second_pause_during_pp_does_not_change_override(self):
+        """A double-click on Pause during PP should be a no-op - the
+        override is already correct."""
+        mgr = self._manager()
+        item_id, item = self._item_in_pp(mgr)
+        mgr.pause_item(item_id)
+        first_override = item["_status_text_override"]
+        mgr.pause_item(item_id)
+        self.assertEqual(item["_status_text_override"], first_override)
+
+    # ------------------------------------------------------------------
+    # Transition to Paused (simulating the signal path)
+    # ------------------------------------------------------------------
+
+    def test_pp_finish_transitions_to_paused_cleanly(self):
+        """After the PP hook raises PauseException and run() emits the
+        paused signal, _on_paused moves the item to Paused. No files
+        are touched - any .part files, the current output file, and
+        the item's recorded file_path remain intact."""
+        import threading
+        mgr = self._manager()
+        item_id, item = self._item_in_pp(mgr)
+        item["file_path"] = "/tmp/x.mp4"  # recorded by an earlier event
+        mgr.pause_item(item_id)
+        # Set up the in-flight bookkeeping that _on_paused expects.
+        mgr.active_count = 1
+        mgr.active_by_domain[item["domain"]] = 1
+        mgr._inflight_domains[item_id] = item["domain"]
+        mgr._inflight_workers[item_id] = object()  # placeholder
+        mgr.cancel_events[item_id] = threading.Event()
+
+        mgr._on_paused(item_id)
+
+        self.assertEqual(item["status"], "Paused")
+        self.assertNotIn("_status_text_override", item)
+        self.assertEqual(item["file_path"], "/tmp/x.mp4")
+        # active_count / active_by_domain are decremented for the slot
+        # the worker just freed.
+        self.assertEqual(mgr.active_count, 0)
+        self.assertEqual(mgr.active_by_domain.get(item["domain"], 0), 0)
+        # cancel_event is cleaned up (a fresh one will be created on
+        # resume_item).
+        self.assertNotIn(item_id, mgr.cancel_events)
+
+    def test_resume_after_pp_pause_requeues(self):
+        """Resuming a PP-paused item puts it back in the pending queue.
+        yt-dlp then sees the file already on disk, skips the download,
+        and re-runs the PP pipeline - which is idempotent (stream-copy
+        merges and metadata embeds are cheap repeats)."""
+        mgr = self._manager()
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Paused"
+
+        mgr.resume_item(item_id)
+
+        self.assertEqual(item["status"], "Queued")
+        self.assertIn(item_id, mgr.pending_ids)
+        # A fresh cancel_event was created (resume_item's contract).
+        self.assertIn(item_id, mgr.cancel_events)
+
+    def test_pp_pause_does_not_delete_partial_files(self):
+        """pause during PP must not run _clear_partial_download_files -
+        the .part files that already exist belong to the partially-
+        completed download and are the resume point."""
+        import tempfile
+        from pathlib import Path
+        mgr = self._manager()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            partial = folder / "Example.mp4.part"
+            partial.write_text("data", encoding="utf-8")
+            item_id = mgr.enqueue(
+                "https://x.test/v",
+                {"outtmpl": str(folder / "%(title)s.%(ext)s")},
+                "Example", str(folder), auto_start=False,
+            )
+            item = mgr.queue_items[item_id]
+            item["status"] = "Downloading"
+            item["_status_text_override"] = ("processing", None)
+            mgr.pause_flags[item_id] = False
+
+            mgr.pause_item(item_id)
+            # Simulate _on_paused directly (worker signal has fired).
+            mgr._inflight_domains[item_id] = item["domain"]
+            mgr._inflight_workers[item_id] = object()
+            mgr.cancel_events[item_id] = __import__("threading").Event()
+            mgr.active_count = 1
+            mgr.active_by_domain[item["domain"]] = 1
+            mgr._on_paused(item_id)
+
+            # The .part file is untouched.
+            self.assertTrue(partial.exists())
+
+    # ------------------------------------------------------------------
+    # Race: pause during PP, then Resume All before the signal lands
+    # ------------------------------------------------------------------
+
+    def test_resume_all_during_pp_pause_clears_flag_and_override(self):
+        """The user clicks Pause during PP, then clicks Resume All
+        before the PP hook fires. resume_all clears the flag and the
+        override, so the eventual _on_paused finds
+        pause_flags[id] = False and re-queues instead of pausing -
+        which is exactly the user's current intent."""
+        mgr = self._manager()
+        item_id, item = self._item_in_pp(mgr)
+        mgr.pause_item(item_id)
+        # Pause is pending; user changes their mind.
+        mgr.resume_all()
+        self.assertFalse(mgr.pause_flags[item_id])
+        self.assertNotIn("_status_text_override", item)
+
+    # ------------------------------------------------------------------
+    # Cancel wins over pause
+    # ------------------------------------------------------------------
+
+    def test_cancel_during_pp_uses_cancel_override(self):
+        """Cancel during PP is honoured the same way pause is, but with
+        a distinct message. The PP hook raises CancelledError (not
+        PauseException), so the item goes to Canceled, not Paused."""
+        import threading
+        mgr = self._manager()
+        item_id, item = self._item_in_pp(mgr)
+        event = threading.Event()
+        mgr.cancel_events[item_id] = event
+        mgr.cancel_item(item_id)
+        self.assertTrue(event.is_set())
+        self.assertEqual(item["_status_text_override"], ("canceling", None))
+
 if __name__ == "__main__":
     unittest.main()

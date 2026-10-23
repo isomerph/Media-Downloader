@@ -24,6 +24,10 @@ from constants import BROWSER_LOGIN_COOKIES_DIR, BROWSER_LOGIN_QUICK_SITES
 from utils import sanitize_filename, write_netscape_cookiefile
 from persistence import load_cookie_profiles, save_cookie_profiles
 from i18n import tr
+# Item 17: palette-driven success color, replacing the hardcoded
+# #146C2E. Imported as a module so theme_changed() can be connected
+# below without a local binding that would defeat the shared signal.
+import ui_kit
 
 
 def webengine_available() -> bool:
@@ -181,6 +185,12 @@ class LoginBrowserDialog(QDialog):
         self.save_btn.clicked.connect(self._save_as_profile)
         btn_row.addWidget(self.save_btn)
         layout.addLayout(btn_row)
+        # Item 17: re-tint the success hint (if any) when the theme
+        # flips mid-session. The green is derived from the palette;
+        # without this, opening the dialog in dark mode, switching to
+        # light, then seeing "logged in" would leave a stale color on
+        # the label until the dialog was reopened.
+        ui_kit.theme_changed().connect(self._on_theme_changed)
         # L10: defer-free on close. The dialog is parented to
         # OptionsPanel and re-opened from the same button every time -
         # without this, every login session leaves a dead child QDialog
@@ -302,6 +312,36 @@ class LoginBrowserDialog(QDialog):
                     "Log in normally, then click Save."
                 )
 
+    def _success_color(self) -> str:
+        """Item 17: success color for the login-hint stylesheet.
+
+        Reads from the current palette instead of a hardcoded hex.
+        Before this fix the light theme's success green was baked in
+        as a literal - it matched the light theme perfectly and
+        became hard to read against the dark theme's surface. Reading
+        from ui_kit.palette()["success"] gives each theme its own
+        legible green.
+
+        Kept as a method (not a module constant) so a theme flip
+        between dialog-open and _maybe_flag_login_success produces
+        the right color at call time."""
+        return ui_kit.palette()["success"]
+
+    def _apply_login_success_style(self) -> None:
+        color = self._success_color()
+        self.status_label.setStyleSheet(
+            f"font-weight: 600; color: {color};"
+        )
+        self.save_btn.setStyleSheet(
+            f"QPushButton {{ border: 2px solid {color}; }}"
+        )
+
+    def _on_theme_changed(self, _name: str) -> None:
+        """Item 17: re-apply the palette-derived success style when
+        the theme flips mid-dialog."""
+        if self._login_flagged:
+            self._apply_login_success_style()
+
     def _maybe_flag_login_success(self) -> None:
         """Heuristic only: several cookies landing for the current site
         very likely means the user just logged in, so nudge them toward
@@ -314,15 +354,12 @@ class LoginBrowserDialog(QDialog):
             f"\u2713 Looks like you're logged in ({len(self._collected_cookies)} cookies captured). "
             "Click \u201cSave as Cookie Profile...\u201d when ready."
         )
-        self.status_label.setStyleSheet("font-weight: 600; color: #146C2E;")
-        self.save_btn.setStyleSheet(
-            "QPushButton { border: 2px solid #146C2E; }"
-        )
+        self._apply_login_success_style()
 
     def _reset_status_style(self) -> None:
         self.status_label.setStyleSheet("")
         self.save_btn.setStyleSheet("")
-
+        
     def _save_as_profile(self) -> None:
         if not self._collected_cookies:
             QMessageBox.information(

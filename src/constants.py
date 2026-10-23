@@ -19,6 +19,15 @@ DEFAULT_ARIA2C_CONNECTIONS = 8
 DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2
 MIN_CONCURRENT_DOWNLOADS = 1
 MAX_CONCURRENT_DOWNLOADS_CAP = 5
+# App icon, bundled at <project_root>/assets/ICON.ico in a source
+# checkout and at <_MEIPASS>/assets/ICON.ico in a PyInstaller build
+# (assuming the packager used --add-data "assets:assets"). This
+# module lives in src/, so Path(__file__).parent.parent resolves to
+# the project root in both cases. Missing icon is not fatal - the
+# call sites guard with `.is_file()` and fall back to Qt's default,
+# so a run without an icon stays fully functional.
+APP_ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "ICON.ico"
+
 CONFIG_PATH = Path.home() / ".ytdlp_gui_settings.json"
 CONFIG_BACKUP_PATH = Path.home() / ".ytdlp_gui_settings.backup.json"
 HISTORY_PATH = Path.home() / ".ytdlp_gui_history.json"
@@ -27,12 +36,24 @@ STATS_PATH = Path.home() / ".ytdlp_gui_stats.json"
 LOG_PATH = Path.home() / ".ytdlp_gui.log"
 COOKIE_PROFILES_PATH = Path.home() / ".ytdlp_gui_cookie_profiles.json"
 DOWNLOAD_PROFILES_PATH = Path.home() / ".ytdlp_gui_download_profiles.json"
-
+# Item 50 (Part B): hostname -> profile-id mapping. Kept in its own
+# file so a user who wants per-site defaults can edit it directly
+# without touching the main settings JSON.
+SITE_PROFILES_PATH = Path.home() / ".ytdlp_gui_site_profiles.json"
+# Item 42 (Part B): recurring schedule rules.
+SCHEDULE_RULES_PATH = Path.home() / ".ytdlp_gui_schedule_rules.json"
 # Normalized URLs the user has explicitly said not to auto-add again via
 # clipboard watching or the watch-folder feature (they can still be
 # pasted in manually). See persistence.load_ignored_urls/save_ignored_urls.
 IGNORED_URLS_PATH = Path.home() / ".ytdlp_gui_ignored_urls.json"
 URL_RULES_PATH = Path.home() / ".ytdlp_gui_url_rules.json"
+DEFAULT_STALL_TIMEOUT_SECONDS = 90
+# yt-dlp download archive: a plain-text list of video IDs already
+# downloaded. Enabled per-download (or saved in a download profile) so a
+# user re-running the same playlist doesn't re-download everything.
+# Stored under the user's home dir by default, like every other state
+# file this app writes.
+DEFAULT_DOWNLOAD_ARCHIVE_PATH = Path.home() / ".ytdlp_gui_archive.txt"
 
 # Independent schema versions for the other on-disk JSON shapes (queue
 # state, cookie profiles). Kept separate from SETTINGS_SCHEMA_VERSION
@@ -260,6 +281,19 @@ FILENAME_TEMPLATES = {
     "Title + ID": "%(title)s [%(id)s].%(ext)s",
     "Playlist Index + Title": "%(playlist_index)03d - %(title)s.%(ext)s",
 }
+
+# Item 52: auxiliary-file subfolders. When a checkbox in
+# Settings → Downloads is on, the corresponding yt-dlp `paths` entry
+# puts that artifact type in its own subfolder of the download folder.
+# Keys match yt-dlp's `paths` option names exactly (see
+# https://github.com/yt-dlp/yt-dlp#output-template).
+AUX_SUBFOLDERS = {
+    "subtitle": "Subs",
+    "thumbnail": "Thumbnails",
+    "infojson": "Metadata",
+    "description": "Metadata",
+}
+
 FILENAME_FORMAT_OPTIONS = list(FILENAME_TEMPLATES.keys()) + ["Custom"]
 
 SPEED_LIMIT_OPTIONS = ["Unlimited", "500 KB/s", "1 MB/s", "2 MB/s", "5 MB/s", "10 MB/s", "Custom"]
@@ -273,6 +307,43 @@ SPEED_LIMIT_MAP = {
 }
 
 QUALITY_PRESETS = ["Best quality", "Best compatibility", "Smallest file", "1080p H.264", "4K", "Audio only"]
+
+# Item 49: built-in "archive" profile. A "download preset bundle" in
+# every sense the review asked for - it carries a full snapshot of the
+# options-panel fields that make an archival download archive-worthy:
+# best quality, subtitles, chapters, embedded metadata + thumbnail,
+# info.json sidecar. Presented in the download-profile combo alongside
+# user-saved profiles, distinguished by the "builtin:" id prefix so
+# _apply_download_profile knows to load from this dict instead of the
+# on-disk profile file.
+BUILTIN_DOWNLOAD_PROFILES = {
+    "archive": {
+        "name": "Archive (best + subs + chapters + info)",
+        "settings": {
+            "media_type": "video",
+            "preferred_quality": "Best",
+            "container": "MKV",
+            "download_subs": True,
+            "include_auto_captions": True,
+            "sub_lang": "en,en-US,en-GB",
+            "sub_format": "SRT",
+            "download_thumb": True,
+            "embed_metadata": True,
+            "embed_chapters": True,
+            "embed_thumb_in_file": False,
+            "embed_subs": False,
+            "subtitle_delivery_mode": "sidecar",
+            "thumbnail_format": "Original",
+            "write_infojson": True,
+            "write_description": False,
+            "avoid_overwrite": True,
+        },
+        "destination": "",
+        "quick_preset": "Best quality",
+        "format": {},
+    },
+}
+
 QUALITY_PRESET_MAP = {
     "Best quality": "bestvideo+bestaudio/best",
     "Best compatibility": "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]",
@@ -307,6 +378,18 @@ FOLDER_STRUCTURE_OPTIONS = ["Flat (all in one folder)", "By type (Videos/Audio)"
 # Which finished downloads automatic verification applies to.
 VERIFY_SCOPE_OPTIONS = ["All media", "Video only", "Audio only"]
 
+# Item 51: auto-categorisation. The category names are also the
+# subfolder names when `categorize_enabled` is on. "other" is the
+# catch-all bucket; it still gets a subfolder when the feature is
+# enabled (users can rename it to e.g. "Misc" in settings).
+CONTENT_CATEGORIES = ["music", "podcast", "tutorial", "other"]
+DEFAULT_CATEGORY_FOLDERS = {
+    "music": "Music",
+    "podcast": "Podcasts",
+    "tutorial": "Tutorials",
+    "other": "Other",
+}
+
 SUBTITLE_FORMAT_OPTIONS = ["SRT", "VTT", "ASS"]
 
 # Download priorities: higher-priority queued items are started before
@@ -325,6 +408,10 @@ RETRY_CATEGORY_KEYS = {
     "extraction": "retry_extraction",
     "fragment": "retry_fragments",
     "postprocessing": "retry_postprocessing",
+    # Item 8: a stalled download (no byte progress for the timeout
+    # window) is a distinct failure category so users can retry it
+    # independently of network/timeout retries.
+    "stalled": "retry_stalled",
 }
 
 # M24.1: keys that make up a retry policy. Used by main.py when a
@@ -345,6 +432,11 @@ RETRY_POLICY_KEYS = frozenset({
     "retry_extraction",
     "retry_fragments",
     "retry_postprocessing",
+    # Item 8: stalled-download retries. Kept out of the "network"
+    # bucket because a stall can happen on a perfectly healthy
+    # connection (a broken CDN edge, a hung segment server) and a
+    # user may want stalled retries without network retries.
+    "retry_stalled",
     "retry_delay_seconds",
     "retry_delay_schedule",
     "resume_partial_downloads",
@@ -362,6 +454,14 @@ WATCH_FOLDER_POLL_MS = 3000
 WATCH_FOLDER_URL_RE = re.compile(r"https?://[^\s<>\"']+")
 UNDO_BAR_HIDE_MS = 10000
 
+# Item 19: thumbnail output format.
+THUMBNAIL_FORMAT_OPTIONS = ["Original", "JPG", "PNG"]
+
+# Item 20: subtitle delivery modes.
+#   "sidecar"  - save as separate .srt/.vtt next to the media file
+#   "embed"    - attach as a soft track (MKV/MP4 only; ignored for audio)
+#   "burn_in"  - re-encode the video with subtitles permanently visible
+SUBTITLE_DELIVERY_MODES = ["sidecar", "embed", "burn_in"]
 # SponsorBlock category presets -> yt-dlp sponsorblock_remove values.
 SPONSORBLOCK_PRESETS = [
     "Sponsors only",
@@ -472,6 +572,27 @@ ERROR_CATEGORIES = {
             "same result."
         ),
         "retryable": False,
+    },
+
+    # Item 8: our own synthetic error, emitted by
+    # queue_manager._check_for_stalls when a download hasn't moved
+    # bytes for longer than the stall timeout. Distinguishing it from
+    # "timeout" matters because:
+    #   * the *cause* differs (a stalled TCP read reports a timeout;
+    #     a stalled stream just stops reporting bytes with no error),
+    #   * a stall is safer to auto-retry than a timeout: retrying a
+    #     stalled download resumes the same .part file with `continuedl`
+    #     rather than re-opening the TCP socket from scratch.
+    "stalled": {
+        "patterns": [],
+        "icon": "\u23f8",
+        "title": "Download Stalled",
+        "suggestion": (
+            "The download stopped making progress for too long. "
+            "Retrying usually resolves a stalled connection - partial "
+            "data is kept so the retry resumes where it left off."
+        ),
+        "retryable": True,
     },
 
     "fragment": {

@@ -426,6 +426,19 @@ class HistoryWidget(QWidget):
             self._save_timer.stop()
             self._flush_save()
 
+    def save_now(self) -> None:
+        """Item 44: force an immediate save and a UI refresh.
+
+        Used by the StorageCleanupDialog after it mutates history
+        entries in place (deleting files, clearing file_path) so the
+        change is persisted now and the "Verified" chip / tree row
+        update to reflect the deleted file, without waiting for the
+        500ms debounce and without needing the widget to know who
+        touched its list."""
+        self._save_timer.stop()
+        self._flush_save()
+        self._refresh()
+
     def url_in_history(self, url: str) -> bool:
         from utils import normalize_url
         normalized = normalize_url(url)

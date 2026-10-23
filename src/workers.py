@@ -184,6 +184,134 @@ else:
     # on it and skip the install.
     Aria2cProgressFD = None  # type: ignore[assignment,misc]
 
+# ---------------------------------------------------------------------------
+# Item 20: BurnSubtitles postprocessor
+# ---------------------------------------------------------------------------
+#
+# yt-dlp has no first-class "burn subtitles into the video" step - only
+# a soft-embed (FFmpegEmbedSubtitle). Burn-in is done by running ffmpeg
+# with the `subtitles=` filter, which re-encodes the video stream. That
+# needs a custom PostProcessor, since the alternative (an Exec PP with
+# shell placeholders) is fragile for paths containing spaces, colons, or
+# apostrophes.
+#
+# The PP is registered in yt-dlp's private _BY_NAME dict the same way
+# Aria2cProgressFD is - guarded by the same _ARIA2_ADAPTER_AVAILABLE
+# sentinel for future yt-dlp versions that might rename the dict.
+
+_burn_subtitles_lock = threading.Lock()
+_burn_subtitles_installed = False
+
+
+def _install_burn_subtitles_pp() -> None:
+    """Register the BurnSubtitles postprocessor with yt-dlp.
+
+    yt-dlp resolves postprocessor `key` values through
+    ``yt_dlp.postprocessor.postprocessors.value``, not through
+    ``downloader.external._BY_NAME``. It also appends "PP" to the
+    key when looking up the class (``{"key": "BurnSubtitles"}`` ->
+    ``value["BurnSubtitlesPP"]``), so the registry key must include
+    the suffix. Registering in `_BY_NAME` put the class in the wrong
+    table entirely; the download failed at YoutubeDL construction
+    time with KeyError: 'BurnSubtitlesPP'.
+
+    Idempotent, thread-safe, and a no-op when yt-dlp's postprocessor
+    package is unavailable - the PP simply isn't offered in that
+    build."""
+    global _burn_subtitles_installed
+    if _burn_subtitles_installed:
+        return
+    try:
+        from yt_dlp.postprocessor import postprocessors
+        from yt_dlp.postprocessor.common import PostProcessor
+    except ImportError:
+        return
+
+    from utils import find_ffmpeg
+
+    class BurnSubtitlesPP(PostProcessor):
+        """Re-encodes the video with ffmpeg's subtitles filter so the
+        subtitle text is permanently visible. Lossy - the video is
+        decoded and re-encoded at CRF 18. Slower than embedding. The
+        original subtitle file is deleted after a successful burn.
+
+        Params (from the options dict's postprocessors entry):
+          lang       - subtitle language code
+          sub_format - subtitle file extension (srt/vtt/ass)
+        """
+
+        def __init__(self, downloader=None, **kwargs):
+            super().__init__(downloader)
+            self._lang = kwargs.get("lang") or "en"
+            self._sub_format = kwargs.get("sub_format") or "srt"
+
+        def run(self, info):
+            import subprocess
+            from pathlib import Path
+
+            video_path = info.get("filepath") or info.get("_filename")
+            if not video_path:
+                self.report_warning("BurnSubtitles: no file path in info dict")
+                return [], info
+            video = Path(video_path)
+            sub = video.with_suffix(f".{self._lang}.{self._sub_format}")
+            if not sub.exists():
+                self.report_warning(
+                    f"BurnSubtitles: no subtitle at {sub.name}; skipping"
+                )
+                return [], info
+
+            ffmpeg = find_ffmpeg()
+            if not ffmpeg:
+                self.report_warning("BurnSubtitles: ffmpeg not found")
+                return [], info
+
+            burned = video.with_name(f"{video.stem}.burned{video.suffix}")
+            # ffmpeg's filter parser treats ":" as an option separator
+            # and backslashes as escapes; forward slashes are safe on
+            # Windows too, so normalize and escape colons.
+            sub_for_filter = str(sub).replace("\\", "/").replace(":", "\\:")
+            cmd = [
+                ffmpeg, "-y", "-i", str(video),
+                "-vf", f"subtitles='{sub_for_filter}'",
+                "-c:a", "copy", "-c:v", "libx264",
+                "-preset", "fast", "-crf", "18",
+                str(burned),
+            ]
+            try:
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=3600,
+                    **_subprocess_creation_flags(),
+                )
+            except (OSError, subprocess.TimeoutExpired) as e:
+                self.report_error(f"BurnSubtitles: {e}")
+                return [], info
+
+            if result.returncode != 0:
+                tail = (result.stderr or "")[-500:]
+                self.report_error(f"BurnSubtitles failed: {tail}")
+                try:
+                    burned.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return [], info
+
+            try:
+                burned.replace(video)
+            except OSError as e:
+                self.report_error(f"BurnSubtitles: could not replace video: {e}")
+                return [], info
+            try:
+                sub.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return [], info
+
+    with _burn_subtitles_lock:
+        postprocessors.value["BurnSubtitlesPP"] = BurnSubtitlesPP
+        _burn_subtitles_installed = True
+
 _aria2_registry_lock = threading.Lock()
 
 
@@ -507,6 +635,10 @@ class DownloadWorker(QRunnable):
         start_time = time.time()
         options = dict(self.options)
         _install_aria2c_progress_adapter()
+        # Item 20: register the BurnSubtitles PP once per process. The
+        # installer is idempotent and a no-op when _BY_NAME is
+        # unavailable (a future yt-dlp that renamed the private dict).
+        _install_burn_subtitles_pp()
         options["progress_hooks"] = [self._progress_hook]
         options["postprocessor_hooks"] = [self._postprocessor_hook]
         options["logger"] = _ThumbnailAwareLogger(

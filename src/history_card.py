@@ -186,6 +186,9 @@ class HistoryCard(QFrame):
             self.verification_chip.setVisible(False)
 
         parts = []
+        # Item 6: format-fallback warning goes first (most actionable).
+        if entry.get("format_warning"):
+            parts.append(f"\u26a0 {entry['format_warning']}")
         for key in ("website", "date", "size", "format"):
             value = entry.get(key)
             if value:

@@ -68,6 +68,46 @@ class PlaylistDownloadDialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        # Class-scoped QMessageBox patch. Any test that accidentally
+        # trips a modal - a validation branch that used to be
+        # unreachable, a future code change, a stray `if not failed:
+        # QMessageBox.warning(...)` - hangs forever in offscreen QPA,
+        # because there's no way for a human to click "OK". test_ui's
+        # _QuietWindowTest already does exactly this; there was no
+        # equivalent here, and the offscreen "propagateSizeHints"
+        # warning is what a QMessageBox.exec() looks like when it's
+        # blocked on a modal that can't be dismissed.
+        #
+        # Specific tests that want to *assert* a modal was called
+        # (e.g. test_invalid_playlist_filter_is_reported) still work:
+        # their own inner `with patch("dialogs.QMessageBox.warning")`
+        # saves the class-level mock as the "previous" value and
+        # replaces it with a fresh one; when the `with` exits, the
+        # class-level mock is restored. No conflict.
+        from PySide6.QtWidgets import QMessageBox as _MB
+        cls._class_patchers = [
+            patch.object(_MB, "question", return_value=_MB.Yes),
+            patch.object(_MB, "warning", return_value=_MB.Ok),
+            patch.object(_MB, "critical", return_value=_MB.Ok),
+            patch.object(_MB, "information", return_value=_MB.Ok),
+            patch.object(_MB, "exec", return_value=_MB.Ok),
+        ]
+        for p in cls._class_patchers:
+            p.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        # Flush deferred deletes so the queued `deleteLater` calls
+        # from the finished signal don't leak into the next test
+        # class - the offscreen QPA doesn't dispatch them on its own
+        # once a QMessageBox has been patched away.
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        if cls.app is not None:
+            cls.app.processEvents()
+        for p in cls._class_patchers:
+            p.stop()
+        cls._class_patchers = []
 
     def test_requires_explicit_choice_before_continue(self):
         dialog = PlaylistDownloadDialog("Playlist", 40, "Selected video")
@@ -76,7 +116,15 @@ class PlaylistDownloadDialogTests(unittest.TestCase):
         dialog.all_radio.setChecked(True)
         self.assertTrue(dialog.continue_button.isEnabled())
         dialog._accept_choice()
-        self.assertEqual(dialog.choice(), {"mode": "all", "start": 1, "end": 40})
+        # Item 2 added a "reverse_order" key to all/range choices, so
+        # assert on the fields this test actually cares about rather
+        # than on full dict equality - any future field addition
+        # (subtitles-in-playlist? per-item template?) would otherwise
+        # break this test for an unrelated reason.
+        choice = dialog.choice()
+        self.assertEqual(choice["mode"], "all")
+        self.assertEqual(choice["start"], 1)
+        self.assertEqual(choice["end"], 40)
 
     def test_selected_video_choice(self):
         dialog = PlaylistDownloadDialog("Playlist", 40, "Selected video")
@@ -90,7 +138,10 @@ class PlaylistDownloadDialogTests(unittest.TestCase):
         dialog.start_spin.setValue(5)
         dialog.end_spin.setValue(12)
         dialog._accept_choice()
-        self.assertEqual(dialog.choice(), {"mode": "range", "start": 5, "end": 12})
+        choice = dialog.choice()
+        self.assertEqual(choice["mode"], "range")
+        self.assertEqual(choice["start"], 5)
+        self.assertEqual(choice["end"], 12)
 
     def test_selected_video_is_disabled_when_not_in_playlist(self):
         dialog = PlaylistDownloadDialog("Playlist", 40)
@@ -210,11 +261,67 @@ class PlaylistDownloadDialogTests(unittest.TestCase):
         self.assertEqual(restored.start_spin.value(), 2)
         self.assertEqual(restored.end_spin.value(), 2)
 
+    def test_reverse_order_checkbox_returns_in_choice(self):
+        dlg = PlaylistDownloadDialog("Playlist", 4)
+        dlg.all_radio.setChecked(True)
+        dlg.reverse_order_check.setChecked(True)
+        dlg._accept_choice()
+        self.assertTrue(dlg.choice().get("reverse_order"))
+
+    def test_reverse_order_only_in_all_and_range_modes(self):
+        dlg = PlaylistDownloadDialog("Playlist", 4, "Selected video")
+        dlg.video_radio.setChecked(True)
+        dlg.reverse_order_check.setChecked(True)
+        dlg._accept_choice()
+        # Reverse order has no effect on single-video mode.
+        self.assertNotIn("reverse_order", dlg.choice())
+
+    def test_reverse_order_round_trips_through_config(self):
+        import json, tempfile, os
+        entries = [
+            {"id": "a", "title": "A"}, {"id": "b", "title": "B"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "cfg.json")
+            src = PlaylistDownloadDialog("Playlist", 2, entries=entries)
+            src.all_radio.setChecked(True)
+            src.reverse_order_check.setChecked(True)
+            with patch("dialogs.QFileDialog.getSaveFileName",
+                       return_value=(path, "")):
+                src._save_configuration()
+            with open(path, encoding="utf-8") as config_file:
+                self.assertTrue(json.load(config_file)["reverse_order"])
+
+            dst = PlaylistDownloadDialog("Playlist", 2, entries=entries)
+            with patch("dialogs.QFileDialog.getOpenFileName",
+                       return_value=(path, "")):
+                dst._load_configuration()
+        self.assertTrue(dst.reverse_order_check.isChecked())
+
 class UrlPreviewProxyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        from PySide6.QtWidgets import QMessageBox as _MB
+        cls._class_patchers = [
+            patch.object(_MB, "question", return_value=_MB.Yes),
+            patch.object(_MB, "warning", return_value=_MB.Ok),
+            patch.object(_MB, "critical", return_value=_MB.Ok),
+            patch.object(_MB, "information", return_value=_MB.Ok),
+        ]
+        for p in cls._class_patchers:
+            p.start()
 
+    @classmethod
+    def tearDownClass(cls):
+        from PySide6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        if cls.app is not None:
+            cls.app.processEvents()
+        for p in cls._class_patchers:
+            p.stop()
+        cls._class_patchers = []
+        
     def test_dialog_passes_proxy_to_batch(self):
         # URLPreviewDialog does NOT call _preview_url_batch directly -
         # it passes it as the first positional argument to

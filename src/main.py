@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 
 from constants import (
     APP_NAME, __version__, URL_SCAN_DEBOUNCE_MS, URL_CACHE_TTL_SECONDS,
+    APP_ICON_PATH,
     MAX_PLAYLIST_ENTRIES_TO_QUEUE, WATCH_FOLDER_POLL_MS, WATCH_FOLDER_URL_RE,
     LOG_PATH, PLAYLIST_DRY_RUN_THRESHOLD, QUALITY_PRESETS,
     QUALITY_PRESET_MAP,
@@ -67,7 +68,7 @@ from utils import (
      # Phase 6:
     run_dependency_checks, categorize_error,
     # R-Support: site-support diagnostic hint for the download card.
-    site_support_hint,
+    site_support_hint, parse_custom_headers
 )
 from workers import run_in_background
 from options_panel import OptionsPanel
@@ -92,6 +93,38 @@ try:
     TOAST_AVAILABLE = True
 except ImportError:
     TOAST_AVAILABLE = False
+
+
+def _find_app_icon_path() -> Optional[Path]:
+    """Return the app's icon file, or None if it's missing.
+
+    Tries the exact canonical path (constants.APP_ICON_PATH), then
+    falls back to a case-insensitive scan of the assets/ directory,
+    so a file named `ICON.ICO` (uppercase extension on a case-
+    sensitive Linux filesystem) is found when the intended name is
+    `ICON.ico`. Any other `.ico` in the assets folder is also
+    accepted, so the user doesn't have to rename their file.
+
+    Returns None when no icon is present - the caller skips
+    `setWindowIcon`, which is safe: Qt falls back to its default and
+    the app runs unchanged.
+    """
+    candidate = APP_ICON_PATH
+    try:
+        if candidate.is_file():
+            return candidate
+    except OSError:
+        return None
+    assets_dir = candidate.parent
+    try:
+        if not assets_dir.is_dir():
+            return None
+        for entry in assets_dir.iterdir():
+            if entry.is_file() and entry.suffix.lower() == ".ico":
+                return entry
+    except OSError:
+        return None
+    return None
 
 
 def _muted(text: str) -> QLabel:
@@ -244,7 +277,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(*self._initial_window_size())
         self.setMinimumSize(*MIN_WINDOW_SIZE)
-
+        # Every child dialog inherits this icon through Qt's default,
+        # but setting it on the main window makes the assignment
+        # explicit and works even when DownloaderWindow is created
+        # outside main() (tests, ui_screenshot.py).
+        _window_icon_path = _find_app_icon_path()
+        if _window_icon_path is not None:
+            self.setWindowIcon(QIcon(str(_window_icon_path)))
         self.settings = load_settings()
         self.dark_mode: bool = self.settings.get("dark_mode", False)
         self.theme_mode: str = self.settings.get("theme_mode", "manual")
@@ -324,6 +363,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # text, and the tray tooltip / Resume-All enablement. See
         # _on_queue_paused_changed for what each of those does.
         self.queue_manager.queue_paused_changed.connect(self._on_queue_paused_changed)
+        # Item 44: low-disk warnings get an actionable toast / banner
+        # (see _on_storage_warning) in addition to the generic notify
+        # the manager already emits.
+        self.queue_manager.storage_warning.connect(self._on_storage_warning)
         # Phase 6: toasts + banners. The toast manager is created here
         # so it exists before any notification can fire; banners are
         # created on demand once _build_download_page has made the host.
@@ -340,6 +383,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.options_panel.apply_preferred_quality_requested.connect(self._apply_preferred_quality_to_all)
         self.options_panel.quality_preset_applied.connect(self._apply_quality_preset_to_all)
 
+        # Item 43: metered-connection detection state. Initialized to
+        # None here (rather than alongside _setup_metered_detection
+        # later in __init__) so the Settings → Automation page built
+        # by _build_ui below can query it while constructing the
+        # "Pause on metered" checkbox. The checkbox is created
+        # disabled; _setup_metered_detection re-enables it if the
+        # platform backend turns out to support the Metered feature.
+        self._qnetinfo = None
         # Phase 2: update actions must be built before _build_menu, since
         # _build_update_menu now just adds the pre-built QAction objects.
         self._build_update_actions()
@@ -381,6 +432,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.queue_manager.set_speed_limit_provider(
             self.queue_widget.speed_limit_bytes
         )
+        # Item 8: give QueueManager a live view of the user's stall
+        # timeout. Read on every stall-check tick, so a change takes
+        # effect within 30 s without needing a restart.
+        self.queue_manager.set_stall_timeout_provider(
+            self.options_panel.stall_timeout_seconds
+        )
         per_domain_cap = int(self.settings.get("max_concurrent_per_domain", 2) or 2)
         self.queue_widget.per_domain_spin.setValue(per_domain_cap)
         self.queue_manager.set_max_concurrent_per_domain(per_domain_cap)
@@ -400,8 +457,44 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.private_mode_check.setChecked(self.settings.get("private_mode", False))
         self.watch_folder_edit.setText(self.settings.get("watch_folder_path", ""))
         self.watch_folder_check.setChecked(self.settings.get("watch_folder_enabled", False))
-        self.follow_system_check.setChecked(self.theme_mode == "system")
+        # Item 43: metered-connection detection. `_qnetinfo` was
+        # initialized to None earlier in __init__ (before _build_ui,
+        # which constructs the Settings → Automation checkbox).
+        # _setup_metered_detection populates it (and enables the
+        # checkbox) when the platform backend supports Metered, or
+        # leaves both at their "unsupported" state otherwise.
+        #
+        # Do NOT reassign `self._qnetinfo = None` here — that would
+        # clobber whatever _setup_metered_detection just detected and
+        # leave the checkbox permanently disabled.
+        self._setup_metered_detection()
+        if hasattr(self, "pause_on_metered_check"):
+            self.pause_on_metered_check.blockSignals(True)
+            self.pause_on_metered_check.setChecked(
+                self.settings.get("pause_on_metered", False)
+            )
+            self.pause_on_metered_check.blockSignals(False)
+        # Items 51, 52: new settings live on widgets created during
+        # _build_ui, which has already run by this point.
+        if hasattr(self, "categorize_enabled_check"):
+            self.categorize_enabled_check.setChecked(
+                self.settings.get("categorize_enabled", False),
+            )
+            from constants import DEFAULT_CATEGORY_FOLDERS
+            for cat_key, edit in self._category_folder_edits.items():
+                edit.setText(
+                    self.settings.get(
+                        f"category_folder_{cat_key}",
+                        DEFAULT_CATEGORY_FOLDERS.get(cat_key, cat_key.capitalize()),
+                    ),
+                )
+        if hasattr(self, "_aux_subfolder_checks"):
+            for aux_key, check in self._aux_subfolder_checks.items():
+                check.setChecked(
+                    self.settings.get(f"aux_subfolder_{aux_key}", False),
+                )
 
+        self.follow_system_check.setChecked(self.theme_mode == "system")
         self._apply_theme(self.dark_mode)
         if self.theme_mode == "system":
             self._sync_theme_with_system()
@@ -504,6 +597,35 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             tr("Export URLs...", "MenuBar"), self,
             shortcut="Ctrl+S", triggered=self._export_urls,
         ))
+        file_menu.addSeparator()
+        # Item 48: job-file export/import. Distinct from "Export URLs"
+        # because it carries the full options snapshot for
+        # reproducibility, and from "Export Settings" (in Settings) -
+        # a job file is the *inputs* to a batch, not the app config.
+        file_menu.addAction(QAction(
+            tr("Export job file...", "MenuBar"), self,
+            triggered=self._export_job_file,
+        ))
+        file_menu.addAction(QAction(
+            tr("Import job file...", "MenuBar"), self,
+            triggered=self._import_job_file,
+        ))
+        file_menu.addSeparator()
+        file_menu.addAction(QAction(
+            tr("Clean Up Partial Files...", "MenuBar"), self,
+            triggered=self._cleanup_orphaned_partials,
+        ))
+
+        file_menu.addAction(QAction(
+            tr("Audio Processing...", "MenuBar"), self,
+            triggered=self._open_audio_processing,
+        ))
+
+        file_menu.addAction(QAction(
+            tr("Video Processing...", "MenuBar"), self,
+            triggered=self._open_video_processing,
+        ))
+
         file_menu.addSeparator()
         file_menu.addAction(QAction(
             tr("Exit", "MenuBar"), self,
@@ -878,6 +1000,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _build_queue_page(self) -> QWidget:
         self.queue_widget = QueueWidget(self.queue_manager, lambda: self.dark_mode)
         self.queue_widget.open_folder_requested.connect(self._open_save_folder)
+        # Item 47: report export from the Queue page's More menu.
+        self.queue_widget.report_export_requested.connect(
+            self._export_queue_report,
+        )
         # Phase 4: let queue cards reuse the same thumbnail cache the
         # Download page populates - a video whose card has a thumbnail on
         # the Download page gets the same image in the queue.
@@ -962,6 +1088,32 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 ("files", tr("Duplicate File Finder", "MainWindow"),
                  tr("Find repeated filenames and byte-identical files by SHA-256; nothing is deleted.", "MainWindow"),
                  self._open_duplicate_file_finder),
+                # Item 12: orphaned-partial sweep.
+                ("trash-2", tr("Clean Up Partial Files", "MainWindow"),
+                 tr(
+                     "Find and delete .part/.ytdl/.aria2 files not owned by "
+                     "any current queue item.",
+                     "MainWindow",
+                 ),
+                 self._cleanup_orphaned_partials),
+                # P1 (items 23-30): audio post-processing.
+                ("sliders-horizontal", tr("Audio Processing", "MainWindow"),
+                 tr(
+                     "Apply channel, sample-rate, volume, fades, silence "
+                     "trim, loudness normalisation, and ReplayGain tags "
+                     "to audio files.",
+                     "MainWindow",
+                 ),
+                 self._open_audio_processing),
+                # P2 (items 32-41): video post-processing.
+                ("film", tr("Video Processing", "MainWindow"),
+                 tr(
+                     "Resize, re-encode, crop, rotate, deinterlace, "
+                     "tone-map HDR, split by time/size, or interpolate "
+                     "frame rate on video files.",
+                     "MainWindow",
+                 ),
+                 self._open_video_processing),
             ],
         ))
 
@@ -1045,6 +1197,121 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _open_duplicate_file_finder(self) -> None:
         from media_tools import DuplicateFilesDialog
         DuplicateFilesDialog(parent=self).exec()
+
+    def _open_audio_processing(self) -> None:
+        """P1 (items 23-30): open the audio-processing dialog.
+
+        The dialog handles its own file picker, options, and batch
+        execution, so the call site is a one-liner. The download
+        folder is passed as the default starting directory."""
+        from audio_processing import AudioProcessingDialog
+        AudioProcessingDialog(
+            parent=self, default_folder=self.folder_edit.text(),
+        ).exec()
+
+    def _open_video_processing(self) -> None:
+        """P2 (items 32-41): open the video-processing dialog.
+
+        Mirrors _open_audio_processing. The dialog manages its own
+        file picker, options, quality-loss confirmation, and batch
+        execution; the call site is a one-liner."""
+        from video_processing import VideoProcessingDialog
+        VideoProcessingDialog(
+            parent=self, default_folder=self.folder_edit.text(),
+        ).exec()
+
+    def _cleanup_orphaned_partials(self) -> None:
+        """Item 12: scan the current download folder for .part / .ytdl /
+        .aria2 files not owned by any queue item, present the list, and
+        delete on confirmation.
+
+        Reuses the same ownership-detection logic as
+        _clear_partial_download_files via
+        QueueManager.find_orphaned_partials. Safe by construction: an
+        item whose template can't be anchored (no %(title)s and no
+        file_path) contributes nothing to the owned set, so a partial
+        that might belong to it is never flagged as orphaned."""
+        folder = self.folder_edit.text().strip()
+        if not folder:
+            QMessageBox.warning(
+                self,
+                tr("Clean Up Partial Files", "MainWindow"),
+                tr("Set a download folder first.", "MainWindow"),
+            )
+            return
+        from pathlib import Path as _Path
+        if not _Path(folder).is_dir():
+            QMessageBox.warning(
+                self,
+                tr("Clean Up Partial Files", "MainWindow"),
+                tr("The download folder doesn't exist:\n{folder}", "MainWindow")
+                    .format(folder=folder),
+            )
+            return
+
+        orphans = self.queue_manager.find_orphaned_partials(folder)
+        if not orphans:
+            QMessageBox.information(
+                self,
+                tr("Clean Up Partial Files", "MainWindow"),
+                tr("No orphaned partial files were found in:\n{folder}", "MainWindow")
+                    .format(folder=folder),
+            )
+            return
+
+        # Truncate the list for readability but show the full count.
+        preview_lines = [f"  \u2022 {p}" for p in orphans[:20]]
+        if len(orphans) > 20:
+            preview_lines.append(
+                tr("  \u2026 and {count} more", "MainWindow")
+                    .format(count=len(orphans) - 20)
+            )
+        message = tr(
+            "Found {count} orphaned partial file(s) in:\n{folder}\n\n"
+            "{preview}\n\n"
+            "These files don't belong to any item currently in the queue. "
+            "Deleting them frees space but means a future download of the "
+            "same video will start from scratch instead of resuming.",
+            "MainWindow",
+        ).format(
+            count=len(orphans), folder=folder, preview="\n".join(preview_lines),
+        )
+        reply = QMessageBox.question(
+            self,
+            tr("Delete Orphaned Partial Files", "MainWindow"),
+            message,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
+        self.log(
+            f"Orphaned partial cleanup: deleted {deleted} of "
+            f"{len(orphans)} file(s)"
+            + (f" ({len(errors)} error(s))" if errors else "")
+        )
+        if errors:
+            QMessageBox.warning(
+                self,
+                tr("Clean Up Partial Files", "MainWindow"),
+                tr(
+                    "Deleted {deleted} of {total} file(s). "
+                    "{error_count} could not be removed:\n\n{first_error}",
+                    "MainWindow",
+                ).format(
+                    deleted=deleted, total=len(orphans),
+                    error_count=len(errors), first_error=errors[0],
+                ),
+            )
+        else:
+            QMessageBox.information(
+                self,
+                tr("Clean Up Partial Files", "MainWindow"),
+                tr("Deleted {count} orphaned partial file(s).", "MainWindow")
+                    .format(count=deleted),
+            )
 
     def _build_settings_page(self) -> QWidget:
         """Phase 5: the middle nav column is gone. Categories are tabs at
@@ -1255,8 +1522,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         schedule_row = QHBoxLayout(schedule)
         schedule_row.addWidget(QLabel(tr("Start at:", "MainWindow")))
         self.settings_schedule_edit = QLineEdit()
-        self.settings_schedule_edit.setFixedWidth(60)
+        self.settings_schedule_edit.setFixedWidth(90)
         self.settings_schedule_edit.setPlaceholderText(tr("HH:MM", "MainWindow"))
+        self.settings_schedule_edit.setToolTip(tr(
+            "HH:MM (optional) - leave blank to start immediately.\n"
+            "Recurring: append 'daily', 'weekdays', 'weekend', or a "
+            "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
+            "MainWindow",
+        ))
         self.settings_schedule_edit.setText(
             self.queue_widget.scheduled_start_edit.text()
         )
@@ -1296,6 +1569,67 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         advanced.clicked.connect(self._open_advanced_options)
         profiles_row.addWidget(advanced)
         layout.addWidget(profiles)
+
+        # Item 51: auto-categorisation settings.
+        categorization = QGroupBox(
+            tr("Auto-categorisation", "MainWindow"),
+        )
+        cat_layout = QVBoxLayout(categorization)
+        self.categorize_enabled_check = QCheckBox(
+            tr(
+                "Sort downloads into category folders "
+                "(Music, Podcasts, Tutorials, Other)",
+                "MainWindow",
+            ),
+        )
+        self.categorize_enabled_check.setChecked(
+            self.settings.get("categorize_enabled", False),
+        )
+        cat_layout.addWidget(self.categorize_enabled_check)
+        folder_row = QHBoxLayout()
+        self._category_folder_edits = {}
+        for cat_key, label in (
+            ("music", tr("Music:", "MainWindow")),
+            ("podcast", tr("Podcasts:", "MainWindow")),
+            ("tutorial", tr("Tutorials:", "MainWindow")),
+            ("other", tr("Other:", "MainWindow")),
+        ):
+            folder_row.addWidget(QLabel(label))
+            edit = QLineEdit(
+                self.settings.get(
+                    f"category_folder_{cat_key}", "",
+                ),
+            )
+            edit.setFixedWidth(110)
+            self._category_folder_edits[cat_key] = edit
+            folder_row.addWidget(edit)
+        folder_row.addStretch(1)
+        cat_layout.addLayout(folder_row)
+        cat_layout.addWidget(_muted(tr(
+            "Folder names applied inside the destination folder when "
+            "categorisation is enabled.",
+            "MainWindow",
+        )))
+        layout.addWidget(categorization)
+
+        # Item 52: per-file-type subfolders.
+        aux_box = QGroupBox(
+            tr("Auxiliary file folders", "MainWindow"),
+        )
+        aux_layout = QVBoxLayout(aux_box)
+        self._aux_subfolder_checks = {}
+        for aux_key, label in (
+            ("subtitle", tr("Put subtitles in a Subs/ subfolder", "MainWindow")),
+            ("thumbnail", tr("Put thumbnails in a Thumbnails/ subfolder", "MainWindow")),
+            ("infojson", tr("Put info.json in a Metadata/ subfolder", "MainWindow")),
+            ("description", tr("Put .description files in a Metadata/ subfolder", "MainWindow")),
+        ):
+            check = QCheckBox(label)
+            check.setChecked(self.settings.get(f"aux_subfolder_{aux_key}", False))
+            self._aux_subfolder_checks[aux_key] = check
+            aux_layout.addWidget(check)
+        layout.addWidget(aux_box)
+
         layout.addStretch(1)
         return scroll
 
@@ -1449,18 +1783,42 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _build_appearance_box(self) -> QGroupBox:
         box = QGroupBox(tr("Appearance", "MainWindow"))
-        row = QHBoxLayout(box)
+        outer = QVBoxLayout(box)
 
+        theme_row = QHBoxLayout()
         self.theme_btn = QPushButton("\U0001f319  " + tr("Dark mode", "MainWindow"))
         self.theme_btn.clicked.connect(self._toggle_theme)
-        row.addWidget(self.theme_btn)
+        theme_row.addWidget(self.theme_btn)
 
         self.follow_system_check = QCheckBox(tr("Follow system", "MainWindow"))
         self.follow_system_check.toggled.connect(self._on_follow_system_toggled)
-        row.addWidget(self.follow_system_check)
-        row.addStretch(1)
-        return box
+        theme_row.addWidget(self.follow_system_check)
+        theme_row.addStretch(1)
+        outer.addLayout(theme_row)
 
+        # Item 13: font-size selector. The four values are the only
+        # ones persistence accepts; the combo is the sole UI for them.
+        scale_row = QHBoxLayout()
+        scale_row.addWidget(QLabel(tr("Font size:", "MainWindow")))
+        self.font_scale_combo = QComboBox()
+        for pct, label in (
+            (90,  tr("Small (90%)", "MainWindow")),
+            (100, tr("Normal (100%)", "MainWindow")),
+            (115, tr("Large (115%)", "MainWindow")),
+            (130, tr("Extra Large (130%)", "MainWindow")),
+        ):
+            self.font_scale_combo.addItem(label, pct)
+        idx = self.font_scale_combo.findData(self.settings.get("ui_font_scale", 100))
+        # Connect AFTER setCurrentIndex so initialization doesn't
+        # fire _on_font_scale_changed and rebuild the stylesheet
+        # before the rest of __init__ has finished.
+        self.font_scale_combo.setCurrentIndex(idx if idx >= 0 else 1)
+        self.font_scale_combo.currentIndexChanged.connect(self._on_font_scale_changed)
+        scale_row.addWidget(self.font_scale_combo)
+        scale_row.addStretch(1)
+        outer.addLayout(scale_row)
+        return box
+    
     def _build_automation_box(self) -> QGroupBox:
         box = QGroupBox(tr("Automation", "MainWindow"))
         v = QVBoxLayout(box)
@@ -1497,6 +1855,26 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         ignored_btn.clicked.connect(self._manage_ignored_links)
         v.addWidget(ignored_btn, 0, Qt.AlignLeft)
 
+        # Item 43: metered-connection hold. The checkbox is disabled
+        # when the OS backend doesn't support the Metered feature, so
+        # the user can see why the toggle does nothing.
+        self.pause_on_metered_check = QCheckBox(tr(
+            "Pause the queue on metered connections (cellular, Wi-Fi hotspot)",
+            "MainWindow",
+        ))
+        self.pause_on_metered_check.setToolTip(tr(
+            "Uses the operating system's metered-connection flag. When the "
+            "network becomes metered while downloads are running, the queue "
+            "is held until the connection is no longer metered or you click "
+            "Resume All.",
+            "MainWindow",
+        ))
+        self.pause_on_metered_check.toggled.connect(
+            self._on_pause_on_metered_toggled
+        )
+        self.pause_on_metered_check.setEnabled(self._qnetinfo is not None)
+        v.addWidget(self.pause_on_metered_check)
+
         return box
 
     def _build_status_bar(self) -> None:
@@ -1511,17 +1889,42 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _update_queue_status_label(self) -> None:
         active = self.queue_manager.active_count
         queued = len(self.queue_manager.pending_ids)
-        held = self.queue_manager.queue_paused
+        paused = self.queue_manager.queue_paused
+        metered = self.queue_manager.metered_hold
+        # Item 43: metered-connection hold shows a persistent banner
+        # with a one-click override. Guarded on _banner_host existing
+        # because this method is called from __init__ before
+        # _build_ui runs; the flag is only ever True after startup.
+        if hasattr(self, "_banner_host"):
+            if metered and "metered_hold" not in self._banners:
+                self._show_banner(
+                    "metered_hold", "warning",
+                    tr(
+                        "The queue is on hold because this connection is metered.",
+                        "MainWindow",
+                    ),
+                    tr("Resume anyway", "MainWindow"),
+                    lambda: self.queue_manager.set_metered_hold(False),
+                )
+            elif not metered and "metered_hold" in self._banners:
+                self._dismiss_banner("metered_hold")
+        held_reason = (
+            tr("Queue held (metered)", "MainWindow") if metered
+            else tr("Queue paused", "MainWindow")
+        )
+        held = paused or metered
         if held and (active or queued):
             self._queue_status_label.setText(
-                tr("Queue paused \u2022 {active} active \u2022 {queued} queued",
-                   "MainWindow").format(active=active, queued=queued)
+                tr("{reason} \u2022 {active} active \u2022 {queued} queued",
+                   "MainWindow").format(
+                    reason=held_reason, active=active, queued=queued,
+                )
             )
         elif held:
             # Held-but-empty: this is the case the tray used to strand
             # the user in. Show the state explicitly so Pause All
             # doesn't look like a no-op.
-            self._queue_status_label.setText(tr("Queue paused", "MainWindow"))
+            self._queue_status_label.setText(held_reason)
         elif active or queued:
             self._queue_status_label.setText(
                 tr("{active} active \u2022 {queued} queued", "MainWindow").format(active=active, queued=queued)
@@ -1831,6 +2234,144 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._watch_folder_seen.clear()
         self._refresh_watch_folder_timer()
 
+    # ------------------------------------------------------------------
+    # Item 43: metered-connection detection
+    # ------------------------------------------------------------------
+
+    def _setup_metered_detection(self) -> None:
+        """Initialise QNetworkInformation and wire its isMeteredChanged
+        signal to _on_metered_changed.
+
+        Safe to call when PySide6.QtNetwork is unavailable (very old
+        PySide6), when the platform backend refuses to load, or when
+        the backend doesn't support the Metered feature. In every
+        failure case `self._qnetinfo` stays None and the settings
+        toggle becomes a harmless no-op.
+
+        Loading the backend: Qt 6.7 deprecated
+        QNetworkInformation.load(features) - the feature-flag argument
+        was never actually honored by the backends (they always loaded
+        whatever they could and ignored the filter), so the correct
+        call is QNetworkInformation.loadDefaultBackend(). We prefer
+        it when it exists and fall back to the older API with the
+        deprecation warning suppressed on older PySide6 builds, since
+        the observable outcome (loaded vs not) is identical either
+        way and the Metered support check below is what actually
+        decides whether the feature is usable."""
+        try:
+            from PySide6.QtNetwork import QNetworkInformation
+        except ImportError:
+            return
+        try:
+            if hasattr(QNetworkInformation, "loadDefaultBackend"):
+                # Qt 6.7+ (and PySide6 versions that ship with it).
+                # Returns False when no platform backend is available
+                # (e.g. a minimal Linux image without NetworkManager,
+                # or a headless CI runner with no network at all).
+                if not QNetworkInformation.loadDefaultBackend():
+                    return
+            else:
+                # Qt 6.1-6.6 / older PySide6: fall back to the
+                # deprecated call. The warning it emits is a Qt
+                # version marker, not an actionable signal to the
+                # user - the app's behaviour is identical either way,
+                # so suppressing it here avoids polluting stderr on
+                # every launch for users who can't upgrade PySide6.
+                import warnings
+                with warnings.catch_warnings():
+                    warnings.filterwarnings(
+                        "ignore",
+                        category=DeprecationWarning,
+                        message=r".*QNetworkInformation\.load.*",
+                    )
+                    if not QNetworkInformation.load(
+                        QNetworkInformation.Feature.Metered,
+                    ):
+                        return
+            info = QNetworkInformation.instance()
+        except (RuntimeError, AttributeError):
+            return
+        if info is None:
+            return
+        try:
+            if not info.supports(QNetworkInformation.Feature.Metered):
+                return
+        except AttributeError:
+            return
+        self._qnetinfo = info
+        info.isMeteredChanged.connect(self._on_metered_changed)
+        # The "Pause on metered" checkbox is created disabled (its
+        # setEnabled call in _build_automation_box ran while
+        # `_qnetinfo` was still None, i.e. before this method had a
+        # chance to detect whether the backend supports the feature).
+        # Now that detection has succeeded, enable the checkbox so
+        # the user can actually tick it. Only the *enabled* state
+        # depends on detection — the *checked* state is restored
+        # separately further down in __init__.
+        if hasattr(self, "pause_on_metered_check"):
+            self.pause_on_metered_check.setEnabled(True)
+        # Apply the initial state so a user who launched on an already-
+        # metered connection sees the hold immediately.
+        if self.settings.get("pause_on_metered", False) and info.isMetered():
+            self.queue_manager.set_metered_hold(True)
+
+    def _on_metered_changed(self, metered: bool) -> None:
+        if not self.settings.get("pause_on_metered", False):
+            return
+        self.queue_manager.set_metered_hold(metered)
+        if metered:
+            self.log("Connection is metered; holding the queue.")
+        else:
+            self.log("Connection is no longer metered; releasing the queue.")
+
+    def _on_pause_on_metered_toggled(self, checked: bool) -> None:
+        self.settings["pause_on_metered"] = bool(checked)
+        if self._qnetinfo is None:
+            return
+        if checked:
+            self.queue_manager.set_metered_hold(self._qnetinfo.isMetered())
+        else:
+            self.queue_manager.set_metered_hold(False)
+
+    # ------------------------------------------------------------------
+    # Item 44: storage cleanup
+    # ------------------------------------------------------------------
+
+    def _on_storage_warning(self, folder: str, free_bytes: int) -> None:
+        """Turn the low-disk signal into a persistent banner + an
+        actionable toast. Both call _open_storage_cleanup, which
+        offers three non-destructive options."""
+        self._show_banner(
+            "low_disk", "warning",
+            tr(
+                "Low disk space ({free} free at {folder}).",
+                "MainWindow",
+            ).format(free=format_size(free_bytes), folder=folder),
+            tr("Clean up...", "MainWindow"),
+            lambda: self._open_storage_cleanup(folder),
+        )
+        self._toast(
+            tr(
+                "Low disk space: {free} free at {folder}.",
+                "MainWindow",
+            ).format(free=format_size(free_bytes), folder=folder),
+            "warning",
+            tr("Clean up...", "MainWindow"),
+            lambda: self._open_storage_cleanup(folder),
+            duration_ms=12000,
+        )
+
+    def _open_storage_cleanup(self, folder: str) -> None:
+        from dialogs import StorageCleanupDialog
+        dlg = StorageCleanupDialog(
+            folder, self.queue_manager,
+            history=self.history_widget.history,
+            on_changed=self.history_widget.save_now,
+            parent=self,
+        )
+        dlg.exec()
+
+
     def _refresh_watch_folder_timer(self) -> None:
         """Start or stop the watch-folder poll from the current state.
 
@@ -1943,6 +2484,149 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         except OSError as e:
             self.log(f"Export failed: {e}")
 
+
+    def _export_queue_report(self, fmt: str = "") -> None:
+        """Item 47: export the current queue as JSON, CSV, or HTML.
+
+        Called from the Queue page's More menu with an explicit format.
+        When invoked without one (e.g. from a future keyboard shortcut)
+        a small format chooser opens.
+        """
+        from queue_report import generate_report
+        from PySide6.QtWidgets import QInputDialog
+        if not fmt:
+            formats = ["JSON", "CSV", "HTML"]
+            choice, ok = QInputDialog.getItem(
+                self, tr("Queue Report", "MainWindow"),
+                tr("Format:", "MainWindow"), formats, 0, False,
+            )
+            if not ok:
+                return
+            fmt = choice.lower()
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Save queue report", "MainWindow"),
+            f"queue-report.{fmt}",
+            f"{fmt.upper()} (*.{fmt})",
+        )
+        if not path:
+            return
+        try:
+            content = generate_report(self.queue_manager.queue_items, fmt)
+        except ValueError as e:
+            QMessageBox.critical(
+                self, tr("Queue Report", "MainWindow"), str(e),
+            )
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+        except OSError as e:
+            QMessageBox.critical(
+                self, tr("Queue Report", "MainWindow"), str(e),
+            )
+            return
+        self.log(f"Queue report exported to {path}.")
+
+    def _export_job_file(self) -> None:
+        """Item 48: write the current URL box + panel snapshot as a
+        reusable job file."""
+        from job_files import export_job_file
+        urls = self._extract_url_candidates(self.url_text.toPlainText())
+        if not urls:
+            QMessageBox.information(
+                self, tr("Export Job File", "MainWindow"),
+                tr("No URLs to export.", "MainWindow"),
+            )
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Export job file", "MainWindow"),
+            "batch.jobs.json", "JSON (*.json)",
+        )
+        if not path:
+            return
+        panel_settings = _scrub_download_settings({
+            "panel": self.options_panel.current_settings_dict(),
+            "folder": self.folder_edit.text(),
+        })
+        ok, message = export_job_file(path, urls, panel_settings)
+        if not ok:
+            QMessageBox.critical(
+                self, tr("Export Job File", "MainWindow"), message,
+            )
+            return
+        self.log(message)
+
+    def _import_job_file(self) -> None:
+        """Item 48: load URLs and options from a saved job file."""
+        from job_files import import_job_file
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Import job file", "MainWindow"),
+            "", "JSON (*.json);;All files (*)",
+        )
+        if not path:
+            return
+        ok, message, payload = import_job_file(path)
+        if not ok or payload is None:
+            QMessageBox.critical(
+                self, tr("Import Job File", "MainWindow"), message,
+            )
+            return
+        # Apply the options first so subsequent URL checks reflect them.
+        options = payload.get("options") or {}
+        panel_settings = options.get("panel") if isinstance(options, dict) else None
+        if isinstance(panel_settings, dict) and panel_settings:
+            self.options_panel.apply_settings(panel_settings)
+            self._refresh_all_quality_options()
+        # C4: the folder from an imported file used to be applied
+        # silently. Since a job file is typically shared between
+        # machines (that's the point of the export), the folder path
+        # in it usually belongs to the *author's* filesystem, not the
+        # recipient's. Ask before replacing the local folder with one
+        # that may not exist and that the user didn't choose.
+        if isinstance(options, dict) and options.get("folder"):
+            imported_folder = str(options["folder"]).strip()
+            current_folder = self.folder_edit.text().strip()
+            if imported_folder and imported_folder != current_folder:
+                reply = QMessageBox.question(
+                    self,
+                    tr("Import Job File - Folder", "MainWindow"),
+                    tr(
+                        "This job file was saved with a download folder:\n\n"
+                        "    {folder}\n\n"
+                        "Your current folder is:\n\n"
+                        "    {current}\n\n"
+                        "Switch to the job file's folder?",
+                        "MainWindow",
+                    ).format(folder=imported_folder, current=current_folder),
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if reply == QMessageBox.Yes:
+                    self.folder_edit.setText(imported_folder)
+                    self.log(
+                        f"Imported job file: folder changed to {imported_folder}."
+                    )
+                else:
+                    self.log(
+                        "Imported job file: folder kept (job file suggested "
+                        f"{imported_folder})."
+                    )
+        # Then add the URLs. _insert_url_line deduplicates.
+        added = 0
+        for job in payload["jobs"]:
+            before = self.url_text.toPlainText()
+            self._insert_url_line(job["url"])
+            if self.url_text.toPlainText() != before:
+                added += 1
+        self._show_page("download")
+        self._toast(
+            tr("Imported {n} job(s) from {name}.", "MainWindow").format(
+                n=added, name=Path(path).name,
+            ),
+            "success",
+        )
+        self.log(message)
+
     # ------------------------------------------------------------------
     # Theming
     # ------------------------------------------------------------------
@@ -1950,7 +2634,20 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _apply_theme(self, dark: bool) -> None:
         self.dark_mode = dark
         name = "dark" if dark else "light"
-        QApplication.instance().setStyleSheet(theme.build_stylesheet(name))
+        # Item 13: read the font scale on every call so a change made
+        # in Settings → Appearance takes effect immediately (the
+        # handler re-invokes this method). try/except is belt-and-
+        # braces against a hand-edited settings file - validation
+        # already coerces to 90/100/115/130, but this method is also
+        # called from places (theme sync timer, system-mode auto-switch)
+        # that don't go through validation.
+        try:
+            scale = float(self.settings.get("ui_font_scale", 100)) / 100.0
+        except (TypeError, ValueError):
+            scale = 1.0
+        QApplication.instance().setStyleSheet(
+            theme.build_stylesheet(name, scale)
+        )
         ui_kit.set_theme(name)
         self.theme_btn.setText("\u2600  Light mode" if dark else "\U0001f319  Dark mode")
 
@@ -1964,11 +2661,37 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._apply_theme(not self.dark_mode)
 
     def _on_follow_system_toggled(self, checked: bool) -> None:
+        """Follow-system checkbox handler. Sets theme_mode and starts
+        or stops the periodic theme-sync timer.
+
+        Called once from __init__ via _build_appearance_box's signal
+        wiring, and again whenever the user clicks the checkbox in
+        Settings → Appearance.
+
+        When checked: switch to "system" mode and immediately sync
+        once (which also starts the 30 s timer via
+        _sync_theme_with_system). When unchecked: drop back to
+        "manual" and stop the timer so we don't keep polling the OS.
+        """
         self.theme_mode = "system" if checked else "manual"
         if checked:
             self._sync_theme_with_system()
         else:
             self._theme_sync_timer.stop()
+
+    def _on_font_scale_changed(self, _index: int) -> None:
+        """Item 13: rebuild the stylesheet at the new font scale.
+
+        The stylesheet rebuild is cheap (a few dozen KB of QSS) and
+        every widget is already on screen, so there's no flicker.
+        Writing to self.settings (not just calling _apply_theme) is
+        what makes the choice persist to disk on next autosave /
+        closeEvent."""
+        pct = self.font_scale_combo.currentData()
+        if pct is None:
+            return
+        self.settings["ui_font_scale"] = int(pct)
+        self._apply_theme(self.dark_mode)
 
     def _detect_system_dark_mode(self) -> bool:
         try:
@@ -2111,6 +2834,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             card.deleteLater()
         if self._selected_url == url:
             self._selected_url = None
+        # Item 5: clear any per-URL banner that was showing for this
+        # link. Without this, removing a link that produced a filter
+        # warning leaves a stale banner claiming a filter is
+        # unsatisfied for a link that's no longer in the box.
+        self._dismiss_banner(f"filter_mismatch_{url}")
         self._update_add_all_button()
 
     def _selected_tab(self) -> Optional[VideoTabWidget]:
@@ -2279,6 +3007,96 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         info = tab.check_result.get("info") or {}
         self._maybe_fetch_thumbnail(url, info)
 
+    def _check_user_constraints_after_check(self, url: str, result: dict) -> None:
+        """Item 1 + item 5: after a link check finishes, warn the user
+        if their current options can't be satisfied for this link.
+
+        - Item 1: user has set a "max size (MB)" cap. If no format fits,
+          show a warning banner. If some formats have unknown size, show
+          an info banner noting that the cap may not be fully enforced.
+        - Item 5: user has narrowed FPS/vcodec/acodec. If the filter
+          matches nothing, log a warning so the user knows before they
+          queue the download (yt-dlp would otherwise fall back silently).
+
+        Only runs for single-video links; playlists are handled per-entry
+        at enqueue time (the first-video sample in check_link_status
+        isn't necessarily representative).
+        """
+        if not result.get("valid") or result.get("is_playlist"):
+            return
+
+        # Item 1: size cap.
+        cap_mb = self.options_panel.max_size_mb()
+        if cap_mb > 0:
+            from utils import pick_format_under_size
+            pick = pick_format_under_size(
+                result.get("formats", []), cap_mb * 1024 * 1024,
+            )
+            if not pick["format_id"]:
+                self._show_banner(
+                    "size_cap_unavailable", "warning",
+                    tr(
+                        "The size cap ({mb} MB) can't be met by any "
+                        "format this video offers. The download will "
+                        "exceed it.", "MainWindow",
+                    ).format(mb=cap_mb),
+                )
+            elif not pick["cap_enforced"]:
+                self._show_banner(
+                    "size_cap_partial", "info",
+                    tr(
+                        "Some formats don't report their size; the "
+                        "{mb} MB cap may not be fully enforced.",
+                        "MainWindow",
+                    ).format(mb=cap_mb),
+                )
+            else:
+                self._dismiss_banner("size_cap_unavailable")
+                self._dismiss_banner("size_cap_partial")
+
+        # Item 5: filter mismatch. Only meaningful in simple mode (in
+        # advanced mode the user picks an exact format_id so the filters
+        # don't apply).
+        if self.options_panel.advanced_formats():
+            return
+        tab = self.video_tabs.get(url)
+        if tab is None or not tab.has_friendly_filters():
+            return
+        fps, vcodec, acodec = tab.friendly_filters()
+        formats = result.get("formats", [])
+        from utils import (
+            available_fps_values, available_vcodec_labels, available_acodec_labels,
+        )
+        # Each check produces a short user-facing label for the banner.
+        # Unlike the previous log-only version, a mismatch now surfaces
+        # in the same banner host that the size-cap warning uses, so a
+        # user who never opens the Developer console still sees it.
+        mismatches = []
+        if fps and fps not in available_fps_values(formats):
+            mismatches.append(tr("{fps} FPS", "MainWindow").format(fps=fps))
+        if vcodec and vcodec not in available_vcodec_labels(formats):
+            mismatches.append(tr("{codec} codec", "MainWindow").format(codec=vcodec))
+        if acodec and acodec not in available_acodec_labels(formats):
+            mismatches.append(
+                tr("{codec} audio codec", "MainWindow").format(codec=acodec)
+            )
+        banner_id = f"filter_mismatch_{url}"
+        if mismatches:
+            self._show_banner(
+                banner_id, "warning",
+                tr(
+                    "The filter(s) {filters} match no format this link "
+                    "offers. yt-dlp will fall back to the best available "
+                    "format instead.",
+                    "MainWindow",
+                ).format(filters=", ".join(mismatches)),
+            )
+            self.log(
+                f"Filter mismatch for {url}: {', '.join(mismatches)}"
+            )
+        else:
+            self._dismiss_banner(banner_id)
+
     def _refresh_format_summary(self) -> None:
         tab = self._selected_tab()
         if tab is None:
@@ -2390,6 +3208,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if url == self._selected_url:
             self._refresh_format_summary()
         self._update_add_all_button()
+        # Item 1 + item 5: actionable diagnostics right after the check
+        # completes, so a user who set a size cap or a specific
+        # FPS/codec filter finds out immediately when the check proves
+        # it can't be satisfied.
+        self._check_user_constraints_after_check(url, result)
 
     def _restore_history_tab_settings(self, tab: VideoTabWidget, settings: dict) -> None:
         tab.apply_preset_format_selector(settings.get("selector") or None)
@@ -2436,9 +3259,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.settings["download_profile_id"] = profile_id
             self._apply_download_profile(profile_id)
             return
+        # Item 49: built-in profiles share the apply path with user
+        # profiles; the id prefix routes _apply_download_profile to
+        # BUILTIN_DOWNLOAD_PROFILES.
+        if preset.startswith("builtin:"):
+            builtin_id = preset.split(":", 1)[1]
+            self.settings["download_profile_id"] = ""
+            self._apply_download_profile(f"builtin:{builtin_id}")
+            return
 
         self.settings["download_profile_id"] = ""
-
         # M24.3: only flip the media-type combo when the *preset itself*
         # implies a type. Picking "Recommended" (data="") used to force
         # Video and silently undo a user's Audio selection; picking any
@@ -2460,12 +3290,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         current = self.download_preset_combo.currentData() if hasattr(self, "download_preset_combo") else ""
         saved_id = self.settings.get("download_profile_id", "")
         profiles = load_download_profiles()
+        # Item 49: built-in profiles (only "archive" today) are shown
+        # at the top of the "custom profiles" section so users see
+        # them without a separate UI. The "builtin:" prefix tells
+        # _apply_download_profile where to load from.
+        from constants import BUILTIN_DOWNLOAD_PROFILES
 
         self.download_preset_combo.blockSignals(True)
         self.download_preset_combo.clear()
         self.download_preset_combo.addItem(tr("Recommended", "MainWindow"), "")
         for preset in QUALITY_PRESETS:
             self.download_preset_combo.addItem(preset, preset)
+        for bid, bprofile in BUILTIN_DOWNLOAD_PROFILES.items():
+            self.download_preset_combo.addItem(
+                bprofile["name"], f"builtin:{bid}",
+            )
         for profile in profiles:
             self.download_preset_combo.addItem(profile["name"], f"custom:{profile['id']}")
         wanted = current if self.download_preset_combo.findData(current) >= 0 else (
@@ -2547,7 +3386,17 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.download_preset_combo.setCurrentIndex(0)
 
     def _apply_download_profile(self, profile_id: str) -> None:
-        profile = next((p for p in load_download_profiles() if p["id"] == profile_id), None)
+        # Item 49: accept a "builtin:<id>" prefix for shipped profiles.
+        if profile_id.startswith("builtin:"):
+            from constants import BUILTIN_DOWNLOAD_PROFILES
+            profile = BUILTIN_DOWNLOAD_PROFILES.get(
+                profile_id.split(":", 1)[1],
+            )
+        else:
+            profile = next(
+                (p for p in load_download_profiles() if p["id"] == profile_id),
+                None,
+            )
         if profile is None:
             self._refresh_download_profile_combo()
             return
@@ -2895,9 +3744,20 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             "fragment_retries": 0,
             "extractor_retries": 0,
             "socket_timeout": 30, "continuedl": retry_policy["resume_partial_downloads"],
-            "concurrent_fragment_downloads": 4,
+            # Item 10: expose the parallel-fragment setting. Default 4
+            # (which is what was hard-coded before). Bounded 1..16 by
+            # the widget; the value here is just what the user set.
+            "concurrent_fragment_downloads":
+                self.options_panel.concurrent_fragment_downloads(),
             "http_chunk_size": 10 * 1024 * 1024,
         }
+        # Item 52: auxiliary-file subfolders. yt-dlp's `paths` option
+        # routes each artifact type to a distinct directory; unset
+        # keys fall back to `home` (= the download folder). A single
+        # dict, set once, is cleaner than four separate --paths args.
+        aux_paths = self._aux_subfolder_paths(folder)
+        if aux_paths:
+            opts["paths"] = aux_paths
         aria2c_opts = build_aria2c_ydl_options(
             self.options_panel.aria2c_enabled(), self.options_panel.aria2c_connections()
         )
@@ -2906,6 +3766,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         elif self.options_panel.aria2c_enabled_check.isChecked() and not self._aria2c_missing_warned:
             self.log("aria2c is enabled but its binary wasn't found - falling back to the native downloader.")
             self._aria2c_missing_warned = True
+
+        # Item 3: yt-dlp download archive - yt-dlp itself reads/writes
+        # this file and skips entries already recorded there. Also gives
+        # a "N skipped" line in the summary on a playlist re-run.
+        if self.options_panel.download_archive_enabled():
+            archive_path = self.options_panel.download_archive_path()
+            if archive_path:
+                opts["download_archive"] = archive_path
 
         # ratelimit is deliberately NOT set here. It used to be, which
         # baked the speed limit in at enqueue time: an item queued
@@ -2925,8 +3793,57 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             # caller that has already populated http_headers isn't
             # wiped out.
             opts.setdefault("http_headers", {})["User-Agent"] = user_agent
+
+        # Item 9: Referer + custom headers. Both go into http_headers.
+        # Applied after the UA so a user who sets both a User-Agent
+        # field AND a "User-Agent: x" line in custom headers gets the
+        # custom-header value (which is the more explicit choice).
+        referer = self.options_panel.referer()
+        if referer:
+            opts.setdefault("http_headers", {})["Referer"] = referer
+        custom_headers = parse_custom_headers(self.options_panel.custom_headers())
+        if custom_headers:
+            opts.setdefault("http_headers", {}).update(custom_headers)
+
+        # Item 9: IP-force + source-address. yt-dlp accepts source_address
+        # as either an IP or an interface name; both map directly.
+        force_ip = self.options_panel.force_ip_mode()
+        if force_ip == "ipv4":
+            opts["force_ipv4"] = True
+        elif force_ip == "ipv6":
+            opts["force_ipv6"] = True
+        source_address = self.options_panel.source_address()
+        if source_address:
+            opts["source_address"] = source_address
+
         opts.update(self.options_panel.cookie_ydl_options())
         return opts
+
+    def _aux_subfolder_paths(self, folder: Path) -> dict:
+        """Item 52: build the yt-dlp `paths` dict for auxiliary files.
+
+        Reads from the checkbox widgets for the same reason
+        _category_folder_for does - a change in Settings → Downloads
+        must affect downloads immediately, not just after a restart.
+        """
+        from constants import AUX_SUBFOLDERS
+        checks = getattr(self, "_aux_subfolder_checks", None)
+        result: dict = {}
+        for aux_key, subdir_name in AUX_SUBFOLDERS.items():
+            if checks is not None:
+                check = checks.get(aux_key)
+                enabled = check.isChecked() if check is not None else False
+            else:
+                enabled = self.settings.get(f"aux_subfolder_{aux_key}", False)
+            if not enabled:
+                continue
+            sub_path = folder / subdir_name
+            try:
+                sub_path.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                continue
+            result[aux_key] = str(sub_path)
+        return result
 
     def _history_duplicate(self, url: str, video_id: Optional[str]) -> Optional[dict]:
         normalized = normalize_url(url)
@@ -3065,16 +3982,54 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 ]
         return options, str(folder), reserved_title
 
-    def _resolve_standalone_folder(self, base_folder: Path, website: str) -> Path:
+    def _resolve_standalone_folder(self, base_folder: Path, website: str,
+                                    category_folder: str = "") -> Path:
         folder = resolve_download_folder(
-            base_folder, self.options_panel.folder_structure(), website, self.options_panel.media_type(),
+            base_folder, self.options_panel.folder_structure(), website,
+            self.options_panel.media_type(),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
+            category_folder=category_folder,
         )
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError:
             return base_folder
         return folder
+
+    def _category_folder_for(self, info: dict) -> str:
+        """Item 51: resolve the category subfolder name for this info
+        dict, or "" when auto-categorisation is disabled.
+
+        Reads from the checkbox widgets, not self.settings: the
+        settings dict is only harvested on close (`_current_settings_
+        dict`), so a change made in Settings → Downloads would
+        otherwise not affect downloads until the next app launch.
+        Falls back to self.settings when the widgets don't exist yet
+        (defensive - the only path that could run before _build_ui is
+        a caller that enqueues programmatically, which doesn't exist).
+        """
+        if hasattr(self, "categorize_enabled_check"):
+            enabled = self.categorize_enabled_check.isChecked()
+        else:
+            enabled = self.settings.get("categorize_enabled", False)
+        if not enabled:
+            return ""
+        from utils import detect_content_category
+        category = detect_content_category(info)
+        # Folder-name field for this category.
+        edit = (
+            self._category_folder_edits.get(category)
+            if hasattr(self, "_category_folder_edits") else None
+        )
+        if edit is not None:
+            return edit.text().strip() or category.capitalize()
+        # Widgets absent: fall back to the settings dict (or the
+        # category's default). Same values the widgets would show.
+        return str(
+            self.settings.get(
+                f"category_folder_{category}", category.capitalize(),
+            )
+        ).strip() or category.capitalize()
 
     def _open_save_folder(self, _unused: str = "") -> None:
         folder = Path(self.folder_edit.text())
@@ -3221,6 +4176,24 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # "remember my choice".
         if not self._check_thumbnail_embed_compatibility():
             return
+
+        # Item 20: burn-in falls back to embed when it can't be done
+        # cleanly. build_media_options has already decided the actual
+        # PP, but there's no log handle there - announce the fallback
+        # here where the user will see it.
+        if (
+            self.options_panel.download_subs()
+            and self.options_panel.subtitle_delivery_mode() == "burn_in"
+            and self.options_panel.media_type() == "video"
+        ):
+            _langs = self.options_panel.sub_langs()
+            if len(_langs) != 1:
+                self.log(
+                    f"Burn-in requires exactly one subtitle language; "
+                    f"{len(_langs)} selected. Falling back to embed for "
+                    "this batch."
+                )
+        
         # M14: validate the clip range before doing any enqueue work.
         # An invalid clip time used to be silently coerced to 0.0 (or
         # to "no clip at all"), which meant a typo downloaded the
@@ -3302,7 +4275,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     )
                 continue
 
-            folder = self._resolve_standalone_folder(base_folder, result.get("website", ""))
+            # Item 51: compute the category for this URL's info and
+            # pass it through to the folder resolver when enabled.
+            category_folder = self._category_folder_for(result["info"])
+            folder = self._resolve_standalone_folder(
+                base_folder, result.get("website", ""),
+                category_folder=category_folder,
+            )
             title = result["info"].get("title", url)
             website = result.get("website", "Unknown")
             duplicate_action = self._duplicate_action(
@@ -3375,6 +4354,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             dialog = PlaylistDownloadDialog(
                 result["info"].get("title", "Playlist"), len(entries),
                 selected_label, entries, self,
+                is_channel=result.get("url_type") == "channel",
+                url=url,
+                cookie_opts=self.options_panel.cookie_ydl_options(),
             )
             if not dialog.exec():
                 self._pending_playlist_choices.clear()
@@ -3480,10 +4462,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             entries = entries[:MAX_PLAYLIST_ENTRIES_TO_QUEUE]
 
         playlist_title = result["info"].get("title") or "Playlist"
+        # Item 51: category folder goes between the extractor folder
+        # (when on) and the playlist title (when on), so a music
+        # playlist lands in .../Music/My Album/ not .../My Album/Music/.
+        playlist_category = self._category_folder_for(result["info"])
         playlist_folder = resolve_playlist_folder(
             base_folder, playlist_title, result.get("website", ""),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
             subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
+            category_folder=playlist_category,
         )
         template = naming_template or self.options_panel.current_outtmpl()
         group_id = self.queue_manager.new_group_id()
@@ -3505,7 +4492,18 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         skipped_duplicate = 0
         skipped_unresolved = 0
         skipped_by_rules = 0
-        for index, entry in enumerate(entries, start=start):
+        # Item 2: reverse_order reverses the *queue order* but preserves
+        # each entry's original playlist index (so %(playlist_index)03d
+        # filenames still match the source's order, not the reversed
+        # one). Build the (index, entry) pairs first, then flip if
+        # requested.
+        reverse_order = bool(
+            (self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order")
+        )
+        indexed_entries = list(enumerate(entries, start=start))
+        if reverse_order:
+            indexed_entries.reverse()
+        for index, entry in indexed_entries:
             video_url = resolve_entry_url(entry)
             if not video_url:
                 skipped_unresolved += 1
@@ -3593,10 +4591,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if not entries:
             return 0
         playlist_title = result["info"].get("title") or "Playlist"
+        playlist_category = self._category_folder_for(result["info"])
         playlist_folder = resolve_playlist_folder(
             base_folder, playlist_title, result.get("website", ""),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
             subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
+            category_folder=playlist_category,
         )
         template = naming_template or self.options_panel.current_outtmpl()
         group_id = self.queue_manager.new_group_id()
@@ -3622,7 +4622,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             for idx, entry in enumerate(original_entries, start=1)
             if entry.get("id")
         }
-        for index, entry in enumerate(entries, start=1):
+        # Item 2: reverse_order is honored here the same way as in
+        # _enqueue_playlist_group - queue order flips, but
+        # %(playlist_index) filenames use each entry's original index.
+        reverse_order = bool(
+            (self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order")
+        )
+        indexed_entries = list(enumerate(entries, start=1))
+        if reverse_order:
+            indexed_entries.reverse()
+        for index, entry in indexed_entries:
             video_url = resolve_entry_url(entry)
             if not video_url:
                 skipped_unresolved += 1
@@ -3752,7 +4761,17 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self._tray_icon = QSystemTrayIcon(self)
-        self._tray_icon.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        # Base icon for the tray. Prefer the app icon; fall back to the
+        # stock media-play glyph if assets/ICON.ico is missing so a run
+        # without an icon still shows something recognisable. The
+        # per-refresh badge/progress overlay in _do_refresh_tray_state
+        # draws on top of this same QIcon.
+        _tray_icon_path = _find_app_icon_path()
+        if _tray_icon_path is not None:
+            self._tray_base_icon = QIcon(str(_tray_icon_path))
+        else:
+            self._tray_base_icon = self.style().standardIcon(QStyle.SP_MediaPlay)
+        self._tray_icon.setIcon(self._tray_base_icon)
         self._tray_icon.setToolTip(APP_NAME)
         menu = QMenu(self)
         restore_action = menu.addAction(tr("Restore Window", "MainWindow"))
@@ -3800,6 +4819,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         )
         if self.queue_manager.queue_paused:
             status = tr("{status} \u2022 queue held", "MainWindow").format(status=status)
+        elif self.queue_manager.metered_hold:
+            status = tr("{status} \u2022 metered", "MainWindow").format(status=status)
         tooltip = f"{APP_NAME}\n{status}"
         if active:
             tooltip += f"\nProgress: {progress}%"
@@ -3812,9 +4833,19 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # user who clicked Pause All when nothing was downloading had
         # no tray-side way back, and might not even realise the tray
         # was the wrong place to look.
-        self._tray_resume_action.setEnabled(paused > 0 or self.queue_manager.queue_paused)
+        self._tray_resume_action.setEnabled(
+            paused > 0
+            or self.queue_manager.queue_paused
+            or self.queue_manager.metered_hold
+        )
 
-        pixmap = self.style().standardIcon(QStyle.SP_MediaPlay).pixmap(64, 64)
+        # Item 42-44 patch: use the base icon stored in _setup_tray
+        # (the app icon, or the stock glyph if the app icon is
+        # missing). QIcon.pixmap() scales a multi-resolution .ico down
+        # to 64x64 cleanly; a single-resolution .ico also works - Qt
+        # smooth-scales it. Null-guard is still needed for the
+        # theoretical case of a corrupt / empty icon file.
+        pixmap = self._tray_base_icon.pixmap(64, 64)
         if pixmap.isNull():
             pixmap = QPixmap(64, 64)
             pixmap.fill(Qt.transparent)
@@ -3882,6 +4913,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         and only fall back to a tray balloon when the window is hidden
         or minimized - a balloon for something already on screen is
         just noise. The status bar remains the last-resort fallback."""
+        # Item 44: the low-disk warning is also delivered via
+        # queue_manager.storage_warning, which main.py turns into an
+        # actionable toast (with a "Clean up..." button) AND a
+        # persistent banner. Skip the generic version here so the user
+        # sees one consistent message, not two toasts for one event.
+        if title == tr("Storage Warning", "QueueManager"):
+            return
         window_visible = self.isVisible() and not self.isMinimized()
         level = "success" if success else "error"
 
@@ -4216,7 +5254,55 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.private_mode_check.setChecked(s.get("private_mode", False))
         self.watch_folder_edit.setText(s.get("watch_folder_path", ""))
         self.watch_folder_check.setChecked(s.get("watch_folder_enabled", False))
+        if hasattr(self, "pause_on_metered_check"):
+            self.pause_on_metered_check.blockSignals(True)
+            self.pause_on_metered_check.setChecked(s.get("pause_on_metered", False))
+            self.pause_on_metered_check.blockSignals(False)
+            if self._qnetinfo is not None:
+                self.queue_manager.set_metered_hold(
+                    s.get("pause_on_metered", False) and self._qnetinfo.isMetered()
+                )
+            else:
+                self.queue_manager.set_metered_hold(False)
+        # Restore the follow-system checkbox. Must happen before
+        # _apply_theme below so the theme_btn label and the checkbox
+        # agree with the theme that's about to be applied - and before
+        # _sync_theme_with_system, which the timer branch at the end
+        # of this method may call.
+        #
+        # setChecked fires _on_follow_system_toggled if the value
+        # actually changed, which would set self.theme_mode again and
+        # call _sync_theme_with_system. Both are idempotent - the
+        # timer restart and the theme application are cheap and
+        # produce the same state the explicit call at the end would.
         self.follow_system_check.setChecked(self.theme_mode == "system")
+        # Items 51, 52: restore the category-folder widgets.
+        if hasattr(self, "categorize_enabled_check"):
+            self.categorize_enabled_check.setChecked(
+                s.get("categorize_enabled", False),
+            )
+            from constants import DEFAULT_CATEGORY_FOLDERS
+            for cat_key, edit in self._category_folder_edits.items():
+                edit.setText(
+                    s.get(
+                        f"category_folder_{cat_key}",
+                        DEFAULT_CATEGORY_FOLDERS.get(cat_key, cat_key.capitalize()),
+                    ),
+                )
+        if hasattr(self, "_aux_subfolder_checks"):
+            for aux_key, check in self._aux_subfolder_checks.items():
+                check.setChecked(
+                    s.get(f"aux_subfolder_{aux_key}", False),
+                )
+
+        # Item 13: sync the font-scale combo when settings are imported
+        # or restored from a backup.
+        if hasattr(self, "font_scale_combo"):
+            idx = self.font_scale_combo.findData(s.get("ui_font_scale", 100))
+            if idx >= 0:
+                self.font_scale_combo.blockSignals(True)
+                self.font_scale_combo.setCurrentIndex(idx)
+                self.font_scale_combo.blockSignals(False)
         if hasattr(self, "_auto_update_action"):
             self._auto_update_action.setChecked(s.get("auto_check_ytdlp_updates", True))
         if hasattr(self, "_auto_app_update_action"):
@@ -4294,6 +5380,32 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             # legacy "user_agent" key here was dead. Must merge into
             # http_headers, matching the shape yt-dlp actually reads.
             options.setdefault("http_headers", {})["User-Agent"] = user_agent
+        # B1: Referer and custom headers also live under http_headers,
+        # which is stripped from the saved queue state. Without this
+        # re-injection a restored item (or a Retry of one) loses every
+        # header the user configured. Must mirror the logic in
+        # _build_base_options so a download behaves identically whether
+        # it was queued in this session or restored.
+        referer = self.options_panel.referer()
+        if referer:
+            options.setdefault("http_headers", {})["Referer"] = referer
+        custom_headers = parse_custom_headers(self.options_panel.custom_headers())
+        if custom_headers:
+            options.setdefault("http_headers", {}).update(custom_headers)
+        # source_address / force_ipv4 / force_ipv6 survive the queue-state
+        # scrub, but the user may have changed them mid-session - reset
+        # before applying the current value so a stale saved value can't
+        # win. (Pop-then-set: an empty current value removes the stale one.)
+        for _key in ("source_address", "force_ipv4", "force_ipv6"):
+            options.pop(_key, None)
+        force_ip = self.options_panel.force_ip_mode()
+        if force_ip == "ipv4":
+            options["force_ipv4"] = True
+        elif force_ip == "ipv6":
+            options["force_ipv6"] = True
+        source_address = self.options_panel.source_address()
+        if source_address:
+            options["source_address"] = source_address
         options.update(self.options_panel.cookie_ydl_options())
         return options
 
@@ -4301,6 +5413,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         d = dict(self.settings)
         d["dark_mode"] = self.dark_mode
         d["theme_mode"] = self.theme_mode
+        # Item 13: always write ui_font_scale, even when the user has
+        # never touched the combo. Without this, a fresh-install
+        # settings file would never gain the key and the validation
+        # fallback (100) would fire on every load.
+        d["ui_font_scale"] = self.settings.get("ui_font_scale", 100)
         d["folder"] = self.folder_edit.text()
         d["max_concurrent_downloads"] = self.queue_widget.concurrency_spin.value()
         d["speed_limit"] = (
@@ -4327,8 +5444,22 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         d["download_profile_id"] = selected_profile.split(":", 1)[1] if selected_profile.startswith("custom:") else ""
         d["watch_folder_enabled"] = self.watch_folder_check.isChecked()
         d["watch_folder_path"] = self.watch_folder_edit.text()
+        if hasattr(self, "pause_on_metered_check"):
+            d["pause_on_metered"] = self.pause_on_metered_check.isChecked()
         d["notify_on_complete"] = self.queue_manager.notify_on_complete
         d["notify_only_when_all_done"] = self.queue_manager.notify_only_when_all_done
+        # Items 51, 52: persist new toggles from their widgets.
+        if hasattr(self, "categorize_enabled_check"):
+            d["categorize_enabled"] = self.categorize_enabled_check.isChecked()
+            from constants import DEFAULT_CATEGORY_FOLDERS
+            for cat_key, edit in self._category_folder_edits.items():
+                text = edit.text().strip()
+                d[f"category_folder_{cat_key}"] = text or (
+                    DEFAULT_CATEGORY_FOLDERS.get(cat_key, cat_key.capitalize())
+                )
+        if hasattr(self, "_aux_subfolder_checks"):
+            for aux_key, check in self._aux_subfolder_checks.items():
+                d[f"aux_subfolder_{aux_key}"] = check.isChecked()
         d.update(self.options_panel.current_settings_dict())
         return d
 
@@ -4557,8 +5688,41 @@ def main() -> None:
     from persistence import configure_logging
     configure_logging()
 
+    # Windows taskbar icon: set a unique AppUserModelID *before*
+    # QApplication is created. Without this, Windows groups the
+    # process under the default "python.exe" identity, and the
+    # taskbar shows the Python logo regardless of setWindowIcon()
+    # (which only affects the window title bar and Alt+Tab).
+    #
+    # The value must be globally unique. Reverse-domain notation is
+    # the convention, but any stable unique string works. Keep it
+    # consistent across releases so Windows treats upgrades as the
+    # same app (pinned shortcuts stay valid, taskbar position is
+    # preserved).
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "media-downloader-ultra"
+            )
+        except (ImportError, AttributeError, OSError):
+            # Non-Windows (ImportError on some builds) or a very
+            # old / sandboxed Windows where the API isn't callable.
+            # Not fatal: the window icon still works, only the
+            # taskbar grouping falls back to python.exe.
+            pass
+
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    # Set the application-wide icon. Qt applies this to every window
+    # and dialog created after this call - including the first-run
+    # wizard below and every modal opened later. Individual windows
+    # (DownloaderWindow, in __init__) also set it, but that's
+    # redundant when this runs; the call here makes the assignment
+    # visible in one canonical place for anyone reading main().
+    _app_icon_path = _find_app_icon_path()
+    if _app_icon_path is not None:
+        app.setWindowIcon(QIcon(str(_app_icon_path)))
 
     from constants import CONFIG_PATH
     lock_path = CONFIG_PATH.with_suffix(".lock")
