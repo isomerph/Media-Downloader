@@ -73,9 +73,18 @@ def generate_report(queue_items: Dict[str, Dict], fmt: str = "json") -> str:
     fmt is one of: "json", "csv", "html". Case-insensitive.
     Returns "" for an empty queue in CSV/HTML (no headers to write);
     JSON always returns a valid `{"items": []}` object.
+
+    Private items are excluded: they never appear in history or stats,
+    and a report exported while one is in the queue would otherwise
+    leak its title and URL to whatever the user shared the report
+    with. Same contract as persistence.save_queue_state's
+    private-item filter.
     """
     fmt = (fmt or "json").lower()
-    rows = [_item_row(i, it) for i, it in queue_items.items()]
+    rows = [
+        _item_row(i, it) for i, it in queue_items.items()
+        if not it.get("private")
+    ]
     generated_at = time.strftime("%Y-%m-%d %H:%M:%S")
 
     if fmt == "json":

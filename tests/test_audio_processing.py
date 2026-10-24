@@ -18,6 +18,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 

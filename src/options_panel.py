@@ -137,6 +137,7 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.container_label, row, 0)
         self.container_combo = QComboBox()
         self.container_combo.addItems(CONTAINER_OPTIONS)
+        self.container_combo.setAccessibleName(tr("Video container", "OptionsPanel"))
         grid.addWidget(self.container_combo, row, 1)
 
         # Item 1: best quality under a target size. 0 = no cap.
@@ -145,6 +146,7 @@ class OptionsPanel(QGroupBox):
         self.max_size_spin = QSpinBox()
         self.max_size_spin.setRange(0, 1_000_000)
         self.max_size_spin.setSpecialValueText(tr("No limit", "OptionsPanel"))
+        self.max_size_spin.setAccessibleName(tr("Maximum download size in megabytes", "OptionsPanel"))
         self.max_size_spin.setToolTip(tr(
             "Try to download the best format that fits under this size. "
             "Falls back to a lower resolution when the best one is over "
@@ -601,6 +603,36 @@ class OptionsPanel(QGroupBox):
         self.resume_partial_check = QCheckBox(tr("Resume partial downloads when retrying", "OptionsPanel"))
         self.resume_partial_check.setChecked(True)
         grid.addWidget(self.resume_partial_check, row, 0, 1, 4)
+        row += 1
+
+        # PART 2: per-site request pacing. Two knobs matching yt-dlp's
+        # sleep_interval / max_sleep_interval. Leave at 0 to disable.
+        grid.addWidget(QLabel(tr("Minimum delay between requests:", "OptionsPanel")), row, 0)
+        self.min_request_interval_spin = QSpinBox()
+        self.min_request_interval_spin.setRange(0, 60_000)
+        self.min_request_interval_spin.setSingleStep(500)
+        self.min_request_interval_spin.setSuffix(tr(" ms", "OptionsPanel"))
+        self.min_request_interval_spin.setSpecialValueText(tr("No delay", "OptionsPanel"))
+        self.min_request_interval_spin.setToolTip(tr(
+            "Wait at least this long between individual HTTP requests "
+            "to the same host. Useful on sites that rate-limit aggressive "
+            "clients. Applied via yt-dlp's sleep_interval option; only "
+            "affects the *next* download that starts.",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.min_request_interval_spin, row, 1)
+        grid.addWidget(QLabel(tr("Maximum delay:", "OptionsPanel")), row, 2)
+        self.max_request_interval_spin = QSpinBox()
+        self.max_request_interval_spin.setRange(0, 60_000)
+        self.max_request_interval_spin.setSingleStep(500)
+        self.max_request_interval_spin.setSuffix(tr(" ms", "OptionsPanel"))
+        self.max_request_interval_spin.setSpecialValueText(tr("Same as minimum", "OptionsPanel"))
+        self.max_request_interval_spin.setToolTip(tr(
+            "Upper bound for the randomised delay. If 0, the minimum "
+            "delay is used every time (no jitter).",
+            "OptionsPanel",
+        ))
+        grid.addWidget(self.max_request_interval_spin, row, 3)
         row += 1
 
         retry_controls = (
@@ -1175,6 +1207,13 @@ class OptionsPanel(QGroupBox):
         """Item 8: timeout in seconds for stall detection."""
         return self.stall_timeout_spin.value()
 
+    # PART 2
+    def min_request_interval_ms(self) -> int:
+        return self.min_request_interval_spin.value()
+
+    def max_request_interval_ms(self) -> int:
+        return self.max_request_interval_spin.value()
+
     def concurrent_fragment_downloads(self) -> int:
         """Item 10: parallelism for yt-dlp's native DASH/HLS downloader."""
         return self.fragment_downloads_spin.value()
@@ -1318,6 +1357,13 @@ class OptionsPanel(QGroupBox):
         self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
         self.retry_delay_spin.setValue(s.get("retry_delay_seconds", 5))
         self.stall_timeout_spin.setValue(int(s.get("stall_timeout_seconds", 90) or 90))
+        # PART 2: per-site request pacing.
+        self.min_request_interval_spin.setValue(
+            int(s.get("min_request_interval_ms", 0) or 0)
+        )
+        self.max_request_interval_spin.setValue(
+            int(s.get("max_request_interval_ms", 0) or 0)
+        )
         self.retry_schedule_edit.setText(s.get("retry_delay_schedule", ""))
         self.resume_partial_check.setChecked(s.get("resume_partial_downloads", True))
         # setChecked no-ops if aria2c isn't available since the checkbox
@@ -1413,6 +1459,8 @@ class OptionsPanel(QGroupBox):
             "source_address": self.source_address(),
             "max_retries": self.max_retries(),
             "stall_timeout_seconds": self.stall_timeout_seconds(),
+            "min_request_interval_ms": self.min_request_interval_ms(),
+            "max_request_interval_ms": self.max_request_interval_ms(),
             **self.retry_policy(),
             "aria2c_enabled": self.aria2c_enabled_check.isChecked(),
             "aria2c_connections": self.aria2c_connections(),

@@ -12,7 +12,7 @@ from typing import Optional
 
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget, QTextEdit
 )
 
 from constants import APP_NAME, __version__
@@ -247,3 +247,88 @@ def run_first_run_wizard(parent=None) -> Optional[dict]:
     if wizard.exec() == QDialog.Accepted:
         return wizard.result_settings()
     return None
+
+
+# Item 5: What's New dialog shown once per version bump.
+
+# Curated release notes keyed by version. A version without an entry
+# here produces no dialog, so a patch release with no user-visible
+# changes simply doesn't nag anyone. The newest key wins when
+# multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
+# only).
+_WHATS_NEW_NOTES = {
+    "0.1.0": (
+        "First release. Highlights:\n"
+        "  \u2022 Download video/audio from any yt-dlp-supported site\n"
+        "  \u2022 Persistent queue with pause, priority, and retry\n"
+        "  \u2022 Scheduled start (one-shot or recurring)\n"
+        "  \u2022 Post-download verification and SHA-256 fingerprinting\n"
+        "  \u2022 Audio/video post-processing tools\n"
+        "  \u2022 Cookie profile manager and in-app login browser\n"
+        "  \u2022 Statistics dashboard\n"
+    ),
+}
+
+
+class WhatsNewDialog(QDialog):
+    """Item 5: shows the release notes for the current version after an
+    update.
+
+    Triggered from main.main() when settings["last_seen_version"] is
+    non-empty (i.e. this is an update, not a first install) and differs
+    from __version__. The dialog is purely informational; it doesn't
+    write settings itself - the caller stamps last_seen_version after
+    it closes so a crash mid-dialog doesn't lose the notice.
+    """
+
+    def __init__(self, version: str, notes: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("What's new in {app} {version}", "Onboarding").format(
+            app=APP_NAME, version=version,
+        ))
+        self.resize(560, 440)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 20)
+        layout.setSpacing(14)
+
+        header = QLabel(tr("What's new in {app} {version}", "Onboarding").format(
+            app=APP_NAME, version=version,
+        ))
+        header.setProperty("role", "header")
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
+        body = QTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText(notes)
+        layout.addWidget(body, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        ok_btn = QPushButton(tr("Got it", "Onboarding"))
+        ok_btn.setProperty("variant", "accent")
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
+
+
+def maybe_show_whats_new(settings: dict, parent=None) -> Optional[str]:
+    """Item 5: show the What's New dialog if this is an update to a
+    version with release notes.
+
+    Returns the version string whose notes were shown, or None if no
+    dialog was displayed. Callers (main.main) stamp the returned
+    version into settings["last_seen_version"] and save.
+    """
+    last_seen = str(settings.get("last_seen_version", "") or "").strip()
+    current = __version__
+    if not last_seen or last_seen == current:
+        return None
+    notes = _WHATS_NEW_NOTES.get(current)
+    if not notes:
+        return None
+    dlg = WhatsNewDialog(current, notes, parent)
+    dlg.exec()
+    return current

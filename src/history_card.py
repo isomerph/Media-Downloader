@@ -165,10 +165,13 @@ class HistoryCard(QFrame):
         self.title_label.setText(display_title)
         self.title_label.setToolTip(raw_title)
 
+        # Item 7: same colour-blind-safe rule as the queue card - glyph
+        # plus text, not colour alone. Distinct shapes so greyscale
+        # printing also works.
         self.status_chip.setText({
-            "Completed": tr("Completed", "HistoryWidget"),
-            "Failed": tr("Failed", "HistoryWidget"),
-            "Canceled": tr("Canceled", "HistoryWidget"),
+            "Completed": "\u2713 " + tr("Completed", "HistoryWidget"),
+            "Failed": "\u2717 " + tr("Failed", "HistoryWidget"),
+            "Canceled": "\u2715 " + tr("Canceled", "HistoryWidget"),
         }.get(status, status or "?"))
         self.status_chip.setStyleSheet(
             f"background: {bg}; color: {fg}; "

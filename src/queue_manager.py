@@ -241,6 +241,19 @@ def _log_safe(item: Optional[dict], value: str) -> str:
     return value or ""
 
 class QueueManager(QObject):
+    #: Default retry policy. ``__init__`` copies this into
+    #: ``self.retry_policy``, so the class attribute is never mutated
+    #: by running code — but tests and documentation can read it
+    #: without constructing a full manager, which pulls in QTimers
+    #: that need a QApplication to start.
+    DEFAULT_RETRY_POLICY = {
+        "max_retries": 3, "retry_network": True, "retry_http": True,
+        "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
+        "retry_postprocessing": False, "retry_stalled": True,
+        "retry_delay_seconds": 5,
+        "retry_delay_schedule": "", "resume_partial_downloads": True,
+    }
+
     # item_id - widget should call get_item(item_id) for the current snapshot
     item_added = Signal(str)
     item_changed = Signal(str)
@@ -269,6 +282,20 @@ class QueueManager(QObject):
 
     # (title, message, success) - widget/main window decides how to show it
     notify = Signal(str, str, bool)
+
+    # Phase 5 item 8: emitted when the queue transitions to "all done"
+    # (no in-flight, no queued, no paused). Distinct from `notify` so
+    # main.py can drive a completion action (sleep/shutdown) without
+    # needing to filter the notify signal by title.
+    queue_complete = Signal()
+
+    # Phase 7 item 11: webhook events. Emitted alongside the user-
+    # visible `notify` for the events a webhook can subscribe to.
+    # (event_kind, title, success) where event_kind is one of
+    # "per_download", "queue_complete", "queue_failed". Private items
+    # never emit here - private mode's "leave no trace" contract
+    # extends to webhooks.
+    webhook_event = Signal(str, str, bool)
 
     # Item 44: emitted when the destination folder is below the
     # free-space floor. Payload is (folder, free_bytes). main.py turns
@@ -346,13 +373,12 @@ class QueueManager(QObject):
         self._last_invalid_schedule: Optional[str] = None
         self._last_invalid_schedule_notified: Optional[str] = None
         self.max_retries = 3
-        self.retry_policy = {
-            "max_retries": 3, "retry_network": True, "retry_http": True,
-            "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
-            "retry_postprocessing": False, "retry_stalled": True,
-            "retry_delay_seconds": 5,
-            "retry_delay_schedule": "", "resume_partial_downloads": True,
-        }
+        # Copy the class-level default so per-instance mutations don't
+        # leak across managers. The class attribute itself stays the
+        # canonical "what the app ships with", which is what
+        # test_utils.py reads (avoiding a QueueManager construction in
+        # a file that has no QApplication).
+        self.retry_policy = dict(self.DEFAULT_RETRY_POLICY)
         # Automatic verification rules (see media_tools.should_auto_verify).
         # When set, the provider is called at completion time so the rules
         # always reflect the user's current settings; verification_rules is
@@ -1508,7 +1534,15 @@ class QueueManager(QObject):
         # without a rate cap.
         if self.speed_limit_provider is not None:
             try:
-                current_limit = self.speed_limit_provider()
+                # Phase 5: provider signature changed to accept the
+                # item's URL so per-site overrides and time-of-day
+                # schedules can consult it. Backward-compatible: if
+                # the provider is still a zero-arg callable (an old
+                # caller), TypeError falls through to the fallback.
+                try:
+                    current_limit = self.speed_limit_provider(item["url"])
+                except TypeError:
+                    current_limit = self.speed_limit_provider()
             except Exception:  # noqa: BLE001
                 current_limit = None
             if current_limit:
@@ -2082,6 +2116,7 @@ class QueueManager(QObject):
                     # and a system tray balloon can sit on screen for
                     # seconds with the title visible to anyone nearby.
                     if item.get("private"):
+                        # No webhook for private items.
                         self.notify.emit(
                             tr("Private Download Complete", "QueueManager"),
                             tr("A private download finished.", "QueueManager"),
@@ -2089,6 +2124,12 @@ class QueueManager(QObject):
                         )
                     else:
                         self.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
+                        # Phase 7 item 11: fire the webhook signal.
+                        # Private items skip this branch entirely; the
+                        # webhook's payload would leak the title.
+                        self.webhook_event.emit(
+                            "per_download", item["title"], True,
+                        )
             elif canceled:
                 is_paused_for_shutdown = self._shutting_down
                 item["status"] = "Paused" if is_paused_for_shutdown else "Canceled"
@@ -2203,6 +2244,10 @@ class QueueManager(QObject):
                         self.notify.emit(
                             tr("Download Failed", "QueueManager"), item["title"][:80], False,
                         )
+                        # Phase 7 item 11: per-download failure webhook.
+                        self.webhook_event.emit(
+                            "queue_failed", item["title"], False,
+                        )
                     if not item.get("private"):
                         try:
                             update_stats(False, 0, duration, item.get("website", ""))
@@ -2231,7 +2276,12 @@ class QueueManager(QObject):
             self.summary_changed.emit()
             self.overall_progress_changed.emit()
 
-            if self._queue_had_work and not self.queue_paused and self._queue_is_complete():
+            if (
+                self._queue_had_work
+                and not self.queue_paused
+                and not self.metered_hold
+                and self._queue_is_complete()
+            ):
                 self._queue_had_work = False
                 if self.notify_on_complete:
                     self.notify.emit(
@@ -2239,6 +2289,19 @@ class QueueManager(QObject):
                         tr("All queued downloads have finished.", "QueueManager"),
                         True,
                     )
+                # Phase 5 item 8: separate signal so main.py can drive
+                # a completion action without depending on notify's
+                # message content. Never fires while the queue is
+                # paused or held - a hold is "waiting to run", not
+                # "finished".
+                self.queue_complete.emit()
+                # Phase 7 item 11: queue-complete webhook. Fired here
+                # (not from the notify branch) so it doesn't depend on
+                # notify_on_complete being enabled - the webhook has
+                # its own subscriber list.
+                self.webhook_event.emit(
+                    "queue_complete", "", True,
+                )
         finally:
             # Safety net: whatever happens inside the block above - a
             # malformed stats file, a Qt signal with a broken receiver,
@@ -3308,6 +3371,22 @@ class QueueManager(QObject):
             "done": statuses.count("Done"),
             "failed": statuses.count("Failed") + statuses.count("Canceled"),
         }
+
+    def has_unfinished_work(self) -> bool:
+        """True when any item in the queue is in a non-terminal state.
+
+        Terminal states are Done, Canceled, and Failed-with-no-retry-
+        pending. Everything else (Queued, Downloading, Verifying,
+        Paused, Failed-with-retry-pending) counts as unfinished.
+
+        Public because the close-button handler in main.py uses it:
+        with "close_behavior = tray_if_active", the X button hides to
+        tray while the queue has work, and quits when it's empty.
+        Kept as a thin wrapper so that behavior is exactly the same
+        predicate that decides whether "Queue Complete" fires - one
+        definition of "still working", not two that can drift.
+        """
+        return not self._queue_is_complete()
 
     def _queue_is_complete(self) -> bool:
         """True when nothing is left to do - i.e. no item is in a

@@ -86,6 +86,38 @@ _CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
         "read-only file system",
     )),
 
+    # -- Age-restricted: content that exists but is gated behind an
+    # age-check. Must come BEFORE "login" because YouTube's message
+    # ("Sign in to confirm your age") contains "sign in to confirm",
+    # which the login rule would otherwise swallow and misclassify.
+    ("age_restricted", False, (
+        "age-restricted", "age restricted", "age-gated", "age gated",
+        "inappropriate for some users", "confirm your age",
+        "you must be 18", "18 or older",
+    )),
+
+    # -- DRM: the file exists but the site won't let yt-dlp download
+    # it without a decryption path it doesn't have. Non-retryable -
+    # retrying won't produce a licence. Distinct from "login" because
+    # the fix is different (find a non-DRM source), not "provide
+    # cookies".
+    ("drm", False, (
+        "protected by drm", "drm-protected", "drm protected",
+        "widevine", "playready",
+        "encrypted media", "digital rights management",
+    )),
+
+    # -- Expired URL: signed URLs whose token has timed out. Non-
+    # retryable with the same URL; the user must re-check the link to
+    # get a fresh token. Patterns are specific enough not to catch
+    # "certificate has expired" (network) or "subscription has
+    # expired" (login).
+    ("expired_url", False, (
+        "url has expired", "link has expired", "video has expired",
+        "session has expired", "token has expired",
+        "signature has expired",
+    )),
+
     # -- Login: 401-style content-auth failures. Distinct from region -
     # "sign in to confirm you're not a bot" and "this video is private"
     # both mean "authenticate", not "you're in the wrong country".
@@ -204,6 +236,16 @@ _CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
     # -- Timeout: transient.
     ("timeout", True, (
         "timed out", "timeout", "time-out",
+    )),
+
+    # -- Rate limit: 429 is technically an HTTP error but deserves its
+    # own category so the suggestion ("wait before retrying") differs
+    # from the generic "retrying may succeed". Placed before the "http"
+    # rules so it wins.
+    ("rate_limit", True, (
+        "http error 429", "http status 429",
+        "too many requests",
+        "rate limit", "rate-limit", "rate limited", "rate-limited",
     )),
 
     # -- HTTP, split by status class. 4xx client errors (except 408 and
@@ -885,6 +927,15 @@ def validate_url(url: str) -> Tuple[bool, str]:
     if not url:
         return False, "Empty URL"
 
+    # Phase 5 item 11: yt-dlp search expressions, e.g. "ytsearch10:cats"
+    # or "ytsearch5:cats and dogs". These are pseudo-URLs yt-dlp expands
+    # into a playlist of search results. They may contain spaces (which
+    # normal URLs cannot) and have no hostname - so they bypass the
+    # rest of the validation, having already been matched against the
+    # strict ytsearch prefix.
+    import re as _re
+    if _re.match(r"^ytsearch\d*:\S", url):
+        return True, url
     if any(c.isspace() for c in url):
         return False, "URL contains spaces"
 
@@ -2284,21 +2335,67 @@ def cookie_profile_expiry_info(profile: dict) -> Optional[dict]:
 
 
 def check_yt_dlp() -> tuple:
+    """Item 54: verify yt-dlp is importable AND recent enough.
+
+    A yt-dlp older than MIN_YTDLP_VERSION has stale extractors and
+    will silently fail on newer site layouts. Catching that here
+    gives the user an actionable error ("update yt-dlp") instead of
+    a Failed row on every download until they figure it out."""
+    from constants import MIN_YTDLP_VERSION
     try:
-        version = getattr(yt_dlp.version, "__version__", None) or "unknown version"
-        return True, f"Version {version}"
+        version_str = getattr(yt_dlp.version, "__version__", None) or ""
+        if not version_str:
+            return True, "Version unknown (older than the app expects)"
+        parsed = parse_version(version_str)
+        minimum = parse_version(MIN_YTDLP_VERSION)
+        if parsed < minimum:
+            return (
+                False,
+                f"Version {version_str} is older than the minimum "
+                f"supported ({MIN_YTDLP_VERSION}). Run Help → "
+                f"Check for yt-dlp Update, or `pip install -U yt-dlp`.",
+            )
+        return True, f"Version {version_str}"
     except Exception as e:
         return False, f"Imported, but version check failed: {clean_error_text(str(e))}"
 
 
 def check_ffmpeg() -> tuple:
+    """Item 54: verify FFmpeg is present AND meets the minimum major
+    version. Older FFmpeg (< 5.0) is missing filters the app depends
+    on for HDR tone-mapping and two-pass loudnorm."""
+    from constants import MIN_FFMPEG_MAJOR_VERSION
     bundled = find_bundled_ffmpeg()
-    if bundled:
-        return True, f"Bundled ({bundled})"
-    system_path = shutil.which("ffmpeg")
-    if system_path:
-        return True, f"System install ({system_path})"
-    return False, "Not found - merging video+audio, remuxing, and MP3/M4A conversion won't work"
+    path = bundled or shutil.which("ffmpeg")
+    if not path:
+        return False, "Not found - merging video+audio, remuxing, and MP3/M4A conversion won't work"
+    try:
+        result = subprocess.run(
+            [path, "-version"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
+            **_subprocess_creation_flags(),
+        )
+        first_line = (result.stdout or "").splitlines()[0] if result.stdout else ""
+        # Typical: "ffmpeg version 6.1.1 Copyright (c) 2000-2023 ..."
+        import re as _re
+        match = _re.search(r"ffmpeg version (\d+)\.", first_line)
+        location = "Bundled" if bundled else "System install"
+        if match:
+            major = int(match.group(1))
+            if major < MIN_FFMPEG_MAJOR_VERSION:
+                return (
+                    False,
+                    f"{location} FFmpeg version {major} is older than the "
+                    f"minimum supported ({MIN_FFMPEG_MAJOR_VERSION}). "
+                    f"Some post-processing features (HDR tone-mapping, "
+                    f"two-pass loudness) may fail - upgrade FFmpeg.",
+                )
+        return True, f"{location} ({path})"
+    except (OSError, subprocess.TimeoutExpired):
+        # Version check failed but the binary runs - don't fail the
+        # check on that, since FFmpeg with no -version output is still
+        # FFmpeg (very unusual, but the check is best-effort).
+        return True, f"{'Bundled' if bundled else 'System install'} ({path})"
 
 
 def check_deno() -> tuple:
@@ -2358,7 +2455,20 @@ def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
         url, method="GET", headers={"User-Agent": "MediaDownloader-Diagnostics/1.0", "Range": "bytes=0-0"},
     )
     try:
-        response = (opener or urllib.request).urlopen(request, timeout=timeout)
+        # The `or urllib.request` fallback was wrong: urllib.request the
+        # *module* has urlopen() but not open(); an OpenerDirector (what
+        # build_proxy_opener() returns, and what urllib.request.build_opener()
+        # returns) has open() but not urlopen(). The old code called
+        # .urlopen() on an OpenerDirector and raised AttributeError,
+        # which is what produced the "'OpenerDirector' object has no
+        # attribute 'urlopen'" failure in the Diagnostics report for
+        # both the Internet and Website reachability checks. Branch on
+        # what the caller actually passed in, and use the correct
+        # method for each.
+        if opener is not None:
+            response = opener.open(request, timeout=timeout)
+        else:
+            response = urllib.request.urlopen(request, timeout=timeout)
         with response:
             status = getattr(response, "status", 200)
             return status < 500, f"HTTP {status}; connected to {response.geturl()}"
@@ -2366,7 +2476,6 @@ def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
         return error.code < 500, f"HTTP {error.code}; server responded at {error.geturl()}"
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
         return False, clean_error_text(str(error))
-
 
 def _check_binary_version(binary: Optional[str], args: list, label: str) -> Tuple[bool, str]:
     if not binary:
@@ -3551,7 +3660,9 @@ def free_disk_bytes(folder) -> Optional[int]:
 
 def resolve_download_folder(base_folder: Path, folder_structure: str, website: str,
                              media_type: str, subdirectory_extractor: bool = False,
-                             category_folder: str = "") -> Path:
+                             category_folder: str = "",
+                             video_folder_name: str = "Videos",
+                             audio_folder_name: str = "Audio") -> Path:
     """Compute the actual destination folder for a single (non-playlist)
     download given the chosen auto-organize mode.
 
@@ -3574,7 +3685,15 @@ def resolve_download_folder(base_folder: Path, folder_structure: str, website: s
         root = root / sanitize_filename(website or "Unknown")
 
     if folder_structure == "By type (Videos/Audio)":
-        sub = "Audio" if media_type == "audio" else "Videos"
+        # Phase 5 item 7: folder names are user-configurable. Use the
+        # custom names when supplied, fall back to the historical
+        # "Videos"/"Audio" defaults. sanitize_filename() protects the
+        # rest of the folder tree from a hand-edited name with a "/"
+        # or a Windows reserved device name.
+        if media_type == "audio":
+            sub = sanitize_filename(audio_folder_name or "Audio")
+        else:
+            sub = sanitize_filename(video_folder_name or "Videos")
         root = root / sub
     elif folder_structure == "By website" and not subdirectory_extractor:
         root = root / sanitize_filename(website or "Unknown")
@@ -3911,37 +4030,83 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
     exactly that reason.
 
     `force_refresh=True` bypasses the cache; intended for tests, not
-    for any production code path."""
+    for any production code path.
+
+    Stderr from the enumeration is filtered to drop one specific
+    yt-dlp diagnostic: ``YoutubeClipIE`` (a legacy lazy-loaded
+    extractor) doesn't define ``WORKING`` at the lazy-wrapper level,
+    so yt-dlp prints "Falling back to normal extractor since lazy
+    extractor YoutubeClipIE does not have attribute WORKING; please
+    report this issue on github.com/yt-dlp". That message is a note to
+    the yt-dlp maintainers, not something this app can fix, and it
+    pollutes test output and the developer console every time the
+    Supported Sites dialog opens. Everything else from stderr is
+    re-emitted unchanged so real diagnostics aren't lost."""
     global _EXTRACTOR_CACHE
     if _EXTRACTOR_CACHE is not None and not force_refresh:
         return _EXTRACTOR_CACHE
+    import sys
+    from contextlib import redirect_stderr
+    from io import StringIO
+
     import yt_dlp.extractor  # local: first call is heavy, defer it
     extractors = []
-    for extractor_class in yt_dlp.extractor.gen_extractor_classes():
-        # Skip extractors marked as broken in this yt-dlp version —
-        # they'd match a URL but fail extraction, and showing them as
-        # "supported" would be misleading.
-        if not getattr(extractor_class, "WORKING", True):
-            continue
-        name = (
-            getattr(extractor_class, "IE_NAME", "")
-            or getattr(extractor_class, "__name__", "")
-        )
-        description = getattr(extractor_class, "IE_DESC", "") or ""
-        valid_url = getattr(extractor_class, "_VALID_URL", "") or ""
-        # _VALID_URL is usually a string but occasionally a tuple of
-        # alternative patterns; join them so the dialog can display
-        # and copy one blob.
-        if isinstance(valid_url, (list, tuple)):
-            valid_url = " | ".join(str(p) for p in valid_url)
-        else:
-            valid_url = str(valid_url)
-        extractors.append({
-            "name": name,
-            "description": description if isinstance(description, str) else "",
-            "url_pattern": valid_url,
-            "hostname": _extractor_hostname(valid_url),
-        })
+    _stderr_capture = StringIO()
+    try:
+        with redirect_stderr(_stderr_capture):
+            for extractor_class in yt_dlp.extractor.gen_extractor_classes():
+                # Skip extractors marked as broken in this yt-dlp version —
+                # they'd match a URL but fail extraction, and showing them
+                # as "supported" would be misleading.
+                #
+                # Accessing `.WORKING` on a lazy-loaded extractor triggers
+                # yt-dlp's own fallback path (which loads the real class and
+                # prints the warning we're filtering). That's exactly what
+                # we want here — the real class's WORKING value is more
+                # accurate than the lazy wrapper's default — so no change
+                # to the check, just to its stderr noise.
+                if not getattr(extractor_class, "WORKING", True):
+                    continue
+                # X1: this whole block must sit inside the for loop so it
+                # runs once per extractor. Before the fix the block was
+                # dedented out (still inside `with`, but outside `for`),
+                # so it ran exactly once on the last extractor - the
+                # Supported Sites dialog showed 1 entry instead of ~1,750,
+                # and every enqueue/library-helper test that relies on
+                # the extractor list matched only "generic".
+                name = (
+                    getattr(extractor_class, "IE_NAME", "")
+                    or getattr(extractor_class, "__name__", "")
+                )
+                description = getattr(extractor_class, "IE_DESC", "") or ""
+                valid_url = getattr(extractor_class, "_VALID_URL", "") or ""
+                # _VALID_URL is usually a string but occasionally a tuple of
+                # alternative patterns; join them so the dialog can display
+                # and copy one blob.
+                if isinstance(valid_url, (list, tuple)):
+                    valid_url = " | ".join(str(p) for p in valid_url)
+                else:
+                    valid_url = str(valid_url)
+                extractors.append({
+                    "name": name,
+                    "description": description if isinstance(description, str) else "",
+                    "url_pattern": valid_url,
+                    "hostname": _extractor_hostname(valid_url),
+                })
+    finally:
+        _captured = _stderr_capture.getvalue()
+        if _captured:
+            _kept = [
+                line for line in _captured.splitlines()
+                if "does not have attribute WORKING" not in line
+            ]
+            if _kept:
+                try:
+                    sys.stderr.write("\n".join(_kept) + "\n")
+                    sys.stderr.flush()
+                except Exception:  # noqa: BLE001 - never let stderr re-emission crash the extractor walk
+                    pass
+
     extractors.sort(key=lambda e: e["name"].lower())
     _EXTRACTOR_CACHE = extractors
     return extractors

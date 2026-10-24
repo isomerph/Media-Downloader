@@ -25,6 +25,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 from PySide6.QtCore import Qt, QPoint, QRect, QSize
 from PySide6.QtGui import QColor, QKeySequence, QPixmap
@@ -59,22 +61,95 @@ from dialogs import (
 )
 
 
+# Item: speed up test_ui.py. Shared window construction lives at
+# module level so the expensive DownloaderWindow build (multi-second
+# per instance on Windows due to Defender scanning every DLL load
+# and widget allocation) happens ONCE for all ~25 _QuietWindowTest
+# subclasses instead of once per class. State isolation is provided
+# by _reset_window_state, which runs before every test; the tearDown
+# reset was redundant with setUp's and is dropped.
+#
+# The patchers used to be class-scoped (_class_patchers). They're now
+# module-scoped (_module_patchers) because the window they protect is
+# module-scoped: the same QMessageBox.warning patch, the same
+# load_settings/save_settings stubs, etc. stay active for the whole
+# run instead of being torn down and rebuilt 25 times.
+
+import main as _main_module
+
+
+class _Quiet(_main_module.DownloaderWindow):
+    """No-network / no-modal / no-tray subclass used by every
+    _QuietWindowTest. Defined at module level so the same instance
+    can be constructed in setUpModule and referenced by every test
+    class's setUp."""
+    def _startup_dependency_check(self): pass
+    def _check_saved_queue_state(self): pass
+    def _maybe_auto_check_ytdlp_update(self): pass
+    def _maybe_auto_check_app_update(self): pass
+    def _setup_tray(self): pass
+
+
+_shared_window_instance = None
+_module_patchers = []
+
+
 def setUpModule():
-    global app
+    global app, _shared_window_instance, _module_patchers
     app = QApplication.instance() or QApplication([])
+
+    from PySide6.QtWidgets import QMessageBox as _MB
+    _module_patchers = [
+        patch("history_widget.save_history", return_value=True),
+        patch("main.load_settings", return_value={}),
+        patch("main.save_settings", return_value=True),
+        patch("main.backup_config", return_value=None),
+        patch("queue_manager.save_queue_state", return_value=True),
+        patch.object(_MB, "question", return_value=_MB.Yes),
+        patch.object(_MB, "warning", return_value=_MB.Ok),
+        patch.object(_MB, "critical", return_value=_MB.Ok),
+        patch.object(_MB, "information", return_value=_MB.Ok),
+        patch.object(_MB, "exec", return_value=_MB.Ok),
+    ]
+    for p in _module_patchers:
+        p.start()
+
+    _shared_window_instance = _Quiet()
 
 
 def tearDownModule():
-    """Final flush so pending DeferredDelete events and animations
-    complete before PySide6 starts tearing down at interpreter exit.
-    Without this, widgets from the last class's teardown can still be
-    alive when Qt cleanup runs, which is a common cause of a test
-    process not exiting."""
+    global _shared_window_instance, _module_patchers
+    if _shared_window_instance is not None:
+        _shared_window_instance._force_exit = True
+        for timer_name in (
+            "_scan_timer", "_clipboard_timer", "_watch_folder_timer",
+            "_theme_sync_timer", "_autosave_timer",
+        ):
+            timer = getattr(_shared_window_instance, timer_name, None)
+            if timer is not None:
+                timer.stop()
+        qm = getattr(_shared_window_instance, "queue_manager", None)
+        if qm is not None:
+            for timer_name in ("_schedule_timer", "_wake_timer", "_stall_timer"):
+                timer = getattr(qm, timer_name, None)
+                if timer is not None:
+                    timer.stop()
+            for timer in list(qm._retry_timers.values()):
+                timer.stop()
+            qm._retry_timers.clear()
+        if hasattr(_shared_window_instance, "_toasts"):
+            _shared_window_instance._toasts.dismiss_all()
+        _shared_window_instance.close()
+        _shared_window_instance.deleteLater()
+        QApplication.processEvents()
+        _shared_window_instance = None
+    for p in _module_patchers:
+        p.stop()
+    _module_patchers.clear()
     from PySide6.QtCore import QCoreApplication, QEvent
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     if app is not None:
         app.processEvents()
-
 # ---------------------------------------------------------------------------
 # Shared test scaffolding
 # ---------------------------------------------------------------------------
@@ -91,116 +166,90 @@ _FAKE_RESULT = {
 
 
 class _QuietWindowTest(unittest.TestCase):
-    """Base class that builds ONE DownloaderWindow per test class
-    rather than per test, plus a class-scoped blanket patch on every
-    QMessageBox method (see below).
+    """Shared-window test base.
 
-    Why one window per class instead of per test:
-
-      * Building a DownloaderWindow is heavy: OptionsPanel with seven
-        translated tabs, a HistoryWidget that reads its history file,
-        a QueueManager with two QTimers and a QThreadPool, the sidebar,
-        the top bar, five pages, ten settings tabs. On Windows that's
-        1-2 seconds per construction, and there are ~50 tests in this
-        module that use the class - so ~50-100 seconds of pure setup
-        time was dominating the run.
-
-      * The window is not stateless across tests, so the class-level
-        `setUp` calls `_reset_window_state` to bring it back to a
-        known-empty state: clears the queue, resets selection,
-        re-applies the theme (tests sometimes flip it), discards any
-        accumulated toasts and banners.
-
-    Why a class-scoped QMessageBox patch: offscreen QPA can't dismiss
-    a modal, so any unpatched QMessageBox anywhere in the app code -
-    whether the test intended to trigger it or not - hangs the run
-    forever. Patching at class scope means a test only needs to patch
-    further when it specifically asserts on *which* button was
-    returned."""
-
-    _shared_window = None
-    _class_patchers = []
-
-    @classmethod
-    def setUpClass(cls):
-        from PySide6.QtWidgets import QMessageBox as _MB
-        cls._class_patchers = [
-            patch("history_widget.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
-            patch("queue_manager.save_queue_state", return_value=True),
-            patch.object(_MB, "question", return_value=_MB.Yes),
-            patch.object(_MB, "warning", return_value=_MB.Ok),
-            patch.object(_MB, "critical", return_value=_MB.Ok),
-            patch.object(_MB, "information", return_value=_MB.Ok),
-            patch.object(_MB, "exec", return_value=_MB.Ok),
-        ]
-        for p in cls._class_patchers:
-            p.start()
-
-        import main
-
-        class _Quiet(main.DownloaderWindow):
-            def _startup_dependency_check(self): pass
-            def _check_saved_queue_state(self): pass
-            def _maybe_auto_check_ytdlp_update(self): pass
-            def _maybe_auto_check_app_update(self): pass
-            def _setup_tray(self): pass
-
-        cls._shared_window = _Quiet()
-
-    @classmethod
-    def tearDownClass(cls):
-        window = cls._shared_window
-        if window is not None:
-            window._force_exit = True
-            for timer_name in (
-                "_scan_timer", "_clipboard_timer", "_watch_folder_timer",
-                "_theme_sync_timer", "_autosave_timer",
-            ):
-                timer = getattr(window, timer_name, None)
-                if timer is not None:
-                    timer.stop()
-            qm = getattr(window, "queue_manager", None)
-            if qm is not None:
-                for timer_name in ("_schedule_timer", "_wake_timer", "_stall_timer"):
-                    timer = getattr(qm, timer_name, None)
-                    if timer is not None:
-                        timer.stop()
-                for timer in list(qm._retry_timers.values()):
-                    timer.stop()
-                qm._retry_timers.clear()
-            if hasattr(window, "_toasts"):
-                window._toasts.dismiss_all()
-            window.close()
-            window.deleteLater()
-            QApplication.processEvents()
-        cls._shared_window = None
-        for p in cls._class_patchers:
-            p.stop()
-        cls._class_patchers = []
+    The window itself is built once in setUpModule (see the
+    `_shared_window_instance` global); setUp just refreshes it to a
+    known-empty state. This is ~10x faster than the previous
+    per-class pattern on Windows (each `DownloaderWindow()` call is
+    multi-second due to Defender scanning), and loses nothing: the
+    reset guarantees every test starts from the same baseline."""
 
     def setUp(self):
         ui_kit.set_theme("light")
-        self.window = type(self)._shared_window
+        self.window = _shared_window_instance
         self._reset_window_state()
+
+    def tearDown(self):
+        # No reset here. setUp of the next test resets everything
+        # before it runs anything, so tearDown would be a redundant
+        # second pass over the same dicts. A test that errored
+        # mid-execution is still cleaned up by the next test's
+        # setUp; skipping this pass roughly halves the per-test
+        # bookkeeping cost across the 300-test run.
+        pass
 
     def _reset_window_state(self):
         """Bring the shared window back to a known-empty state.
 
         Called before every test. Covers the state tests actually
         mutate: queue items, URL box contents, link cards, theme,
-        toasts, banners, the clipboard-monitor flag. Not exhaustive -
-        if a new test starts depending on some other piece of state,
-        add the reset here."""
+        toasts, banners, clipboard-monitor flag, scheduled-start
+        text, metered-hold flag, active-download defaults, and the
+        per-batch flags that _add_all_to_queue resets itself but
+        that shouldn't leak into the next test's first scan.
+
+        Extended vs the per-class version because module-level
+        sharing surfaces cross-class state that per-class isolation
+        used to hide:
+          * metered_hold: if any test enables pause_on_metered and
+            the OS reports a metered connection, the flag sticks
+            and blocks the queue for every subsequent test.
+          * scheduled_start + the pin: ScheduleFieldCommitTests
+            writes "22:00" into the widget; if it isn't reset, the
+            next test's _current_settings_dict() exports it, and a
+            subsequent settings round-trip re-arms the schedule.
+          * max_concurrent / max_concurrent_per_domain: several
+            tests set these to 0 for determinism; without resetting
+            them, an enqueue in a later class starts a worker.
+          * _skip_embed_this_batch / _bulk_duplicate_choice: reset
+            by _add_all_to_queue, but not if a test returns before
+            reaching that method.
+          * _checking_count: incremented by _add_video_tab,
+            decremented by _on_tab_check_complete. A test that
+            adds a tab without completing the check (via a mocked
+            run_in_background) would leave this > 0, breaking the
+            next test's Download-button state.
+        """
         w = self.window
+
+        # Remove instance-level shadows of methods that a prior test
+        # installed via `self.window.X = mock`. With the window shared
+        # module-wide, a monkey-patched method survives into the next
+        # test; per-class isolation used to clean this up for free.
+        #
+        # HistoryClonePathTests assigns queue_manager.enqueue to a
+        # capture function; without this restore, every later enqueue()
+        # returns the mock's "captured-item" string, which isn't a
+        # real item id (KeyError in test_apply_session_options_updates_item
+        # and test_cleared_source_address_strips_stale). The other two
+        # are the same pattern, reset for future-proofing even though
+        # no current test depends on the real method afterward.
+        for attr in ("enqueue", "_duplicate_action", "_exit_application"):
+            holder = w.queue_manager if attr == "enqueue" else w
+            if attr in holder.__dict__:
+                try:
+                    del holder.__dict__[attr]
+                except (AttributeError, KeyError):
+                    pass
 
         # Queue: drop every item and stop its retry timers.
         qm = w.queue_manager
+        for timer in list(qm._retry_timers.values()):
+            timer.stop()
+        qm._retry_timers.clear()
         qm.active_by_domain.clear()
         qm.active_count = 0
-        qm._retry_timers.clear()
         qm.queue_items.clear()
         qm.pending_ids.clear()
         qm.cancel_events.clear()
@@ -211,6 +260,15 @@ class _QuietWindowTest(unittest.TestCase):
         qm._queue_had_work = False
         qm._schedule_blocked = False
         qm.queue_paused = False
+        # Phase 5: metered hold and schedule pin. See docstring.
+        qm.metered_hold = False
+        qm.scheduled_start = ""
+        qm._schedule_target = None
+        qm._schedule_weekdays = None
+        qm._schedule_time = None
+        # Concurrency defaults (QueueManager's own defaults).
+        qm.max_concurrent = 2
+        qm.max_concurrent_per_domain = 2
 
         # Download page: no links, no cards, no failure cache.
         w.url_text.clear()
@@ -219,6 +277,23 @@ class _QuietWindowTest(unittest.TestCase):
         w._selected_url = None
         w._failed_check_urls.clear()
         w._url_cache.clear()
+        w._thumbnail_pending.clear()
+        w._pending_playlist_choices.clear()
+        w._pending_history_settings.clear()
+        w._checking_count = 0
+        w._skip_embed_this_batch = False
+        w._bulk_duplicate_choice = None
+
+        # Scheduled-start widget: clear so _current_settings_dict
+        # doesn't export a value left by ScheduleFieldCommitTests.
+        # setText fires textChanged → _on_schedule_text_changed,
+        # which only updates the red-border state; it does NOT
+        # commit to the manager, so the qm resets above are still
+        # necessary.
+        if hasattr(w.queue_widget, "scheduled_start_edit"):
+            w.queue_widget.scheduled_start_edit.setText("")
+        if hasattr(w, "settings_schedule_edit"):
+            w.settings_schedule_edit.setText("")
 
         # Transient UI state.
         if hasattr(w, "_toasts"):
@@ -226,42 +301,37 @@ class _QuietWindowTest(unittest.TestCase):
         for banner_id in list(w._banners):
             w._remove_banner(banner_id)
 
-        # Clipboard / watch folder / private mode flags - reset so a
-        # test that toggled one doesn't leak into the next.
+        # Clipboard / watch folder / private mode flags.
         w.clipboard_monitor_check.setChecked(False)
         w.watch_folder_check.setChecked(False)
         w.watch_folder_edit.clear()
         w.private_mode_check.setChecked(False)
+        w._last_seen_clipboard = ""
+        w._watch_folder_seen.clear()
 
-        # _force_exit is set True by ExitBehaviorTests.tearDown as a
-        # guard; leaving it True here would make the *next* test in
-        # that class see it set before its body starts.
         w._force_exit = False
 
-        # Item 13: the font-scale combo is shared state. unittest runs
-        # test methods alphabetically, so FontScaleWidgetTests'
-        # test_combo_synced_by_apply_window_level_settings (which sets
-        # 90) runs *before* test_default_combo_value_is_normal (which
-        # expects 100). Setting the combo back to 100 here fires
-        # _on_font_scale_changed, which writes settings["ui_font_scale"]
-        # = 100 and re-applies the stylesheet - exactly the reset the
-        # next test needs.
-        _default_scale_index = w.font_scale_combo.findData(100)
-        if _default_scale_index >= 0:
-            w.font_scale_combo.setCurrentIndex(_default_scale_index)
-        w.settings["ui_font_scale"] = 100
+        # Item 13: font-scale. Only rebuild the stylesheet when the
+        # scale actually differs from the default; otherwise this is
+        # a no-op and doesn't pay for a QSS rebuild per test.
+        if w.font_scale_combo.currentData() != 100:
+            _default_scale_index = w.font_scale_combo.findData(100)
+            if _default_scale_index >= 0:
+                w.font_scale_combo.setCurrentIndex(_default_scale_index)
+            w.settings["ui_font_scale"] = 100
 
+        # Nav badge. It's normally refreshed by summary_changed, but
+        # the queue clear above bypasses that signal, so the delegate
+        # keeps whatever count a prior test left. _refresh_nav_badge
+        # recomputes from summary_counts(), which is now zero on every
+        # axis because queue_items is empty.
+        if hasattr(w, "_refresh_nav_badge"):
+            w._refresh_nav_badge()
+
+        # UI reset: bounce back to the Download page. setCurrentRow
+        # short-circuits when the row is unchanged, so no cost for
+        # tests that never left this page.
         w._show_page("download")
-
-    def tearDown(self):
-        # Per-test cleanup only - the window itself is destroyed in
-        # tearDownClass. Reset the state *again* so a test that errored
-        # mid-execution doesn't leave anything behind for the next one.
-        if getattr(self, "window", None) is not None:
-            try:
-                self._reset_window_state()
-            except Exception:
-                pass
 
 # ===========================================================================
 # Design system — from test_ui_kit.py

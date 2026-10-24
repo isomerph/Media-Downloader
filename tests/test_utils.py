@@ -470,11 +470,18 @@ class ConstantsConsistencyTests(unittest.TestCase):
 
     def test_retry_policy_keys_match_retry_policy_dict(self):
         """Every key in RETRY_POLICY_KEYS must appear in the default
-        retry_policy dict that OptionsPanel.retry_policy() produces."""
+        retry_policy dict that OptionsPanel.retry_policy() produces.
+
+        Reads QueueManager.DEFAULT_RETRY_POLICY (the class attribute)
+        rather than constructing a QueueManager instance: the class
+        attribute is exactly what __init__ copies into the instance,
+        and reading it here keeps test_utils.py free of a QApplication
+        dependency. Instantiating QueueManager would start QTimers,
+        which need an event dispatcher that this file (correctly)
+        never creates."""
         from queue_manager import QueueManager
-        manager = QueueManager()
         self.assertTrue(
-            constants.RETRY_POLICY_KEYS <= set(manager.retry_policy),
+            constants.RETRY_POLICY_KEYS <= set(QueueManager.DEFAULT_RETRY_POLICY),
             "RETRY_POLICY_KEYS references keys not present in the "
             "default retry policy dict",
         )

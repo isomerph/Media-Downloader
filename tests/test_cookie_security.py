@@ -38,6 +38,8 @@ from unittest.mock import patch
 # PySide6 import. setdefault so an outer environment can override.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 

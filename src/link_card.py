@@ -140,9 +140,57 @@ class LinkCard(QFrame):
         self.change_btn.setVisible(False)
         self.more_info_btn.setVisible(False)
 
-    def set_result(self, result: Optional[dict], format_summary: str = "") -> None:
-        """Populates the card from a check_link_status() result. An
-        invalid or missing result renders the card in its error state."""
+    def set_warnings(self, warnings: list) -> None:
+        """Render or refresh the warning chip row (PART 2)."""
+        # Lazy: the chip row lives in the text column, but its widget
+        # is only created the first time a warning is present. This
+        # keeps the card's construction path untouched for the common
+        # no-warning case.
+        if not hasattr(self, "_warning_label"):
+            layout = self.title_label.parentWidget().layout() if False else None
+            from PySide6.QtWidgets import QLabel as _QLabel
+            self._warning_label = _QLabel()
+            self._warning_label.setProperty("role", "chip")
+            self._warning_label.setWordWrap(True)
+            # Insert directly under the format chip.
+            text_column = self.format_label.parentWidget()
+            _ = text_column  # not reliable; fall back to layout insert
+            try:
+                # The card's text column is a QVBoxLayout attached to
+                # an unnamed QWidget. Locate it by walking up from
+                # format_label, which is always in that column.
+                container = self.format_label.parent()
+                vbox = container.layout()
+                if vbox is not None:
+                    idx = vbox.indexOf(self.format_label)
+                    vbox.insertWidget(idx + 1, self._warning_label)
+                else:
+                    # Very defensive: format_label has no layout parent
+                    # (shouldn't happen with current construction). Put
+                    # the label wherever Qt allows.
+                    self._warning_label.setParent(self)
+            except (AttributeError, RuntimeError):
+                pass
+        self._warning_label.setText("  ·  ".join(warnings))
+        self._warning_label.setVisible(True)
+
+    def clear_warnings(self) -> None:
+        if hasattr(self, "_warning_label"):
+            self._warning_label.setVisible(False)
+
+    def set_result(self, result: Optional[dict], format_summary: str = "",
+                   warnings: Optional[list] = None) -> None:
+        """Populates the card from a check_link_status() result.
+
+        `warnings` (PART 2): a list of short warning strings rendered as
+        a dedicated chip line — e.g. "Missing FFmpeg", "Format unavailable",
+        "Region-blocked source". Empty/None hides the row entirely so the
+        card's normal state is unchanged.
+        """
+        if warnings:
+            self.set_warnings(warnings)
+        else:
+            self.clear_warnings()
         if not result or not result.get("valid"):
             self.title_label.setText(tr("Could not read this link", "LinkCard"))
             message = (result or {}).get("error", "") or tr("Unknown error", "LinkCard")

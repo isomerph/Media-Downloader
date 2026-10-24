@@ -74,7 +74,37 @@ def format_summary_text(tab, options_panel) -> str:
             bitrate = options_panel.mp3_quality()
             if bitrate != "Auto":
                 parts.append(bitrate)
+    # Item 1: append the estimated size so the pre-download summary
+    # answers "how big will this be?" without making the user open
+    # the Format dialog or hover. The size label is kept in sync by
+    # update_size_estimate on every selection change; "Estimated
+    # size: Unknown" (no size info for this stream) simply omits the
+    # size rather than showing a misleading placeholder.
+    size_text = _estimated_size_text(tab)
+    if size_text:
+        parts.append(size_text)
     return " \u2022 ".join(parts)
+
+
+def _estimated_size_text(tab) -> str:
+    """Extract the size portion of a VideoTabWidget's size_label text.
+
+    Returns "" when the estimate is "Unknown" (no filesize info) so
+    callers can omit the size fragment entirely instead of printing
+    "Estimated size: Unknown" in the middle of a summary line.
+    """
+    if tab is None:
+        return ""
+    label = getattr(tab, "size_label", None)
+    if label is None:
+        return ""
+    text = label.text()
+    if ":" not in text:
+        return ""
+    value = text.split(":", 1)[1].strip()
+    if not value or value.lower() == "unknown":
+        return ""
+    return value
 
 
 class FormatDialog(QDialog):

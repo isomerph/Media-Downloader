@@ -13,6 +13,8 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # if UI-related
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 

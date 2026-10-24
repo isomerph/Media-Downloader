@@ -6,6 +6,7 @@ identical in spirit to the original Tkinter app's top-of-file constants.
 """
 
 import re
+import sys
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -28,32 +29,105 @@ MAX_CONCURRENT_DOWNLOADS_CAP = 5
 # so a run without an icon stays fully functional.
 APP_ICON_PATH = Path(__file__).resolve().parent.parent / "assets" / "ICON.ico"
 
-CONFIG_PATH = Path.home() / ".ytdlp_gui_settings.json"
-CONFIG_BACKUP_PATH = Path.home() / ".ytdlp_gui_settings.backup.json"
-HISTORY_PATH = Path.home() / ".ytdlp_gui_history.json"
-QUEUE_STATE_PATH = Path.home() / ".ytdlp_gui_queue_state.json"
-STATS_PATH = Path.home() / ".ytdlp_gui_stats.json"
-LOG_PATH = Path.home() / ".ytdlp_gui.log"
-COOKIE_PROFILES_PATH = Path.home() / ".ytdlp_gui_cookie_profiles.json"
-DOWNLOAD_PROFILES_PATH = Path.home() / ".ytdlp_gui_download_profiles.json"
+# ---------------------------------------------------------------------------
+# Item 55: portable mode
+#
+# If a file named `portable.flag` exists beside the executable (frozen
+# build) or beside the project root (source run), all app data is
+# written to a `data/` subdirectory there instead of the user's home
+# directory. This makes the app fully self-contained - no files are
+# written outside the portable folder, so it can live on a USB stick
+# or network share and be removed cleanly.
+#
+# Security/privacy notes:
+#   * Files that would normally be under ~/.ytdlp_gui_* (settings,
+#     history, cookies, logs) go under <portable>/data/ instead. On
+#     shared systems this means other users of the same machine can
+#     see them - the user opted into that by placing the flag file.
+#   * The `data` directory is NOT created automatically at import
+#     time (imports shouldn't have side effects); persistence._atomic_write_json
+#     creates it on first write.
+#   * Cookie files written by the in-app login browser are still
+#     chmod-0o600'd on POSIX; the portable folder itself inherits
+#     whatever permissions the mount gives it.
+def _resolve_app_data_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+    else:
+        exe_dir = Path(__file__).resolve().parent.parent
+    flag = exe_dir / "portable.flag"
+    try:
+        if flag.is_file():
+            return exe_dir / "data"
+    except OSError:
+        pass
+    return Path.home()
+
+
+APP_DATA_DIR = _resolve_app_data_dir()
+IS_PORTABLE = APP_DATA_DIR != Path.home()
+
+CONFIG_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.json"
+CONFIG_BACKUP_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.backup.json"
+HISTORY_PATH = APP_DATA_DIR / ".ytdlp_gui_history.json"
+QUEUE_STATE_PATH = APP_DATA_DIR / ".ytdlp_gui_queue_state.json"
+STATS_PATH = APP_DATA_DIR / ".ytdlp_gui_stats.json"
+LOG_PATH = APP_DATA_DIR / ".ytdlp_gui.log"
+COOKIE_PROFILES_PATH = APP_DATA_DIR / ".ytdlp_gui_cookie_profiles.json"
+DOWNLOAD_PROFILES_PATH = APP_DATA_DIR / ".ytdlp_gui_download_profiles.json"
 # Item 50 (Part B): hostname -> profile-id mapping. Kept in its own
 # file so a user who wants per-site defaults can edit it directly
 # without touching the main settings JSON.
-SITE_PROFILES_PATH = Path.home() / ".ytdlp_gui_site_profiles.json"
-# Item 42 (Part B): recurring schedule rules.
-SCHEDULE_RULES_PATH = Path.home() / ".ytdlp_gui_schedule_rules.json"
+SITE_PROFILES_PATH = APP_DATA_DIR / ".ytdlp_gui_site_profiles.json"
 # Normalized URLs the user has explicitly said not to auto-add again via
 # clipboard watching or the watch-folder feature (they can still be
 # pasted in manually). See persistence.load_ignored_urls/save_ignored_urls.
-IGNORED_URLS_PATH = Path.home() / ".ytdlp_gui_ignored_urls.json"
-URL_RULES_PATH = Path.home() / ".ytdlp_gui_url_rules.json"
+IGNORED_URLS_PATH = APP_DATA_DIR / ".ytdlp_gui_ignored_urls.json"
+URL_RULES_PATH = APP_DATA_DIR / ".ytdlp_gui_url_rules.json"
 DEFAULT_STALL_TIMEOUT_SECONDS = 90
+
+# Phase 5 items 1-2: bandwidth scheduling defaults. Both are
+# empty by default so no behavioural change until the user opts in.
+DEFAULT_BANDWIDTH_SCHEDULES: list = []
+DEFAULT_PER_SITE_SPEED_LIMITS: dict = {}
+
+# Phase 5 item 8: queue completion action. "none" is the safe
+# default so a fresh install never shuts down a machine unasked.
+COMPLETION_ACTIONS = ["none", "sleep", "shutdown"]
+DEFAULT_COMPLETION_ACTION = "none"
+DEFAULT_COMPLETION_ACTION_DELAY_SECONDS = 60
+
+# Phase 7 item 11: remote notification webhook. The user configures a
+# URL that receives a small JSON payload on selected events. HTTPS-only
+# (enforced in persistence.validate_settings) so a webhook URL can't
+# leak titles/URLs in cleartext. The URL itself is treated as a secret -
+# Discord/Slack/Teams webhook URLs contain their own auth token, and a
+# file that leaks the URL lets anyone post messages as the user.
+WEBHOOK_EVENTS = ["per_download", "queue_complete", "queue_failed"]
+DEFAULT_WEBHOOK_EVENTS: list = []
+
+# Item 54: minimum dependency versions. Below these, yt-dlp / FFmpeg
+# can still run but various features silently break (site extractors
+# fail on newer sites, subtitle burn-in needs -filter_complex options
+# that older FFmpeg didn't have, etc.). The version check surfaces a
+# clear "your X is too old, here's how to upgrade" message instead of
+# a cryptic downstream failure.
+#
+# Values are chosen so current LTS / distro-packaged versions pass.
+# YT-DLP is a calendar-versioned package (YYYY.MM.DD); any 2024 or
+# later release works with the API this app calls.
+MIN_YTDLP_VERSION = "2024.01.01"
+# FFmpeg 5.0 (Jan 2022) is the first release that ships all the
+# filters this app uses (loudnorm two-pass, zscale-based HDR
+# tone-mapping, libplacebo support). 4.x works but with degraded
+# results; 5.0+ is the support floor.
+MIN_FFMPEG_MAJOR_VERSION = 5
 # yt-dlp download archive: a plain-text list of video IDs already
 # downloaded. Enabled per-download (or saved in a download profile) so a
 # user re-running the same playlist doesn't re-download everything.
-# Stored under the user's home dir by default, like every other state
-# file this app writes.
-DEFAULT_DOWNLOAD_ARCHIVE_PATH = Path.home() / ".ytdlp_gui_archive.txt"
+# Stored under the app data dir by default, like every other state file
+# this app writes.
+DEFAULT_DOWNLOAD_ARCHIVE_PATH = APP_DATA_DIR / ".ytdlp_gui_archive.txt"
 
 # Independent schema versions for the other on-disk JSON shapes (queue
 # state, cookie profiles). Kept separate from SETTINGS_SCHEMA_VERSION
@@ -69,7 +143,7 @@ PRIVATE_DOWNLOAD_DIR_NAME = ".private_downloads"
 
 # Where cookies captured via the in-app login browser get written before
 # being registered as a cookie profile.
-BROWSER_LOGIN_COOKIES_DIR = Path.home() / ".ytdlp_gui_login_cookies"
+BROWSER_LOGIN_COOKIES_DIR = APP_DATA_DIR / ".ytdlp_gui_login_cookies"
 
 # M15: extensions that are safe to hand to the OS's default handler.
 # Anything else is revealed in the file manager rather than executed.
@@ -317,6 +391,74 @@ QUALITY_PRESETS = ["Best quality", "Best compatibility", "Smallest file", "1080p
 # _apply_download_profile knows to load from this dict instead of the
 # on-disk profile file.
 BUILTIN_DOWNLOAD_PROFILES = {
+    # Item 4: Podcast MP3 — small audio file, embedded metadata and
+    # cover art, no sidecars. Matches the shape people actually want
+    # for podcast episodes on a phone.
+    "podcast_mp3": {
+        "name": "Podcast MP3",
+        "settings": {
+            "media_type": "audio",
+            "preferred_quality": "Best",
+            "container": "Auto",
+            "audio_format": "MP3",
+            "mp3_quality": "128 kbps",
+            "download_subs": False,
+            "include_auto_captions": False,
+            "download_thumb": True,
+            "embed_metadata": True,
+            "embed_chapters": False,
+            "embed_thumb_in_file": True,
+            "subtitle_delivery_mode": "sidecar",
+            "thumbnail_format": "JPG",
+            "write_infojson": False,
+            "write_description": False,
+            "save_comments": False,
+            "avoid_overwrite": True,
+            "advanced_formats": False,
+        },
+        "destination": "",
+        "quick_preset": "Audio only",
+        "format": {},
+    },
+
+    # Item 4: Phone-friendly MP4 — 720p H.264 + AAC in MP4. Plays on
+    # every Android and iOS device without transcoding. Caps resolution
+    # so file size stays reasonable on mobile data.
+    "phone_mp4": {
+        "name": "Phone-friendly MP4 (720p H.264)",
+        "settings": {
+            "media_type": "video",
+            "preferred_quality": "720p",
+            "container": "MP4",
+            "download_subs": False,
+            "include_auto_captions": False,
+            "download_thumb": False,
+            "embed_metadata": True,
+            "embed_chapters": False,
+            "embed_thumb_in_file": False,
+            "subtitle_delivery_mode": "sidecar",
+            "thumbnail_format": "Original",
+            "write_infojson": False,
+            "write_description": False,
+            "save_comments": False,
+            "avoid_overwrite": True,
+            "advanced_formats": False,
+        },
+        "destination": "",
+        "quick_preset": "Best compatibility",
+        "format": {
+            "vcodec": "H.264",
+            "acodec": "AAC",
+            "height": "720",
+            "quality": "720p",
+            "selector": "",
+            "bitrate": "",
+            "vbr": "",
+            "fps": "",
+            "format_id": "",
+        },
+    },
+
     "archive": {
         "name": "Archive (best + subs + chapters + info)",
         "settings": {
@@ -341,6 +483,90 @@ BUILTIN_DOWNLOAD_PROFILES = {
         "destination": "",
         "quick_preset": "Best quality",
         "format": {},
+    },
+
+    # PART 2: additional one-click presets. Each targets a distinct
+    # real-world workflow that the existing three leave unserved.
+    "music_mp3_320": {
+        "name": "Music MP3 (320 kbps + cover)",
+        "settings": {
+            "media_type": "audio",
+            "audio_format": "MP3",
+            "mp3_quality": "320 kbps",
+            "embed_metadata": True,
+            "embed_thumb_in_file": True,
+            "thumbnail_format": "JPG",
+            "download_thumb": True,
+            "avoid_overwrite": True,
+        },
+        "destination": "",
+        "quick_preset": "Audio only",
+        "format": {},
+    },
+
+    "podcast_mono": {
+        "name": "Podcast Mono (-16 LUFS template)",
+        "settings": {
+            "media_type": "audio",
+            "audio_format": "MP3",
+            "mp3_quality": "128 kbps",
+            "embed_metadata": True,
+            "embed_thumb_in_file": True,
+            "thumbnail_format": "JPG",
+            "download_thumb": True,
+            "avoid_overwrite": True,
+        },
+        "destination": "",
+        "quick_preset": "Audio only",
+        "format": {},
+    },
+
+    "archive_mp4": {
+        "name": "Archive MP4 (best + subs + chapters + info)",
+        "settings": {
+            "media_type": "video",
+            "preferred_quality": "Best",
+            "container": "MP4",
+            "download_subs": True,
+            "include_auto_captions": True,
+            "sub_lang": "en,en-US,en-GB",
+            "sub_format": "SRT",
+            "download_thumb": True,
+            "embed_metadata": True,
+            "embed_chapters": True,
+            "embed_thumb_in_file": False,
+            "subtitle_delivery_mode": "sidecar",
+            "thumbnail_format": "Original",
+            "write_infojson": True,
+            "avoid_overwrite": True,
+        },
+        "destination": "",
+        "quick_preset": "Best compatibility",
+        "format": {},
+    },
+
+    "phone_mp4_small": {
+        "name": "Phone-friendly MP4 (480p, smallest)",
+        "settings": {
+            "media_type": "video",
+            "preferred_quality": "480p",
+            "container": "MP4",
+            "avoid_overwrite": True,
+            "embed_metadata": True,
+        },
+        "destination": "",
+        "quick_preset": "Smallest file",
+        "format": {
+            "quality": "480p",
+            "height": "480",
+            "vcodec": "H.264",
+            "acodec": "AAC",
+            "selector": "",
+            "bitrate": "",
+            "vbr": "",
+            "fps": "",
+            "format_id": "",
+        },
     },
 }
 
@@ -404,6 +630,17 @@ RETRY_BACKOFF_MAX_SECONDS = 60.0
 RETRY_CATEGORY_KEYS = {
     "network": "retry_network",
     "http": "retry_http",
+    # rate_limit: HTTP 429 and its textual variants were given their
+    # own category (see utils._CATEGORY_RULES) so the error banner can
+    # give the user a distinct "wait a few minutes" suggestion. Before
+    # that split, 429 fell under "http" and retried under the
+    # "Retry HTTP" toggle; keep that association here so the retry
+    # scheduler still honours the same user setting. Without this
+    # entry, _complete_download sees retry_key=None and refuses to
+    # schedule a retry, and _auto_retry_item re-derives the same
+    # dead-end - a 429 became permanently non-retryable despite the
+    # category declaring retryable=True.
+    "rate_limit": "retry_http",
     "timeout": "retry_timeout",
     "extraction": "retry_extraction",
     "fragment": "retry_fragments",
@@ -518,6 +755,44 @@ ERROR_CATEGORIES = {
         "patterns": ["timed out", "timeout", "time-out"],
         "icon": "\u23f1", "title": "Timeout",
         "suggestion": "The request timed out; retry after checking the network or proxy.",
+        "retryable": True,
+    },
+    "age_restricted": {
+        "patterns": ["age-restricted", "confirm your age"],
+        "icon": "\U0001f51e", "title": "Age Restricted",
+        "suggestion": (
+            "This video requires age verification. Save cookies from a "
+            "logged-in session via Tools → Cookie Profiles, then pick "
+            "the profile in Advanced options → Authentication."
+        ),
+        "retryable": False,
+    },
+    "drm": {
+        "patterns": ["protected by drm", "widevine", "playready"],
+        "icon": "\U0001f6a7", "title": "DRM Protected",
+        "suggestion": (
+            "This content is protected by DRM (Widevine/PlayReady). "
+            "yt-dlp can't decrypt it - try a different source or a "
+            "site that serves the media without DRM."
+        ),
+        "retryable": False,
+    },
+    "expired_url": {
+        "patterns": ["url has expired", "session has expired"],
+        "icon": "\u231b", "title": "URL Expired",
+        "suggestion": (
+            "The signed URL for this link has expired. Re-check the "
+            "link (paste it again or click Retry) to get a fresh one."
+        ),
+        "retryable": False,
+    },
+    "rate_limit": {
+        "patterns": ["http error 429", "too many requests", "rate limit"],
+        "icon": "\u23f3", "title": "Rate Limited",
+        "suggestion": (
+            "The server is rate-limiting requests. Wait a few minutes "
+            "before retrying, or reduce the parallel-downloads setting."
+        ),
         "retryable": True,
     },
     "login": {

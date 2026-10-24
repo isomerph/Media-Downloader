@@ -98,6 +98,54 @@ logger = logging.getLogger("MediaDownloader")
 # run yet (tests, import-time errors). NullHandler is a no-op.
 logger.addHandler(logging.NullHandler())
 
+# ----------------------------------------------------------------------
+# PART 2: crash-recovery sentinel.
+#
+# A marker file is written on every successful GUI startup and deleted
+# on every clean exit. If it exists on the *next* startup, the previous
+# session ended without running closeEvent — i.e. it crashed or was
+# killed. main.py uses this to show a "last session ended unexpectedly"
+# dialog with what was restored from the queue state.
+# ----------------------------------------------------------------------
+
+def mark_session_active() -> None:
+    """Create the session sentinel. Best-effort: a failure to create it
+    means the crash-detection dialog simply won't fire next launch,
+    which is a degraded feature, not a failure."""
+    try:
+        from constants import APP_DATA_DIR
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (APP_DATA_DIR / ".ytdlp_gui_session_active").write_text(
+            str(time.time()), encoding="utf-8",
+        )
+    except OSError as e:
+        logger.warning(f"Could not write crash-recovery sentinel: {e}")
+
+
+def mark_session_clean() -> None:
+    """Delete the session sentinel on clean exit."""
+    try:
+        from constants import APP_DATA_DIR
+        (APP_DATA_DIR / ".ytdlp_gui_session_active").unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning(f"Could not remove crash-recovery sentinel: {e}")
+
+
+def session_crashed_last_time() -> Optional[float]:
+    """Return the previous session's crash timestamp, or None if the
+    previous session ended cleanly (or this is the first run)."""
+    try:
+        from constants import APP_DATA_DIR
+        sentinel = APP_DATA_DIR / ".ytdlp_gui_session_active"
+        if not sentinel.is_file():
+            return None
+        try:
+            return float(sentinel.read_text(encoding="utf-8").strip())
+        except (ValueError, OSError):
+            return 0.0  # unparseable — treat as "crashed"
+    except OSError:
+        return None
+
 _clip_range_warned_item_ids: set = set()
 
 
@@ -149,7 +197,60 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
     # Item 9: Referer URLs sometimes carry user/session identifiers
     # in the path or query string. Treat as credential-bearing.
     "referer",
+    # Phase 7 item 13: webhook URLs frequently embed an auth token in
+    # the URL itself (Discord, Slack, Teams all do this). Strip on
+    # export for the same reason proxy URLs are stripped.
+    "webhook_url",
+    # Phase 7 item 13: post_download_command is a shell command the
+    # user configured. Exporting it would hand command execution to
+    # whoever receives the file; strip and re-confirm on import.
+    "post_download_command",
 })
+
+
+# X3: fields stripped from the export in addition to the credential
+# set. These aren't credentials, but they're local-machine state that
+# isn't useful to a recipient and can be sensitive on a shared system:
+#   * folder              - an absolute path under the user's home
+#   * download_archive_path - ditto
+#   * source_address      - the user's local IP / interface name
+# The plain "Export Settings" path deliberately keeps these (that
+# path is for the user's own machine-to-machine migration). Only the
+# comprehensive export - which is advertised as safe to email or
+# commit - strips them.
+_EXPORT_STRIP_EXTRA_KEYS = frozenset({
+    "folder",
+    "download_archive_path",
+    "source_address",
+})
+
+
+def scrub_settings_for_export(settings: dict) -> dict:
+    """Phase 7 item 13: return a copy of `settings` safe to export.
+
+    Removes every credential-bearing field (proxy, cookies, UA,
+    headers, webhook tokens, post-download command), plus the local-
+    only fields listed in _EXPORT_STRIP_EXTRA_KEYS (folder path,
+    download-archive path, source address / interface name). Also
+    scrubs the nested "panel" dict if one is present.
+
+    Used by comprehensive_export.export_all(); the plain "Export
+    Settings" path deliberately does NOT scrub - that path is for the
+    user's own machine-to-machine migration, where they want their
+    credentials and paths preserved. Comprehensive export is for
+    sharing or archiving, so it strips both categories.
+    """
+    out = dict(settings or {})
+    for key in _DOWNLOAD_SETTINGS_SECRET_KEYS | _EXPORT_STRIP_EXTRA_KEYS:
+        out.pop(key, None)
+    panel = out.get("panel")
+    if isinstance(panel, dict):
+        out["panel"] = {
+            k: v for k, v in panel.items()
+            if k not in _DOWNLOAD_SETTINGS_SECRET_KEYS
+            and k not in _EXPORT_STRIP_EXTRA_KEYS
+        }
+    return out
 # ======================================================================
 # Atomic JSON I/O
 # ======================================================================
@@ -174,6 +275,16 @@ def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     bak = path.with_name(path.name + ".bak")
+
+    # Item 55: portable mode points every state file at
+    # <portable>/data/..., which doesn't exist until the first write.
+    # Creating it here (rather than at import time) keeps imports
+    # side-effect-free while ensuring the atomic write can succeed.
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.error(f"Could not create state directory {path.parent}: {e}")
+        return False
 
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -968,10 +1079,23 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["last_app_update_check"] = _str_field(
         raw, base, "last_app_update_check", "", allow_empty=True,
     )
+    # Item 5: last version whose What's New dialog was acknowledged.
+    # Blank on a fresh install (no dialog) or after a first-run wizard
+    # (also no dialog - the wizard is the intro). Set on every
+    # subsequent version bump whose version has release notes.
+    validated["last_seen_version"] = _str_field(
+        raw, base, "last_seen_version", "", allow_empty=True,
+    )
     validated["last_ytdlp_update_check"] = _str_field(
         raw, base, "last_ytdlp_update_check", "", allow_empty=True,
     )
     validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
+    # PART 2: layout direction. "auto" defers to Qt (which reads the
+    # system locale), "ltr" / "rtl" force it. Used by main._apply_theme.
+    validated["ui_layout_direction"] = _enum_field(
+        raw, base, "ui_layout_direction",
+        ("auto", "ltr", "rtl"), "auto",
+    )
     # Item 13: font-size scale (percentage). The four values the
     # Appearance tab offers are the only valid ones; anything else
     # (a hand-edited file, a value from a future version we don't know
@@ -980,6 +1104,30 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     _scale = _int_field(raw, base, "ui_font_scale", 100, min_val=90, max_val=130)
     validated["ui_font_scale"] = _scale if _scale in (90, 100, 115, 130) else 100
     validated["minimize_to_tray"] = _bool_field(raw, base, "minimize_to_tray", True)
+    # Close-button behavior. Three-way enum replacing the old boolean,
+    # which was a source of confusion: users expected the X button to
+    # quit unless a download was running, and the old boolean only
+    # offered "always hide" or "always quit". "tray_if_active" is the
+    # middle ground most people want.
+    #
+    # Migration: an old settings file that only has "minimize_to_tray"
+    # maps to "tray_always" (True) or "quit" (False) so existing users
+    # see no behavioral change until they pick a new mode.
+    _close_choices = ("tray_always", "tray_if_active", "quit")
+    _raw_close = raw.get("close_behavior")
+    if _raw_close in _close_choices:
+        validated["close_behavior"] = _raw_close
+    else:
+        # No close_behavior field in the file (or an invalid value) -
+        # derive from the legacy boolean so the migration is lossless.
+        validated["close_behavior"] = (
+            "tray_always" if validated["minimize_to_tray"] else "quit"
+        )
+    # Keep minimize_to_tray in sync with close_behavior. Any code
+    # (including any external script or an older version of this app)
+    # that still reads the legacy key sees the right "close to tray at
+    # all" answer without needing to know about the new enum.
+    validated["minimize_to_tray"] = validated["close_behavior"] != "quit"
     # "" = ask each time; "mkv" = auto-switch container when a WebM
     # output would break thumbnail embedding; "skip" = never switch,
     # just skip the embed for that download. Empty string keeps the
@@ -994,6 +1142,15 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["folder_structure"] = _enum_field(
         raw, base, "folder_structure", FOLDER_STRUCTURE_OPTIONS, FOLDER_STRUCTURE_OPTIONS[0],
     )
+    # Phase 5 item 7: custom folder names for "By type (Videos/Audio)".
+    # sanitize_filename runs at use time (in resolve_download_folder),
+    # so a bad value here can't escape into the filesystem.
+    validated["video_folder_name"] = _str_field(
+        raw, base, "video_folder_name", "Videos", allow_empty=False,
+    )
+    validated["audio_folder_name"] = _str_field(
+        raw, base, "audio_folder_name", "Audio", allow_empty=False,
+    )
     validated["max_concurrent_downloads"] = _int_field(
         raw, base, "max_concurrent_downloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS,
         min_val=MIN_CONCURRENT_DOWNLOADS, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
@@ -1001,6 +1158,87 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["max_concurrent_per_domain"] = _int_field(
         raw, base, "max_concurrent_per_domain", 2,
         min_val=1, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
+    )
+
+    # Phase 5 item 1: bandwidth schedules. Each entry must be a dict
+    # with valid HH:MM start/end and a non-negative int limit_kbps.
+    # Invalid entries are dropped (not raised) so a hand-edited
+    # settings file can't crash startup.
+    raw_schedules = _raw_or_fallback(
+        raw, base, "bandwidth_schedules", [],
+    )
+    clean_schedules: list = []
+    if isinstance(raw_schedules, list):
+        for entry in raw_schedules:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                start = str(entry.get("start", "")).strip()
+                end = str(entry.get("end", "")).strip()
+                limit = int(entry.get("limit_kbps", 0))
+            except (TypeError, ValueError):
+                continue
+            from bandwidth_schedule import _HHMM_RE as _SCHED_RE
+            if not _SCHED_RE.match(start) or not _SCHED_RE.match(end):
+                continue
+            if limit < 0:
+                continue
+            clean_schedules.append({
+                "start": start, "end": end, "limit_kbps": limit,
+            })
+    validated["bandwidth_schedules"] = clean_schedules
+
+    # Phase 5 item 2: per-site speed overrides. Dict of {host: kbps|None}.
+    # None means "explicitly unlimited" for that host. Host strings are
+    # lowercased; invalid values are dropped.
+    raw_site_limits = _raw_or_fallback(
+        raw, base, "per_site_speed_limits", {},
+    )
+    clean_site_limits: dict = {}
+    if isinstance(raw_site_limits, dict):
+        for host, value in raw_site_limits.items():
+            if not isinstance(host, str) or not host.strip():
+                continue
+            host = host.strip().lower().removeprefix("www.").rstrip(".")
+            if not host:
+                continue
+            if value is None:
+                clean_site_limits[host] = None
+                continue
+            try:
+                kbps = int(value)
+            except (TypeError, ValueError):
+                continue
+            if kbps >= 0:
+                clean_site_limits[host] = kbps
+    validated["per_site_speed_limits"] = clean_site_limits
+
+    # Phase 5 item 8: queue completion action + delay.
+    from constants import COMPLETION_ACTIONS, DEFAULT_COMPLETION_ACTION
+    validated["completion_action"] = _enum_field(
+        raw, base, "completion_action",
+        COMPLETION_ACTIONS, DEFAULT_COMPLETION_ACTION,
+    )
+    # Phase 7 item 11: webhook URL + subscribed events.
+    # URL must be empty or start with "https://"; anything else is
+    # dropped, because a plain-http webhook leaks everything it
+    # reports to anyone on the network path. If the user needs to
+    # point at an internal HTTP service, they can set up a local
+    # HTTPS reverse proxy - that's an explicit choice, not a default.
+    _webhook_raw = _str_field(raw, base, "webhook_url", "", allow_empty=True)
+    if _webhook_raw and not _webhook_raw.startswith("https://"):
+        _webhook_raw = ""
+    validated["webhook_url"] = _webhook_raw
+    from constants import WEBHOOK_EVENTS as _WEBHOOK_EVENTS
+    _events_raw = _raw_or_fallback(raw, base, "webhook_events", [])
+    if not isinstance(_events_raw, list):
+        _events_raw = []
+    validated["webhook_events"] = [
+        e for e in _events_raw if isinstance(e, str) and e in _WEBHOOK_EVENTS
+    ]
+    validated["completion_action_delay_seconds"] = _int_field(
+        raw, base, "completion_action_delay_seconds", 60,
+        min_val=10, max_val=600,
     )
     validated["filename_format"] = _enum_field(
         raw, base, "filename_format", FILENAME_FORMAT_OPTIONS, "Title",
@@ -1065,6 +1303,15 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         validated[setting] = _bool_field(raw, base, setting, default)
     validated["retry_delay_seconds"] = _int_field(
         raw, base, "retry_delay_seconds", 5, min_val=1, max_val=3600,
+    )
+    # PART 2: per-site request pacing. Passed straight to yt-dlp's
+    # sleep_interval / max_sleep_interval. Zero means "no artificial
+    # delay" (current behaviour).
+    validated["min_request_interval_ms"] = _int_field(
+        raw, base, "min_request_interval_ms", 0, min_val=0, max_val=60000,
+    )
+    validated["max_request_interval_ms"] = _int_field(
+        raw, base, "max_request_interval_ms", 0, min_val=0, max_val=60000,
     )
     # Item 8: stall detection. Bounded 30..600 s: below 30 s a slow
     # but healthy download would be killed spuriously; above 600 s

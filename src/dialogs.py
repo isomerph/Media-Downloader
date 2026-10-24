@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
     QMessageBox, QFormLayout, QLineEdit, QComboBox, QFileDialog, QScrollArea,
     QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
-    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication, QCheckBox,
+    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication, QCheckBox, QInputDialog,
+    QTabWidget,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -50,6 +51,92 @@ def _muted(text: str = "") -> QLabel:
     lbl.setProperty("role", "muted")
     lbl.setWordWrap(True)
     return lbl
+
+
+# Phase 6 item 1: actionable repair instructions per dependency.
+# Keyed by the name that run_dependency_checks / run_diagnostic_checks
+# puts in each result dict. Shown as an extra line under the failure
+# detail so the user sees *what to do*, not just *what's wrong*.
+_REPAIR_HINTS = {
+    "yt-dlp": (
+        "Update yt-dlp: in a source install run `pip install -U yt-dlp`; "
+        "in a packaged build use Help \u2192 Check for yt-dlp Update. "
+        "This app targets yt-dlp 2024.01.01 or newer."
+    ),
+    "yt-dlp test": (
+        "Update yt-dlp: in a source install run `pip install -U yt-dlp`; "
+        "in a packaged build use Help \u2192 Check for yt-dlp Update. "
+        "This app targets yt-dlp 2024.01.01 or newer."
+    ),
+    "ffmpeg": (
+        "Install FFmpeg 5.0 or newer, then place ffmpeg.exe and "
+        "ffprobe.exe in the app's `bin\\` folder (Windows) or install "
+        "via your package manager (macOS: `brew install ffmpeg`; "
+        "Debian/Ubuntu: `sudo apt install ffmpeg`; Fedora: "
+        "`sudo dnf install ffmpeg`). Windows builds: gyan.dev "
+        "\u2192 release-essentials zip."
+    ),
+    "FFmpeg test": (
+        "Install FFmpeg 5.0 or newer. Windows: gyan.dev "
+        "release-essentials zip, then place ffmpeg.exe and ffprobe.exe "
+        "in `bin\\`. macOS: `brew install ffmpeg`. Debian/Ubuntu: "
+        "`sudo apt install ffmpeg`."
+    ),
+    "FFprobe": (
+        "FFprobe ships with FFmpeg - installing FFmpeg installs it. "
+        "Verify both `ffmpeg.exe` and `ffprobe.exe` are in `bin\\`."
+    ),
+    "FFprobe test": (
+        "FFprobe ships with FFmpeg - installing FFmpeg installs it. "
+        "Verify both `ffmpeg.exe` and `ffprobe.exe` are in `bin\\`."
+    ),
+    "aria2c": (
+        "Optional. Improves speed on plain-file downloads. Download "
+        "from https://aria2.github.io/ and place `aria2c.exe` in "
+        "`bin\\`, or install via `brew install aria2` / "
+        "`apt install aria2`. Everything works without it."
+    ),
+    "aria2c test": (
+        "Optional. Download from https://aria2.github.io/ and place "
+        "`aria2c.exe` in `bin\\`, or install via your package manager."
+    ),
+    "Deno": (
+        "Optional. Needed only for sites that require a JavaScript "
+        "runtime to resolve media URLs. Download from "
+        "https://deno.land/ and place `deno.exe` in `bin\\`."
+    ),
+    "Deno test": (
+        "Optional. Download from https://deno.land/ and place "
+        "`deno.exe` in `bin\\`."
+    ),
+    "Download folder": (
+        "Choose a folder you have write access to via Settings \u2192 "
+        "Downloads \u2192 Default destination."
+    ),
+    "Internet test": (
+        "Check your network connection, VPN, or proxy. If you're "
+        "behind a proxy, set it in Advanced options \u2192 Network."
+    ),
+    "DNS test": (
+        "DNS resolution failed. Try a different DNS resolver "
+        "(1.1.1.1 or 8.8.8.8), or check whether a VPN or corporate "
+        "network is interfering."
+    ),
+    "Website reachability test": (
+        "The test website is unreachable. Check whether the site is "
+        "up, or use a different URL in the test field above."
+    ),
+    "Proxy test": (
+        "The proxy didn't respond. Verify the proxy URL in Advanced "
+        "options \u2192 Network is correct and that the proxy service "
+        "is running."
+    ),
+    "Cookie test": (
+        "The cookies file couldn't be loaded. Re-export it from your "
+        "browser (Netscape format) or use Tools \u2192 Log In & Save "
+        "Cookies for an in-app login."
+    ),
+}
 
 
 def summarize_dependency_results(results: list) -> str:
@@ -198,6 +285,19 @@ class DependencyDialog(QDialog):
             detail.setProperty("role", "muted")
             detail.setWordWrap(True)
             row_layout.addWidget(detail)
+            # Phase 6 item 1: for a failed (non-skipped) dependency,
+            # append actionable repair instructions. Optional-and-
+            # missing dependencies get the hint too, because "this is
+            # optional but here's how to add it" is more useful than a
+            # bare "Optional / Not installed".
+            if not result.get("skipped") and not result["ok"]:
+                hint_text = _REPAIR_HINTS.get(result["name"])
+                if hint_text:
+                    hint = QLabel(hint_text)
+                    hint.setProperty("role", "muted")
+                    hint.setWordWrap(True)
+                    hint.setIndent(16)
+                    row_layout.addWidget(hint)
             self._rows_layout.addWidget(row)
 
         if any_required_missing:
@@ -1522,6 +1622,471 @@ class PlaylistDownloadDialog(QDialog):
 
     def choice(self) -> dict:
         return dict(self._choice)
+
+
+class SearchSitesDialog(QDialog):
+    """Phase 5 item 11: build a yt-dlp search expression.
+
+    yt-dlp accepts "ytsearchN:query" as a pseudo-URL and expands it to
+    a playlist of N search results. The rest of the app treats that
+    playlist the same way as any other - the user clicks Download and
+    gets PlaylistDownloadDialog, which becomes the result picker.
+
+    Only YouTube search is exposed today because ytsearch is
+    YouTube-specific in yt-dlp; other sites have site-specific search
+    extractors but none is universal enough to offer a single "search
+    everywhere" entry.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Search sites", "Dialogs"))
+        self.resize(480, 220)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "Search YouTube for videos and pick which results to queue. "
+            "The results appear as a playlist when you click Download.",
+            "Dialogs",
+        )))
+
+        query_row = QHBoxLayout()
+        query_row.addWidget(QLabel(tr("Search:", "Dialogs")))
+        self.query_edit = QLineEdit()
+        self.query_edit.setPlaceholderText(
+            tr("e.g. nature documentary", "Dialogs"),
+        )
+        query_row.addWidget(self.query_edit, 1)
+        layout.addLayout(query_row)
+
+        count_row = QHBoxLayout()
+        count_row.addWidget(QLabel(tr("Results:", "Dialogs")))
+        self.count_spin = QSpinBox()
+        self.count_spin.setRange(1, 50)
+        self.count_spin.setValue(10)
+        count_row.addWidget(self.count_spin)
+        count_row.addStretch(1)
+        layout.addLayout(count_row)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "Dialogs"))
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+        self.ok_btn = QPushButton(tr("Search", "Dialogs"))
+        self.ok_btn.setProperty("variant", "accent")
+        self.ok_btn.setEnabled(False)
+        self.ok_btn.clicked.connect(self._accept)
+        buttons.addWidget(self.ok_btn)
+        layout.addLayout(buttons)
+        self.query_edit.textChanged.connect(
+            lambda text: self.ok_btn.setEnabled(bool(text.strip()))
+        )
+        self.query_edit.returnPressed.connect(self._accept)
+        self.finished.connect(self.deleteLater)
+
+    def _accept(self) -> None:
+        query = self.query_edit.text().strip()
+        if not query:
+            return
+        count = int(self.count_spin.value())
+        # ytsearch accepts the query directly including spaces; no
+        # encoding needed because the whole pseudo-URL is passed to
+        # yt-dlp as a single string, not parsed as a real URL.
+        self._result = f"ytsearch{count}:{query}"
+        self.accept()
+
+    def result_url(self) -> str:
+        return getattr(self, "_result", "")
+
+
+class BandwidthScheduleDialog(QDialog):
+    """Phase 5 items 1-2 + S2: edit time-of-day speed schedules and
+    per-site speed overrides.
+
+    Two tabs:
+      * **Time-based** — Start / End / Limit rows. The first matching
+        range wins; a range whose end is before its start wraps midnight
+        (22:00 to 06:00 covers 10pm-6am). Empty schedule = manual limit.
+      * **Per-site** — Hostname / Limit rows. A blank Limit inherits
+        the schedule / manual limit; `0` means "unlimited for this
+        host". More specific hostnames win (music.youtube.com beats
+        youtube.com).
+
+    A schedule or per-site change takes effect on the NEXT download
+    that starts; a running download keeps the limit it began with.
+    Documented here rather than silently surprising users who change a
+    limit at 21:59 and expect a running 10-hour download to throttle.
+    """
+
+    def __init__(self, schedules: list, per_site_limits: Optional[dict] = None,
+                 parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Bandwidth schedule", "Dialogs"))
+        self.resize(700, 520)
+
+        self._schedules = [
+            dict(s) for s in (schedules or []) if isinstance(s, dict)
+        ]
+        self._per_site_limits = dict(per_site_limits or {})
+
+        layout = QVBoxLayout(self)
+        self._tabs = QTabWidget()
+        self._tabs.addTab(
+            self._build_schedule_tab(), tr("Time-based", "Dialogs"),
+        )
+        self._tabs.addTab(
+            self._build_per_site_tab(), tr("Per-site", "Dialogs"),
+        )
+        layout.addWidget(self._tabs, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton(tr("Cancel", "Dialogs"))
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        save = QPushButton(tr("Save", "Dialogs"))
+        save.setProperty("variant", "accent")
+        save.clicked.connect(self._save)
+        buttons.addWidget(save)
+        layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
+
+    # ------------------------------------------------------------------
+    # Time-based tab
+    # ------------------------------------------------------------------
+
+    def _build_schedule_tab(self) -> QWidget:
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.addWidget(_muted(tr(
+            "Throttle downloads to a different speed limit during specific "
+            "time ranges. The first matching range wins. A range whose end "
+            "time is earlier than its start wraps midnight (e.g. 22:00 to "
+            "06:00 covers 10pm through 6am). A schedule change takes effect "
+            "on the next download that starts. Leave the list empty to "
+            "always use the manual speed limit.",
+            "Dialogs",
+        )))
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels([
+            tr("Start (HH:MM)", "Dialogs"),
+            tr("End (HH:MM)", "Dialogs"),
+            tr("Limit (KB/s, 0 = unlimited)", "Dialogs"),
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        tab_layout.addWidget(self.table, 1)
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton(tr("Add rule", "Dialogs"))
+        add_btn.clicked.connect(self._add_rule)
+        btn_row.addWidget(add_btn)
+        remove_btn = QPushButton(tr("Remove selected", "Dialogs"))
+        remove_btn.clicked.connect(self._remove_selected)
+        btn_row.addWidget(remove_btn)
+        btn_row.addStretch(1)
+        tab_layout.addLayout(btn_row)
+        self._refresh_table()
+        return tab
+
+    def _refresh_table(self) -> None:
+        self.table.setRowCount(len(self._schedules))
+        for row, sched in enumerate(self._schedules):
+            self.table.setItem(row, 0, QTableWidgetItem(sched.get("start", "")))
+            self.table.setItem(row, 1, QTableWidgetItem(sched.get("end", "")))
+            self.table.setItem(row, 2, QTableWidgetItem(str(sched.get("limit_kbps", 0))))
+
+    def _add_rule(self) -> None:
+        self._schedules.append({"start": "22:00", "end": "06:00", "limit_kbps": 500})
+        self._refresh_table()
+
+    def _remove_selected(self) -> None:
+        rows = sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True)
+        for row in rows:
+            if 0 <= row < len(self._schedules):
+                del self._schedules[row]
+        self._refresh_table()
+
+    # ------------------------------------------------------------------
+    # Per-site tab
+    # ------------------------------------------------------------------
+
+    def _build_per_site_tab(self) -> QWidget:
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.addWidget(_muted(tr(
+            "Override the speed limit for specific hosts. More specific "
+            "hostnames win (music.youtube.com beats youtube.com). A blank "
+            "Limit means \"use the schedule or manual limit\"; 0 means "
+            "\"unlimited for this host specifically\". Changes apply to "
+            "downloads that start after saving - running downloads keep "
+            "their current limit.",
+            "Dialogs",
+        )))
+        self.site_table = QTableWidget(0, 2)
+        self.site_table.setHorizontalHeaderLabels([
+            tr("Hostname", "Dialogs"),
+            tr("Limit (KB/s, blank = inherit, 0 = unlimited)", "Dialogs"),
+        ])
+        self.site_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.site_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.site_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.site_table.setAlternatingRowColors(True)
+        tab_layout.addWidget(self.site_table, 1)
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton(tr("Add host", "Dialogs"))
+        add_btn.clicked.connect(self._add_site)
+        btn_row.addWidget(add_btn)
+        remove_btn = QPushButton(tr("Remove selected", "Dialogs"))
+        remove_btn.clicked.connect(self._remove_site)
+        btn_row.addWidget(remove_btn)
+        btn_row.addStretch(1)
+        tab_layout.addLayout(btn_row)
+        self._refresh_site_table()
+        return tab
+
+    def _refresh_site_table(self) -> None:
+        self.site_table.setRowCount(len(self._per_site_limits))
+        for row, (host, value) in enumerate(sorted(self._per_site_limits.items())):
+            self.site_table.setItem(row, 0, QTableWidgetItem(host))
+            self.site_table.setItem(
+                row, 1,
+                QTableWidgetItem("" if value is None else str(value)),
+            )
+
+    def _add_site(self) -> None:
+        host, ok = QInputDialog.getText(
+            self, tr("Add host", "Dialogs"),
+            tr("Hostname (e.g. youtube.com):", "Dialogs"),
+        )
+        host = (host or "").strip().lower().removeprefix("www.").rstrip(".")
+        if not ok or not host:
+            return
+        self._per_site_limits[host] = 0
+        self._refresh_site_table()
+
+    def _remove_site(self) -> None:
+        rows = sorted(
+            {index.row() for index in self.site_table.selectedIndexes()},
+            reverse=True,
+        )
+        for row in rows:
+            if 0 <= row < self.site_table.rowCount():
+                item = self.site_table.item(row, 0)
+                if item is not None:
+                    self._per_site_limits.pop(item.text(), None)
+        self._refresh_site_table()
+
+    # ------------------------------------------------------------------
+    # Save
+    # ------------------------------------------------------------------
+
+    def _save(self) -> None:
+        from bandwidth_schedule import _HHMM_RE
+
+        # -- Validate time-based tab -------------------------------------
+        result_schedules = []
+        for row in range(self.table.rowCount()):
+            start_item = self.table.item(row, 0)
+            end_item = self.table.item(row, 1)
+            limit_item = self.table.item(row, 2)
+            start = (start_item.text() if start_item else "").strip()
+            end = (end_item.text() if end_item else "").strip()
+            limit_text = (limit_item.text() if limit_item else "0").strip()
+            if not _HHMM_RE.match(start) or not _HHMM_RE.match(end):
+                QMessageBox.warning(
+                    self, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: times must be HH:MM (24-hour).",
+                       "Dialogs").format(row=row + 1),
+                )
+                return
+            try:
+                kbps = int(limit_text or "0")
+            except ValueError:
+                QMessageBox.warning(
+                    self, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: limit must be a whole number.",
+                       "Dialogs").format(row=row + 1),
+                )
+                return
+            if kbps < 0:
+                QMessageBox.warning(
+                    self, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: limit must be zero or greater.",
+                       "Dialogs").format(row=row + 1),
+                )
+                return
+            result_schedules.append({"start": start, "end": end, "limit_kbps": kbps})
+
+        # -- Validate per-site tab ---------------------------------------
+        result_limits = {}
+        for row in range(self.site_table.rowCount()):
+            host_item = self.site_table.item(row, 0)
+            limit_item = self.site_table.item(row, 1)
+            host = (host_item.text() if host_item else "").strip().lower()
+            if not host:
+                continue
+            host = host.removeprefix("www.").rstrip(".")
+            if not host:
+                continue
+            limit_text = (limit_item.text() if limit_item else "").strip()
+            if not limit_text:
+                # Blank means "inherit" (no per-site override), per the
+                # dialog's own help text. Do not store a None placeholder:
+                # None is what made per_site_limit treat this host as
+                # "matched, unlimited" and silently bypass both the
+                # bandwidth schedule and the manual limit.
+                continue
+            try:
+                kbps = int(limit_text)
+            except ValueError:
+                QMessageBox.warning(
+                    self, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Per-site row {row}: limit must be a whole number "
+                       "(or blank to inherit).", "Dialogs").format(row=row + 1),
+                )
+                return
+            if kbps < 0:
+                QMessageBox.warning(
+                    self, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Per-site row {row}: limit must be zero or greater.",
+                       "Dialogs").format(row=row + 1),
+                )
+                return
+            result_limits[host] = kbps
+
+        self._schedules = result_schedules
+        self._per_site_limits = result_limits
+        self.accept()
+
+    def result_schedules(self) -> list:
+        return list(self._schedules)
+
+    def result_per_site_limits(self) -> dict:
+        return dict(self._per_site_limits)
+
+
+class SiteProfilesDialog(QDialog):
+    """Item 50: manage hostname -> download profile mappings.
+
+    A site profile is applied automatically when a URL from its host
+    is queued, so a user can, e.g., set "archive MKV + subtitles" as
+    the default for youtube.com and "phone MP4" for tiktok.com without
+    changing the panel every time.
+
+    The dialog is deliberately simple: it edits the raw mapping. The
+    "Default for site..." button on the Download page saves the
+    currently-selected profile for the currently-selected link's host
+    without opening this dialog - this one is for reviewing or
+    cleaning up entries later.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Site Profiles", "Dialogs"))
+        self.resize(560, 420)
+
+        # Item 50 lives in site_profiles.py; imported here so
+        # constants.SITE_PROFILES_PATH is only read when the dialog
+        # actually opens (matches the pattern used by CookieProfilesDialog).
+        from site_profiles import load_site_profiles, save_site_profiles
+        self._load = load_site_profiles
+        self._save = save_site_profiles
+        self.profiles = self._load()
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(_muted(tr(
+            "When a link from one of these hosts is queued, its profile's "
+            "settings are applied to that download. Hostnames match "
+            "subdomains automatically (a \"youtube.com\" entry also "
+            "matches \"www.youtube.com\" and \"music.youtube.com\").",
+            "Dialogs",
+        )))
+
+        self.list_widget = QListWidget()
+        layout.addWidget(self.list_widget, 1)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton(tr("Add...", "Dialogs"))
+        add_btn.clicked.connect(self._add)
+        btn_row.addWidget(add_btn)
+        remove_btn = QPushButton(tr("Remove", "Dialogs"))
+        remove_btn.setProperty("variant", "danger")
+        remove_btn.clicked.connect(self._remove_selected)
+        btn_row.addWidget(remove_btn)
+        btn_row.addStretch(1)
+        close_btn = QPushButton(tr("Close", "Dialogs"))
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+        self._refresh_list()
+        self.finished.connect(self.deleteLater)
+
+    def _refresh_list(self) -> None:
+        from persistence import load_download_profiles
+        from constants import BUILTIN_DOWNLOAD_PROFILES
+        self.list_widget.clear()
+        user_profiles = {p["id"]: p["name"] for p in load_download_profiles()}
+        for host in sorted(self.profiles.keys()):
+            profile_id = self.profiles[host]
+            if profile_id.startswith("builtin:"):
+                builtin = BUILTIN_DOWNLOAD_PROFILES.get(profile_id.split(":", 1)[1])
+                profile_name = builtin["name"] if builtin else f"(missing built-in {profile_id})"
+            else:
+                profile_name = user_profiles.get(profile_id, f"(missing profile {profile_id})")
+            item = QListWidgetItem(f"{host}  \u2192  {profile_name}")
+            item.setData(Qt.UserRole, host)
+            self.list_widget.addItem(item)
+
+    def _add(self) -> None:
+        from persistence import load_download_profiles
+        from constants import BUILTIN_DOWNLOAD_PROFILES
+        host, ok = QInputDialog.getText(
+            self, tr("Add Site Profile", "Dialogs"),
+            tr("Hostname (e.g. youtube.com):", "Dialogs"),
+        )
+        host = (host or "").strip().lower().removeprefix("www.").rstrip(".")
+        if not ok or not host:
+            return
+        choices = []
+        for pid, profile in BUILTIN_DOWNLOAD_PROFILES.items():
+            choices.append((f"{profile['name']} (built-in)", f"builtin:{pid}"))
+        for profile in load_download_profiles():
+            choices.append((profile["name"], profile["id"]))
+        if not choices:
+            QMessageBox.information(
+                self, tr("Add Site Profile", "Dialogs"),
+                tr("No download profiles exist yet. Save one from the "
+                   "Download page's \"Save profile...\" button first.",
+                   "Dialogs"),
+            )
+            return
+        labels = [c[0] for c in choices]
+        label, ok = QInputDialog.getItem(
+            self, tr("Add Site Profile", "Dialogs"),
+            tr("Profile for {host}:", "Dialogs").format(host=host),
+            labels, 0, False,
+        )
+        if not ok:
+            return
+        idx = labels.index(label)
+        self.profiles[host] = choices[idx][1]
+        self._save(self.profiles)
+        self._refresh_list()
+
+    def _remove_selected(self) -> None:
+        item = self.list_widget.currentItem()
+        if item is None:
+            return
+        host = item.data(Qt.UserRole)
+        if host in self.profiles:
+            del self.profiles[host]
+            self._save(self.profiles)
+            self._refresh_list()
 
 
 class SubtitleLanguagesDialog(QDialog):

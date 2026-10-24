@@ -77,14 +77,20 @@ def _status_display(item: dict) -> str:
             seconds = override[1]
             return tr("Retry in {seconds:.0f}s", "QueueWidget").format(seconds=seconds)
         return str(override)
+    # Item 7: each status carries a glyph prefix so a colour-blind user
+    # can tell states apart without relying on the QSS's border colour
+    # alone. The glyphs were chosen to be visually distinct in shape
+    # (circle, chevron, half-moon, pause bars, check, cross, X) so they
+    # remain distinguishable at a glance even in greyscale. Colour +
+    # glyph + text - three redundant signals.
     return {
-        "Queued": tr("Queued", "QueueWidget"),
-        "Downloading": tr("Downloading", "QueueWidget"),
-        "Verifying": tr("Verifying file...", "QueueWidget"),
-        "Paused": tr("Paused", "QueueWidget"),
-        "Done": tr("Done", "QueueWidget"),
-        "Failed": tr("Failed", "QueueWidget"),
-        "Canceled": tr("Canceled", "QueueWidget"),
+        "Queued": "\u25cb " + tr("Queued", "QueueWidget"),
+        "Downloading": "\u25bc " + tr("Downloading", "QueueWidget"),
+        "Verifying": "\u25d0 " + tr("Verifying file...", "QueueWidget"),
+        "Paused": "\u23f8 " + tr("Paused", "QueueWidget"),
+        "Done": "\u2713 " + tr("Done", "QueueWidget"),
+        "Failed": "\u2717 " + tr("Failed", "QueueWidget"),
+        "Canceled": "\u2715 " + tr("Canceled", "QueueWidget"),
     }.get(item["status"], item["status"])
 
 
@@ -235,6 +241,35 @@ class QueueItemCard(QFrame):
         if item.get("format_warning"):
             meta_parts.append(f"\u26a0 {item['format_warning']}")
         if status in ("Downloading", "Verifying"):
+            # Byte progress: "downloaded / total". This is what answers
+            # "how much has been downloaded" and "what's the file size"
+            # - neither was visible on the card before, only speed and
+            # ETA and percentage, none of which tells the user how much
+            # data has actually arrived.
+            #
+            # Fallback chain, in order:
+            #   * during Downloading: downloaded_bytes / total_bytes
+            #   * during Verifying:   final_downloaded_bytes /
+            #                         file_size_bytes (the *_bytes
+            #                         fields are moved to final_* by
+            #                         _on_finished when the attempt
+            #                         ends; file_size_bytes is set by
+            #                         _on_file_ready on the same tick)
+            # format_bytes_progress() itself returns "" for the "nothing
+            # has arrived yet" and "total unknown" cases, so a live
+            # stream with no size simply doesn't show the byte fragment
+            # rather than showing a misleading "0 B / Unknown".
+            downloaded = (
+                item.get("downloaded_bytes")
+                or item.get("final_downloaded_bytes")
+            )
+            total = (
+                item.get("total_bytes")
+                or item.get("file_size_bytes")
+            )
+            bytes_text = format_bytes_progress(downloaded, total)
+            if bytes_text:
+                meta_parts.append(bytes_text)
             speed = item.get("speed")
             if speed:
                 meta_parts.append(format_speed(speed))
@@ -521,6 +556,7 @@ class QueueWidget(QWidget):
         self.concurrency_spin.setValue(2)
         self.concurrency_spin.setFixedWidth(56)
         self.concurrency_spin.setToolTip(tr("How many downloads may run at once", "QueueWidget"))
+        self.concurrency_spin.setAccessibleName(tr("Parallel downloads limit", "QueueWidget"))
         self.concurrency_spin.valueChanged.connect(self.manager.set_max_concurrent)
         toolbar.addWidget(self.concurrency_spin)
 
@@ -530,6 +566,7 @@ class QueueWidget(QWidget):
         self.per_domain_spin.setValue(2)
         self.per_domain_spin.setFixedWidth(56)
         self.per_domain_spin.setToolTip(tr("Maximum simultaneous downloads from the same website", "QueueWidget"))
+        self.per_domain_spin.setAccessibleName(tr("Site concurrency limit", "QueueWidget"))
         self.per_domain_spin.valueChanged.connect(self.manager.set_max_concurrent_per_domain)
         toolbar.addWidget(self.per_domain_spin)
 
@@ -693,6 +730,7 @@ class QueueWidget(QWidget):
         filter_row.addWidget(QLabel(tr("Filter:", "QueueWidget")))
         self.filter_edit = QLineEdit()
         self.filter_edit.setToolTip(tr("Filter by title or URL", "QueueWidget"))
+        self.filter_edit.setAccessibleName(tr("Filter queue by title or URL", "QueueWidget"))
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
         self._filter_timer.timeout.connect(self._apply_filter)
@@ -727,12 +765,20 @@ class QueueWidget(QWidget):
         self._cards_layout.addStretch(1)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(6)
+        self.tree.setColumnCount(7)
         self.tree.setHeaderLabels([
             tr(h, "QueueWidget")
-            for h in ["Title / URL", "Status", "Priority", "Progress", "Speed", "ETA"]
+            for h in [
+                "Title / URL", "Status", "Priority", "Progress",
+                "Size", "Speed", "ETA",
+            ]
         ])
         self.tree.setColumnWidth(0, 320)
+        # Size column: "downloaded / total" while downloading, final
+        # file size when done, dash otherwise. The widest realistic
+        # value is something like "1.2 GB / 3.4 GB", so 130px keeps
+        # the numbers readable without truncation on any platform.
+        self.tree.setColumnWidth(4, 130)
         self.tree.setAlternatingRowColors(True)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_context_menu)
@@ -1146,11 +1192,36 @@ class QueueWidget(QWidget):
     def _status_row_values(self, item: dict) -> tuple:
         status_text = _status_display(item)
         site = item.get("website") or "Unknown site"
+        status = item.get("status", "")
+        # Size column: the "file size / how much downloaded" info the
+        # tree used to omit entirely. Ordering matches _item_detail_text
+        # so the two surfaces read the same way:
+        #   Done       -> file_size_bytes
+        #   else       -> downloaded_bytes / total_bytes (falling back
+        #                 to final_* / file_size_bytes after the
+        #                 attempt ends, e.g. during Verifying)
+        #   nothing    -> em dash
+        if status == "Done":
+            size_text = (
+                format_size(item["file_size_bytes"])
+                if item.get("file_size_bytes") else "\u2014"
+            )
+        else:
+            downloaded = (
+                item.get("downloaded_bytes")
+                or item.get("final_downloaded_bytes")
+            )
+            total = (
+                item.get("total_bytes")
+                or item.get("file_size_bytes")
+            )
+            size_text = format_bytes_progress(downloaded, total) or "\u2014"
         return (
             f"{item['title']}\n{site}",
             status_text,
             _priority_display(item.get("priority", "Normal")),
-            "",
+            "",  # Progress column - replaced by the bar widget below
+            size_text,  # NEW: Size column
             format_speed(item.get("speed")),
             format_eta(item.get("eta")),
         )
@@ -1385,6 +1456,20 @@ class QueueWidget(QWidget):
         text = tr("Overall: {done}/{total} done", "QueueWidget").format(done=p['done'], total=p['total'])
         if p["downloading"]:
             text += tr(" \u2022 {active} active", "QueueWidget").format(active=p['downloading'])
+        # PART 2: remaining bytes across all in-flight downloads.
+        # total_bytes - downloaded_bytes is a lower bound for the
+        # still-in-flight items; queued items contribute nothing
+        # because their size isn't known until they start.
+        remaining_bytes = sum(
+            max(0, (item.get("total_bytes") or 0) - (item.get("downloaded_bytes") or 0))
+            for item in self.manager.queue_items.values()
+            if item.get("status") in ("Downloading", "Verifying")
+            and item.get("total_bytes")
+        )
+        if remaining_bytes > 0:
+            text += tr(" \u2022 {size} left", "QueueWidget").format(
+                size=format_size(remaining_bytes),
+            )
         total_eta = self.manager.queue_total_eta()
         if total_eta is not None:
             text += tr(" \u2022 Queue ETA ~{eta}", "QueueWidget").format(eta=format_eta(total_eta))
@@ -1839,6 +1924,16 @@ class QueueWidget(QWidget):
         elif status in ("Failed", "Canceled"):
             menu.addAction(tr("Restart", "QueueWidget"), lambda: self._restart_item(item_id))
             menu.addAction(tr("Retry", "QueueWidget"), lambda: self.manager.retry_item(item_id))
+            # Item 14: even a failed item has a URL worth copying -
+            # whether to open it in a browser, share it, or paste it
+            # somewhere else to retry manually. Previously only Done
+            # items exposed Copy URL, which was inconsistent (history
+            # cards expose it on every entry regardless of status).
+            if item.get("url"):
+                menu.addAction(
+                    tr("Copy URL", "QueueWidget"),
+                    lambda u=item["url"]: self._copy_to_clipboard(u),
+                )
             # M9: a Failed row with an auto-retry timer armed offers
             # "Cancel Retry" - picking it kills the timer and removes
             # the row, so the pending auto-retry can't resurrect it.
