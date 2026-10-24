@@ -3446,6 +3446,35 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     encoding="utf-8", errors="replace", timeout=2,
                 )
                 return "dark" in result.stdout.lower()
+            if system == "Linux":
+                # GNOME 42+ / KDE 5.24+ expose a color-scheme hint.
+                # gsettings covers GNOME (and KDE if the shim is
+                # installed); kreadconfig6 is the KDE-native query.
+                import subprocess
+                try:
+                    result = subprocess.run(
+                        ["gsettings", "get",
+                         "org.gnome.desktop.interface", "color-scheme"],
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=2,
+                    )
+                    text = (result.stdout or "").lower()
+                    if "dark" in text:
+                        return True
+                    if "light" in text or "default" in text:
+                        return False
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+                try:
+                    result = subprocess.run(
+                        ["kreadconfig6", "--group", "General",
+                         "--key", "ColorScheme"],
+                        capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=2,
+                    )
+                    return "dark" in (result.stdout or "").lower()
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
         except Exception:
             pass
         return self.dark_mode
@@ -5079,7 +5108,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 elif system == "Darwin":
                     _sp.Popen(["pmset", "sleepnow"])
                 else:
-                    _sp.Popen(["systemctl", "suspend"])
+                    # Linux: loginctl first (no root needed for the
+                    # logged-in user), systemctl as fallback.
+                    try:
+                        _sp.Popen(["loginctl", "suspend"])
+                    except FileNotFoundError:
+                        _sp.Popen(["systemctl", "suspend"])
                 self.log(f"Completion action: sleep ({system})")
             else:  # shutdown
                 if system == "Windows":
@@ -5090,7 +5124,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                         'tell app "System Events" to shut down',
                     ])
                 else:
-                    _sp.Popen(["systemctl", "poweroff"])
+                    try:
+                        _sp.Popen(["loginctl", "poweroff"])
+                    except FileNotFoundError:
+                        _sp.Popen(["systemctl", "poweroff"])
                 self.log(f"Completion action: shutdown ({system})")
         except (OSError, FileNotFoundError) as exc:
             self.log(f"Completion action failed: {exc}")

@@ -37,8 +37,16 @@ atexit.register(shutil.rmtree, str(_ASSET_ROOT), ignore_errors=True)
 
 
 def _font_family() -> str:
-    # Qt/Fontconfig falls back through this list on whatever platform is running.
-    return '"Segoe UI Variable Text", "Segoe UI", "SF Pro Text", Inter, "Noto Sans", sans-serif'
+    # Qt/Fontconfig falls back through this list on whatever platform
+    # is running. Windows, macOS, and the three common Linux defaults
+    # (Ubuntu, Cantarell, DejaVu) are all covered before falling back
+    # to the font-agnostic `sans-serif`.
+    return (
+        '"Segoe UI Variable Text", "Segoe UI", '
+        '"SF Pro Text", Inter, '
+        '"Ubuntu", "Cantarell", "DejaVu Sans", '
+        '"Noto Sans", sans-serif'
+    )
 
 
 def _mix(foreground: str, background: str, amount: float) -> str:

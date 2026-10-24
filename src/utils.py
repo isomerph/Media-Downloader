@@ -1965,6 +1965,17 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
                 try:
                     with zf.open(name) as src, open(dest, "wb") as out:
                         shutil.copyfileobj(src, out)
+                    # Linux: preserve the executable bit from the zip
+                    # entry's Unix mode. Without this, a frozen build's
+                    # own ELF/binary loses +x and won't relaunch after
+                    # the update. On Windows this is a no-op.
+                    if platform.system() != "Windows":
+                        _mode = zf.getinfo(name).external_attr >> 16
+                        if _mode & 0o111:
+                            try:
+                                os.chmod(dest, _mode & 0o777)
+                            except OSError:
+                                pass
                 except (PermissionError, OSError):
                     # File is locked (typically the running app's own
                     # executable/script). Stage the new content next to

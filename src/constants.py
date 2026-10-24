@@ -5,6 +5,7 @@ This module has zero UI dependencies (no tkinter, no PySide6) so it is
 identical in spirit to the original Tkinter app's top-of-file constants.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -61,6 +62,13 @@ def _resolve_app_data_dir() -> Path:
             return exe_dir / "data"
     except OSError:
         pass
+    # Linux: honour XDG_CONFIG_HOME (usually ~/.config). Windows and
+    # macOS keep the current $HOME-based layout so existing users'
+    # files stay where they are.
+    if sys.platform.startswith("linux"):
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg) if xdg else Path.home() / ".config"
+        return base / "mdu"
     return Path.home()
 
 

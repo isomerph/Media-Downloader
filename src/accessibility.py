@@ -45,21 +45,47 @@ def reduced_motion_enabled() -> bool:
             return _windows_reduced_motion()
         if system == "Darwin":
             return _macos_reduced_motion()
+        if system == "Linux":
+            return _linux_reduced_motion()
     except Exception:  # noqa: BLE001
         pass
     return False
 
-
 def high_contrast_enabled() -> bool:
-    """True if the OS is running a high-contrast theme. Only Windows
-    exposes a queryable flag; macOS and Linux don't have an equivalent
-    that's reliably readable from a GUI process."""
-    if platform.system() != "Windows":
-        return False
-    try:
-        return _windows_high_contrast()
-    except Exception:  # noqa: BLE001
-        return False
+    """True if the OS is running a high-contrast theme.
+
+    Windows: SPI_GETHIGHCONTRAST (authoritative).
+    Linux: gsettings high-contrast flag + GTK theme name lookup.
+    macOS: no reliable query — returns False."""
+    system = platform.system()
+    if system == "Windows":
+        try:
+            return _windows_high_contrast()
+        except Exception:  # noqa: BLE001
+            return False
+    if system == "Linux":
+        return _linux_high_contrast()
+    return False
+
+
+def _linux_high_contrast() -> bool:
+    import subprocess
+    for cmd, needle in (
+        (["gsettings", "get",
+          "org.gnome.desktop.a11y.interface", "high-contrast"], "true"),
+        (["gsettings", "get",
+          "org.gnome.desktop.interface", "gtk-theme"], "highcontrast"),
+    ):
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=2,
+            )
+            if needle in (result.stdout or "").lower():
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return False
 
 
 # ----------------------------------------------------------------------
@@ -117,6 +143,24 @@ def _macos_reduced_motion() -> bool:
     )
     return "1" in (result.stdout or "")
 
+def _linux_reduced_motion() -> bool:
+    """Linux reduced-motion check via gsettings.
+
+    Works on GNOME-based desktops (Ubuntu, Fedora Workstation, Pop!).
+    Returns False on non-GNOME systems, which is the same degraded
+    behaviour as the Windows-only path had before this fix — better
+    than crashing."""
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["gsettings", "get",
+             "org.gnome.desktop.a11y.interface", "reduce-animation"],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=2,
+        )
+        return "true" in (result.stdout or "").lower()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 def _windows_high_contrast() -> bool:
     class HIGHCONTRASTW(ctypes.Structure):
