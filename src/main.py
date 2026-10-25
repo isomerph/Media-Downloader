@@ -1370,7 +1370,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             return
         default_name = (
             f"mdu-diagnostics-"
-            f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+            f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
         )
         path, _ = QFileDialog.getSaveFileName(
             self, tr("Save diagnostic bundle", "MainWindow"),
@@ -1999,7 +1999,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if ts is None:
             return
         try:
-            when = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts > 0 else ""
+            when = (
+                datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+                if ts > 0 else ""
+            )
         except (OSError, ValueError, OverflowError):
             when = ""
         restored = len(self.queue_manager.queue_items)

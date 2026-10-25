@@ -73,7 +73,35 @@ def _resolve_app_data_dir() -> Path:
 
 
 APP_DATA_DIR = _resolve_app_data_dir()
-IS_PORTABLE = APP_DATA_DIR != Path.home()
+
+
+def _is_portable() -> bool:
+    """True only when a `portable.flag` file sits next to the executable
+    (frozen build) or the project root (source run).
+
+    This is the authoritative test. The previous shortcut
+    (`APP_DATA_DIR != Path.home()`) was a proxy for "we didn't take the
+    non-portable branch", which was valid only while the non-portable
+    branch returned `Path.home()` and nothing else. Adding the XDG path
+    for Linux broke that invariant: every Linux user with a non-portable
+    install now has `APP_DATA_DIR == ~/.config/mdu`, which is not
+    `Path.home()`, so the shortcut reported portable mode as True on
+    machines that never had a portable.flag.
+
+    Checking the flag file itself is what the flag means and is immune
+    to future changes to where the *non-portable* data directory lives
+    (XDG, OS-specific Application Support, etc.)."""
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+    else:
+        exe_dir = Path(__file__).resolve().parent.parent
+    try:
+        return (exe_dir / "portable.flag").is_file()
+    except OSError:
+        return False
+
+
+IS_PORTABLE = _is_portable()
 
 CONFIG_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.json"
 CONFIG_BACKUP_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.backup.json"
