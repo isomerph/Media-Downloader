@@ -200,13 +200,22 @@ class LoginBrowserDialog(QDialog):
     def closeEvent(self, event) -> None:
         """M16: clear the profile's cookies when the dialog closes.
 
-        The profile is off-the-record so its cookies are discarded when
-        the profile is destroyed - but destruction timing isn't fully
-        deterministic (the QWebEnginePage can hold a reference). Calling
-        deleteAllCookies() explicitly guarantees the discard happens on
-        close rather than at some later Qt cleanup point. Any cookies
-        the user wanted to keep have already been serialised to a
-        cookie profile by _save_as_profile."""
+        Also fixes the "Release of profile requested but WebEnginePage
+        still not deleted" warning: Python's GC doesn't respect Qt's
+        page-before-profile destruction order, so the page must be
+        deleted explicitly here, before the dialog (and its profile)
+        goes away. Without this, closing the login browser prints the
+        warning and can leave orphaned Chromium processes."""
+        # 1. Delete the page FIRST. This is what Qt requires: the page
+        #    holds a reference to the profile, so the profile must
+        #    outlive the page.
+        try:
+            if getattr(self, "page", None) is not None:
+                self.page.deleteLater()
+                self.page = None
+        except (AttributeError, RuntimeError):
+            pass
+        # 2. Then clear cookies (the page is gone, so this is safe).
         try:
             self._qt_profile.cookieStore().deleteAllCookies()
         except (AttributeError, RuntimeError):

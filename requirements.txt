@@ -1,4 +1,5 @@
-PySide6==6.11.2
-yt-dlp==2026.8.19
-mutagen==1.48.1
-plyer==2.1.0
+PySide6>=6.11.2
+yt-dlp>=2026.8.19
+mutagen>=1.48.1
+plyer>=2.1.0
+curl-cffi
