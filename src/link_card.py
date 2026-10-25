@@ -101,6 +101,15 @@ class LinkCard(QFrame):
         self.format_label.setVisible(False)
         text_column.addWidget(self.format_label, 0, Qt.AlignLeft)
 
+        # C3 (from PART 2): warning chip row. Always constructed, so
+        # set_result(..., warnings=...) can just set text + visibility;
+        # no lazy widget creation.
+        self.warning_label = QLabel("")
+        self.warning_label.setProperty("role", "chip")
+        self.warning_label.setWordWrap(True)
+        self.warning_label.setVisible(False)
+        text_column.addWidget(self.warning_label, 0, Qt.AlignLeft)
+
         text_column.addStretch(1)
         layout.addLayout(text_column, 1)
 
@@ -141,42 +150,22 @@ class LinkCard(QFrame):
         self.more_info_btn.setVisible(False)
 
     def set_warnings(self, warnings: list) -> None:
-        """Render or refresh the warning chip row (PART 2)."""
-        # Lazy: the chip row lives in the text column, but its widget
-        # is only created the first time a warning is present. This
-        # keeps the card's construction path untouched for the common
-        # no-warning case.
-        if not hasattr(self, "_warning_label"):
-            layout = self.title_label.parentWidget().layout() if False else None
-            from PySide6.QtWidgets import QLabel as _QLabel
-            self._warning_label = _QLabel()
-            self._warning_label.setProperty("role", "chip")
-            self._warning_label.setWordWrap(True)
-            # Insert directly under the format chip.
-            text_column = self.format_label.parentWidget()
-            _ = text_column  # not reliable; fall back to layout insert
-            try:
-                # The card's text column is a QVBoxLayout attached to
-                # an unnamed QWidget. Locate it by walking up from
-                # format_label, which is always in that column.
-                container = self.format_label.parent()
-                vbox = container.layout()
-                if vbox is not None:
-                    idx = vbox.indexOf(self.format_label)
-                    vbox.insertWidget(idx + 1, self._warning_label)
-                else:
-                    # Very defensive: format_label has no layout parent
-                    # (shouldn't happen with current construction). Put
-                    # the label wherever Qt allows.
-                    self._warning_label.setParent(self)
-            except (AttributeError, RuntimeError):
-                pass
-        self._warning_label.setText("  ·  ".join(warnings))
-        self._warning_label.setVisible(True)
+        """Render or refresh the warning chip row (PART 2).
+
+        Uses the self.warning_label created in __init__ - no lazy
+        creation, no layout surgery. The label already sits in the
+        text column immediately below the format chip, so this is
+        purely a text-and-visibility update.
+        """
+        if not warnings:
+            self.clear_warnings()
+            return
+        self.warning_label.setText("  ·  ".join(warnings))
+        self.warning_label.setVisible(True)
 
     def clear_warnings(self) -> None:
-        if hasattr(self, "_warning_label"):
-            self._warning_label.setVisible(False)
+        self.warning_label.setVisible(False)
+        self.warning_label.setText("")
 
     def set_result(self, result: Optional[dict], format_summary: str = "",
                    warnings: Optional[list] = None) -> None:
@@ -196,6 +185,7 @@ class LinkCard(QFrame):
             message = (result or {}).get("error", "") or tr("Unknown error", "LinkCard")
             self.meta_label.setText(message)
             self.format_label.setVisible(False)
+            self.clear_warnings()
             self.change_btn.setVisible(False)
             self.more_info_btn.setVisible(False)
             return

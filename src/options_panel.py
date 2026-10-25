@@ -1207,7 +1207,7 @@ class OptionsPanel(QGroupBox):
         """Item 8: timeout in seconds for stall detection."""
         return self.stall_timeout_spin.value()
 
-    # PART 2
+    # PART 2: per-site request pacing.
     def min_request_interval_ms(self) -> int:
         return self.min_request_interval_spin.value()
 
@@ -1357,6 +1357,12 @@ class OptionsPanel(QGroupBox):
         self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
         self.retry_delay_spin.setValue(s.get("retry_delay_seconds", 5))
         self.stall_timeout_spin.setValue(int(s.get("stall_timeout_seconds", 90) or 90))
+        self.min_request_interval_spin.setValue(
+            int(s.get("min_request_interval_ms", 0) or 0)
+        )
+        self.max_request_interval_spin.setValue(
+            int(s.get("max_request_interval_ms", 0) or 0)
+        )
         # PART 2: per-site request pacing.
         self.min_request_interval_spin.setValue(
             int(s.get("min_request_interval_ms", 0) or 0)
@@ -1459,6 +1465,8 @@ class OptionsPanel(QGroupBox):
             "source_address": self.source_address(),
             "max_retries": self.max_retries(),
             "stall_timeout_seconds": self.stall_timeout_seconds(),
+            "min_request_interval_ms": self.min_request_interval_ms(),
+            "max_request_interval_ms": self.max_request_interval_ms(),
             "min_request_interval_ms": self.min_request_interval_ms(),
             "max_request_interval_ms": self.max_request_interval_ms(),
             **self.retry_policy(),

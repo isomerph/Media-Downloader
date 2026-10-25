@@ -1451,3 +1451,93 @@ def _default_category_folder(category: str) -> str:
 
 def save_settings(data: dict) -> bool:
     return _atomic_write_json(CONFIG_PATH, data)
+
+def migrate_linux_legacy_data() -> list:
+    """C4: one-shot migration of Linux data files from ~ to ~/.config/mdu.
+
+    Before this function existed, the app wrote state directly in the
+    user's home folder (~). When the Linux layout moved to
+    ~/.config/mdu (or $XDG_CONFIG_HOME/mdu), nothing copied the old
+    files, so an existing user saw an empty app on first launch after
+    the update.
+
+    Copies every legacy state file/dir into the new location, but only
+    if that file doesn't already exist there. Running twice is safe.
+    Old files are left in place (a future "reset to defaults" could
+    use them; deleting them would destroy a user's only copy).
+
+    Returns a list of migrated names for logging / user notification.
+    Empty list = nothing to do (not Linux, portable mode, or the new
+    location already has a settings file).
+    """
+    import sys
+    if not sys.platform.startswith("linux"):
+        return []
+    from constants import APP_DATA_DIR, IS_PORTABLE
+    if IS_PORTABLE:
+        return []
+    old_dir = Path.home()
+    new_dir = APP_DATA_DIR
+    try:
+        if old_dir.resolve() == new_dir.resolve():
+            return []
+    except OSError:
+        return []
+    if (new_dir / ".ytdlp_gui_settings.json").exists():
+        return []  # new location already in use — don't touch anything
+
+    state_files = [
+        ".ytdlp_gui_settings.json",
+        ".ytdlp_gui_settings.backup.json",
+        ".ytdlp_gui_history.json",
+        ".ytdlp_gui_queue_state.json",
+        ".ytdlp_gui_stats.json",
+        ".ytdlp_gui_cookie_profiles.json",
+        ".ytdlp_gui_download_profiles.json",
+        ".ytdlp_gui_site_profiles.json",
+        ".ytdlp_gui_ignored_urls.json",
+        ".ytdlp_gui_url_rules.json",
+        ".ytdlp_gui_archive.txt",
+        ".ytdlp_gui.log",
+    ]
+    state_dirs = [".ytdlp_gui_login_cookies"]
+
+    migrated: list = []
+    try:
+        new_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return []
+
+    for name in state_files:
+        src, dst = old_dir / name, new_dir / name
+        if not src.is_file() or dst.exists():
+            continue
+        try:
+            shutil.copy2(src, dst)
+            migrated.append(name)
+        except OSError as e:
+            logger.warning(f"C4 migration: could not copy {src} -> {dst}: {e}")
+
+    for name in state_dirs:
+        src, dst = old_dir / name, new_dir / name
+        if not src.is_dir() or dst.exists():
+            continue
+        try:
+            shutil.copytree(src, dst)
+            migrated.append(name + "/")
+        except OSError as e:
+            logger.warning(f"C4 migration: could not copy {src} -> {dst}: {e}")
+
+    if migrated:
+        logger.info(
+            f"C4 migration: copied {len(migrated)} legacy data item(s) "
+            f"from {old_dir} to {new_dir}: {', '.join(migrated)}"
+        )
+        # Best-effort owner-only permissions, matching _atomic_write_json.
+        try:
+            for name in migrated:
+                if not name.endswith("/"):
+                    os.chmod(new_dir / name, 0o600)
+        except OSError:
+            pass
+    return migrated
