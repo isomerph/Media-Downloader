@@ -1213,6 +1213,32 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
                 clean_site_limits[host] = kbps
     validated["per_site_speed_limits"] = clean_site_limits
 
+    # #17: per-site request delay. Same shape as per-site speed
+    # limits but stores milliseconds-to-sleep-between-requests. A
+    # value of 0 means "no delay for this host" (overriding the
+    # global min/max request interval). None / missing means
+    # "inherit" and is dropped from the dict on save.
+    raw_site_delays = _raw_or_fallback(
+        raw, base, "per_site_request_delay_ms", {},
+    )
+    clean_site_delays: dict = {}
+    if isinstance(raw_site_delays, dict):
+        for host, value in raw_site_delays.items():
+            if not isinstance(host, str) or not host.strip():
+                continue
+            host = host.strip().lower().removeprefix("www.").rstrip(".")
+            if not host:
+                continue
+            if value is None:
+                continue
+            try:
+                delay_ms = int(value)
+            except (TypeError, ValueError):
+                continue
+            if delay_ms >= 0:
+                clean_site_delays[host] = delay_ms
+    validated["per_site_request_delay_ms"] = clean_site_delays    
+
     # Phase 5 item 8: queue completion action + delay.
     from constants import COMPLETION_ACTIONS, DEFAULT_COMPLETION_ACTION
     validated["completion_action"] = _enum_field(

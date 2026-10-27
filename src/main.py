@@ -135,6 +135,41 @@ def _find_app_icon_path() -> Optional[Path]:
         return None
     return None
 
+def _extract_mdu_scheme_url(text: str) -> Optional[str]:
+    """If `text` is an mdu:// URL of the form ``mdu://add?url=<url>``
+    (or ``mdu://?url=<url>``), return the decoded, validated inner URL.
+    Otherwise return None.
+
+    Lets a "Send to Media Downloader" browser bookmarklet, an external
+    tool, or a shell script feed a link into the app via a custom URL
+    scheme. The scheme itself has to be registered with the OS (a
+    packaging concern, not an app concern); this helper handles the
+    format once the string has reached the app — whether via argv,
+    the clipboard monitor, or a future IPC channel.
+
+    Accepts both ``mdu://add?url=X`` (host=add) and ``mdu://?url=X``
+    (host empty) because a bookmarklet can't reliably know which form
+    the OS handler will forward.
+    """
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if not text.lower().startswith("mdu://"):
+        return None
+    from urllib.parse import urlparse, parse_qs
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return None
+    params = parse_qs(parsed.query)
+    url_values = params.get("url") or params.get("u")
+    if not url_values:
+        return None
+    candidate = (url_values[0] or "").strip()
+    if not candidate:
+        return None
+    ok, checked = validate_url(candidate)
+    return checked if ok else None
 
 def _muted(text: str) -> QLabel:
     lbl = QLabel(text)
@@ -464,6 +499,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # effect within 30 s without needing a restart.
         self.queue_manager.set_stall_timeout_provider(
             self.options_panel.stall_timeout_seconds
+        )
+        # #17: per-site request-delay provider, mirroring the
+        # speed-limit provider wired a few lines above. Returns
+        # (min_ms, max_ms) for the URL when a per-site override
+        # exists in settings.
+        self.queue_manager.set_request_delay_provider(
+            self._current_per_site_request_delay
         )
         per_domain_cap = int(self.settings.get("max_concurrent_per_domain", 2) or 2)
         self.queue_widget.per_domain_spin.setValue(per_domain_cap)
@@ -1309,6 +1351,27 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _open_cookie_profiles_dialog(self) -> None:
         from dialogs import CookieProfilesDialog
         CookieProfilesDialog(parent=self).exec()
+
+    def _open_cookie_profiles_dialog(self) -> None:
+        from dialogs import CookieProfilesDialog
+        CookieProfilesDialog(parent=self).exec()
+
+    def _open_url_in_browser(self, url: str) -> None:
+        """Open `url` in the OS default browser.
+
+        Used by the DRM banner's action: yt-dlp can't decrypt DRM-
+        protected content, but a browser can at least render the page
+        so the user can search for an alternative source or verify
+        what's actually on offer. Best-effort - any exception from
+        `webbrowser.open` (no default handler configured, sandboxed
+        environment, etc.) is swallowed so the user isn't blocked by
+        a secondary failure while trying to work around the first.
+        """
+        import webbrowser
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            pass        
 
     def _open_login_browser(self) -> None:
         from browser_login import LoginBrowserDialog
@@ -2320,9 +2383,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 )
             elif not metered and "metered_hold" in self._banners:
                 self._dismiss_banner("metered_hold")
+        # #27: colour-blind-safe glyph prefix on the status-bar
+        # text. The state is already distinguishable by reading the
+        # words, but the glyph makes it visible at a glance and
+        # consistent with the glyphs the queue cards, history cards
+        # and tray already use (○ ▼ ⏸ ✓ ✗ ✕).
         held_reason = (
-            tr("Queue held (metered)", "MainWindow") if metered
-            else tr("Queue paused", "MainWindow")
+            tr("\u23f3 Queue held (metered)", "MainWindow") if metered
+            else tr("\u23f8 Queue paused", "MainWindow")
         )
         held = paused or metered
         if held and (active or queued):
@@ -2339,7 +2407,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self._queue_status_label.setText(held_reason)
         elif active or queued:
             self._queue_status_label.setText(
-                tr("{active} active \u2022 {queued} queued", "MainWindow").format(active=active, queued=queued)
+                tr("\u25bc {active} active \u2022 {queued} queued",
+                   "MainWindow").format(active=active, queued=queued)
             )
         else:
             self._queue_status_label.setText("")
@@ -2381,11 +2450,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         """PART 2: one-click wipe of session-scoped data when private
         mode is active.
 
-        Deliberately narrow: only the two stores that can carry a
-        private title or path — the developer log and the URL box.
-        History, settings, and cookie profiles are NOT cleared; those
-        are managed by their own dialogs, and wiping them from a
-        top-bar button would be too destructive.
+        Deliberately narrow: only stores that can carry a private
+        title, URL, or thumbnail from this session — the developer
+        log, the URL box, and the two in-memory caches. History,
+        settings, and cookie profiles are NOT cleared; private
+        downloads are already excluded from history at completion
+        time, and the remaining stores are managed by their own
+        dialogs — wiping them from a top-bar button would be too
+        destructive.
         """
         cleared: list = []
         try:
@@ -2394,6 +2466,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 cleared.append(tr("developer log", "MainWindow"))
         except RuntimeError:
             pass
+        if self._url_cache:
+            self._url_cache.clear()
+            cleared.append(tr("cached link data", "MainWindow"))
+        if self._thumbnail_cache:
+            self._thumbnail_cache.clear()
+            cleared.append(tr("cached thumbnails", "MainWindow"))
         if self.url_text.toPlainText().strip():
             self.url_text.clear()
             cleared.append(tr("URL box", "MainWindow"))
@@ -2639,6 +2717,18 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if current != self._last_seen_clipboard:
             self._last_seen_clipboard = current
             candidate = current.strip()
+            mdu_target = _extract_mdu_scheme_url(candidate)
+            if mdu_target:
+                if (normalize_url(mdu_target) not in self._ignored_urls
+                        and self._url_allowed(mdu_target)):
+                    self._insert_url_line(mdu_target)
+                    self.log(f"Clipboard: added {mdu_target} (from mdu:// link)")
+                    self._toast(
+                        tr("Added from clipboard: {url}", "MainWindow").format(
+                            url=mdu_target),
+                        "info",
+                    )
+                return
             already_in_box = candidate in self.url_text.toPlainText()
             if already_in_box:
                 return
@@ -3866,6 +3956,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             )
         banner_id = f"filter_mismatch_{url}"
         if mismatches:
+            # Dismiss-first so a re-check on a different URL gets a
+            # fresh banner with the new per-URL action closure -
+            # Banner.set_message only updates the text, not the action.
+            self._dismiss_banner(banner_id)
             self._show_banner(
                 banner_id, "warning",
                 tr(
@@ -3874,12 +3968,40 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     "format instead.",
                     "MainWindow",
                 ).format(filters=", ".join(mismatches)),
+                tr("Reset to Any", "MainWindow"),
+                lambda u=url: self._reset_tab_filters(u),
             )
             self.log(
                 f"Filter mismatch for {url}: {', '.join(mismatches)}"
             )
         else:
             self._dismiss_banner(banner_id)
+
+    def _reset_tab_filters(self, url: str) -> None:
+        """Reset FPS/vcodec/acodec filters to "Any" on the given tab.
+
+        Called from the filter-mismatch banner's "Reset to Any" action
+        after a user narrowed one of these filters to a value no format
+        for the link offers. Without this, yt-dlp silently falls back
+        to ``best`` (the ``<=?`` clause makes yt-dlp treat the missing
+        field as "unknown, passes"), which looks like the filter was
+        ignored — the user needs an explicit way to drop the dead
+        filter, not just a warning that it won't match."""
+        tab = self.video_tabs.get(url)
+        if tab is None:
+            return
+        any_label = tr("Any", "VideoTab")
+        for combo in (tab.fps_combo, tab.vcodec_combo, tab.acodec_combo):
+            combo.blockSignals(True)
+            combo.setCurrentText(any_label)
+            combo.blockSignals(False)
+        tab.update_size_estimate(
+            self.options_panel.media_type(),
+            self.options_panel.advanced_formats(),
+        )
+        self._refresh_card_for_url(url)
+        self._dismiss_banner(f"filter_mismatch_{url}")
+        self.log(f"Reset format filters to Any for {url}")
 
     def _refresh_format_summary(self) -> None:
         tab = self._selected_tab()
@@ -3956,25 +4078,50 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 # Both classes are cookie-fixable; show a distinct
                 # message for each so the user knows whether they need
                 # to log in or specifically prove their age.
+                #
+                # #9: the previous action opened the *manage* dialog,
+                # which requires the user to already have a cookie file
+                # or browser source. The direct fix is the in-app login
+                # browser: click, log in, save the session as a
+                # profile. Falls back to "Manage cookie profiles" when
+                # QtWebEngine isn't installed.
                 if category == "age_restricted":
                     message = tr(
-                        "This content requires age verification. Save "
-                        "cookies from a logged-in, age-verified session "
-                        "and pick the profile in Advanced options \u2192 "
-                        "Authentication.", "MainWindow",
+                        "This content requires age verification. Log "
+                        "into the site (or save cookies from a browser "
+                        "where you're already age-verified) and pick "
+                        "the resulting profile in Advanced options "
+                        "\u2192 Authentication.", "MainWindow",
                     )
                     banner_id = "age_restricted"
                 else:
                     message = tr(
-                        "This link needs a login. Save cookies for the "
-                        "site and pick the profile in Advanced options "
-                        "\u2192 Authentication.", "MainWindow",
+                        "This link needs a login. Log in to the site "
+                        "(or save cookies from a browser where you're "
+                        "already signed in) and pick the resulting "
+                        "profile in Advanced options \u2192 "
+                        "Authentication.", "MainWindow",
                     )
                     banner_id = "login_required"
+                from browser_login import webengine_available
+                if webengine_available():
+                    action_text = tr("Log in & save cookies", "MainWindow")
+                    action = self._open_login_browser
+                else:
+                    action_text = tr("Manage cookie profiles", "MainWindow")
+                    action = self._open_cookie_profiles_dialog
+                self._show_banner(banner_id, "warning", message,
+                                  action_text, action)
+            elif category == "extraction":
                 self._show_banner(
-                    banner_id, "warning", message,
-                    tr("Manage cookie profiles", "MainWindow"),
-                    self._open_cookie_profiles_dialog,
+                    "extraction_failed", "warning",
+                    tr(
+                        "yt-dlp couldn't parse this page. The site may "
+                        "have changed since your yt-dlp was last updated.",
+                        "MainWindow",
+                    ),
+                    tr("Update yt-dlp", "MainWindow"),
+                    lambda: self._check_ytdlp_update(silent=False),
                 )
             elif category == "drm":
                 self._show_banner(
@@ -3984,32 +4131,43 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                         "can't download. Try a different source.",
                         "MainWindow",
                     ),
+                    tr("Open page in browser", "MainWindow"),
+                    lambda u=url: self._open_url_in_browser(u),
                 )
             elif category == "expired_url":
+                # Dismiss first so a re-trigger on another URL installs
+                # a fresh per-URL action closure (see the filter-mismatch
+                # banner for the same reasoning).
+                self._dismiss_banner("expired_url")
                 self._show_banner(
                     "expired_url", "warning",
                     tr(
-                        "This link's signed URL has expired. Paste the "
-                        "URL again to re-check it.", "MainWindow",
+                        "This link's signed URL has expired. Re-check "
+                        "it to fetch a fresh signed URL.", "MainWindow",
                     ),
+                    tr("Re-check link", "MainWindow"),
+                    lambda u=url: self._recheck_url(u),
                 )
             elif category == "rate_limit":
                 self._show_banner(
                     "rate_limit", "warning",
                     tr(
                         "The server is rate-limiting requests. Wait a "
-                        "few minutes before retrying, or lower the "
-                        "Parallel downloads setting.", "MainWindow",
+                        "few minutes before retrying, or open network "
+                        "options to lower the parallelism.", "MainWindow",
                     ),
+                    tr("Open network options", "MainWindow"),
+                    lambda: self._open_advanced_options("Network"),
                 )
             elif category == "region":
                 self._show_banner(
                     "region_blocked", "warning",
                     tr(
                         "This content is blocked in your region. A VPN "
-                        "or proxy may help \u2014 configure one in "
-                        "Advanced options \u2192 Network.", "MainWindow",
+                        "or proxy may help.", "MainWindow",
                     ),
+                    tr("Open network options", "MainWindow"),
+                    lambda: self._open_advanced_options("Network"),
                 )
             return
 
@@ -4388,6 +4546,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._dismiss_banner("check_failed")
         self._scan_urls()
 
+    def _recheck_url(self, url: str) -> None:
+        """Force a fresh link check for `url`, bypassing the cache.
+
+        Wired to the "expired_url" banner's "Re-check link" action: a
+        signed URL whose token has expired needs a fresh extraction,
+        which the cached ``check_result`` won't provide. Removing the
+        tab first is required for the same reason documented on
+        ``_retry_failed_checks`` — ``_scan_urls`` only dispatches a
+        fresh check for URLs *not* already present in ``video_tabs``,
+        so a stale failed tab would otherwise be reused."""
+        self._url_cache.pop(url, None)
+        self._remove_video_tab(url)
+        self._dismiss_banner("expired_url")
+        self._scan_urls()
+
     def _on_quality_selected(self, url: str) -> None:
         tab = self.video_tabs.get(url)
         if tab is not None:
@@ -4688,19 +4861,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     @_cm
     def _site_profile_applied(self, url: str, tab):
         """Item 50 / S4: temporarily apply the site profile for `url`'s host.
-
-        The panel's settings and the tab's quality/selector are both
-        saved, the profile is applied, the caller does its work, and
-        everything is restored. Restores happen in ``finally`` so an
-        exception mid-work still leaves the UI consistent.
-
-        If no profile matches, this is a no-op (the with-block body runs
-        against the user's current panel state - same behaviour as
-        before this feature existed).
-
-        ``tab`` may be None (e.g. history entries, or paths that act
-        on the panel without a tab). The profile's panel settings still
-        apply in that case; the tab-specific format intent is skipped.
+        ...
         """
         from site_profiles import site_profile_for_url
         profile = site_profile_for_url(url)
@@ -4708,6 +4869,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             yield
             return
         saved_panel = self.options_panel.current_settings_dict()
+        saved_folder = self.folder_edit.text()
         saved_tab = None
         if tab is not None:
             saved_tab = {
@@ -4717,6 +4879,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             }
         try:
             self.options_panel.apply_settings(profile.get("settings") or {})
+            # Destination override: a profile that carries a
+            # "destination" string overrides the session folder for
+            # this one enqueue. The folder_edit is the source of
+            # truth for _resolve_standalone_folder's base_folder
+            # (see _add_all_to_queue, which now reads it inside the
+            # with-block rather than using a pre-computed local).
+            profile_destination = (profile.get("destination") or "").strip()
+            if profile_destination:
+                self.folder_edit.setText(profile_destination)
             if tab is not None:
                 fmt = profile.get("format") or {}
                 if fmt.get("selector"):
@@ -4731,6 +4902,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             yield
         finally:
             self.options_panel.apply_settings(saved_panel)
+            self.folder_edit.setText(saved_folder)
             if saved_tab is not None:
                 tab.apply_preset_format_selector(saved_tab["selector"])
                 tab.video_bitrate_limit = saved_tab["vbr"]
@@ -5017,6 +5189,24 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     # Phase 5 items 1-2: speed-limit provider
     # ------------------------------------------------------------------
 
+    def _current_per_site_request_delay(self, url: str):
+        """#17: per-site request-delay provider.
+
+        Returns (min_ms, max_ms) when a per-site delay is configured
+        for this URL's host, or (None, None) when the per-site dict
+        has no match (the global min/max_request_interval_ms already
+        applied by _build_base_options is used in that case)."""
+        from bandwidth_schedule import per_site_request_delay
+        try:
+            matched, delay_ms = per_site_request_delay(
+                url, self.settings.get("per_site_request_delay_ms", {}),
+            )
+        except Exception:  # noqa: BLE001
+            return None, None
+        if matched:
+            return delay_ms, delay_ms
+        return None, None
+
     def _current_speed_limit(self, url: str = "") -> Optional[int]:
         """Composite speed-limit provider: per-site override first,
         then time-of-day schedule, then the manual limit."""
@@ -5042,10 +5232,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.settings.get("bandwidth_schedules", []),
             self.settings.get("per_site_speed_limits", {}),
             parent=self,
+            per_site_request_delays=self.settings.get(
+                "per_site_request_delay_ms", {}
+            ),
         )
         if dlg.exec() == QDialog.Accepted:
             self.settings["bandwidth_schedules"] = dlg.result_schedules()
             self.settings["per_site_speed_limits"] = dlg.result_per_site_limits()
+            self.settings["per_site_request_delay_ms"] = (
+                dlg.result_per_site_request_delay()
+            )
             self._toast(
                 tr("Bandwidth settings updated.", "MainWindow"),
                 "success",
@@ -5364,7 +5560,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             box.setDefaultButton(use_btn)
             box.exec()
             clicked = box.clickedButton()
-            if clicked is cancel_btn:
+            # L1: same Esc-handling fix as _check_filter_fallbacks.
+            if clicked is None or clicked is cancel_btn:
                 return False
             if clicked is use_btn:
                 tab.apply_preset_format_selector(best_id)
@@ -5378,6 +5575,116 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
         for url in to_skip:
             self.log(f"Skipped {url}: requested format unavailable.")
+            self._remove_video_tab(url)
+        return True
+
+    def _check_filter_fallbacks(self) -> bool:
+        """Return False if the user cancels the batch.
+
+        The exact-format prompt in `_check_format_fallbacks` fires only
+        when a concrete `format_id` is missing. Simple-mode filters
+        (fps / vcodec / acodec) use yt-dlp's `<=?` and `^=` clauses,
+        which *fall back silently* when nothing matches. This prompts
+        before enqueue so the user sees the mismatch while still able
+        to change it - not after a file lands at a different quality.
+
+        Skips:
+          * non-video tabs,
+          * tabs whose `_filters_active` is False (Advanced mode or
+            audio - the friendly combos aren't consulted),
+          * tabs with a `preset_format_selector` set - the override
+            wins over filters, so a filter mismatch has no effect.
+        """
+        from utils import (
+            available_fps_values, available_vcodec_labels,
+            available_acodec_labels,
+        )
+
+        to_skip: set = set()
+        for url, tab in list(self.video_tabs.items()):
+            result = tab.check_result
+            if not result or not result.get("valid"):
+                continue
+            if not tab.has_friendly_filters():
+                continue
+            if tab.preset_format_selector:
+                continue
+            fps, vcodec, acodec = tab.friendly_filters()
+            if not any((fps, vcodec, acodec)):
+                continue
+            formats = result.get("formats") or []
+            if not formats:
+                continue
+
+            mismatches = []
+            if fps and fps not in available_fps_values(formats):
+                mismatches.append((tr("FPS", "MainWindow"), str(fps)))
+            if vcodec and vcodec not in available_vcodec_labels(formats):
+                mismatches.append((tr("Video codec", "MainWindow"), vcodec))
+            if acodec and acodec not in available_acodec_labels(formats):
+                mismatches.append((tr("Audio codec", "MainWindow"), acodec))
+            if not mismatches:
+                continue
+
+            labels = ", ".join(f"{label}={value}" for label, value in mismatches)
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle(
+                tr("Requested filter not available", "MainWindow"))
+            box.setText(
+                tr(
+                    "This link doesn't offer any format matching the "
+                    "selected filter(s): {filters}.\n\n"
+                    "yt-dlp would fall back to the best available format, "
+                    "which may not be what you picked.",
+                    "MainWindow",
+                ).format(filters=labels))
+            relax_btn = box.addButton(
+                tr("Relax filters for this link", "MainWindow"),
+                QMessageBox.AcceptRole,
+            )
+            box.addButton(
+                tr("Skip this link", "MainWindow"),
+                QMessageBox.RejectRole,
+            )
+            cancel_btn = box.addButton(
+                tr("Cancel batch", "MainWindow"),
+                QMessageBox.DestructiveRole,
+            )
+            box.setDefaultButton(relax_btn)
+            box.exec()
+            clicked = box.clickedButton()
+            # L1: pressing Esc or closing the dialog returns None from
+            # clickedButton(). Without the None check that fell into the
+            # "Skip this link" branch below, silently dropping the user's
+            # link on what they might have intended as "get me out of
+            # here". Treat any non-explicit click as Cancel batch - the
+            # user gets another chance to fix the filters.
+            if clicked is None or clicked is cancel_btn:
+                return False
+            if clicked is relax_btn:
+                any_label = tr("Any", "VideoTab")
+                for label, _value in mismatches:
+                    combo = {
+                        tr("FPS", "MainWindow"): tab.fps_combo,
+                        tr("Video codec", "MainWindow"): tab.vcodec_combo,
+                        tr("Audio codec", "MainWindow"): tab.acodec_combo,
+                    }[label]
+                    combo.blockSignals(True)
+                    combo.setCurrentText(any_label)
+                    combo.blockSignals(False)
+                tab.update_size_estimate(
+                    self.options_panel.media_type(),
+                    self.options_panel.advanced_formats(),
+                )
+                self._refresh_card_for_url(url)
+                self._check_user_constraints_after_check(url, result)
+                self.log(f"Filter fallback: {url} - relaxed {labels}")
+            else:
+                to_skip.add(url)
+
+        for url in to_skip:
+            self.log(f"Skipped {url}: requested filters unavailable.")
             self._remove_video_tab(url)
         return True
 
@@ -5422,6 +5729,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # format here rather than silently downloading something
         # different (or, worse, letting yt-dlp fall back to "best").
         if not self._check_format_fallbacks():
+            return
+
+        # B1: same pre-enqueue prompt, but for the Simple-mode filters.
+        # Exact-format-id and filter-based selectors are orthogonal
+        # (the id lives in `preset_format_selector`, the filters live
+        # in the friendly combos), but running them back to back in
+        # one pass keeps the "pause and ask" UX consistent - the user
+        # fixes one thing, then the next, without ever reaching the
+        # queue in an untested-options state.
+        if not self._check_filter_fallbacks():
             return
 
         # Item 1: pre-download FFmpeg check. Merging, remuxing, audio
@@ -5566,8 +5883,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             # without disturbing the session panel.
             with self._site_profile_applied(url, tab):
                 category_folder = self._category_folder_for(result["info"])
+                # Read folder_edit inside the with-block: the site
+                # profile may have overridden the destination, and
+                # base_folder (the pre-loop snapshot) is stale.
+                effective_base = Path(self.folder_edit.text())
                 folder = self._resolve_standalone_folder(
-                    base_folder, result.get("website", ""),
+                    effective_base, result.get("website", ""),
                     category_folder=category_folder,
                 )
                 title = result["info"].get("title", url)
@@ -5588,6 +5909,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     private=is_private, video_id=result.get("video_id"),
                     download_settings=self._download_settings_snapshot(tab, folder),
                     retry_policy=self.options_panel.retry_policy(),
+                    estimated_size_bytes=tab.estimate_size_bytes(
+                        self.options_panel.media_type(),
+                        self.options_panel.advanced_formats(),
+                    ),
                 )
             job.enqueue_with(self.queue_manager)
             added += 1
@@ -5852,6 +6177,14 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 video_id=str(entry.get("id") or "") or None,
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
+                # Same estimate for every entry: only the sample
+                # video's formats are known at enqueue time. Rough,
+                # but better than 0 for the queue-wide remaining
+                # figure, which otherwise can't see queued items.
+                estimated_size_bytes=tab.estimate_size_bytes(
+                    self.options_panel.media_type(),
+                    self.options_panel.advanced_formats(),
+                ),
             )
             # L21: enqueue without auto-start so a batch of N items
             # doesn't call _try_start_next (O(n)) N times.
@@ -5977,6 +6310,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 video_id=str(entry.get("id") or "") or None,
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
+                estimated_size_bytes=tab.estimate_size_bytes(
+                    self.options_panel.media_type(),
+                    self.options_panel.advanced_formats(),
+                ),
             )
             # L21: same auto_start suppression as _enqueue_playlist_group.
             job.enqueue_with(self.queue_manager, auto_start=False)
@@ -6039,6 +6376,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             reserved_title=reserved_title, private=private, video_id=video_id,
             download_settings=self._download_settings_snapshot(tab, folder),
             retry_policy=self.options_panel.retry_policy(),
+            estimated_size_bytes=tab.estimate_size_bytes(
+                self.options_panel.media_type(),
+                self.options_panel.advanced_formats(),
+            ),
         ).enqueue_with(self.queue_manager)
         return 1
 
@@ -6106,10 +6447,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
             active=active, queued=queued, paused=paused,
         )
+        # #27: glyph prefix. Same reasoning as the status bar - the
+        # tray menu's status line should be readable at a glance when
+        # the user's only view of the app is the tray icon.
         if self.queue_manager.queue_paused:
-            status = tr("{status} \u2022 queue held", "MainWindow").format(status=status)
+            status = tr("\u23f8 {status} \u2022 queue held",
+                        "MainWindow").format(status=status)
         elif self.queue_manager.metered_hold:
-            status = tr("{status} \u2022 metered", "MainWindow").format(status=status)
+            status = tr("\u23f3 {status} \u2022 metered",
+                        "MainWindow").format(status=status)
         tooltip = f"{APP_NAME}\n{status}"
         if active:
             tooltip += f"\nProgress: {progress}%"
@@ -6255,6 +6601,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 continue
             if arg.startswith(("http://", "https://")):
                 self._insert_url_line(arg)
+                any_input = True
+                continue
+            mdu_target = _extract_mdu_scheme_url(arg)
+            if mdu_target:
+                self._insert_url_line(mdu_target)
+                self.log(f"Added from mdu:// link: {mdu_target}")
                 any_input = True
                 continue
             path = _Path(arg)
@@ -6893,6 +7245,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # so the round trip through persistence includes them.
         d["bandwidth_schedules"] = self.settings.get("bandwidth_schedules", [])
         d["per_site_speed_limits"] = self.settings.get("per_site_speed_limits", {})
+        d["per_site_request_delay_ms"] = self.settings.get(
+            "per_site_request_delay_ms", {})
         # Phase 7 item 11: persist webhook fields from their widgets.
         if hasattr(self, "webhook_url_edit"):
             d["webhook_url"] = self.settings.get("webhook_url", "")
@@ -6971,6 +7325,42 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             if keep != QMessageBox.Yes:
                 merged["post_download_command"] = current_command
                 self.log("Import Settings: discarded post-download command from imported file (not confirmed).")
+
+        # I1: same confirmation gate for the webhook URL. A webhook
+        # silently imported from an untrusted settings file starts
+        # POSTing every finished download's title and success flag to
+        # that URL - it's the same class of supply-chain risk as an
+        # imported command, and the export path already strips it so
+        # a hand-made file is the only way it can arrive. Prompt
+        # before accepting, and also clear webhook_events when the
+        # URL is rejected (events are meaningless without a URL and
+        # would silently re-enable on a future import if left set).
+        risky_webhook = (merged.get("webhook_url") or "").strip()
+        current_webhook = (current.get("webhook_url") or "").strip()
+        if risky_webhook and risky_webhook != current_webhook:
+            keep = QMessageBox.warning(
+                self, tr("Import Settings - Webhook URL Found", "MainWindow"),
+                tr(
+                    "This settings file includes a webhook URL:\n\n"
+                    "    {url}\n\n"
+                    "Once kept, every finished download's title and "
+                    "success flag is POSTed to that URL (private "
+                    "downloads are excluded). If you don't recognise "
+                    "this URL, a settings file from someone else could "
+                    "be exfiltrating your download history.\n\n"
+                    "Only keep it if you trust where this settings file "
+                    "came from.\n\n"
+                    "Keep this webhook URL?", "MainWindow",
+                ).format(url=risky_webhook),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if keep != QMessageBox.Yes:
+                merged["webhook_url"] = current_webhook
+                merged["webhook_events"] = list(
+                    current.get("webhook_events", []))
+                self.log(
+                    "Import Settings: discarded webhook URL from imported "
+                    "file (not confirmed).")
 
         diff = settings_diff(current, merged)
         if not diff:

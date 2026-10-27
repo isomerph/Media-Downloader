@@ -195,6 +195,9 @@ class HistoryCard(QFrame):
         for key in ("website", "date", "size", "format"):
             value = entry.get(key)
             if value:
+                if key == "date":
+                    from utils import format_date_localized
+                    value = format_date_localized(str(value))
                 parts.append(str(value))
         self.meta_label.setText("  \u00b7  ".join(parts))
 

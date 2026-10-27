@@ -302,8 +302,9 @@ class StatisticsDashboard(QDialog):
         self._refresh_performance(windowed)
 
     def _refresh_kpis(self, entries: list) -> None:
+        from utils import format_count_localized
         k = kpis(entries)
-        self._kpi_total.set_value(f"{k['total']:,}")
+        self._kpi_total.set_value(format_count_localized(k["total"]))
         self._kpi_bytes.set_value(format_bytes_short(k["total_bytes"]))
         if k["total"]:
             self._kpi_success.set_value(f"{k['success_rate']:.0f}%")

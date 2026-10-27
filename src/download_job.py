@@ -29,6 +29,7 @@ class DownloadJob:
     video_id: Optional[str] = None
     download_settings: Optional[dict] = None
     retry_policy: Optional[dict] = None
+    estimated_size_bytes: Optional[int] = None
 
     def enqueue_with(self, queue_manager, auto_start: bool = True) -> None:
         """Hands this job to QueueManager.enqueue() using its existing
@@ -48,6 +49,7 @@ class DownloadJob:
             video_id=self.video_id,
             download_settings=self.download_settings,
             retry_policy=self.retry_policy,
+            estimated_size_bytes=self.estimated_size_bytes,
             auto_start=auto_start,
         )
         if self.group_id:

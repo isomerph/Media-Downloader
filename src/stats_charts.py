@@ -19,6 +19,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 import ui_kit
+from i18n import tr
 
 
 _MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -98,6 +99,36 @@ def _short_month_label(iso_month: str) -> str:
         return iso_month
 
 
+def _draw_chart_legend(painter: QPainter, palette: dict, items: list,
+                        width: int, right_margin: int = 16,
+                        top: int = 13) -> None:
+    """Draw a compact legend in the top-right corner of the widget.
+
+    `items` is a list of (text, palette_role) pairs; each item's text
+    is drawn right-to-left from `width - right_margin` so the list
+    reads left-to-right visually. Glyphs inside each `text` string
+    (e.g. ✓ / ✗ / ● / ▰) are the colour-blind-safe signal; the
+    palette_role chooses the text colour.
+
+    Shared between every chart class so the visual style is identical
+    across the Statistics page. Returns immediately when `items` is
+    empty so single-series charts without a legend remain unchanged."""
+    if not items:
+        return
+    legend_font = painter.font()
+    legend_font.setPointSizeF(max(7.5, legend_font.pointSizeF() - 1.0))
+    painter.setFont(legend_font)
+    metrics = QFontMetrics(legend_font)
+    x_cursor = width - right_margin
+    gap = 10
+    for text, role in reversed(items):
+        text_w = metrics.horizontalAdvance(text)
+        x_cursor -= text_w
+        painter.setPen(QColor(palette[role]))
+        painter.drawText(x_cursor, top, text)
+        x_cursor -= gap
+
+
 class _ChartBase(QWidget):
     """Shared scaffolding: palette cache, axis-margin constants, and a
     stub paintEvent so subclasses only implement _paint_chart."""
@@ -130,6 +161,20 @@ class _ChartBase(QWidget):
             max(10, self.height() - self.TOP_MARGIN - self.BOTTOM_MARGIN),
         )
 
+    def _legend_items(self) -> list:
+        """Colour-blind-safe legend (text, palette_role) pairs.
+
+        Override in subclasses that want a legend. Default is empty,
+        which makes `_draw_legend` a no-op - matching the existing
+        single-series charts that don't need one."""
+        return []
+
+    def _draw_legend(self, painter: QPainter, palette: dict) -> None:
+        _draw_chart_legend(
+            painter, palette, self._legend_items(),
+            self.width(), self.RIGHT_MARGIN,
+        )
+
     def _draw_empty(self, painter: QPainter, palette: dict, message: str = "No data yet") -> None:
         painter.setPen(QColor(palette["muted"]))
         painter.drawText(self.rect(), Qt.AlignCenter, message)
@@ -148,6 +193,12 @@ class LineChart(_ChartBase):
         self._labels: List[str] = []
         self._values: List[float] = []
         self._label_formatter = lambda s: s
+
+    @staticmethod
+    def _legend_items() -> list:
+        # 2.3: matches the dot glyph the chart actually draws at each
+        # data point, so the legend reads as "the line is downloads".
+        return [("\u25cf  " + tr("Downloads", "StatsDashboard"), "accent")]
 
     def set_data(self, series: List[Tuple[str, float]], label_formatter=None) -> None:
         self._labels = [k for k, _ in series]
@@ -227,6 +278,9 @@ class LineChart(_ChartBase):
                 Qt.AlignCenter, text,
             )
 
+        # 2.3: colour-blind-safe legend in the top-right corner.
+        self._draw_legend(painter, palette)
+
 
 # ----------------------------------------------------------------------
 # Bar chart (data downloaded per period)
@@ -242,6 +296,13 @@ class BarChart(_ChartBase):
         self._values: List[float] = []
         self._label_formatter = lambda s: s
         self._bar_color = "accent"
+
+    @staticmethod
+    def _legend_items() -> list:
+        # 2.3: glyph + label so the metric is unambiguous without
+        # relying on colour, and a user glancing at the legend can
+        # tell "bytes" from "count" (LineChart's legend).
+        return [("\u25b0  " + tr("Bytes", "StatsDashboard"), "accent")]
 
     def set_data(self, series: List[Tuple[str, float]],
                  label_formatter=None, bar_color: str = "accent") -> None:
@@ -314,6 +375,9 @@ class BarChart(_ChartBase):
                 Qt.AlignCenter, text,
             )
 
+        # 2.3: colour-blind-safe legend in the top-right corner.
+        self._draw_legend(painter, palette)
+
 
 # ----------------------------------------------------------------------
 # Stacked bar chart (success vs failure over time)
@@ -329,6 +393,20 @@ class StackedBarChart(_ChartBase):
         self._success: List[float] = []
         self._failed: List[float] = []
         self._label_formatter = lambda s: s
+
+    @staticmethod
+    def _legend_items():
+        """(text, palette_role) pairs for the chart legend.
+
+        Extracted as a static method so the legend contents can be
+        unit-tested without pixel-inspecting the rendered image.
+        Glyphs are deliberately included in the text so a user who
+        can't distinguish red from green can still tell the two
+        series apart."""
+        return [
+            ("\u2713 " + tr("Success", "StatsDashboard"), "success"),
+            ("\u2717 " + tr("Failed", "StatsDashboard"), "danger"),
+        ]
 
     def set_data(self, series: List[Tuple[str, dict]], label_formatter=None) -> None:
         self._labels = [k for k, _ in series]
@@ -410,6 +488,11 @@ class StackedBarChart(_ChartBase):
                 Qt.AlignCenter, text,
             )
 
+        # 2.3: shared legend helper; contents come from
+        # `_legend_items` above (the ✓/✗ glyphs make the two series
+        # distinguishable without relying on red/green alone).
+        self._draw_legend(painter, palette)
+
 
 # ----------------------------------------------------------------------
 # Horizontal bar list (website / format breakdowns)
@@ -431,6 +514,19 @@ class HorizontalBarList(QWidget):
         self._value_formatter = lambda v: f"{int(v)}"
         self._bar_color = "accent"
         self._empty_message = "No data yet"
+        # 2.3: legend support (empty by default - a horizontal bar
+        # list is usually self-labelling, but a caller can set one
+        # when the metric isn't obvious from context).
+        self._legend: list = []
+
+    def set_legend(self, items: list) -> None:
+        """Set the (text, palette_role) pairs drawn in the top-right
+        corner. An empty list (the default) hides the legend."""
+        self._legend = list(items or [])
+        self.update()
+
+    def _legend_items(self) -> list:
+        return self._legend
 
     def set_data(self, rows: List[Tuple[str, float]],
                  value_formatter=None, bar_color: str = "accent",
@@ -506,4 +602,9 @@ class HorizontalBarList(QWidget):
 
             y += self.ROW_HEIGHT
 
+        # 2.3: draw the legend (if any) in the top-right corner.
+        _draw_chart_legend(
+            painter, palette, self._legend_items(),
+            self.width(), right_margin=self.PADDING,
+        )
         painter.end()

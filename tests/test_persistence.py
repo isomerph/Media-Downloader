@@ -245,6 +245,46 @@ class PrivateQueueStateTests(unittest.TestCase):
         self.assertIn("item-public", raw["items"])
         self.assertEqual(raw["skipped_private"], 1)
 
+    def test_private_item_title_and_path_never_appear_in_file(self):
+        """2.7: strengthen the private-item audit. The previous test
+        already checks that the item id is absent from the state dict,
+        but a private item's title, url, file_path and folder are the
+        more damaging leaks - a grep over the plaintext file must not
+        find any of them."""
+        items = {
+            "item-private": {
+                "url": "https://secret-host.test/private/video",
+                "options": {"format": "best"},
+                "title": "Very Confidential Title",
+                "status": "Queued",
+                "private": True,
+                "file_path": "/home/user/secret-location/private.mp4",
+                "folder": "/home/user/secret-location",
+            },
+            "item-public": {
+                "url": "https://public.test/v",
+                "options": {"format": "best"},
+                "title": "Public Video",
+                "status": "Queued",
+                "private": False,
+            },
+        }
+        self.assertTrue(
+            persistence.save_queue_state(
+                items, ["item-private", "item-public"]))
+        text = persistence.QUEUE_STATE_PATH.read_text(encoding="utf-8")
+        for fragment in (
+            "secret-host.test",
+            "Very Confidential Title",
+            "secret-location",
+            "private.mp4",
+        ):
+            self.assertNotIn(
+                fragment, text,
+                f"private fragment leaked to queue-state file: {fragment!r}")
+        # Public item is intact.
+        self.assertIn("Public Video", text)
+
     def test_private_entries_are_dropped_on_load(self):
         """A state file from an older version can still contain private
         entries - either H7-era redacted placeholders (empty url) or
@@ -1127,6 +1167,177 @@ class CategorizationAndAuxSettingsTests(unittest.TestCase):
         self.assertTrue(result["aux_subfolder_subtitle"])
         self.assertTrue(result["aux_subfolder_thumbnail"])
         self.assertFalse(result["aux_subfolder_infojson"])
+
+# =========================================================================
+# C4: Linux migration
+# =========================================================================
+
+class MigrateLinuxLegacyDataTests(unittest.TestCase):
+    def setUp(self):
+        import sys
+        if not sys.platform.startswith("linux"):
+            self.skipTest("Linux-only migration")
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmpdir = Path(self._tmp.name)
+        self._fake_home = tmpdir / "home"
+        self._new_dir = tmpdir / "config"
+        self._fake_home.mkdir()
+        self._new_dir.mkdir()
+
+        import constants
+        self._orig_app_data = constants.APP_DATA_DIR
+        self._orig_portable = constants.IS_PORTABLE
+        constants.APP_DATA_DIR = self._new_dir
+        constants.IS_PORTABLE = False
+        self._home_patcher = patch("pathlib.Path.home", return_value=self._fake_home)
+        self._home_patcher.start()
+        self.addCleanup(self._home_patcher.stop)
+        self.addCleanup(setattr, constants, "APP_DATA_DIR", self._orig_app_data)
+        self.addCleanup(setattr, constants, "IS_PORTABLE", self._orig_portable)
+
+    def test_copies_old_files_to_new_dir(self):
+        (self._fake_home / ".ytdlp_gui_settings.json").write_text(
+            '{"media_type": "video"}', encoding="utf-8")
+        (self._fake_home / ".ytdlp_gui_history.json").write_text("[]", encoding="utf-8")
+        from persistence import migrate_linux_legacy_data
+        migrated = migrate_linux_legacy_data()
+        self.assertEqual(len(migrated), 2)
+        self.assertTrue((self._new_dir / ".ytdlp_gui_settings.json").exists())
+        self.assertTrue((self._new_dir / ".ytdlp_gui_history.json").exists())
+
+    def test_does_not_overwrite_existing_new_files(self):
+        # T5: `migrate_linux_legacy_data` returns [] when
+        # `.ytdlp_gui_settings.json` already exists in the new dir
+        # (see test_does_nothing_when_new_settings_exists), so this
+        # test must pre-create a NON-settings file to let migration
+        # proceed. The old version pre-created the settings file and
+        # expected the history file to be copied - which contradicted
+        # both the code and the sibling test.
+        (self._fake_home / ".ytdlp_gui_settings.json").write_text(
+            '{"old": true}', encoding="utf-8")
+        (self._fake_home / ".ytdlp_gui_history.json").write_text(
+            '["old-home-history"]', encoding="utf-8")
+        # New dir already has a history file: it must not be overwritten.
+        (self._new_dir / ".ytdlp_gui_history.json").write_text(
+            '["existing-new-history"]', encoding="utf-8")
+
+        from persistence import migrate_linux_legacy_data
+        migrated = migrate_linux_legacy_data()
+
+        # Only the settings file was copied (history already existed).
+        self.assertEqual(migrated, [".ytdlp_gui_settings.json"])
+        self.assertEqual(
+            (self._new_dir / ".ytdlp_gui_settings.json").read_text(encoding="utf-8"),
+            '{"old": true}')
+        # Existing new-dir history is preserved verbatim.
+        self.assertEqual(
+            (self._new_dir / ".ytdlp_gui_history.json").read_text(encoding="utf-8"),
+            '["existing-new-history"]')
+
+    def test_second_run_returns_empty(self):
+        (self._fake_home / ".ytdlp_gui_settings.json").write_text(
+            '{"a": 1}', encoding="utf-8")
+        from persistence import migrate_linux_legacy_data
+        self.assertGreater(len(migrate_linux_legacy_data()), 0)
+        self.assertEqual(migrate_linux_legacy_data(), [])
+
+    def test_does_nothing_when_new_settings_exists(self):
+        (self._fake_home / ".ytdlp_gui_settings.json").write_text(
+            '{"a": 1}', encoding="utf-8")
+        (self._new_dir / ".ytdlp_gui_settings.json").write_text(
+            '{"b": 2}', encoding="utf-8")
+        from persistence import migrate_linux_legacy_data
+        self.assertEqual(migrate_linux_legacy_data(), [])
+
+    def test_does_nothing_when_portable(self):
+        import constants
+        (self._fake_home / ".ytdlp_gui_settings.json").write_text(
+            '{"a": 1}', encoding="utf-8")
+        constants.IS_PORTABLE = True
+        try:
+            from persistence import migrate_linux_legacy_data
+            self.assertEqual(migrate_linux_legacy_data(), [])
+        finally:
+            constants.IS_PORTABLE = False
+
+
+# =========================================================================
+# Round 13: layout direction invalid falls back to auto
+# =========================================================================
+
+class LayoutDirectionValidationTests(unittest.TestCase):
+    def test_invalid_falls_back_to_auto(self):
+        from persistence import validate_settings
+        self.assertEqual(
+            validate_settings({"ui_layout_direction": "diagonal"})["ui_layout_direction"],
+            "auto")
+
+    def test_missing_defaults_to_auto(self):
+        from persistence import validate_settings
+        self.assertEqual(validate_settings({})["ui_layout_direction"], "auto")
+
+
+# =========================================================================
+# Round 13: request pacing validation
+# =========================================================================
+
+class RequestPacingValidationTests(unittest.TestCase):
+    def test_defaults_zero(self):
+        from persistence import validate_settings
+        s = validate_settings({})
+        self.assertEqual(s["min_request_interval_ms"], 0)
+        self.assertEqual(s["max_request_interval_ms"], 0)
+
+    def test_bounds_accept_full_range(self):
+        from persistence import validate_settings
+        s = validate_settings({
+            "min_request_interval_ms": 60000,
+            "max_request_interval_ms": 60000,
+        })
+        self.assertEqual(s["min_request_interval_ms"], 60000)
+        self.assertEqual(s["max_request_interval_ms"], 60000)
+
+    def test_out_of_range_falls_back(self):
+        from persistence import validate_settings
+        s = validate_settings({
+            "min_request_interval_ms": -1,
+            "max_request_interval_ms": 100000,
+        })
+        self.assertEqual(s["min_request_interval_ms"], 0)
+        self.assertEqual(s["max_request_interval_ms"], 0)
+
+class PerSiteRequestDelaySettingsTests(unittest.TestCase):
+    def test_default_empty(self):
+        from persistence import validate_settings
+        self.assertEqual(validate_settings({})["per_site_request_delay_ms"], {})
+
+    def test_roundtrip(self):
+        from persistence import validate_settings
+        result = validate_settings({"per_site_request_delay_ms": {
+            "youtube.com": 200, "vimeo.com": 0,
+        }})
+        self.assertEqual(result["per_site_request_delay_ms"], {
+            "youtube.com": 200, "vimeo.com": 0,
+        })
+
+    def test_invalid_values_dropped(self):
+        from persistence import validate_settings
+        result = validate_settings({"per_site_request_delay_ms": {
+            "good.test": 100,
+            "negative.test": -1,
+            "notint.test": "abc",
+            "": 50,
+            "none.test": None,
+        }})
+        self.assertEqual(result["per_site_request_delay_ms"], {"good.test": 100})
+
+    def test_hosts_lowercased_and_www_stripped(self):
+        from persistence import validate_settings
+        result = validate_settings({"per_site_request_delay_ms": {
+            "WWW.YouTube.Com": 300,
+        }})
+        self.assertEqual(result["per_site_request_delay_ms"], {"youtube.com": 300})
 
 if __name__ == "__main__":
     unittest.main()

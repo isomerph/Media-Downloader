@@ -36,6 +36,20 @@ import ui_kit
 from history_card import HistoryCard
 
 
+# 2.5: minimal extension sets used to relabel "Open File" as "Play".
+# Kept local rather than importing media_tools.VIDEO_EXTENSIONS /
+# AUDIO_EXTENSIONS because media_tools pulls in workers / subprocess
+# plumbing that this widget has no need for at import time.
+_VIDEO_EXTS = frozenset({
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v",
+    ".ts", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv",
+})
+_AUDIO_EXTS = frozenset({
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
+    ".flac", ".wav", ".wma",
+})
+
+
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
     lbl.setProperty("role", "muted")
@@ -461,8 +475,13 @@ class HistoryWidget(QWidget):
             if site is not None and entry.get("website", "") != site:
                 continue
             if query:
+                # 2.1: description added to the haystack so full-text
+                # search over a video's description works. Older
+                # entries don't carry the field; `entry.get(k, "")`
+                # makes that a no-op for them rather than an error.
                 haystack = " ".join(str(entry.get(k, "")) for k in
-                                     ("title", "website", "url", "format", "folder")).lower()
+                                     ("title", "description", "website",
+                                      "url", "format", "folder")).lower()
                 if query not in haystack:
                     continue
             rows.append(entry)
@@ -551,10 +570,11 @@ class HistoryWidget(QWidget):
             verified_text, verified_color = _verification_display(
                 entry, entry.get("id") in self._reverifying_ids,
             )
+            from utils import format_date_localized
             item = QTreeWidgetItem([
                 str(entry.get("title", "Unknown"))[:50],
                 entry.get("website", "Unknown"),
-                entry.get("date", "Unknown"),
+                format_date_localized(entry.get("date", "")),
                 entry.get("size", "Unknown"),
                 entry.get("format", "Unknown"),
                 status_text,
@@ -896,7 +916,16 @@ class HistoryWidget(QWidget):
         folder = entry.get("folder")
 
         if file_path and os.path.isfile(file_path):
-            menu.addAction(tr("Open File", "HistoryWidget"), lambda p=file_path: open_file(p))
+            # 2.5: label "Play" for audio/video so the intent is
+            # obvious; "Open File" for anything else (PDF, image,
+            # text). Both route through open_file's default-handler
+            # path with its extension allow-list.
+            _ext = Path(file_path).suffix.lower()
+            _is_media = (
+                _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
+            )
+            _label = tr("Play", "HistoryWidget") if _is_media else tr("Open File", "HistoryWidget")
+            menu.addAction(_label, lambda p=file_path: open_file(p))
         if folder and os.path.isdir(folder):
             menu.addAction(tr("Open Folder", "HistoryWidget"), lambda p=folder: open_folder(p))
         if file_path:

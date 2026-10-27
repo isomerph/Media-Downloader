@@ -17,6 +17,7 @@ and which stored its patcher on a shared class attribute) is now a single
 `_QuietWindowTest` base class that owns its own patcher instance.
 """
 
+import tempfile
 import os
 import sys
 import unittest
@@ -269,6 +270,32 @@ class _QuietWindowTest(unittest.TestCase):
         # Concurrency defaults (QueueManager's own defaults).
         qm.max_concurrent = 2
         qm.max_concurrent_per_domain = 2
+        # History: clear every recorded entry and stop the debounced
+        # save timer, then refresh the widget so any test that asserts
+        # on an exact history count starts from zero.
+        #
+        # Without this the shared window accumulates history entries
+        # across the whole run: WipePrivateSessionTests appends one
+        # entry and asserts len() == 1, but it saw 63 prior entries
+        # (64 after its append) because nothing had ever reset the
+        # list. The same applies to any future test that wants to
+        # assert on history_widget.history contents.
+        #
+        # `_save_timer` is the L17 500 ms debounced save. Stopping it
+        # first prevents a pending flush from a prior test from firing
+        # after we've replaced the list - that would persist the
+        # *old* history to disk (save_history is patched in the test
+        # bootstrap so it never reaches disk here, but a future test
+        # that runs without that patch would be surprised). Then
+        # `_refresh()` re-renders cards, tree, and the empty-state
+        # branch - all three read `self.history` directly.
+        hw = getattr(w, "history_widget", None)
+        if hw is not None:
+            if hasattr(hw, "_save_timer") and hw._save_timer.isActive():
+                hw._save_timer.stop()
+            hw.history.clear()
+            hw._selected_entry_id = None
+            hw._refresh()
 
         # Download page: no links, no cards, no failure cache.
         w.url_text.clear()
@@ -1542,6 +1569,33 @@ class QueueWidgetViewTests(unittest.TestCase):
                     ordered_ids.append(item_id)
                     break
         self.assertEqual(ordered_ids, [b, a])
+
+    def test_undo_restores_options_and_metadata(self):
+        """2.6: undo must restore every field a user cares about - not
+        just url + title. Before the M25.2 fix, priority, private,
+        video_id, download_settings and group_title were all dropped
+        on undo. This test pins that they survive the round trip."""
+        item_id = self.manager.enqueue(
+            "https://example.test/v",
+            {"format": "best", "custom_key": "custom_value"},
+            "Test", ".", auto_start=False,
+            priority="High", private=True, video_id="vid-1",
+            download_settings={"quality": "1080p"},
+        )
+        self.widget._remove_items_with_undo([item_id], "Removed")
+        self.assertNotIn(item_id, self.manager.queue_items)
+        self.widget._undo_last_remove()
+
+        self.assertEqual(len(self.manager.queue_items), 1)
+        restored_id = next(iter(self.manager.queue_items))
+        restored = self.manager.queue_items[restored_id]
+        self.assertEqual(restored["options"]["format"], "best")
+        self.assertEqual(restored["options"]["custom_key"], "custom_value")
+        self.assertEqual(restored["priority"], "High")
+        self.assertTrue(restored["private"])
+        self.assertEqual(restored["video_id"], "vid-1")
+        self.assertEqual(restored["download_settings"]["quality"], "1080p")
+
 
     def test_non_queued_card_stays_in_place_during_reorder(self):
         """Slot-filling contract: a Downloading / Done card keeps its
@@ -3740,6 +3794,1109 @@ class BurnSubtitlesInstallationTests(unittest.TestCase):
             workers._install_burn_subtitles_pp()  # must not raise
         finally:
             workers._BY_NAME = original
+
+# =========================================================================
+# C3: link card warning chip
+# =========================================================================
+
+class LinkCardWarningTests(unittest.TestCase):
+    def test_warnings_show_chip(self):
+        card = LinkCard("https://x.test/v")
+        card.set_result(_FAKE_RESULT, "1080p · MP4", warnings=["Missing FFmpeg"])
+        self.assertFalse(card.warning_label.isHidden())
+        self.assertIn("Missing FFmpeg", card.warning_label.text())
+        card.deleteLater()
+
+    def test_warnings_hidden_without_warnings(self):
+        card = LinkCard("https://x.test/v")
+        card.set_result(_FAKE_RESULT, "1080p · MP4", warnings=[])
+        self.assertTrue(card.warning_label.isHidden())
+        card.deleteLater()
+
+    def test_warnings_hidden_on_invalid_result(self):
+        card = LinkCard("https://x.test/v")
+        card.set_result({"valid": False, "error": "no extractor"},
+                        warnings=["Should be hidden"])
+        self.assertTrue(card.warning_label.isHidden())
+        card.deleteLater()
+
+
+# =========================================================================
+# T1: storage cleanup dialog never deletes active .part file
+# =========================================================================
+
+class StorageCleanupDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_only_orphaned_partials_are_deleted(self):
+        import tempfile
+        from unittest.mock import patch
+        from dialogs import StorageCleanupDialog
+        from queue_manager import QueueManager
+        from PySide6.QtWidgets import QMessageBox
+        import ui_kit
+        ui_kit.set_theme("light")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            manager = QueueManager()
+            manager.max_concurrent = 0
+            manager._start_worker = lambda iid: None
+            manager.enqueue(
+                "https://x.test/v",
+                {"outtmpl": str(folder / "%(title)s.%(ext)s")},
+                title="video", folder=str(folder), auto_start=False)
+
+            owned = folder / "video.mp4.part"
+            owned.write_text("partial", encoding="utf-8")
+            orphan = folder / "other.mp4.part"
+            orphan.write_text("other", encoding="utf-8")
+
+            dlg = StorageCleanupDialog(str(folder), manager)
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                 patch.object(QMessageBox, "information"):
+                dlg._remove_partials()
+
+            # Owned .part survives; unrelated .part is deleted.
+            self.assertTrue(owned.exists(), "active .part was deleted")
+            self.assertFalse(orphan.exists(), "orphan .part survived")
+            dlg.deleteLater()
+
+
+# =========================================================================
+# T1: metered-hold banner is separate from queue_paused
+# =========================================================================
+
+class MeteredHoldBannerTests(_QuietWindowTest):
+    def test_metered_hold_shows_banner(self):
+        self.window.queue_manager.set_metered_hold(True)
+        self.window._update_queue_status_label()
+        self.assertIn("metered_hold", self.window._banners)
+
+    def test_metered_hold_clears_banner(self):
+        self.window.queue_manager.set_metered_hold(True)
+        self.window._update_queue_status_label()
+        self.window.queue_manager.set_metered_hold(False)
+        self.window._update_queue_status_label()
+        self.assertNotIn("metered_hold", self.window._banners)
+
+    def test_banner_separate_from_queue_paused(self):
+        self.window.queue_manager.queue_paused = True
+        self.window.queue_manager.metered_hold = False
+        self.window._on_queue_paused_changed(True)
+        self.assertIn("queue_paused", self.window._banners)
+        self.assertNotIn("metered_hold", self.window._banners)
+
+
+# =========================================================================
+# T1: site profile context manager restores state
+# =========================================================================
+
+class SiteProfileContextManagerTests(_QuietWindowTest):
+    def test_profile_applied_and_restored(self):
+        import tempfile
+        from unittest.mock import patch
+        import constants, site_profiles
+        from site_profiles import set_site_profile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            orig = constants.SITE_PROFILES_PATH
+            orig_sp = site_profiles.SITE_PROFILES_PATH
+            constants.SITE_PROFILES_PATH = Path(tmp) / "sp.json"
+            site_profiles.SITE_PROFILES_PATH = constants.SITE_PROFILES_PATH
+            try:
+                set_site_profile("youtube.com", "builtin:archive")
+
+                self.window.options_panel.video_radio.setChecked(True)
+                self.window.options_panel.container_combo.setCurrentText("Auto")
+                before = self.window.options_panel.current_settings_dict()
+
+                with patch("main.run_in_background"):
+                    self.window._add_video_tab("https://www.youtube.com/watch?v=abc")
+                tab = self.window.video_tabs["https://www.youtube.com/watch?v=abc"]
+
+                with self.window._site_profile_applied(
+                        "https://www.youtube.com/watch?v=abc", tab):
+                    self.assertEqual(
+                        self.window.options_panel.container_combo.currentText(),
+                        "MKV")
+
+                self.assertEqual(
+                    self.window.options_panel.current_settings_dict(), before)
+            finally:
+                constants.SITE_PROFILES_PATH = orig
+                site_profiles.SITE_PROFILES_PATH = orig_sp
+
+
+# =========================================================================
+# T1: completion action
+# =========================================================================
+
+class CompletionActionTests(_QuietWindowTest):
+    def test_countdown_and_cancel(self):
+        self.window.settings["completion_action"] = "sleep"
+        self.window.settings["completion_action_delay_seconds"] = 10
+        self.window._on_queue_complete()
+        self.assertIn("completion_action", self.window._banners)
+        self.assertEqual(self.window._completion_action_kind, "sleep")
+        self.assertEqual(self.window._completion_action_remaining, 10)
+        self.window._cancel_completion_action()
+        self.assertNotIn("completion_action", self.window._banners)
+        self.assertEqual(self.window._completion_action_kind, "")
+
+    def test_sleep_uses_loginctl(self):
+        from unittest.mock import patch
+        self.window._completion_action_kind = "sleep"
+        with patch("subprocess.Popen") as popen, \
+             patch("platform.system", return_value="Linux"):
+            self.window._execute_completion_action()
+        popen.assert_called_with(["loginctl", "suspend"])
+
+    def test_sleep_falls_back_to_systemctl(self):
+        from unittest.mock import patch
+        self.window._completion_action_kind = "sleep"
+        with patch("subprocess.Popen",
+                   side_effect=[FileNotFoundError("loginctl"), None]) as popen, \
+             patch("platform.system", return_value="Linux"):
+            self.window._execute_completion_action()
+        self.assertEqual(popen.call_count, 2)
+        self.assertEqual(popen.call_args_list[-1][0][0], ["systemctl", "suspend"])
+
+
+# =========================================================================
+# T1: _current_speed_limit precedence
+# =========================================================================
+
+class CurrentSpeedLimitOrderTests(_QuietWindowTest):
+    def test_per_site_wins(self):
+        self.window.settings["per_site_speed_limits"] = {"youtube.com": 100}
+        self.window.settings["bandwidth_schedules"] = [
+            {"start": "00:00", "end": "23:59", "limit_kbps": 200}]
+        self.window.queue_widget.speed_limit_combo.setCurrentText("Unlimited")
+        result = self.window._current_speed_limit("https://youtube.com/watch?v=x")
+        self.assertEqual(result, 100 * 1024)
+
+    def test_schedule_wins_over_manual(self):
+        self.window.settings["per_site_speed_limits"] = {}
+        self.window.settings["bandwidth_schedules"] = [
+            {"start": "00:00", "end": "23:59", "limit_kbps": 200}]
+        self.window.queue_widget.speed_limit_combo.setCurrentText("Unlimited")
+        result = self.window._current_speed_limit("https://vimeo.com/x")
+        self.assertEqual(result, 200 * 1024)
+
+    def test_manual_when_no_override(self):
+        self.window.settings["per_site_speed_limits"] = {}
+        self.window.settings["bandwidth_schedules"] = []
+        self.window.queue_widget.speed_limit_combo.setCurrentText("1 MB/s")
+        result = self.window._current_speed_limit("https://x.test/v")
+        self.assertEqual(result, 1024 * 1024)
+
+
+# =========================================================================
+# T1: _handle_cli_args
+# =========================================================================
+
+class HandleCliArgsGuiTests(_QuietWindowTest):
+    def test_handles_urls(self):
+        self.window._handle_cli_args(
+            ["https://x.test/v1", "https://x.test/v2"])
+        text = self.window.url_text.toPlainText()
+        self.assertIn("https://x.test/v1", text)
+        self.assertIn("https://x.test/v2", text)
+
+    def test_handles_urls_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "urls.txt"
+            path.write_text("https://x.test/a\nhttps://x.test/b\n",
+                            encoding="utf-8")
+            self.window._handle_cli_args([str(path)])
+        text = self.window.url_text.toPlainText()
+        self.assertIn("https://x.test/a", text)
+        self.assertIn("https://x.test/b", text)
+
+    def test_handles_job_file(self):
+        import tempfile
+        from job_files import export_job_file
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "batch.jobs.json"
+            export_job_file(str(path),
+                            ["https://x.test/j1", "https://x.test/j2"], {})
+            self.window._handle_cli_args([str(path)])
+        text = self.window.url_text.toPlainText()
+        self.assertIn("https://x.test/j1", text)
+        self.assertIn("https://x.test/j2", text)
+
+
+# =========================================================================
+# Round 13: layout direction applied, saved, restored
+# =========================================================================
+
+class LayoutDirectionUiTests(_QuietWindowTest):
+    def test_applied(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        idx = self.window.layout_direction_combo.findData("rtl")
+        self.window.layout_direction_combo.setCurrentIndex(idx)
+        self.assertEqual(
+            QApplication.instance().layoutDirection(), Qt.RightToLeft)
+
+    def test_saved_in_settings_dict(self):
+        idx = self.window.layout_direction_combo.findData("rtl")
+        self.window.layout_direction_combo.setCurrentIndex(idx)
+        d = self.window._current_settings_dict()
+        self.assertEqual(d["ui_layout_direction"], "rtl")
+
+    def test_restored(self):
+        self.window._apply_window_level_settings({
+            **self.window._current_settings_dict(),
+            "ui_layout_direction": "ltr",
+        })
+        self.assertEqual(
+            self.window.layout_direction_combo.currentData(), "ltr")
+
+
+# =========================================================================
+# Round 13: private session wipe
+# =========================================================================
+
+class WipePrivateSessionTests(_QuietWindowTest):
+    def test_clears_only_log_and_url_box(self):
+        self.window.log_box.setPlainText("some log")
+        self.window.url_text.setPlainText("https://x.test/v")
+        # Seed a history entry.
+        self.window.history_widget.history.append(
+            {"id": "h1", "title": "Keep me"})
+        self.window._wipe_private_session()
+        self.assertEqual(self.window.log_box.toPlainText(), "")
+        self.assertEqual(self.window.url_text.toPlainText(), "")
+        self.assertEqual(len(self.window.history_widget.history), 1)
+        self.assertEqual(
+            self.window.history_widget.history[0]["title"], "Keep me")
+
+
+# =========================================================================
+# Round 13: Linux accessibility with mocked subprocess.run
+# =========================================================================
+
+class LinuxAccessibilityTests(unittest.TestCase):
+    def test_gsettings_true(self):
+        from accessibility import _linux_reduced_motion
+        class R:
+            stdout = "true\n"
+        with patch("subprocess.run", return_value=R()):
+            self.assertTrue(_linux_reduced_motion())
+
+    def test_gsettings_false(self):
+        from accessibility import _linux_reduced_motion
+        class R:
+            stdout = "false\n"
+        with patch("subprocess.run", return_value=R()):
+            self.assertFalse(_linux_reduced_motion())
+
+    def test_missing_gsettings_returns_false(self):
+        from accessibility import _linux_reduced_motion
+        with patch("subprocess.run", side_effect=FileNotFoundError("gsettings")):
+            self.assertFalse(_linux_reduced_motion())
+
+    def test_linux_high_contrast_gnome(self):
+        from accessibility import _linux_high_contrast
+        class R:
+            stdout = "true\n"
+        with patch("subprocess.run", return_value=R()):
+            self.assertTrue(_linux_high_contrast())
+
+
+# =========================================================================
+# Round 13: dark-mode detection on Linux
+# =========================================================================
+
+class LinuxDarkModeTests(unittest.TestCase):
+    def _fake_window(self):
+        class W:
+            dark_mode = False
+            settings = {}
+        return W()
+
+    def test_gsettings_prefer_dark(self):
+        import main as main_module
+        class R:
+            stdout = "prefer-dark\n"
+        w = self._fake_window()
+        with patch("platform.system", return_value="Linux"), \
+             patch("subprocess.run", return_value=R()):
+            self.assertTrue(
+                main_module.DownloaderWindow._detect_system_dark_mode(w))
+
+    def test_gsettings_default(self):
+        import main as main_module
+        class R:
+            stdout = "default\n"
+        w = self._fake_window()
+        with patch("platform.system", return_value="Linux"), \
+             patch("subprocess.run", return_value=R()):
+            self.assertFalse(
+                main_module.DownloaderWindow._detect_system_dark_mode(w))
+
+    def test_kde_fallback(self):
+        import main as main_module
+        class Empty:
+            stdout = ""
+        class KDE:
+            stdout = "BreezeDark\n"
+        w = self._fake_window()
+        with patch("platform.system", return_value="Linux"), \
+             patch("subprocess.run", side_effect=[Empty(), KDE()]):
+            self.assertTrue(
+                main_module.DownloaderWindow._detect_system_dark_mode(w))
+
+
+# =========================================================================
+# Round 13: request pacing wiring
+# =========================================================================
+
+class RequestPacingWiringTests(_QuietWindowTest):
+    def test_none_when_min_zero(self):
+        from pathlib import Path
+        self.window.options_panel.min_request_interval_spin.setValue(0)
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s")
+        self.assertNotIn("sleep_interval", opts)
+        self.assertNotIn("max_sleep_interval", opts)
+
+    def test_both_when_min_and_max_set(self):
+        from pathlib import Path
+        self.window.options_panel.min_request_interval_spin.setValue(500)
+        self.window.options_panel.max_request_interval_spin.setValue(2000)
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s")
+        self.assertEqual(opts["sleep_interval"], 0.5)
+        self.assertEqual(opts["max_sleep_interval"], 2.0)
+
+    def test_max_below_min_omits_max(self):
+        from pathlib import Path
+        self.window.options_panel.min_request_interval_spin.setValue(1000)
+        self.window.options_panel.max_request_interval_spin.setValue(500)
+        opts = self.window._build_base_options(
+            Path("/tmp"), "%(title)s.%(ext)s")
+        self.assertEqual(opts["sleep_interval"], 1.0)
+        self.assertNotIn("max_sleep_interval", opts)
+
+
+# =========================================================================
+# T2: real-window settings import rollback
+# =========================================================================
+
+class SettingsImportRollbackRealWindowTests(_QuietWindowTest):
+    """T2 fix: drives the *real* shared DownloaderWindow through
+    _import_settings with a monkey-patched _apply_window_level_settings
+    that fails once, then verifies both the settings dict and the
+    options panel are unchanged."""
+
+    def test_import_failure_rolls_back_settings_and_panel(self):
+        import json
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+
+        w = self.window
+        # Pre-import state.
+        before_panel = w.options_panel.current_settings_dict()
+        before_settings = w._current_settings_dict()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "import.json"
+            path.write_text(json.dumps({
+                "media_type": "audio",
+                "audio_format": "Opus",
+            }), encoding="utf-8")
+
+            calls = {"n": 0}
+            real_apply = w._apply_window_level_settings
+            def flaky_apply(s):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("simulated widget failure")
+                real_apply(s)
+
+            with patch.object(w, "_apply_window_level_settings", flaky_apply), \
+                 patch("main.QFileDialog.getOpenFileName",
+                       return_value=(str(path), "")), \
+                 patch.object(QMessageBox, "question",
+                              return_value=QMessageBox.Yes), \
+                 patch.object(QMessageBox, "critical") as critical:
+                w._import_settings()
+
+        self.assertEqual(w.options_panel.current_settings_dict(), before_panel)
+        self.assertEqual(calls["n"], 2)
+        critical.assert_called_once()
+
+# =========================================================================
+# PART 2: mdu:// URL scheme handler
+# =========================================================================
+
+class HandleCliMduSchemeTests(_QuietWindowTest):
+    def test_handle_cli_args_inserts_mdu_url(self):
+        self.window._handle_cli_args(["mdu://add?url=https://x.test/v"])
+        self.assertIn("https://x.test/v", self.window.url_text.toPlainText())
+
+    def test_handle_cli_args_accepts_bare_mdu_form(self):
+        self.window._handle_cli_args(["mdu://?url=https://x.test/v"])
+        self.assertIn("https://x.test/v", self.window.url_text.toPlainText())
+
+    def test_handle_cli_args_rejects_invalid_payload(self):
+        self.window._handle_cli_args(["mdu://add?url=not+a+url"])
+        self.assertEqual(self.window.url_text.toPlainText().strip(), "")
+
+# =========================================================================
+# #27: colour-blind-safe glyphs on remaining status text
+# =========================================================================
+
+class StatusGlyphTests(_QuietWindowTest):
+    def test_queue_summary_shows_paused_glyph(self):
+        self.window.queue_manager.queue_paused = True
+        self.window.queue_widget._refresh_summary()
+        text = self.window.queue_widget.summary_label.text()
+        self.assertIn("\u23f8", text, "paused glyph missing from summary")
+
+    def test_status_bar_shows_paused_glyph(self):
+        self.window.queue_manager.queue_paused = True
+        self.window._update_queue_status_label()
+        text = self.window._queue_status_label.text()
+        self.assertIn("\u23f8", text, "paused glyph missing from status bar")
+
+    def test_status_bar_shows_metered_glyph(self):
+        self.window.queue_manager.metered_hold = True
+        # queue_paused=False so the metered branch fires
+        self.window.queue_manager.queue_paused = False
+        self.window._update_queue_status_label()
+        text = self.window._queue_status_label.text()
+        self.assertIn("\u23f3", text, "metered glyph missing from status bar")
+
+    def test_status_bar_shows_active_glyph(self):
+        # Small queue with active item
+        self.window.queue_manager.max_concurrent = 0
+        self.window.queue_manager.enqueue(
+            "https://x.test/v", {}, "Example", auto_start=False,
+        )
+        self.window._update_queue_status_label()
+        text = self.window._queue_status_label.text()
+        self.assertIn("\u25bc", text, "active glyph missing from status bar")
+
+    def test_tray_tooltip_shows_paused_glyph(self):
+        """Install a fake tray like MeteredHoldTrayTextTests, then
+        verify the tooltip text carries the paused glyph."""
+        from unittest.mock import MagicMock
+        from PySide6.QtGui import QIcon, QPixmap
+        from PySide6.QtCore import Qt
+        fake_tray = MagicMock()
+        blank = QPixmap(64, 64); blank.fill(Qt.transparent)
+        self.window._tray_icon = fake_tray
+        self.window._tray_status_action = MagicMock()
+        self.window._tray_pause_action = MagicMock()
+        self.window._tray_resume_action = MagicMock()
+        self.window._tray_base_icon = QIcon(blank)
+        try:
+            self.window.queue_manager.queue_paused = True
+            self.window._do_refresh_tray_state()
+            tooltip = fake_tray.setToolTip.call_args[0][0]
+            self.assertIn("\u23f8", tooltip)
+        finally:
+            self.window._tray_icon = None
+            self.window.queue_manager.queue_paused = False
+
+# =========================================================================
+# PART 2: private-session wipe clears caches
+# =========================================================================
+
+class WipePrivateSessionCachesTests(_QuietWindowTest):
+    def test_clears_url_cache(self):
+        self.window._url_cache["https://x.test/v"] = (0, {"valid": True})
+        self.window._wipe_private_session()
+        self.assertEqual(self.window._url_cache, {})
+
+    def test_clears_thumbnail_cache(self):
+        from PySide6.QtGui import QPixmap, QColor
+        pm = QPixmap(10, 10)
+        pm.fill(QColor("#FF0000"))
+        self.window._thumbnail_cache["https://x.test/v"] = pm
+        self.window._wipe_private_session()
+        self.assertEqual(self.window._thumbnail_cache, {})
+
+    def test_history_untouched(self):
+        self.window.history_widget.history.append(
+            {"id": "h1", "title": "Keep me"})
+        self.window._wipe_private_session()
+        self.assertEqual(len(self.window.history_widget.history), 1)
+
+
+# =========================================================================
+# PART 2: filter-mismatch "Reset to Any" action
+# =========================================================================
+
+class FilterMismatchResetTests(_QuietWindowTest):
+    def test_reset_tab_filters_sets_all_to_any(self):
+        from unittest.mock import patch
+        with patch("main.run_in_background"):
+            self.window._add_video_tab("https://x.test/v")
+        tab = self.window.video_tabs["https://x.test/v"]
+        tab._filters_active = True
+        any_label = "Any"
+        for combo in (tab.fps_combo, tab.vcodec_combo, tab.acodec_combo):
+            combo.addItem(any_label)
+            combo.addItem("60")
+            combo.setCurrentText("60")
+        self.window._show_banner(
+            "filter_mismatch_https://x.test/v", "warning", "old")
+        self.window._reset_tab_filters("https://x.test/v")
+        for combo in (tab.fps_combo, tab.vcodec_combo, tab.acodec_combo):
+            self.assertEqual(combo.currentText(), any_label)
+        self.assertNotIn(
+            "filter_mismatch_https://x.test/v", self.window._banners)
+
+    def test_reset_tab_filters_is_noop_for_unknown_url(self):
+        # Must not raise when the tab was already removed.
+        self.window._reset_tab_filters("https://x.test/missing")
+
+
+# =========================================================================
+# PART 2: expired-URL "Re-check link" action
+# =========================================================================
+
+class ExpiredUrlRecheckTests(_QuietWindowTest):
+    def test_recheck_url_pops_cache_and_rescans(self):
+        from unittest.mock import patch
+        url = "https://x.test/expired"
+        self.window._url_cache[url] = (0, {"valid": False, "error": "URL has expired"})
+        started = []
+        def fake_bg(fn, *args, on_done=None, on_error=None, **kw):
+            started.append(args[0] if args else None)
+        with patch("main.run_in_background", side_effect=fake_bg):
+            self.window.url_text.setPlainText(url)
+            self.window._scan_urls()
+            self.window._recheck_url(url)
+        self.assertNotIn(url, self.window._url_cache)
+        self.assertIn(url, started)
+
+    def test_recheck_dismisses_banner(self):
+        self.window._show_banner("expired_url", "warning", "old")
+        with patch("main.run_in_background"), \
+             patch.object(self.window, "_scan_urls"):
+            self.window._recheck_url("https://x.test/missing")
+        self.assertNotIn("expired_url", self.window._banners)
+
+# =========================================================================
+# B1: smart format fallback for Simple-mode filters
+# =========================================================================
+
+class FilterFallbackLadderTests(_QuietWindowTest):
+    def setUp(self):
+        super().setUp()
+        # T4: the shared window means any tab this class adds survives
+        # into the next test in the SAME class unless removed. Earlier
+        # runs of the full suite showed later tests picking up 3 leftover
+        # tabs from this class because `_remove_video_tab` had been
+        # monkey-patched away and never restored - the reset in
+        # _QuietWindowTest._reset_window_state then became a no-op.
+        # Clearing here (before anything else) guarantees a clean slate.
+        for url in list(self.window.video_tabs.keys()):
+            self.window._remove_video_tab(url)
+        for url in list(self.window._link_cards.keys()):
+            self.window._remove_video_tab(url)
+
+    def tearDown(self):
+        # T4: same as setUp - remove anything this test added so the
+        # next test (in this class or the next one in the file) starts
+        # clean. `_remove_video_tab` is guaranteed restored by the time
+        # tearDown runs because every test replaces it only inside a
+        # patch.object() context.
+        for url in list(self.window.video_tabs.keys()):
+            self.window._remove_video_tab(url)
+        super().tearDown()
+
+    def _add_tab_with_formats(self, url: str, formats: list):
+        from unittest.mock import patch
+        with patch("main.run_in_background"):
+            self.window._add_video_tab(url)
+        tab = self.window.video_tabs[url]
+        result = {
+            "valid": True, "is_playlist": False,
+            "info": {"title": "Test"}, "website": "YouTube",
+            "formats": formats,
+        }
+        self.window._on_tab_check_complete(url, result)
+        tab._filters_active = True
+        return tab
+
+    def _setup_filter(self, tab, kind: str, value: str):
+        combo = {
+            "fps": tab.fps_combo,
+            "vcodec": tab.vcodec_combo,
+            "acodec": tab.acodec_combo,
+        }[kind]
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("Any")
+        combo.addItem(value)
+        combo.setCurrentText(value)
+        combo.blockSignals(False)
+
+    def test_no_prompt_when_no_filters_set(self):
+        from unittest.mock import patch
+        url = "https://x.test/v1"
+        self._add_tab_with_formats(url, [
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        with patch.object(QMessageBox, "exec") as box_exec:
+            result = self.window._check_filter_fallbacks()
+        box_exec.assert_not_called()
+        self.assertTrue(result)
+
+    def test_prompts_when_vcodec_absent(self):
+        url = "https://x.test/v2"
+        tab = self._add_tab_with_formats(url, [
+            {"format_id": "248", "vcodec": "vp09", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        self._setup_filter(tab, "vcodec", "H.264")
+
+        from unittest.mock import patch
+        removed = []
+        # T4: patch.object restores _remove_video_tab on exit, so
+        # _reset_window_state (next test) can clean up properly.
+        with patch.object(QMessageBox, "exec", return_value=None), \
+             patch.object(QMessageBox, "clickedButton",
+                          return_value=QMessageBox.Ok), \
+             patch.object(self.window, "_remove_video_tab",
+                          new=lambda u: removed.append(u)):
+            self.window._check_filter_fallbacks()
+        self.assertIn(url, removed)
+
+    def test_relax_clears_the_filter_and_logs(self):
+        url = "https://x.test/v3"
+        tab = self._add_tab_with_formats(url, [
+            {"format_id": "248", "vcodec": "vp09", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        self._setup_filter(tab, "vcodec", "H.264")
+        self.window.log_messages = []
+        self.window.log = lambda m: self.window.log_messages.append(m)
+
+        # T4: FakeBox must expose the four QMessageBox enum attrs the
+        # production code reads. Without them, `box.setIcon(
+        # QMessageBox.Warning)` raises AttributeError and the test
+        # errors before the assertion. Also expose `clickedButton` and
+        # the two button objects so the "Relax" branch is taken.
+        class FakeBox:
+            Warning = QMessageBox.Warning
+            AcceptRole = QMessageBox.AcceptRole
+            RejectRole = QMessageBox.RejectRole
+            DestructiveRole = QMessageBox.DestructiveRole
+            def __init__(self, *a, **k):
+                self._relax_btn = object()
+                self._clicked = self._relax_btn
+            def setIcon(self, *a): pass
+            def setWindowTitle(self, *a): pass
+            def setText(self, *a): pass
+            def addButton(self, *a, **k):
+                if a and "Relax" in str(a[0]):
+                    return self._relax_btn
+                return object()
+            def setDefaultButton(self, *a): pass
+            def exec(self): pass
+            def clickedButton(self): return self._clicked
+
+        from unittest.mock import patch
+        with patch("main.QMessageBox", FakeBox):
+            result = self.window._check_filter_fallbacks()
+        self.assertTrue(result)
+        self.assertEqual(tab.vcodec_combo.currentText(), "Any")
+        self.assertTrue(any("relaxed" in m for m in self.window.log_messages))
+
+    def test_skips_when_preset_selector_set(self):
+        """If a preset/format-dialog selector is already in force, the
+        filters are ignored by build_media_options - so no prompt."""
+        url = "https://x.test/v4"
+        tab = self._add_tab_with_formats(url, [
+            {"format_id": "248", "vcodec": "vp09", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        self._setup_filter(tab, "vcodec", "H.264")
+        tab.apply_preset_format_selector("137+bestaudio/best")
+
+        from unittest.mock import patch
+        with patch.object(QMessageBox, "exec") as box_exec:
+            result = self.window._check_filter_fallbacks()
+        box_exec.assert_not_called()
+        self.assertTrue(result)
+
+    def test_returns_false_on_cancel(self):
+        url = "https://x.test/v5"
+        tab = self._add_tab_with_formats(url, [
+            {"format_id": "248", "vcodec": "vp09", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        self._setup_filter(tab, "vcodec", "H.264")
+
+        class FakeBox:
+            Warning = QMessageBox.Warning
+            AcceptRole = QMessageBox.AcceptRole
+            RejectRole = QMessageBox.RejectRole
+            DestructiveRole = QMessageBox.DestructiveRole
+            def __init__(self, *a, **k):
+                self._cancel_btn = object()
+            def setIcon(self, *a): pass
+            def setWindowTitle(self, *a): pass
+            def setText(self, *a): pass
+            def addButton(self, *a, **k):
+                if a and "Cancel" in str(a[0]):
+                    return self._cancel_btn
+                return object()
+            def setDefaultButton(self, *a): pass
+            def exec(self): pass
+            def clickedButton(self): return self._cancel_btn
+
+        from unittest.mock import patch
+        with patch("main.QMessageBox", FakeBox):
+            result = self.window._check_filter_fallbacks()
+        self.assertFalse(result)
+
+    def test_esc_or_close_treated_as_cancel(self):
+        """L1: pressing Esc / closing the dialog returns None from
+        clickedButton(). That must be treated as Cancel, not "Skip this
+        link" - a stray Esc should not silently drop the user's link."""
+        url = "https://x.test/v6"
+        tab = self._add_tab_with_formats(url, [
+            {"format_id": "248", "vcodec": "vp09", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 1000},
+        ])
+        self._setup_filter(tab, "vcodec", "H.264")
+
+        from unittest.mock import patch
+        with patch.object(QMessageBox, "exec", return_value=None), \
+             patch.object(QMessageBox, "clickedButton", return_value=None):
+            result = self.window._check_filter_fallbacks()
+        self.assertFalse(result, "Esc should return False (cancel batch)")
+
+# =========================================================================
+# B2: queue-wide remaining size includes queued estimates
+# =========================================================================
+
+class QueueRemainingSizeTests(unittest.TestCase):
+    def test_remaining_includes_queued_estimate(self):
+        from queue_manager import QueueManager
+        from queue_widget import QueueWidget
+        import ui_kit
+        ui_kit.set_theme("light")
+
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        manager._start_worker = lambda iid: None
+        widget = QueueWidget(manager, lambda: False)
+        try:
+            active = manager.enqueue(
+                "https://x.test/a", {}, "Active", ".", auto_start=False)
+            manager.queue_items[active]["status"] = "Downloading"
+            manager.queue_items[active]["total_bytes"] = 1_000_000
+            manager.queue_items[active]["downloaded_bytes"] = 400_000
+
+            queued = manager.enqueue(
+                "https://x.test/b", {}, "Queued", ".", auto_start=False,
+                estimated_size_bytes=5_000_000)
+
+            widget._refresh_overall_progress()
+            text = widget.overall_progress_label.text()
+            # 600_000 remaining from active + 5_000_000 estimated
+            # for queued = 5_600_000 (~5.3 MB). Just assert the queued
+            # size is *reflected* — the exact human-formatted number
+            # depends on utils.format_size's rounding.
+            self.assertIn("left", text)
+            self.assertRegex(text, r"5\.\d MB")
+        finally:
+            widget.close()
+            widget.deleteLater()
+
+    def test_remaining_excludes_done_items(self):
+        from queue_manager import QueueManager
+        from queue_widget import QueueWidget
+        import ui_kit
+        ui_kit.set_theme("light")
+
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        manager._start_worker = lambda iid: None
+        widget = QueueWidget(manager, lambda: False)
+        try:
+            done = manager.enqueue(
+                "https://x.test/a", {}, "Done", ".", auto_start=False,
+                estimated_size_bytes=10_000_000)
+            manager.queue_items[done]["status"] = "Done"
+
+            widget._refresh_overall_progress()
+            # Done items contribute 0, so no "left" text.
+            self.assertNotIn("left", widget.overall_progress_label.text())
+        finally:
+            widget.close()
+            widget.deleteLater()
+
+    def test_estimate_round_trips_through_queue_item(self):
+        from queue_manager import QueueManager
+        manager = QueueManager()
+        manager.max_concurrent = 0
+        item_id = manager.enqueue(
+            "https://x.test/v", {}, "T", ".", auto_start=False,
+            estimated_size_bytes=12_345_678)
+        self.assertEqual(
+            manager.queue_items[item_id]["estimated_size_bytes"], 12_345_678)
+
+
+class VideoTabEstimateTests(unittest.TestCase):
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+
+    def _make_tab(self, formats, quality="Best"):
+        from video_tab import VideoTabWidget
+        tab = VideoTabWidget("https://x.test/v")
+        tab.check_result = {"valid": True, "formats": formats, "audio_formats": []}
+        tab.quality_combo.addItem(quality)
+        tab.quality_combo.setCurrentText(quality)
+        return tab
+
+    def test_video_estimate(self):
+        tab = self._make_tab([
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none",
+             "height": 1080, "fps": 30, "filesize": 500_000_000},
+        ])
+        self.assertEqual(tab.estimate_size_bytes("video", False), 500_000_000)
+
+    def test_no_estimate_for_invalid(self):
+        tab = self._make_tab([])
+        tab.check_result = {"valid": False}
+        self.assertIsNone(tab.estimate_size_bytes("video", False))
+
+# =========================================================================
+# Metered hold: tray tooltip reflects the hold state
+# =========================================================================
+
+class MeteredHoldTrayTextTests(_QuietWindowTest):
+    def _install_fake_tray(self):
+        """The _Quiet class stubs _setup_tray, so _tray_icon is None.
+        Install a real QIcon + MagicMock tray icon so the tooltip
+        construction runs end-to-end."""
+        from unittest.mock import MagicMock
+        from PySide6.QtGui import QIcon, QPixmap
+        from PySide6.QtCore import Qt
+
+        fake_tray = MagicMock()
+        blank = QPixmap(64, 64)
+        blank.fill(Qt.transparent)
+        self.window._tray_icon = fake_tray
+        self.window._tray_status_action = MagicMock()
+        self.window._tray_pause_action = MagicMock()
+        self.window._tray_resume_action = MagicMock()
+        self.window._tray_base_icon = QIcon(blank)
+        return fake_tray
+
+    def tearDown(self):
+        self.window._tray_icon = None
+        try:
+            self.window.queue_manager.set_metered_hold(False)
+        except Exception:  # noqa: BLE001
+            pass
+        super().tearDown()
+
+    def test_metered_hold_shows_in_tray_tooltip(self):
+        fake_tray = self._install_fake_tray()
+        self.window.queue_manager.set_metered_hold(True)
+        self.window._do_refresh_tray_state()
+        tooltip = fake_tray.setToolTip.call_args[0][0]
+        self.assertIn("metered", tooltip.lower())
+
+    def test_metered_hold_cleared_removes_from_tooltip(self):
+        fake_tray = self._install_fake_tray()
+        self.window.queue_manager.set_metered_hold(True)
+        self.window._do_refresh_tray_state()
+        fake_tray.setToolTip.reset_mock()
+        self.window.queue_manager.set_metered_hold(False)
+        self.window._do_refresh_tray_state()
+        tooltip = fake_tray.setToolTip.call_args[0][0]
+        self.assertNotIn("metered", tooltip.lower())
+
+
+# =========================================================================
+# Banner level chip: colour-blind-safe marker
+# =========================================================================
+
+class BannerLevelChipTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_warning_banner_shows_chip(self):
+        from ui_kit import Banner
+        b = Banner("test message", "warning")
+        try:
+            self.assertIsNotNone(b.level_chip)
+            self.assertFalse(b.level_chip.isHidden())
+            self.assertEqual(b.level_chip.text(), "Warning")
+        finally:
+            b.deleteLater()
+
+    def test_error_banner_shows_chip(self):
+        from ui_kit import Banner
+        b = Banner("test message", "error")
+        try:
+            self.assertFalse(b.level_chip.isHidden())
+            self.assertEqual(b.level_chip.text(), "Error")
+        finally:
+            b.deleteLater()
+
+    def test_info_banner_hides_chip(self):
+        from ui_kit import Banner
+        b = Banner("test message", "info")
+        try:
+            self.assertIsNotNone(b.level_chip)
+            self.assertTrue(b.level_chip.isHidden())
+        finally:
+            b.deleteLater()
+
+    def test_set_message_updates_chip(self):
+        from ui_kit import Banner
+        b = Banner("test message", "info")
+        try:
+            self.assertTrue(b.level_chip.isHidden())
+            b.set_message("changed", "error")
+            self.assertFalse(b.level_chip.isHidden())
+            self.assertEqual(b.level_chip.text(), "Error")
+            b.set_message("back to info", "info")
+            self.assertTrue(b.level_chip.isHidden())
+        finally:
+            b.deleteLater()
+
+
+# =========================================================================
+# Site profiles: playlist enqueue + destination override
+# =========================================================================
+
+class SiteProfilePlaylistEnqueueTests(_QuietWindowTest):
+    """Enqueue a playlist under a site profile and verify each child
+    inherits the profile's options, then that the panel is restored."""
+
+    def setUp(self):
+        super().setUp()
+        import constants, site_profiles
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._tmpdir = Path(self._tmp.name)
+        self._orig_site = constants.SITE_PROFILES_PATH
+        self._orig_sp = site_profiles.SITE_PROFILES_PATH
+        constants.SITE_PROFILES_PATH = self._tmpdir / "sp.json"
+        site_profiles.SITE_PROFILES_PATH = constants.SITE_PROFILES_PATH
+        self.addCleanup(setattr, constants, "SITE_PROFILES_PATH", self._orig_site)
+        self.addCleanup(setattr, site_profiles, "SITE_PROFILES_PATH", self._orig_sp)
+
+    def test_playlist_children_inherit_profile_options(self):
+        from unittest.mock import patch
+        from site_profiles import set_site_profile
+
+        set_site_profile("youtube.com", "builtin:archive")
+        playlist_url = "https://www.youtube.com/playlist?list=abc"
+        result = {
+            "valid": True, "is_playlist": True, "playlist_count": 2,
+            "entries": [
+                {"id": "v1", "title": "First",
+                 "webpage_url": "https://youtube.com/watch?v=v1"},
+                {"id": "v2", "title": "Second",
+                 "webpage_url": "https://youtube.com/watch?v=v2"},
+            ],
+            "info": {"title": "My Playlist"},
+            "website": "YouTube",
+            "formats": [],
+        }
+        with patch("main.run_in_background"):
+            self.window._add_video_tab(playlist_url)
+        tab = self.window.video_tabs[playlist_url]
+        self.window._on_tab_check_complete(playlist_url, result)
+
+        self.window.queue_manager.max_concurrent = 0
+        folder = self._tmpdir / "downloads"
+        folder.mkdir()
+
+        with self.window._site_profile_applied(playlist_url, tab), \
+             patch.object(self.window, "_duplicate_action",
+                          return_value="download"):
+            count = self.window._enqueue_playlist_group(tab, result, folder)
+
+        self.assertEqual(count, 2)
+        items = list(self.window.queue_manager.queue_items.values())
+        self.assertEqual(len(items), 2)
+        for item in items:
+            opts = item["options"]
+            self.assertEqual(opts.get("merge_output_format"), "mkv")
+            self.assertTrue(opts.get("writesubtitles"))
+            self.assertTrue(opts.get("writeinfojson"))
+
+        # Panel restored to session default after the with-block.
+        self.assertEqual(
+            self.window.options_panel.container_combo.currentText(), "Auto")
+
+
+class SiteProfileDestinationTests(_QuietWindowTest):
+    """A site profile with a "destination" must temporarily change
+    folder_edit.text() for the duration of the with-block, so that
+    _resolve_standalone_folder (which reads folder_edit inside the
+    block) uses the profile's folder."""
+
+    def setUp(self):
+        super().setUp()
+        import constants, site_profiles, persistence
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._tmpdir = Path(self._tmp.name)
+        self._orig_site = constants.SITE_PROFILES_PATH
+        self._orig_sp = site_profiles.SITE_PROFILES_PATH
+        self._orig_dp = persistence.DOWNLOAD_PROFILES_PATH
+        constants.SITE_PROFILES_PATH = self._tmpdir / "sp.json"
+        site_profiles.SITE_PROFILES_PATH = constants.SITE_PROFILES_PATH
+        persistence.DOWNLOAD_PROFILES_PATH = self._tmpdir / "dp.json"
+        self.addCleanup(setattr, constants, "SITE_PROFILES_PATH", self._orig_site)
+        self.addCleanup(setattr, site_profiles, "SITE_PROFILES_PATH", self._orig_sp)
+        self.addCleanup(setattr, persistence, "DOWNLOAD_PROFILES_PATH", self._orig_dp)
+
+    def test_destination_override_applied_and_restored(self):
+        from site_profiles import set_site_profile
+        from persistence import save_download_profiles
+
+        profile_dest = self._tmpdir / "profile-dest"
+        profile_dest.mkdir()
+        save_download_profiles([{
+            "id": "p1", "name": "Custom destination",
+            "settings": {"container": "MKV"},
+            "destination": str(profile_dest),
+            "quick_preset": "", "format": {},
+        }])
+        set_site_profile("youtube.com", "p1")
+
+        original_folder = self.window.folder_edit.text()
+        url = "https://www.youtube.com/watch?v=abc"
+
+        with self.window._site_profile_applied(url, None):
+            self.assertEqual(
+                self.window.folder_edit.text(), str(profile_dest))
+            resolved = self.window._resolve_standalone_folder(
+                Path(self.window.folder_edit.text()), "YouTube",
+            )
+            self.assertTrue(
+                str(resolved).startswith(str(profile_dest)),
+                f"resolved folder {resolved} not under {profile_dest}",
+            )
+
+        self.assertEqual(self.window.folder_edit.text(), original_folder)
 
 if __name__ == "__main__":
     unittest.main()

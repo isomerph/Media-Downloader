@@ -2366,7 +2366,21 @@ def check_yt_dlp() -> tuple:
                 f"supported ({MIN_YTDLP_VERSION}). Run Help → "
                 f"Check for yt-dlp Update, or `pip install -U yt-dlp`.",
             )
-        return True, f"Version {version_str}"
+        # curl-cffi is yt-dlp's optional impersonation dependency.
+        # A missing or wrong version makes yt-dlp silently fall back
+        # to a non-impersonating HTTP client, which some site WAFs
+        # reject with 410/403 while the CLI (which has curl-cffi at
+        # the expected version) succeeds on the same URL. Surfacing
+        # the version here makes that difference visible in the
+        # Diagnostics bundle rather than leaving the user with a
+        # mystery 410.
+        cffi_version = "not installed"
+        try:
+            import curl_cffi  # type: ignore[import-untyped]
+            cffi_version = getattr(curl_cffi, "__version__", "unknown")
+        except ImportError:
+            pass
+        return True, f"Version {version_str} (curl-cffi: {cffi_version})"
     except Exception as e:
         return False, f"Imported, but version check failed: {clean_error_text(str(e))}"
 
@@ -2681,6 +2695,84 @@ def format_count(n) -> str:
     except (ValueError, TypeError):
         return str(n)
 
+def format_count(n) -> str:
+    if n is None:
+        return "Unknown"
+    try:
+        return f"{int(n):,}"
+    except (ValueError, TypeError):
+        return str(n)
+
+
+def _qlocale():
+    """Return the active QLocale, or None when PySide6 is unimportable.
+
+    utils.py is documented as UI-free; treat the PySide6 import as
+    optional so headless callers (tests, CLI, non-Qt consumers) still
+    work. Every locale-aware helper below falls back to the previous
+    English formatting when this returns None, which is why the
+    existing format_* helpers and their tests are unaffected."""
+    try:
+        from PySide6.QtCore import QLocale
+        return QLocale()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def format_count_localized(n) -> str:
+    """Locale-aware integer formatting.
+
+    "1,234" in en_US, "1.234" in de_DE, "١٬٢٣٤" in ar_SA. Falls back
+    to format_count's English output when QLocale is unavailable, so
+    call sites that need locale-awareness can use this unconditionally
+    without an is-Qt-present branch."""
+    if n is None:
+        return "Unknown"
+    try:
+        value = int(n)
+    except (ValueError, TypeError):
+        return str(n)
+    loc = _qlocale()
+    if loc is not None:
+        try:
+            return loc.toString(value)
+        except Exception:  # noqa: BLE001
+            pass
+    return f"{value:,}"
+
+
+def format_date_localized(raw) -> str:
+    """Locale-aware display of a stored date string.
+
+    Accepts the formats the app itself writes:
+        "%Y-%m-%d %H:%M"   (history entry "date")
+        "%Y-%m-%d %H:%M:%S"
+        "%Y-%m-%d"
+    Anything else (empty, unrecognised) returns the input unchanged
+    so a hand-edited file doesn't crash the display layer."""
+    if not raw:
+        return "Unknown"
+    text = str(raw).strip()
+    if not text:
+        return "Unknown"
+    from datetime import datetime
+    dt = None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(text, fmt)
+            break
+        except ValueError:
+            continue
+    if dt is None:
+        return text
+    loc = _qlocale()
+    if loc is not None:
+        try:
+            from PySide6.QtCore import QLocale
+            return loc.toString(dt, QLocale.FormatType.ShortFormat)
+        except Exception:  # noqa: BLE001
+            pass
+    return text
 
 def format_speed(bytes_per_sec) -> str:
     if not bytes_per_sec:

@@ -407,6 +407,37 @@ def detect_hardware_encoders() -> dict:
 
 
 _HW_ENCODER_CACHE: Optional[dict] = None
+# V5: separate cache for the "does this encoder actually work on
+# this machine?" test. Populated lazily by _verify_hw_encoder, only
+# when the user actually requests a hardware encoder - keeping dialog
+# open fast on machines that never pick hardware.
+_HW_VERIFIED_CACHE: dict = {}
+
+
+def _verify_hw_encoder(ffmpeg: str, encoder: str) -> bool:
+    """Test-encode one 32x32 frame with `encoder`. Returns True when
+    it succeeds. Encoders compiled into ffmpeg but lacking a usable
+    GPU / driver fail here (NVENC without a GPU, QSV without Intel,
+    VAAPI without a device) and are skipped by _pick_encoder.
+
+    Cached in _HW_VERIFIED_CACHE so a batch of N videos doesn't spawn
+    N subprocesses. The result can't change within a session."""
+    if encoder in _HW_VERIFIED_CACHE:
+        return _HW_VERIFIED_CACHE[encoder]
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "color=c=black:s=32x32:d=0.04",
+             "-frames:v", "1", "-c:v", encoder, "-f", "null", "-"],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=5,
+            **_subprocess_creation_flags(),
+        )
+        ok = result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    _HW_VERIFIED_CACHE[encoder] = ok
+    return ok
 
 
 def reset_hardware_encoder_cache() -> None:
@@ -414,6 +445,7 @@ def reset_hardware_encoder_cache() -> None:
     production code never changes ffmpeg binaries mid-run."""
     global _HW_ENCODER_CACHE
     _HW_ENCODER_CACHE = None
+    _HW_VERIFIED_CACHE.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -456,7 +488,28 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     # source's original pixel format - if a scale filter ran first, the
     # tonemapper would be operating on already-lossy RGB8 data and the
     # output would have clipped highlights.
-    if options.tonemap_hdr:
+    #
+    # V3 fix: zscale needs a known input transfer function. On a
+    # *probed* source with no colour tags, it fails at run time with
+    # "no packets" - the filterchain rejects the input and the whole
+    # run produces nothing. Skip the tonemap when the probe
+    # positively returned a non-HDR transfer, and log a note in the
+    # caller (run_video_processing).
+    #
+    # An *empty* source_info is treated as "not probed" rather than
+    # "probed and untagged": the unit tests, and any future caller
+    # that doesn't probe first, still get the filter chain the way
+    # the options ask for it. `run_video_processing` always probes,
+    # so the production path never sees the empty case.
+    _HDR_TRANSFERS = ("smpte2084", "arib-std-b67", "smpte428")
+    _source_transfer = (
+        (source_info.get("color_transfer") or "").lower()
+    )
+    _probed = bool(source_info)
+    _should_tonemap = options.tonemap_hdr and (
+        not _probed or _source_transfer in _HDR_TRANSFERS
+    )
+    if _should_tonemap:
         method = options.tonemap_method or "zscale"
         if method == "libplacebo":
             # Single-filter route. Requires a libplacebo-enabled ffmpeg
@@ -696,10 +749,19 @@ def _pick_encoder(options: VideoProcessingOptions,
 
     if options.use_hardware_encoder:
         available = detect_hardware_encoders()
+        ffmpeg = find_ffmpeg()
         for hw in hw_encoders:
-            if hw in available:
+            if hw not in available:
+                continue
+            # V5: compiled-in is not the same as usable. Verify with a
+            # tiny test encode before committing - ffmpeg fails hard
+            # when the GPU / driver the encoder needs isn't present,
+            # and there's no automatic fallback.
+            if ffmpeg and _verify_hw_encoder(ffmpeg, hw):
                 return hw, True
-        # Requested hardware but nothing available - fall through to
+            # Non-functional on this machine - skip and try the next
+            # candidate. If none work, fall through to software below.
+        # Requested hardware but nothing usable - fall through to
         # software. The runner emits a log line about this.
 
     return sw_encoder, False
@@ -803,7 +865,13 @@ def build_encoder_args(options: VideoProcessingOptions,
                 (options.target_size_mb * 8 * 1024 * 1024) / duration / 1000
             )
             kbps = max(50, kbps)
-            args = [a for a in args if a not in ("-crf",)]
+            # V1 fix: the previous code deleted "-crf" from args here,
+            # which then made the cleanup loop below (which strips
+            # "-crf" AND its value) never find a "-crf" to strip. The
+            # value stayed orphaned and ffmpeg treated it as an output
+            # path ("Error initializing the muxer for 23"). The loop
+            # below already does the right thing; the deleted line was
+            # the bug.
             # Drop any existing CRF value that was appended above.
             cleaned: List[str] = []
             skip_next = False
@@ -980,6 +1048,40 @@ def run_video_processing(options: VideoProcessingOptions,
     # V1: build the fallback notes now that we've probed the source;
     # every downstream return path carries them.
     notes = _encoder_fallback_notes(working, source_info)
+
+    # V3: log when tonemap was requested but the source was probed
+    # and found to lack HDR colour metadata. The `and source_info`
+    # guard matters: if the probe itself failed (empty dict), the
+    # filter chain still runs (best effort), so a "skipped" note
+    # would be misleading. Only log the skip when the probe
+    # positively said "not HDR".
+    if working.tonemap_hdr and source_info:
+        _src_transfer = (
+            (source_info.get("color_transfer") or "").lower()
+        )
+        if _src_transfer not in ("smpte2084", "arib-std-b67", "smpte428"):
+            notes.append(
+                "Source has no HDR colour metadata "
+                f"(color_transfer: {_src_transfer or 'untagged'}); "
+                "tonemap skipped."
+            )
+    # V2: the WebM container can only hold VP8 / VP9 / AV1 video
+    # (and Opus / Vorbis audio). Encoding H.264 or H.265 into a .webm
+    # output fails with "Invalid argument" at mux time. Because the
+    # output extension always mirrors the input's, a user who picks
+    # H.264 on a .webm source hits this on every run. Switch the
+    # output to .mkv (universal container, holds the chosen codec
+    # verbatim) and note it — the source file is left untouched.
+    if (
+        output_p.suffix.lower() == ".webm"
+        and working.video_codec in ("h264", "h265")
+    ):
+        new_output = output_p.with_suffix(".mkv")
+        notes.append(
+            f"WebM can't hold {working.video_codec.upper()}; "
+            f"writing to {new_output.name} instead."
+        )
+        output_p = new_output
 
     # In-place detection + temp path. In split mode, "in place" is
     # meaningless (the pattern produces new files); skip the check.
@@ -1440,23 +1542,35 @@ class VideoProcessingDialog(QDialog):
         split_form.addWidget(self.split_combo, sr, 1)
         sr += 1
 
-        split_form.addWidget(
-            QLabel(tr("Seconds per part:", "VideoProcessing")), sr, 0,
-        )
+        split_form.addWidget(QLabel(tr("Seconds per part:", "VideoProcessing")), sr, 0)
         self.split_seconds_spin = QSpinBox()
         self.split_seconds_spin.setRange(1, 86_400)
         self.split_seconds_spin.setValue(300)
         self.split_seconds_spin.setSuffix(" s")
+        # V4: segment muxer cuts only at keyframes when the video
+        # stream is copied. A 2-second target on a 4-second clip with
+        # one keyframe produces one 4-second segment, not two 2-second
+        # ones. Say so in the tooltip so the result isn't surprising.
+        self.split_seconds_spin.setToolTip(tr(
+            "Target length per part. With stream copy, cuts snap to the "
+            "nearest keyframe, so actual part lengths may differ from "
+            "the target. Re-encode the video to cut at exact times.",
+            "VideoProcessing",
+        ))
         split_form.addWidget(self.split_seconds_spin, sr, 1)
         sr += 1
 
-        split_form.addWidget(
-            QLabel(tr("Megabytes per part:", "VideoProcessing")), sr, 0,
-        )
+        split_form.addWidget(QLabel(tr("Megabytes per part:", "VideoProcessing")), sr, 0)
         self.split_mb_spin = QSpinBox()
         self.split_mb_spin.setRange(1, 100_000)
         self.split_mb_spin.setValue(100)
         self.split_mb_spin.setSuffix(" MB")
+        self.split_mb_spin.setToolTip(tr(
+            "Target size per part. Cuts happen at keyframes with stream "
+            "copy, so actual sizes may exceed the target - the next "
+            "keyframe after the target is reached marks the cut.",
+            "VideoProcessing",
+        ))
         split_form.addWidget(self.split_mb_spin, sr, 1)
         sr += 1
 
@@ -1786,6 +1900,26 @@ class VideoProcessingDialog(QDialog):
         self._used_output_names: set = set()
         self._next_file()
 
+    def _unique_output_path(self, src: str) -> str:
+        """Return a non-colliding output path for `src`.
+
+        Two files named song.mp4 in different input folders would map
+        to the same output path (song.mp4) when the output folder is
+        set; de-duplicate here by appending _1, _2, ... until unique.
+        Extracted as a method so the dedup can be unit-tested without
+        starting a real ffmpeg subprocess."""
+        if not self._current_out:
+            return src
+        candidate = Path(self._current_out) / Path(src).name
+        counter = 1
+        while candidate.name.lower() in self._used_output_names:
+            candidate = Path(self._current_out) / (
+                f"{Path(src).stem}_{counter}{Path(src).suffix}"
+            )
+            counter += 1
+        self._used_output_names.add(candidate.name.lower())
+        return str(candidate)
+
     def _next_file(self) -> None:
         if self._abort_event is not None and self._abort_event.is_set():
             self._finish_batch(canceled=True)
@@ -1795,19 +1929,7 @@ class VideoProcessingDialog(QDialog):
             return
 
         src = self._current_files[self._current_index]
-        out_folder = self._current_out
-        if out_folder:
-            candidate = Path(out_folder) / Path(src).name
-            counter = 1
-            while candidate.name.lower() in self._used_output_names:
-                candidate = Path(out_folder) / (
-                    f"{Path(src).stem}_{counter}{Path(src).suffix}"
-                )
-                counter += 1
-            self._used_output_names.add(candidate.name.lower())
-            dst = str(candidate)
-        else:
-            dst = src
+        dst = self._unique_output_path(src)
         if self._current_opts.split_mode == "none":
             self.progress.setValue(0)
         self._append_log(

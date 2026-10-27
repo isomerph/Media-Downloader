@@ -81,6 +81,52 @@ def current_schedule(schedules: list,
         return True, kbps * 1024
     return False, None
 
+def per_site_request_delay(url: str, per_site_delays: dict) -> Tuple[bool, Optional[int]]:
+    """Return (matched, delay_ms) for a URL's host.
+
+    Same three-outcome contract as per_site_limit:
+      * (False, None) — no per-site delay; caller uses the global
+        min_request_interval_ms / max_request_interval_ms.
+      * (True, 0)     — explicit "no delay" for this host (overrides
+        the global, like the speed-limit `0 = unlimited` case).
+      * (True, N)     — per-site delay; caller should override both
+        sleep_interval and max_sleep_interval with N/1000.0.
+
+    Hostname matching is suffix-based, exact entries beat suffixes,
+    `www.` is stripped. A None value means "not set" (skip the match
+    and keep looking for a less specific rule) — same reasoning as
+    per_site_limit's None handling: a None written by an old version
+    of the dialog must not be read back as "explicitly zero".
+    """
+    if not isinstance(per_site_delays, dict) or not per_site_delays:
+        return False, None
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+    except (ValueError, AttributeError):
+        return False, None
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return False, None
+    labels = host.split(".")
+    for i in range(len(labels)):
+        if len(labels) - i < 2:
+            break
+        candidate = ".".join(labels[i:])
+        if candidate not in per_site_delays:
+            continue
+        value = per_site_delays[candidate]
+        if value is None:
+            continue
+        try:
+            delay_ms = int(value)
+        except (TypeError, ValueError):
+            continue
+        if delay_ms <= 0:
+            return True, 0
+        return True, delay_ms
+    return False, None
 
 def per_site_limit(url: str, per_site_limits: dict) -> Tuple[bool, Optional[int]]:
     """Return (matched, limit_bytes) for a URL's host.

@@ -259,7 +259,8 @@ class _Message(QFrame):
     dismissed = Signal()
 
     def __init__(self, kind: str, message: str, level: str = "info", action_text: str = "",
-                 closable: bool = True, parent: Optional[QWidget] = None):
+                 closable: bool = True, parent: Optional[QWidget] = None,
+                 with_level_chip: bool = False):
         super().__init__(parent)
         level = level if level in _LEVEL_ICON else "info"
         self.level = level
@@ -273,6 +274,20 @@ class _Message(QFrame):
 
         self.icon_label = QLabel()
         row.addWidget(self.icon_label, 0, Qt.AlignTop)
+
+        # 2.4: colour-blind-safe level marker. The icon already carries
+        # a distinct shape per level, but a text chip spelling the
+        # level name makes it unmistakable without relying on colour
+        # OR on recognizing the icon glyph. Only Banner opts in
+        # (toasts are transient and short, so the chip is noise there).
+        self.level_chip: Optional[QLabel] = None
+        if with_level_chip:
+            self.level_chip = QLabel()
+            self.level_chip.setProperty("role", "chip")
+            self.level_chip.setVisible(level != "info")
+            if level != "info":
+                self.level_chip.setText(tr(level.capitalize(), "UiKit"))
+            row.addWidget(self.level_chip, 0, Qt.AlignVCenter)
 
         self.text_label = QLabel(message)
         self.text_label.setWordWrap(True)
@@ -310,7 +325,8 @@ class Banner(_Message):
 
     def __init__(self, message: str, level: str = "info", action_text: str = "",
                  closable: bool = True, parent: Optional[QWidget] = None):
-        super().__init__("banner", message, level, action_text, closable, parent)
+        super().__init__("banner", message, level, action_text, closable, parent,
+                         with_level_chip=True)
         self.dismissed.connect(self.hide)
 
     def set_message(self, message: str, level: Optional[str] = None) -> None:
@@ -319,6 +335,12 @@ class Banner(_Message):
             self.level = level
             set_property(self, "level", level)
             self._tint()
+            # 2.4: keep the level chip in sync (it may be hidden for
+            # "info", or shown with an updated label for other levels).
+            if self.level_chip is not None:
+                self.level_chip.setVisible(level != "info")
+                if level != "info":
+                    self.level_chip.setText(tr(level.capitalize(), "UiKit"))
         self.show()
 
 

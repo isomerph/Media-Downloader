@@ -4,17 +4,25 @@
 ;   1. Build the app with PyInstaller first (see packaging/build.spec).
 ;   2. Install Inno Setup 6+: https://jrsoftware.org/isdl.php
 ;
-; Build:
+; Build (run from the repository root or the packaging folder):
 ;   iscc packaging\installer.iss
+; To set the version from the command line instead of editing this file:
+;   iscc /DAppVersion=0.2.0 packaging\installer.iss
 ;
 ; Output: packaging\Output\MediaDownloaderUltra-<version>-Setup.exe
 ;
 ; Before shipping:
-;   - Bump AppVersion below to match constants.__version__.
+;   - Make AppVersion match constants.__version__ (the only other place
+;     the version is written).
+;   - Replace AppPublisher and AppURL below.
+;   - Put a plain-text LICENSE.txt in the repository root (shown on the
+;     licence page; the page is skipped if the file is missing).
 ;   - Sign the output exe with signtool.exe if you have a certificate.
 
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
 #define AppName "Media Downloader Ultra"
-#define AppVersion "0.1.0"
 #define AppPublisher "Your Name"
 #define AppURL "https://example.com/media-downloader-ultra"
 #define AppExeName "MediaDownloaderUltra.exe"
@@ -34,9 +42,9 @@ AppUpdatesURL={#AppURL}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-; {autopf} chooses Program Files on 64-bit Windows and Program Files
-; (x86) on 32-bit. Both are fine for a modern app.
-LicenseFile=..\README.md
+#ifexist "..\LICENSE.txt"
+LicenseFile=..\LICENSE.txt
+#endif
 OutputDir=Output
 OutputBaseFilename=MediaDownloaderUltra-{#AppVersion}-Setup
 SetupIconFile={#IconFile}
@@ -44,14 +52,12 @@ UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; Per-user installs are friendlier for non-admins. Use "admin" if
-; you want to require elevation and install system-wide.
+; Per-user install by default (no admin prompt); the dialog lets the
+; user choose an all-users install instead.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesInstallIn64BitMode=x64compatible
-; File associations: register the .urls extension. The app handles
-; .urls files as "text file containing URLs". .jobs.json files are
-; registered by extension on the app side (see _handle_cli_args).
+; Needed because of the .urls file association below.
 ChangesAssociations=yes
 
 [Languages]
@@ -62,21 +68,26 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; \
     GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; Main app bundle from PyInstaller.
+; Main app bundle from PyInstaller (GUI exe, mdu-cli.exe and libraries).
 Source: "{#BuildDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Ship the README and CHANGELOG so the user has documentation offline.
-Source: "..\README.md";    DestDir: "{app}"; Flags: ignoreversion
-Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+; Offline documentation. Skipped quietly if a file does not exist yet.
+Source: "..\README.md";    DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\LICENSE.txt";  DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\{#AppName}";         Filename: "{app}\{#AppExeName}"
+Name: "{group}\{#AppName}";           Filename: "{app}\{#AppExeName}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}";   Filename: "{app}\{#AppExeName}"; \
+Name: "{autodesktop}\{#AppName}";     Filename: "{app}\{#AppExeName}"; \
     Tasks: desktopicon
 
 [Registry]
-; File association for .urls files. Content is text (URLs), open in
-; the app.
+; .urls files (text files with one URL per line) open in the app.
+; Batch job files (*.jobs.json) are NOT registered here: Windows only
+; looks at the last extension (".json"), so a ".jobs.json" association
+; never matches and registering ".json" would hijack every JSON file.
+; Open a job file with "Open with" or drag it onto the window / exe;
+; the app reads it through its command-line handling.
 Root: HKA; Subkey: "Software\Classes\.urls\OpenWithProgids"; \
     ValueType: string; ValueName: "MediaDownloaderUltra.urls"; \
     ValueData: ""; Flags: uninsdeletevalue
@@ -88,37 +99,56 @@ Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.urls\DefaultIcon"; \
 Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.urls\shell\open\command"; \
     ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
 
-; File association for .jobs.json files. The app inspects the *json*
-; extension and JSON content, so a user double-clicking a job file
-; gets the URLs inserted.
-Root: HKA; Subkey: "Software\Classes\.jobs.json\OpenWithProgids"; \
-    ValueType: string; ValueName: "MediaDownloaderUltra.jobs"; \
-    ValueData: ""; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.jobs"; \
-    ValueType: string; ValueName: ""; ValueData: "Media Downloader batch job"; \
-    Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.jobs\DefaultIcon"; \
-    ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"
-Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.jobs\shell\open\command"; \
-    ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
-
 [Run]
 Filename: "{app}\{#AppExeName}"; \
     Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; \
     Flags: nowait postinstall skipifsilent
 
-[UninstallDelete]
-; Remove the app's user data on uninstall. If the user wants to keep
-; their history/settings across reinstalls, comment this out.
-Type: files;         Name: "{userappdata}\.ytdlp_gui_settings.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_settings.backup.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_history.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_queue_state.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_stats.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui.log"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_cookie_profiles.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_download_profiles.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_site_profiles.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_ignored_urls.json"
-Type: files;         Name: "{userappdata}\.ytdlp_gui_url_rules.json"
-Type: filesandordirs; Name: "{userappdata}\.ytdlp_gui_login_cookies"
+[Code]
+{ The app keeps its data directly in the user's profile folder
+  (C:\Users\<name>\.ytdlp_gui_*), NOT in AppData, so the files are
+  removed from {%USERPROFILE}. Data is only deleted if the user says
+  yes; a silent uninstall and the default answer both keep it, so a
+  reinstall or upgrade never loses history or settings. A portable
+  install (data\ folder inside the app folder) is removed with the app. }
+
+procedure RemoveDataFile(const Dir, Name: String);
+begin
+  DeleteFile(Dir + '\' + Name);
+  DeleteFile(Dir + '\' + Name + '.bak');
+  DeleteFile(Dir + '\' + Name + '.tmp');
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Dir: String;
+begin
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if UninstallSilent then
+    Exit;
+  if MsgBox(
+       'Also delete your Media Downloader Ultra settings, download history, ' +
+       'saved cookie profiles and logs?' + #13#10 + #13#10 +
+       'Choose No to keep them for a future reinstall.',
+       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    Exit;
+  Dir := ExpandConstant('{%USERPROFILE}');
+  RemoveDataFile(Dir, '.ytdlp_gui_settings.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_settings.backup.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_history.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_queue_state.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_stats.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_cookie_profiles.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_download_profiles.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_site_profiles.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_ignored_urls.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_url_rules.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_archive.txt');
+  RemoveDataFile(Dir, '.ytdlp_gui_session_active');
+  DeleteFile(Dir + '\.ytdlp_gui.log');
+  DeleteFile(Dir + '\.ytdlp_gui.log.1');
+  DeleteFile(Dir + '\.ytdlp_gui.log.2');
+  DeleteFile(Dir + '\.ytdlp_gui.log.3');
+  DelTree(Dir + '\.ytdlp_gui_login_cookies', True, True, True);
+end;

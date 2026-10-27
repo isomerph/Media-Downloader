@@ -9,6 +9,7 @@ split is what makes queue_manager.py independently testable without a
 display.
 """
 
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal, QEvent, QSize, QPoint
@@ -34,6 +35,19 @@ from error_display import translated_error_text
 import theme
 import ui_kit
 import os
+
+
+# 2.5: relabel "Open File" → "Play" for audio/video. Same local sets
+# as history_widget, for the same reason (avoid pulling media_tools
+# into the widget module).
+_VIDEO_EXTS = frozenset({
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v",
+    ".ts", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv",
+})
+_AUDIO_EXTS = frozenset({
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
+    ".flac", ".wav", ".wma",
+})
 
 def _group_status_display(summary: dict) -> str:
     """Translated text for a playlist-group's Status column, derived
@@ -1216,6 +1230,13 @@ class QueueWidget(QWidget):
                 or item.get("file_size_bytes")
             )
             size_text = format_bytes_progress(downloaded, total) or "\u2014"
+            # B2: a queued item has no bytes yet, so the progress
+            # formatter returns the "—" placeholder. Surface the
+            # enqueue-time estimate instead, tagged so the user knows
+            # it's not a measurement.
+            if (size_text == "\u2014" and status in ("Queued", "Paused")
+                    and item.get("estimated_size_bytes")):
+                size_text = format_size(item["estimated_size_bytes"]) + " (est.)"
         return (
             f"{item['title']}\n{site}",
             status_text,
@@ -1443,8 +1464,13 @@ class QueueWidget(QWidget):
                 active=counts['active'], queued=counts['queued'], paused=counts['paused'],
                 done=counts['done'], failed=counts['failed'],
             )
+        # #27: colour-blind-safe glyph prefix on the queue summary.
+        # Same glyphs as the queue card status chips and the status
+        # bar, so the paused / active / idle states read consistently
+        # without relying on the label wording alone.
         if self.manager.queue_paused:
-            text = tr("Queue paused \u2014 {summary}", "QueueWidget").format(summary=text)
+            text = tr("\u23f8 Queue paused \u2014 {summary}",
+                      "QueueWidget").format(summary=text)
         self.summary_label.setText(text)
 
     def _refresh_overall_progress(self) -> None:
@@ -1456,15 +1482,29 @@ class QueueWidget(QWidget):
         text = tr("Overall: {done}/{total} done", "QueueWidget").format(done=p['done'], total=p['total'])
         if p["downloading"]:
             text += tr(" \u2022 {active} active", "QueueWidget").format(active=p['downloading'])
-        # PART 2: remaining bytes across all in-flight downloads.
-        # total_bytes - downloaded_bytes is a lower bound for the
-        # still-in-flight items; queued items contribute nothing
-        # because their size isn't known until they start.
+        # B2: remaining bytes across Downloading / Verifying / Paused
+        # / Queued items. When total_bytes is known (an active or
+        # paused item), use the real figure. When it isn't (a queued
+        # item that's never started), fall back to the enqueue-time
+        # estimate threaded through DownloadJob.estimated_size_bytes.
+        # Before this, queued items contributed nothing, so a
+        # 20-item queue showed "1 GB left" (the one active item)
+        # instead of the 20 GB the user was actually waiting for.
+        def _remaining_bytes(item: dict) -> int:
+            status = item.get("status")
+            if status not in ("Downloading", "Verifying", "Paused", "Queued"):
+                return 0
+            downloaded = item.get("downloaded_bytes") or 0
+            total = item.get("total_bytes") or 0
+            if total:
+                return max(0, total - downloaded)
+            estimate = item.get("estimated_size_bytes") or 0
+            if estimate:
+                return max(0, estimate - downloaded)
+            return 0
+
         remaining_bytes = sum(
-            max(0, (item.get("total_bytes") or 0) - (item.get("downloaded_bytes") or 0))
-            for item in self.manager.queue_items.values()
-            if item.get("status") in ("Downloading", "Verifying")
-            and item.get("total_bytes")
+            _remaining_bytes(item) for item in self.manager.queue_items.values()
         )
         if remaining_bytes > 0:
             text += tr(" \u2022 {size} left", "QueueWidget").format(
@@ -1957,7 +1997,12 @@ class QueueWidget(QWidget):
         elif status == "Done":
             menu.addAction(tr("Restart", "QueueWidget"), lambda: self._restart_item(item_id))
             if item.get("file_path") and os.path.isfile(item.get("file_path", "")):
-                menu.addAction(tr("Open File", "QueueWidget"), lambda: open_file(item["file_path"]))
+                # 2.5: "Play" for audio/video, "Open File" for the
+                # rest. Both call open_file (extension allow-listed).
+                _ext = Path(item["file_path"]).suffix.lower()
+                _is_media = _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
+                _label = tr("Play", "QueueWidget") if _is_media else tr("Open File", "QueueWidget")
+                menu.addAction(_label, lambda: open_file(item["file_path"]))
                 menu.addAction(tr("Delete File", "QueueWidget"), lambda: self._delete_item_file(item_id))
             if item.get("folder"):
                 menu.addAction(tr("Open Containing Folder", "QueueWidget"), lambda: open_folder(item["folder"]))

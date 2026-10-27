@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 from PySide6.QtWidgets import QApplication
 
@@ -266,6 +268,174 @@ class StatisticsDashboardTests(unittest.TestCase):
                 dlg.close()
                 dlg.deleteLater()
 
+# =========================================================================
+# PART 2: colour-blind-safe legend on StackedBarChart
+# =========================================================================
+
+class StackedBarChartLegendTests(unittest.TestCase):
+    def test_legend_items_have_glyphs_and_roles(self):
+        from stats_charts import StackedBarChart
+        items = StackedBarChart._legend_items()
+        self.assertEqual(len(items), 2)
+        success_text, success_role = items[0]
+        failed_text, failed_role = items[1]
+        self.assertIn("Success", success_text)
+        self.assertEqual(success_role, "success")
+        self.assertIn("Failed", failed_text)
+        self.assertEqual(failed_role, "danger")
+        # Distinct glyphs so red/green isn't the only differentiator.
+        self.assertTrue(any(c in success_text for c in "\u2713\u2714"))
+        self.assertTrue(any(c in failed_text for c in "\u2717\u2718"))
+
+    def test_paint_with_legend_does_not_raise(self):
+        from stats_charts import StackedBarChart
+        from PySide6.QtGui import QImage, QPainter
+        import ui_kit
+        ui_kit.set_theme("light")
+        chart = StackedBarChart()
+        chart.resize(400, 200)
+        chart.set_data([("2025-01-01", {"success": 3, "failed": 1})])
+        image = QImage(400, 200, QImage.Format_ARGB32)
+        image.fill(0)
+        painter = QPainter(image)
+        chart._paint_chart(painter, ui_kit.palette())
+        painter.end()
+        # The top-right corner must have visible content (the legend).
+        # Sample a wide band so small-font rendering differences between
+        # Qt versions don't fail the test.
+        found = any(
+            image.pixelColor(x, y).alpha() > 0
+            for x in range(250, 400, 4)
+            for y in range(4, 14)
+        )
+        self.assertTrue(found, "legend not drawn in top-right of chart")
+
+# =========================================================================
+# B4: locale-aware number and date formatting
+# =========================================================================
+
+class LocaleFormattingTests(unittest.TestCase):
+    def test_count_localized_falls_back_when_qlocale_missing(self):
+        from unittest.mock import patch
+        import utils
+        with patch("utils._qlocale", return_value=None):
+            self.assertEqual(utils.format_count_localized(1234), "1,234")
+            self.assertEqual(utils.format_count_localized(None), "Unknown")
+            self.assertEqual(utils.format_count_localized("nope"), "nope")
+
+    def test_count_localized_uses_qlocale_when_present(self):
+        from unittest.mock import MagicMock, patch
+        import utils
+        fake_loc = MagicMock()
+        fake_loc.toString.return_value = "1.234"
+        with patch("utils._qlocale", return_value=fake_loc):
+            self.assertEqual(utils.format_count_localized(1234), "1.234")
+        fake_loc.toString.assert_called_with(1234)
+
+    def test_date_localized_parses_history_format(self):
+        from unittest.mock import patch
+        import utils
+        with patch("utils._qlocale", return_value=None):
+            self.assertEqual(
+                utils.format_date_localized("2025-01-15 14:30"),
+                "2025-01-15 14:30",
+            )
+
+    def test_date_localized_handles_unparseable(self):
+        from unittest.mock import patch
+        import utils
+        with patch("utils._qlocale", return_value=None):
+            self.assertEqual(
+                utils.format_date_localized("not a date"), "not a date")
+            self.assertEqual(
+                utils.format_date_localized(""), "Unknown")
+            self.assertEqual(
+                utils.format_date_localized(None), "Unknown")
+
+    def test_kpi_total_uses_localized_count(self):
+        from unittest.mock import patch, MagicMock
+        from stats_dashboard import StatisticsDashboard
+        import ui_kit
+        ui_kit.set_theme("light")
+        from datetime import datetime
+        entries = [
+            {"time": datetime.now().isoformat(),
+             "success": True, "size": 1000, "website": "X",
+             "format": "mp4", "duration": 1.0}
+            for _ in range(12)
+        ]
+        with patch("stats_dashboard.load_stats",
+                   return_value={"history": entries}):
+            dlg = StatisticsDashboard()
+        try:
+            # en_US default would show "12"; some CI locales differ.
+            # Assert on either the raw digit or the locale-formatted
+            # variant - both are correct.
+            self.assertIn("12", dlg._kpi_total.value_label.text())
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+
+# =========================================================================
+# 2.3: colour-blind-safe legends on BarChart and LineChart
+# =========================================================================
+
+class BarAndLineChartLegendTests(unittest.TestCase):
+    def test_bar_chart_legend_identifies_bytes(self):
+        from stats_charts import BarChart
+        items = BarChart._legend_items()
+        self.assertEqual(len(items), 1)
+        text, role = items[0]
+        self.assertEqual(role, "accent")
+        # ▰ glyph distinguishes it visually from LineChart's ●
+        self.assertTrue(text.startswith("\u25b0"), text)
+        self.assertIn("Bytes", text)
+
+    def test_line_chart_legend_identifies_downloads(self):
+        from stats_charts import LineChart
+        items = LineChart._legend_items()
+        self.assertEqual(len(items), 1)
+        text, role = items[0]
+        self.assertEqual(role, "accent")
+        # ● glyph matches the point dots the chart actually draws.
+        self.assertTrue(text.startswith("\u25cf"), text)
+        self.assertIn("Downloads", text)
+
+    def test_legend_renders_without_raising(self):
+        """Smoke test: painting a populated chart with a legend must
+        not raise (e.g. no KeyError on a palette role)."""
+        from stats_charts import BarChart, LineChart
+        from PySide6.QtGui import QImage, QPainter
+        import ui_kit
+        ui_kit.set_theme("light")
+
+        for chart_cls, series in (
+            (BarChart, [("2025-01-01", 1000), ("2025-01-02", 2000)]),
+            (LineChart, [("2025-01-01", 1), ("2025-01-02", 2)]),
+        ):
+            with self.subTest(chart=chart_cls.__name__):
+                chart = chart_cls()
+                chart.resize(400, 200)
+                chart.set_data(series)
+                image = QImage(400, 200, QImage.Format_ARGB32)
+                image.fill(0)
+                painter = QPainter(image)
+                chart._paint_chart(painter, ui_kit.palette())
+                painter.end()
+
+
+class HorizontalBarListLegendTests(unittest.TestCase):
+    def test_default_legend_is_empty(self):
+        from stats_charts import HorizontalBarList
+        self.assertEqual(HorizontalBarList()._legend_items(), [])
+
+    def test_set_legend_stores_items(self):
+        from stats_charts import HorizontalBarList
+        w = HorizontalBarList()
+        w.set_legend([("⬢ Bytes", "tertiary")])
+        self.assertEqual(w._legend_items(), [("⬢ Bytes", "tertiary")])
+        w.set_legend([])
+        self.assertEqual(w._legend_items(), [])
 
 if __name__ == "__main__":
     unittest.main()

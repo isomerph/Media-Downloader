@@ -1825,5 +1825,109 @@ class PauseDuringPostProcessingTests(unittest.TestCase):
         self.assertTrue(event.is_set())
         self.assertEqual(item["_status_text_override"], ("canceling", None))
 
+# =========================================================================
+# Pause during PP leaves the item resumable via the terminal state
+# =========================================================================
+
+class PauseDuringPPResumeTests(unittest.TestCase):
+    """When the verification pass is paused, the item ends in 'Paused'
+    and `_verification_finished` stays unset, so `resume_item` re-runs
+    the verification (the download itself is a no-op the second time -
+    yt-dlp sees the file already on disk)."""
+
+    def _manager_with_verifying_item(self):
+        import threading
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        item_id = mgr.enqueue(
+            "https://x.test/v", {}, "Example", ".", auto_start=False,
+        )
+        item = mgr.queue_items[item_id]
+        item["status"] = "Verifying"
+        item["verification_status"] = "running"
+        item["file_path"] = "/tmp/fake-verify.mp4"
+        if item_id in mgr.pending_ids:
+            mgr.pending_ids.remove(item_id)
+        mgr._verification_aborts[item_id] = threading.Event()
+        return mgr, item_id
+
+    def test_pause_action_leaves_item_paused_and_not_finished(self):
+        from unittest.mock import patch
+        mgr, item_id = self._manager_with_verifying_item()
+        mgr.queue_items[item_id]["_verification_action"] = "pause"
+        with patch("persistence.update_stats"):
+            mgr._on_verified(
+                item_id, 5.0,
+                {"available": True, "ok": False, "aborted": True,
+                 "error": "paused"},
+            )
+        item = mgr.queue_items[item_id]
+        self.assertEqual(item["status"], "Paused")
+        self.assertFalse(item.get("_verification_finished", False))
+        self.assertNotIn(item_id, mgr._verification_aborts)
+
+class PerSiteRequestDelayWiringTests(unittest.TestCase):
+    def test_provider_value_overrides_global_sleep_interval(self):
+        from unittest.mock import patch
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        mgr.speed_limit_provider = None
+        mgr.request_delay_provider = lambda url: (500, 500)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {"sleep_interval": 0.1, "max_sleep_interval": 0.2},
+            "Example", ".", auto_start=False,
+        )
+        with patch.object(mgr, "_download_pool"):
+            QueueManager._start_worker(mgr, item_id)
+        item = mgr.queue_items[item_id]
+        self.assertEqual(item["options"]["sleep_interval"], 0.5)
+        self.assertEqual(item["options"]["max_sleep_interval"], 0.5)
+
+    def test_no_provider_leaves_global_intact(self):
+        from unittest.mock import patch
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        mgr.request_delay_provider = lambda url: (None, None)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {"sleep_interval": 0.1, "max_sleep_interval": 0.2},
+            "Example", ".", auto_start=False,
+        )
+        with patch.object(mgr, "_download_pool"):
+            QueueManager._start_worker(mgr, item_id)
+        item = mgr.queue_items[item_id]
+        self.assertEqual(item["options"]["sleep_interval"], 0.1)
+        self.assertEqual(item["options"]["max_sleep_interval"], 0.2)
+
+    def test_zero_value_clears_global(self):
+        from unittest.mock import patch
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        mgr.request_delay_provider = lambda url: (0, 0)
+        item_id = mgr.enqueue(
+            "https://x.test/v", {"sleep_interval": 0.1, "max_sleep_interval": 0.2},
+            "Example", ".", auto_start=False,
+        )
+        with patch.object(mgr, "_download_pool"):
+            QueueManager._start_worker(mgr, item_id)
+        item = mgr.queue_items[item_id]
+        self.assertNotIn("sleep_interval", item["options"])
+        self.assertNotIn("max_sleep_interval", item["options"])
+
+    def test_broken_provider_falls_back_gracefully(self):
+        from unittest.mock import patch
+        mgr = QueueManager()
+        mgr.max_concurrent = 0
+        def broken(url):
+            raise RuntimeError("boom")
+        mgr.request_delay_provider = broken
+        item_id = mgr.enqueue(
+            "https://x.test/v", {"sleep_interval": 0.1},
+            "Example", ".", auto_start=False,
+        )
+        with patch.object(mgr, "_download_pool"):
+            QueueManager._start_worker(mgr, item_id)
+        # Global survives
+        self.assertEqual(mgr.queue_items[item_id]["options"]["sleep_interval"], 0.1)
+
 if __name__ == "__main__":
     unittest.main()

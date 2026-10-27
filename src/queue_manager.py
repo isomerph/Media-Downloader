@@ -407,6 +407,9 @@ class QueueManager(QObject):
         # and for the brief window before main.py wires the provider.
         self.stall_timeout_provider = None
         self.stall_timeout_seconds = 90
+        # #17: per-site request delay provider. Set by main.py to a
+        # callable returning (min_ms, max_ms) for a URL.
+        self.request_delay_provider = None
         self._disk_warn_at = 0.0
         # Mirrors the Tk app's two notification settings: by default a
         # popup fires per completed download; if notify_only_when_all_done
@@ -520,6 +523,26 @@ class QueueManager(QObject):
             except Exception:  # noqa: BLE001
                 pass
         return self.stall_timeout_seconds
+
+    def set_request_delay_provider(self, provider) -> None:
+        """#17: register a callable taking a URL and returning
+        (min_ms, max_ms). Both may be None, meaning "no per-site
+        override; use the global sleep_interval".
+
+        Read once at _start_worker time, same as the speed-limit
+        provider, so a per-site change applies to downloads that
+        start afterwards (a running download keeps its pacing)."""
+        self.request_delay_provider = provider
+
+    def _current_request_delay(self, url: str):
+        if self.request_delay_provider is not None:
+            try:
+                result = self.request_delay_provider(url)
+                if isinstance(result, tuple) and len(result) == 2:
+                    return result
+            except Exception:  # noqa: BLE001 - never let a settings read block a download start
+                pass
+        return None, None    
 
     def _check_for_stalls(self) -> None:
         """Item 8: detect downloads with no byte progress for
@@ -1085,7 +1108,8 @@ class QueueManager(QObject):
                 group_total_hint: Optional[int] = None, private: bool = False,
                 auto_start: bool = True, video_id: Optional[str] = None,
                 download_settings: Optional[dict] = None,
-                retry_policy: Optional[dict] = None) -> str:
+                retry_policy: Optional[dict] = None,
+                estimated_size_bytes: Optional[int] = None) -> str:
         item_id = f"item{next(self._id_counter)}"
         # M12: resolve the group title now, at insert time, so it
         # travels with the item through save/restore. Without this the
@@ -1118,6 +1142,11 @@ class QueueManager(QObject):
             "video_id": video_id,
             "download_settings": dict(download_settings or {}),
             "retry_policy": dict(self.retry_policy, **(retry_policy or {})),
+            # B2: rough per-item byte estimate from the tab's size_label,
+            # captured at enqueue time. Used only to feed the queue-wide
+            # "N GB left" figure; the real total_bytes takes over as soon
+            # as the downloader reports it.
+            "estimated_size_bytes": estimated_size_bytes,
             # Private/incognito items never get a history_entry emitted
             "private": private,
         }
@@ -1549,6 +1578,26 @@ class QueueManager(QObject):
                 item["options"]["ratelimit"] = current_limit
             else:
                 item["options"].pop("ratelimit", None)
+
+        # #17: per-site request pacing. The provider returns
+        # (min_ms, max_ms) for this URL, or (None, None) when no
+        # per-site override exists. When set, override the global
+        # sleep_interval / max_sleep_interval that _build_base_options
+        # wrote, matching the speed-limit override above. 0 in the
+        # per-site setting means "explicitly no delay".
+        per_site_min, per_site_max = self._current_request_delay(item["url"])
+        if per_site_min is not None:
+            if per_site_min > 0:
+                item["options"]["sleep_interval"] = per_site_min / 1000.0
+                item["options"]["max_sleep_interval"] = (
+                    (per_site_max or per_site_min) / 1000.0
+                )
+            else:
+                # Explicit "no delay" - remove both, matching a
+                # global "Unlimited" (0 in options_panel is treated
+                # as "not set").
+                item["options"].pop("sleep_interval", None)
+                item["options"].pop("max_sleep_interval", None)
 
         worker = DownloadWorker(
             item_id, item["url"], item["options"],
@@ -3155,6 +3204,7 @@ class QueueManager(QObject):
             retry_count=retry_count, video_id=old.get("video_id"),
             download_settings=old.get("download_settings"),
             retry_policy=retry_policy,
+            estimated_size_bytes=old.get("estimated_size_bytes"),
             auto_start=False,
         )
         QTimer.singleShot(0, self._try_start_next)
@@ -3178,6 +3228,7 @@ class QueueManager(QObject):
             private=bool(old.get("private", False)),
             video_id=old.get("video_id"), download_settings=old.get("download_settings"),
             retry_policy=old.get("retry_policy"),
+            estimated_size_bytes=old.get("estimated_size_bytes"),
         )
 
     # ==================================================================
@@ -3583,6 +3634,7 @@ class QueueManager(QObject):
                         retry_policy=saved.get("retry_policy"),
                         reserved_folder=saved_reserved_folder,
                         reserved_title=saved_reserved_title,
+                        estimated_size_bytes=saved.get("estimated_size_bytes"),
                         auto_start=False,
                     )
                     if saved_reserved_folder and saved_reserved_title:

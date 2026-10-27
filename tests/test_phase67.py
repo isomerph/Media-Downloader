@@ -260,6 +260,322 @@ class WebhookSettingsTests(unittest.TestCase):
         })
         self.assertEqual(result["webhook_events"], ["per_download"])
 
+# =========================================================================
+# S1: built-in site profile default keeps the builtin: prefix
+# =========================================================================
+
+class BuiltInSiteProfileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        import site_profiles, constants, persistence
+        self._tmpdir = Path(self._tmp.name)
+        self._orig_const = constants.SITE_PROFILES_PATH
+        self._orig_sp = site_profiles.SITE_PROFILES_PATH
+        self._orig_dp = persistence.DOWNLOAD_PROFILES_PATH
+        constants.SITE_PROFILES_PATH = self._tmpdir / "sp.json"
+        site_profiles.SITE_PROFILES_PATH = constants.SITE_PROFILES_PATH
+        persistence.DOWNLOAD_PROFILES_PATH = self._tmpdir / "dp.json"
+        self.addCleanup(setattr, constants, "SITE_PROFILES_PATH", self._orig_const)
+        self.addCleanup(setattr, site_profiles, "SITE_PROFILES_PATH", self._orig_sp)
+        self.addCleanup(setattr, persistence, "DOWNLOAD_PROFILES_PATH", self._orig_dp)
+
+    def test_builtin_prefix_preserved(self):
+        from site_profiles import set_site_profile, load_site_profiles, _resolve_profile
+        self.assertTrue(set_site_profile("youtube.com", "builtin:archive"))
+        self.assertEqual(load_site_profiles()["youtube.com"], "builtin:archive")
+        profile = _resolve_profile("builtin:archive")
+        self.assertIsNotNone(profile)
+        self.assertIn("name", profile)
+
+    def test_custom_id_strips_prefix(self):
+        from site_profiles import set_site_profile, load_site_profiles, _resolve_profile
+        from persistence import save_download_profiles
+        save_download_profiles([{
+            "id": "abc123", "name": "User Profile",
+            "settings": {"media_type": "video"},
+            "destination": "", "quick_preset": "", "format": {},
+        }])
+        # _set_site_default_for_selected strips "custom:" before calling.
+        self.assertTrue(set_site_profile("vimeo.com", "abc123"))
+        self.assertEqual(load_site_profiles()["vimeo.com"], "abc123")
+        self.assertEqual(_resolve_profile("abc123")["id"], "abc123")
+
+
+# =========================================================================
+# X1: list_yt_dlp_extractors iterates every extractor
+# =========================================================================
+
+class ListExtractorsIterationTests(unittest.TestCase):
+    def test_returns_every_extractor_from_gen_extractor_classes(self):
+        from unittest.mock import patch
+        import utils
+        import yt_dlp.extractor as real_extractor
+        utils._EXTRACTOR_CACHE = None
+
+        class _FakeExtractor:
+            WORKING = True
+            def __init__(self, name, pattern):
+                self.IE_NAME = name
+                self.IE_DESC = f"desc {name}"
+                self._VALID_URL = pattern
+
+        fake_classes = [
+            _FakeExtractor("YouTube", r"youtube\.com"),
+            _FakeExtractor("Vimeo", r"vimeo\.com"),
+            _FakeExtractor("Dailymotion", r"dailymotion\.com"),
+            _FakeExtractor("Soundcloud", r"soundcloud\.com"),
+        ]
+        with patch.object(real_extractor, "gen_extractor_classes",
+                          return_value=iter(fake_classes)):
+            try:
+                rows = utils.list_yt_dlp_extractors(force_refresh=True)
+            finally:
+                utils._EXTRACTOR_CACHE = None
+        self.assertGreater(len(rows), 1, "X1 regression: only one extractor returned")
+        self.assertEqual(
+            {r["name"] for r in rows},
+            {"YouTube", "Vimeo", "Dailymotion", "Soundcloud"},
+        )
+        names = [r["name"].lower() for r in rows]
+        self.assertEqual(names, sorted(names))
+
+
+# =========================================================================
+# X2: cookie profile import preserves existing file_path
+# =========================================================================
+
+class CookieProfileImportMergeTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        import persistence
+        self._orig_cp = persistence.COOKIE_PROFILES_PATH
+        persistence.COOKIE_PROFILES_PATH = Path(self._tmp.name) / "cp.json"
+        self.addCleanup(setattr, persistence, "COOKIE_PROFILES_PATH", self._orig_cp)
+
+    def test_existing_path_kept_new_profile_added_empty(self):
+        from unittest.mock import patch
+        import main as main_module
+        from persistence import save_cookie_profiles, load_cookie_profiles
+        save_cookie_profiles([
+            {"id": "p1", "name": "Existing", "source": "Cookies file...",
+             "file_path": "/local/path/to/cookies.txt"},
+        ])
+
+        class _FakeWindow:
+            def __init__(self):
+                self.settings = {}
+                self.log_messages = []
+            def log(self, msg):
+                self.log_messages.append(msg)
+            def _current_settings_dict(self):
+                return {"media_type": "video"}
+            def _apply_window_level_settings(self, s):
+                self.settings = s
+            def _refresh_download_profile_combo(self):
+                pass
+            def _schedule_scan(self):
+                pass
+
+        fake = _FakeWindow()
+        payload = {
+            "settings": {"media_type": "audio"},
+            "download_profiles": [],
+            "cookie_profiles": [
+                {"id": "p1", "name": "Existing", "source": "Cookies file..."},
+                {"id": "p2", "name": "New", "source": "Chrome", "browser": "chrome"},
+            ],
+            "url_rules": {"allowlist": [], "blocklist": []},
+            "site_profiles": {},
+            "ignored_urls": [],
+        }
+        with patch("persistence.save_download_profiles", return_value=True), \
+             patch("persistence.save_url_rules", return_value=True), \
+             patch("persistence.save_ignored_urls", return_value=True), \
+             patch("site_profiles.save_site_profiles", return_value=True):
+            main_module.DownloaderWindow._apply_export_payload(fake, payload)
+
+        profiles = {p["id"]: p for p in load_cookie_profiles()}
+        self.assertEqual(profiles["p1"]["file_path"], "/local/path/to/cookies.txt")
+        self.assertEqual(profiles["p2"].get("file_path", ""), "")
+
+
+# =========================================================================
+# X3: scrub_settings_for_export removes secrets and local paths
+# =========================================================================
+
+class ScrubSettingsForExportTests(unittest.TestCase):
+    def test_removes_secrets_and_local_paths(self):
+        from persistence import scrub_settings_for_export
+        source = {
+            "media_type": "video", "preferred_quality": "1080p",
+            "proxy": "http://user:pw@proxy.test:8080",
+            "user_agent": "CustomUA",
+            "cookie_file": "/home/alice/cookies.txt",
+            "webhook_url": "https://hooks.test/secret",
+            "post_download_command": "rm -rf /",
+            "folder": "/home/alice/Downloads",
+            "download_archive_path": "/home/alice/archive.txt",
+            "source_address": "192.168.1.5",
+            "panel": {
+                "media_type": "video",
+                "proxy": "http://user:pw@proxy.test:8080",
+                "folder": "/home/alice/Downloads",
+                "source_address": "192.168.1.5",
+            },
+        }
+        result = scrub_settings_for_export(source)
+        for key in ("proxy", "user_agent", "cookie_file", "webhook_url",
+                    "post_download_command", "folder", "download_archive_path",
+                    "source_address"):
+            self.assertNotIn(key, result, key)
+        for key in ("proxy", "folder", "source_address"):
+            self.assertNotIn(key, result["panel"], key)
+        self.assertEqual(result["media_type"], "video")
+        self.assertEqual(result["panel"]["media_type"], "video")
+
+    def test_does_not_mutate_original(self):
+        from persistence import scrub_settings_for_export
+        source = {"proxy": "http://x", "media_type": "video"}
+        scrub_settings_for_export(source)
+        self.assertEqual(source["proxy"], "http://x")
+
+
+# =========================================================================
+# Round 13: new built-in presets resolve through _resolve_profile
+# =========================================================================
+
+class NewBuiltinPresetResolutionTests(unittest.TestCase):
+    def test_each_resolves_through_resolve_profile(self):
+        from site_profiles import _resolve_profile
+        for preset_id in ("music_mp3_320", "podcast_mono",
+                          "archive_mp4", "phone_mp4_small"):
+            with self.subTest(preset_id=preset_id):
+                profile = _resolve_profile(f"builtin:{preset_id}")
+                self.assertIsNotNone(profile)
+                self.assertIn("settings", profile)
+
+    def test_settings_validate(self):
+        from constants import BUILTIN_DOWNLOAD_PROFILES
+        from persistence import validate_settings
+        for preset_id in ("music_mp3_320", "podcast_mono",
+                          "archive_mp4", "phone_mp4_small"):
+            with self.subTest(preset_id=preset_id):
+                validated = validate_settings(BUILTIN_DOWNLOAD_PROFILES[preset_id]["settings"])
+                self.assertIn(validated["media_type"], ("video", "audio"))
+
+
+# =========================================================================
+# Round 13: webhook delivery
+# =========================================================================
+
+class WebhookPostDeliveryTests(unittest.TestCase):
+    def _make_window(self, settings):
+        class _FakePanel:
+            def proxy(self):
+                return ""
+        class _FakeWindow:
+            def __init__(self):
+                self.settings = settings
+                self.options_panel = _FakePanel()
+                self.log_messages = []
+            def log(self, msg):
+                self.log_messages.append(msg)
+            # _on_webhook_event references self._post_webhook and
+            # self._on_webhook_done. In production these are the real
+            # DownloaderWindow methods. In these tests run_in_background
+            # is patched, so neither is actually called — but Python
+            # still has to *resolve* self._post_webhook to build the
+            # run_in_background argument list, and self._on_webhook_done
+            # to build the on_done lambda. Provide stand-ins so the
+            # reference doesn't raise AttributeError.
+            def _post_webhook(self, *args, **kwargs):
+                return True, 200
+            def _on_webhook_done(self, event_kind, result):
+                pass
+        return _FakeWindow()
+
+    def test_event_filter_skips_unsubscribed(self):
+        from unittest.mock import patch
+        import main as main_module
+        fake = self._make_window({
+            "webhook_url": "https://hooks.test/x",
+            "webhook_events": ["per_download"],
+        })
+        sent = []
+        with patch("main.run_in_background",
+                   side_effect=lambda *a, **kw: sent.append(a)):
+            main_module.DownloaderWindow._on_webhook_event(
+                fake, "queue_complete", "title", True)
+        self.assertEqual(sent, [])
+
+    def test_https_delivers_and_logs(self):
+        from unittest.mock import patch
+        import main as main_module
+        fake = self._make_window({
+            "webhook_url": "https://hooks.test/x",
+            "webhook_events": ["per_download"],
+        })
+        captured = {}
+        def fake_background(fn, *args, on_done=None, on_error=None, **kw):
+            captured["fn"] = fn
+            captured["args"] = args
+            captured["on_done"] = on_done
+        with patch("main.run_in_background", side_effect=fake_background):
+            main_module.DownloaderWindow._on_webhook_event(
+                fake, "per_download", "Test Title", True)
+        url, payload = captured["args"]
+        self.assertEqual(url, "https://hooks.test/x")
+        self.assertEqual(payload["event"], "per_download")
+        self.assertEqual(payload["title"], "Test Title")
+        self.assertTrue(payload["success"])
+        for key in ("timestamp", "app", "version"):
+            self.assertIn(key, payload)
+
+    def test_http_url_not_sent(self):
+        from unittest.mock import patch
+        import main as main_module
+        fake = self._make_window({
+            "webhook_url": "http://insecure.test/x",
+            "webhook_events": ["per_download"],
+        })
+        sent = []
+        with patch("main.run_in_background",
+                   side_effect=lambda *a, **kw: sent.append(a)):
+            main_module.DownloaderWindow._on_webhook_event(
+                fake, "per_download", "Test Title", True)
+        self.assertEqual(sent, [])
+
+    def test_post_webhook_success(self):
+        from unittest.mock import patch, MagicMock
+        import main as main_module
+        fake = self._make_window({"webhook_url": "https://hooks.test/x"})
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = lambda *a: False
+        mock_opener = MagicMock()
+        mock_opener.open.return_value = mock_resp
+        with patch("utils.build_proxy_opener", return_value=mock_opener):
+            ok, detail = main_module.DownloaderWindow._post_webhook(
+                fake, "https://hooks.test/x",
+                {"event": "per_download", "title": "T"})
+        self.assertTrue(ok)
+        self.assertEqual(detail, 200)
+        req = mock_opener.open.call_args[0][0]
+        self.assertEqual(req.method, "POST")
+
+    def test_failure_is_logged_not_raised(self):
+        import main as main_module
+        class _W:
+            log_messages = []
+            def log(self, msg): self.log_messages.append(msg)
+        fake = _W()
+        main_module.DownloaderWindow._on_webhook_done(fake, "per_download",
+                                                      (False, "HTTP 500"))
+        self.assertTrue(any("failed" in m for m in fake.log_messages))
+        self.assertTrue(any("HTTP 500" in m for m in fake.log_messages))
 
 if __name__ == "__main__":
     unittest.main()

@@ -410,9 +410,17 @@ class VideoTabWidget(QWidget):
         if dlg.exec() and dlg.chosen_selector():
             self.apply_preset_format_selector(dlg.chosen_selector())
 
-    def update_size_estimate(self, media_type: str, advanced_formats: bool) -> None:
+    def estimate_size_bytes(self, media_type: str, advanced_formats: bool) -> Optional[int]:
+        """Raw byte estimate matching what update_size_estimate renders.
+
+        Single source of truth for the estimate: the size label and the
+        queue item's estimated_size_bytes (used by the queue-wide
+        "N GB left" total) both read from here. Before this, the
+        branch logic was written twice and could drift apart - a change
+        to one call site would have made the label disagree with the
+        queue figure."""
         if not self.check_result or not self.check_result.get("valid"):
-            return
+            return None
         result = self.check_result
         formats = result.get("formats") or []
 
@@ -420,25 +428,32 @@ class VideoTabWidget(QWidget):
             if advanced_formats and self.video_format_map:
                 info = self.video_format_map.get(self.quality_combo.currentText())
                 if info is None:
-                    size = None
-                else:
-                    size = info.get("filesize") or 0
-                    if info.get("needs_audio"):
-                        best_audio = max(
-                            (f.get("filesize") or f.get("filesize_approx") or 0
-                             for f in result.get("audio_formats") or []),
-                            default=0,
-                        )
-                        size += best_audio
-                    size = size or None
-            else:
-                size = estimate_video_size(formats, self.quality_combo.currentText())
-        else:
-            fmt_id = self.audio_format_map.get(self.quality_combo.currentText())
-            chosen = next(
-                (f for f in (result.get("audio_formats") or []) if f.get("format_id") == fmt_id),
-                None,
-            )
-            size = (chosen.get("filesize") or chosen.get("filesize_approx")) if chosen else None
+                    return None
+                size = info.get("filesize") or 0
+                if info.get("needs_audio"):
+                    best_audio = max(
+                        (f.get("filesize") or f.get("filesize_approx") or 0
+                         for f in result.get("audio_formats") or []),
+                        default=0,
+                    )
+                    size += best_audio
+                return size or None
+            return estimate_video_size(formats, self.quality_combo.currentText())
 
+        fmt_id = self.audio_format_map.get(self.quality_combo.currentText())
+        chosen = next(
+            (f for f in (result.get("audio_formats") or [])
+             if f.get("format_id") == fmt_id),
+            None,
+        )
+        return (chosen.get("filesize") or chosen.get("filesize_approx")) if chosen else None
+
+    def update_size_estimate(self, media_type: str, advanced_formats: bool) -> None:
+        """Render the byte estimate returned by estimate_size_bytes
+        into size_label. Kept as a separate method because it's called
+        on every combo change and has no useful return value - the
+        enqueue paths call estimate_size_bytes directly."""
+        if not self.check_result or not self.check_result.get("valid"):
+            return
+        size = self.estimate_size_bytes(media_type, advanced_formats)
         self.size_label.setText(f"Estimated size: {format_size(size)}")

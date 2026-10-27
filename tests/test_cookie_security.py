@@ -427,5 +427,40 @@ class LoginSuccessColorTests(unittest.TestCase):
             dialog.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+# =========================================================================
+# Round 13: login browser close deletes page before profile
+# =========================================================================
+
+class LoginBrowserCloseEventTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from browser_login import webengine_available
+        except ImportError:
+            raise unittest.SkipTest("browser_login not importable")
+        if not webengine_available():
+            raise unittest.SkipTest("QtWebEngine not installed")
+
+    def test_close_deletes_page_and_clears_cookies(self):
+        from browser_login import LoginBrowserDialog
+        try:
+            dialog = LoginBrowserDialog()
+        except Exception as e:
+            self.skipTest(f"could not instantiate: {e}")
+
+        try:
+            from PySide6.QtGui import QCloseEvent
+            event = QCloseEvent()
+            dialog.closeEvent(event)
+            # closeEvent sets self.page = None after calling deleteLater().
+            self.assertIsNone(dialog.page)
+        finally:
+            from PySide6.QtCore import QCoreApplication, QEvent
+            view = getattr(dialog, "view", None)
+            if view is not None:
+                view.deleteLater()
+            dialog.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
 if __name__ == "__main__":
     unittest.main()

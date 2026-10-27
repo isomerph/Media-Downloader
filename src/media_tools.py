@@ -1380,6 +1380,50 @@ def export_verification_report(entries: list, destination: str) -> str:
             report_file.write("\n".join(lines))
     return destination
 
+def _suggest_keeper(group: dict) -> Optional[str]:
+    """Best-effort "which one should I keep" suggestion for a duplicate
+    group, or None when no confident choice can be made.
+
+    Content groups (byte-identical): the files are identical, so any
+    of them is *the same file*. The suggestion is the one whose path
+    looks most canonical: shallowest (not buried under a backup
+    tree), no copy-style markers in the filename ("copy", "(1)",
+    "_backup"), and earliest mtime as the final tiebreaker (the
+    original rather than a later copy).
+
+    Filename groups (same name, different content): the files are
+    *different* files. The largest is a rough proxy for the best
+    quality - larger encoding at the same nominal resolution - so
+    that one is suggested, but tagged "(suggested)" by the caller so
+    the user understands it's advisory.
+
+    The path/mtime heuristics are deliberately conservative. None of
+    them guarantees the "right" answer, but all of them produce a
+    plausible default so a user facing 10 identical files has a
+    starting point."""
+    files = group.get("files") or []
+    if len(files) < 2:
+        return None
+    if group.get("kind") == "filename":
+        # Same name, different content - larger is a quality proxy.
+        def size_of(path):
+            try:
+                return os.path.getsize(path)
+            except OSError:
+                return 0
+        return max(files, key=size_of)
+    # Content group - byte-identical. Prefer the "original" copy.
+    _COPY_MARKERS = ("copy", "(1)", "(2)", "(3)", "_1", "_2",
+                     "_backup", "_backup_", "duplicate")
+    def rank(path):
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = float("inf")
+        name_lower = Path(path).name.casefold()
+        has_copy_marker = int(any(m in name_lower for m in _COPY_MARKERS))
+        return (has_copy_marker, len(Path(path).parts), path.casefold(), mtime)
+    return min(files, key=rank)
 
 class DuplicateFilesDialog(QDialog):
     def __init__(self, parent: Optional[QWidget] = None):
@@ -1440,6 +1484,15 @@ class DuplicateFilesDialog(QDialog):
             if group.get("sha256"):
                 lines.append(f"  SHA-256: {group['sha256']}")
             lines.extend(f"  {path}" for path in group["files"])
+            # 2.2: a "keep best quality" suggestion per group. Advisory
+            # only - the dialog never deletes anything, so the label
+            # makes clear this is a starting point, not an action.
+            suggestion = _suggest_keeper(group)
+            if suggestion:
+                lines.append(
+                    tr("  Suggested keeper: {path}", "MediaTools").format(
+                        path=suggestion)
+                )
             lines.append("")
         if result["unreadable"]:
             lines.append(tr("Could not read {count} file(s):", "MediaTools").format(count=len(result["unreadable"])))

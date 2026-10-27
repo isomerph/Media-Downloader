@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 from PySide6.QtWidgets import QApplication
 
@@ -493,6 +495,96 @@ class SpeedLimitSnapshotAtStartTests(unittest.TestCase):
         worker_cls.assert_called_once()
         passed_options = worker_cls.call_args[0][2]
         self.assertEqual(passed_options.get("ratelimit"), 1024 * 1024)
+
+class PerSiteRequestDelayReaderTests(unittest.TestCase):
+    def test_exact_match(self):
+        from bandwidth_schedule import per_site_request_delay
+        matched, delay = per_site_request_delay(
+            "https://youtube.com/watch?v=x", {"youtube.com": 250},
+        )
+        self.assertTrue(matched)
+        self.assertEqual(delay, 250)
+
+    def test_suffix_match(self):
+        from bandwidth_schedule import per_site_request_delay
+        matched, delay = per_site_request_delay(
+            "https://m.youtube.com/watch?v=x", {"youtube.com": 250},
+        )
+        self.assertTrue(matched)
+        self.assertEqual(delay, 250)
+
+    def test_zero_means_no_delay(self):
+        from bandwidth_schedule import per_site_request_delay
+        matched, delay = per_site_request_delay(
+            "https://youtube.com/x", {"youtube.com": 0},
+        )
+        self.assertTrue(matched)
+        self.assertEqual(delay, 0)
+
+    def test_none_value_does_not_match(self):
+        from bandwidth_schedule import per_site_request_delay
+        matched, delay = per_site_request_delay(
+            "https://youtube.com/x", {"youtube.com": None},
+        )
+        self.assertFalse(matched)
+        self.assertIsNone(delay)
+
+    def test_no_entry_no_match(self):
+        from bandwidth_schedule import per_site_request_delay
+        matched, delay = per_site_request_delay(
+            "https://vimeo.com/x", {"youtube.com": 200},
+        )
+        self.assertFalse(matched)
+        self.assertIsNone(delay)
+
+class BandwidthDialogRequestDelayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_request_delay_round_trips(self):
+        from dialogs import BandwidthScheduleDialog
+        from PySide6.QtWidgets import QTableWidgetItem
+        dlg = BandwidthScheduleDialog(
+            [], {}, per_site_request_delays={"youtube.com": 300},
+        )
+        try:
+            self.assertEqual(dlg._per_site_request_delays, {"youtube.com": 300})
+            # Table shows the host and its delay.
+            self.assertEqual(dlg.site_table.rowCount(), 1)
+            self.assertEqual(dlg.site_table.item(0, 0).text(), "youtube.com")
+            self.assertEqual(dlg.site_table.item(0, 2).text(), "300")
+            # Save and re-read.
+            dlg._save()
+            self.assertEqual(dlg.result_per_site_request_delay(), {"youtube.com": 300})
+        finally:
+            dlg.deleteLater()
+
+    def test_speed_and_delay_round_trip_together(self):
+        from dialogs import BandwidthScheduleDialog
+        dlg = BandwidthScheduleDialog(
+            [], {"youtube.com": 500},
+            per_site_request_delays={"youtube.com": 200},
+        )
+        try:
+            self.assertEqual(dlg.site_table.rowCount(), 1)
+            dlg._save()
+            self.assertEqual(dlg.result_per_site_limits(), {"youtube.com": 500})
+            self.assertEqual(
+                dlg.result_per_site_request_delay(), {"youtube.com": 200})
+        finally:
+            dlg.deleteLater()
+
+    def test_blank_delay_cell_does_not_store(self):
+        from dialogs import BandwidthScheduleDialog
+        from PySide6.QtWidgets import QTableWidgetItem
+        dlg = BandwidthScheduleDialog([], {"youtube.com": 500})
+        try:
+            dlg._save()
+            self.assertEqual(dlg.result_per_site_request_delay(), {})
+        finally:
+            dlg.deleteLater()
 
 if __name__ == "__main__":
     unittest.main()

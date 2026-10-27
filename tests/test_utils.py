@@ -1593,6 +1593,53 @@ class UpdateRollbackTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("not a recognized GitHub release host", message)
 
+    def test_zip_slip_path_traversal_rejected(self):
+        """2.6: an entry with "../evil.py" must not escape app_dir.
+        The guard already exists; this test pins it. A regression here
+        is a code-execution bug on the next startup, so it's worth a
+        dedicated test rather than trusting the reader of the guard."""
+        import zipfile
+        import utils
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "app"
+            app_dir.mkdir()
+
+            zip_path = Path(tmp) / "u.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("../evil.py", "malicious")
+                zf.writestr("good.py", "benign")
+            zip_bytes = zip_path.read_bytes()
+
+            class FakeResponse:
+                def __init__(self, data):
+                    self._data = data
+                    self._pos = 0
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n):
+                    end = min(self._pos + n, len(self._data))
+                    chunk = self._data[self._pos:end]
+                    self._pos = end
+                    return chunk
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+
+            class FakeOpener:
+                def open(self, url, timeout=None):
+                    return FakeResponse(zip_bytes)
+
+            with patch("utils._is_trusted_release_host", return_value=True), \
+                 patch("utils.build_proxy_opener", return_value=FakeOpener()):
+                ok, msg = utils.download_and_apply_app_update(
+                    "https://github.com/x/y/releases/download/v1/update.zip",
+                    str(app_dir))
+
+            self.assertTrue(ok, msg)
+            self.assertTrue((app_dir / "good.py").exists())
+            # The traversal entry is skipped; not present anywhere.
+            self.assertFalse((Path(tmp) / "evil.py").exists())
+            self.assertFalse((app_dir / "evil.py").exists())
+
 # ===========================================================================
 # Item 1: max size cap
 # ===========================================================================
@@ -2205,6 +2252,58 @@ class DetectContentCategoryDurationGuardTests(unittest.TestCase):
                                        "duration": 120}),
             "other",
         )
+
+# =========================================================================
+# Round 13: app update preserves the executable bit
+# =========================================================================
+
+class UpdateExecutableBitTests(unittest.TestCase):
+    def test_executable_mode_preserved(self):
+        import platform
+        if platform.system() == "Windows":
+            self.skipTest("POSIX mode bits not meaningful on Windows")
+        import zipfile, stat, utils
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "app"
+            app_dir.mkdir()
+            zip_path = Path(tmp) / "u.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                info = zipfile.ZipInfo("run.sh")
+                info.external_attr = 0o755 << 16
+                zf.writestr(info, "#!/bin/sh\necho hi\n")
+            zip_bytes = zip_path.read_bytes()
+
+            class FakeResponse:
+                def __init__(self, data):
+                    self._data = data
+                    self._pos = 0
+                    self.headers = {"Content-Length": str(len(data))}
+                def read(self, n):
+                    end = min(self._pos + n, len(self._data))
+                    chunk = self._data[self._pos:end]
+                    self._pos = end
+                    return chunk
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            class FakeOpener:
+                def open(self, url, timeout=None):
+                    return FakeResponse(zip_bytes)
+
+            with patch("utils._is_trusted_release_host", return_value=True), \
+                 patch("utils.build_proxy_opener", return_value=FakeOpener()):
+                ok, _msg = utils.download_and_apply_app_update(
+                    "https://github.com/x/y/releases/download/v1/update.zip",
+                    str(app_dir))
+
+            self.assertTrue(ok)
+            target = app_dir / "run.sh"
+            self.assertTrue(target.exists())
+            mode = stat.S_IMODE(target.stat().st_mode)
+            self.assertTrue(mode & 0o111, f"executable bit missing: {oct(mode)}")
 
 if __name__ == "__main__":
     unittest.main()

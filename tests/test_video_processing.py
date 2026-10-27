@@ -20,8 +20,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 import video_processing
 from video_processing import (
@@ -193,6 +194,39 @@ class FilterChainTests(unittest.TestCase):
         self.assertLess(indices["flip"], indices["scale"])
         self.assertLess(indices["scale"], indices["interp"])
 
+    def test_tonemap_skipped_on_untagged_source(self):
+        """V3: a probed source with no HDR colour tags can't be
+        tone-mapped - zscale fails at run time with "no packets".
+        The filter chain must not include the tonemap step when the
+        probe positively identified a non-HDR transfer.
+
+        The `source_info` passed here is *populated* (has width and
+        vcodec, as probe_video_info would produce) but the
+        color_transfer is None - the "probed, untagged" case.
+        Passing `{}` would mean "not probed" and would still emit
+        the filter (that's what test_tonemap_zscale covers)."""
+        from video_processing import VideoProcessingOptions, build_video_filter_chain
+        opts = VideoProcessingOptions(tonemap_hdr=True, tonemap_method="zscale")
+        chain = build_video_filter_chain(opts, {
+            "width": 1920, "height": 1080, "vcodec": "h264",
+            "color_transfer": None,
+        })
+        self.assertNotIn("tonemap=", chain)
+        self.assertNotIn("libplacebo=", chain)
+
+    def test_tonemap_runs_on_pq_source(self):
+        from video_processing import VideoProcessingOptions, build_video_filter_chain
+        opts = VideoProcessingOptions(tonemap_hdr=True, tonemap_method="zscale")
+        chain = build_video_filter_chain(opts, {"color_transfer": "smpte2084"})
+        self.assertIn("tonemap=", chain)
+        self.assertIn("zscale=", chain)
+
+    def test_tonemap_runs_on_hlg_source(self):
+        from video_processing import VideoProcessingOptions, build_video_filter_chain
+        opts = VideoProcessingOptions(tonemap_hdr=True, tonemap_method="zscale")
+        chain = build_video_filter_chain(opts, {"color_transfer": "arib-std-b67"})
+        self.assertIn("tonemap=", chain)
+
 
 # ---------------------------------------------------------------------------
 # Stream copy eligibility
@@ -306,6 +340,22 @@ class EncoderArgTests(unittest.TestCase):
         # CRF must have been dropped in favour of bitrate.
         self.assertNotIn("-crf", args)
 
+    def test_size_mode_does_not_emit_stray_crf_value(self):
+        """V1: pass 1 and pass 2 argv must not contain the CRF
+        *value* left behind when -crf is stripped. Previously the
+        cleanup loop couldn't find -crf to remove its value, so
+        ffmpeg treated "23" as an output file and failed."""
+        opts = VideoProcessingOptions(
+            video_codec="h264", quality_mode="size", target_size_mb=0.3,
+        )
+        info = {"duration": 4.0}
+        for pass_num in (1, 2):
+            args = build_encoder_args(opts, info, pass_num=pass_num)
+            self.assertNotIn("-crf", args, f"pass {pass_num} still has -crf")
+            # The CRF value would appear as a bare "23" if the
+            # orphan bug were back. It should be gone entirely.
+            self.assertNotIn("23", args, f"pass {pass_num} has stray CRF value")
+            self.assertIn("-b:v", args, f"pass {pass_num} missing bitrate")
 
 # ---------------------------------------------------------------------------
 # Full argv
@@ -491,6 +541,47 @@ class HardwareEncoderDetectionTests(unittest.TestCase):
             second = detect_hardware_encoders()
         self.assertIs(first, second)
 
+    def test_pick_encoder_skips_nonfunctional_hardware(self):
+        """V5: an encoder compiled into ffmpeg but non-functional
+        (no GPU) must be skipped in favour of software."""
+        import video_processing
+        video_processing.reset_hardware_encoder_cache()
+        try:
+            opts = VideoProcessingOptions(
+                video_codec="h264", use_hardware_encoder=True,
+            )
+            info = {"vcodec": "h264"}
+            with patch.object(video_processing, "detect_hardware_encoders",
+                              return_value={"h264_nvenc": True}), \
+                 patch.object(video_processing, "find_ffmpeg",
+                              return_value="ffmpeg"), \
+                 patch.object(video_processing, "_verify_hw_encoder",
+                              return_value=False):
+                encoder, is_hw = video_processing._pick_encoder(opts, info)
+            self.assertEqual(encoder, "libx264")
+            self.assertFalse(is_hw)
+        finally:
+            video_processing.reset_hardware_encoder_cache()
+
+    def test_pick_encoder_uses_functional_hardware(self):
+        import video_processing
+        video_processing.reset_hardware_encoder_cache()
+        try:
+            opts = VideoProcessingOptions(
+                video_codec="h264", use_hardware_encoder=True,
+            )
+            info = {"vcodec": "h264"}
+            with patch.object(video_processing, "detect_hardware_encoders",
+                              return_value={"h264_nvenc": True}), \
+                 patch.object(video_processing, "find_ffmpeg",
+                              return_value="ffmpeg"), \
+                 patch.object(video_processing, "_verify_hw_encoder",
+                              return_value=True):
+                encoder, is_hw = video_processing._pick_encoder(opts, info)
+            self.assertEqual(encoder, "h264_nvenc")
+            self.assertTrue(is_hw)
+        finally:
+            video_processing.reset_hardware_encoder_cache()
 
 # ---------------------------------------------------------------------------
 # Runner
@@ -647,6 +738,51 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(len(result["outputs"]), 2)
             self.assertTrue(all("out_00" in p for p in result["outputs"]))
 
+    def test_webm_output_with_h264_switches_to_mkv(self):
+        """V2: a .webm source + h264 codec would fail (WebM only
+        holds VP8/VP9/AV1). The runner should rewrite the output to
+        .mkv and note it, leaving the source untouched."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "video.webm"
+            src.write_bytes(b"webm bytes")
+
+            with patch.object(video_processing, "probe_video_info",
+                              return_value={"vcodec": "vp9", "duration": 60.0}), \
+                 patch.object(video_processing, "_run_ffmpeg_subprocess") as run:
+                def fake_run(args, **kwargs):
+                    # Write to whatever the runner asked for
+                    Path(args[-1]).write_bytes(b"encoded")
+                    return {"ok": True, "aborted": False, "error": "",
+                            "returncode": 0, "stderr_tail": ""}
+                run.side_effect = fake_run
+
+                result = run_video_processing(
+                    VideoProcessingOptions(video_codec="h264"),
+                    str(src), str(src),
+                )
+
+            self.assertTrue(result["ok"], result.get("error", ""))
+            self.assertTrue((Path(tmp) / "video.mkv").exists())
+            self.assertTrue((Path(tmp) / "video.webm").exists(),
+                            "source .webm was modified in place")
+            self.assertTrue(any("mkv" in n.lower() for n in result["notes"]))
+
+    def test_webm_output_with_vp9_is_unchanged(self):
+        """VP9 into .webm is a valid combination - no rename."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "video.webm"
+            src.write_bytes(b"webm bytes")
+            with patch.object(video_processing, "probe_video_info",
+                              return_value={"vcodec": "vp9", "duration": 60.0}), \
+                 patch.object(video_processing, "_run_ffmpeg_subprocess") as run:
+                run.return_value = {"ok": True, "aborted": False,
+                                    "error": "", "returncode": 0,
+                                    "stderr_tail": ""}
+                result = run_video_processing(
+                    VideoProcessingOptions(video_codec="vp9"),
+                    str(src), str(src),
+                )
+            self.assertEqual(Path(result["output_path"]).suffix, ".webm")
 
 # ---------------------------------------------------------------------------
 # Probe
@@ -728,6 +864,52 @@ class StreamCopyForCompatibilityPresetTests(unittest.TestCase):
         opts = VideoProcessingOptions(video_codec="h264", crf=18)
         info = {"vcodec": "h264", "pix_fmt": "yuv420p"}
         self.assertFalse(can_stream_copy(opts, info))
+
+# =========================================================================
+# Output-name de-duplication for _process_sequential
+# =========================================================================
+
+class UniqueOutputPathTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_dialog(self, out_folder):
+        from video_processing import VideoProcessingDialog
+        dlg = VideoProcessingDialog()
+        dlg._current_out = out_folder
+        dlg._used_output_names = set()
+        return dlg
+
+    def test_same_name_inputs_get_distinct_outputs(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dlg = self._make_dialog(tmp)
+            try:
+                first = dlg._unique_output_path("/a/song.mp4")
+                second = dlg._unique_output_path("/b/song.mp4")
+                third = dlg._unique_output_path("/c/song.mp4")
+            finally:
+                dlg.close()
+                dlg.deleteLater()
+        self.assertEqual(Path(first).name, "song.mp4")
+        self.assertEqual(Path(second).name, "song_1.mp4")
+        self.assertEqual(Path(third).name, "song_2.mp4")
+
+    def test_in_place_input_has_no_folder(self):
+        """Without an output folder (in-place), the path is the input
+        unchanged - dedup only matters when outputs collide in a
+        shared folder."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            dlg = self._make_dialog("")
+            try:
+                result = dlg._unique_output_path("/a/song.mp4")
+            finally:
+                dlg.close()
+                dlg.deleteLater()
+        self.assertEqual(result, "/a/song.mp4")
 
 if __name__ == "__main__":
     unittest.main()

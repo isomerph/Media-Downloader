@@ -1,231 +1,245 @@
+<div align="center">
+
+<img src="assets/ICON.ico" width="96" alt="Media Downloader Ultra icon" onerror="this.style.display='none'">
+
 # Media Downloader Ultra
 
-A powerful, feature-rich desktop media downloader built with **Python, PySide6, and Qt**. Download videos, extract audio, customize media quality, manage playlists, organize downloads, and process media through a desktop application.
+**A fast, friendly desktop media downloader: videos, audio, playlists, processing and automation in one app.**
 
-**Project status:** Active development
+Built with Python, PySide6 / Qt and yt-dlp.
+
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Qt](https://img.shields.io/badge/PySide6-Qt-41CD52?logo=qt&logoColor=white)
+![yt-dlp](https://img.shields.io/badge/powered%20by-yt--dlp-red)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-processing-007808?logo=ffmpeg&logoColor=white)
+![Status](https://img.shields.io/badge/status-active%20development-orange)
+
+[Features](#-features) · [Quick start](#-quick-start) · [CLI](#-command-line-mode) · [Tests](#-testing) · [Roadmap](#-roadmap) · [Contributing](#-contributing)
+
+</div>
+
+---
 
 ## ✨ Features
 
-### 📥 Downloading and media formats
+### 📥 Download anything, your way
 
-- Download video with audio, video-only, or audio-only.
-- Select video resolutions, including options from 360p to 2160p where available.
-- Customize frame rate, video codec, audio codec, bitrate, and output container.
-- Support common containers, including MP4, MKV, and WebM.
-- Extract audio to formats such as MP3, M4A, AAC, Opus, Vorbis, FLAC, and WAV.
-- Download subtitles and select available subtitle languages.
-- Embed metadata, thumbnails, and chapters where supported.
-- Use predefined download profiles or customize yt-dlp format selections.
+- Video with audio, video only or audio only, from 360p up to 2160p where the source offers it.
+- Choose frame rate, video codec, audio codec, bitrate and container (MP4, MKV, WebM).
+- Extract audio to MP3, M4A, AAC, Opus, Vorbis, FLAC or WAV.
+- Subtitles in any available language: save beside the video, embed, or burn in.
+- Embed metadata, thumbnails and chapters; save `.info.json`, descriptions and comments.
+- **Size cap:** prefer the best quality that stays under a file-size limit.
+- **One-click presets:** Podcast MP3, Music MP3 320, Phone-friendly MP4, Archive MKV and more.
+- Save your own **download profiles**, and set a default profile per website.
 
-### 📋 Playlists and batch downloads
+### 📋 Playlists and batches
 
-- Detect video, playlist, channel, and livestream URLs.
-- Select individual videos from playlists.
-- Filter and search playlist entries before downloading.
-- Import multiple URLs from text and batch files.
-- Preview and clean extracted URLs before adding them to the queue.
-- Expand shortened URLs and preview redirects.
-- Monitor clipboard and watch folders for new download links.
+- Detects video, playlist, channel and livestream URLs; channel **Videos / Shorts / Live** tabs.
+- Pick individual entries, filter and search them, reverse the order.
+- Import many URLs from text files, or `mdu://add?url=...` links.
+- Preview and clean extracted URLs, expand short links and preview redirects.
+- Clipboard monitor and watch folder (`.txt`, `.url`, `.list`) feed new links automatically.
+- Smart fallbacks: if a requested format disappears, or a filter matches nothing, you choose to relax, skip or cancel.
 
-### ⚡ Download queue and performance
+### ⚡ Queue and performance
 
-- Monitor download progress, speed, remaining bytes, ETA, and elapsed time.
-- View average and peak download speeds and connection counts.
-- Pause, resume, cancel, restart, retry, and reorder downloads.
-- Pause or resume all downloads and clear completed queue entries.
-- Configure concurrent downloads and speed limits.
-- Resume supported partial downloads and configure retry behavior.
-- Track progress for playlist groups and individual downloads.
+- Live progress, speed, ETA, elapsed time and a "GB left" estimate for the whole queue.
+- Pause, resume, cancel, retry, restart and reorder; pause or resume everything at once.
+- Concurrent downloads, speed limits, **time-of-day bandwidth schedules** and **per-site limits**.
+- Request pacing, retry policy, aria2c support, custom headers, Referer, IPv4/IPv6 and source address.
+- Queue survives crashes and restarts, with a crash-recovery report.
 
-### 🔁 Duplicate detection and history
+### 🎬 Built-in media tools
 
-- Detect duplicate videos using video IDs, filenames, and file hashes.
-- Choose whether to skip, overwrite, or download a duplicate anyway.
-- Receive duplicate warnings and notifications for previously downloaded content.
-- Reuse previous download settings.
-- Clone or repeat previous downloads.
-- Browse, search, filter, and export download history.
+| Audio | Video |
+|---|---|
+| Channel remap and downmix | Resize, fps conversion, codec and bitrate change |
+| Sample-rate conversion | Compression presets, crop, rotate, flip |
+| Volume, fade in / out | Split by time or size |
+| Silence trim | HDR → SDR tone-mapping, deinterlace |
+| EBU R128 loudness normalisation | Hardware encoders (NVENC, QSV, AMF, VideoToolbox, VAAPI), verified before use |
+| ReplayGain tags | Size-targeted two-pass encoding, frame interpolation |
 
-### 🎛️ Download profiles and customization
+### 🗂️ Organisation and history
 
-- Save and reuse download configuration profiles.
-- Configure quality, formats, output options, and other download settings.
-- Use URL allowlists and blocklists.
-- Customize retry behavior and supported network options.
-- Import and export configuration settings.
+- Auto-categorise into Music, Podcasts, Tutorials or Other, with folder names you control.
+- Optional subfolders for subtitles, thumbnails and metadata.
+- Duplicate detection by video ID, filename and file hash; skip, overwrite or download anyway.
+- Searchable history (including descriptions), one-click Play, localised dates, duplicate cleaner, and CSV / JSON / HTML export.
+- Storage cleanup dialog for orphaned `.part` files and old downloads.
 
-### 🛠️ Diagnostics and reliability
+### 🛡️ Reliability and diagnostics
 
-- Diagnose internet connectivity, DNS, proxy, cookie, and extractor issues.
-- Check dependencies such as yt-dlp, FFmpeg, FFprobe, aria2c, and Deno.
-- Generate diagnostic reports.
-- Verify downloaded files and inspect verification history.
-- Re-verify selected files and configure automatic verification rules.
-- Export verification reports.
-- Recover queued downloads using persistent application state.
+- Diagnostics Center: internet, DNS, proxy, cookies, extractors, plus yt-dlp, FFmpeg, FFprobe, aria2c, Deno and curl-cffi versions with repair hints.
+- One-click **redacted diagnostic bundle** for bug reports.
+- File verification, re-verification, rules and reports.
+- Error banners with a fix button: open network options, re-check a link, update yt-dlp, open the page in a browser.
 
-### 🔔 Notifications and system tray
+### 🔔 Automation and notifications
 
-- Receive download-complete, download-failure, and queue-complete notifications.
-- Receive relevant scheduled-download, storage, and update notifications.
-- Minimize the application to the system tray.
-- Access tray controls for pausing, resuming, monitoring, restoring, and exiting the application.
+- Recurring schedules such as `22:00 weekdays`, `22:00 mon,wed,fri`.
+- Pause on metered connections; sleep or shut down when the queue finishes.
+- Desktop and tray notifications; optional HTTPS webhooks for completed or failed downloads.
+- Private session mode with a "Wipe this session" button.
 
-### 📊 Statistics and analytics
+### 🖥️ Desktop experience
 
-- Review download statistics and analytics.
-- Inspect download activity and performance trends.
-- Use historical download information to monitor application usage.
+- Dark, light and system themes; font-size scaling; left-to-right and right-to-left layouts.
+- Colour-blind-safe status glyphs and chart legends; reduced-motion and high-contrast support.
+- System tray with pause, resume, status and restore.
+- Statistics page with localised numbers and dates.
+- Portable mode (`portable.flag`), plus Linux data-folder migration.
+- Headless **command-line mode** for scripts and servers.
 
-### 🖥️ Desktop application
+> Features and supported sites vary by version. Some options depend on the source website, available formats, installed tools and your configuration.
 
-- Graphical interface built with Python and PySide6/Qt.
-- Dark, light, and system theme options.
-- Queue context menus and keyboard navigation.
-- Separate download, history, diagnostics, and configuration workflows where supported by the current build.
+---
 
-Features and supported sites may vary by version. Some options depend on the source website, available media formats, installed dependencies, and the application's configuration.
-
-## 🧰 Technology stack
+## 🧰 Technology
 
 | Technology | Purpose |
 |---|---|
-| Python | Application logic |
-| PySide6 / Qt | Desktop graphical interface |
-| yt-dlp | Media extraction and downloading |
-| FFmpeg | Media conversion and post-processing |
-| FFprobe | Media stream and file inspection |
-| aria2 | Optional external download acceleration |
-| Deno | JavaScript runtime for supported yt-dlp extractors |
+| **Python** | Application logic |
+| **PySide6 / Qt** | Graphical interface |
+| **yt-dlp** | Extraction and downloading |
+| **curl-cffi** | Browser impersonation for protected sites |
+| **FFmpeg / FFprobe** | Conversion, processing and inspection |
+| **aria2** *(optional)* | External download acceleration |
+| **Deno** *(optional)* | JavaScript runtime for some extractors |
 
 ## 📋 Requirements
 
-- Windows 10 or Windows 11
-- A compatible Python installation for running from source
-- An internet connection
-- The Python packages required by the project
-- External media tools required by your configuration
+- Windows 10 or 11 (primary target); Linux support is in progress.
+- Python 3.10 or newer to run from source.
+- An internet connection.
+- The packages in `requirements.txt`.
+- FFmpeg and FFprobe on your `PATH` (or configured in the app); aria2 and Deno are optional.
 
-**External dependencies:** FFmpeg/FFprobe, aria2, and Deno may need to be installed separately, depending on the version and configuration of the application.
+---
 
-## 🚀 Getting started
-
-### 1. Download the source code
-
-Clone the repository:
+## 🚀 Quick start
 
 ```bash
+# 1. Get the code
 git clone https://github.com/haiderikram559-lab/Media-Downloader.git
 cd Media-Downloader
-```
 
-Alternatively, download the source code as a ZIP archive from GitHub.
-
-### 2. Install Python dependencies
-
-If the repository includes `requirements.txt`, run:
-
-```bash
+# 2. Install Python dependencies
 python -m pip install -r requirements.txt
-```
 
-If a requirements file is not available in your current branch, install the dependencies documented by that version of the project.
-
-### 3. Install external tools
-
-Install the tools needed by your configuration:
-
-- **FFmpeg:** https://ffmpeg.org/download.html
-- **Deno:** https://deno.com/runtime
-- **aria2:** https://github.com/aria2/aria2/releases
-
-Make sure the required executables can be found by the application, either through your system `PATH` or the application's configured tool locations.
-
-### 4. Run the application
-
-Use the entry-point file specified by your current source tree. For a flat source layout where `main.py` is in the repository root:
-
-```bash
+# 3. Run
 python main.py
 ```
 
-If your checkout uses a `src/` layout, follow the entry-point instructions provided for that version.
+Install the external tools you need:
+
+| Tool | Download |
+|---|---|
+| FFmpeg | <https://ffmpeg.org/download.html> |
+| Deno | <https://deno.com/runtime> |
+| aria2 | <https://github.com/aria2/aria2/releases> |
+
+Make sure the executables are on your system `PATH`, or point the app at them in settings. If your checkout uses a `src/` layout, run the entry point documented for that version.
+
+---
+
+## ⌨️ Command-line mode
+
+```bash
+python main.py --cli --url https://example.com/video --folder ./downloads
+python main.py --cli --urls-file links.txt --profile "Podcast MP3"
+python main.py --cli --url URL --dry-run
+```
+
+| Option | Meaning |
+|---|---|
+| `--url URL` | Add a URL (repeatable) |
+| `--urls-file FILE` | One URL per line; `#` comments allowed |
+| `--folder PATH` | Output folder |
+| `--profile NAME` / `--profile-id ID` | Apply a full download profile |
+| `--dry-run` | Print what would be queued, download nothing |
+| `--quiet` | Less output |
+| `--timeout SECONDS` | Stop waiting after this long |
+
+Exit codes: `0` all succeeded · `1` at least one failure · `2` bad arguments.
+
+---
 
 ## 🧪 Testing
 
-Run the tests included in the repository using the project's documented test command.
-
-For a standard Python `unittest` test suite, an example is:
-
 ```bash
-python -m unittest discover -s tests -v
+cd tests
+python -m unittest discover -v
 ```
 
-The exact command depends on the repository's current test organization.
-
-Before submitting changes, test the affected functionality and check for regressions involving:
+Real-ffmpeg tests run automatically when FFmpeg is installed. Before submitting changes, check for regressions in:
 
 - Queue management and concurrent downloads
 - Playlist selection and batch imports
-- Persistence, settings, and download profiles
-- Duplicate handling and download history
-- File verification and reporting
+- Settings, persistence and download profiles
+- Duplicate handling and history
+- File verification and reports
 - FFmpeg processing and cancellation
-- Dependency detection and application updates
+- Dependency detection and updates
 
 ## 🗂️ Project structure
 
-The source layout may change as the project is reorganized. A modular layout can separate application code, tests, resources, and documentation:
+The layout may change as the project is reorganised; this is illustrative.
 
 ```text
 Media-Downloader/
-├── src/                 # Application source code
-├── tests/               # Automated tests
-├── docs/                # Documentation and screenshots
-├── requirements.txt     # Python dependencies
-├── README.md
+├── src/              # Application source
+├── tests/            # Automated tests
+├── assets/           # Icons and images
+├── packaging/        # PyInstaller spec, Inno Setup script
+├── docs/             # Documentation and screenshots
+├── requirements.txt
+├── CHANGELOG.md
 ├── LICENSE
-└── .gitignore
+└── README.md
 ```
 
-This is an illustrative layout, not a guarantee of the exact files in every branch.
+---
 
 ## 🗺️ Roadmap
 
-Planned or still-being-refined areas include:
+**Done recently** ✅ audio processing · video processing and HDR→SDR · frame interpolation · size-targeted encoding · technical format inspection · recurring schedules · headless CLI
 
-- Audio processing: volume adjustment, fade effects, sample-rate conversion, channel mapping, and loudness normalization.
-- Advanced video processing: compression presets, cropping, splitting, and HDR-to-SDR conversion.
-- Frame interpolation for generating intermediate frames.
-- Best-quality downloads under a target file-size limit.
-- Improved media inspection and advanced format information.
-- Recurring schedules and channel/RSS monitoring.
-- Further accessibility, interface polish, and packaging improvements.
+**Next up** 🔜
 
-Items already implemented may continue to receive bug fixes, compatibility updates, and regression testing.
+- Channel and RSS monitoring
+- Registering the `mdu://` scheme with the OS
+- Packaged installers and release automation
+- More accessibility and interface polish
+- Real-file video tests in the suite
+
+Shipped features still get bug fixes, compatibility updates and regression tests. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## 🤝 Contributing
 
-Contributions, bug reports, feature suggestions, and improvements are welcome.
+Bug reports, ideas and pull requests are welcome. When reporting a bug, please include:
 
-When reporting a bug, include:
+1. A clear description of the problem
+2. Steps to reproduce it
+3. Expected and actual behaviour
+4. Error messages or the **diagnostic bundle** (File → Export diagnostic bundle)
+5. Your operating system and app version
 
-- A clear description of the problem
-- Steps to reproduce it
-- The expected and actual behavior
-- Relevant error messages or sanitized diagnostic logs
-- Your operating system and application version
-
-Please remove credentials, cookies, private URLs, and other sensitive information before sharing logs.
-
-Before submitting changes, run the relevant tests and avoid committing private configuration files, credentials, or bundled runtime binaries unless the repository explicitly requires them.
+Remove credentials, cookies and private URLs before sharing logs. Run the relevant tests first, and don't commit private configuration, credentials or bundled binaries.
 
 ## 📄 License
 
-The project is intended to be open-source-friendly, with contributions and forks welcome. Add the chosen license and its corresponding `LICENSE` file before describing the project as officially licensed under a particular license.
+Add your chosen license and a matching `LICENSE` file before describing the project as released under a specific license.
 
 ## ⚠️ Disclaimer
 
-Media Downloader Ultra is a media downloading and management tool. Users are responsible for complying with applicable laws, copyright requirements, website terms of service, and the permissions associated with the content they download.
+Media Downloader Ultra is a media downloading and management tool. You are responsible for complying with applicable laws, copyright, website terms of service and the permissions attached to the content you download.
 
-The project does not guarantee that every website, URL, media format, or extraction method will work indefinitely. Website changes and upstream dependency updates may affect compatibility.
+Compatibility with any website, URL, format or extraction method isn't guaranteed. Site changes and upstream dependency updates can affect it.
+
+<div align="center">
+
+Made with ☕ and a lot of `yt-dlp`.
+
+</div>

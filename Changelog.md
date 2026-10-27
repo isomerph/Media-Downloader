@@ -1,268 +1,495 @@
-# Changelog
+<div align="center">
 
-All notable changes to Media Downloader Ultra will be documented in
-this file. Format based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-loosely — practical releases use date-based versions in the pattern
-`YYYY.MM.DD` for yt-dlp and calendar-style for the app.
+# 📜 Changelog
 
-The `[Unreleased]` section at the top collects changes since the last
-tagged release. When you tag a release, cut the section into a new
-dated entry and start a fresh `[Unreleased]` above.
+### Media Downloader Ultra
+
+*Every notable change, in one place.*
+
+![Status](https://img.shields.io/badge/status-unreleased-orange)
+![Format](https://img.shields.io/badge/format-Keep%20a%20Changelog-blue)
+![Versioning](https://img.shields.io/badge/versioning-calendar--style-informational)
+
+[**Unreleased**](#unreleased) · [**Highlights**](#-highlights) · [**Added**](#-added) · [**Fixed**](#-fixed) · [**Changed**](#-changed) · [**Security**](#-security) · [**0.1.0**](#010--yyyy-mm-dd)
+
+</div>
 
 ---
 
-## [Unreleased]
+All notable changes to Media Downloader Ultra are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
+loosely: practical releases use date-based versions in the pattern
+`YYYY.MM.DD` for yt-dlp and calendar-style for the app.
 
-### Added
-- Recurring schedule syntax: `"22:00 daily"`, `"22:00 weekdays"`,
+> **How to release:** the `[Unreleased]` section collects changes since the
+> last tagged release. When you tag a release, cut the section into a new
+> dated entry and start a fresh `[Unreleased]` above it.
+
+**Legend** &nbsp; ✨ new &nbsp;·&nbsp; 🛠️ fixed &nbsp;·&nbsp; 🔄 changed &nbsp;·&nbsp; 🔒 security &nbsp;·&nbsp; 🧹 removed
+
+---
+
+## Unreleased
+
+### 🌟 Highlights
+
+| | |
+|---|---|
+| 🖥️ **Headless CLI** | Run downloads from a terminal with full profile support and clean exit codes |
+| 🎬 **Video and audio tools** | Resize, crop, rotate, split, tone-map, two-pass size targeting, loudness normalisation, ReplayGain |
+| 🩺 **Diagnostics** | One-click redacted bundle, crash-recovery report, repair hints, curl-cffi version check |
+| 🔐 **Safer imports and updates** | Confirmation for commands *and* webhooks in imported settings, pinned update hosts, SHA-256 verification |
+| ♿ **Accessibility** | Colour-blind-safe glyphs and legends, RTL layout, font scaling, Linux accessibility settings |
+| 🤖 **Automation** | Recurring schedules, metered-connection hold, bandwidth schedules, site profiles, webhooks |
+
+---
+
+## ✨ Added
+
+### 🖥️ Headless CLI and automation
+
+- **Command-line mode:** `python main.py --cli --url URL [--url ...]
+  --urls-file FILE --folder PATH --profile NAME --profile-id ID
+  --dry-run --quiet --timeout SECONDS`. It reuses `QueueManager` and
+  `DownloadJob`, writes history like the GUI, and exits with
+  `0` (all succeeded), `1` (any failure) or `2` (bad arguments).
+- **Full profile support:** `--profile` / `--profile-id` apply the whole
+  profile, not just the folder and filename template. Format, container,
+  audio extraction, subtitle, thumbnail, metadata, SponsorBlock and clip
+  options come from `OptionsPanel.build_media_options()`; retry policy,
+  request pacing, aria2c, HTTP headers, download archive and IP-force
+  options are applied too. `builtin:podcast_mp3`, for example, now
+  produces an MP3 with embedded cover art instead of a plain video
+  download.
+- **Dry run:** `--dry-run` prints `would queue: <url>` for each accepted
+  URL and exits `0` without downloading.
+- **URL lists:** `--urls-file` reads one URL per line; blank lines and
+  `#` comments are skipped.
+- **`mdu://` links:** `mdu://add?url=<link>` (also `?u=`, case-insensitive
+  scheme) is recognised from the clipboard and the command line and
+  invalid payloads are rejected. *Registering the scheme with the OS is
+  an installer task and is not done yet.*
+
+### 🩺 Diagnostic tooling
+
+- **Diagnostic bundle exporter** (File → "Export diagnostic bundle..."):
+  shows exactly what will be included before writing a zip containing
+  `versions.txt`, scrubbed settings, a status-only queue summary (no URLs,
+  titles or paths; private items shown as `<private>`), cookie profile
+  names and sources only, and rotated logs. It uses the same
+  `scrub_settings_for_export` as the comprehensive export, so folder,
+  download-archive path, source address and all secrets are left out.
+  Intended for bug reports.
+- **Crash-recovery dialog:** a sentinel file is written at startup and
+  removed on clean exit. After an unclean exit, the next launch reports
+  how many queue items and history entries were restored. The sentinel is
+  written *after* `DownloaderWindow.__init__`, so the dialog only appears
+  after a real crash.
+- **curl-cffi in Diagnostics:** the yt-dlp check now shows the installed
+  curl-cffi version (or "not installed"), and `curl-cffi` is listed in
+  `requirements.txt`. A missing or mismatched curl-cffi makes some
+  WAF-protected sites answer `410`/`403` in the app while the command
+  line works, and this makes that visible.
+- **Guided dependency repair hints** in the Diagnostics Center for yt-dlp,
+  ffmpeg, FFprobe, aria2c and Deno, shown as an extra line under any
+  failed test. Text only; there is no guided install.
+- **Error banners with one-click actions:**
+
+  | Error | Action |
+  |---|---|
+  | Rate limit (429) | Open network options |
+  | Region blocked | Open network options |
+  | Expired URL | Re-check link |
+  | Extraction failed | Update yt-dlp |
+  | DRM protected | Open page in browser |
+
+### ♿ Appearance and accessibility
+
+- **Layout direction** (Auto / Left-to-right / Right-to-left) in
+  Settings → Appearance. Applied at runtime, saved and restored.
+- **Colour-blind-safe status indicators:** queue card, queue tree, history
+  card and error chips show a distinct glyph beside the text:
+
+  | `○` queued | `▼` downloading | `◐` verifying | `⏸` paused |
+  |---|---|---|---|
+  | `✓` done | `✗` failed | `✕` canceled | |
+
+- **Colour-blind-safe chart legends** on the Statistics page: `✓ Success` /
+  `✗ Failed` on the trend chart, `▰ Bytes` on the data chart and
+  `● Downloads` on the line chart.
+- **Banner level chip:** warning and error banners show a text chip
+  ("Warning" / "Error") next to the icon, so the level never depends on
+  colour alone.
+- **Font-size selector** (90 % / 100 % / 115 % / 130 %) in
+  Settings → Appearance. Invalid persisted values fall back to 100.
+- **Locale-aware numbers and dates** in the Statistics page and history
+  (`format_count_localized`, `format_date_localized`), with an English
+  fallback when Qt locale data is unavailable.
+- **Theme-aware login-success hint** in the in-app browser
+  (`_success_color()` reads the current palette) instead of a hardcoded
+  light-theme hex.
+- **Linux platform polish:**
+  - `reduced_motion_enabled()` reads
+    `gsettings org.gnome.desktop.a11y.interface reduce-animation` on
+    Linux, in addition to the Windows and macOS paths.
+  - `high_contrast_enabled()` reads the GNOME high-contrast flag and the
+    GTK theme name.
+  - `_detect_system_dark_mode()` queries
+    `gsettings org.gnome.desktop.interface color-scheme` and
+    `kreadconfig6 General ColorScheme`.
+  - Sleep and shutdown use `loginctl suspend` / `loginctl poweroff` first
+    (no root needed) and fall back to `systemctl`.
+
+### ⬇️ Download options
+
+- **Size cap:** `filesize_approx<=?N` clause applied to both the
+  `bestvideo` side and the `best` combined fallback. Unknown sizes pass
+  the filter (documented as "may exceed cap"), and a banner reports when
+  the cap cannot be enforced.
+- **Reverse playlist order:** checkbox in `PlaylistDownloadDialog`;
+  reverses queue order while keeping each entry's original
+  `%(playlist_index)` for filename templates.
+- **Skip already downloaded:** `download_archive` is passed to yt-dlp; the
+  path round-trips through settings and download profiles.
+- **Channel tabs** (Videos / Shorts / Live) in `PlaylistDownloadDialog`
+  for channel URLs; switching a tab triggers a fresh flat extract of that
+  listing via `build_channel_tab_url`.
+- **Filter-mismatch handling:** when a Simple-mode filter (fps / vcodec /
+  acodec) matches no format, a persistent banner names the offending
+  values, and a prompt before queueing offers **Relax filter**, **Skip this
+  link** or **Cancel** (`Esc` cancels the whole batch). "Reset to Any" is
+  available on the tab.
+- **Format fallback ladder:** when a link's exact requested `format_id` is
+  no longer offered, a dialog appears before any download starts and
+  offers the closest substitute (same codec and height, then nearest
+  height), skip this link, or cancel the batch. Closing the dialog cancels.
+- **Technical format table** in the Link Info dialog: 12 sortable columns
+  (ID, type, resolution, fps, video codec, audio codec, bitrate, size,
+  channels, sample rate, HDR, container).
+- **Chapters tab** in the Link Info dialog, added only when the extractor
+  reports chapters. Derives chapter duration when the extractor doesn't
+  supply one.
+- **Network controls** in Advanced options → Network: Referer, custom
+  headers (multi-line, one `Name: value` per line), force IPv4/IPv6 and
+  source address. All are re-injected on restart and retry via
+  `_current_session_options`, so restored items behave like newly queued
+  ones.
+- **Request pacing:** `min_request_interval_ms` / `max_request_interval_ms`
+  (0 to 60000 ms) in Advanced options → Network, passed to yt-dlp's
+  `sleep_interval` / `max_sleep_interval`. Both spin boxes are saved and
+  restored; `0` means no artificial delay.
+- **Queue size estimate:** the queue summary shows "N GB left", now
+  including the estimated size of queued items
+  (`estimated_size_bytes` is carried through enqueue, restore and retry).
+  The pre-download size chip and the queue total use one source of truth.
+
+### 🎬 Media processing
+
+- **Audio processing tools** (Tools → Audio Processing): channel
+  remap/downmix, sample-rate conversion, volume adjustment, fade in/out,
+  silence trim (leading and trailing, interior pauses kept), EBU R128
+  two-pass loudness normalisation, ReplayGain 2.0 tag writing
+  (non-destructive), combination filter chains, and podcast / music /
+  audiobook profiles.
+- **Video processing tools** (Tools → Video Processing): resize, fps
+  conversion, codec/bitrate change, compression presets, crop / rotate /
+  flip, split by time or size, HDR→SDR tone-mapping (zscale / libplacebo),
+  deinterlace (yadif / bwdif), hardware encoders (NVENC / QSV / AMF /
+  VideoToolbox / VAAPI), size-targeted two-pass encoding and frame
+  interpolation.
+- **Hardware encoders are verified before use:** an encoder that ffmpeg
+  lists but cannot actually run (for example NVENC without a GPU) is
+  skipped and the job falls back to software encoding.
+- **Subtitle delivery modes:** one dropdown for sidecar / embed / burn-in
+  replaces the old "Embed subtitles" checkbox. Burn-in uses a custom
+  `BurnSubtitlesPP` registered with yt-dlp; it falls back to embed for
+  multi-language selections and to sidecar for audio-only downloads.
+- **Sidecar and embed options:** comments (`getcomments`), `.info.json`
+  (`writeinfojson`), `.description` (`writedescription`) and thumbnail
+  format (Original / JPG / PNG via `FFmpegThumbnailsConvertor`).
+- **Two-pass loudness analysis**, ReplayGain tag writing via mutagen for
+  M4A/MP4, and a two-stage trim-then-fade pipeline so fade-out starts from
+  the trimmed length instead of the original.
+
+### 🗂️ Organisation
+
+- **Auto-categorisation** (Settings → Downloads): four category folders
+  (Music / Podcasts / Tutorials / Other) with user-editable names.
+  `detect_content_category()` prefers the extractor's own category, then
+  title keywords (word-bounded, with contextual patterns for
+  `ft.` / `ep` / `new single`), then a duration and uploader hint, then
+  "other".
+- **Auxiliary-file subfolders:** four checkboxes route subtitles,
+  thumbnails, info.json and descriptions to `Subs/`, `Thumbnails/` and
+  `Metadata/` via yt-dlp's `paths` option.
+- **Custom folder names** for the "By type (Videos/Audio)" organisation
+  mode in Settings → Downloads. Names are sanitised at use time (path
+  traversal is stripped by `sanitize_filename`).
+- **Site profiles** (hostname → download profile) with "Default for site"
+  on the Download page, File → "Site profiles...", and a
+  `_site_profile_applied` context manager wrapping folder resolution,
+  duplicate check, option building and playlist enqueues. The `builtin:`
+  prefix is preserved for shipped profiles.
+- **History improvements:** full-text search now covers video
+  descriptions; media files offer **Play** (other files **Open File**);
+  dates are localised; the duplicate cleaner suggests which copy to keep.
+
+### 📤 Reports, exports and notifications
+
+- **Queue report** (Queue page → More → Export report): JSON / CSV / HTML.
+  Excludes private items; CSV prefixes `=`, `+`, `-`, `@` cells with `'`
+  to defuse Excel formula injection; HTML escapes `<script>`; an empty
+  queue is handled per format.
+- **Job files** (File → "Export job file..." / "Import job file..."): save
+  URLs plus a scrubbed options snapshot as `*.jobs.json`. Export strips
+  proxy, cookie file, user agent, referer and custom headers; import
+  rejects newer schema versions, empty job lists and malformed JSON.
+- **Comprehensive export/import** (File → "Export everything..." /
+  "Import everything..."): settings (with `folder`,
+  `download_archive_path`, `source_address` and all credentials
+  stripped), download profiles, cookie profiles (paths stripped), URL
+  rules, site profiles and ignored URLs.
+- **Storage cleanup dialog** (from the low-disk banner or toast): delete
+  only orphaned `.part` files, delete the oldest completed downloads, or
+  open the folder. Deleted files are marked
+  `verification_status="unavailable"` in history and their `file_path`
+  is cleared; the history save is flushed immediately.
+- **Optional webhook notifications** (Settings → Automation): HTTPS-only
+  URL (plain `http://` is dropped), event checkboxes (per download, queue
+  complete, queue failed), POST runs on the heavy pool through the proxy
+  opener, failures are logged only, and private items send nothing.
+- **Private session indicator:** a `🔒 Private session` chip and a
+  "Wipe this session" button appear in the top bar while private mode is
+  on. Wipe clears the URL box, the developer log, and the link and
+  thumbnail caches; history, settings and cookie profiles are untouched.
+- **Queue completion actions** (Settings → Automation): do nothing /
+  sleep / shut down, with a configurable delay (10 to 600 s), a
+  confirmation dialog on enabling, a cancellable countdown banner, and no
+  firing while paused or on a metered hold.
+
+### ⏰ Automation
+
+- **Recurring schedules:** `"22:00 daily"`, `"22:00 weekdays"`,
   `"22:00 weekend"`, `"22:00 mon,wed,fri"`. One-shot `"HH:MM"` is
-  unchanged.
-- Metered-connection hold (Settings → Automation).
-- Bandwidth schedules (time-of-day speed limits) and per-site speed
-  overrides.
-- Queue completion actions: sleep or shut down after the queue drains,
-  with a cancellable countdown banner.
-- Site profiles (hostname → download profile) with "Default for site"
-  button on the Download page.
-- Guided dependency repair hints in the Diagnostics Center.
-- Comprehensive export/import of settings, download profiles, cookie
-  profiles (file paths stripped), URL rules, site profiles, and
-  ignored URLs.
-- Optional webhook notifications (HTTPS-only) for download complete,
-  queue complete, and queue failed events.
-- Portable mode (`portable.flag` beside the executable puts all app
-  data under `data/` next to the app).
-- Command-line file/URL handling: `python main.py path/to/file`
-  imports URLs from `.txt` / `.urls` / `.jobs.json` files.
-- Search-in-sites dialog that builds `ytsearchN:query` expressions.
-- `README.md` with installation, troubleshooting, and FAQ.
-- `packaging/build.spec` (PyInstaller) and `packaging/installer.iss`
-  (Inno Setup) templates.
-- Pre-download preview now includes the estimated file size in the
-  format summary chip shown under each link card; also a pre-enqueue
-  FFmpeg check that warns once if the current options need FFmpeg and
-  no binary can be found (merging, converting, embedding, chapter
-  split, SponsorBlock).
-- Format fallback ladder: when a link's exact requested format is no
-  longer offered by the source, a dialog appears before any download
-  starts and offers the closest available substitute, skip-this-link,
-  or cancel-batch. Silent format substitution is prevented.
-- New error categories with distinct actionable banners: age-restricted,
-  DRM-protected, expired signed URL, and rate-limited (HTTP 429).
-  Each has its own title, suggestion, and (where applicable) a
-  one-click route to the relevant fix (cookie profile manager for
-  age-restricted, wait guidance for rate-limited).
-- One-click download presets: **Podcast MP3** (mono, -16 LUFS-ready,
-  embedded cover art, 128 kbps), **Phone-friendly MP4** (720p H.264 +
-  AAC in MP4), and **Archive MKV** (best + subtitles + chapters +
-  info.json). Each is a built-in download profile that appears in the
-  Profile dropdown on the Download page.
-- What's New dialog after update, keyed off a new
-  `last_seen_version` setting; the dialog is only shown once per
-  version bump whose notes are present, and only for existing users
-  (first run is skipped — the onboarding wizard serves that role).
-- Colour-blind-safe status indicators: queue card, queue tree,
-  history card, and error chips all show distinct glyphs
-  (`○` queued, `▼` downloading, `◐` verifying, `⏸` paused, `✓` done,
-  `✗` failed, `✕` canceled) alongside the text, so status is
-  distinguishable in greyscale or under any colour-vision deficiency.
-- Byte progress and file size in the queue page. Cards show
-  `downloaded / total` in the meta line during download and
-  verification; the table view has a new **Size** column with the
-  same values, plus the final file size once a download completes.
-- "Copy URL" is available on Failed and Canceled queue items
-  (previously only Done rows exposed it), matching the history card's
-  behaviour where every entry offers it.
-- App icon: `assets/ICON.ico` is used for the window title bar, the
-  Windows taskbar (via a registered AppUserModelID so the process is
-  not grouped under `python.exe`), the Alt+Tab switcher, the system
-  tray, and the installer's file association and uninstall entry.
-  Window and tray fall back gracefully if the file is missing.
-- Three-state close-button behavior in Settings → Automation:
-  "Always minimize to tray", "Minimize to tray only while downloads
-  are running", or "Always quit the app". The middle mode counts
-  Queued, Downloading, Verifying, Paused, and Failed-with-retry-
-  pending as "unfinished", so a paused queue is never silently lost.
-  Explicit File → Exit / Ctrl+Q / tray Exit still quits regardless.
-- Folder names for the "By type (Videos/Audio)" organization mode are
-  now user-configurable in Settings → Downloads (defaults: `Videos`,
-  `Audio`). Names are sanitized against path traversal at use time.
-- New regression test files: `tests/test_phase1_regressions.py`,
-  `tests/test_phase5_regressions.py`, `tests/test_phase67.py`.
-- Per-site speed limits are now editable in the UI. The Bandwidth
-  dialog gained a second tab (**Per-site**) with an Add / Remove
-  table; before this the feature worked but required hand-editing
-  the settings file.
+  unchanged. The pin is stored as an absolute datetime and re-armed after
+  a fire drains; stale pins are recomputed on restart.
+- **Metered-connection hold** (Settings → Automation): uses
+  `QNetworkInformation`'s `isMeteredChanged` signal; "Resume All" clears
+  the hold as an explicit override. The status line and tray tooltip show
+  "metered".
+- **Bandwidth schedules** (time-of-day speed limits) and **per-site speed
+  overrides**, with a two-tab editor (Time-based / Per-site). Wrapping
+  ranges (for example 22:00–06:00), `limit_kbps = 0` meaning unlimited,
+  and a blank limit meaning "inherit" are all supported.
+- **Clipboard watch and watch folder** continue to feed the URL box; the
+  watch folder also supports `.url` and `.list` files, and paths are
+  re-validated on every poll.
+- **Search-in-sites dialog** that builds `ytsearchN:query` expressions
+  accepted by `validate_url`.
 
-### Fixed
-- Category keywords are word-boundary matched with contextual patterns
-  — `"New EP"` no longer misclassified as a podcast, `"6 ft tall
-  shelf"` no longer misclassified as music.
-- Verification failures no longer auto-retry (they already couldn't
-  decode; retrying burns attempts on a file that will fail again).
-- Trailing `source_address` / `force_ipv4` / `force_ipv6` are cleared
-  on restored items when the user has cleared them in Options.
-- Overwriting a running download's file via Download All during
-  verification is prevented.
-- Queue reports exclude private items and CSV-escape formula
-  injection.
-- Pause during post-processing shows "Pausing... (after post-
-  processing)" so the delay is explicable.
-- Login-success hint follows the current theme's success green
-  instead of a hardcoded light-theme hex.
-- Diagnostics `Internet test` and `Website reachability test` no longer
-  fail with `'OpenerDirector' object has no attribute 'urlopen'`.
-  `_probe_url` now uses `.open()` when it was handed an opener and
-  `.urlopen()` only when it wasn't — the previous code chose the
-  method based on truthiness of the opener, which was the module
-  object when unset and an `OpenerDirector` when set, and only the
-  former has `urlopen`.
-- The minimize button (and clicking the app's taskbar icon, and
-  `Win+Down`) no longer hides the app to the system tray. Minimize
-  now behaves like any other Windows app; only the X button hides to
-  tray, as the onboarding tooltip always said it did. The old
-  `changeEvent` handler treated every minimize as a close-to-tray
-  because Qt reports them indistinguishably.
-- A second click on Pause during post-processing no longer downgrades
-  the status message from "Pausing... (after post-processing)" to
-  plain "Pausing...". `pause_item` was re-reading the transient
-  status override, which had already been changed by the first click
-  and therefore no longer matched the `"processing"` sentinel.
-- Channel tab buttons on the playlist download dialog no longer crash
-  with `AttributeError: 'PlaylistDownloadDialog' object has no
-  attribute '_switch_channel_tab'`. The four methods
-  (`_switch_channel_tab`, `_set_tab_loading`, `_has_valid_choice`,
-  `_apply_new_entries`) were defined on `SupportedSitesDialog` by
-  mistake; they now live on `PlaylistDownloadDialog` where
-  `__init__` already wires the tab buttons to them.
-- `VideoTabWidget.set_result`, `refresh_quality_options`,
-  `apply_preferred_quality`, and `update_size_estimate` no longer
-  crash with `KeyError` on partial result dicts. All direct
-  `result[...]` / `self.check_result[...]` accesses have been replaced
-  with `.get(...)` where a synthetic or truncated result (test,
-  hand-built dict, aborted extraction) could be missing a key. Real
-  results always carry the keys, so the rendered output is identical.
-- `apply_session_options` no longer short-circuits when
-  `session_options` is empty. The empty dict is exactly the case where
-  the exclusive-key clearing (`source_address` / `force_ipv4` /
-  `force_ipv6`) has to run, so a user who clears those in Options and
-  then retries a restored item no longer finds the stale value still
-  present on the item.
-- `QNetworkInformation.load()` deprecation (Qt 6.7+) no longer
-  prints a warning on every launch. The code prefers
-  `loadDefaultBackend()` when available, falls back to the deprecated
-  `load()` with a scoped `warnings.catch_warnings` block on older
-  PySide6.
-- `DownloaderWindow.__init__` no longer crashes with
-  `AttributeError: '_qnetinfo'` at startup. `self._qnetinfo` is now
-  initialized before `_build_ui()`, which is when the Settings →
-  Automation checkbox that reads it is constructed.
-- Category detection over-categorised music and podcast titles: `"New
-  EP"` (a music release) used to be classified as a podcast, `"6 ft
-  tall shelf"` (a measurement) used to be classified as music. `ep`
-  and `ft` are no longer matched as bare keywords; they're recognised
-  via contextual patterns (`ep` followed by a digit for episode
-  numbers, `ft.` followed by a capital for featuring credits).
-- Diagnostic log no longer prints a "the app's own self-update repo
-  is still a placeholder" warning on every launch. The startup
-  check runs as before and simply logs once per day at the log
-  level, matching its intended design.
-- HTTP 429 (Too Many Requests) auto-retries again. When the new
-  `rate_limit` category was introduced in the previous release, it
-  intercepted 429 before the general HTTP rule but had no entry in
-  `RETRY_CATEGORY_KEYS`, so the scheduler saw `retry_key=None` and
-  refused to retry. It now inherits the existing "Retry HTTP" toggle,
-  which is what governed 429 before the split.
-- `test_utils.py` no longer prints `QObject::startTimer: current
-  thread's event dispatcher has already been destroyed`.
-  `ConstantsConsistencyTests.test_retry_policy_keys_match_retry_policy_dict`
-  used to instantiate a `QueueManager` to read its default retry
-  policy; the constructor starts QTimers, which need an event
-  dispatcher that this pure-utils test file (correctly) never creates.
-  `QueueManager.DEFAULT_RETRY_POLICY` is now a class attribute, and
-  `__init__` copies it into `self.retry_policy` — so the test reads
-  the default without construction.
-- `list_yt_dlp_extractors` no longer prints yt-dlp's "Falling back to
-  normal extractor since lazy extractor YoutubeClipIE does not have
-  attribute WORKING; please report this issue on GitHub" diagnostic.
-  That message is a note to the yt-dlp maintainers, not actionable in
-  this app; stderr around the extractor walk is now filtered to drop
-  only those lines, everything else is re-emitted.
-- Built-in download profiles (e.g. Archive MKV) now apply correctly
-  when set as the default for a hostname. `_set_site_default_for_selected`
-  was stripping the `builtin:` prefix, so the stored id no longer
-  resolved to a built-in. The prefix is now preserved.
-- The Supported Sites dialog shows the full extractor list again.
-  The stderr filter added in the previous release left the per-extractor
-  block outside its `for` loop, so only the last ("generic") entry
-  survived. Two `test_utils.py` tests failed as a result; both pass now.
-- Importing an "Export everything" file no longer blanks the file
-  paths of cookie profiles that already exist locally. The export
-  intentionally strips the path (it points at the exporter's machine),
-  but overwriting unconditionally also blanked a working path when
-  the import was on the same machine. The importer now preserves the
-  local path when a profile with the same id already exists.
-- The comprehensive export now also strips `folder`,
-  `download_archive_path`, and `source_address` (local path, download
-  archive path, and local IP / interface name). These aren't
-  credentials, but they're local-only state that shouldn't be in a
-  file advertised as "safe to email or commit".
-- Site profiles now apply to playlist enqueues too, and to single
-  videos more completely: folder resolution, duplicate-check, and
-  option-building all run inside the profile's context, so a
-  profile's destination and duplicate-avoid setting take effect
-  correctly.
+### 🎛️ Presets and profiles
 
-### Changed
-- Diagnostics Center now shows per-tool version-mismatch errors with
+One-click download presets, each a built-in profile in the Profile
+dropdown on the Download page:
+
+| Preset | What it does |
+|---|---|
+| **Podcast MP3** | Mono, 128 kbps, embedded cover art, no sidecars |
+| **Phone-friendly MP4** | 720p H.264 + AAC in MP4 |
+| **Archive MKV** | Best quality + subtitles + chapters + info.json |
+| **Music MP3 320** | 320 kbps, embedded cover art |
+| **Podcast Mono** | Mono, embedded cover art |
+| **Archive MP4** | Best-compatibility archive: subs + chapters + info.json in MP4 |
+| **Phone-friendly MP4 (480p, smallest)** | 480p, smallest files |
+
+Per-site speed limits are editable in the UI (Per-site tab in the
+Bandwidth dialog). Blank rows are dropped on save, and `None` values in a
+persisted file mean "no override" rather than "unlimited".
+
+### 🧰 Dependency and platform checks
+
+- **Dependency version checks:** yt-dlp ≥ 2024.01.01 and FFmpeg ≥ 5.0 fail
+  with an update hint below those versions.
+- **Portable mode** (`portable.flag` beside the executable): every state
+  file goes under `data/`; the folder is created on first write. Detection
+  tests for the `portable.flag` file itself instead of comparing
+  `APP_DATA_DIR` to `$HOME`, which would have reported "portable" for
+  every Linux user once the XDG data folder was added.
+- **Linux data-folder migration:** on the first launch under
+  `~/.config/mdu`, the old `~/.ytdlp_gui_*` files and the login-cookie
+  folder are copied once (never overwriting, old files left in place),
+  with a toast. It only runs on Linux when the new folder has no settings
+  file yet and the legacy home folder has one.
+
+### 📎 Misc
+
+- `assets/ICON.ico` is used for the window title bar, Windows taskbar (via
+  `AppUserModelID`), Alt+Tab, system tray and the installer's file
+  associations.
+- Pre-download preview shows the estimated file size in the format summary
+  chip under each link card.
+- README, `packaging/build.spec` (PyInstaller) and `packaging/installer.iss`
+  (Inno Setup).
+- **Test suite:** new `tests/test_phase1_regressions.py`,
+  `test_phase5_regressions.py`, `test_phase67.py`, `test_part2.py`,
+  `test_video_processing.py`, `test_audio_processing.py`,
+  `test_queue_manager.py`, `test_stats.py`, `test_persistence.py`,
+  `test_utils.py` and `test_ui.py`. The audio and burn-in tests also run
+  against real ffmpeg when it is installed (trim keeps the interior pause,
+  tag-only keeps audio bytes identical, loudnorm with a volume change
+  lands on target, burn-in changes the video).
+
+---
+
+## 🛠️ Fixed
+
+### ⚠️ Notable fixes
+
+- **Two-pass size-targeted video encoding works again.** The CRF value was
+  left behind as a stray argument (`-preset medium 23 -pass 1 ...`) and
+  ffmpeg failed with "Error initializing the muxer". A 0.3 MB target now
+  produces a valid file.
+- **WebM + H.264/H.265 no longer fails.** WebM only holds VP8/VP9/AV1, so
+  the output is written to `.mkv` with a note, and the source file is left
+  untouched.
+- **HDR→SDR tone-mapping no longer fails on untagged sources.** If the
+  source has no HDR colour metadata, the tone-map step is skipped with a
+  note instead of ffmpeg failing with "no packets".
+- **Crash-recovery dialog no longer appears on every launch.** The
+  sentinel is written *after* `DownloaderWindow.__init__` rather than
+  before, so the constructor reads the previous session's flag instead of
+  the one the current launch just wrote.
+- **Headless CLI honours `--profile` / `--profile-id`.** Options are built
+  through `OptionsPanel.build_media_options()` and the full network /
+  retry / archive surface, so a profile's format, container, audio
+  extraction, subtitle, thumbnail, metadata, SponsorBlock and clip
+  options are actually applied.
+- **`Esc` on the filter or format fallback dialog now cancels the batch**
+  instead of silently skipping the link.
+
+### 🎛️ Audio and video tools
+
+- **Audio and video processing dialogs no longer hang on completion.**
+  Cross-thread progress and done notifications use Qt `Signal`s rather
+  than `QTimer.singleShot`, which scheduled on the wrong event loop.
+- **Audio tool preserves video streams in video containers.** `-c:v copy`
+  is added for `.mp4` / `.mkv` / `.webm` and similar; `-vn` is added for
+  audio-only outputs. The previous behaviour re-encoded video to H.264 or
+  dropped it, depending on the container.
+- **Close button in audio and video dialogs asks before cancelling.**
+  `close()` (which fires `closeEvent` and the "cancel the current batch?"
+  prompt) replaces `reject()`, which skipped the prompt.
+- **Same-name outputs no longer overwrite.** `s.mp3` and `s_1.mp3` are
+  produced when two inputs share a basename; the video tool uses the same
+  de-duplication.
+- **"Copy" codec plus a filter upgrades to H.264 instead of aborting.**
+  `_pick_encoder` returns `libx264` (and a log note) when the user chose
+  "Copy" but a filter is pending.
+- **Splitting with stream copy** now explains in the tooltip that cuts can
+  only happen at keyframes, so part lengths may differ from the target.
+
+### 🗂️ Queue, history and categorisation
+
+- Category detection over-categorisation: `"New EP"` is no longer
+  misclassified as a podcast and `"6 ft tall shelf"` is no longer
+  misclassified as music. `ep` / `ft` are recognised only via contextual
+  patterns.
+- Verification failures no longer auto-retry.
+- Trailing `source_address` / `force_ipv4` / `force_ipv6` are cleared on
+  restored items when the user has cleared them.
+- Queue reports exclude private items and CSV-escape formula injection.
+- Pause during post-processing shows "Pausing... (after
+  post-processing)", and a second Pause click no longer downgrades the
+  status message.
+- `apply_session_options` no longer short-circuits on empty input.
+- `retry_policy` defaults no longer need a `QueueManager` instance to
+  read.
+- HTTP 429 auto-retries again (`rate_limit` maps to "Retry HTTP").
+- Site profiles now apply to playlist enqueues and to folder resolution,
+  duplicate check and option building for single videos.
+- Built-in download profiles apply correctly when set as the default for a
+  hostname (the `builtin:` prefix is preserved).
+
+### 🖥️ Interface and platform
+
+- Login-success hint follows the current theme's success green.
+- Minimize (button, taskbar icon, `Win+Down`) no longer hides the app to
+  the tray. Only the X button hides to tray.
+- Channel tab buttons on the playlist dialog no longer crash.
+- `VideoTabWidget.set_result` and friends no longer crash with `KeyError`
+  on partial result dicts.
+- `QNetworkInformation.load()` deprecation warning is gone, and
+  `_qnetinfo` is initialised before `_build_ui()`.
+- Login browser (`browser_login.py`) deletes its `QWebEnginePage` before
+  the `QWebEngineProfile`, silencing the "Release of profile requested but
+  WebEnginePage still not deleted" warning and preventing orphaned
+  Chromium processes.
+- Linux: the app-update path preserves the executable bit on the extracted
+  binary.
+- Portable detection: `IS_PORTABLE` tests for `portable.flag` instead of
+  `APP_DATA_DIR != $HOME`, so Linux users on `~/.config/mdu` are no longer
+  falsely reported as portable.
+
+### 🔌 Diagnostics, import and export
+
+- Diagnostics `_probe_url` uses `.open()` when handed an `OpenerDirector`
+  and `.urlopen()` only when it wasn't.
+- `list_yt_dlp_extractors` no longer prints the
+  `YoutubeClipIE does not have attribute WORKING` diagnostic, and the
+  Supported Sites dialog shows the full extractor list again.
+- Importing "Export everything" preserves local cookie-profile file paths.
+- Comprehensive export also strips `folder`, `download_archive_path` and
+  `source_address`.
+
+---
+
+## 🔄 Changed
+
+- Diagnostics Center shows per-tool version-mismatch errors with
   actionable upgrade instructions.
 - Job files: export scrubs credentials; import rejects future schema
   versions and empty job lists.
-- The close-to-tray behaviour is now driven by a three-value
-  `close_behavior` setting (`tray_always` / `tray_if_active` /
-  `quit`) rather than the boolean `minimize_to_tray`. Existing
-  settings files are migrated: `minimize_to_tray: true` maps to
-  `tray_always`, `false` maps to `quit`. The old key is kept in sync
-  on save so any external script that still reads it continues to
-  work, and a downgrade to a previous app version doesn't change
-  behaviour.
-- `QueueManager.set_speed_limit_provider` now accepts a provider that
-  is either a zero-argument callable (backward-compatible with the
-  old signature) or a callable that takes the item's URL, so per-site
-  speed overrides and time-of-day bandwidth schedules can consult the
-  URL at start time. Existing callers continue to work unchanged.
-- `QueueManager` now exposes `has_unfinished_work()`, a public wrapper
-  around the existing internal `_queue_is_complete()` predicate. The
-  "tray only while downloading" close mode uses it so the "still
-  working" definition stays in one place.
-- `BandwidthScheduleDialog` accepts and returns both time-based
-  schedules and per-site speed limits. The dialog's description now
-  states explicitly that a schedule or per-site change takes effect
-  on the next download that starts, not on one already running.
+- Close-to-tray behaviour is a three-value `close_behavior` setting
+  (`tray_always` / `tray_if_active` / `quit`), migrated from the boolean
+  `minimize_to_tray`. The old key is kept in sync on save.
+- `QueueManager.set_speed_limit_provider` accepts a provider that is
+  either zero-argument or one-argument (the item's URL), so per-site
+  limits and time-of-day schedules can consult the URL.
+- `QueueManager.has_unfinished_work()` is now public.
+- `BandwidthScheduleDialog` handles both time-based schedules and per-site
+  speed limits (two tabs), and its description now states that a schedule
+  or per-site change takes effect on the next download that starts.
+- `requirements.txt` now lists `curl-cffi`.
 
-### Removed
-- Unused `SCHEDULE_RULES_PATH` constant (recurring schedules use the
-  existing `scheduled_start` field).
+## 🧹 Removed
 
-### Security
-- Private items are excluded from queue reports.
-- Webhook URLs are stripped from comprehensive export (they contain
-  auth tokens).
+- Unused `SCHEDULE_RULES_PATH` constant.
+
+## 🔒 Security
+
+- **Settings import asks before keeping a webhook URL**, in addition to the
+  existing prompt for `post_download_command`. A hand-made settings file
+  could otherwise make the app POST every finished download's title to an
+  address you don't control. If you decline, the previous webhook URL and
+  events are kept.
+- Updates are only fetched from trusted hosts (`github.com`,
+  `githubusercontent.com`), verified against a SHA-256 sidecar when the
+  release publishes one, and extracted with a zip-slip guard that skips
+  entries escaping the app folder.
+- Private items are excluded from queue reports, webhooks and the
+  diagnostic bundle.
+- Webhook URLs are stripped from comprehensive export.
 - `post_download_command` is stripped from comprehensive export and
-  re-confirmed on settings import.
-- The Windows AppUserModelID is now set for the process so taskbar
-  grouping cannot be silently reassigned by another process (an
-  AppUserModelID collision would, in principle, let a second app
-  impersonate this one's taskbar identity).
-- `site_profiles.save_site_profiles` sanitizes hostnames the same way
-  `load_site_profiles` does, so a value stored by mistake cannot later
-  crash the loader.
+  job files, and re-confirmed on settings import.
+- The Windows AppUserModelID is set for the process so taskbar grouping
+  cannot be silently reassigned.
+- `site_profiles.save_site_profiles` sanitises hostnames the same way
+  `load_site_profiles` does.
 
 ---
 
-## [0.1.0] — YYYY-MM-DD
+## 0.1.0 — YYYY-MM-DD
 
-Initial release. Everything in the app's Phase 1–5 checklist; see the
+🎉 **Initial release.** Everything in the app's Phase 1–5 checklist; see the
 project README for the full feature list.

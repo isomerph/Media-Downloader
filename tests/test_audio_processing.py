@@ -664,5 +664,237 @@ class DeadControlRemovedTests(unittest.TestCase):
         dlg.close()
         dlg.deleteLater()
 
+# =========================================================================
+# Real-FFmpeg smoke tests (skip when ffmpeg absent, no network needed)
+# ===========================================================================
+
+def _ffmpeg_available():
+    import shutil
+    return shutil.which("ffmpeg") is not None
+
+
+def _run(cmd, timeout=60):
+    import subprocess
+    return subprocess.run(
+        cmd, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout,
+    )
+
+
+class RealFFmpegTrimPreservesInteriorPauseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg_available():
+            raise unittest.SkipTest("ffmpeg not installed")
+
+    def test_trim_removes_only_edges(self):
+        import tempfile
+        from pathlib import Path
+        import audio_processing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "audio.mp3"
+            # 2s silence + 1s tone + 1s silence + 1s tone + 2s silence
+            filter_expr = (
+                "sine=frequency=440:duration=1[a1];"
+                "sine=frequency=440:duration=1[a2];"
+                "anullsrc=r=44100:cl=mono,atrim=duration=2[s1];"
+                "anullsrc=r=44100:cl=mono,atrim=duration=1[s2];"
+                "anullsrc=r=44100:cl=mono,atrim=duration=2[s3];"
+                "[s1][a1][s2][a2][s3]concat=n=5:v=0:a=1[out]"
+            )
+            r = _run([
+                "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=1",
+                "-filter_complex", filter_expr, "-map", "[out]",
+                "-c:a", "libmp3lame", "-q:a", "4", str(src),
+            ])
+            self.assertEqual(r.returncode, 0, r.stderr[-500:])
+
+            opts = audio_processing.AudioProcessingOptions(
+                trim_silence=True, silence_threshold_db=-40.0,
+            )
+            out = tmp_path / "out.mp3"
+            result = audio_processing.run_audio_processing(
+                opts, str(src), str(out),
+            )
+            self.assertTrue(result["ok"], result.get("error", ""))
+            # Probe the output duration - should be ~3s (two 1s
+            # tones + the 1s interior pause; the 2s silence at each
+            # edge is trimmed). Real measurement is 2.95s. Bounds are
+            # tight-ish because a wrong trim (removing the interior
+            # pause, or not firing at all) would land far outside
+            # them: 2s or 7s respectively.
+            probe = _run([
+                "ffprobe", "-v", "error", "-show_entries",
+                "format=duration", "-of", "default=nw=1:nk=1", str(out),
+            ])
+            duration = float(probe.stdout.strip())
+            self.assertGreater(duration, 2.5)
+            self.assertLess(duration, 3.5)
+
+
+class RealFFmpegTagOnlyHashTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg_available():
+            raise unittest.SkipTest("ffmpeg not installed")
+
+    def test_tag_only_preserves_audio_bytes(self):
+        import tempfile
+        import hashlib
+        from pathlib import Path
+        import audio_processing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "audio.wav"
+            r = _run([
+                "ffmpeg", "-y", "-f", "lavfi",
+                "-i", "sine=frequency=440:duration=2",
+                "-c:a", "pcm_s16le", str(src),
+            ])
+            self.assertEqual(r.returncode, 0, r.stderr[-500:])
+
+            before = hashlib.sha256(src.read_bytes()).hexdigest()
+            result = audio_processing._run_tag_only(
+                str(src), str(src),
+            )
+            # _run_tag_only returns ok=True on success. Some ffmpeg /
+            # mutagen combinations may fail to write RG tags to a raw
+            # WAV; skip in that case rather than fail - the invariant
+            # is about tag-only mode, not WAV tag support.
+            if not result["ok"]:
+                self.skipTest(
+                    f"WAV tag write unavailable: {result['error']}")
+            after = hashlib.sha256(src.read_bytes()).hexdigest()
+            self.assertEqual(
+                before, after,
+                "tag-only mode modified the audio bytes",
+            )
+
+
+class RealFFmpegLoudnormWithVolumeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg_available():
+            raise unittest.SkipTest("ffmpeg not installed")
+
+    def test_loudnorm_plus_volume_lands_on_target(self):
+        import tempfile
+        import re
+        from pathlib import Path
+        import audio_processing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "audio.wav"
+            # Source at roughly -22 LUFS
+            r = _run([
+                "ffmpeg", "-y", "-f", "lavfi",
+                "-i", "sine=frequency=440:duration=2,volume=-8dB",
+                "-c:a", "pcm_s16le", str(src),
+            ])
+            self.assertEqual(r.returncode, 0, r.stderr[-500:])
+
+            out = tmp_path / "out.wav"
+            opts = audio_processing.AudioProcessingOptions(
+                volume_db=-3.0, loudnorm_target_lufs=-16.0,
+            )
+            result = audio_processing.run_audio_processing(
+                opts, str(src), str(out),
+            )
+            self.assertTrue(result["ok"], result.get("error", ""))
+
+            # Measure output loudness via ebur128
+            r2 = _run([
+                "ffmpeg", "-nostdin", "-hide_banner", "-nostats",
+                "-i", str(out), "-af", "ebur128=peak=true",
+                "-f", "null", "-",
+            ], timeout=30)
+            match = re.search(
+                r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS",
+                r2.stderr.split("Summary:")[-1],
+            )
+            self.assertIsNotNone(match, r2.stderr[-1000:])
+            measured = float(match.group(1))
+            # Target is -16; A4's fix means volume_db=-3 must not
+            # shift the result to (-16 + -3) = -19.
+            self.assertAlmostEqual(measured, -16.0, delta=1.0)
+
+# =========================================================================
+# Real burn-in encode (skip when ffmpeg absent)
+# ===========================================================================
+
+class RealBurnInEncodeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg_available():
+            raise unittest.SkipTest("ffmpeg not installed")
+
+    def test_burn_in_modifies_video(self):
+        import tempfile
+        import hashlib
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            video = tmp_path / "video.mp4"
+            sub = tmp_path / "video.en.srt"
+
+            r = _run([
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "color=black:s=320x240:d=1",
+                "-c:v", "libx264", "-preset", "ultrafast",
+                "-pix_fmt", "yuv420p", str(video),
+            ])
+            self.assertEqual(r.returncode, 0, r.stderr[-500:])
+            sub.write_text(
+                "1\n00:00:00,000 --> 00:00:00,900\nHello\n",
+                encoding="utf-8",
+            )
+
+            before_hash = hashlib.sha256(video.read_bytes()).hexdigest()
+
+            # Install the PP (idempotent), then grab it from the same
+            # registry `workers.py` writes into. The exact import path
+            # matters: `from yt_dlp.postprocessor import postprocessors`
+            # imports the package-level name `workers.py` uses, and
+            # `.value` is the dict the metaclass populates. Going via
+            # `yt_dlp.postprocessor.postprocessors` (a submodule path)
+            # raises ImportError because `postprocessors` is a
+            # re-exported object, not a submodule, in every yt-dlp
+            # version this app targets.
+            import workers
+            workers._install_burn_subtitles_pp()
+            from yt_dlp.postprocessor import postprocessors as _yt_pp  # type: ignore
+            _pp_registry = getattr(_yt_pp, "value", None)
+            self.assertIsNotNone(
+                _pp_registry,
+                "yt-dlp PP registry not found at postprocessors.value",
+            )
+            PP = _pp_registry.get("BurnSubtitlesPP")
+            self.assertIsNotNone(PP, "BurnSubtitlesPP not registered")
+
+            # Use a real YoutubeDL as the downloader rather than a
+            # mock. PostProcessor's base class reads `_downloader.params`
+            # and calls `to_console_title`, and the small set of fake
+            # methods a mock provides is easy to miss - the first run
+            # of this test proved that by raising AttributeError. A
+            # real YoutubeDL with quiet=True is 30ms of startup and
+            # makes the fake-must-be-complete problem disappear.
+            import yt_dlp as _yt_dlp
+            with _yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as real_ydl:
+                pp = PP(downloader=real_ydl, lang="en", sub_format="srt")
+                pp.run({"filepath": str(video)})
+
+            self.assertTrue(video.exists(), "video disappeared")
+            self.assertFalse(sub.exists(), "subtitle file not deleted")
+            after_hash = hashlib.sha256(video.read_bytes()).hexdigest()
+            self.assertNotEqual(
+                before_hash, after_hash,
+                "burn-in did not modify the video file",
+            )
+
 if __name__ == "__main__":
     unittest.main()

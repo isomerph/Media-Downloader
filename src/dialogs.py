@@ -1720,15 +1720,20 @@ class BandwidthScheduleDialog(QDialog):
     """
 
     def __init__(self, schedules: list, per_site_limits: Optional[dict] = None,
-                 parent: Optional[QWidget] = None):
+                 parent: Optional[QWidget] = None,
+                 per_site_request_delays: Optional[dict] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Bandwidth schedule", "Dialogs"))
-        self.resize(700, 520)
+        self.resize(820, 540)
 
         self._schedules = [
             dict(s) for s in (schedules or []) if isinstance(s, dict)
         ]
         self._per_site_limits = dict(per_site_limits or {})
+        # #17: per-site request delay. Same table rows as the speed
+        # limits but a different column; the two dicts may not have
+        # the same key set (a host may have only one of the two).
+        self._per_site_request_delays = dict(per_site_request_delays or {})
 
         layout = QVBoxLayout(self)
         self._tabs = QTabWidget()
@@ -1818,21 +1823,25 @@ class BandwidthScheduleDialog(QDialog):
         tab = QWidget()
         tab_layout = QVBoxLayout(tab)
         tab_layout.addWidget(_muted(tr(
-            "Override the speed limit for specific hosts. More specific "
-            "hostnames win (music.youtube.com beats youtube.com). A blank "
-            "Limit means \"use the schedule or manual limit\"; 0 means "
-            "\"unlimited for this host specifically\". Changes apply to "
-            "downloads that start after saving - running downloads keep "
-            "their current limit.",
+            "Override the speed limit and/or per-request delay for specific "
+            "hosts. More specific hostnames win (music.youtube.com beats "
+            "youtube.com). Speed limit: blank = use the schedule or manual "
+            "limit, 0 = unlimited for this host. Request delay (#17): blank "
+            "= use the global request pacing, a number = sleep that many ms "
+            "between individual HTTP requests to this host (0 = explicitly "
+            "no delay for this host). Changes apply to downloads that start "
+            "after saving - running downloads keep their current limits.",
             "Dialogs",
         )))
-        self.site_table = QTableWidget(0, 2)
+        self.site_table = QTableWidget(0, 3)
         self.site_table.setHorizontalHeaderLabels([
             tr("Hostname", "Dialogs"),
-            tr("Limit (KB/s, blank = inherit, 0 = unlimited)", "Dialogs"),
+            tr("Speed limit (KB/s)", "Dialogs"),
+            tr("Request delay (ms)", "Dialogs"),
         ])
-        self.site_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.site_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for col in range(3):
+            self.site_table.horizontalHeader().setSectionResizeMode(
+                col, QHeaderView.Stretch)
         self.site_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.site_table.setAlternatingRowColors(True)
         tab_layout.addWidget(self.site_table, 1)
@@ -1849,12 +1858,24 @@ class BandwidthScheduleDialog(QDialog):
         return tab
 
     def _refresh_site_table(self) -> None:
-        self.site_table.setRowCount(len(self._per_site_limits))
-        for row, (host, value) in enumerate(sorted(self._per_site_limits.items())):
+        # #17: the union of the two dicts, so a host with only a
+        # request delay (no speed limit) still appears, and a host
+        # with only a speed limit still appears.
+        hosts = sorted(
+            set(self._per_site_limits) | set(self._per_site_request_delays)
+        )
+        self.site_table.setRowCount(len(hosts))
+        for row, host in enumerate(hosts):
             self.site_table.setItem(row, 0, QTableWidgetItem(host))
+            limit = self._per_site_limits.get(host)
             self.site_table.setItem(
                 row, 1,
-                QTableWidgetItem("" if value is None else str(value)),
+                QTableWidgetItem("" if limit is None else str(limit)),
+            )
+            delay = self._per_site_request_delays.get(host)
+            self.site_table.setItem(
+                row, 2,
+                QTableWidgetItem("" if delay is None else str(delay)),
             )
 
     def _add_site(self) -> None:
@@ -1865,7 +1886,14 @@ class BandwidthScheduleDialog(QDialog):
         host = (host or "").strip().lower().removeprefix("www.").rstrip(".")
         if not ok or not host:
             return
-        self._per_site_limits[host] = 0
+        # #17: add the host with both fields "not set" - the user
+        # fills whichever cell they want in the table. A None here
+        # means the same thing the stored value does: "no override
+        # for this dimension, use the schedule / global default".
+        if host not in self._per_site_limits:
+            self._per_site_limits[host] = None
+        if host not in self._per_site_request_delays:
+            self._per_site_request_delays[host] = None
         self._refresh_site_table()
 
     def _remove_site(self) -> None:
@@ -1877,9 +1905,12 @@ class BandwidthScheduleDialog(QDialog):
             if 0 <= row < self.site_table.rowCount():
                 item = self.site_table.item(row, 0)
                 if item is not None:
+                    # #17: remove the host from BOTH dicts so a row
+                    # can't leave orphan data in the request-delay
+                    # dict while its speed-limit entry is gone.
                     self._per_site_limits.pop(item.text(), None)
+                    self._per_site_request_delays.pop(item.text(), None)
         self._refresh_site_table()
-
     # ------------------------------------------------------------------
     # Save
     # ------------------------------------------------------------------
@@ -1923,9 +1954,11 @@ class BandwidthScheduleDialog(QDialog):
 
         # -- Validate per-site tab ---------------------------------------
         result_limits = {}
+        result_delays = {}
         for row in range(self.site_table.rowCount()):
             host_item = self.site_table.item(row, 0)
             limit_item = self.site_table.item(row, 1)
+            delay_item = self.site_table.item(row, 2)
             host = (host_item.text() if host_item else "").strip().lower()
             if not host:
                 continue
@@ -1933,33 +1966,50 @@ class BandwidthScheduleDialog(QDialog):
             if not host:
                 continue
             limit_text = (limit_item.text() if limit_item else "").strip()
-            if not limit_text:
-                # Blank means "inherit" (no per-site override), per the
-                # dialog's own help text. Do not store a None placeholder:
-                # None is what made per_site_limit treat this host as
-                # "matched, unlimited" and silently bypass both the
-                # bandwidth schedule and the manual limit.
-                continue
-            try:
-                kbps = int(limit_text)
-            except ValueError:
-                QMessageBox.warning(
-                    self, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Per-site row {row}: limit must be a whole number "
-                       "(or blank to inherit).", "Dialogs").format(row=row + 1),
-                )
-                return
-            if kbps < 0:
-                QMessageBox.warning(
-                    self, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Per-site row {row}: limit must be zero or greater.",
-                       "Dialogs").format(row=row + 1),
-                )
-                return
-            result_limits[host] = kbps
+            if limit_text:
+                try:
+                    kbps = int(limit_text)
+                except ValueError:
+                    QMessageBox.warning(
+                        self, tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: speed limit must be a "
+                           "whole number (or blank to inherit).",
+                           "Dialogs").format(row=row + 1),
+                    )
+                    return
+                if kbps < 0:
+                    QMessageBox.warning(
+                        self, tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: speed limit must be zero "
+                           "or greater.", "Dialogs").format(row=row + 1),
+                    )
+                    return
+                result_limits[host] = kbps
+            delay_text = (delay_item.text() if delay_item else "").strip()
+            if delay_text:
+                try:
+                    delay_ms = int(delay_text)
+                except ValueError:
+                    QMessageBox.warning(
+                        self, tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: request delay must be a "
+                           "whole number of milliseconds (or blank to "
+                           "use the global pacing).",
+                           "Dialogs").format(row=row + 1),
+                    )
+                    return
+                if delay_ms < 0:
+                    QMessageBox.warning(
+                        self, tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: request delay must be "
+                           "zero or greater.", "Dialogs").format(row=row + 1),
+                    )
+                    return
+                result_delays[host] = delay_ms
 
         self._schedules = result_schedules
         self._per_site_limits = result_limits
+        self._per_site_request_delays = result_delays
         self.accept()
 
     def result_schedules(self) -> list:
@@ -1967,6 +2017,9 @@ class BandwidthScheduleDialog(QDialog):
 
     def result_per_site_limits(self) -> dict:
         return dict(self._per_site_limits)
+
+    def result_per_site_request_delay(self) -> dict:
+        return dict(self._per_site_request_delays)
 
 
 class SiteProfilesDialog(QDialog):
