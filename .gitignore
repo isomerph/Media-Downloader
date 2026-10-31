@@ -40,3 +40,4 @@ cookies*.txt
 /deno.exe
 /bin/*.exe
 /bin/*.dll
+node_modules
