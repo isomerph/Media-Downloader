@@ -2,7 +2,7 @@
 Load/save for settings, history, stats, and in-flight queue state.
 Pure JSON I/O - no UI toolkit dependency.
 """
-
+import re
 import json
 import logging
 import os
@@ -1094,6 +1094,22 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["ui_level"] = _enum_field(raw, base, "ui_level", ("simple", "advanced"), "simple")
     # Part 6: free-text yt-dlp flags added to every download (parsed by core.raw_options).
     validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
+    # Part 8: dynamic colour and window effects (see ui/appearance.py).
+    validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper"), "default")
+    _accent = _str_field(raw, base, "accent_color", "#6750A4")
+    validated["accent_color"] = _accent if re.fullmatch(r"#[0-9A-Fa-f]{6}", _accent or "") else "#6750A4"
+    validated["accent_variant"] = _enum_field(
+        raw, base, "accent_variant",
+        ("tonal_spot", "vibrant", "expressive", "fruit_salad", "neutral", "monochrome"), "tonal_spot")
+    _contrast = raw.get("accent_contrast", (base or {}).get("accent_contrast", 0.0))
+    try:
+        validated["accent_contrast"] = max(0.0, min(1.0, float(_contrast)))
+    except (TypeError, ValueError):
+        validated["accent_contrast"] = 0.0
+    validated["window_material"] = _enum_field(raw, base, "window_material", ("none", "mica", "mica_alt", "acrylic"), "none")
+    validated["fx_titlebar"] = _bool_field(raw, base, "fx_titlebar", True)
+    validated["fx_theme_fade"] = _bool_field(raw, base, "fx_theme_fade", True)
+    validated["fx_window_fade"] = _bool_field(raw, base, "fx_window_fade", True)
     # PART 2: layout direction. "auto" defers to Qt (which reads the
     # system locale), "ltr" / "rtl" force it. Used by main._apply_theme.
     validated["ui_layout_direction"] = _enum_field(

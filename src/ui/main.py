@@ -44,6 +44,7 @@ from surfaces import install_menu_style
 from playlist_page import PlaylistPicker
 from simple_panel import SimpleFormatPicker, make_level_switch
 from command_palette import RawOptionsDialog, run_palette
+from appearance import AppearanceDialog, AppearanceManager
 from core import command_search, raw_options
 from core import format_choice
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
@@ -365,6 +366,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.settings = load_settings()
         self.dark_mode: bool = self.settings.get("dark_mode", False)
         self.theme_mode: str = self.settings.get("theme_mode", "manual")
+        self.appearance = AppearanceManager(self)
+        self.appearance.install()
 
         # PART 2: capture the crash flag *before* main.py marks the new
         # session active, so the "previous session ended unexpectedly"
@@ -2166,6 +2169,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.theme_btn.clicked.connect(self._toggle_theme)
         theme_row.addWidget(self.theme_btn)
 
+        self.effects_btn = QPushButton(tr("Colour and effects...", "MainWindow"))
+        self.effects_btn.clicked.connect(self._open_appearance_dialog)
+        theme_row.addWidget(self.effects_btn)
+
         self.follow_system_check = QCheckBox(tr("Follow system", "MainWindow"))
         self.follow_system_check.toggled.connect(self._on_follow_system_toggled)
         theme_row.addWidget(self.follow_system_check)
@@ -3475,8 +3482,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     # ------------------------------------------------------------------
 
     def _apply_theme(self, dark: bool) -> None:
+        veil = self.appearance.begin_fade()
         self.dark_mode = dark
         name = "dark" if dark else "light"
+        self.appearance.refresh_palettes()
         # Item 13: read the font scale on every call so a change made
         # in Settings → Appearance takes effect immediately (the
         # handler re-invokes this method). try/except is belt-and-
@@ -3489,9 +3498,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         except (TypeError, ValueError):
             scale = 1.0
         QApplication.instance().setStyleSheet(
-            theme.build_stylesheet(name, scale)
+            self.appearance.decorate(theme.build_stylesheet(name, scale))
         )
         ui_kit.set_theme(name)
+        self.appearance.apply_window(name)
         self.theme_btn.setText("\u2600  Light mode" if dark else "\U0001f319  Dark mode")
         # PART 2: layout direction. Applied here so every theme change
         # also re-syncs it; the setting itself is read via .get() because
@@ -3506,6 +3516,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 QApplication.instance().setLayoutDirection(Qt.LayoutDirectionAuto)
         except Exception:  # noqa: BLE001
             pass
+        self.appearance.end_fade(veil)
 
     def _toggle_theme(self) -> None:
         self.theme_mode = "manual"
@@ -4089,6 +4100,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             Command("theme.toggle", tr("Switch light / dark theme", "MainWindow"),
                     tr("Appearance", "MainWindow"), ("dark mode", "light mode", "theme"), "", "moon",
                     self._toggle_theme),
+            Command("appearance", tr("Colour and effects...", "MainWindow"), tr("Appearance", "MainWindow"),
+                    ("accent", "mica", "acrylic", "color", "colour", "wallpaper", "material"), "", "palette",
+                    self._open_appearance_dialog),
             Command("deps.check", tr("Check dependencies", "MainWindow"), tr("Tools", "MainWindow"),
                     ("ffmpeg", "yt-dlp", "update"), "F5", "stethoscope",
                     self._manual_dependency_check),
@@ -4100,6 +4114,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _open_command_palette(self) -> None:
         run_palette(self, self._build_commands(), self._recent_commands)
+
+    def _open_appearance_dialog(self) -> None:
+        AppearanceDialog(self.appearance, self).exec()
 
     def _open_raw_options(self) -> None:
         dialog = RawOptionsDialog(self.settings.get("raw_ydl_options", ""), self)

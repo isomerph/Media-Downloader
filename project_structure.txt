@@ -17,6 +17,7 @@
 |   |   +-- diagnostics_bundle.py
 |   |   +-- download_job.py
 |   |   +-- download_service.py
+|   |   +-- dynamic_color.py
 |   |   +-- error_display.py
 |   |   +-- events.py
 |   |   +-- format_choice.py
@@ -43,6 +44,7 @@
 |   +-- ui
 |   |   +-- accessibility.py
 |   |   +-- advanced_options_dialog.py
+|   |   +-- appearance.py
 |   |   +-- audio_processing_dialog.py
 |   |   +-- browser_login.py
 |   |   +-- command_palette.py
@@ -94,6 +96,7 @@
 |   +-- test_part5.py
 |   +-- test_part6.py
 |   +-- test_part7.py
+|   +-- test_part8.py
 |   +-- test_persistence.py
 |   +-- test_phase1_regressions.py
 |   +-- test_phase5_regressions.py
