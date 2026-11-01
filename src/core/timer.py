@@ -35,6 +35,12 @@ class PeriodicTimer:
     # no ambiguity about which spelling the timer supports.
     isActive = is_active
 
+    # Compatibility with the old QTimer API: queue_manager still calls
+    # timer.deleteLater() after stopping or firing a timer. There is no
+    # Qt object to delete any more, so this just makes sure it is stopped.
+    def deleteLater(self) -> None:  # noqa: N802
+        self.stop()
+
     def _loop(self) -> None:
         while not self._stop.wait(self._interval):
             try:
@@ -74,6 +80,12 @@ class OneShotTimer:
 
     # camelCase alias for queue_manager.py (see PeriodicTimer.isActive).
     isActive = is_active
+
+    # Compatibility with the old QTimer API: queue_manager still calls
+    # timer.deleteLater() after stopping or firing a timer. There is no
+    # Qt object to delete any more, so this just makes sure it is stopped.
+    def deleteLater(self) -> None:  # noqa: N802
+        self.stop()
 
     def _run(self) -> None:
         if self._stop.wait(self._delay):

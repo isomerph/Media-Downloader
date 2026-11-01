@@ -103,7 +103,10 @@ def _fits(formats: Sequence[dict], height: Optional[int], container: str) -> boo
     video_prefixes, audio_prefixes = _VIDEO_OK[container], _AUDIO_OK[container]
 
     def tall_enough(fmt):
-        h = int(fmt.get("height") or 0)
+        try:
+            h = int(fmt.get("height") or 0)
+        except (TypeError, ValueError):   # extractors sometimes give "N/A"
+            h = 0
         return height is None or h <= height
 
     videos = [f for f in formats if isinstance(f, dict) and _has_video(f) and tall_enough(f)

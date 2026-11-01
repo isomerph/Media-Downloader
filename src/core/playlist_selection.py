@@ -10,6 +10,7 @@ The picker widget (ui/playlist_page.py) only draws and collects input, so this
 module can be tested without a display and reused by any other front end.
 """
 
+import math
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
@@ -175,7 +176,8 @@ def validate_filters(filters: PlaylistFilters, total: int) -> None:
     for value in (filters.duration_min.strip(), filters.duration_max.strip()):
         if value:
             try:
-                if float(value) < 0:
+                number = float(value)
+                if number < 0 or not math.isfinite(number):
                     raise ValueError
             except ValueError as error:
                 raise ValueError(tr("Durations must be non-negative seconds.", "Dialogs")) from error
