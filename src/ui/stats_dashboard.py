@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from core.i18n import tr
 from core.persistence import load_stats
 import ui_kit
-
+from status_widgets import CountUpLabel
 from core.stats_analytics import (
     auto_series, by_format, by_website, by_website_bytes,
     entries_in_range, format_bytes_short, format_duration_short,
@@ -76,7 +76,7 @@ class KpiCard(QFrame):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(2)
 
-        self.value_label = QLabel("-")
+        self.value_label = CountUpLabel("-")
         self.value_label.setProperty("role", "header")
         layout.addWidget(self.value_label)
 
@@ -85,7 +85,7 @@ class KpiCard(QFrame):
         layout.addWidget(self.caption_label)
 
     def set_value(self, text: str) -> None:
-        self.value_label.setText(text)
+        self.value_label.animate_to(text)
 
 
 class StatisticsDashboard(QDialog):

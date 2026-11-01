@@ -66,3 +66,54 @@ def install_quiet_qt_handler():
 
 
 install_quiet_qt_handler()
+
+# ---------------------------------------------------------------------------
+# Import paths (shared by every test)
+#
+# The app imports in two styles: UI siblings flat (`import motion`) and the
+# rest as packages (`core.utils`, `ui.qt_bridge`). A test may use either style
+# for UI modules. This block makes that safe:
+#   * src/ and src/ui/ are on sys.path, so both styles resolve;
+#   * `ui.<name>` is aliased to the very same module object as `<name>`, so
+#     `ui.motion.reset_cache()` resets the module the widgets actually use and
+#     there is never a second copy of a module (two themes, two schedulers...).
+# ---------------------------------------------------------------------------
+
+import importlib
+import importlib.abc
+import importlib.util
+import os as _os
+
+_TESTS = _os.path.dirname(_os.path.abspath(__file__))
+_SRC = _os.path.join(_os.path.dirname(_TESTS), "src")
+_UI = _os.path.join(_SRC, "ui")
+for _p in (_TESTS, _UI, _SRC):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+
+class _UiAliasLoader(importlib.abc.Loader):
+    def __init__(self, flat_name):
+        self._flat = flat_name
+
+    def create_module(self, spec):
+        return importlib.import_module(self._flat)
+
+    def exec_module(self, module):
+        pass
+
+
+class _UiAliasFinder(importlib.abc.MetaPathFinder):
+    """Resolve `ui.<name>` to the already-importable flat module `<name>`."""
+
+    def find_spec(self, fullname, path=None, target=None):
+        if not fullname.startswith("ui.") or fullname.count(".") != 1:
+            return None
+        flat = fullname.split(".", 1)[1]
+        if not _os.path.isfile(_os.path.join(_UI, flat + ".py")):
+            return None
+        return importlib.util.spec_from_loader(fullname, _UiAliasLoader(flat))
+
+
+if not any(isinstance(f, _UiAliasFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _UiAliasFinder())

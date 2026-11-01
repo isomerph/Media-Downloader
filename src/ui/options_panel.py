@@ -40,6 +40,7 @@ from core.utils import (
 from core.persistence import load_cookie_profiles
 from core.i18n import tr
 
+from core import raw_options
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
@@ -1683,4 +1684,4 @@ class OptionsPanel(QGroupBox):
         if self.save_description():
             options["writedescription"] = True
 
-        return options
+        return raw_options.apply(options)

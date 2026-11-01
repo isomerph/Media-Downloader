@@ -34,6 +34,7 @@ from core.queue_manager import QueueManager
 from core.error_display import translated_error_text
 import theme
 import ui_kit
+from status_widgets import CardProgress, StatusChip, tone_for_status
 import os
 
 
@@ -196,8 +197,7 @@ class QueueItemCard(QFrame):
         self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         top_row.addWidget(self.title_label, 1)
 
-        self.status_chip = QLabel()
-        self.status_chip.setProperty("role", "chip")
+        self.status_chip = StatusChip()
         top_row.addWidget(self.status_chip, 0, Qt.AlignTop)
 
         middle.addLayout(top_row)
@@ -206,10 +206,7 @@ class QueueItemCard(QFrame):
         self.meta_label.setProperty("role", "muted")
         middle.addWidget(self.meta_label)
 
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(6)
+        self.progress_bar = CardProgress()
         middle.addWidget(self.progress_bar)
 
         layout.addLayout(middle, 1)
@@ -245,6 +242,7 @@ class QueueItemCard(QFrame):
         self.title_label.setToolTip(raw_title)
 
         self.status_chip.setText(_status_display(item))
+        self.status_chip.set_tone(tone_for_status(status))
 
         meta_parts = []
         site = item.get("website") or ""
@@ -307,6 +305,7 @@ class QueueItemCard(QFrame):
             pct = 100
         else:
             pct = int(max(0, min(100, item.get("percentage", 0) or 0)))
+        self.progress_bar.set_waving(status == "Downloading")
         self.progress_bar.setValue(pct)
         self.progress_bar.setVisible(
             status in ("Downloading", "Verifying", "Paused") or pct > 0

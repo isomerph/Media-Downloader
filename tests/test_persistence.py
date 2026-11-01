@@ -17,8 +17,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-import persistence
-from persistence import (
+from core import persistence
+from core.persistence import (
     validate_settings, migrate_settings, migrate_queue_state, normalize_cookie_profile,
     _json_safe_options, _history_safe_options,
 )
@@ -690,11 +690,11 @@ class DownloadProfileLegacyPresetTests(unittest.TestCase):
     saved under the old name must still resolve to the same selector."""
 
     def test_legacy_preset_aliases_to_new(self):
-        from constants import normalize_quality_preset
+        from core.constants import normalize_quality_preset
         self.assertEqual(normalize_quality_preset("4K HDR"), "4K")
 
     def test_unknown_preset_passes_through(self):
-        from constants import normalize_quality_preset
+        from core.constants import normalize_quality_preset
         self.assertEqual(normalize_quality_preset("1080p H.264"), "1080p H.264")
         self.assertEqual(normalize_quality_preset(""), "")
 
@@ -702,7 +702,7 @@ class DownloadProfileLegacyPresetTests(unittest.TestCase):
         """A saved download profile with quick_preset="4K HDR" should be
         applied by _apply_download_profile to the "4K" preset (which has
         a valid selector), not silently fall back to "Recommended"."""
-        from constants import normalize_quality_preset, QUALITY_PRESET_MAP
+        from core.constants import normalize_quality_preset, QUALITY_PRESET_MAP
         # The exact flow from main.py:_apply_download_profile:
         quick_preset = normalize_quality_preset("4K HDR")
         self.assertEqual(quick_preset, "4K")
@@ -718,7 +718,7 @@ class DownloadProfileNormalizationTests(unittest.TestCase):
     loaded from the on-disk profile file."""
 
     def test_valid_profile_normalized(self):
-        from persistence import normalize_download_profile
+        from core.persistence import normalize_download_profile
         result = normalize_download_profile({
             "id": "p1", "name": "Podcast",
             "settings": {"media_type": "audio"},
@@ -736,12 +736,12 @@ class DownloadProfileNormalizationTests(unittest.TestCase):
         self.assertIn("schema_version", result)
 
     def test_non_dict_returns_none(self):
-        from persistence import normalize_download_profile
+        from core.persistence import normalize_download_profile
         self.assertIsNone(normalize_download_profile("not a dict"))
         self.assertIsNone(normalize_download_profile(None))
 
     def test_missing_required_fields_returns_none(self):
-        from persistence import normalize_download_profile
+        from core.persistence import normalize_download_profile
         # Missing id
         self.assertIsNone(normalize_download_profile({"name": "X", "settings": {}}))
         # Missing name
@@ -750,7 +750,7 @@ class DownloadProfileNormalizationTests(unittest.TestCase):
         self.assertIsNone(normalize_download_profile({"id": "p1", "name": "X"}))
 
     def test_format_fields_default_to_empty_string(self):
-        from persistence import normalize_download_profile
+        from core.persistence import normalize_download_profile
         result = normalize_download_profile({
             "id": "p1", "name": "X", "settings": {},
         })
@@ -848,13 +848,13 @@ class NewSettingsValidationTests(unittest.TestCase):
     """Defaults and clamping for the settings added by items 8-10."""
 
     def test_stall_timeout_defaults_to_90(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({})["stall_timeout_seconds"], 90,
         )
 
     def test_stall_timeout_clamped(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"stall_timeout_seconds": 10})[
                 "stall_timeout_seconds"
@@ -869,17 +869,17 @@ class NewSettingsValidationTests(unittest.TestCase):
         )
 
     def test_retry_stalled_defaults_true(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertTrue(validate_settings({})["retry_stalled"])
 
     def test_retry_stalled_false_accepted(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertFalse(
             validate_settings({"retry_stalled": False})["retry_stalled"],
         )
 
     def test_network_controls_default_empty(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({})
         self.assertEqual(result["referer"], "")
         self.assertEqual(result["custom_headers"], "")
@@ -887,7 +887,7 @@ class NewSettingsValidationTests(unittest.TestCase):
         self.assertEqual(result["source_address"], "")
 
     def test_network_controls_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "referer": "https://example.test/",
             "custom_headers": "Accept-Language: en-US",
@@ -900,20 +900,20 @@ class NewSettingsValidationTests(unittest.TestCase):
         self.assertEqual(result["source_address"], "::1")
 
     def test_invalid_force_ip_mode_falls_back_to_auto(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"force_ip_mode": "ipv7"})["force_ip_mode"],
             "auto",
         )
 
     def test_concurrent_fragment_defaults_to_4(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({})["concurrent_fragment_downloads"], 4,
         )
 
     def test_concurrent_fragment_round_trips(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"concurrent_fragment_downloads": 8})[
                 "concurrent_fragment_downloads"
@@ -928,7 +928,7 @@ class RefererSecretFilterTests(unittest.TestCase):
     carry user/session tokens in the path/query."""
 
     def test_referer_removed_from_download_settings(self):
-        from persistence import _scrub_download_settings
+        from core.persistence import _scrub_download_settings
         settings = {
             "panel": {
                 "referer": "https://example.test/u/SESSION_ID/page",
@@ -940,7 +940,7 @@ class RefererSecretFilterTests(unittest.TestCase):
         self.assertEqual(scrubbed["panel"]["media_type"], "video")
 
     def test_custom_headers_removed_from_download_settings(self):
-        from persistence import _scrub_download_settings
+        from core.persistence import _scrub_download_settings
         settings = {
             "panel": {
                 "custom_headers": "Authorization: Bearer secret",
@@ -956,13 +956,13 @@ class RefererSecretFilterTests(unittest.TestCase):
 
 class DownloadArchivePersistenceTests(unittest.TestCase):
     def test_defaults_off(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({})
         self.assertFalse(result["download_archive_enabled"])
         self.assertEqual(result["download_archive_path"], "")
 
     def test_enabled_and_path_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "download_archive_enabled": True,
             "download_archive_path": "/home/user/.ytdlp_gui_archive.txt",
@@ -974,7 +974,7 @@ class DownloadArchivePersistenceTests(unittest.TestCase):
         )
 
     def test_path_accepts_empty(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "download_archive_enabled": True,
             "download_archive_path": "",
@@ -988,11 +988,11 @@ class DownloadArchivePersistenceTests(unittest.TestCase):
 
 class FontScaleValidationTests(unittest.TestCase):
     def test_default_is_100(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(validate_settings({})["ui_font_scale"], 100)
 
     def test_all_four_valid_values_accepted(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for pct in (90, 100, 115, 130):
             with self.subTest(pct=pct):
                 self.assertEqual(
@@ -1003,7 +1003,7 @@ class FontScaleValidationTests(unittest.TestCase):
     def test_out_of_whitelist_falls_back(self):
         """A value inside _int_field's min/max (90..130) but not one of
         the four offered by the combo must fall back to 100."""
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for bad in (95, 105, 110, 120, 125):
             with self.subTest(bad=bad):
                 self.assertEqual(
@@ -1012,7 +1012,7 @@ class FontScaleValidationTests(unittest.TestCase):
                 )
 
     def test_out_of_range_falls_back(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for bad in (50, 200, -10, 0):
             with self.subTest(bad=bad):
                 self.assertEqual(
@@ -1024,7 +1024,7 @@ class FontScaleValidationTests(unittest.TestCase):
         """_int_field rejects non-int; the combo always writes ints,
         so a string in the file is a hand-edit and 100 is the right
         fallback."""
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"ui_font_scale": "115"})["ui_font_scale"],
             100,
@@ -1036,13 +1036,13 @@ class FontScaleValidationTests(unittest.TestCase):
 
 class MediaInfoSettingsValidationTests(unittest.TestCase):
     def test_thumbnail_format_default(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({})["thumbnail_format"], "Original",
         )
 
     def test_thumbnail_format_accepts_valid(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for fmt in ("Original", "JPG", "PNG"):
             with self.subTest(fmt=fmt):
                 self.assertEqual(
@@ -1051,20 +1051,20 @@ class MediaInfoSettingsValidationTests(unittest.TestCase):
                 )
 
     def test_thumbnail_format_rejects_invalid(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"thumbnail_format": "webp"})["thumbnail_format"],
             "Original",
         )
 
     def test_subtitle_delivery_default(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({})["subtitle_delivery_mode"], "sidecar",
         )
 
     def test_subtitle_delivery_accepts_valid(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for mode in ("sidecar", "embed", "burn_in"):
             with self.subTest(mode=mode):
                 self.assertEqual(
@@ -1078,14 +1078,14 @@ class MediaInfoSettingsValidationTests(unittest.TestCase):
         """Backward compat: a pre-update settings file has only
         "embed_subs": True. It must load as "embed" so existing users
         don't lose their embed preference."""
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"embed_subs": True})["subtitle_delivery_mode"],
             "embed",
         )
 
     def test_old_embed_subs_false_migrates_to_sidecar(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"embed_subs": False})["subtitle_delivery_mode"],
             "sidecar",
@@ -1093,7 +1093,7 @@ class MediaInfoSettingsValidationTests(unittest.TestCase):
 
     def test_explicit_mode_overrides_old_bool(self):
         """When both are present, the new enum wins."""
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({
                 "embed_subs": True,
@@ -1103,19 +1103,19 @@ class MediaInfoSettingsValidationTests(unittest.TestCase):
         )
 
     def test_comments_default_off(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertFalse(validate_settings({})["save_comments"])
 
     def test_write_infojson_default_off(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertFalse(validate_settings({})["write_infojson"])
 
     def test_write_description_default_off(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertFalse(validate_settings({})["write_description"])
 
     def test_metadata_settings_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "thumbnail_format": "PNG",
             "subtitle_delivery_mode": "burn_in",
@@ -1131,7 +1131,7 @@ class MediaInfoSettingsValidationTests(unittest.TestCase):
 
 class CategorizationAndAuxSettingsTests(unittest.TestCase):
     def test_categorization_defaults(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({})
         self.assertFalse(result["categorize_enabled"])
         self.assertEqual(result["category_folder_music"], "Music")
@@ -1140,7 +1140,7 @@ class CategorizationAndAuxSettingsTests(unittest.TestCase):
         self.assertEqual(result["category_folder_other"], "Other")
 
     def test_categorization_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "categorize_enabled": True,
             "category_folder_music": "Tunes",
@@ -1151,13 +1151,13 @@ class CategorizationAndAuxSettingsTests(unittest.TestCase):
         self.assertEqual(result["category_folder_podcast"], "Shows")
 
     def test_aux_subfolders_default_off(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({})
         for key in ("subtitle", "thumbnail", "infojson", "description"):
             self.assertFalse(result[f"aux_subfolder_{key}"])
 
     def test_aux_subfolders_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({
             "aux_subfolder_subtitle": True,
             "aux_subfolder_thumbnail": True,
@@ -1185,7 +1185,7 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
         self._fake_home.mkdir()
         self._new_dir.mkdir()
 
-        import constants
+        from core import constants
         self._orig_app_data = constants.APP_DATA_DIR
         self._orig_portable = constants.IS_PORTABLE
         constants.APP_DATA_DIR = self._new_dir
@@ -1200,7 +1200,7 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
         (self._fake_home / ".ytdlp_gui_settings.json").write_text(
             '{"media_type": "video"}', encoding="utf-8")
         (self._fake_home / ".ytdlp_gui_history.json").write_text("[]", encoding="utf-8")
-        from persistence import migrate_linux_legacy_data
+        from core.persistence import migrate_linux_legacy_data
         migrated = migrate_linux_legacy_data()
         self.assertEqual(len(migrated), 2)
         self.assertTrue((self._new_dir / ".ytdlp_gui_settings.json").exists())
@@ -1222,7 +1222,7 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
         (self._new_dir / ".ytdlp_gui_history.json").write_text(
             '["existing-new-history"]', encoding="utf-8")
 
-        from persistence import migrate_linux_legacy_data
+        from core.persistence import migrate_linux_legacy_data
         migrated = migrate_linux_legacy_data()
 
         # Only the settings file was copied (history already existed).
@@ -1238,7 +1238,7 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
     def test_second_run_returns_empty(self):
         (self._fake_home / ".ytdlp_gui_settings.json").write_text(
             '{"a": 1}', encoding="utf-8")
-        from persistence import migrate_linux_legacy_data
+        from core.persistence import migrate_linux_legacy_data
         self.assertGreater(len(migrate_linux_legacy_data()), 0)
         self.assertEqual(migrate_linux_legacy_data(), [])
 
@@ -1247,16 +1247,16 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
             '{"a": 1}', encoding="utf-8")
         (self._new_dir / ".ytdlp_gui_settings.json").write_text(
             '{"b": 2}', encoding="utf-8")
-        from persistence import migrate_linux_legacy_data
+        from core.persistence import migrate_linux_legacy_data
         self.assertEqual(migrate_linux_legacy_data(), [])
 
     def test_does_nothing_when_portable(self):
-        import constants
+        from core import constants
         (self._fake_home / ".ytdlp_gui_settings.json").write_text(
             '{"a": 1}', encoding="utf-8")
         constants.IS_PORTABLE = True
         try:
-            from persistence import migrate_linux_legacy_data
+            from core.persistence import migrate_linux_legacy_data
             self.assertEqual(migrate_linux_legacy_data(), [])
         finally:
             constants.IS_PORTABLE = False
@@ -1268,13 +1268,13 @@ class MigrateLinuxLegacyDataTests(unittest.TestCase):
 
 class LayoutDirectionValidationTests(unittest.TestCase):
     def test_invalid_falls_back_to_auto(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({"ui_layout_direction": "diagonal"})["ui_layout_direction"],
             "auto")
 
     def test_missing_defaults_to_auto(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(validate_settings({})["ui_layout_direction"], "auto")
 
 
@@ -1284,13 +1284,13 @@ class LayoutDirectionValidationTests(unittest.TestCase):
 
 class RequestPacingValidationTests(unittest.TestCase):
     def test_defaults_zero(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         s = validate_settings({})
         self.assertEqual(s["min_request_interval_ms"], 0)
         self.assertEqual(s["max_request_interval_ms"], 0)
 
     def test_bounds_accept_full_range(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         s = validate_settings({
             "min_request_interval_ms": 60000,
             "max_request_interval_ms": 60000,
@@ -1299,7 +1299,7 @@ class RequestPacingValidationTests(unittest.TestCase):
         self.assertEqual(s["max_request_interval_ms"], 60000)
 
     def test_out_of_range_falls_back(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         s = validate_settings({
             "min_request_interval_ms": -1,
             "max_request_interval_ms": 100000,
@@ -1309,11 +1309,11 @@ class RequestPacingValidationTests(unittest.TestCase):
 
 class PerSiteRequestDelaySettingsTests(unittest.TestCase):
     def test_default_empty(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(validate_settings({})["per_site_request_delay_ms"], {})
 
     def test_roundtrip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({"per_site_request_delay_ms": {
             "youtube.com": 200, "vimeo.com": 0,
         }})
@@ -1322,7 +1322,7 @@ class PerSiteRequestDelaySettingsTests(unittest.TestCase):
         })
 
     def test_invalid_values_dropped(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({"per_site_request_delay_ms": {
             "good.test": 100,
             "negative.test": -1,
@@ -1333,7 +1333,7 @@ class PerSiteRequestDelaySettingsTests(unittest.TestCase):
         self.assertEqual(result["per_site_request_delay_ms"], {"good.test": 100})
 
     def test_hosts_lowercased_and_www_stripped(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         result = validate_settings({"per_site_request_delay_ms": {
             "WWW.YouTube.Com": 300,
         }})

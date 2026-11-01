@@ -1090,6 +1090,10 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         raw, base, "last_ytdlp_update_check", "", allow_empty=True,
     )
     validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
+        # Part 5: Simple shows resolution + container only; Advanced shows everything.
+    validated["ui_level"] = _enum_field(raw, base, "ui_level", ("simple", "advanced"), "simple")
+    # Part 6: free-text yt-dlp flags added to every download (parsed by core.raw_options).
+    validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
     # PART 2: layout direction. "auto" defers to Qt (which reads the
     # system locale), "ltr" / "rtl" force it. Used by main._apply_theme.
     validated["ui_layout_direction"] = _enum_field(

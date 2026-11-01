@@ -23,14 +23,14 @@ import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from audio_processing import (
+from core.audio_processing import (
     AUDIO_PROCESSING_PROFILES, AudioProcessingOptions,
     _default_encoder_args, _parse_ebur128_summary, _parse_loudnorm_json,
     _probe_duration, _run_ffmpeg_subprocess, build_audio_filter_chain,
     build_ffmpeg_args, measure_loudness, measure_replaygain,
     run_audio_processing,
 )
-import audio_processing
+import core.audio_processing
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +208,7 @@ class BuildFfmpegArgsTests(unittest.TestCase):
             AudioProcessingOptions(volume_db=-3.0),
             "/in.mp3", "/out.mp3",
         )
-        self.assertEqual(args[0], audio_processing.find_ffmpeg() or "ffmpeg")
+        self.assertEqual(args[0], core.audio_processing.find_ffmpeg() or "ffmpeg")
         self.assertIn("-i", args)
         self.assertIn("/in.mp3", args)
         self.assertIn("-af", args)
@@ -357,7 +357,7 @@ class _FakePipe:
 class RunnerTests(unittest.TestCase):
     def test_successful_run(self):
         fake = _FakeFfmpeg(returncode=0)
-        with patch.object(audio_processing, "subprocess") as sub:
+        with patch.object(core.audio_processing, "subprocess") as sub:
             sub.Popen.return_value = fake
             sub.TimeoutExpired = __import__("subprocess").TimeoutExpired
             result = _run_ffmpeg_subprocess(["ffmpeg", "-i", "x"])
@@ -367,7 +367,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_returncode_failure_is_surfaced(self):
         fake = _FakeFfmpeg(returncode=1, stderr_lines=[b"error message\n"])
-        with patch.object(audio_processing, "subprocess") as sub:
+        with patch.object(core.audio_processing, "subprocess") as sub:
             sub.Popen.return_value = fake
             sub.TimeoutExpired = __import__("subprocess").TimeoutExpired
             result = _run_ffmpeg_subprocess(["ffmpeg", "-i", "x"])
@@ -378,7 +378,7 @@ class RunnerTests(unittest.TestCase):
         fake = _FakeFfmpeg(returncode=-15)
         abort = threading.Event()
         abort.set()
-        with patch.object(audio_processing, "subprocess") as sub:
+        with patch.object(core.audio_processing, "subprocess") as sub:
             sub.Popen.return_value = fake
             sub.TimeoutExpired = __import__("subprocess").TimeoutExpired
             result = _run_ffmpeg_subprocess(["ffmpeg"], abort_event=abort)
@@ -393,7 +393,7 @@ class RunnerTests(unittest.TestCase):
             stdout_lines=[b"out_time_us=5000000\n"],
         )
         progress_values = []
-        with patch.object(audio_processing, "subprocess") as sub:
+        with patch.object(core.audio_processing, "subprocess") as sub:
             sub.Popen.return_value = fake
             sub.TimeoutExpired = __import__("subprocess").TimeoutExpired
             _run_ffmpeg_subprocess(
@@ -411,7 +411,7 @@ class RunnerTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# run_audio_processing (integration-ish)
+# run_core.audio_processing (integration-ish)
 # ---------------------------------------------------------------------------
 
 class RunAudioProcessingTests(unittest.TestCase):
@@ -432,9 +432,9 @@ class RunAudioProcessingTests(unittest.TestCase):
 
             # Mock _probe_duration and _run_ffmpeg_subprocess so the
             # actual ffmpeg isn't invoked.
-            with patch.object(audio_processing, "_probe_duration",
+            with patch.object(core.audio_processing, "_probe_duration",
                               return_value=60.0), \
-                 patch.object(audio_processing, "_run_ffmpeg_subprocess") as run:
+                 patch.object(core.audio_processing, "_run_ffmpeg_subprocess") as run:
                 def fake_run(args, **kwargs):
                     # Simulate a successful write to the temp file
                     # path (which is the *second-to-last* arg).
@@ -460,9 +460,9 @@ class RunAudioProcessingTests(unittest.TestCase):
             original = b"original audio bytes"
             src.write_bytes(original)
 
-            with patch.object(audio_processing, "_probe_duration",
+            with patch.object(core.audio_processing, "_probe_duration",
                               return_value=60.0), \
-                 patch.object(audio_processing, "_run_ffmpeg_subprocess") as run:
+                 patch.object(core.audio_processing, "_run_ffmpeg_subprocess") as run:
                 run.return_value = {
                     "ok": False, "aborted": False, "error": "simulated",
                     "returncode": 1, "stderr_tail": "boom",
@@ -484,7 +484,7 @@ class RunAudioProcessingTests(unittest.TestCase):
 
 class ProbeDurationTests(unittest.TestCase):
     def test_missing_ffprobe_returns_none(self):
-        with patch.object(audio_processing, "find_bundled_ffprobe",
+        with patch.object(core.audio_processing, "find_bundled_ffprobe",
                           return_value=None):
             self.assertIsNone(_probe_duration("/tmp/x.mp3"))
 
@@ -493,7 +493,7 @@ class ProbeDurationTests(unittest.TestCase):
             returncode = 0
             stdout = "62.5\n"
             stderr = ""
-        with patch.object(audio_processing, "find_bundled_ffprobe",
+        with patch.object(core.audio_processing, "find_bundled_ffprobe",
                           return_value="ffprobe"), \
              patch("subprocess.run", return_value=FakeResult()):
             self.assertEqual(_probe_duration("/tmp/x.mp3"), 62.5)
@@ -501,7 +501,7 @@ class ProbeDurationTests(unittest.TestCase):
 
 class MeasureLoudnessTests(unittest.TestCase):
     def test_missing_ffmpeg_returns_error(self):
-        with patch.object(audio_processing, "find_ffmpeg", return_value=None):
+        with patch.object(core.audio_processing, "find_ffmpeg", return_value=None):
             result = measure_loudness(
                 "/tmp/x.mp3",
                 AudioProcessingOptions(loudnorm_target_lufs=-16.0),
@@ -510,9 +510,9 @@ class MeasureLoudnessTests(unittest.TestCase):
         self.assertIn("FFmpeg not found", result["error"])
 
     def test_unparseable_output_returns_error(self):
-        with patch.object(audio_processing, "find_ffmpeg",
+        with patch.object(core.audio_processing, "find_ffmpeg",
                           return_value="ffmpeg"), \
-             patch.object(audio_processing, "_run_ffmpeg_subprocess",
+             patch.object(core.audio_processing, "_run_ffmpeg_subprocess",
                           return_value={
                               "ok": True, "aborted": False, "error": "",
                               "returncode": 0, "stderr_tail": "no json",
@@ -527,16 +527,16 @@ class MeasureLoudnessTests(unittest.TestCase):
 
 class MeasureReplayGainTests(unittest.TestCase):
     def test_missing_ffmpeg_returns_error(self):
-        with patch.object(audio_processing, "find_ffmpeg", return_value=None):
+        with patch.object(core.audio_processing, "find_ffmpeg", return_value=None):
             result = measure_replaygain("/tmp/x.mp3")
         self.assertFalse(result["ok"])
 
     def test_gain_computed_from_integrated_lufs(self):
         """RG 2.0 reference is -18 LUFS; a file measured at -23.5 LUFS
         needs +5.5 dB of gain. Peak is converted from dBFS to linear."""
-        with patch.object(audio_processing, "find_ffmpeg",
+        with patch.object(core.audio_processing, "find_ffmpeg",
                           return_value="ffmpeg"), \
-             patch.object(audio_processing, "_run_ffmpeg_subprocess",
+             patch.object(core.audio_processing, "_run_ffmpeg_subprocess",
                           return_value={
                               "ok": True, "aborted": False, "error": "",
                               "returncode": 0,
@@ -645,15 +645,18 @@ class DeadControlRemovedTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_no_silence_min_spin_box(self):
-        from audio_processing import AudioProcessingDialog
+        from ui.audio_processing_dialog import AudioProcessingDialog
         dlg = AudioProcessingDialog()
         self.assertFalse(hasattr(dlg, "silence_min_spin"))
         dlg.close()
         dlg.deleteLater()
 
     def test_profile_silence_min_round_trips(self):
-        from audio_processing import (
-            AUDIO_PROCESSING_PROFILES, AudioProcessingDialog,
+        from core.audio_processing import (
+            AUDIO_PROCESSING_PROFILES,
+        )
+        from ui.audio_processing_dialog import  (
+            AudioProcessingDialog,
         )
         dlg = AudioProcessingDialog()
         # Load the "Speech cleanup" profile which sets 0.4.
@@ -690,7 +693,7 @@ class RealFFmpegTrimPreservesInteriorPauseTests(unittest.TestCase):
     def test_trim_removes_only_edges(self):
         import tempfile
         from pathlib import Path
-        import audio_processing
+        import core.audio_processing
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -711,11 +714,11 @@ class RealFFmpegTrimPreservesInteriorPauseTests(unittest.TestCase):
             ])
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
 
-            opts = audio_processing.AudioProcessingOptions(
+            opts = core.audio_processing.AudioProcessingOptions(
                 trim_silence=True, silence_threshold_db=-40.0,
             )
             out = tmp_path / "out.mp3"
-            result = audio_processing.run_audio_processing(
+            result = core.audio_processing.run_core.audio_processing(
                 opts, str(src), str(out),
             )
             self.assertTrue(result["ok"], result.get("error", ""))
@@ -744,7 +747,7 @@ class RealFFmpegTagOnlyHashTests(unittest.TestCase):
         import tempfile
         import hashlib
         from pathlib import Path
-        import audio_processing
+        import core.audio_processing
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -757,7 +760,7 @@ class RealFFmpegTagOnlyHashTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
 
             before = hashlib.sha256(src.read_bytes()).hexdigest()
-            result = audio_processing._run_tag_only(
+            result = core.audio_processing._run_tag_only(
                 str(src), str(src),
             )
             # _run_tag_only returns ok=True on success. Some ffmpeg /
@@ -784,7 +787,7 @@ class RealFFmpegLoudnormWithVolumeTests(unittest.TestCase):
         import tempfile
         import re
         from pathlib import Path
-        import audio_processing
+        import core.audio_processing
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -798,10 +801,10 @@ class RealFFmpegLoudnormWithVolumeTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr[-500:])
 
             out = tmp_path / "out.wav"
-            opts = audio_processing.AudioProcessingOptions(
+            opts = core.audio_processing.AudioProcessingOptions(
                 volume_db=-3.0, loudnorm_target_lufs=-16.0,
             )
-            result = audio_processing.run_audio_processing(
+            result = core.audio_processing.run_core.audio_processing(
                 opts, str(src), str(out),
             )
             self.assertTrue(result["ok"], result.get("error", ""))
@@ -865,8 +868,8 @@ class RealBurnInEncodeTests(unittest.TestCase):
             # raises ImportError because `postprocessors` is a
             # re-exported object, not a submodule, in every yt-dlp
             # version this app targets.
-            import workers
-            workers._install_burn_subtitles_pp()
+            import core.workers
+            core.workers._install_burn_subtitles_pp()
             from yt_dlp.postprocessor import postprocessors as _yt_pp  # type: ignore
             _pp_registry = getattr(_yt_pp, "value", None)
             self.assertIsNotNone(

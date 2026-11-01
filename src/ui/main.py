@@ -40,7 +40,12 @@ import uuid
 from pathlib import Path
 from typing import Dict, Optional
 import datetime
-
+from surfaces import install_menu_style
+from playlist_page import PlaylistPicker
+from simple_panel import SimpleFormatPicker, make_level_switch
+from command_palette import RawOptionsDialog, run_palette
+from core import command_search, raw_options
+from core import format_choice
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
@@ -93,7 +98,8 @@ from core.persistence import (
 import theme
 import ui_kit
 import icons
-from sidebar_nav import NavItemDelegate
+from sidebar_nav import NavRailDelegate, NavRailList
+from surfaces import FadeStack, install_menu_style
 from link_card import LinkCard
 from core.utils import (
     validate_url, check_link_status, check_folder_writable, resolve_download_folder,
@@ -639,6 +645,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         QShortcut(QKeySequence("Ctrl+N"), self, self._focus_url_box)
         QShortcut(QKeySequence("Ctrl+D"), self, self._focus_download_button)
         QShortcut(QKeySequence("Ctrl+F"), self, self._focus_page_filter)
+        QShortcut(QKeySequence("Ctrl+K"), self, self._open_command_palette)
         QShortcut(QKeySequence("F1"), self, lambda: show_shortcuts_dialog(self))
         QShortcut(QKeySequence("Escape"), self, self._escape_current_page)
 
@@ -805,7 +812,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         content_layout.setSpacing(0)
         content_layout.addWidget(self._build_top_bar())
 
-        self.pages = QStackedWidget()
+        self.pages = FadeStack()
         content_layout.addWidget(self.pages, 1)
         root.addWidget(content_column, 1)
 
@@ -838,12 +845,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         v.addWidget(brand)
         v.addSpacing(10)
 
-        self.nav_list = QListWidget()
+        self.nav_list = NavRailList()
         self.nav_list.setObjectName("navList")
         self.nav_list.setFrameShape(QListWidget.NoFrame)
         self.nav_list.setIconSize(QSize(18, 18))
 
-        self._nav_delegate = NavItemDelegate(self.nav_list)
+        self._nav_delegate = NavRailDelegate(self.nav_list)
         self.nav_list.setItemDelegate(self._nav_delegate)
 
         self._nav_rows = {}
@@ -1042,7 +1049,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         choice_row.addWidget(self.media_type_combo)
 
         choice_row.addSpacing(12)
-        choice_row.addWidget(QLabel(tr("Profile", "MainWindow")))
+        self._profile_label = QLabel(tr("Profile", "MainWindow"))
+        choice_row.addWidget(self._profile_label)
         self.download_preset_combo = QComboBox()
         self.download_preset_combo.addItem(tr("Recommended", "MainWindow"), "")
         for preset in QUALITY_PRESETS:
@@ -1075,6 +1083,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.set_site_default_btn.clicked.connect(self._set_site_default_for_selected)
         self.set_site_default_btn.setVisible(False)
         choice_row.addWidget(self.set_site_default_btn)
+        choice_row.addStretch(1)
+        self.level_switch = make_level_switch(self.settings.get("ui_level"))
+        self.level_switch.valueChanged.connect(self._on_ui_level_changed)
+        choice_row.addWidget(self.level_switch)
         layout.addLayout(choice_row)
 
         # ---- Phase 3: link cards -----------------------------------
@@ -1100,8 +1112,19 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         advanced_options_btn.setProperty("variant", "text")
         advanced_options_btn.clicked.connect(self._open_advanced_options)
         format_row.addWidget(advanced_options_btn)
+        self.simple_picker = SimpleFormatPicker()
+        self.simple_picker.qualityChanged.connect(self._on_simple_quality)
+        self.simple_picker.containerChanged.connect(self._on_simple_container)
+        layout.addWidget(self.simple_picker)
         layout.addLayout(format_row)
-
+        self._advanced_only_widgets = [
+            self._profile_label, self.download_preset_combo, save_profile_btn,
+            manage_profiles_btn, advanced_options_btn, self._format_summary_label,
+        ]
+        self._simple_syncing = False
+        self._apply_ui_level(self.settings.get("ui_level"))
+        self._recent_commands = []
+        raw_options.set_active(self.settings.get("raw_ydl_options", ""))
         layout.addWidget(self._build_folder_box())
         layout.addStretch(1)
 
@@ -4017,6 +4040,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.log(f"Reset format filters to Any for {url}")
 
     def _refresh_format_summary(self) -> None:
+        self._sync_simple_picker()
         tab = self._selected_tab()
         if tab is None:
             self._format_summary_label.setText(
@@ -4028,6 +4052,124 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 summary=format_summary_text(tab, self.options_panel),
             )
         )
+
+# ------------------------------------------------------------------
+    # Command palette and raw yt-dlp options (Part 6)
+    # ------------------------------------------------------------------
+
+    def _build_commands(self) -> list:
+        Command = command_search.Command
+        nav = tr("Go to", "MainWindow")
+        commands = [
+            Command(f"go.{name}", f"{nav} {tr(label, 'MainWindow')}", tr("Navigate", "MainWindow"),
+                    (name,), f"Ctrl+{index}", icon_name,
+                    lambda n=name: self._show_page(n))
+            for index, (name, icon_name, label) in enumerate(_NAV_ITEMS, 1)
+        ]
+        commands += [
+            Command("url.focus", tr("Paste or type a link", "MainWindow"), tr("Download", "MainWindow"),
+                    ("add", "url", "new"), "Ctrl+N", "link",
+                    lambda: (self._show_page("download"), self._focus_url_box())),
+            Command("url.clear", tr("Clear all links", "MainWindow"), tr("Download", "MainWindow"),
+                    ("remove", "reset"), "", "trash-2", self._clear_urls),
+            Command("level.simple", tr("Use the Simple download screen", "MainWindow"),
+                    tr("Interface", "MainWindow"), ("easy", "basic"), "", "sparkles",
+                    lambda: self.level_switch.setValue("simple"),
+                    lambda: self.level_switch.value() != "simple"),
+            Command("level.advanced", tr("Use the Advanced download screen", "MainWindow"),
+                    tr("Interface", "MainWindow"), ("power", "expert", "profile"), "", "sliders-horizontal",
+                    lambda: self.level_switch.setValue("advanced"),
+                    lambda: self.level_switch.value() != "advanced"),
+            Command("options.advanced", tr("Advanced options...", "MainWindow"),
+                    tr("Download", "MainWindow"), ("settings", "format", "subtitles"), "", "settings",
+                    self._open_advanced_options),
+            Command("raw.options", tr("Raw yt-dlp options...", "MainWindow"),
+                    tr("Power", "MainWindow"), ("flags", "cli", "command line", "arguments"), "", "terminal",
+                    self._open_raw_options),
+            Command("theme.toggle", tr("Switch light / dark theme", "MainWindow"),
+                    tr("Appearance", "MainWindow"), ("dark mode", "light mode", "theme"), "", "moon",
+                    self._toggle_theme),
+            Command("deps.check", tr("Check dependencies", "MainWindow"), tr("Tools", "MainWindow"),
+                    ("ffmpeg", "yt-dlp", "update"), "F5", "stethoscope",
+                    self._manual_dependency_check),
+            Command("shortcuts", tr("Keyboard shortcuts", "MainWindow"), tr("Help", "MainWindow"),
+                    ("keys", "hotkeys", "help"), "F1", "keyboard",
+                    lambda: show_shortcuts_dialog(self)),
+        ]
+        return commands
+
+    def _open_command_palette(self) -> None:
+        run_palette(self, self._build_commands(), self._recent_commands)
+
+    def _open_raw_options(self) -> None:
+        dialog = RawOptionsDialog(self.settings.get("raw_ydl_options", ""), self)
+        if not dialog.exec():
+            return
+        text = dialog.text().strip()
+        self.settings["raw_ydl_options"] = text
+        raw_options.set_active(text)
+        self.log(
+            "Raw yt-dlp options cleared." if not text
+            else f"Raw yt-dlp options saved ({raw_options.active().count} applied)."
+        )
+
+    # ------------------------------------------------------------------
+    # Simple / Advanced level and the Simple format picker (Part 5)
+    # ------------------------------------------------------------------
+
+    def _apply_ui_level(self, level) -> None:
+        level = format_choice.normalize_ui_level(level)
+        self.settings["ui_level"] = level
+        simple = level == "simple"
+        for widget in getattr(self, "_advanced_only_widgets", []):
+            widget.setVisible(not simple)
+        self.simple_picker.setVisible(simple)
+        if hasattr(self, "level_switch"):
+            self.level_switch.setValue(level, emit=False)
+
+    def _on_ui_level_changed(self, level) -> None:
+        self._apply_ui_level(level)
+        self._sync_simple_picker()
+
+    def _sync_simple_picker(self) -> None:
+        picker = getattr(self, "simple_picker", None)
+        if picker is None or getattr(self, "_simple_syncing", False):
+            return
+        tab = self._selected_tab()
+        result = tab.check_result if tab is not None else None
+        if not (result and result.get("valid")):
+            picker.clear()
+        elif self.options_panel.media_type() == "audio":
+            picker.set_unavailable(tr("Audio only: the best audio quality is used.", "MainWindow"))
+        elif self.options_panel.advanced_formats() or tab.preset_format_selector:
+            picker.set_unavailable(tr(
+                "A custom format is active. Switch to Advanced to change it.", "MainWindow"))
+        else:
+            picker.set_state(
+                result.get("formats") or [], tab.quality_combo.currentText() or "Best",
+                self.options_panel.container(),
+            )
+
+    def _on_simple_quality(self, quality: str) -> None:
+        tab = self._selected_tab()
+        if tab is None:
+            return
+        self._simple_syncing = True
+        try:
+            if tab.quality_combo.findText(quality) >= 0:
+                tab.quality_combo.setCurrentText(quality)
+            self._refresh_card_for_url(self._selected_url)
+        finally:
+            self._simple_syncing = False
+        self._refresh_format_summary()
+
+    def _on_simple_container(self, container: str) -> None:
+        self._simple_syncing = True
+        try:
+            self.options_panel.container_combo.setCurrentText(container)
+        finally:
+            self._simple_syncing = False
+        self._refresh_format_summary()
 
     def _on_tab_check_complete(self, url: str, result: dict) -> None:
         self._checking_count = max(0, self._checking_count - 1)
@@ -5857,12 +5999,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 selected.get("title") or selected.get("id") or resolve_entry_url(selected)
                 if selected else ""
             )
-            dialog = PlaylistDownloadDialog(
+            dialog = PlaylistPicker(
                 result["info"].get("title", "Playlist"), len(entries),
                 selected_label, entries, self,
                 is_channel=result.get("url_type") == "channel",
                 url=url,
                 cookie_opts=self.options_panel.cookie_ydl_options(),
+                proxy=self.options_panel.proxy(),
             )
             if not dialog.exec():
                 self._pending_playlist_choices.clear()
@@ -7705,6 +7848,10 @@ def main() -> None:
     # button, with no change to any button's size, style rules or behaviour.
     from kit_base import ButtonEffects
     ButtonEffects.install(app)
+    install_menu_style(app)
+
+    install_menu_style(app)
+
     # Set the application-wide icon. Qt applies this to every window
     # and dialog created after this call - including the first-run
     # wizard below and every modal opened later. Individual windows

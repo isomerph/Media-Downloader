@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from PySide6.QtGui import QIcon
+
 import icons
 import theme
 import ui_kit
@@ -154,6 +156,52 @@ class Gallery(QMainWindow):
             "Loading and elevation",
             Skeleton(220, 18), Skeleton(120, 18), Skeleton(60, 18, 9), lift,
         ))
+
+        # --- Part 3 surfaces ---------------------------------------------------
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QListWidgetItem
+        from sidebar_nav import NavRailDelegate, NavRailList
+        from surfaces import BottomSheet, ExpressiveDialog
+        rail = NavRailList()
+        rail.setFrameShape(rail.Shape.NoFrame)
+        rail.setIconSize(QSize(18, 18))
+        rail_delegate = NavRailDelegate(rail)
+        rail.setItemDelegate(rail_delegate)
+        for label, icon_name in (("Download", "download"), ("Queue", "list-checks"),
+                                 ("History", "history"), ("Settings", "settings")):
+            item = QListWidgetItem(label)
+            palette = ui_kit.palette()
+            icon = QIcon()
+            icon.addPixmap(icons.pixmap(icon_name, palette["muted"], 18, 2), QIcon.Normal)
+            icon.addPixmap(icons.pixmap(icon_name, palette["on_container"], 18, 2), QIcon.Selected)
+            item.setIcon(icon)
+            rail.addItem(item)
+        rail_delegate.set_badge(1, 3)
+        rail_delegate.set_colors(ui_kit.palette()["accent"], ui_kit.palette()["accent_fg"])
+        rail.setCurrentRow(0)
+        rail.setFixedSize(200, 200)
+
+        def open_dialog():
+            dialog = ExpressiveDialog(self, "Rename file", width=440)
+            dialog.body_layout.addWidget(QLineEdit("Sample video title"))
+            dialog.add_button("Cancel", role="reject")
+            dialog.add_button("Rename", "accent", role="accept", default=True)
+            dialog.exec()
+
+        def open_confirm():
+            ExpressiveDialog.confirm(self, "Remove 3 downloads?", "The files stay on disk.",
+                                     "Remove", "Keep", destructive=True)
+
+        sheet = BottomSheet(self, "Advanced options")
+        sheet.body_layout.addWidget(QLabel("Container, codecs, subtitles and more live here."))
+        dialog_button = ui_kit.IconPushButton("Open dialog", "square-pen", "tonal")
+        dialog_button.clicked.connect(open_dialog)
+        confirm_button = ui_kit.IconPushButton("Confirm (danger)", "trash-2", "danger")
+        confirm_button.clicked.connect(open_confirm)
+        sheet_button = ui_kit.IconPushButton("Open sheet", "panel-right-open", "tonal")
+        sheet_button.clicked.connect(sheet.open)
+        root.addWidget(_section("Navigation rail", rail))
+        root.addWidget(_section("Dialogs and sheets", dialog_button, confirm_button, sheet_button))
 
         empty = ui_kit.EmptyState("inbox", "Your queue is empty", "Add a link on the Download page.", "Add a link")
         empty.setMinimumHeight(220)

@@ -1,0 +1,113 @@
+﻿+-- .vscode
+|   +-- settings.json
++-- docs
++-- packaging
+|   +-- build.spec
+|   +-- installer.iss
++-- resources
++-- src
+|   +-- core
+|   |   +-- audio_processing.py
+|   |   +-- bandwidth_schedule.py
+|   |   +-- cli.py
+|   |   +-- command_search.py
+|   |   +-- comprehensive_export.py
+|   |   +-- constants.py
+|   |   +-- design_tokens.py
+|   |   +-- diagnostics_bundle.py
+|   |   +-- download_job.py
+|   |   +-- download_service.py
+|   |   +-- error_display.py
+|   |   +-- events.py
+|   |   +-- format_choice.py
+|   |   +-- group_tracker.py
+|   |   +-- i18n.py
+|   |   +-- job_files.py
+|   |   +-- media_duplicates.py
+|   |   +-- media_metadata.py
+|   |   +-- media_probe.py
+|   |   +-- media_verify.py
+|   |   +-- persistence.py
+|   |   +-- playlist_selection.py
+|   |   +-- queue_manager.py
+|   |   +-- queue_report.py
+|   |   +-- raw_options.py
+|   |   +-- scheduler.py
+|   |   +-- site_profiles.py
+|   |   +-- stats_analytics.py
+|   |   +-- timer.py
+|   |   +-- url_ops.py
+|   |   +-- utils.py
+|   |   +-- video_processing.py
+|   |   +-- workers.py
+|   +-- ui
+|   |   +-- accessibility.py
+|   |   +-- advanced_options_dialog.py
+|   |   +-- audio_processing_dialog.py
+|   |   +-- browser_login.py
+|   |   +-- command_palette.py
+|   |   +-- dialogs.py
+|   |   +-- fonts.py
+|   |   +-- format_dialog.py
+|   |   +-- history_card.py
+|   |   +-- history_widget.py
+|   |   +-- i18n_qt.py
+|   |   +-- icons.py
+|   |   +-- kit_base.py
+|   |   +-- kit_widgets.py
+|   |   +-- link_card.py
+|   |   +-- link_info_dialog.py
+|   |   +-- main.py
+|   |   +-- media_tools_dialog.py
+|   |   +-- motion.py
+|   |   +-- onboarding.py
+|   |   +-- options_panel.py
+|   |   +-- playlist_page.py
+|   |   +-- qt_bridge.py
+|   |   +-- queue_widget.py
+|   |   +-- sidebar_nav.py
+|   |   +-- simple_panel.py
+|   |   +-- stats_charts.py
+|   |   +-- stats_dashboard.py
+|   |   +-- status_widgets.py
+|   |   +-- surfaces.py
+|   |   +-- theme.py
+|   |   +-- ui_gallery.py
+|   |   +-- ui_kit.py
+|   |   +-- ui_screenshot.py
+|   |   +-- update_checker.py
+|   |   +-- url_drop_text_edit.py
+|   |   +-- video_processing_dialog.py
+|   |   +-- video_tab.py
+|   +-- media_tools.py
++-- tests
+|   +-- _qt_test_setup.py
+|   +-- test_audio_processing.py
+|   +-- test_cookie_security.py
+|   +-- test_core_has_no_qt.py
+|   +-- test_icons.py
+|   +-- test_kit_components.py
+|   +-- test_media_tools.py
+|   +-- test_part_3.py
+|   +-- test_part2.py
+|   +-- test_part4.py
+|   +-- test_part5.py
+|   +-- test_part6.py
+|   +-- test_part7.py
+|   +-- test_persistence.py
+|   +-- test_phase1_regressions.py
+|   +-- test_phase5_regressions.py
+|   +-- test_phase67.py
+|   +-- test_playlist.py
+|   +-- test_queue_manager.py
+|   +-- test_stats.py
+|   +-- test_ui.py
+|   +-- test_utils.py
+|   +-- test_verification.py
+|   +-- test_video_processing.py
+|   +-- test_workers.py
++-- .gitignore
++-- Changelog.md
++-- project_structure.txt
++-- README.md
++-- requirements.txt

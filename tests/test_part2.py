@@ -16,12 +16,12 @@ import _qt_test_setup  # noqa: F401 - silence cosmetic Qt font warning
 
 class CliParserTests(unittest.TestCase):
     def test_url_repeatable(self):
-        from cli import build_parser
+        from core.cli import build_parser
         args = build_parser().parse_args(["--url", "a", "--url", "b"])
         self.assertEqual(args.url, ["a", "b"])
 
     def test_urls_file_adds_and_skips_comments(self):
-        from cli import build_parser, urls_from_args
+        from core.cli import build_parser, urls_from_args
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "u.txt"
             f.write_text("# comment\nhttps://a.test/1\n\nhttps://a.test/2\n")
@@ -32,7 +32,7 @@ class CliParserTests(unittest.TestCase):
                              ["https://a.test/1", "https://a.test/2"])
 
     def test_combined_sources(self):
-        from cli import build_parser, urls_from_args
+        from core.cli import build_parser, urls_from_args
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "u.txt"
             f.write_text("https://b.test/1\n")
@@ -45,13 +45,13 @@ class CliParserTests(unittest.TestCase):
 
 class PresetTests(unittest.TestCase):
     def test_new_presets_present(self):
-        from constants import BUILTIN_DOWNLOAD_PROFILES
+        from core.constants import BUILTIN_DOWNLOAD_PROFILES
         for key in ("music_mp3_320", "podcast_mono",
                     "archive_mp4", "phone_mp4_small"):
             self.assertIn(key, BUILTIN_DOWNLOAD_PROFILES, key)
 
     def test_every_preset_has_settings(self):
-        from constants import BUILTIN_DOWNLOAD_PROFILES
+        from core.constants import BUILTIN_DOWNLOAD_PROFILES
         for key, prof in BUILTIN_DOWNLOAD_PROFILES.items():
             self.assertIsInstance(prof.get("settings"), dict, key)
             self.assertIsInstance(prof.get("name"), str, key)
@@ -59,13 +59,13 @@ class PresetTests(unittest.TestCase):
 
 class RateLimitSettingsTests(unittest.TestCase):
     def test_defaults_zero(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         s = validate_settings({})
         self.assertEqual(s["min_request_interval_ms"], 0)
         self.assertEqual(s["max_request_interval_ms"], 0)
 
     def test_round_trip(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         s = validate_settings({
             "min_request_interval_ms": 500,
             "max_request_interval_ms": 2000,
@@ -76,13 +76,13 @@ class RateLimitSettingsTests(unittest.TestCase):
 
 class RtlSettingTests(unittest.TestCase):
     def test_default_auto(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         self.assertEqual(
             validate_settings({})["ui_layout_direction"], "auto",
         )
 
     def test_accepts_each_mode(self):
-        from persistence import validate_settings
+        from core.persistence import validate_settings
         for mode in ("auto", "ltr", "rtl"):
             self.assertEqual(
                 validate_settings({"ui_layout_direction": mode})[
@@ -94,7 +94,7 @@ class RtlSettingTests(unittest.TestCase):
 
 class DiagnosticBundleTests(unittest.TestCase):
     def test_bundle_contains_expected_files(self):
-        from diagnostics_bundle import create_bundle
+        from core.diagnostics_bundle import create_bundle
         with tempfile.TemporaryDirectory() as d:
             dest = Path(d) / "b.zip"
             ok, msg = create_bundle(
@@ -119,22 +119,22 @@ class CrashSentinelTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig = None
-        import constants
-        import persistence
-        self._orig = constants.APP_DATA_DIR
-        constants.APP_DATA_DIR = Path(self._tmp.name)
+        import core.constants
+        import core.persistence
+        self._orig = core.constants.APP_DATA_DIR
+        core.constants.APP_DATA_DIR = Path(self._tmp.name)
 
     def tearDown(self):
-        import constants
-        constants.APP_DATA_DIR = self._orig
+        import core.constants
+        core.constants.APP_DATA_DIR = self._orig
         self._tmp.cleanup()
 
     def test_no_sentinel_means_no_crash(self):
-        from persistence import session_crashed_last_time
+        from core.persistence import session_crashed_last_time
         self.assertIsNone(session_crashed_last_time())
 
     def test_mark_and_detect(self):
-        from persistence import (
+        from core.persistence import (
             mark_session_active, session_crashed_last_time,
         )
         mark_session_active()
@@ -143,7 +143,7 @@ class CrashSentinelTests(unittest.TestCase):
         self.assertGreater(ts, 0)
 
     def test_clean_clears_sentinel(self):
-        from persistence import (
+        from core.persistence import (
             mark_session_active, mark_session_clean, session_crashed_last_time,
         )
         mark_session_active()
@@ -172,7 +172,7 @@ class CrashDialogOrderTests(unittest.TestCase):
     def test_window_constructed_before_mark_session_active(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QApplication
-        import main as main_module
+        import ui.main as main_module
 
         order = []
 
@@ -211,22 +211,22 @@ class CrashDialogOrderTests(unittest.TestCase):
             with patch.object(main_module, "DownloaderWindow", _FakeWindow), \
                  patch.object(main_module, "QApplication", _FakeQApplication), \
                  patch.object(main_module, "QLockFile", _FakeLock), \
-                 patch("persistence.mark_session_active",
+                 patch("core.persistence.mark_session_active",
                        lambda: order.append("mark_session_active")), \
-                 patch("persistence.mark_session_clean", lambda: None), \
-                 patch("persistence.configure_logging"), \
-                 patch("persistence.migrate_linux_legacy_data", return_value=[]), \
-                 patch("persistence.load_settings",
+                 patch("core.persistence.mark_session_clean", lambda: None), \
+                 patch("core.persistence.configure_logging"), \
+                 patch("core.persistence.migrate_linux_legacy_data", return_value=[]), \
+                 patch("core.persistence.load_settings",
                        return_value={"last_seen_version": "0.1.0"}), \
-                 patch("persistence.save_settings", return_value=True), \
-                 patch("persistence.validate_settings",
+                 patch("core.persistence.save_settings", return_value=True), \
+                 patch("core.persistence.validate_settings",
                        side_effect=lambda d, base=None: d), \
-                 patch("constants.CONFIG_PATH", config_path), \
-                 patch("constants.APP_DATA_DIR", app_data), \
+                 patch("core.constants.CONFIG_PATH", config_path), \
+                 patch("core.constants.APP_DATA_DIR", app_data), \
                  patch.object(main_module, "_find_app_icon_path", return_value=None), \
                  patch("utils.apply_pending_app_update"), \
                  patch("utils.get_app_install_dir", return_value=str(app_data)):
-                with patch("onboarding.maybe_show_whats_new", return_value=None):
+                with patch("ui.onboarding.maybe_show_whats_new", return_value=None):
                     try:
                         main_module.main()
                     except SystemExit:
@@ -249,8 +249,8 @@ class CliMainProfileTests(unittest.TestCase):
 
     def _run_cli(self, argv):
         from unittest.mock import patch
-        import main as main_module
-        from queue_manager import QueueManager
+        import ui.main as main_module
+        from core.queue_manager import QueueManager
         captured = []
 
         # _cli_main re-imports DownloadJob locally (from download_job
@@ -270,11 +270,11 @@ class CliMainProfileTests(unittest.TestCase):
             return "captured-item"
 
         with patch.object(QueueManager, "enqueue", spy_enqueue), \
-             patch("persistence.configure_logging"), \
-             patch("persistence.load_settings", return_value={}), \
-             patch("persistence.validate_settings",
+             patch("core.persistence.configure_logging"), \
+             patch("core.persistence.load_settings", return_value={}), \
+             patch("core.persistence.validate_settings",
                    side_effect=lambda d, base=None: d), \
-             patch("persistence.load_download_profiles", return_value=[]), \
+             patch("core.persistence.load_download_profiles", return_value=[]), \
              patch.object(type(self.app), "exec", return_value=0):
             try:
                 code = main_module._cli_main(argv)
@@ -337,42 +337,42 @@ class WhatsNewTests(unittest.TestCase):
 
     def test_shown_on_update_not_fresh_install(self):
         from unittest.mock import patch
-        from onboarding import maybe_show_whats_new
+        from ui.onboarding import maybe_show_whats_new
         # Fresh install: no last_seen_version
         self.assertIsNone(maybe_show_whats_new({"last_seen_version": ""}))
         # Same version: already seen
-        import onboarding
+        import ui.onboarding
         self.assertIsNone(
-            maybe_show_whats_new({"last_seen_version": onboarding.__version__}))
+            maybe_show_whats_new({"last_seen_version": ui.onboarding.__version__}))
 
     def test_version_without_notes_shows_nothing(self):
         from unittest.mock import patch
-        import onboarding
+        import ui.onboarding
         # Pretend last version differs but current version has no notes.
-        orig_notes = dict(onboarding._WHATS_NEW_NOTES)
-        onboarding._WHATS_NEW_NOTES.clear()
+        orig_notes = dict(ui.onboarding._WHATS_NEW_NOTES)
+        ui.onboarding._WHATS_NEW_NOTES.clear()
         try:
-            result = onboarding.maybe_show_whats_new(
+            result = ui.onboarding.maybe_show_whats_new(
                 {"last_seen_version": "0.0.1"})
             self.assertIsNone(result)
         finally:
-            onboarding._WHATS_NEW_NOTES.update(orig_notes)
+            ui.onboarding._WHATS_NEW_NOTES.update(orig_notes)
 
     def test_version_with_notes_returns_version(self):
         from unittest.mock import patch
-        import onboarding
-        orig_notes = dict(onboarding._WHATS_NEW_NOTES)
-        onboarding._WHATS_NEW_NOTES[onboarding.__version__] = "Test notes"
+        import ui.onboarding
+        orig_notes = dict(ui.onboarding._WHATS_NEW_NOTES)
+        ui.onboarding._WHATS_NEW_NOTES[ui.onboarding.__version__] = "Test notes"
         try:
-            with patch.object(onboarding, "WhatsNewDialog") as dlg_cls:
+            with patch.object(ui.onboarding, "WhatsNewDialog") as dlg_cls:
                 dlg_cls.return_value.exec.return_value = 0
                 with patch.object(dlg_cls, "deleteLater"):
-                    result = onboarding.maybe_show_whats_new(
+                    result = ui.onboarding.maybe_show_whats_new(
                         {"last_seen_version": "0.0.1"})
-            self.assertEqual(result, onboarding.__version__)
+            self.assertEqual(result, ui.onboarding.__version__)
         finally:
-            onboarding._WHATS_NEW_NOTES.clear()
-            onboarding._WHATS_NEW_NOTES.update(orig_notes)
+            ui.onboarding._WHATS_NEW_NOTES.clear()
+            ui.onboarding._WHATS_NEW_NOTES.update(orig_notes)
 
 
 # =========================================================================
@@ -380,7 +380,7 @@ class WhatsNewTests(unittest.TestCase):
 # =========================================================================
 
 class PortableModeTests(unittest.TestCase):
-    """Calls the real `constants._is_portable()` and
+    """Calls the real `core.constants._is_portable()` and
     `_resolve_app_data_dir()` instead of re-implementing their logic.
 
     Both functions determine `exe_dir` from sys.frozen + sys.executable
@@ -400,30 +400,30 @@ class PortableModeTests(unittest.TestCase):
         return stack
 
     def test_is_portable_true_when_flag_exists(self):
-        import constants
+        import core.constants
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             (tmp_path / "portable.flag").write_text("", encoding="utf-8")
             with self._patched_frozen(tmp_path):
-                self.assertTrue(constants._is_portable())
+                self.assertTrue(core.constants._is_portable())
 
     def test_is_portable_false_when_flag_missing(self):
-        import constants
+        import core.constants
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             with self._patched_frozen(tmp_path):
-                self.assertFalse(constants._is_portable())
+                self.assertFalse(core.constants._is_portable())
 
     def test_resolve_app_data_dir_portable_uses_data_subdir(self):
-        import constants
+        import core.constants
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             (tmp_path / "portable.flag").write_text("", encoding="utf-8")
             with self._patched_frozen(tmp_path):
-                result = constants._resolve_app_data_dir()
+                result = core.constants._resolve_app_data_dir()
             self.assertEqual(result, tmp_path / "data")
 
     def test_resolve_app_data_dir_non_portable_ignores_data_subdir(self):
@@ -431,21 +431,21 @@ class PortableModeTests(unittest.TestCase):
         portable data/ subdir. On Linux it returns the XDG path; on
         other platforms it returns Path.home(). Either way it's not
         <exe_dir>/data."""
-        import constants
+        import core.constants
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             with self._patched_frozen(tmp_path):
-                result = constants._resolve_app_data_dir()
+                result = core.constants._resolve_app_data_dir()
             self.assertNotEqual(result, tmp_path / "data")
 
     def test_linux_install_not_reported_portable(self):
         """Without a portable.flag, IS_PORTABLE must be False even on
         Linux (where APP_DATA_DIR = ~/.config/mdu is not Path.home())."""
-        import constants
+        import core.constants
         import sys
         if sys.platform.startswith("linux"):
-            self.assertFalse(constants.IS_PORTABLE)
+            self.assertFalse(core.constants.IS_PORTABLE)
 
 
 # =========================================================================
@@ -471,7 +471,7 @@ class RequirementsCurlCffiTests(unittest.TestCase):
 
 class CheckYtDlpCurlCffiTests(unittest.TestCase):
     def test_curl_cffi_field_present_in_diagnostics(self):
-        from utils import check_yt_dlp
+        from core.utils import check_yt_dlp
         ok, detail = check_yt_dlp()
         self.assertTrue(ok)
         self.assertIn("curl-cffi:", detail)
@@ -479,7 +479,7 @@ class CheckYtDlpCurlCffiTests(unittest.TestCase):
     def test_missing_curl_cffi_reported_as_not_installed(self):
         from unittest.mock import patch
         import builtins
-        from utils import check_yt_dlp
+        from core.utils import check_yt_dlp
 
         original_import = builtins.__import__
         def blocking_import(name, *args, **kwargs):
@@ -499,7 +499,7 @@ class CheckYtDlpCurlCffiTests(unittest.TestCase):
 
 class DiagnosticBundleExtendedTests(unittest.TestCase):
     def _build(self, settings, queue=None):
-        from diagnostics_bundle import create_bundle
+        from core.diagnostics_bundle import create_bundle
         with tempfile.TemporaryDirectory() as d:
             dest = Path(d) / "b.zip"
             ok, msg = create_bundle(str(dest), settings, queue or {})
@@ -543,7 +543,7 @@ class DiagnosticBundleExtendedTests(unittest.TestCase):
         self.assertNotIn("secret.test", queue)
 
     def test_preview_matches_actual_contents(self):
-        from diagnostics_bundle import describe_bundle_contents
+        from core.diagnostics_bundle import describe_bundle_contents
         preview = describe_bundle_contents({"media_type": "video"}, {})
         # Preview describes all five categories.
         for section in ("versions.txt", "settings.json", "queue_summary.txt",
@@ -639,7 +639,7 @@ class ErrorBannerActionTests(unittest.TestCase):
         return _FakeWindow()
 
     def _fire_failure(self, fake, error_text, url="https://x.test/v"):
-        from main import DownloaderWindow
+        from ui.main import DownloaderWindow
         fake._failed_check_urls = set()
         DownloaderWindow._on_tab_check_complete(
             fake, url, {"valid": False, "error": error_text})
@@ -729,47 +729,47 @@ class ErrorBannerActionTests(unittest.TestCase):
 
 class MduSchemeParsingTests(unittest.TestCase):
     def test_extracts_url_parameter(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertEqual(
             _extract_mdu_scheme_url("mdu://add?url=https://x.test/v"),
             "https://x.test/v",
         )
 
     def test_accepts_bare_form(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertEqual(
             _extract_mdu_scheme_url("mdu://?url=https://x.test/v"),
             "https://x.test/v",
         )
 
     def test_case_insensitive_scheme(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertEqual(
             _extract_mdu_scheme_url("MDU://add?url=https://x.test/v"),
             "https://x.test/v",
         )
 
     def test_accepts_short_u_param(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertEqual(
             _extract_mdu_scheme_url("mdu://add?u=https://x.test/v"),
             "https://x.test/v",
         )
 
     def test_returns_none_for_non_mdu(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertIsNone(_extract_mdu_scheme_url("https://x.test/v"))
         self.assertIsNone(_extract_mdu_scheme_url(""))
         self.assertIsNone(_extract_mdu_scheme_url(None))
         self.assertIsNone(_extract_mdu_scheme_url(42))
 
     def test_returns_none_for_missing_url_param(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         self.assertIsNone(_extract_mdu_scheme_url("mdu://add"))
         self.assertIsNone(_extract_mdu_scheme_url("mdu://add?foo=bar"))
 
     def test_rejects_invalid_payload(self):
-        from main import _extract_mdu_scheme_url
+        from ui.main import _extract_mdu_scheme_url
         # parse_qs unquotes "+" to space; "not a url" fails validate_url.
         self.assertIsNone(_extract_mdu_scheme_url("mdu://add?url=not+a+url"))
 

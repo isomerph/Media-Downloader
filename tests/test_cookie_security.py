@@ -60,14 +60,14 @@ class LoginBrowserOffTheRecordProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from browser_login import webengine_available
+            from ui.browser_login import webengine_available
         except ImportError as error:
             raise unittest.SkipTest(f"browser_login not importable: {error}")
         if not webengine_available():
             raise unittest.SkipTest("QtWebEngine is not installed")
 
     def test_profile_is_off_the_record(self):
-        from browser_login import LoginBrowserDialog
+        from ui.browser_login import LoginBrowserDialog
 
         # Instantiating the dialog touches QtWebEngine's Chromium
         # backend, which in some minimal CI images fails to initialize
@@ -147,7 +147,7 @@ class CookieFilePermissionsTests(unittest.TestCase):
         os.umask(self._old_umask)
 
     def _create_and_read_mode(self, cookies: list) -> int:
-        from utils import write_netscape_cookiefile
+        from core.utils import write_netscape_cookiefile
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cookies.txt"
@@ -197,7 +197,7 @@ class CookieFilePermissionsTests(unittest.TestCase):
     def test_cookiefile_content_round_trips(self):
         """Sanity check that the atomic-creation rewrite didn't break the
         file's actual content."""
-        from utils import read_netscape_cookiefile, write_netscape_cookiefile
+        from core.utils import read_netscape_cookiefile, write_netscape_cookiefile
 
         cookies = [{
             "domain": ".example.test",
@@ -247,34 +247,34 @@ class CookieProfileDeletionTests(unittest.TestCase):
         # Redirect the managed directory. Patch both the source constant
         # and the binding dialogs.py imported by value, so a change to
         # either side of the import doesn't silently defeat the test.
-        import constants
-        cls._orig_constant = constants.BROWSER_LOGIN_COOKIES_DIR
-        constants.BROWSER_LOGIN_COOKIES_DIR = cls._managed
+        import core.constants
+        cls._orig_constant = core.constants.BROWSER_LOGIN_COOKIES_DIR
+        core.constants.BROWSER_LOGIN_COOKIES_DIR = cls._managed
         cls.addClassCleanup(
-            setattr, constants, "BROWSER_LOGIN_COOKIES_DIR", cls._orig_constant,
+            setattr, core.constants, "BROWSER_LOGIN_COOKIES_DIR", cls._orig_constant,
         )
 
-        import dialogs
+        import ui.dialogs
         sentinel = object()
         cls._orig_dialogs_binding = getattr(
-            dialogs, "BROWSER_LOGIN_COOKIES_DIR", sentinel,
+            ui.dialogs, "BROWSER_LOGIN_COOKIES_DIR", sentinel,
         )
-        dialogs.BROWSER_LOGIN_COOKIES_DIR = cls._managed
+        ui.dialogs.BROWSER_LOGIN_COOKIES_DIR = cls._managed
         if cls._orig_dialogs_binding is sentinel:
             # Attribute didn't exist before - remove it on cleanup rather
             # than leaving a stray binding behind.
-            cls.addClassCleanup(delattr, dialogs, "BROWSER_LOGIN_COOKIES_DIR")
+            cls.addClassCleanup(delattr, ui.dialogs, "BROWSER_LOGIN_COOKIES_DIR")
         else:
             cls.addClassCleanup(
-                setattr, dialogs, "BROWSER_LOGIN_COOKIES_DIR",
+                setattr, ui.dialogs, "BROWSER_LOGIN_COOKIES_DIR",
                 cls._orig_dialogs_binding,
             )
 
     # -- helpers ---------------------------------------------------------
 
     def _make_dialog(self, profile: dict):
-        from dialogs import CookieProfilesDialog
-        with patch("dialogs.load_cookie_profiles", return_value=[profile]):
+        from ui.dialogs import CookieProfilesDialog
+        with patch("ui.dialogs.load_cookie_profiles", return_value=[profile]):
             return CookieProfilesDialog()
 
     def _delete_first_profile(self, dialog) -> None:
@@ -283,7 +283,7 @@ class CookieProfileDeletionTests(unittest.TestCase):
         out so the user's real profile file is never touched."""
         dialog.list_widget.setCurrentRow(0)
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
-                patch("dialogs.save_cookie_profiles", return_value=True):
+                patch("ui.dialogs.save_cookie_profiles", return_value=True):
             dialog._delete_selected()
 
     # -- tests -----------------------------------------------------------
@@ -380,7 +380,7 @@ class LoginSuccessColorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from browser_login import webengine_available
+            from ui.browser_login import webengine_available
         except ImportError as error:
             raise unittest.SkipTest(f"browser_login not importable: {error}")
         if not webengine_available():
@@ -395,7 +395,7 @@ class LoginSuccessColorTests(unittest.TestCase):
         sets the stylesheet, so unrelated literals elsewhere in the
         module can't trigger it."""
         import inspect
-        from browser_login import LoginBrowserDialog
+        from ui.browser_login import LoginBrowserDialog
         source = inspect.getsource(LoginBrowserDialog)
         self.assertNotIn("#146C2E", source)
         self.assertNotIn("#6DD58C", source)
@@ -403,19 +403,19 @@ class LoginSuccessColorTests(unittest.TestCase):
     def test_success_color_follows_theme(self):
         """The success-color accessor returns whatever the current
         palette declares, in both themes."""
-        import ui_kit
-        from browser_login import LoginBrowserDialog
+        import ui.ui_kit
+        from ui.browser_login import LoginBrowserDialog
         try:
             dialog = LoginBrowserDialog()
         except Exception as error:  # noqa: BLE001
             self.skipTest(f"could not instantiate LoginBrowserDialog: {error}")
         try:
-            ui_kit.set_theme("light")
-            self.assertEqual(dialog._success_color(), ui_kit.palette()["success"])
-            ui_kit.set_theme("dark")
-            self.assertEqual(dialog._success_color(), ui_kit.palette()["success"])
+            ui.ui_kit.set_theme("light")
+            self.assertEqual(dialog._success_color(), ui.ui_kit.palette()["success"])
+            ui.ui_kit.set_theme("dark")
+            self.assertEqual(dialog._success_color(), ui.ui_kit.palette()["success"])
         finally:
-            ui_kit.set_theme("light")
+            ui.ui_kit.set_theme("light")
             from PySide6.QtCore import QCoreApplication, QEvent
             page = getattr(dialog, "page", None)
             if page is not None:
@@ -435,14 +435,14 @@ class LoginBrowserCloseEventTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         try:
-            from browser_login import webengine_available
+            from ui.browser_login import webengine_available
         except ImportError:
             raise unittest.SkipTest("browser_login not importable")
         if not webengine_available():
             raise unittest.SkipTest("QtWebEngine not installed")
 
     def test_close_deletes_page_and_clears_cookies(self):
-        from browser_login import LoginBrowserDialog
+        from ui.browser_login import LoginBrowserDialog
         try:
             dialog = LoginBrowserDialog()
         except Exception as e:

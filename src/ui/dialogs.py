@@ -43,7 +43,7 @@ from core.persistence import (
     logger,  # reused so the delete-failure warning lands in the same log file
 )
 from core.i18n import tr
-import ui_kit
+import ui.ui_kit
 
 
 def _muted(text: str = "") -> QLabel:
@@ -264,7 +264,7 @@ class DependencyDialog(QDialog):
         self._rows_widget.setUpdatesEnabled(False)
 
         any_required_missing = False
-        palette = ui_kit.palette()
+        palette = ui.ui_kit.palette()
         for result in results:
             if result.get("skipped"):
                 icon, status_text, color = "\u2014", "Not run", palette["muted"]
@@ -552,6 +552,7 @@ def show_shortcuts_dialog(parent: Optional[QWidget] = None) -> None:
             "  Ctrl+S - Export URLs\n"
             "  Ctrl+D - Focus the Download button\n"
             "  Ctrl+F - Focus the current page's filter / search box\n"
+            "  Ctrl+K - Command palette\n"
             "  Ctrl+Q - Quit\n"
             "  F1 - Show this dialog\n"
             "  F5 - Check Dependencies\n"

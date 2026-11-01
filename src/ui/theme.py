@@ -648,6 +648,7 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: {t['surface_container']};
         color: {t['fg']};
         border: 1px solid {soft};
+        border-radius: {rl}px;
         padding: 6px;
     }}
     QMenu::item {{
