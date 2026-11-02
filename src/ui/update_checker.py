@@ -96,6 +96,10 @@ class UpdateCheckMixin:
             last_dt = datetime.fromisoformat(last) if last else None
         except ValueError:
             last_dt = None
+        if last_dt is not None and last_dt.tzinfo is not None:
+            # An offset-bearing stamp (hand-edited or imported) cannot be
+            # subtracted from the naive datetime.now(); use local time.
+            last_dt = last_dt.astimezone().replace(tzinfo=None)
         if last_dt and (datetime.now() - last_dt).total_seconds() < 86400:
             return
         # Do NOT write last_ytdlp_update_check here. It used to be
@@ -461,6 +465,10 @@ class UpdateCheckMixin:
             last_dt = datetime.fromisoformat(last) if last else None
         except ValueError:
             last_dt = None
+        if last_dt is not None and last_dt.tzinfo is not None:
+            # An offset-bearing stamp (hand-edited or imported) cannot be
+            # subtracted from the naive datetime.now(); use local time.
+            last_dt = last_dt.astimezone().replace(tzinfo=None)
         if last_dt and (datetime.now() - last_dt).total_seconds() < APP_UPDATE_CHECK_INTERVAL_SECONDS:
             return
         # L26: DO NOT stamp the timestamp here. The old code did, and

@@ -410,19 +410,30 @@ class EntryView(QListView):
         model = self.model()
         return model.mapToSource(index).row() if isinstance(model, QSortFilterProxyModel) else index.row()
 
+    def _view_row(self, source_row: int) -> int:
+        """Row of `source_row` in the (possibly filtered) view, or -1 when hidden."""
+        model = self.model()
+        if not isinstance(model, QSortFilterProxyModel):
+            return source_row
+        mapped = model.mapFromSource(model.sourceModel().index(source_row, 0))
+        return mapped.row() if mapped.isValid() else -1
+
     def toggle_index(self, index, extend: bool = False) -> None:
         model = self.model()
         source = model.sourceModel() if isinstance(model, QSortFilterProxyModel) else model
         row = self._source_row(index)
         target = not source.is_checked(row)
-        if extend and self._anchor >= 0:
-            a, b = sorted((self._anchor, index.row()))
+        # The anchor is a *source* row, so filtering or re-sorting the list
+        # between two clicks cannot move it onto a different entry.
+        anchor_view = self._view_row(self._anchor) if self._anchor >= 0 else -1
+        if extend and anchor_view >= 0:
+            a, b = sorted((anchor_view, index.row()))
             rows = [self._source_row(model.index(i, 0)) for i in range(a, b + 1)]
-            target = source.is_checked(self._source_row(model.index(self._anchor, 0)))
+            target = source.is_checked(self._anchor)
             source.set_checked(rows, target)
         else:
             source.set_checked([row], target)
-            self._anchor = index.row()
+            self._anchor = row
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         index = self.indexAt(event.position().toPoint())

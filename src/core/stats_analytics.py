@@ -206,7 +206,7 @@ def by_website(entries: list, limit: Optional[int] = None) -> List[Tuple[str, in
         site = entry.get("website") or "Unknown"
         counts[site] += 1
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    return ordered[:limit] if limit else ordered
+    return ordered[:limit] if limit is not None else ordered
 
 
 def by_format(entries: list, limit: Optional[int] = None) -> List[Tuple[str, int]]:
@@ -219,7 +219,7 @@ def by_format(entries: list, limit: Optional[int] = None) -> List[Tuple[str, int
         fmt = entry.get("format") or "Unknown"
         counts[fmt] += 1
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    return ordered[:limit] if limit else ordered
+    return ordered[:limit] if limit is not None else ordered
 
 
 def by_website_bytes(entries: list, limit: int = 10) -> List[Tuple[str, int]]:

@@ -19,6 +19,7 @@ import io
 import json
 import os
 import platform
+import re
 import sys
 import zipfile
 from datetime import datetime
@@ -97,6 +98,21 @@ def _cookie_profiles_summary() -> str:
     return "\n".join(lines) + "\n"
 
 
+_URL_RE = re.compile(r"https?://[^\s'\"<>)\]]+", re.IGNORECASE)
+_WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s'\"]+", re.IGNORECASE)
+_UNIX_USER_RE = re.compile(r"(/(?:home|Users)/)[^/\s'\"]+")
+
+
+def redact_log_text(text: str) -> str:
+    """Remove web addresses and user-folder names from log text.
+
+    Titles of downloaded videos can still appear in log lines; the bundle
+    description says so."""
+    text = _URL_RE.sub("<url>", text)
+    text = _WIN_USER_RE.sub(r"\1<user>", text)
+    return _UNIX_USER_RE.sub(r"\1<user>", text)
+
+
 def _log_files() -> list:
     try:
         from core.constants import LOG_PATH
@@ -118,7 +134,8 @@ def describe_bundle_contents(settings: dict, queue_items: dict) -> str:
         f"  • queue_summary.txt ({len(queue_items)} item(s); no URLs or titles)\n"
         f"  • cookie_profiles.txt (names and sources only; no file paths)\n"
         f"  • logs/ ({len(logs)} file(s) — rotated log history)\n\n"
-        "Nothing in the bundle identifies a downloaded media file or its URL."
+        "Web addresses and user-folder names are removed from the logs. "
+        "Video titles can still appear in log lines, so skim them before sharing."
     )
 
 
@@ -136,7 +153,10 @@ def create_bundle(destination: str, settings: dict,
             zf.writestr("queue_summary.txt", _queue_summary(queue_items))
             zf.writestr("cookie_profiles.txt", _cookie_profiles_summary())
             for path in _log_files():
-                zf.writestr(f"logs/{path.name}", path.read_bytes())
+                zf.writestr(
+                    f"logs/{path.name}",
+                    redact_log_text(path.read_text(encoding="utf-8", errors="replace")),
+                )
     except (OSError, zipfile.BadZipFile) as e:
         return False, f"Could not write diagnostic bundle: {e}"
     return True, destination

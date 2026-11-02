@@ -838,6 +838,32 @@ def _run_tag_only(input_path: str, output_path: str,
         "output_path": str(output_p),
     }
 
+def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> Optional[dict]:
+    """Measure and tag `path`; return a failure result dict, or None on success.
+
+    Runs on the temp file for in-place jobs so the original is only
+    replaced once every step has succeeded."""
+    rg = measure_replaygain(str(path), abort_event=abort_event)
+    if rg.get("aborted"):
+        return {"ok": False, "aborted": True, "error": "Canceled",
+                "output_path": str(output_p)}
+    if not rg["ok"]:
+        return {"ok": False, "aborted": False,
+                "error": f"ReplayGain analysis failed: {rg['error']}",
+                "output_path": str(output_p)}
+    tag = _write_replaygain_tags(
+        str(path), rg["gain_db"], rg["peak_linear"], abort_event=abort_event,
+    )
+    if tag.get("aborted"):
+        return {"ok": False, "aborted": True, "error": "Canceled",
+                "output_path": str(output_p)}
+    if not tag["ok"]:
+        return {"ok": False, "aborted": False,
+                "error": f"ReplayGain tag write failed: {tag['error']}",
+                "output_path": str(output_p)}
+    return None
+
+
 def _run_trim_then_fade(options: AudioProcessingOptions,
                          input_p: Path, output_p: Path,
                          original_duration: Optional[float],
@@ -918,25 +944,32 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
                     "error": f"Fade stage failed: {result2['error']}",
                     "output_path": str(output_p)}
 
+        # ReplayGain runs on the temp file for in-place jobs, so the
+        # original is replaced only after every step has succeeded.
+        if options.write_replaygain:
+            failure = _replaygain_failure(
+                temp_output if temp_output is not None else output_p,
+                output_p, abort_event,
+            )
+            if failure is not None:
+                if temp_output is not None:
+                    try:
+                        temp_output.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                return failure
+
         if temp_output is not None:
             try:
                 os.replace(temp_output, output_p)
             except OSError as e:
+                try:
+                    temp_output.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 return {"ok": False, "aborted": False,
                         "error": f"Could not finalize output: {e}",
                         "output_path": str(output_p)}
-
-        # ReplayGain: measure the final output if requested.
-        if options.write_replaygain:
-            rg = measure_replaygain(str(output_p), abort_event=abort_event)
-            if not rg["ok"] or rg.get("aborted"):
-                return {"ok": False, "aborted": rg.get("aborted", False),
-                        "error": rg.get("error", "ReplayGain failed"),
-                        "output_path": str(output_p)}
-            _write_replaygain_tags(
-                str(output_p), rg["gain_db"], rg["peak_linear"],
-                abort_event=abort_event,
-            )
 
         return {"ok": True, "aborted": False, "error": "",
                 "output_path": str(output_p)}
@@ -1061,6 +1094,18 @@ def run_audio_processing(options: AudioProcessingOptions,
         return {"ok": False, "aborted": False,
                 "error": result["error"], "output_path": str(output_p)}
 
+    # ReplayGain runs on the temp file for in-place jobs: the original is
+    # replaced only after every step (encode, analysis, tagging) succeeded.
+    if options.write_replaygain:
+        failure = _replaygain_failure(actual_output, output_p, abort_event)
+        if failure is not None:
+            if temp_output is not None:
+                try:
+                    temp_output.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return failure
+
     # Atomic rename when we wrote to a temp file.
     if temp_output is not None:
         try:
@@ -1072,29 +1117,6 @@ def run_audio_processing(options: AudioProcessingOptions,
                 pass
             return {"ok": False, "aborted": False,
                     "error": f"Could not finalize output: {e}",
-                    "output_path": str(output_p)}
-
-    # Item 29: ReplayGain tags applied to the processed output. Runs
-    # after processing so the analysis sees the final audio.
-    if options.write_replaygain:
-        rg = measure_replaygain(str(output_p), abort_event=abort_event)
-        if rg.get("aborted"):
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "output_path": str(output_p)}
-        if not rg["ok"]:
-            return {"ok": False, "aborted": False,
-                    "error": f"ReplayGain analysis failed: {rg['error']}",
-                    "output_path": str(output_p)}
-        tag_result = _write_replaygain_tags(
-            str(output_p), rg["gain_db"], rg["peak_linear"],
-            abort_event=abort_event,
-        )
-        if tag_result.get("aborted"):
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "output_path": str(output_p)}
-        if not tag_result["ok"]:
-            return {"ok": False, "aborted": False,
-                    "error": f"ReplayGain tag write failed: {tag_result['error']}",
                     "output_path": str(output_p)}
 
     return {"ok": True, "aborted": False, "error": "",

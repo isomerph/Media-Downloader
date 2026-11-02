@@ -60,6 +60,22 @@ class _MediaFileDialog(QDialog):
         # deferred one event-loop tick, so callers that read state
         # immediately after exec() still work.
         self.finished.connect(self.deleteLater)
+        # Every probe gets a number; editing the path invalidates the one in
+        # flight so a late answer for the OLD file can never fill the dialog
+        # (and the Export buttons) while a different path is showing.
+        self._request_id = 0
+        self.path_edit.textChanged.connect(self._path_changed)
+
+    def _path_changed(self, _text: str) -> None:
+        self._request_id += 1
+        self.run_button.setEnabled(True)
+
+    def _current(self, request_id: int, handler):
+        """Wrap `handler` so it only runs if `request_id` is still the latest."""
+        def call(value):
+            if request_id == self._request_id:
+                handler(value)
+        return call
 
     def _browse_input(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, tr("Select media file", "MediaTools"))
@@ -83,10 +99,11 @@ class _MediaFileDialog(QDialog):
             return False
         self.run_button.setEnabled(False)
         self.output.setPlainText(tr("Reading media streams...", "MediaTools"))
+        self._request_id += 1
         run_in_background(
             probe_media_file, path,
-            on_done=self._show_result,
-            on_error=self._show_error,
+            on_done=self._current(self._request_id, self._show_result),
+            on_error=self._current(self._request_id, self._show_error),
             pool=heavy_pool,
         )
         return True
@@ -298,6 +315,14 @@ class DuplicateFilesDialog(QDialog):
         self.output.setPlaceholderText(tr("Duplicate groups will appear here. Nothing is deleted.", "MediaTools"))
         layout.addWidget(self.output, 1)
         self.finished.connect(self.deleteLater)
+        # Changing the folder drops the scan in flight (its answer would
+        # describe the old folder) and lets the user scan again.
+        self._scan_id = 0
+        self.folder_edit.textChanged.connect(self._folder_changed)
+
+    def _folder_changed(self, _text: str) -> None:
+        self._scan_id += 1
+        self.scan_button.setEnabled(True)
 
     def _browse_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, tr("Select folder to scan", "MediaTools"))
@@ -311,9 +336,16 @@ class DuplicateFilesDialog(QDialog):
             return
         self.scan_button.setEnabled(False)
         self.output.setPlainText(tr("Scanning filenames and file contents...", "MediaTools"))
+        self._scan_id += 1
+        scan_id = self._scan_id
+
+        def only_latest(handler):
+            return lambda value: handler(value) if scan_id == self._scan_id else None
+
         run_in_background(
             find_duplicate_files, folder, self.recursive_check.isChecked(),
-            on_done=self._show_results, on_error=self._scan_failed, pool=heavy_pool,
+            on_done=only_latest(self._show_results),
+            on_error=only_latest(self._scan_failed), pool=heavy_pool,
         )
 
     def _show_results(self, result: dict) -> None:

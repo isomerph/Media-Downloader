@@ -315,6 +315,19 @@ class AppearanceManager(QObject):
             THEMES[name].clear()
             THEMES[name].update(palette)
 
+    def fast_preview(self) -> None:
+        """Instant, cheap preview: rewrite the palettes and repaint.
+
+        Custom-painted widgets read the palette while painting, so a plain
+        update() (about 5 ms) recolours them. Standard widgets still wait
+        for the stylesheet, which the dialog applies once the user pauses."""
+        self.refresh_palettes()
+        motion.reset_cache()
+        app = QApplication.instance()
+        if app is not None:
+            for widget in app.allWidgets():
+                widget.update()
+
     # -- window ---------------------------------------------------------------------
 
     def material(self) -> str:
@@ -390,7 +403,7 @@ class AppearanceDialog(ExpressiveDialog):
         self._busy = True
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
-        self._preview_timer.setInterval(140)
+        self._preview_timer.setInterval(700)
         self._preview_timer.timeout.connect(self.flush_preview)
         m = manager
         # The dialog is tall, so its content scrolls on small screens.
@@ -515,14 +528,20 @@ class AppearanceDialog(ExpressiveDialog):
         self._preview()
 
     def _preview(self) -> None:
-        """Restyling the whole app takes a moment, so a burst of clicks is merged into one."""
+        """Show the change at once with a cheap repaint, then restyle the whole
+        app (slow) only after the user has paused, merging a burst into one."""
+        self.manager.fast_preview()
         self._refresh_notes()
         self._preview_timer.start()
 
     def flush_preview(self) -> None:
         self._preview_timer.stop()
         window = self.manager.window
-        window._apply_theme(window.dark_mode)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            window._apply_theme(window.dark_mode)
+        finally:
+            QApplication.restoreOverrideCursor()
         self._refresh_notes()
 
     def _refresh_notes(self) -> None:

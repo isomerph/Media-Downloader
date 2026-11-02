@@ -143,6 +143,12 @@ def _macos_reduced_motion() -> bool:
     )
     return "1" in (result.stdout or "")
 
+def _gnome_animations_disabled(gsettings_output: str) -> bool:
+    """GNOME's "reduce motion" switch is `enable-animations` turned *off*.
+    An empty or unexpected answer (key missing, no gsettings) means not reduced."""
+    return (gsettings_output or "").strip().lower() == "false"
+
+
 def _linux_reduced_motion() -> bool:
     """Linux reduced-motion check via gsettings.
 
@@ -154,11 +160,11 @@ def _linux_reduced_motion() -> bool:
     try:
         result = subprocess.run(
             ["gsettings", "get",
-             "org.gnome.desktop.a11y.interface", "reduce-animation"],
+             "org.gnome.desktop.interface", "enable-animations"],
             capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=2,
         )
-        return "true" in (result.stdout or "").lower()
+        return _gnome_animations_disabled(result.stdout)
     except (OSError, subprocess.TimeoutExpired):
         return False
 

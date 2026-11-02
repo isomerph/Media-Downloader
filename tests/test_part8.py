@@ -402,9 +402,33 @@ class WindowTests(unittest.TestCase):
                 d.variant.setValue(variant)
             self.assertEqual(apply.call_count, 0)
             from PySide6.QtTest import QTest
-            QTest.qWait(300)
+            QTest.qWait(1000)
             self.assertEqual(apply.call_count, 1)
         d.reject()
+
+    def test_change_repaints_instantly_without_restyling(self):
+        from appearance import AppearanceDialog
+        from PySide6.QtWidgets import QApplication
+        d = AppearanceDialog(self.win.appearance, self.win)
+        self.addCleanup(d.deleteLater)
+        with patch.object(QApplication.instance(), "setStyleSheet") as sheet, \
+                patch.object(self.win.appearance, "fast_preview") as fast:
+            d.variant.setValue("vibrant")
+            self.assertEqual(fast.call_count, 1)     # immediate
+            self.assertEqual(sheet.call_count, 0)    # slow restyle is deferred
+        d.reject()
+
+    def test_unchanged_stylesheet_is_not_reapplied(self):
+        from PySide6.QtWidgets import QApplication
+        self.win._apply_theme(False)
+        with patch.object(QApplication.instance(), "setStyleSheet") as sheet:
+            self.win._apply_theme(False)
+            self.assertEqual(sheet.call_count, 0)
+            self.win.appearance.set("accent_source", "color")
+            self.win.appearance.set("accent_color", "#1A73E8")
+            self.win._apply_theme(False)
+            self.assertEqual(sheet.call_count, 1)
+        self.win.appearance.set("accent_source", "default")
 
     def test_dialog_save_keeps_and_reset_defaults(self):
         from appearance import AppearanceDialog, DEFAULTS

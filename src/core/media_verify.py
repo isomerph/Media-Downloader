@@ -282,8 +282,14 @@ def verify_media_file(path: str, abort_event: Optional[threading.Event] = None) 
 # Verification history, automatic rules, and reports
 # ---------------------------------------------------------------------------
 
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v", ".ts", ".wmv"}
-AUDIO_EXTENSIONS = {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma"}
+VIDEO_EXTENSIONS = {
+    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v", ".ts", ".wmv",
+    ".mpg", ".mpeg", ".3gp", ".3g2", ".ogv", ".mts", ".m2ts", ".asf", ".vob",
+}
+AUDIO_EXTENSIONS = {
+    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma",
+    ".aiff", ".aif", ".mka", ".ac3", ".amr", ".weba",
+}
 VERIFY_SCOPES = tuple(VERIFY_SCOPE_OPTIONS)
 VERIFICATION_HISTORY_LIMIT = 20
 VERIFICATION_STATUS_LABELS = {

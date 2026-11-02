@@ -3130,7 +3130,6 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 continue
             if self._watch_folder_seen.get(str(path)) == mtime:
                 continue
-            self._watch_folder_seen[str(path)] = mtime
             try:
                 # R-DoS: cap the read at 1 MB, same as the drop handler
                 # (url_drop_text_edit._read_text_file_safely). A 1 GB
@@ -3145,6 +3144,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 text = raw.decode("utf-8", errors="ignore")
             except OSError:
                 continue
+            self._watch_folder_seen[str(path)] = mtime
             links = [u.rstrip(").,;'\"") for u in WATCH_FOLDER_URL_RE.findall(text)]
             links = [u for u in links if u.startswith("http")]
             links = [u for u in links if normalize_url(u) not in self._ignored_urls]
@@ -3387,7 +3387,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         )
         if reply != QMessageBox.Yes:
             return
-        self._apply_export_payload(payload)
+        failed = self._apply_export_payload(payload)
+        if failed:
+            self._toast(
+                tr("Imported from {name}, but these parts could not be applied: {parts}. "
+                   "See the log for details.", "MainWindow").format(
+                    name=Path(path).name, parts=", ".join(failed),
+                ),
+                "warning",
+            )
+            return
         self._toast(
             tr("Imported everything from {name}.", "MainWindow").format(
                 name=Path(path).name,
@@ -3395,7 +3404,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             "success",
         )
 
-    def _apply_export_payload(self, payload: dict) -> None:
+    def _apply_export_payload(self, payload: dict) -> list:
         """Apply the sections of a comprehensive export. Each section
         is applied independently; if one fails the others still go
         through, and the failure is logged. This is deliberate - a
@@ -3406,6 +3415,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             validate_settings, save_download_profiles, save_cookie_profiles,
             save_url_rules, save_ignored_urls,
         )
+        failed: list = []
         # 1. Settings.
         try:
             current = self._current_settings_dict()
@@ -3414,6 +3424,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self._apply_window_level_settings(self.settings)
             self.log("Comprehensive import: settings applied.")
         except Exception as e:  # noqa: BLE001
+            failed.append(tr("settings", "MainWindow"))
             self.log(f"Comprehensive import: settings failed: {e}")
         # 2. Download profiles.
         try:
@@ -3422,8 +3433,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 self.log("Comprehensive import: download profiles applied.")
             else:
                 self.log("Comprehensive import: download profiles could not be saved.")
+                failed.append(tr("download profiles", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: download profiles failed: {e}")
+            failed.append(tr("download profiles", "MainWindow"))
         # 3. Cookie profiles.
         #
         # X2: preserve the local file_path when a profile with the same
@@ -3452,30 +3465,41 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 self.log("Comprehensive import: cookie profiles applied.")
             else:
                 self.log("Comprehensive import: cookie profiles could not be saved.")
+                failed.append(tr("cookie profiles", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: cookie profiles failed: {e}")
+            failed.append(tr("cookie profiles", "MainWindow"))
         # 4. URL rules.
         try:
             if save_url_rules(payload["url_rules"]):
                 self._url_rules = load_url_rules()
                 self._schedule_scan()
                 self.log("Comprehensive import: URL rules applied.")
+            else :
+                failed.append(tr("URL rules", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: URL rules failed: {e}")
+            failed.append(tr("URL rules", "MainWindow"))
         # 5. Site profiles.
         try:
             from core.site_profiles import save_site_profiles
             if save_site_profiles(payload["site_profiles"]):
                 self.log("Comprehensive import: site profiles applied.")
+            else :
+                failed.append(tr("site profiles", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: site profiles failed: {e}")
+            failed.append(tr("site profiles", "MainWindow"))
         # 6. Ignored URLs.
         try:
             if save_ignored_urls(payload["ignored_urls"]):
                 self._ignored_urls = set(load_ignored_urls())
                 self.log("Comprehensive import: ignored URLs applied.")
+            else :
+                failed.append(tr("ignored URLs", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: ignored URLs failed: {e}")
+            failed.append(tr("ignored URLs", "MainWindow"))
 
     # ------------------------------------------------------------------
     # Theming
@@ -3497,9 +3521,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             scale = float(self.settings.get("ui_font_scale", 100)) / 100.0
         except (TypeError, ValueError):
             scale = 1.0
-        QApplication.instance().setStyleSheet(
-            self.appearance.decorate(theme.build_stylesheet(name, scale))
-        )
+        qss = self.appearance.decorate(theme.build_stylesheet(name, scale))
+        if qss != getattr(self, "_applied_qss", None):
+            QApplication.instance().setStyleSheet(qss)
+            self._applied_qss = qss
         ui_kit.set_theme(name)
         self.appearance.apply_window(name)
         self.theme_btn.setText("\u2600  Light mode" if dark else "\U0001f319  Dark mode")
@@ -4605,7 +4630,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     if index >= 0:
                         combo.setCurrentIndex(index)
             else:
-                wanted_bitrate = float(format_intent.get("bitrate") or 0)
+                try:
+                    wanted_bitrate = float(format_intent.get("bitrate") or 0)
+                except (TypeError, ValueError):     # hand-edited / imported profile
+                    wanted_bitrate = 0.0
                 audio_formats = tab.check_result.get("audio_formats", [])
                 if wanted_bitrate and audio_formats:
                     nearest = min(audio_formats, key=lambda item: abs((item.get("abr") or 0) - wanted_bitrate))
@@ -5198,6 +5226,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 ]
         return options, str(folder), reserved_title
 
+    def _effective_base_folder(self, private: bool) -> Path:
+        """The download folder as it is *now* (a site profile may have just
+        changed the folder box), moved into the hidden subfolder when the
+        download is private."""
+        base = Path(self.folder_edit.text())
+        if private:
+            from core.utils import resolve_private_folder
+            base = resolve_private_folder(base)
+        return base
+
     def _resolve_standalone_folder(self, base_folder: Path, website: str,
                                     category_folder: str = "") -> Path:
         from core.download_service import resolve_standalone_folder
@@ -5338,7 +5376,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self._cancel_completion_action,
         )
 
+    def _completion_still_valid(self, action: str) -> bool:
+        """False when the countdown should be dropped: the user changed the
+        completion action, or new work arrived since the queue finished."""
+        current = str(self.settings.get("completion_action", "none") or "none").lower()
+        if current != action:
+            return False
+        return not any(
+            item.get("status") in ("Queued", "Downloading", "Verifying")
+            for item in self.queue_manager.queue_items.values()
+        )
+
     def _tick_completion_action(self) -> None:
+        if not self._completion_still_valid(self._completion_action_kind):
+            self._cancel_completion_action()
+            return
         self._completion_action_remaining -= 1
         if self._completion_action_remaining <= 0:
             self._completion_action_timer.stop()
@@ -5363,6 +5415,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         action = self._completion_action_kind
         self._completion_action_kind = ""
         if action not in ("sleep", "shutdown"):
+            return
+        if not self._completion_still_valid(action):
             return
         system = platform.system()
         try:
@@ -5903,20 +5957,21 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 # panel's *current* format for every entry in a
                 # playlist.
                 with self._site_profile_applied(url, tab):
+                    playlist_base = self._effective_base_folder(is_private)
                     if playlist_choice["mode"] == "video":
                         added += self._enqueue_selected_playlist_video(
-                            tab, result, base_folder, private=is_private,
+                            tab, result, playlist_base, private=is_private,
                             naming_template=playlist_choice.get("naming_template"),
                         )
                     elif playlist_choice["mode"] == "selected":
                         added += self._enqueue_selected_playlist_entries(
-                            tab, result, base_folder, private=is_private,
+                            tab, result, playlist_base, private=is_private,
                             selected_entries=playlist_choice.get("entries", []),
                             naming_template=playlist_choice.get("naming_template"),
                         )
                     else:
                         added += self._enqueue_playlist_group(
-                            tab, result, base_folder, private=is_private,
+                            tab, result, playlist_base, private=is_private,
                             selected_range=(playlist_choice["start"], playlist_choice["end"]),
                             naming_template=playlist_choice.get("naming_template"),
                         )
@@ -5937,7 +5992,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 # Read folder_edit inside the with-block: the site
                 # profile may have overridden the destination, and
                 # base_folder (the pre-loop snapshot) is stale.
-                effective_base = Path(self.folder_edit.text())
+                effective_base = self._effective_base_folder(is_private)
                 folder = self._resolve_standalone_folder(
                     effective_base, result.get("website", ""),
                     category_folder=category_folder,
@@ -6493,9 +6548,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         active_items = [item for item in items if item["status"] == "Downloading"]
         queued = sum(item["status"] == "Queued" for item in items)
         paused = sum(item["status"] == "Paused" for item in items)
-        active = len(active_items)
+        verifying = sum(item["status"] == "Verifying" for item in items)
+        # Verifying counts as active (the queue manager does too); only the
+        # progress average is limited to items that are actually downloading.
+        active = len(active_items) + verifying
         tracked = active + queued + paused
-        progress = int(sum(item.get("percentage", 0) for item in active_items) / active) if active else 0
+        progress = int(sum(item.get("percentage", 0) for item in active_items) / len(active_items)) if active_items else 0
         status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
             active=active, queued=queued, paused=paused,
         )
@@ -7566,7 +7624,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 # prompt.
                 self._force_exit = False
                 return
-
+        shutdown_saved = True
         try:
             drained = self.queue_manager.shutdown(graceful_timeout_ms=5000)
             if active and not drained:
@@ -7593,18 +7651,22 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                         "your changes from this session may not be there next time.", "MainWindow",
                     ).format(log_path=LOG_PATH),
                 )
-            self.queue_manager.save_state()
+            if not self.queue_manager.save_state():
+                logger.error("The queue state could not be saved on exit")
+                shutdown_saved = False
             backup_config()
         except Exception as e:  # noqa: BLE001
             logger.error(f"Error during shutdown: {e}")
-        # PART 2: record a clean exit so the next launch skips the
-        # crash-recovery dialog. Must run *after* save_state so a
-        # crash during save is still detected next launch.
-        try:
-            from core.persistence import mark_session_clean
-            mark_session_clean()
-        except Exception:  # noqa: BLE001
-            pass
+            shutdown_saved = False
+        # Record a clean exit so the next launch skips the crash-recovery
+        # dialog - but only when the save worked; after a failed save the
+        # stale queue file should still trigger recovery next time.
+        if shutdown_saved:
+            try:
+                from core.persistence import mark_session_clean
+                mark_session_clean()
+            except Exception:  # noqa: BLE001
+                pass
         super().closeEvent(event)
 
         # With a tray icon present, _setup_tray calls
@@ -7666,30 +7728,19 @@ def _cli_main(argv: list) -> int:
     scheduler = init_scheduler()
     manager = QueueManager(scheduler=scheduler)
     panel = OptionsPanel()
+    # The saved settings come first (as in the GUI); a profile, if any,
+    # is applied on top of them.
+    panel.apply_settings(settings)
 
     # Resolve the requested profile (id takes precedence over name).
-    profile = None
-    if args.profile_id.startswith("builtin:"):
-        profile = BUILTIN_DOWNLOAD_PROFILES.get(args.profile_id.split(":", 1)[1])
-    elif args.profile_id:
-        from core.persistence import load_download_profiles
-        profile = next(
-            (p for p in load_download_profiles() if p["id"] == args.profile_id),
-            None,
-        )
-    elif args.profile:
-        from core.persistence import load_download_profiles
-        needle = args.profile.casefold()
-        profile = next(
-            (p for p in load_download_profiles()
-             if p["name"].casefold() == needle),
-            None,
-        )
-        if profile is None:
-            for bp in BUILTIN_DOWNLOAD_PROFILES.values():
-                if bp["name"].casefold() == needle:
-                    profile = bp
-                    break
+    from core.cli import find_profile
+    from core.persistence import load_download_profiles
+    profile, profile_warning = find_profile(
+        args.profile_id, args.profile, load_download_profiles(),
+        BUILTIN_DOWNLOAD_PROFILES,
+    )
+    if profile_warning:
+        print(f"mdu: warning: {profile_warning}", file=sys.stderr)
     if profile:
         panel.apply_settings(profile.get("settings") or {})
 
@@ -7698,17 +7749,19 @@ def _cli_main(argv: list) -> int:
         or panel.current_settings_dict().get("folder")
         or settings.get("folder")
         or Path.home() / "Downloads"
-    )
+    ).expanduser()
+
+    # A dry run only reports; it must not create the folder.
+    if args.dry_run:
+        for url in accepted:
+            print(f"would queue: {url}")
+        return 0
+
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         print(f"mdu: cannot create folder {folder}: {e}", file=sys.stderr)
         return 2
-
-    if args.dry_run:
-        for url in accepted:
-            print(f"would queue: {url}")
-        return 0
 
     failures = []
 
@@ -7723,8 +7776,19 @@ def _cli_main(argv: list) -> int:
     manager.history_entry.connect(on_history)
     manager.queue_complete.connect(app.quit)
 
+    timed_out = []
+
+    def on_timeout():
+        # Cancel what is left so nothing keeps running (or half-writing
+        # files) after we report; the short delay lets cancels settle.
+        timed_out.append(True)
+        print("mdu: timeout reached; cancelling the remaining downloads",
+              file=sys.stderr)
+        manager.cancel_all()
+        QTimer.singleShot(3000, app.quit)
+
     if args.timeout > 0:
-        QTimer.singleShot(args.timeout * 1000, app.quit)
+        QTimer.singleShot(args.timeout * 1000, on_timeout)
 
     base_outtmpl = panel.current_outtmpl()
     retry_policy = panel.retry_policy()
@@ -7809,7 +7873,8 @@ def _cli_main(argv: list) -> int:
             print(f"queued: {url}", file=sys.stderr)
 
     app.exec()
-    return 0 if not failures else 1
+    from core.cli import exit_code
+    return exit_code(failures, bool(timed_out))
 
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.

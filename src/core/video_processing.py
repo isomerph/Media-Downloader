@@ -36,6 +36,7 @@ if it's moved.
 """
 
 from dataclasses import dataclass, field, replace as dataclass_replace
+import glob
 import json
 import os
 import re
@@ -43,6 +44,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -339,6 +341,12 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
         info["fps"] = None
 
     info["has_audio"] = audio_stream is not None
+    try:
+        info["audio_bitrate_kbps"] = (
+            int(int((audio_stream or {}).get("bit_rate") or 0) / 1000) or None
+        )
+    except (TypeError, ValueError):
+        info["audio_bitrate_kbps"] = None
     return info
 
 
@@ -783,7 +791,12 @@ def build_encoder_args(options: VideoProcessingOptions,
         args.extend(["-preset", preset])
 
     # Encoder-specific quality knobs.
-    if encoder.startswith("libx26"):
+    bitrate_mode = bool(options.quality_mode == "bitrate" and options.bitrate_kbps)
+    if bitrate_mode and encoder in ("libx264", "libx265", "libvpx-vp9", "libsvtav1"):
+        # The user asked for a bitrate: honour it instead of falling through
+        # to the CRF branches below (which ignored it).
+        args.extend(["-b:v", f"{int(options.bitrate_kbps)}k"])
+    elif encoder.startswith("libx26"):
         # libx264 / libx265: CRF is the natural quality knob.
         if pass_num == 1:
             args.extend(["-crf", str(options.crf or 23)])
@@ -845,16 +858,21 @@ def build_encoder_args(options: VideoProcessingOptions,
 
     # -- 38: size-targeted bitrate. When the user sets a target file
     # size, we compute the required bitrate from the duration, falling
-    # back to the estimator if the source duration is unknown. Audio
-    # is copied, so no audio bitrate is subtracted - that would
-    # under-shoot the target.
+    # back to the estimator if the source duration is unknown. The copied
+    # audio's bitrate and container overhead are subtracted below.
     if options.quality_mode == "size" and options.target_size_mb:
         duration = source_info.get("duration")
         if duration and duration > 0:
             # target_bits / duration = bitrate; convert to kbit/s.
+            # The audio is copied, but it still takes bytes: take its bitrate
+            # (128 kbps when unknown) and ~2% container overhead off the
+            # budget, or the file overshoots the target.
+            audio_kbps = 0
+            if source_info.get("has_audio"):
+                audio_kbps = source_info.get("audio_bitrate_kbps") or 128
             kbps = int(
-                (options.target_size_mb * 8 * 1024 * 1024) / duration / 1000
-            )
+                (options.target_size_mb * 8 * 1024 * 1024 * 0.98) / duration / 1000
+            ) - audio_kbps
             kbps = max(50, kbps)
             # V1 fix: the previous code deleted "-crf" from args here,
             # which then made the cleanup loop below (which strips
@@ -956,8 +974,12 @@ def build_ffmpeg_args(options: VideoProcessingOptions,
         elif options.split_mode == "size" and options.split_size_mb:
             # -fs is in bytes. Segment boundaries snap to the nearest
             # keyframe, so actual file sizes may differ slightly.
-            size_bytes = int(options.split_size_mb) * 1024 * 1024
-            args.extend(["-fs", str(size_bytes)])
+            # ffmpeg has no per-segment size option (-fs is a limit on the
+            # whole output and silently truncates it), so the piece length
+            # is derived from the estimated bitrate instead.
+            seconds = size_split_seconds(options, source_info)
+            if seconds:
+                args.extend(["-segment_time", str(seconds)])
 
     # Pass 1 target is /dev/null, already appended above. Only append
     # the real destination for single-pass and pass 2.
@@ -969,6 +991,43 @@ def build_ffmpeg_args(options: VideoProcessingOptions,
 def _null_device() -> str:
     """The OS's null device. Windows: "NUL" (no /). POSIX: "/dev/null"."""
     return "NUL" if os.name == "nt" else "/dev/null"
+
+
+def size_split_seconds(options: VideoProcessingOptions,
+                       source_info: Optional[dict]) -> Optional[int]:
+    """Piece length (seconds) that keeps each split piece under
+    `split_size_mb`, or None when the duration is unknown.
+
+    Based on the estimated output size with a 10% safety margin; pieces are
+    cut at keyframes, so they are close to - not exactly - the target. With
+    None the muxer writes a single piece, which loses nothing."""
+    if not options.split_size_mb or not source_info:
+        return None
+    duration = source_info.get("duration")
+    total_mb = estimate_output_size_mb(options, source_info)
+    if not duration or duration <= 0 or not total_mb or total_mb <= 0:
+        return None
+    seconds = duration * float(options.split_size_mb) / total_mb * 0.9
+    return max(1, int(seconds))
+
+
+def discover_segments(pattern_path, started_at: float) -> List[str]:
+    """Files a segment run produced, in order.
+
+    Handles any %0Nd width and file names containing glob characters such
+    as [ ] ; files written before `started_at` (left over from an earlier
+    run into the same folder) are not reported."""
+    pattern = Path(pattern_path)
+    parts = re.split(r"%0\d+d", pattern.name)
+    wildcard = "*".join(glob.escape(part) for part in parts)
+    found = []
+    for path in sorted(pattern.parent.glob(wildcard)):
+        try:
+            if path.stat().st_mtime >= started_at - 2.0:    # 2 s: coarse filesystem clocks
+                found.append(str(path))
+        except OSError:
+            continue
+    return found
 
 
 def build_segment_pattern(output_path: str) -> str:
@@ -1089,6 +1148,7 @@ def run_video_processing(options: VideoProcessingOptions,
         actual_output = temp_output
 
     # Split mode replaces the destination with a pattern.
+    run_started = time.time()
     if working.split_mode != "none":
         actual_output = Path(build_segment_pattern(str(actual_output)))
 
@@ -1173,12 +1233,7 @@ def run_video_processing(options: VideoProcessingOptions,
         # Discover produced files (split mode: glob the pattern).
         outputs = [str(output_p)]
         if working.split_mode != "none":
-            pattern_dir = actual_output.parent
-            pattern_stem = actual_output.stem.replace("%03d", "*")
-            produced = sorted(pattern_dir.glob(
-                f"{pattern_stem}{actual_output.suffix}"
-            ))
-            outputs = [str(p) for p in produced]
+            outputs = discover_segments(actual_output, run_started)
 
         return {
             "ok": True, "aborted": False, "error": "",

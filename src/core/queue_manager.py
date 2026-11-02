@@ -3474,8 +3474,9 @@ class QueueManager :
     # Persistence (state save/restore across app restarts)
     # ==================================================================
 
-    def save_state(self) -> None:
-        save_queue_state(self.queue_items, self.pending_ids)
+    def save_state(self) -> bool:
+        """Write the queue file; False when it could not be written."""
+        return bool(save_queue_state(self.queue_items, self.pending_ids))
 
     @staticmethod
     def load_saved_state() -> Optional[dict]:
@@ -3557,7 +3558,7 @@ class QueueManager :
                 skipped += 1
                 continue
             try:
-                if saved["status"] in ("Queued", "Paused", "Downloading"):
+                if saved["status"] in ("Queued", "Paused", "Downloading", "Verifying"):
                     options = self._restore_option_types(dict(saved["options"]))
                     # Reverse of persistence._json_safe_options: a saved
                     # "clip_range" dict is turned back into the same shape

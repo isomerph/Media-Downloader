@@ -168,6 +168,6 @@ def write_metadata_copies(sources: list, output_folder: str, metadata: dict,
                 preserve_metadata=preserve_metadata,
             )
             results.append({"source": str(source_path), "status": "written", "path": str(candidate)})
-        except (OSError, RuntimeError, ValueError) as error:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:   # incl. TimeoutExpired
             results.append({"source": str(source_path), "status": "failed", "path": str(candidate), "error": str(error)})
     return results

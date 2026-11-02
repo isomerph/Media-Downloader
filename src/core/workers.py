@@ -221,6 +221,25 @@ _burn_subtitles_lock = threading.Lock()
 _burn_subtitles_installed = False
 
 
+def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) -> list:
+    """ffmpeg command that burns `subtitle` into `video`.
+
+    The streams are mapped explicitly: without -map, ffmpeg keeps only one
+    audio stream, so alternate-language tracks were silently dropped when
+    the burned file replaced the original."""
+    # ffmpeg's filter parser treats ":" as an option separator and
+    # backslashes as escapes; forward slashes are safe on Windows too.
+    sub_for_filter = str(subtitle).replace("\\", "/").replace(":", "\\:")
+    return [
+        ffmpeg, "-y", "-i", str(video),
+        "-map", "0:v:0", "-map", "0:a?",
+        "-vf", f"subtitles='{sub_for_filter}'",
+        "-c:a", "copy", "-c:v", "libx264",
+        "-preset", "fast", "-crf", "18",
+        str(output),
+    ]
+
+
 def _install_burn_subtitles_pp() -> None:
     """Register the BurnSubtitles postprocessor with yt-dlp.
 
@@ -283,17 +302,7 @@ def _install_burn_subtitles_pp() -> None:
                 return [], info
 
             burned = video.with_name(f"{video.stem}.burned{video.suffix}")
-            # ffmpeg's filter parser treats ":" as an option separator
-            # and backslashes as escapes; forward slashes are safe on
-            # Windows too, so normalize and escape colons.
-            sub_for_filter = str(sub).replace("\\", "/").replace(":", "\\:")
-            cmd = [
-                ffmpeg, "-y", "-i", str(video),
-                "-vf", f"subtitles='{sub_for_filter}'",
-                "-c:a", "copy", "-c:v", "libx264",
-                "-preset", "fast", "-crf", "18",
-                str(burned),
-            ]
+            cmd = burn_subtitles_command(ffmpeg, video, sub, burned)
             try:
                 result = subprocess.run(
                     cmd, capture_output=True, text=True,
@@ -302,6 +311,10 @@ def _install_burn_subtitles_pp() -> None:
                 )
             except (OSError, subprocess.TimeoutExpired) as e:
                 self.report_error(f"BurnSubtitles: {e}")
+                try:
+                    burned.unlink(missing_ok=True)   # partial output
+                except OSError:
+                    pass
                 return [], info
 
             if result.returncode != 0:

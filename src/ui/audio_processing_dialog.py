@@ -445,15 +445,8 @@ class AudioProcessingDialog(QDialog):
         src = self._current_files[self._current_index]
         out_folder = self._current_out
         if out_folder:
-            candidate = Path(out_folder) / Path(src).name
-            counter = 1
-            while candidate.name.lower() in self._used_output_names:
-                candidate = Path(out_folder) / (
-                    f"{Path(src).stem}_{counter}{Path(src).suffix}"
-                )
-                counter += 1
-            self._used_output_names.add(candidate.name.lower())
-            dst = str(candidate)
+            from core.output_paths import unique_output_path
+            dst = str(unique_output_path(out_folder, src, self._used_output_names))
         else:
             dst = src  # in-place (temp file + atomic rename inside runner)
         self.progress.setValue(0)
@@ -546,7 +539,11 @@ class AudioProcessingDialog(QDialog):
     # Close behaviour
     # ------------------------------------------------------------------
 
-    def closeEvent(self, event) -> None:
+    def reject(self) -> None:
+        """Escape, the window's X and Close all end up here (QDialog.closeEvent
+        calls reject), so cancelling a running batch is handled in one place.
+        Before, only the X button set the abort flag; Escape hid the dialog
+        and left the FFmpeg worker running."""
         if self._running and self._abort_event is not None:
             reply = QMessageBox.question(
                 self, tr("Processing in progress", "AudioProcessing"),
@@ -554,7 +551,6 @@ class AudioProcessingDialog(QDialog):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
-                event.ignore()
                 return
             self._abort_event.set()
-        super().closeEvent(event)
+        super().reject()

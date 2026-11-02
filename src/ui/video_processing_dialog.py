@@ -1,4 +1,5 @@
 """VideoProcessingDialog: Qt widget layer for core.video_processing."""
+import os
 import threading
 from pathlib import Path
 from typing import Optional
@@ -27,6 +28,8 @@ from core.video_processing import (
     run_video_processing,
 )
 from core.i18n import tr
+from core.workers import heavy_pool
+from ui.qt_bridge import run_in_background
 
 
 class _DialogSignals(QObject):
@@ -62,6 +65,10 @@ class VideoProcessingDialog(QDialog):
         self._abort_event: Optional[threading.Event] = None
         self._running = False
         self._available_encoders: dict = {}
+        # ffprobe results by (path, mtime, size): probing is slow for big or
+        # network files, so each file is read once, off the UI thread.
+        self._probe_cache: dict = {}
+        self._probe_pending: set = set()
         self._build()
         self._signals.progress.connect(self.progress.setValue)
         self._signals.done.connect(self._on_file_done)
@@ -447,17 +454,61 @@ class VideoProcessingDialog(QDialog):
         self.split_seconds_spin.setEnabled(mode == "time")
         self.split_mb_spin.setEnabled(mode == "size")
 
+    @staticmethod
+    def _probe_key(path: str):
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        return (path, stat.st_mtime_ns, stat.st_size)
+
+    def _cached_info(self, path: str) -> Optional[dict]:
+        key = self._probe_key(path)
+        return self._probe_cache.get(key) if key else None
+
+    def _info_blocking(self, path: str) -> dict:
+        """Probe info for `path`, from the cache when possible. Only used at
+        the moment the user presses Start, never while they edit options."""
+        info = self._cached_info(path)
+        if info is None:
+            info = probe_video_info(path, timeout=10)
+            key = self._probe_key(path)
+            if key:
+                self._probe_cache[key] = info
+        return info
+
+    def _request_probe(self, path: str) -> None:
+        """Probe `path` in the background, then refresh the estimate."""
+        key = self._probe_key(path)
+        if key is None or key in self._probe_cache or key in self._probe_pending:
+            return
+        self._probe_pending.add(key)
+
+        def done(info) -> None:
+            self._probe_pending.discard(key)
+            self._probe_cache[key] = info or {}
+            if self._files and self._files[0] == path:
+                self._refresh_estimate()
+
+        def failed(_message) -> None:
+            self._probe_pending.discard(key)
+            self._probe_cache[key] = {}
+
+        run_in_background(probe_video_info, path, 10, on_done=done, on_error=failed, pool=heavy_pool)
+
     def _refresh_estimate(self) -> None:
         """Update the "estimated output size" hint. Uses the first
         selected file's metadata for the source; in a batch the label
-        is just approximate."""
+        says so. Never blocks: an unread file is probed in the background
+        and the label refreshes when the answer arrives."""
         if not self._files:
             self.estimate_label.setText("")
             return
-        try:
-            info = probe_video_info(self._files[0], timeout=10)
-        except Exception:  # noqa: BLE001
-            self.estimate_label.setText("")
+        first = self._files[0]
+        info = self._cached_info(first)
+        if info is None:
+            self.estimate_label.setText(tr("Estimated output size: reading file...", "VideoProcessing"))
+            self._request_probe(first)
             return
         if not info:
             self.estimate_label.setText("")
@@ -467,6 +518,11 @@ class VideoProcessingDialog(QDialog):
         if size_mb is None:
             self.estimate_label.setText(
                 tr("Estimated output size: unknown", "VideoProcessing"),
+            )
+        elif len(self._files) > 1:
+            self.estimate_label.setText(
+                tr("Estimated output size: ~{n:.1f} MB (based on the first file)",
+                   "VideoProcessing").format(n=size_mb),
             )
         else:
             self.estimate_label.setText(
@@ -640,12 +696,17 @@ class VideoProcessingDialog(QDialog):
             return
 
         # Item 40: warn about quality loss when a re-encode will occur.
-        # Check the first file only - if a batch mixes pre-encode and
-        # copy-eligible sources, the warning still applies.
-        first_info = probe_video_info(self._files[0], timeout=10)
-        if first_info and not can_stream_copy(opts, first_info):
-            if not self._confirm_quality_loss(opts):
-                return
+        # Every file is checked: a batch can mix sources that could be copied
+        # with ones that must be re-encoded, and the later ones lose quality
+        # too. Probe results are cached, so this is quick after the estimate.
+        needs_reencode = False
+        for path in self._files:
+            info = self._info_blocking(path)
+            if info and not can_stream_copy(opts, info):
+                needs_reencode = True
+                break
+        if needs_reencode and not self._confirm_quality_loss(opts):
+            return
 
         # Item 41: hard confirmation for interpolation.
         if opts.interpolate_to_fps:
@@ -725,15 +786,10 @@ class VideoProcessingDialog(QDialog):
         starting a real ffmpeg subprocess."""
         if not self._current_out:
             return src
-        candidate = Path(self._current_out) / Path(src).name
-        counter = 1
-        while candidate.name.lower() in self._used_output_names:
-            candidate = Path(self._current_out) / (
-                f"{Path(src).stem}_{counter}{Path(src).suffix}"
-            )
-            counter += 1
-        self._used_output_names.add(candidate.name.lower())
-        return str(candidate)
+        from core.output_paths import unique_output_path
+        return str(unique_output_path(
+            self._current_out, src, self._used_output_names,
+        ))
 
     def _next_file(self) -> None:
         if self._abort_event is not None and self._abort_event.is_set():
@@ -846,7 +902,11 @@ class VideoProcessingDialog(QDialog):
     # Close behaviour
     # ------------------------------------------------------------------
 
-    def closeEvent(self, event) -> None:
+    def reject(self) -> None:
+        """Escape, the window's X and Close all end up here (QDialog.closeEvent
+        calls reject), so cancelling a running batch is handled in one place.
+        Before, only the X button set the abort flag; Escape hid the dialog
+        and left the FFmpeg worker running."""
         if self._running and self._abort_event is not None:
             reply = QMessageBox.question(
                 self, tr("Processing in progress", "VideoProcessing"),
@@ -854,7 +914,6 @@ class VideoProcessingDialog(QDialog):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
-                event.ignore()
                 return
             self._abort_event.set()
-        super().closeEvent(event)
+        super().reject()
