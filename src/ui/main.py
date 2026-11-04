@@ -3428,7 +3428,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.log(f"Comprehensive import: settings failed: {e}")
         # 2. Download profiles.
         try:
-            if save_download_profiles(payload["download_profiles"]):
+            # BUG-50: merge by id instead of replacing the whole list, so
+            # a file without this section (or with an empty one) can't wipe
+            # the profiles you already have.
+            from core.comprehensive_export import merge_download_profiles
+            from core.persistence import load_download_profiles as _load_profiles
+            if save_download_profiles(merge_download_profiles(
+                    _load_profiles(), payload.get("download_profiles"))):
                 self._refresh_download_profile_combo()
                 self.log("Comprehensive import: download profiles applied.")
             else:
@@ -3500,6 +3506,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         except Exception as e:  # noqa: BLE001
             self.log(f"Comprehensive import: ignored URLs failed: {e}")
             failed.append(tr("ignored URLs", "MainWindow"))
+        return failed
 
     # ------------------------------------------------------------------
     # Theming

@@ -5,6 +5,7 @@ Pure JSON I/O - no UI toolkit dependency.
 import re
 import json
 import logging
+import math
 import os
 import shutil
 import time
@@ -205,6 +206,9 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
     # user configured. Exporting it would hand command execution to
     # whoever receives the file; strip and re-confirm on import.
     "post_download_command",
+    # BUG-43: free-form yt-dlp flags can carry --username/--password,
+    # Authorization headers or a proxy URL with credentials.
+    "raw_ydl_options",
 })
 
 
@@ -222,6 +226,8 @@ _EXPORT_STRIP_EXTRA_KEYS = frozenset({
     "folder",
     "download_archive_path",
     "source_address",
+    # BUG-43: usually C:\\Users\\<name>\\... on Windows.
+    "watch_folder_path",
 })
 
 
@@ -454,7 +460,8 @@ def load_history() -> list:
     try:
         with open(HISTORY_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, list) else []
+        # Keep only dict entries so one stray string/null doesn't break readers.
+        return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
 
@@ -502,6 +509,9 @@ def save_url_rules(rules: dict) -> bool:
 # JSON-safe options for queue state (full) and history (whitelisted)
 # ======================================================================
 
+_unsafe_option_warned: set = set()
+
+
 def _json_safe_options(options: dict, item_title: str = "", item_id: str = "") -> dict:
     safe = {}
     for key, value in options.items():
@@ -537,6 +547,19 @@ def _json_safe_options(options: dict, item_title: str = "", item_id: str = "") -
                 safe_pps.append(pp)
             safe[key] = safe_pps
         else:
+            # BUG-42: callables/objects (from --match-filters, --retry-sleep,
+            # --dateafter ...) are not JSON. Drop just that key instead of
+            # letting json.dump fail for the whole queue file.
+            try:
+                json.dumps(value)
+            except (TypeError, ValueError, OverflowError):
+                if (item_id, key) not in _unsafe_option_warned:
+                    _unsafe_option_warned.add((item_id, key))
+                    logger.warning(
+                        f"Option '{key}' for '{item_title or 'item'}' can't be saved "
+                        "to the queue file and will be missing if the item is resumed."
+                    )
+                continue
             safe[key] = value
     return safe
 
@@ -902,7 +925,13 @@ def _normalize_stats(raw: Any) -> dict:
     for key in ("total_downloads", "successful", "failed",
                 "total_bytes", "total_time"):
         value = raw.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
+        if isinstance(value, bool):
+            continue
+        if key == "total_time":
+            # update_stats adds float durations, so a float is valid here.
+            if isinstance(value, (int, float)) and math.isfinite(value) and value >= 0:
+                result[key] = value
+        elif isinstance(value, int):
             result[key] = value
     for key in ("by_website", "by_format"):
         value = raw.get(key)
@@ -1104,8 +1133,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     _contrast = raw.get("accent_contrast", (base or {}).get("accent_contrast", 0.0))
     try:
         validated["accent_contrast"] = max(0.0, min(1.0, float(_contrast)))
-    except (TypeError, ValueError):
-        validated["accent_contrast"] = 0.0
+    except (TypeError, ValueError, OverflowError):
+        try:
+            validated["accent_contrast"] = max(0.0, min(1.0, float((base or {}).get("accent_contrast", 0.0))))
+        except (TypeError, ValueError, OverflowError):
+            validated["accent_contrast"] = 0.0
     validated["window_material"] = _enum_field(raw, base, "window_material", ("none", "mica", "mica_alt", "acrylic"), "none")
     validated["fx_titlebar"] = _bool_field(raw, base, "fx_titlebar", True)
     validated["fx_theme_fade"] = _bool_field(raw, base, "fx_theme_fade", True)
@@ -1137,6 +1169,10 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     _raw_close = raw.get("close_behavior")
     if _raw_close in _close_choices:
         validated["close_behavior"] = _raw_close
+    elif "minimize_to_tray" not in raw and (base or {}).get("close_behavior") in _close_choices:
+        # Partial update that mentions neither key: keep the base value
+        # instead of collapsing tray_if_active into tray_always.
+        validated["close_behavior"] = base["close_behavior"]
     else:
         # No close_behavior field in the file (or an invalid value) -
         # derive from the legacy boolean so the migration is lossless.
@@ -1196,7 +1232,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
                 start = str(entry.get("start", "")).strip()
                 end = str(entry.get("end", "")).strip()
                 limit = int(entry.get("limit_kbps", 0))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             from core.bandwidth_schedule import _HHMM_RE as _SCHED_RE
             if not _SCHED_RE.match(start) or not _SCHED_RE.match(end):
@@ -1209,7 +1245,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["bandwidth_schedules"] = clean_schedules
 
     # Phase 5 item 2: per-site speed overrides. Dict of {host: kbps|None}.
-    # None means "explicitly unlimited" for that host. Host strings are
+    # None (like a missing host) means "inherit"; use 0 for unlimited. Host strings are
     # lowercased; invalid values are dropped.
     raw_site_limits = _raw_or_fallback(
         raw, base, "per_site_speed_limits", {},
@@ -1227,7 +1263,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
                 continue
             try:
                 kbps = int(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if kbps >= 0:
                 clean_site_limits[host] = kbps
@@ -1253,7 +1289,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
                 continue
             try:
                 delay_ms = int(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if delay_ms >= 0:
                 clean_site_delays[host] = delay_ms

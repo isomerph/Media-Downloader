@@ -74,7 +74,7 @@ def current_schedule(schedules: list,
             continue
         try:
             kbps = int(raw.get("limit_kbps", 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if kbps <= 0:
             return True, None
@@ -121,7 +121,7 @@ def per_site_request_delay(url: str, per_site_delays: dict) -> Tuple[bool, Optio
             continue
         try:
             delay_ms = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if delay_ms <= 0:
             return True, 0
@@ -164,7 +164,7 @@ def per_site_limit(url: str, per_site_limits: dict) -> Tuple[bool, Optional[int]
             continue
         try:
             kbps = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if kbps <= 0:
             return True, None

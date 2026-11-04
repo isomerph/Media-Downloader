@@ -43,7 +43,7 @@ from core.persistence import (
     logger,  # reused so the delete-failure warning lands in the same log file
 )
 from core.i18n import tr
-import ui.ui_kit
+import ui_kit
 
 
 def _muted(text: str = "") -> QLabel:
@@ -264,7 +264,7 @@ class DependencyDialog(QDialog):
         self._rows_widget.setUpdatesEnabled(False)
 
         any_required_missing = False
-        palette = ui.ui_kit.palette()
+        palette = ui_kit.palette()
         for result in results:
             if result.get("skipped"):
                 icon, status_text, color = "\u2014", "Not run", palette["muted"]

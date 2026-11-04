@@ -544,7 +544,7 @@ BUILTIN_DOWNLOAD_PROFILES = {
     },
 
     "podcast_mono": {
-        "name": "Podcast Mono (-16 LUFS template)",
+        "name": "Podcast (MP3 128 kbps)",
         "settings": {
             "media_type": "audio",
             "audio_format": "MP3",

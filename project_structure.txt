@@ -28,6 +28,7 @@
 |   |   +-- media_metadata.py
 |   |   +-- media_probe.py
 |   |   +-- media_verify.py
+|   |   +-- output_paths.py
 |   |   +-- persistence.py
 |   |   +-- playlist_selection.py
 |   |   +-- queue_manager.py
@@ -81,10 +82,11 @@
 |   |   +-- url_drop_text_edit.py
 |   |   +-- video_processing_dialog.py
 |   |   +-- video_tab.py
-|   +-- media_tools.py
 +-- tests
 |   +-- _qt_test_setup.py
 |   +-- test_audio_processing.py
+|   +-- test_audit_fixes.py
+|   +-- test_bug_fixes.py
 |   +-- test_cookie_security.py
 |   +-- test_core_has_no_qt.py
 |   +-- test_icons.py

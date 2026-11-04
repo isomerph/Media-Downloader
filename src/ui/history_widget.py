@@ -71,6 +71,8 @@ def _entry_status_display(entry: dict) -> str:
         if category:
             from core.error_display import translated_error_title
             title = translated_error_title(category)
+            if not title:
+                return tr("Failed", "HistoryWidget")
             return tr("Failed: {title}", "HistoryWidget").format(title=title)
         return tr("Failed", "HistoryWidget")
     return status or tr("Unknown", "HistoryWidget")
@@ -708,7 +710,7 @@ class HistoryWidget(QWidget):
         if not rows:
             QMessageBox.information(self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget"))
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export history", "download_history.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export history", "HistoryWidget"), "download_history.csv", "CSV (*.csv)")
         if not path:
             return
         fields = ["date", "title", "website", "size", "format", "status", "folder", "url"]

@@ -48,7 +48,9 @@ def _versions_text() -> str:
         lines.append("yt-dlp: unavailable")
     try:
         from core.utils import find_ffmpeg
-        lines.append(f"FFmpeg: {find_ffmpeg() or 'not found'}")
+        _ff = find_ffmpeg()
+        # File name only: the full path usually contains the user name.
+        lines.append(f"FFmpeg: {os.path.basename(_ff) if _ff else 'not found'}")
     except Exception:
         lines.append("FFmpeg: unavailable")
     return "\n".join(lines) + "\n"

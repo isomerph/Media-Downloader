@@ -1,3 +1,4 @@
+import logging
 import threading
 from typing import Any, Callable, List
 
@@ -32,4 +33,6 @@ class Event:
             try:
                 fn(*args)
             except Exception:  # noqa: BLE001
-                pass
+                # A broken listener must not stop the others, but it
+                # shouldn't be invisible either.
+                logging.getLogger(__name__).exception("Event listener %r failed", fn)

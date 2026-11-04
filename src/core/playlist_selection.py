@@ -58,7 +58,10 @@ def duration_text(seconds: Optional[float]) -> str:
     """'3:05' or '1:02:03'; 'Unknown' when seconds is None."""
     if seconds is None:
         return tr("Unknown", "Dialogs")
-    total = int(seconds)
+    try:
+        total = int(seconds)
+    except (OverflowError, ValueError, TypeError):
+        return tr("Unknown", "Dialogs")
     hours, remainder = divmod(total, 3600)
     minutes, secs = divmod(remainder, 60)
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"

@@ -1127,6 +1127,12 @@ def run_video_processing(options: VideoProcessingOptions,
         and working.video_codec in ("h264", "h265")
     ):
         new_output = output_p.with_suffix(".mkv")
+        # BUG-47: the caller picked a free .webm name, not a free .mkv
+        # one; ffmpeg runs with -y, so an existing file would be replaced.
+        _counter = 1
+        while new_output.exists() and new_output.resolve() != input_p.resolve():
+            new_output = output_p.with_name(f"{output_p.stem} ({_counter}).mkv")
+            _counter += 1
         notes.append(
             f"WebM can't hold {working.video_codec.upper()}; "
             f"writing to {new_output.name} instead."

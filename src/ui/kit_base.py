@@ -19,7 +19,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QPushButton, QTabBar, QToolButton, QWidget
 
 import core.design_tokens
-from ui.motion import Tween, duration, reduced
+from motion import Tween, duration, reduced
 
 STATE = core.design_tokens.STATE_OPACITY
 

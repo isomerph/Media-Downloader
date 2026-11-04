@@ -229,7 +229,9 @@ def apply(app: QApplication, name: str) -> None:
 def main(argv) -> int:
     app = QApplication(argv)
     from kit_base import ButtonEffects
+    from surfaces import install_menu_style
     ButtonEffects.install(app)
+    install_menu_style(app)
     window = Gallery()
     apply(app, "light")
     window.show()

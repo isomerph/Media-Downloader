@@ -121,7 +121,6 @@ def write_metadata_copy(source: str, destination: str, metadata: dict,
     command = [
         executable, "-hide_banner", "-y" if replace_existing else "-n",
         "-i", source, "-map", "0", "-map_metadata", metadata_map,
-        "-map_metadata:s", f"{metadata_map}:s" if preserve_metadata else "-1",
         "-map_chapters", metadata_map, "-c", "copy",
     ]
     command.extend(

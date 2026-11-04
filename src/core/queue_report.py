@@ -63,7 +63,7 @@ def _csv_safe_cell(value):
     """
     if not isinstance(value, str) or not value:
         return value
-    if value[0] in _CSV_FORMULA_PREFIXES:
+    if value[0] in _CSV_FORMULA_PREFIXES or value[0] in "\t\r":
         return "'" + value
     return value
 

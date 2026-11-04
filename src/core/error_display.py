@@ -80,7 +80,17 @@ def translated_error_text(error_info: dict) -> tuple:
     translated = translations.get(error_info.get("category", ""))
     if translated:
         return translated
-    return error_info["title"], error_info["suggestion"]
+    # BUG-51: categories without a translation entry (timeout, rate_limit,
+    # http, fragment, drm, age_restricted, expired_url, postprocessing)
+    # used to come back as an empty title, giving "Failed: " in History.
+    title = error_info.get("title") or ""
+    suggestion = error_info.get("suggestion") or ""
+    if not title:
+        from core.constants import ERROR_CATEGORIES
+        entry = ERROR_CATEGORIES.get(error_info.get("category", ""), {})
+        title = entry.get("title", "")
+        suggestion = suggestion or entry.get("suggestion", "")
+    return title, suggestion
 
 
 def translated_error_title(category: str, fallback_title: str = "") -> str:

@@ -301,7 +301,7 @@ def _stream_bit_depth(stream: dict) -> str:
     match = re.search(r"(?:p|le|be)(10|12|14|16)(?:le|be)?$", pixel_format)
     if match:
         return match.group(1)
-    if pixel_format.startswith(("yuv420p", "yuv422p", "yuv444p", "nv12", "rgb")):
+    if pixel_format.startswith(("yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p", "nv12", "rgb")):
         return "8"
     return ""
 

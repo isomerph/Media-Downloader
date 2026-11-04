@@ -60,6 +60,9 @@ _VIDEO_CONTAINERS = frozenset({
     ".wmv", ".ts", ".ogv", ".mpg", ".mpeg", ".3gp",
 })
 
+# BUG-46: audio containers that can carry an attached cover picture.
+_COVER_ART_CONTAINERS = frozenset({".mp3", ".m4a", ".flac"})
+
 def _default_encoder_args(output_path: str) -> list:
     ext = Path(output_path).suffix.lower()
     return list(_EXT_ENCODER.get(ext, ["-c:a", "aac", "-b:a", "192k"]))
@@ -540,6 +543,16 @@ def build_ffmpeg_args(options: AudioProcessingOptions,
         ext = Path(output_path).suffix.lower()
         if ext in _VIDEO_CONTAINERS:
             args.extend(["-c:v", "copy"])
+        elif (ext in _COVER_ART_CONTAINERS
+              and Path(str(input_path)).suffix.lower() not in _VIDEO_CONTAINERS):
+            # BUG-46: an audio input's only video stream is its embedded
+            # cover picture. Keep it instead of dropping it with -vn,
+            # which lost the art for good on in-place jobs. "0:v?" is
+            # optional, so files without art still work.
+            args.extend([
+                "-map", "0:a:0", "-map", "0:v?",
+                "-c:v", "copy", "-disposition:v:0", "attached_pic",
+            ])
         else:
             args.extend(["-vn"])
 

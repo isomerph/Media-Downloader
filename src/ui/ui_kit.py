@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
-import ui.icons
+import icons
 from core.constants import THEMES
 from core.i18n import tr
 
@@ -61,7 +61,7 @@ def palette() -> dict:
 
 def themed_icon(name: str, role: str = "fg", size: int = 18) -> QIcon:
     """Icon tinted with a palette role ('fg', 'muted', 'accent', ...) or a raw #hex colour."""
-    return ui.icons.icon(name, palette().get(role, role), size)
+    return icons.icon(name, palette().get(role, role), size)
 
 
 def repolish(widget: QWidget) -> None:
@@ -242,7 +242,7 @@ class EmptyState(QWidget):
         self._tint()
 
     def _tint(self) -> None:
-        self.icon_label.setPixmap(ui.icons.pixmap(self._icon_name, palette()["muted"], 44, 3))
+        self.icon_label.setPixmap(icons.pixmap(self._icon_name, palette()["muted"], 44, 3))
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +314,7 @@ class _Message(QFrame):
     def _tint(self) -> None:
         from theme import level_colors
         accent = level_colors(current_theme())[self.level][1]
-        self.icon_label.setPixmap(ui.icons.pixmap(_LEVEL_ICON[self.level], accent, 20, 3))
+        self.icon_label.setPixmap(icons.pixmap(_LEVEL_ICON[self.level], accent, 20, 3))
 
     def dismiss(self) -> None:
         self.dismissed.emit()

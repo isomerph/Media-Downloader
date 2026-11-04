@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import stat as stat_module
 import threading
 from pathlib import Path
@@ -219,6 +220,13 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
     groups.sort(key=lambda group: (group["kind"], group["files"][0].casefold()))
     return {"groups": groups, "unreadable": unreadable}
 
+# BUG-52: whole-word markers, so "Copyright" or "Season_1" are not copies.
+_COPY_MARKER_RE = re.compile(
+    r"(?:(?<![a-z0-9])(?:copy|duplicate|backup)(?![a-z0-9])"
+    r"|\(\d+\)\s*$)"
+)
+
+
 def _suggest_keeper(group: dict) -> Optional[str]:
     """Best-effort "which one should I keep" suggestion for a duplicate
     group, or None when no confident choice can be made.
@@ -252,14 +260,14 @@ def _suggest_keeper(group: dict) -> Optional[str]:
                 return 0
         return max(files, key=size_of)
     # Content group - byte-identical. Prefer the "original" copy.
-    _COPY_MARKERS = ("copy", "(1)", "(2)", "(3)", "_1", "_2",
-                     "_backup", "_backup_", "duplicate")
     def rank(path):
         try:
             mtime = os.path.getmtime(path)
         except OSError:
             mtime = float("inf")
-        name_lower = Path(path).name.casefold()
-        has_copy_marker = int(any(m in name_lower for m in _COPY_MARKERS))
-        return (has_copy_marker, len(Path(path).parts), path.casefold(), mtime)
+        name_lower = Path(path).stem.casefold()
+        has_copy_marker = int(bool(_COPY_MARKER_RE.search(name_lower)))
+        # BUG-52: mtime now comes before the path text. The path is unique,
+        # so as the last key it never decided anything.
+        return (has_copy_marker, len(Path(path).parts), mtime, path.casefold())
     return min(files, key=rank)

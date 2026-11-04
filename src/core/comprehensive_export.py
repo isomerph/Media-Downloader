@@ -33,6 +33,7 @@ it lands in `settings`; the cookie profile paths are stripped.
 """
 
 import json
+import os
 import time
 from typing import Optional, Tuple
 
@@ -68,6 +69,45 @@ def _redact_cookie_profiles(profiles: list) -> list:
     return out
 
 
+def _scrub_download_profiles(profiles: list) -> list:
+    """BUG-49: profiles hold full settings dicts (proxy, webhook, cookie
+    file, post-download command, raw yt-dlp flags, folders). They get the
+    same scrubbing as the main settings before leaving the machine."""
+    out = []
+    for profile in profiles or []:
+        if not isinstance(profile, dict):
+            continue
+        clean = dict(profile)
+        if isinstance(clean.get("settings"), dict):
+            clean["settings"] = scrub_settings_for_export(clean["settings"])
+        out.append(clean)
+    return out
+
+
+def merge_download_profiles(existing: list, incoming: list) -> list:
+    """BUG-50: merge imported profiles into the local ones by id.
+
+    Local profiles that are not in the file are kept; a profile with the
+    same id is replaced; new ones are added. Entries that don't normalise
+    are skipped. An imported profile can never bring a post-download
+    command with it (same rule as the settings import)."""
+    from core.persistence import normalize_download_profile
+    merged = [p for p in (existing or []) if isinstance(p, dict)]
+    index = {p.get("id"): i for i, p in enumerate(merged)}
+    for raw in incoming or []:
+        profile = normalize_download_profile(raw)
+        if profile is None:
+            continue
+        if isinstance(profile.get("settings"), dict):
+            profile["settings"].pop("post_download_command", None)
+        if profile["id"] in index:
+            merged[index[profile["id"]]] = profile
+        else:
+            index[profile["id"]] = len(merged)
+            merged.append(profile)
+    return merged
+
+
 def build_export_payload(settings: dict) -> dict:
     """Assemble the export dict from the current state."""
     return {
@@ -75,7 +115,7 @@ def build_export_payload(settings: dict) -> dict:
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "app_version": __version__,
         "settings": scrub_settings_for_export(settings),
-        "download_profiles": load_download_profiles(),
+        "download_profiles": _scrub_download_profiles(load_download_profiles()),
         "cookie_profiles": _redact_cookie_profiles(load_cookie_profiles()),
         "url_rules": load_url_rules(),
         "site_profiles": _safe_load_site_profiles(),
@@ -98,9 +138,13 @@ def export_all(settings: dict, path: str) -> Tuple[bool, str]:
     """Write the full export file. Returns (ok, message)."""
     payload = build_export_payload(settings)
     try:
-        with open(path, "w", encoding="utf-8") as f:
+        # Write to a temp file and replace, so a failed export can't leave
+        # a half-written file at the chosen path.
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2, ensure_ascii=False)
-    except OSError as e:
+        os.replace(tmp_path, path)
+    except (OSError, TypeError, ValueError) as e:
         return False, f"Could not write export file: {e}"
     return True, f"Exported to {path}"
 
