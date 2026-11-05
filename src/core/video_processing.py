@@ -45,6 +45,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -1148,8 +1149,9 @@ def run_video_processing(options: VideoProcessingOptions,
     actual_output = output_p
     temp_output: Optional[Path] = None
     if overwrite_in_place:
+        # C01: an unguessable name, so nobody can pre-place a symlink there.
         temp_output = output_p.with_name(
-            output_p.name + ".tmp" + output_p.suffix
+            output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix
         )
         actual_output = temp_output
 
@@ -1214,14 +1216,14 @@ def run_video_processing(options: VideoProcessingOptions,
                     temp_output.unlink(missing_ok=True)
                 except OSError:
                     pass
-            return _aborted_result(output_p)
+            return _aborted_result(output_p, notes)
         if not result["ok"]:
             if temp_output is not None:
                 try:
                     temp_output.unlink(missing_ok=True)
                 except OSError:
                     pass
-            return _failed_result(output_p, result["error"])
+            return _failed_result(output_p, result["error"], notes)
 
         # In-place: atomic rename.
         if temp_output is not None:
@@ -1233,7 +1235,7 @@ def run_video_processing(options: VideoProcessingOptions,
                 except OSError:
                     pass
                 return _failed_result(
-                    output_p, f"Could not finalize output: {e}",
+                    output_p, f"Could not finalize output: {e}", notes,
                 )
 
         # Discover produced files (split mode: glob the pattern).

@@ -108,6 +108,28 @@ def _flag_name(token: str) -> str:
     return token.split("=", 1)[0] if token.startswith("--") else token
 
 
+def _denied_short_in_cluster(token: str):
+    """V9: a cluster such as -xU or -xa is several short flags. Walk it the
+    way optparse does: letters are flags until one takes a value, and the
+    rest of the token is that value (so -fbest does not count 'b', 'e', 's',
+    't'). Returns the denied flag found, or None."""
+    if not token.startswith("-") or token.startswith("--") or len(token) < 3:
+        return None
+    try:
+        from yt_dlp.options import create_parser
+        short_opts = create_parser()._short_opt
+    except Exception:  # noqa: BLE001 - fall back to the old two-character check
+        return None
+    for letter in token[1:]:
+        flag = "-" + letter
+        if flag in DENIED_FLAGS:
+            return flag
+        option = short_opts.get(flag)
+        if option is None or option.takes_value():
+            return None
+    return None
+
+
 def _baseline() -> dict:
     import yt_dlp
     return yt_dlp.parse_options([]).ydl_opts
@@ -130,6 +152,10 @@ def parse(text: str) -> RawOptions:
             if candidate in DENIED_FLAGS:
                 result.errors.append(f"{candidate} is not allowed: {DENIED_FLAGS[candidate]}.")
                 break
+        else:
+            clustered = _denied_short_in_cluster(token)
+            if clustered:
+                result.errors.append(f"{clustered} is not allowed: {DENIED_FLAGS[clustered]}.")
     if result.errors:
         return result
 

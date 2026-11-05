@@ -27,6 +27,7 @@ misreading a future format.
 """
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -49,11 +50,18 @@ def export_job_file(path: str,
         "jobs": [{"url": u, "title": ""} for u in urls],
     }
     try:
-        with open(path, "w", encoding="utf-8") as f:
+        # V10: temp file + replace, so a crash mid-write can't leave a
+        # truncated job file.
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
-    except OSError as e:
+        os.replace(tmp_path, path)
+    except (OSError, TypeError, ValueError) as e:
         return False, f"Could not write job file: {e}"
     return True, f"Wrote {len(urls)} job(s) to {path}"
+
+
+MAX_JOB_FILE_BYTES = 5 * 1024 * 1024
 
 
 def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
@@ -63,6 +71,10 @@ def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
     payload has keys: options (dict), jobs (list of {"url", "title"}).
     """
     try:
+        # V10: a job file is a few KB; refuse anything absurd instead of
+        # loading it into memory.
+        if os.path.getsize(path) > MAX_JOB_FILE_BYTES:
+            return False, "Job file is too large.", None
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, json.JSONDecodeError) as e:

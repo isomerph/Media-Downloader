@@ -26,9 +26,17 @@ def parse_time(entry: dict) -> Optional[datetime]:
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(raw)
+        parsed = datetime.fromisoformat(raw)
     except (TypeError, ValueError):
         return None
+    if parsed.tzinfo is not None:
+        # V2: everything else here is naive local time; comparing an
+        # aware value with it raised TypeError.
+        try:
+            parsed = parsed.astimezone().replace(tzinfo=None)
+        except (OverflowError, OSError, ValueError):
+            return None
+    return parsed
 
 
 def entries_in_range(entries: list, days: Optional[int]) -> list:

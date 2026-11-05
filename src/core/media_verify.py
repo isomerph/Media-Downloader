@@ -290,6 +290,9 @@ AUDIO_EXTENSIONS = {
     ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma",
     ".aiff", ".aif", ".mka", ".ac3", ".amr", ".weba",
 }
+# These containers hold either kind of media (audio-only WebM, video Ogg), so
+# the extension cannot say; both scopes accept them rather than silently skip.
+AMBIGUOUS_EXTENSIONS = {".webm", ".ogg", ".mka"}
 VERIFY_SCOPES = tuple(VERIFY_SCOPE_OPTIONS)
 VERIFICATION_HISTORY_LIMIT = 20
 VERIFICATION_STATUS_LABELS = {
@@ -316,9 +319,9 @@ def should_auto_verify(rules: dict, file_path: str, size_bytes: Optional[int] = 
         return False, tr("Automatic verification is turned off.", "MediaTools")
     extension = Path(file_path).suffix.lower()
     scope = rules.get("scope", VERIFY_SCOPES[0])
-    if scope == "Video only" and extension not in VIDEO_EXTENSIONS:
+    if scope == "Video only" and extension not in VIDEO_EXTENSIONS and extension not in AMBIGUOUS_EXTENSIONS:
         return False, tr("Skipped by rule: only video files are verified.", "MediaTools")
-    if scope == "Audio only" and extension not in AUDIO_EXTENSIONS:
+    if scope == "Audio only" and extension not in AUDIO_EXTENSIONS and extension not in AMBIGUOUS_EXTENSIONS:
         return False, tr("Skipped by rule: only audio files are verified.", "MediaTools")
     limit_mb = rules.get("max_size_mb", 0) or 0
     if limit_mb > 0:

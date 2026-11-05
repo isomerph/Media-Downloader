@@ -550,7 +550,7 @@ class DownloadWorker:
                 d.get("fragment_index"), d.get("fragment_count"),
             )
             self.signals.progress.emit(self.item_id, percentage, title, None, speed, eta)
-        elif d["status"] == "finished":
+        elif status == "finished":
             info = d.get("info_dict") or {}
             filename = d.get("filename") or info.get("filepath") or info.get("_filename")
             if filename:

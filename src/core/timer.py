@@ -1,3 +1,4 @@
+import logging
 import threading
 from typing import Callable
 
@@ -23,7 +24,10 @@ class PeriodicTimer:
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=1.0)
+            # BUG-28: stop() is called from the timer's own callback under the
+            # synchronous scheduler; a thread cannot join itself.
+            if self._thread is not threading.current_thread():
+                self._thread.join(timeout=1.0)
             self._thread = None
 
     def is_active(self) -> bool:
@@ -46,7 +50,9 @@ class PeriodicTimer:
             try:
                 self._scheduler.post(self._fn)
             except Exception:  # noqa: BLE001
-                pass
+                # V6: a failing callback must not stop the timer, but it
+                # must not vanish either.
+                logging.getLogger(__name__).exception("Periodic timer callback failed")
 
 
 class OneShotTimer:
@@ -59,8 +65,13 @@ class OneShotTimer:
         self._thread: "threading.Thread | None" = None
 
     def start(self) -> None:
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, daemon=True)
+        # V5: each run gets its own stop event. Re-using one shared event
+        # let start(); stop(); start() re-arm a thread that was still
+        # waiting, so the callback fired twice. Starting again now cancels
+        # any run still pending (QTimer-style restart).
+        self._stop.set()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(self._stop,), daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -87,10 +98,10 @@ class OneShotTimer:
     def deleteLater(self) -> None:  # noqa: N802
         self.stop()
 
-    def _run(self) -> None:
-        if self._stop.wait(self._delay):
+    def _run(self, stop: "threading.Event") -> None:
+        if stop.wait(self._delay):
             return
         try:
             self._scheduler.post(self._fn)
         except Exception:  # noqa: BLE001
-            pass
+            logging.getLogger(__name__).exception("One-shot timer callback failed")

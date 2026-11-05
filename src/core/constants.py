@@ -662,8 +662,8 @@ SUBTITLE_FORMAT_OPTIONS = ["SRT", "VTT", "ASS"]
 PRIORITY_LEVELS = ["High", "Normal", "Low"]
 PRIORITY_RANK = {"High": 0, "Normal": 1, "Low": 2}
 
-# Auto-retry backoff for transient failures: each successive retry waits
-# twice as long as the previous one, capped at the max.
+# Auto-retry backoff for transient failures: each retry waits 
+# the configured delay (or the next value from the schedule list), capped at the max
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRY_BACKOFF_MAX_SECONDS = 60.0
 RETRY_CATEGORY_KEYS = {

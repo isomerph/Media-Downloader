@@ -1692,7 +1692,7 @@ class QueueManager :
         if item and item.get("private"):
             self.log.emit(f"[private] yt-dlp: {message.split(':')[-1].strip()[:120]}")
             return
-        title = item["title"] if item else item_id
+        title = item.get("title", item_id) if item else item_id
         self.log.emit(f"[{title}] {message}")
 
     def _release_worker(self, item_id: str) -> None:

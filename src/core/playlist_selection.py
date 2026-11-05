@@ -13,7 +13,7 @@ module can be tested without a display and reused by any other front end.
 import math
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Iterable, List, Optional
 
 from core.i18n import tr
@@ -40,7 +40,7 @@ def entry_date(entry: dict) -> str:
     timestamp = entry.get("release_timestamp") or entry.get("timestamp")
     if timestamp is not None:
         try:
-            return datetime.fromtimestamp(float(timestamp)).strftime("%Y%m%d")
+            return datetime.fromtimestamp(float(timestamp), tz=timezone.utc).strftime("%Y%m%d")
         except (OSError, OverflowError, TypeError, ValueError):
             return ""
     return ""
@@ -316,6 +316,8 @@ def build_choice(mode: str, *, total: int, selected_entries: Optional[list] = No
         choice = {"mode": "selected", "entries": entries}
     elif mode == "range":
         last = total if end is None else end
+        if start < 1:
+            raise ValueError(tr("The first index must be at least 1.", "Dialogs"))
         if last < start:
             raise ValueError(tr("The first index must not exceed the last index.", "Dialogs"))
         choice = {"mode": "range", "start": start, "end": last}

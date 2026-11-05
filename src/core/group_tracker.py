@@ -32,7 +32,8 @@ class GroupTracker:
         if is_new:
             group = {"title": default_title, "child_ids": []}
             self._groups[group_id] = group
-        group["child_ids"].append(item_id)
+        if item_id not in group["child_ids"]:
+            group["child_ids"].append(item_id)
         return is_new
 
     def remove_child(self, item_id: str, group_id: str) -> Optional[str]:
@@ -124,13 +125,16 @@ class GroupTracker:
         failed = statuses.count("Failed")
         canceled = statuses.count("Canceled")
         paused = statuses.count("Paused")
+        queued = statuses.count("Queued")
         if done == total:
             tag, status_text = "done", "Done"
         elif downloading:
             tag, status_text = "downloading", "Downloading"
         elif paused:
             tag, status_text = "paused", "Paused"
-        elif failed or canceled:
+        elif (failed or canceled) and not queued:
+            # Only "failed" once nothing is left waiting; a group with one
+            # failed child and others still queued is not finished.
             tag, status_text = "failed", f"{done}/{total} done"
         else:
             tag, status_text = "queued", "Queued"

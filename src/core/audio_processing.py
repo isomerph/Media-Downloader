@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace as dataclass_replace
 import json
 import os
 import re
+import uuid
 import subprocess
 import threading
 import time
@@ -760,7 +761,7 @@ def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         return {"ok": False, "error": "FFmpeg not found", "aborted": False}
-    tmp = path + ".rg-tmp" + Path(path).suffix
+    tmp = path + "." + uuid.uuid4().hex[:8] + ".rg-tmp" + Path(path).suffix
     args = [
         ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats",
         "-i", path, "-c", "copy",
@@ -914,7 +915,7 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
     # Temp file in the destination directory so the eventual rename
     # stays on the same filesystem.
     stage1_target = output_p.with_name(
-        output_p.stem + ".trim_tmp" + output_p.suffix,
+        output_p.stem + "." + uuid.uuid4().hex[:8] + ".trim_tmp" + output_p.suffix,
     )
     try:
         args1 = build_ffmpeg_args(
@@ -992,6 +993,15 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
         except OSError:
             pass
 
+_CHANNEL_MAP_RE = re.compile(r"[A-Za-z0-9_|=+*.<> -]+")
+
+
+def is_valid_channel_map(text: str) -> bool:
+    """V8: the map goes straight into `pan=...`. Anything with a comma,
+    semicolon, quote or bracket would add extra filters to the chain."""
+    return bool(_CHANNEL_MAP_RE.fullmatch(str(text or "").strip()))
+
+
 def run_audio_processing(options: AudioProcessingOptions,
                           input_path: str, output_path: str,
                           abort_event: Optional[threading.Event] = None,
@@ -1016,6 +1026,11 @@ def run_audio_processing(options: AudioProcessingOptions,
     if not input_p.is_file():
         return {"ok": False, "aborted": False, "error": "Input file not found",
                 "output_path": str(output_p)}
+    if options.channel_map and not is_valid_channel_map(options.channel_map):
+        return {"ok": False, "aborted": False,
+                "error": "Invalid channel map. Use a layout and assignments such as "
+                         "stereo|c0=FL|c1=FR (letters, digits and | = + * . - < > only).",
+                "output_path": str(output_p)}
 
     overwrite_in_place = (
         input_p.resolve() == output_p.resolve()
@@ -1023,8 +1038,9 @@ def run_audio_processing(options: AudioProcessingOptions,
     actual_output = output_p
     temp_output: Optional[Path] = None
     if overwrite_in_place:
+        # C01: an unguessable name, so nobody can pre-place a symlink there.
         temp_output = output_p.with_name(
-            output_p.name + ".tmp" + output_p.suffix
+            output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix
         )
         actual_output = temp_output
 

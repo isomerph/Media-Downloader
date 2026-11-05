@@ -3,6 +3,7 @@ core.media_metadata, core.media_duplicates, core.media_verify."""
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -342,8 +343,15 @@ class DuplicateFilesDialog(QDialog):
         def only_latest(handler):
             return lambda value: handler(value) if scan_id == self._scan_id else None
 
+        # M40: a new scan (or closing the dialog) cancels the one still running.
+        previous = getattr(self, "_scan_abort", None)
+        if previous is not None:
+            previous.set()
+        self._scan_abort = threading.Event()
+        self.finished.connect(self._scan_abort.set)
         run_in_background(
             find_duplicate_files, folder, self.recursive_check.isChecked(),
+            abort_event=self._scan_abort,
             on_done=only_latest(self._show_results),
             on_error=only_latest(self._scan_failed), pool=heavy_pool,
         )
@@ -588,17 +596,29 @@ class MetadataEditorDialog(QDialog):
             return
         self.copy_metadata_button.setEnabled(False)
         self.status_label.setText(tr("Reading metadata to copy...", "MediaTools"))
+        # N9: remember what was typed when the copy started; anything the
+        # user edits while the probe runs must survive it.
+        typed_at_start = {field: edit.text() for field, edit in self.metadata_edits.items()}
+        alive = {"ok": True}
+        self.finished.connect(lambda *_: alive.update(ok=False))
 
         def loaded(data: dict) -> None:
+            if not alive["ok"]:
+                return
             self.copy_metadata_button.setEnabled(True)
             values = extract_standard_metadata(data)
             for field, value in values.items():
-                self.metadata_edits[field].setText(value)
+                edit = self.metadata_edits[field]
+                if not value or edit.text() != typed_at_start.get(field, ""):
+                    continue
+                edit.setText(value)
             self.status_label.setText(
                 tr("Metadata copied into the editor fields.", "MediaTools")
             )
 
         def failed(message: str) -> None:
+            if not alive["ok"]:
+                return
             self.copy_metadata_button.setEnabled(True)
             self.status_label.setText(
                 tr("Could not copy metadata: {error}", "MediaTools").format(error=message)

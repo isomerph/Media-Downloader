@@ -494,6 +494,9 @@ class ChipGroup(QWidget):
                 self._chips[value].blockSignals(True)
                 self._chips[value].setChecked(True)
                 self._chips[value].blockSignals(False)
+                # N7: the chip's own toggled handler already animated the
+                # check mark away; bring it back.
+                self._chips[value]._check.to(1.0)
                 self._chips[value].update()
             return
         self.valuesChanged.emit(self.values())

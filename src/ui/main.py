@@ -396,6 +396,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # QPixmaps live in "_cache" so a re-created card can re-render
         # immediately without another network round trip.
         self._thumbnail_cache: Dict[str, QPixmap] = {}
+        self._thumbnail_epoch = 0
         self._thumbnail_pending: set = set()
 
         self._pending_playlist_choices: Dict[str, dict] = {}
@@ -2518,6 +2519,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if self._url_cache:
             self._url_cache.clear()
             cleared.append(tr("cached link data", "MainWindow"))
+        # N4: fetches already in flight belong to the wiped session; bump
+        # the epoch so their results are ignored instead of refilling the cache.
+        self._thumbnail_epoch += 1
+        self._thumbnail_pending.clear()
         if self._thumbnail_cache:
             self._thumbnail_cache.clear()
             cleared.append(tr("cached thumbnails", "MainWindow"))
@@ -2586,10 +2591,22 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         existing = self._banners.get(banner_id)
         if existing is not None:
             existing.set_message(message, level)
+            # BUG-35: a reused banner must act on the new target, not the
+            # one from the first call.
+            if on_action is not None:
+                old = getattr(existing, "_on_action_cb", None)
+                if old is not None:
+                    try:
+                        existing.action_clicked.disconnect(old)
+                    except (RuntimeError, TypeError):
+                        pass
+                existing.action_clicked.connect(on_action)
+                existing._on_action_cb = on_action
             return
         banner = ui_kit.Banner(message, level, action_text)
         if on_action is not None:
             banner.action_clicked.connect(on_action)
+            banner._on_action_cb = on_action
         banner.dismissed.connect(lambda bid=banner_id: self._remove_banner(bid))
         self._banners[banner_id] = banner
         # Prepend so the newest banner sits at the top of the page.
@@ -3739,8 +3756,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             cookie_opts = self.options_panel.cookie_ydl_options()
             run_in_background(
                 check_link_status, url, cookie_opts,
-                on_done=lambda result, u=url: self._on_tab_check_complete(u, result),
-                on_error=lambda err, u=url: self._on_tab_check_complete(u, {"valid": False, "error": err}),
+                on_done=lambda result, u=url, t=tab: self._on_tab_check_complete(u, result, t),
+                on_error=lambda err, u=url, t=tab: self._on_tab_check_complete(u, {"valid": False, "error": err}, t),
             )
 
     def _reorder_cards(self, urls: list) -> None:
@@ -3767,6 +3784,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # warning leaves a stale banner claiming a filter is
         # unsatisfied for a link that's no longer in the box.
         self._dismiss_banner(f"filter_mismatch_{url}")
+        # N1: the size-cap banners are per link too.
+        self._dismiss_banner(f"size_cap_unavailable_{url}")
+        self._dismiss_banner(f"size_cap_partial_{url}")
         self._update_add_all_button()
 
     def _selected_tab(self) -> Optional[VideoTabWidget]:
@@ -3833,10 +3853,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         proxy = self.options_panel.proxy()   # read on the GUI thread
         run_in_background(
             self._fetch_thumbnail_bytes, thumbnail_url, proxy,
-            on_done=lambda data, u=url: self._on_thumbnail_ready(u, data),
+            on_done=lambda data, u=url, ep=self._thumbnail_epoch: self._on_thumbnail_ready(u, data, ep),
         )
 
-    def _on_thumbnail_ready(self, url: str, data) -> None:
+    def _on_thumbnail_ready(self, url: str, data, epoch: Optional[int] = None) -> None:
+        if epoch is not None and epoch != self._thumbnail_epoch:
+            return
         self._thumbnail_pending.discard(url)
         if not data:
             return
@@ -3987,7 +4009,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             )
             if not pick["format_id"]:
                 self._show_banner(
-                    "size_cap_unavailable", "warning",
+                    f"size_cap_unavailable_{url}", "warning",
                     tr(
                         "The size cap ({mb} MB) can't be met by any "
                         "format this video offers. The download will "
@@ -3996,7 +4018,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 )
             elif not pick["cap_enforced"]:
                 self._show_banner(
-                    "size_cap_partial", "info",
+                    f"size_cap_partial_{url}", "info",
                     tr(
                         "Some formats don't report their size; the "
                         "{mb} MB cap may not be fully enforced.",
@@ -4004,8 +4026,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                     ).format(mb=cap_mb),
                 )
             else:
-                self._dismiss_banner("size_cap_unavailable")
-                self._dismiss_banner("size_cap_partial")
+                self._dismiss_banner(f"size_cap_unavailable_{url}")
+                self._dismiss_banner(f"size_cap_partial_{url}")
 
         # Item 5: filter mismatch. Only meaningful in simple mode (in
         # advanced mode the user picks an exact format_id so the filters
@@ -4220,14 +4242,20 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self._simple_syncing = False
         self._refresh_format_summary()
 
-    def _on_tab_check_complete(self, url: str, result: dict) -> None:
+    def _on_tab_check_complete(self, url: str, result: dict, expected_tab=None) -> None:
         self._checking_count = max(0, self._checking_count - 1)
         tab = self.video_tabs.get(url)
-        if tab is None:
+        if tab is None or (expected_tab is not None and tab is not expected_tab):
+            # N11: the link was removed (or removed and re-added) while this
+            # check ran; its result belongs to a tab that no longer exists.
             self._update_add_all_button()
             return
 
-        self._url_cache[url] = (time.time(), result)
+        # N3: only successful checks are cached. A failed one (login
+        # required, region block) must be re-run after the user changes
+        # cookies or logs in, not served from cache for ten minutes.
+        if result.get("valid"):
+            self._url_cache[url] = (time.time(), result)
         tab.set_result(result)
 
         if not result.get("valid"):
@@ -4782,6 +4810,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             #     change was silently ignored at download time.
             if tab.preset_format_selector is not None:
                 tab.apply_preset_format_selector(None)
+            # N2: links added after this must not pick up the old preset.
+            self._pending_quality_preset = None
             # Clear the combo (blockSignals to avoid re-entering the
             # preset-applied path via currentTextChanged). This is the
             # "no preset is currently active" signal.
@@ -5546,7 +5576,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             if self.options_panel.container_combo.currentText() in ("Auto", "WebM"):
                 self.options_panel.container_combo.setCurrentText("MKV")
         else:
-            if self.options_panel.audio_format_combo.currentData() == "Auto":
+            if self.options_panel.audio_format_combo.currentData() in ("Auto", "WAV"):
                 # Switch to a compatible lossy container. Opus preserves
                 # the source quality 1:1 (the file is re-containerized,
                 # not re-encoded) and needs mutagen, which is now a
@@ -5688,6 +5718,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         for url in to_skip:
             self.log(f"Skipped {url}: requested format unavailable.")
             self._remove_video_tab(url)
+        if to_skip:
+            # N6: also take the link out of the URL box, or the next scan
+            # adds it straight back.
+            kept = [line for line in self.url_text.toPlainText().splitlines()
+                    if line.strip() not in to_skip]
+            self.url_text.setPlainText("\n".join(kept))
         return True
 
     def _check_filter_fallbacks(self) -> bool:

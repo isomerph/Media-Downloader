@@ -1742,11 +1742,15 @@ class QueueWidget(QWidget):
 
     def _remove_items_with_undo(self, item_ids: List[str], label: str) -> None:
         records = []
+        removable_ids = []
         for item_id in item_ids:
             item = self.manager.get_item(item_id)
-            if not item or item["status"] == "Downloading":
+            # N12: "Verifying" is an active state too; the manager defers its
+            # removal, and Undo would queue the finished file again.
+            if not item or item["status"] in ("Downloading", "Verifying"):
                 continue
             import copy
+            removable_ids.append(item_id)
             records.append({
                 "url": item["url"], "options": copy.deepcopy(item["options"]),
                 "title": item["title"], "folder": item.get("folder"),
@@ -1769,7 +1773,10 @@ class QueueWidget(QWidget):
             })
         if not records:
             return
-        for item_id in item_ids:
+        # N8: remove only what was recorded for Undo. Looping over every
+        # requested id also cancelled running downloads that Undo could
+        # not bring back.
+        for item_id in removable_ids:
             self.manager.remove_item(item_id)
         self._undo_batch = {"label": label, "items": records}
         self._show_undo_bar(len(records), label)

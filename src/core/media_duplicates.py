@@ -64,7 +64,7 @@ def sha256_head(path: str, head_size: int) -> str:
 _DUPLICATE_HEAD_BYTES = 64 * 1024
 
 
-def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
+def find_duplicate_files(folder: str, recursive: bool = True, abort_event=None) -> dict:
     """Find repeated basenames and byte-identical files under a folder.
 
     Three passes, cheapest first - the previous implementation hashed
@@ -115,6 +115,8 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
     # (is_symlink + stat) sequence Path's helpers would produce, which
     # matters when the tree has tens of thousands of entries.
     for path in paths:
+        if abort_event is not None and abort_event.is_set():
+            return {"groups": [], "unreadable": [], "aborted": True}
         try:
             file_stat = os.lstat(path)
         except OSError as error:
@@ -138,6 +140,8 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
     # -- Pass 2 + 3: size groups, then hashes ----------------------------
     by_hash: dict = {}
     for size, entries in by_size.items():
+        if abort_event is not None and abort_event.is_set():
+            return {"groups": [], "unreadable": [], "aborted": True}
         if len(entries) < 2:
             # A unique file size rules out ever being a content duplicate.
             # This is where the old implementation spent most of its time:
@@ -158,6 +162,8 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
         seen_inodes: set = set()
         candidates: list = []
         for path_str, dev, ino in entries:
+            if abort_event is not None and abort_event.is_set():
+                return {"groups": [], "unreadable": [], "aborted": True}
             if ino != 0:
                 inode_key = (dev, ino)
                 if inode_key in seen_inodes:
@@ -174,6 +180,8 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
             # so two-stage hashing would just read the file twice. Hash
             # each candidate once and be done.
             for path_str in candidates:
+                if abort_event is not None and abort_event.is_set():
+                    return {"groups": [], "unreadable": [], "aborted": True}
                 try:
                     fingerprint = sha256_file(path_str)
                 except OSError as error:
@@ -190,6 +198,8 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
         # the old implementation always paid.
         by_head: dict = {}
         for path_str in candidates:
+            if abort_event is not None and abort_event.is_set():
+                return {"groups": [], "unreadable": [], "aborted": True}
             try:
                 head_hash = sha256_head(path_str, _DUPLICATE_HEAD_BYTES)
             except OSError as error:
@@ -198,9 +208,13 @@ def find_duplicate_files(folder: str, recursive: bool = True) -> dict:
             by_head.setdefault(head_hash, []).append(path_str)
 
         for head_paths in by_head.values():
+            if abort_event is not None and abort_event.is_set():
+                return {"groups": [], "unreadable": [], "aborted": True}
             if len(head_paths) < 2:
                 continue
             for path_str in head_paths:
+                if abort_event is not None and abort_event.is_set():
+                    return {"groups": [], "unreadable": [], "aborted": True}
                 try:
                     fingerprint = sha256_file(path_str)
                 except OSError as error:

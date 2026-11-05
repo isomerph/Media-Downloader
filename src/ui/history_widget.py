@@ -813,12 +813,16 @@ class HistoryWidget(QWidget):
         ids = [e["id"] for e in runnable]
         self._reverifying_ids = set(ids)
         self._refresh()
-        run_in_background(
-            _reverify_paths, [e["file_path"] for e in runnable],
-            on_done=lambda results, ids=ids, missing=missing: self._on_reverified(ids, results, missing),
-            on_error=lambda message: self._on_reverify_failed(message),
-            pool=heavy_pool,
-        )
+        try:
+            run_in_background(
+                _reverify_paths, [e["file_path"] for e in runnable],
+                on_done=lambda results, ids=ids, missing=missing: self._on_reverified(ids, results, missing),
+                on_error=lambda message: self._on_reverify_failed(message),
+                pool=heavy_pool,
+            )
+        except Exception as error:  # noqa: BLE001
+            # V7: a launch failure must not leave "Verifying..." stuck.
+            self._on_reverify_failed(str(error))
 
     def _reverify_selected(self) -> None:
         self._reverify_entries(self._selected_entries())

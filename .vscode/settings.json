@@ -1,3 +1,14 @@
 {
-    "python-envs.defaultEnvManager": "ms-python.python:system"
+    "python.analysis.extraPaths": [
+        "./src",
+        "./src/core",
+        "./src/ui",
+        "./tests"
+    ],
+    "python.autoComplete.extraPaths": [
+        "./src",
+        "./src/core",
+        "./src/ui",
+        "./tests"
+    ]
 }

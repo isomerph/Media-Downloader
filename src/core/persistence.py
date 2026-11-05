@@ -177,7 +177,34 @@ _HISTORY_SAFE_OPTION_KEYS = frozenset({
 _QUEUE_SECRET_OPTION_KEYS = frozenset({
     "proxy", "cookiefile", "cookiesfrombrowser", "username", "password",
     "videopassword", "twofactor", "http_headers",
+    # V1: options a raw yt-dlp flag can set that also carry credentials.
+    "ap_username", "ap_password", "ap_mso",
+    "client_certificate", "client_certificate_key", "client_certificate_password",
+    "geo_verification_proxy",
 })
+
+_SECRET_NAME_RE = re.compile(r"token|secret|password|passwd|key|auth", re.IGNORECASE)
+
+
+def _scrub_extractor_args(options: dict) -> dict:
+    """V1: --extractor-args values such as youtube:po_token=... are
+    credentials. Drop inner entries whose name looks secret."""
+    args = options.get("extractor_args")
+    if not isinstance(args, dict):
+        return options
+    cleaned = {}
+    for extractor, params in args.items():
+        if isinstance(params, dict):
+            params = {k: v for k, v in params.items() if not _SECRET_NAME_RE.search(str(k))}
+            if not params:
+                continue
+        cleaned[extractor] = params
+    out = dict(options)
+    if cleaned:
+        out["extractor_args"] = cleaned
+    else:
+        out.pop("extractor_args", None)
+    return out
 
 # The same filter, extended for the *panel* dict that lives inside
 # download_settings. The panel's keys don't match yt-dlp's option names
@@ -293,7 +320,10 @@ def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
         return False
 
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        # BUG-32: create the temp file owner-only from the start instead of
+        # relying on the chmod after the replace.
+        with open(tmp, "w", encoding="utf-8",
+                  opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
             json.dump(data, f, indent=indent)
             f.flush()
             os.fsync(f.fileno())
@@ -611,6 +641,9 @@ def _scrub_download_settings(settings: Any) -> dict:
     if not isinstance(settings, dict):
         return {}
     out = dict(settings)
+    # A flat dict (no "panel" key) from another caller is scrubbed too.
+    for key in _DOWNLOAD_SETTINGS_SECRET_KEYS:
+        out.pop(key, None)
     panel = out.get("panel")
     if isinstance(panel, dict):
         scrubbed = {
@@ -654,10 +687,10 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
             # are re-applied to the restored item from the *current*
             # session's options panel (see main._current_session_options),
             # so a restored download still authenticates.
-            safe_options = {
+            safe_options = _scrub_extractor_args({
                 key: value for key, value in item["options"].items()
                 if key not in _QUEUE_SECRET_OPTION_KEYS
-            }
+            })
             state["items"][item_id] = {
                 "url": item["url"],
                 "options": _json_safe_options(safe_options, item.get("title", ""), item_id),

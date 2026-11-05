@@ -2689,15 +2689,6 @@ def format_duration(seconds) -> str:
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
-
-def format_count(n) -> str:
-    if n is None:
-        return "Unknown"
-    try:
-        return f"{int(n):,}"
-    except (ValueError, TypeError):
-        return str(n)
-
 def format_count(n) -> str:
     if n is None:
         return "Unknown"

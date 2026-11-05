@@ -87,6 +87,9 @@
 |   +-- test_audio_processing.py
 |   +-- test_audit_fixes.py
 |   +-- test_bug_fixes.py
+|   +-- test_bugfixes4.py
+|   +-- test_bugfixes5.py
+|   +-- test_bugfixes6.py
 |   +-- test_cookie_security.py
 |   +-- test_core_has_no_qt.py
 |   +-- test_icons.py

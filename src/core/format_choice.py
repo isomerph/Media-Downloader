@@ -100,6 +100,8 @@ def _starts(value, prefixes) -> bool:
 def _fits(formats: Sequence[dict], height: Optional[int], container: str) -> bool:
     """True when a stream set for `container` exists at or below `height`
     (at any height when `height` is None) without re-encoding."""
+    if container not in _VIDEO_OK or container not in _AUDIO_OK:
+        return False
     video_prefixes, audio_prefixes = _VIDEO_OK[container], _AUDIO_OK[container]
 
     def tall_enough(fmt):
