@@ -29,6 +29,7 @@ from PySide6.QtGui import QColor, QFont
 
 from core.constants import HISTORY_SEARCH_DEBOUNCE_MS
 from core.persistence import load_history, save_history
+from core.queue_report import _csv_safe_cell
 from core.utils import open_folder, open_file
 from core.workers import heavy_pool
 from ui.qt_bridge import run_in_background
@@ -190,6 +191,15 @@ class HistoryWidget(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.history: List[dict] = load_history()
+        # Entries written by older versions may lack an id (or share one);
+        # every id-based action would then hit all of them at once.
+        seen_ids = set()
+        for _entry in self.history:
+            _eid = _entry.get("id")
+            if not isinstance(_eid, str) or not _eid or _eid in seen_ids:
+                _eid = uuid.uuid4().hex[:12]
+                _entry["id"] = _eid
+            seen_ids.add(_eid)
         self._reverifying_ids: set = set()
         self._cards: Dict[str, HistoryCard] = {}
         self._selected_entry_id: Optional[str] = None
@@ -469,13 +479,13 @@ class HistoryWidget(QWidget):
         rows = []
         for entry in reversed(self.history):
             if status is not None:
-                entry_status = entry.get("status", "")
+                entry_status = str(entry.get("status") or "")
                 matches = entry_status == status or (
                     status == "Failed" and entry_status.startswith("Failed:")
                 )
                 if not matches:
                     continue
-            if site is not None and entry.get("website", "") != site:
+            if site is not None and str(entry.get("website") or "Unknown") != site:
                 continue
             if query:
                 # 2.1: description added to the haystack so full-text
@@ -492,7 +502,7 @@ class HistoryWidget(QWidget):
 
     def _refresh(self) -> None:
         # Rebuild the site filter without dropping the user's choice.
-        sites = sorted({e.get("website", "Unknown") for e in self.history})
+        sites = sorted({str(e.get("website") or "Unknown") for e in self.history})
         current_site = self.site_filter.currentData()
         self.site_filter.blockSignals(True)
         self.site_filter.clear()
@@ -576,27 +586,27 @@ class HistoryWidget(QWidget):
             from core.utils import format_date_localized
             item = QTreeWidgetItem([
                 str(entry.get("title", "Unknown"))[:50],
-                entry.get("website", "Unknown"),
+                str(entry.get("website") or "Unknown"),
                 format_date_localized(entry.get("date", "")),
-                entry.get("size", "Unknown"),
-                entry.get("format", "Unknown"),
+                str(entry.get("size") or "Unknown"),
+                str(entry.get("format") or "Unknown"),
                 status_text,
                 verified_text,
-                str(entry.get("folder", "Unknown"))[:40],
+                str(entry.get("folder") or "Unknown")[:40],
             ])
             item.setSizeHint(0, QSize(0, 40))
             item.setForeground(5, QColor(status_color))
             font = item.font(5)
             font.setWeight(QFont.DemiBold)
             item.setFont(5, font)
-            item.setToolTip(0, entry.get("url", ""))
+            item.setToolTip(0, str(entry.get("url") or ""))
             item.setForeground(6, QColor(verified_color))
             verified_tip = entry.get("verification_error") or entry.get("file_sha256") or ""
             if entry.get("verification_checked_at"):
                 verified_tip = (tr("Last checked {when}", "HistoryWidget").format(when=entry["verification_checked_at"])
                                 + ("\n" + verified_tip if verified_tip else ""))
             item.setToolTip(6, verified_tip)
-            item.setToolTip(7, entry.get("folder", ""))
+            item.setToolTip(7, str(entry.get("folder") or ""))
             item.setData(0, Qt.UserRole, entry.get("id", ""))
             self.tree.addTopLevelItem(item)
 
@@ -726,7 +736,7 @@ class HistoryWidget(QWidget):
                 writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
                 writer.writeheader()
                 for entry in rows:
-                    writer.writerow({k: entry.get(k, "") for k in fields})
+                    writer.writerow({k: _csv_safe_cell(entry.get(k, "")) for k in fields})
         except OSError as e:
             QMessageBox.critical(self, tr("Export history", "HistoryWidget"), str(e))
 

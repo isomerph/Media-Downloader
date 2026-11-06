@@ -932,6 +932,19 @@ def load_stats() -> dict:
     return _normalize_stats(raw)
 
 
+def _clean_stats_entry(entry: dict) -> dict:
+    """Make size/duration finite non-negative numbers so the dashboard's
+    sums can't raise on a null or text value in a hand-edited file."""
+    cleaned = dict(entry)
+    for key in ("size", "duration"):
+        value = cleaned.get(key, 0)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value < 0):
+            value = 0
+        cleaned[key] = value
+    return cleaned
+
+
 def _normalize_stats(raw: Any) -> dict:
     """Return a stats dict with every expected key present and each
     value the right type, layering whatever the on-disk file has over
@@ -975,7 +988,7 @@ def _normalize_stats(raw: Any) -> dict:
             }
     history = raw.get("history")
     if isinstance(history, list):
-        result["history"] = [h for h in history if isinstance(h, dict)]
+        result["history"] = [_clean_stats_entry(h) for h in history if isinstance(h, dict)]
     return result
 
 

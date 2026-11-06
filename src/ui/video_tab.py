@@ -229,7 +229,7 @@ class VideoTabWidget(QWidget):
         self.label_prefix = f"Video {index}"
         suffix = ""
         if self.check_result and self.check_result.get("valid"):
-            title = self.check_result["info"].get("title") or ""
+            title = (self.check_result.get("info") or {}).get("title") or ""
             if title:
                 suffix = f": {title[:18]}" + ("..." if len(title) > 18 else "")
         idx = tab_widget.indexOf(self)

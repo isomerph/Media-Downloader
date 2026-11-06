@@ -1,49 +1,37 @@
-"""Shared Qt test bootstrap.
+"""Shared Qt test bootstrap: silence the cosmetic QFontDatabase warning.
 
-Import this module FIRST in every test file - it must run before any
-PySide6 or app import. Importing it has three side effects:
+The warning
 
-1. **Silence the cosmetic QFontDatabase warning** that Qt emits on
-   headless runs when it can't find the packaged fonts directory. Every
-   widget renders fine via Qt's built-in font fallback, but the warning
-   floods stderr and hides real ones. The installed handler drops only
-   the three known cosmetic lines; everything else passes through.
+    QFontDatabase: Cannot find font directory ...
+    Note that Qt no longer ships fonts. Deploy some ...
 
-2. **Set up sys.path** so all three import styles resolve:
+fires on QApplication construction in headless / offscreen runs when Qt
+can't find the packaged fonts directory. Qt falls back to its built-in
+fonts and every widget renders normally, so it's cosmetic - but it
+pollutes every test run's stderr and makes real warnings harder to
+spot.
 
-       import theme                 # flat UI module (needs src/ui/)
-       from ui import theme         # package UI module (alias, see #3)
-       from core.queue_manager ...  # core package (needs src/)
-       from utils import ...        # top-level helper (needs src/)
+Installing a Qt message handler is the only reliable way to filter it:
+the warning is a raw qWarning(), not a QLoggingCategory message, so
+QT_LOGGING_RULES does not apply.
 
-3. **Install two module-alias finders**:
+Usage (importing the module is enough - installation is a side
+effect):
 
-     * _UiAliasFinder resolves ``ui.X`` to the flat module ``X`` - so
-       ``ui.motion`` and ``motion`` are the SAME module object (no two
-       themes, no two caches, no two schedulers).
+    import _qt_test_setup  # noqa: F401
 
-     * _CoreFlatAliasFinder resolves a bare ``queue_manager`` (etc.) to
-       ``core.queue_manager``. This repairs legacy tests that use the
-       flat form; the correct form is ``from core.X import Y`` and the
-       finder is a compatibility shim, not a substitute.
-
-   Both finders share the already-imported module object, so
-   ``id(ui.motion) == id(sys.modules['motion'])`` and
-   ``id(core.persistence) == id(sys.modules['persistence'])``. Nothing
-   is ever imported twice under different names.
+The handler filters ONLY the two known font-warning lines and forwards
+everything else to stderr unchanged, so genuine Qt warnings still
+surface.
 """
 
-import importlib
-import importlib.abc
-import importlib.util
-import os as _os
 import sys
 
-# =====================================================================
-# (1) Qt font warning filter
-# =====================================================================
-
 _INSTALLED = False
+
+# Fragments from the two lines Qt emits. Matching any one is enough,
+# but listing all three tolerates a future Qt version that rewords
+# one of the lines.
 _SUPPRESSED_FRAGMENTS = (
     "Cannot find font directory",
     "Qt no longer ships fonts",
@@ -70,27 +58,38 @@ def install_quiet_qt_handler():
         from PySide6.QtCore import qInstallMessageHandler
         qInstallMessageHandler(_quiet_handler)
     except ImportError:
+        # PySide6 not installed - nothing to do, and importing this
+        # module from a test that doesn't need Qt won't fail because
+        # of us.
         pass
     _INSTALLED = True
 
 
 install_quiet_qt_handler()
 
-# =====================================================================
-# (2) sys.path setup
-# =====================================================================
+# ---------------------------------------------------------------------------
+# Import paths (shared by every test)
+#
+# The app imports in two styles: UI siblings flat (`import motion`) and the
+# rest as packages (`core.utils`, `ui.qt_bridge`). A test may use either style
+# for UI modules. This block makes that safe:
+#   * src/ and src/ui/ are on sys.path, so both styles resolve;
+#   * `ui.<name>` is aliased to the very same module object as `<name>`, so
+#     `ui.motion.reset_cache()` resets the module the widgets actually use and
+#     there is never a second copy of a module (two themes, two schedulers...).
+# ---------------------------------------------------------------------------
+
+import importlib
+import importlib.abc
+import importlib.util
+import os as _os
+
 _TESTS = _os.path.dirname(_os.path.abspath(__file__))
 _SRC = _os.path.join(_os.path.dirname(_TESTS), "src")
 _UI = _os.path.join(_SRC, "ui")
-_CORE = _os.path.join(_SRC, "core")
-
 for _p in (_TESTS, _UI, _SRC):
     if _p not in sys.path:
         sys.path.insert(0, _p)
-
-# =====================================================================
-# (3a) ui.X  ->  X  alias
-# =====================================================================
 
 
 class _UiAliasLoader(importlib.abc.Loader):
@@ -105,6 +104,8 @@ class _UiAliasLoader(importlib.abc.Loader):
 
 
 class _UiAliasFinder(importlib.abc.MetaPathFinder):
+    """Resolve `ui.<name>` to the already-importable flat module `<name>`."""
+
     def find_spec(self, fullname, path=None, target=None):
         if not fullname.startswith("ui.") or fullname.count(".") != 1:
             return None
@@ -114,62 +115,5 @@ class _UiAliasFinder(importlib.abc.MetaPathFinder):
         return importlib.util.spec_from_loader(fullname, _UiAliasLoader(flat))
 
 
-# =====================================================================
-# (3b) flat core name  ->  core.X  alias
-# =====================================================================
-#
-# The finder resolves the flat name that a legacy test wrote, to the
-# canonical package path. `_CORE_MODULES` is discovered from the source
-# tree at import time, so adding a new file to src/core/ is picked up
-# automatically.
-#
-# "utils" is deliberately EXCLUDED: src/utils.py (top-level) shadows
-# src/core/utils.py, and every test that imports `utils` expects the
-# top-level helper (validators, size formatters, check_link_status,
-# ...). Tests that need core.utils write `from core.utils import ...`
-# explicitly.
-
-_EXCLUDED_CORE_MODULES = {"utils"}
-_CORE_MODULES = (
-    frozenset(
-        name[:-3]
-        for name in _os.listdir(_CORE)
-        if name.endswith(".py")
-        and name != "__init__.py"
-        and name[:-3] not in _EXCLUDED_CORE_MODULES
-    )
-    if _os.path.isdir(_CORE)
-    else frozenset()
-)
-
-
-class _CoreFlatAliasLoader(importlib.abc.Loader):
-    def __init__(self, flat_name):
-        self._flat = flat_name
-
-    def create_module(self, spec):
-        return importlib.import_module(f"core.{self._flat}")
-
-    def exec_module(self, module):
-        pass
-
-
-class _CoreFlatAliasFinder(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if "." in fullname:
-            return None
-        if fullname not in _CORE_MODULES:
-            return None
-        return importlib.util.spec_from_loader(
-            fullname, _CoreFlatAliasLoader(fullname),
-        )
-
-
-# Install both, once. The order does not matter for correctness
-# (`ui.X` and a flat `X` are two different fullnames), but installing
-# them at the front keeps both priorities predictable under the
-# default PathFinder.
 if not any(isinstance(f, _UiAliasFinder) for f in sys.meta_path):
     sys.meta_path.insert(0, _UiAliasFinder())
-if not any(isinstance(f, _CoreFlatAliasFinder) for f in sys.meta_path):
-    sys.meta_path.insert(0, _CoreFlatAliasFinder())

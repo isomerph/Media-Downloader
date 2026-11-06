@@ -146,6 +146,7 @@ class LinkCard(QFrame):
         self.title_label.setText(tr("Checking link...", "LinkCard"))
         self.meta_label.setText(self.url)
         self.format_label.setVisible(False)
+        self.clear_warnings()
         self.change_btn.setVisible(False)
         self.more_info_btn.setVisible(False)
 

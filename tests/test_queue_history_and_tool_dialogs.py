@@ -1,0 +1,307 @@
+"""Queue widget, history, link cards, video tab and the media tool dialogs."""
+
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["MD_REDUCED_MOTION"] = "1"
+
+from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+import _qt_test_setup  # noqa: F401
+
+import io
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr
+from unittest.mock import patch
+from PySide6.QtWidgets import QApplication
+import theme
+import ui_kit
+import json
+import zipfile
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+from core import persistence
+import logging
+import re
+import stat
+import os, sys, tempfile, unittest, csv
+from unittest import mock
+import motion
+
+app = None
+
+
+def setUpModule():
+    global app
+    app = QApplication.instance() or QApplication([])
+    app.setStyleSheet(theme.build_stylesheet('light'))
+    ui_kit.set_theme('light')
+    motion.reset_cache()
+
+
+class DialogEscapeTests(unittest.TestCase):
+    def _check(self, cls):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QMessageBox
+        d = cls()
+        self.addCleanup(d.deleteLater)
+        d.show()
+        d._running = True
+        d._abort_event = threading.Event()
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            QTest.keyClick(d, Qt.Key_Escape)
+        self.assertFalse(d._abort_event.is_set())
+        self.assertTrue(d.isVisible())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            QTest.keyClick(d, Qt.Key_Escape)
+        self.assertTrue(d._abort_event.is_set())              # Escape now cancels the worker
+        self.assertFalse(d.isVisible())
+
+    def test_audio_dialog(self):
+        from audio_processing_dialog import AudioProcessingDialog
+        self._check(AudioProcessingDialog)
+
+    def test_video_dialog(self):
+        from video_processing_dialog import VideoProcessingDialog
+        self._check(VideoProcessingDialog)
+
+    def test_idle_dialog_closes_without_prompt(self):
+        from PySide6.QtWidgets import QMessageBox
+        from audio_processing_dialog import AudioProcessingDialog
+        d = AudioProcessingDialog()
+        self.addCleanup(d.deleteLater)
+        d.show()
+        with patch.object(QMessageBox, "question") as ask:
+            d.reject()
+            ask.assert_not_called()
+        self.assertFalse(d.isVisible())
+
+
+class StaleResultTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.file = self.dir / "a.mp4"
+        self.file.write_bytes(b"x")
+
+    def test_old_probe_result_is_dropped_after_the_path_changes(self):
+        import media_tools_dialog as mtd
+        captured = []
+        with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
+            d = mtd.FFprobeDialog()
+            self.addCleanup(d.deleteLater)
+            d.path_edit.setText(str(self.file))
+            d._run()
+            self.assertFalse(d.run_button.isEnabled())
+            d.path_edit.setText(str(self.dir / "other.mp4"))      # user edits the path
+            self.assertTrue(d.run_button.isEnabled())
+            captured[0]["on_done"]({"streams": []})              # late answer for the OLD file
+            self.assertIsNone(d.probe_data)
+            self.assertFalse(d.export_button.isEnabled())
+            d.path_edit.setText(str(self.file))
+            d._run()
+            captured[1]["on_done"]({"streams": []})
+            self.assertEqual(d.probe_data, {"streams": []})
+            self.assertTrue(d.export_button.isEnabled())
+
+    def test_old_duplicate_scan_is_dropped_after_the_folder_changes(self):
+        import media_tools_dialog as mtd
+        captured = []
+        with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
+            d = mtd.DuplicateFilesDialog()
+            self.addCleanup(d.deleteLater)
+            with patch.object(d, "_show_results") as shown:
+                d.folder_edit.setText(str(self.dir))
+                d._scan()
+                d.folder_edit.setText(str(self.dir / "elsewhere"))
+                self.assertTrue(d.scan_button.isEnabled())
+                captured[0]["on_done"]({"groups": []})         # answer for the OLD folder
+                shown.assert_not_called()
+                d.folder_edit.setText(str(self.dir))
+                d._scan()
+                captured[1]["on_done"]({"groups": []})
+                shown.assert_called_once()
+
+
+class VideoDialogProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.files = []
+        for name in ("a.mp4", "b.mkv"):
+            p = self.dir / name
+            p.write_bytes(b"x")
+            self.files.append(str(p))
+
+    def test_estimate_never_probes_on_the_ui_thread(self):
+        import video_processing_dialog as vpd
+        captured = []
+        with patch.object(vpd, "probe_video_info") as probe, \
+                patch.object(vpd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append((fn, a, kw))):
+            d = vpd.VideoProcessingDialog()
+            self.addCleanup(d.deleteLater)
+            d._files = [self.files[0]]
+            d._refresh_estimate()
+            probe.assert_not_called()
+            self.assertIn("reading", d.estimate_label.text())
+            self.assertEqual(len(captured), 1)
+            d._refresh_estimate()                               # still pending: no second probe
+            self.assertEqual(len(captured), 1)
+            captured[0][2]["on_done"]({"duration": 60.0, "bitrate_kbps": 4000})
+            self.assertIn("Estimated output size: ~", d.estimate_label.text())
+            d._refresh_estimate()                               # now cached
+            self.assertEqual(len(captured), 1)
+
+    def test_batch_label_says_first_file(self):
+        import video_processing_dialog as vpd
+        with patch.object(vpd, "run_in_background"):
+            d = vpd.VideoProcessingDialog()
+            self.addCleanup(d.deleteLater)
+            d._files = list(self.files)
+            key = d._probe_key(self.files[0])
+            d._probe_cache[key] = {"duration": 60.0, "bitrate_kbps": 4000}
+            d._refresh_estimate()
+            self.assertIn("first file", d.estimate_label.text())
+
+    def test_quality_warning_checks_every_file(self):
+        import video_processing_dialog as vpd
+        with patch.object(vpd, "run_in_background"):
+            d = vpd.VideoProcessingDialog()
+            self.addCleanup(d.deleteLater)
+            d._files = list(self.files)
+            infos = {self.files[0]: {"vcodec": "copyable"}, self.files[1]: {"vcodec": "needs-reencode"}}
+            with patch.object(d, "_has_any_effect", return_value=True), \
+                    patch.object(vpd, "probe_video_info", side_effect=lambda p, timeout=10: infos[p]), \
+                    patch.object(vpd, "can_stream_copy", side_effect=lambda o, info: info["vcodec"] == "copyable"), \
+                    patch.object(d, "_confirm_quality_loss", return_value=False) as confirm:
+                d._run()
+                confirm.assert_called_once()                    # the SECOND file triggers the warning
+            self.assertFalse(d._running)
+
+
+class ModuleIdentityTests(unittest.TestCase):
+    def test_no_prefixed_duplicates(self):
+        ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
+        import re
+        bad = re.compile(r"^\s*(?:from ui\.(?!qt_bridge)\w+ import|import ui\.(?!qt_bridge)\w+)", re.M)
+        for name in ("kit_base.py", "ui_kit.py", "dialogs.py"):
+            self.assertIsNone(bad.search((ui_dir / name).read_text(encoding="utf-8")), name)
+        self.assertNotIn("ui.ui_kit", (ui_dir / "dialogs.py").read_text(encoding="utf-8"))
+
+    def test_gallery_and_history(self):
+        ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
+        self.assertIn("install_menu_style(app)", (ui_dir / "ui_gallery.py").read_text(encoding="utf-8"))
+        self.assertIn('tr("Export history", "HistoryWidget"), "download_history.csv"',
+                      (ui_dir / "history_widget.py").read_text(encoding="utf-8"))
+
+
+class QueueHistoryDialogTests(unittest.TestCase):
+    def test_chip_check_returns(self):
+        from kit_widgets import ChipGroup
+        g = ChipGroup(exclusive=True)
+        g.addChip("a", "A", checked=True); g.addChip("b", "B")
+        c = g.chip("a"); c.click(); app.processEvents()
+        self.assertTrue(c.isChecked())
+        self.assertAlmostEqual(c._check.value, 1.0)
+
+    def test_mixed_selection_only_removes_recorded(self):
+        import queue_widget as qw
+        items = {"a": {"status": "Queued", "url": "u1", "options": {}, "title": "A"},
+                 "b": {"status": "Downloading", "url": "u2", "options": {}, "title": "B"}}
+        fake = MagicMock()
+        fake.manager.get_item.side_effect = items.get
+        qw.QueueWidget._remove_items_with_undo(fake, ["a", "b"], "Removed")
+        removed = [c.args[0] for c in fake.manager.remove_item.call_args_list]
+        self.assertEqual(removed, ["a"])
+
+    def test_copy_metadata_keeps_typed_values(self):
+        import media_tools_dialog as mtd
+        from PySide6.QtWidgets import QFileDialog
+        d = mtd.MetadataEditorDialog()
+        self.addCleanup(d.deleteLater)
+        captured = {}
+        def fake_run(fn, path, on_done=None, on_error=None, pool=None):
+            captured["done"] = on_done
+        with patch.object(mtd, "run_in_background", side_effect=fake_run), \
+                patch.object(QFileDialog, "getOpenFileName", return_value=("/tmp/x.mp3", "")):
+            d._copy_metadata_from_file()
+        d.metadata_edits["title"].setText("my title")          # typed while the probe runs
+        data = {"format": {"tags": {"title": "other", "artist": "Someone"}}, "streams": []}
+        captured["done"](data)
+        self.assertEqual(d.metadata_edits["title"].text(), "my title")
+        self.assertEqual(d.metadata_edits["artist"].text(), "Someone")
+        self.assertEqual(d.metadata_edits["album"].text(), "")  # empty source values don't wipe fields
+
+    def test_reverify_launch_failure_clears_state(self):
+        import history_widget as hw
+        fake = MagicMock()
+        fake._reverifying_ids = set()
+        f = Path(tempfile.mkstemp()[1]); self.addCleanup(f.unlink)
+        entry = {"id": "1", "status": "Completed", "file_path": str(f)}
+        with patch.object(hw, "run_in_background", side_effect=RuntimeError("no scheduler")):
+            hw.HistoryWidget._reverify_entries(fake, [entry])
+        fake._on_reverify_failed.assert_called_once()
+
+    def test_verifying_items_are_not_removed_or_recorded(self):
+        import queue_widget as qw
+        items = {"a": {"status": "Queued", "url": "u1", "options": {}, "title": "A"},
+                 "v": {"status": "Verifying", "url": "u2", "options": {}, "title": "V"}}
+        fake = MagicMock()
+        fake.manager.get_item.side_effect = items.get
+        qw.QueueWidget._remove_items_with_undo(fake, ["a", "v"], "Removed")
+        self.assertEqual([c.args[0] for c in fake.manager.remove_item.call_args_list], ["a"])
+        self.assertEqual([r["url"] for r in fake._undo_batch["items"]], ["u1"])
+
+    def test_history_widget(self):
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        import history_widget as hw
+        data = [{"title": "=x", "status": "Completed", "website": None, "url": "u"},
+                {"title": "b", "status": "Failed", "website": "s"}]
+        with mock.patch.object(hw, "load_history", return_value=data), \
+             mock.patch.object(hw, "save_history", return_value=True):
+            w = hw.HistoryWidget()
+            ids = [h["id"] for h in w.history]
+            self.assertEqual(len(set(ids)), 2)
+            d = tempfile.mkdtemp(); p = os.path.join(d, "h.csv")
+            with mock.patch.object(hw.QFileDialog, "getSaveFileName", return_value=(p, "")):
+                w._export_csv()
+            rows = list(csv.DictReader(open(p, encoding="utf-8-sig")))
+            self.assertIn("'=x", [r["title"] for r in rows])
+
+    def test_relabel_partial_and_card_warnings(self):
+        from PySide6.QtWidgets import QApplication, QTabWidget
+        app = QApplication.instance() or QApplication([])
+        from video_tab import VideoTabWidget
+        from link_card import LinkCard
+        t = VideoTabWidget("u"); t.check_result = {"valid": True}
+        tw = QTabWidget(); tw.addTab(t, "x"); t.relabel(tw, 1)
+        c = LinkCard("u"); c.set_warnings(["w"]); c.set_checking()
+        self.assertEqual(c.warning_label.text(), "")
+
+    def test_notice_when_active_kept(self):
+        from unittest.mock import MagicMock
+        import queue_widget as qw
+        w = MagicMock()
+        items = {"a": {"status": "Downloading"}, "b": {"status": "Downloading"}}
+        w.manager.get_item.side_effect = items.get
+        qw.QueueWidget._remove_items_with_undo(w, ["a", "b", "zz"], "Removed")
+        msg = w.manager.log.emit.call_args[0][0]
+        self.assertIn("2 download(s) in progress", msg)
+        w.manager.remove_item.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

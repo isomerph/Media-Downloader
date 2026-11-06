@@ -232,6 +232,8 @@ MIN_WINDOW_SIZE = (1024, 680)
 # Phase 3: thumbnail-fetch cap - a runaway 20MB "thumbnail" would sit in
 # memory forever, so cap at 2MB, which is plenty for a cover image.
 _MAX_THUMBNAIL_BYTES = 2_000_000
+# Largest URL list file read on the GUI thread (import, command-line argument).
+_MAX_URL_FILE_BYTES = 8 * 1024 * 1024
 
 
 class _ThumbnailEmbedChoiceDialog(QDialog):
@@ -3181,7 +3183,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         if not path:
             return
         try:
-            text = Path(path).read_text(encoding="utf-8-sig", errors="ignore")
+            with open(path, "rb") as handle:
+                text = handle.read(_MAX_URL_FILE_BYTES).decode("utf-8-sig", errors="ignore")
         except OSError as e:
             self.log(f"Import failed: {e}")
             return
@@ -3787,7 +3790,24 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # N1: the size-cap banners are per link too.
         self._dismiss_banner(f"size_cap_unavailable_{url}")
         self._dismiss_banner(f"size_cap_partial_{url}")
+        self._forget_failed_check(url)
         self._update_add_all_button()
+
+    def _forget_failed_check(self, url: str) -> None:
+        """Drop `url` from the network-failure list and keep its banner true."""
+        if url not in self._failed_check_urls:
+            return
+        self._failed_check_urls.discard(url)
+        if not self._failed_check_urls:
+            self._dismiss_banner("check_failed")
+        elif "check_failed" in self._banners:
+            self._banners["check_failed"].set_message(
+                tr(
+                    "{count} link check(s) failed due to a network problem.",
+                    "MainWindow",
+                ).format(count=len(self._failed_check_urls)),
+                "error",
+            )
 
     def _selected_tab(self) -> Optional[VideoTabWidget]:
         if self._selected_url is None:
@@ -4256,6 +4276,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # cookies or logs in, not served from cache for ten minutes.
         if result.get("valid"):
             self._url_cache[url] = (time.time(), result)
+            self._forget_failed_check(url)
         tab.set_result(result)
 
         if not result.get("valid"):
@@ -4690,14 +4711,19 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         dialog.tools_requested.connect(
             lambda: (self._show_page("settings"), self._show_settings_category("Developer"))
         )
+        before_preset = self.options_panel.quality_preset_combo.currentText()
         if not dialog.exec():
             return
 
         self.options_panel.apply_settings(dialog.options_panel.current_settings_dict())
         preset = dialog.options_panel.quality_preset_combo.currentText()
-        self.download_preset_combo.setCurrentIndex(
-            max(0, self.download_preset_combo.findData(preset))
-        )
+        # Only touch the profile box when the quick preset actually changed;
+        # otherwise pressing OK deselected a saved/built-in profile and cleared
+        # every link's chosen format.
+        if preset != before_preset:
+            self.download_preset_combo.setCurrentIndex(
+                max(0, self.download_preset_combo.findData(preset))
+            )
         self.media_type_combo.setCurrentIndex(
             self.media_type_combo.findData(self.options_panel.media_type())
         )
@@ -5394,7 +5420,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         action = str(self.settings.get("completion_action", "none") or "none").lower()
         if action not in ("sleep", "shutdown"):
             return
-        delay = int(self.settings.get("completion_action_delay_seconds", 60) or 60)
+        try:
+            delay = int(self.settings.get("completion_action_delay_seconds", 60) or 60)
+        except (TypeError, ValueError):
+            delay = 60
         self._completion_action_kind = action
         self._completion_action_remaining = max(10, delay)
         self._completion_action_timer.start()
@@ -5834,6 +5863,12 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         for url in to_skip:
             self.log(f"Skipped {url}: requested filters unavailable.")
             self._remove_video_tab(url)
+        if to_skip:
+            # Same as the format-fallback skip: drop the line too, or the
+            # next scan adds the link straight back.
+            kept = [line for line in self.url_text.toPlainText().splitlines()
+                    if line.strip() not in to_skip]
+            self.url_text.setPlainText("\n".join(kept))
         return True
 
     def _add_all_to_queue(self) -> None:
@@ -6495,7 +6530,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.log(f"Selected playlist video blocked by URL host rules: {video_url}")
             return 0
         title = entry.get("title") or video_url
-        folder = self._resolve_standalone_folder(base_folder, result.get("website", ""))
+        folder = self._resolve_standalone_folder(
+            base_folder, result.get("website", ""),
+            category_folder=self._category_folder_for(result.get("info") or {}),
+        )
         video_id = str(entry.get("id") or "") or result.get("video_id")
         template = naming_template or self.options_panel.current_outtmpl()
         playlist_entries = result.get("entries") or []
@@ -6768,7 +6806,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             name_lower = path.name.lower()
             if name_lower.endswith((".txt", ".urls", ".list")):
                 try:
-                    text = path.read_text(encoding="utf-8-sig", errors="ignore")
+                    with open(path, "rb") as handle:
+                        text = handle.read(_MAX_URL_FILE_BYTES).decode("utf-8-sig", errors="ignore")
                 except OSError as e:
                     self.log(f"Could not read {path.name}: {e}")
                     continue
@@ -7235,6 +7274,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.layout_direction_combo.blockSignals(True)
             self.layout_direction_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.layout_direction_combo.blockSignals(False)
+        # Imported / restored settings can carry raw yt-dlp options and the
+        # Simple/Advanced level; both live outside the widgets above, so
+        # without this the old values stayed active until a restart.
+        raw_options.set_active(s.get("raw_ydl_options", ""))
+        if hasattr(self, "simple_picker"):
+            self._apply_ui_level(s.get("ui_level"))
+            self._sync_simple_picker()
         self._apply_theme(self.dark_mode)
         if self.theme_mode == "system":
             self._sync_theme_with_system()

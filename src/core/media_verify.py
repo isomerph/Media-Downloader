@@ -404,6 +404,9 @@ def _verification_report_row(entry: dict) -> dict:
     }
 
 
+from core.queue_report import _csv_safe_cell  # noqa: E402
+
+
 def export_verification_report(entries: list, destination: str) -> str:
     """Write verification results for history entries. The format follows
     the destination's extension: .json, .csv, or plain text otherwise."""
@@ -418,7 +421,11 @@ def export_verification_report(entries: list, destination: str) -> str:
         with open(destination, "w", encoding="utf-8", newline="") as report_file:
             writer = csv.DictWriter(report_file, fieldnames=_VERIFICATION_REPORT_FIELDS)
             writer.writeheader()
-            writer.writerows(rows)
+            # Titles come from the web: neutralise spreadsheet formulas.
+            writer.writerows(
+                {key: _csv_safe_cell(value) for key, value in row.items()}
+                for row in rows
+            )
     else:
         lines = [
             "Verification report", "===================", f"Generated: {generated}",
