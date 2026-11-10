@@ -1,5 +1,5 @@
-::: {align="center"}
-`<img src="assets/ICON.ico" width="104" alt="Media Downloader Ultra icon">`{=html}
+<div align="center">
+<img src="assets/ICON.ico" width="104" alt="Media Downloader Ultra icon">
 
 # Media Downloader Ultra
 
@@ -9,7 +9,7 @@ Download videos, audio, playlists and channels. Customize formats and
 quality, manage queues, process media, and automate recurring tasks ---
 all from one desktop application.
 
-`<br>`{=html}
+<br>
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/PySide6-Qt-41CD52?style=for-the-badge&logo=qt&logoColor=white)
@@ -21,8 +21,7 @@ all from one desktop application.
 [Features](#-features) · [Quick Start](#-quick-start) · [Command
 Line](#-command-line-mode) · [Testing](#-testing) · [Roadmap](#-roadmap)
 · [Contributing](#-contributing) · [License](#-license)
-:::
-
+</div>
 ------------------------------------------------------------------------
 
 ## ✨ Overview
@@ -155,29 +154,19 @@ automated workflows.
 -   Portable mode (`portable.flag`) and Linux data-folder migration.
 -   Headless **command-line mode** for scripts and servers.
 
-```{=html}
 <details>
-```
-```{=html}
-<summary>
-```
-`<strong>`{=html}Technology stack`</strong>`{=html}
-```{=html}
-</summary>
-```
-  Technology               Role
-  ------------------------ -----------------------------------------------------
-  **Python**               Application logic
-  **PySide6 / Qt**         Desktop graphical interface
-  **yt-dlp**               Media extraction and downloading
-  **curl-cffi**            Browser impersonation for supported protected sites
-  **FFmpeg / FFprobe**     Media conversion, processing and inspection
-  **aria2** *(optional)*   External download acceleration
-  **Deno** *(optional)*    JavaScript runtime for some extractors
+<summary><strong>Technology stack</strong></summary>
+| Technology | Role |
+|---|---|
+| **Python** | Application logic |
+| **PySide6 / Qt** | Desktop graphical interface |
+| **yt-dlp** | Media extraction and downloading |
+| **curl-cffi** | Browser impersonation for supported protected sites |
+| **FFmpeg / FFprobe** | Media conversion, processing and inspection |
+| **aria2** *(optional)* | External download acceleration |
+| **Deno** *(optional)* | JavaScript runtime for some extractors |
 
-```{=html}
 </details>
-```
 
 ------------------------------------------------------------------------
 
@@ -389,8 +378,9 @@ updates may affect functionality.
 
 ------------------------------------------------------------------------
 
-::: {align="center"}
+<div align="center">
+
 **Made with ☕, Python, Qt and a lot of `yt-dlp`.**
 
 If you find the project useful, consider giving it a ⭐ on GitHub.
-:::
+</div>
