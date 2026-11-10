@@ -1194,6 +1194,21 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         raw, base, "ui_layout_direction",
         ("auto", "ltr", "rtl"), "auto",
     )
+    # Window memory: saveGeometry() bytes as base64 text, and the page
+    # that was open. Anything malformed falls back to "no saved state"
+    # so a hand-edited file can never stop the window from opening.
+    _geo = raw.get("window_geometry", (base or {}).get("window_geometry", ""))
+    validated["window_geometry"] = (
+        _geo if isinstance(_geo, str) and 0 < len(_geo) <= 4096
+        and re.fullmatch(r"[A-Za-z0-9+/=]+", _geo) else ""
+    )
+    validated["ui_density"] = _enum_field(
+        raw, base, "ui_density", ("comfortable", "compact"), "comfortable",
+    )
+    validated["last_page"] = _enum_field(
+        raw, base, "last_page",
+        ("download", "queue", "history", "tools", "settings"), "download",
+    )
     # Item 13: font-size scale (percentage). The four values the
     # Appearance tab offers are the only valid ones; anything else
     # (a hand-edited file, a value from a future version we don't know

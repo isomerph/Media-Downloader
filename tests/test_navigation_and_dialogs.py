@@ -641,3 +641,27 @@ class ReducedMotionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FirstRunWizardTests(unittest.TestCase):
+    def test_setup_check_rows(self):
+        import tempfile
+        from onboarding import setup_check_lines
+        rows = setup_check_lines(tempfile.gettempdir(), "/usr/bin/ffmpeg")
+        self.assertEqual([r[0] for r in rows], ["ok", "ok"])
+        rows = setup_check_lines(os.path.join(tempfile.gettempdir(), "new", "sub"), None)
+        self.assertEqual(rows[0][0], "ok")            # not created yet, but its parent is writable
+        self.assertEqual(rows[1][0], "warn")
+        self.assertEqual(setup_check_lines("", "x")[0][0], "warn")
+
+    def test_wizard_has_tour_page_with_check(self):
+        from onboarding import FirstRunWizard
+        w = FirstRunWizard()
+        self.addCleanup(w.deleteLater)
+        self.assertEqual(w.pages.count(), w.TOTAL_STEPS)
+        w.accept_check.setChecked(True)
+        for _ in range(w.TOTAL_STEPS - 1):
+            w._go_next()
+        self.assertEqual(w.next_btn.text(), "Finish")
+        self.assertIn("FFmpeg", w.setup_check_label.text())
+        self.assertIn("folder", w.result_settings())

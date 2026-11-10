@@ -39,8 +39,8 @@ from core.utils import (
 )
 from core.persistence import load_cookie_profiles
 from core.i18n import tr
-
 from core import raw_options
+
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
@@ -70,6 +70,59 @@ class OptionsPanel(QGroupBox):
         super().__init__(tr("Format", "OptionsPanel"), parent)
         self._collapsed_frame: Optional[QWidget] = None
         self._build()
+        self._apply_help_tooltips()
+
+    def _apply_help_tooltips(self) -> None:
+        """Plain-language help for options that had none. Existing
+        tooltips are never replaced."""
+        help_text = {
+            'quality_preset_combo': tr('Ready-made combinations of quality, format and processing. Pick one to fill in the options below.', "OptionsPanel"),
+            'preferred_quality_combo': tr("The highest resolution to download. If a video doesn't offer it, the next best is used.", "OptionsPanel"),
+            'advanced_formats_check': tr('Also list rarely used formats (AV1, VP9, 60 fps, HDR) in the quality list.', "OptionsPanel"),
+            'container_combo': tr('The file type to save as. MP4 plays almost everywhere; MKV holds more stream types.', "OptionsPanel"),
+            'download_subs_check': tr('Save subtitle files for the languages you list. Needs the video to have subtitles.', "OptionsPanel"),
+            'sub_lang_edit': tr('Language codes separated by commas, for example: en, es, fr.', "OptionsPanel"),
+            'sub_format_combo': tr('File type for saved subtitles. SRT works in most players.', "OptionsPanel"),
+            'auto_captions_check': tr('Also download automatic (machine-made) captions when no human-written ones exist.', "OptionsPanel"),
+            'download_thumb_check': tr("Save the video's cover image next to the file.", "OptionsPanel"),
+            'embed_metadata_check': tr("Write the title, uploader and date into the file's tags.", "OptionsPanel"),
+            'embed_chapters_check': tr("Store the video's chapter markers inside the file so players can jump between them.", "OptionsPanel"),
+            'avoid_overwrite_check': tr('If a file with the same name exists, save the new one as name (1), name (2), and so on.', "OptionsPanel"),
+            'embed_thumb_in_file_check': tr('Put the cover image inside the file itself (shows as album art in many players).', "OptionsPanel"),
+            'filename_format_combo': tr('How downloaded files are named.', "OptionsPanel"),
+            'custom_filename_edit': tr('A yt-dlp output template. %(title)s is the title, %(ext)s the extension, %(uploader)s the channel.', "OptionsPanel"),
+            'folder_structure_combo': tr('Whether downloads go straight into the folder or are sorted into subfolders.', "OptionsPanel"),
+            'subdirectory_extractor_check': tr("Put each site's downloads in its own folder, such as YouTube or Vimeo.", "OptionsPanel"),
+            'subdirectory_playlist_title_check': tr('Save each playlist in a folder named after the playlist.', "OptionsPanel"),
+            'auto_verify_check': tr('After each download, check the file decodes cleanly so truncated or corrupt files are caught.', "OptionsPanel"),
+            'auto_verify_scope_combo': tr('Which downloads to verify. Video checks take longer than audio checks.', "OptionsPanel"),
+            'auto_verify_max_size_spin': tr('Skip verification for files larger than this many megabytes. 0 means no limit.', "OptionsPanel"),
+            'cookie_profile_combo': tr('A saved login to use for sites that need an account or age check. Manage them under Settings → Authentication.', "OptionsPanel"),
+            'cookie_source_combo': tr("Where to read cookies from: a cookies file, or a browser you're signed in to.", "OptionsPanel"),
+            'cookie_file_edit': tr('Path to a cookies.txt file exported from your browser.', "OptionsPanel"),
+            'proxy_edit': tr('Route downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for none.', "OptionsPanel"),
+            'user_agent_edit': tr('The browser identity sent to sites. Leave empty to use the default; change it only if a site blocks downloads.', "OptionsPanel"),
+            'force_ip_combo': tr('Force IPv4 or IPv6. Useful when one of them is slow or blocked on your network.', "OptionsPanel"),
+            'retry_network_check': tr('Retry automatically after connection problems.', "OptionsPanel"),
+            'retry_http_check': tr('Retry automatically after server errors such as 500 or 503.', "OptionsPanel"),
+            'retry_timeout_check': tr('Retry automatically when a request times out.', "OptionsPanel"),
+            'retry_extraction_check': tr("Retry automatically when the page couldn't be read. Updating yt-dlp often fixes these instead.", "OptionsPanel"),
+            'retry_fragments_check': tr('Retry automatically when a piece of a segmented video fails to download.', "OptionsPanel"),
+            'retry_postprocessing_check': tr('Retry automatically when merging or converting fails.', "OptionsPanel"),
+            'retry_stalled_check': tr('Retry automatically when a download stops making progress.', "OptionsPanel"),
+            'retry_delay_spin': tr('Seconds to wait before an automatic retry.', "OptionsPanel"),
+            'resume_partial_check': tr('Continue from the partly downloaded file instead of starting over.', "OptionsPanel"),
+            'aria2c_enabled_check': tr("Use aria2c to download plain files over several connections at once. Doesn't apply to streaming video.", "OptionsPanel"),
+            'download_archive_edit': tr('A text file listing videos already downloaded. Anything in it is skipped next time.', "OptionsPanel"),
+            'sponsorblock_check': tr('Cut out sponsor segments that the SponsorBlock community has marked in the video.', "OptionsPanel"),
+            'clip_enabled_check': tr('Download only part of the video, between the start and end times below.', "OptionsPanel"),
+            'clip_end_edit': tr('End time, such as 90, 1:30 or 01:30:00. Leave empty to go to the end.', "OptionsPanel"),
+            'clip_keyframes_check': tr('Cut exactly at the times you set. Slower, because the video is re-encoded around the cut.', "OptionsPanel"),
+        }
+        for name, text in help_text.items():
+            widget = getattr(self, name, None)
+            if widget is not None and not widget.toolTip():
+                widget.setToolTip(text)
 
     # ------------------------------------------------------------------
     # Construction

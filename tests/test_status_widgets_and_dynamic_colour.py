@@ -522,7 +522,12 @@ class DynamicColourWindowTests(unittest.TestCase):
             from appearance import _ThemeVeil
             self.assertTrue(self.win.findChildren(_ThemeVeil))
             from PySide6.QtTest import QTest
-            QTest.qWait(500)
+            # Poll instead of one fixed wait: on a loaded machine the fade
+            # can take longer than 500 ms to finish and clean up.
+            for _ in range(30):
+                QTest.qWait(100)
+                if not self.win.findChildren(_ThemeVeil):
+                    break
             self.assertFalse(self.win.findChildren(_ThemeVeil))
         finally:
             os.environ["MD_REDUCED_MOTION"] = "1"

@@ -8,7 +8,7 @@ and format editing happens in FormatDialog (opened by the card's
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPropertyAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
@@ -16,6 +16,11 @@ from PySide6.QtWidgets import (
 
 from core.utils import format_duration, format_count, format_upload_date
 from core.i18n import tr
+from core.error_actions import fix_actions_for
+from core.error_display import translated_error_text
+from core.utils import categorize_error
+from card_nav import focus_sibling_card
+import motion
 
 
 class LinkCard(QFrame):
@@ -32,6 +37,8 @@ class LinkCard(QFrame):
     clicked = Signal(str)
     change_format_requested = Signal(str)
     more_info_requested = Signal(str)
+    # (url, action id from core.error_actions) - a one-click fix for a failed check
+    fix_requested = Signal(str, str)
 
     THUMB_WIDTH = 160
     THUMB_HEIGHT = 90
@@ -113,6 +120,14 @@ class LinkCard(QFrame):
         text_column.addStretch(1)
         layout.addLayout(text_column, 1)
 
+        self.fix_btn = QPushButton("")
+        self.fix_btn.setVisible(False)
+        self._fix_action = ""
+        self.fix_btn.clicked.connect(
+            lambda: self.fix_requested.emit(self.url, self._fix_action)
+        )
+        layout.addWidget(self.fix_btn, 0, Qt.AlignVCenter)
+
         self.more_info_btn = QPushButton(tr("More info", "LinkCard"))
         self.more_info_btn.setProperty("variant", "text")
         self.more_info_btn.setVisible(False)
@@ -142,13 +157,52 @@ class LinkCard(QFrame):
         self.style().polish(self)
         self.update()
 
+    def _start_pulse(self) -> None:
+        """Gentle fade on the title while the link is being checked, so a
+        slow check reads as "working" rather than frozen. Skipped under
+        reduced motion."""
+        if motion.reduced() or getattr(self, "_pulse", None) is not None:
+            return
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        effect = QGraphicsOpacityEffect(self.title_label)
+        self.title_label.setGraphicsEffect(effect)
+        pulse = QPropertyAnimation(effect, b"opacity", self)
+        pulse.setDuration(1000)
+        pulse.setStartValue(1.0)
+        pulse.setKeyValueAt(0.5, 0.45)
+        pulse.setEndValue(1.0)
+        pulse.setLoopCount(-1)
+        pulse.start()
+        self._pulse = pulse
+
+    def _stop_pulse(self) -> None:
+        pulse = getattr(self, "_pulse", None)
+        if pulse is None:
+            return
+        pulse.stop()
+        self._pulse = None
+        self.title_label.setGraphicsEffect(None)
+
     def set_checking(self) -> None:
+        self._start_pulse()
         self.title_label.setText(tr("Checking link...", "LinkCard"))
         self.meta_label.setText(self.url)
         self.format_label.setVisible(False)
         self.clear_warnings()
         self.change_btn.setVisible(False)
         self.more_info_btn.setVisible(False)
+        self._set_fix(None)
+
+    def _set_fix(self, action) -> None:
+        """Show (or hide) the one-click fix button. ``action`` is an
+        (id, English label) pair from core.error_actions, or None."""
+        if action:
+            self._fix_action = action[0]
+            self.fix_btn.setText(tr(action[1], "LinkCard"))
+            self.fix_btn.setVisible(True)
+        else:
+            self._fix_action = ""
+            self.fix_btn.setVisible(False)
 
     def set_warnings(self, warnings: list) -> None:
         """Render or refresh the warning chip row (PART 2).
@@ -177,23 +231,32 @@ class LinkCard(QFrame):
         "Region-blocked source". Empty/None hides the row entirely so the
         card's normal state is unchanged.
         """
+        self._stop_pulse()
         if warnings:
             self.set_warnings(warnings)
         else:
             self.clear_warnings()
         if not result or not result.get("valid"):
-            self.title_label.setText(tr("Could not read this link", "LinkCard"))
             message = (result or {}).get("error", "") or tr("Unknown error", "LinkCard")
+            info = categorize_error(message)
+            title = tr("Could not read this link", "LinkCard")
+            if info.get("category") not in ("unknown", None):
+                # A specific reason ("Login Required", "Video Unavailable")
+                # tells the user more than the generic headline.
+                title = translated_error_text(info)[0] or title
+            self.title_label.setText(title)
             self.meta_label.setText(message)
+            fixes = fix_actions_for(info.get("category"))
+            self._set_fix(fixes[0] if fixes else None)
             self.format_label.setVisible(False)
             self.clear_warnings()
             self.change_btn.setVisible(False)
             self.more_info_btn.setVisible(False)
             return
 
+        self._set_fix(None)
         info = result.get("info") or {}
         self.title_label.setText(info.get("title") or self.url)
-
         parts = []
         if result.get("is_playlist"):
             count = result.get("playlist_count")
@@ -349,6 +412,9 @@ class LinkCard(QFrame):
         #
         # Numpad Enter arrives as Key_Enter on some platforms and as
         # Key_Return on others - both are handled rather than guessing.
+        if focus_sibling_card(self, event.key()):
+            event.accept()
+            return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.clicked.emit(self.url)
             event.accept()

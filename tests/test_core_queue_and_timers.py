@@ -167,3 +167,47 @@ class TimerAndJobTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryWithTests(unittest.TestCase):
+    def test_fix_actions_by_category(self):
+        from core.error_actions import fix_actions_for
+        self.assertEqual(fix_actions_for("login")[0][0], "login")
+        self.assertEqual(fix_actions_for("age_restricted")[0][0], "login")
+        self.assertEqual(fix_actions_for("extraction")[0][0], "update_ytdlp")
+        self.assertEqual(fix_actions_for("disk")[0][0], "open_folder")
+        self.assertEqual(fix_actions_for("drm"), [])
+        self.assertEqual(fix_actions_for(None), [])
+
+    def test_overrides(self):
+        from core.error_actions import retry_overrides, apply_overrides
+        opts = {"format": "best[height<=480]", "format_sort": ["res"], "proxy": "http://p:1",
+                "cookiefile": "/old.txt"}
+        out = apply_overrides(opts, retry_overrides("best_quality", opts))
+        self.assertEqual(out["format"], "bestvideo*+bestaudio/best")
+        self.assertNotIn("format_sort", out)
+        self.assertEqual(apply_overrides(opts, retry_overrides("audio_only", opts))["format"], "bestaudio/best")
+        self.assertEqual(apply_overrides(opts, retry_overrides("no_proxy", opts))["proxy"], "")
+        self.assertIsNone(retry_overrides("no_proxy", {}))
+        prof = {"source": "Browser", "browser": "firefox", "browser_profile": None}
+        out = apply_overrides(opts, retry_overrides("cookies", opts, prof))
+        self.assertNotIn("cookiefile", out)
+        self.assertEqual(out["cookiesfrombrowser"], ("firefox", None))
+        self.assertIsNone(retry_overrides("cookies", opts, {}))
+        self.assertIsNone(retry_overrides("nonsense", opts))
+        self.assertEqual(opts["format"], "best[height<=480]")  # input untouched
+
+    def test_manager_retry_applies_overrides_and_keeps_the_rest(self):
+        from core.queue_manager import QueueManager
+        from core.scheduler import SynchronousScheduler
+        m = QueueManager(scheduler=SynchronousScheduler())
+        m.set_queue_paused(True) if hasattr(m, "set_queue_paused") else None
+        item_id = m.enqueue("https://example.com/v", {"format": "worst", "proxy": "x"},
+                            "T", "/tmp", priority="High", auto_start=False)
+        m.queue_items[item_id]["status"] = "Failed"
+        new_id = m.retry_item(item_id, option_overrides={"format": "bestaudio/best", "proxy": None})
+        item = m.queue_items[new_id]
+        self.assertEqual(item["options"]["format"], "bestaudio/best")
+        self.assertNotIn("proxy", item["options"])
+        self.assertEqual(item["priority"], "High")
+        self.assertNotIn(item_id, m.queue_items)

@@ -545,3 +545,163 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MainWindowEverydayUxTests(MainWindowBatch8Tests):
+    """Window memory and drop-anywhere."""
+
+    def test_window_state_round_trips_through_settings(self):
+        win = self.win
+        win._show_page("history")
+        d = win._current_settings_dict()
+        self.assertEqual(d["last_page"], "history")
+        self.assertTrue(d["window_geometry"])
+        win._show_page("download")
+        win.settings["last_page"] = "queue"
+        win.settings["window_geometry"] = d["window_geometry"]
+        win._restore_window_state()
+        self.assertEqual(win._current_page_name(), "queue")
+        win._show_page("download")
+
+    def test_bad_saved_geometry_is_ignored(self):
+        win = self.win
+        win.settings["window_geometry"] = "!!not base64!!"
+        win.settings["last_page"] = "nonsense"
+        win._restore_window_state()  # must not raise
+        from core.persistence import validate_settings
+        v = validate_settings({"window_geometry": "!!bad!!", "last_page": "x"}, {})
+        self.assertEqual(v["window_geometry"], "")
+        self.assertEqual(v["last_page"], "download")
+        v = validate_settings({"window_geometry": "QUJD", "last_page": "queue"}, {})
+        self.assertEqual((v["window_geometry"], v["last_page"]), ("QUJD", "queue"))
+
+    def test_drop_anywhere_adds_links_and_opens_download_page(self):
+        from PySide6.QtCore import QMimeData
+        win = self.win
+        win.url_text.clear()
+        win._show_page("queue")
+        mime = QMimeData()
+        mime.setText("see https://example.com/a and https://example.com/b")
+        event = MagicMock()
+        event.mimeData.return_value = mime
+        win.dropEvent(event)
+        text = win.url_text.toPlainText()
+        self.assertIn("https://example.com/a", text)
+        self.assertIn("https://example.com/b", text)
+        self.assertEqual(win._current_page_name(), "download")
+        win.dropEvent(event)  # same links again: no duplicates
+        self.assertEqual(win.url_text.toPlainText().count("https://example.com/a"), 1)
+        win.url_text.clear()
+
+    def test_drop_without_links_changes_nothing(self):
+        from PySide6.QtCore import QMimeData
+        win = self.win
+        win.url_text.clear()
+        mime = QMimeData()
+        mime.setText("just some words")
+        event = MagicMock()
+        event.mimeData.return_value = mime
+        win.dropEvent(event)
+        self.assertEqual(win.url_text.toPlainText(), "")
+
+    def test_fix_actions_route_to_handlers(self):
+        win = self.win
+        with patch.object(win, "_check_ytdlp_update") as upd, \
+                patch.object(win, "_manual_dependency_check") as diag, \
+                patch.object(win, "_open_cookie_profiles_dialog") as cookies, \
+                patch.object(win, "_open_login_browser") as login, \
+                patch.object(win, "_open_url_in_browser") as browser:
+            win._on_fix_action("update_ytdlp", "x")
+            upd.assert_called_once_with(silent=False)
+            win._on_fix_action("diagnostics", "x")
+            diag.assert_called_once()
+            win._on_fix_action("login", "x")
+            self.assertEqual(login.call_count + cookies.call_count, 1)
+            win._on_fix_action("open_url", "missing")      # unknown item: nothing to open
+            browser.assert_not_called()
+
+    def test_clear_links_offers_undo(self):
+        win = self.win
+        win.url_text.setPlainText("https://example.com/a\nhttps://example.com/b")
+        calls = []
+        with patch.object(win, "_toast", side_effect=lambda *a, **k: calls.append((a, k))):
+            win._clear_urls()
+        self.assertEqual(win.url_text.toPlainText(), "")
+        self.assertEqual(calls[0][1]["action_text"], "Undo")
+        calls[0][1]["on_action"]()
+        self.assertEqual(win.url_text.toPlainText(), "https://example.com/a\nhttps://example.com/b")
+        calls.clear()
+        with patch.object(win, "_toast", side_effect=lambda *a, **k: calls.append((a, k))):
+            win._clear_urls()
+            win._clear_urls()                         # already empty: no second toast
+        self.assertEqual(len(calls), 1)
+        win.url_text.setPlainText("https://example.com/new")
+        calls[0][1]["on_action"]()                   # undo never overwrites newer input
+        self.assertIn("https://example.com/new", win.url_text.toPlainText())
+        self.assertIn("https://example.com/a", win.url_text.toPlainText())
+        win.url_text.clear()
+
+    def test_clear_history_can_be_undone(self):
+        from PySide6.QtWidgets import QMessageBox
+        hw = self.win.history_widget
+        old = hw.history
+        self.addCleanup(lambda: setattr(hw, "history", old))
+        hw.history = [{"id": "h1", "title": "One", "status": "Completed"},
+                      {"id": "h2", "title": "Two", "status": "Completed"}]
+        calls = []
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
+                patch.object(self.win, "_toast", side_effect=lambda *a, **k: calls.append((a, k))):
+            hw._clear_history()
+        self.assertEqual(hw.history, [])
+        self.assertEqual(calls[0][1]["action_text"], "Undo")
+        hw.history = [{"id": "h3", "title": "New", "status": "Completed"}]   # added after the clear
+        calls[0][1]["on_action"]()
+        self.assertEqual(sorted(e["id"] for e in hw.history), ["h1", "h2", "h3"])
+        calls[0][1]["on_action"]()                    # a second undo adds nothing twice
+        self.assertEqual(len(hw.history), 3)
+
+    def test_settings_search_finds_and_marks_tabs(self):
+        win = self.win
+        hits = win._settings_search_matches("proxy")
+        self.assertIn("Network", hits)
+        self.assertEqual(win._settings_search_matches(""), [])
+        self.assertEqual(win._settings_search_matches("zzzqqq"), [])
+        win._show_settings_category("General")
+        win.settings_search_edit.setText("webhook")
+        row = win._settings_category_rows["Automation"]
+        self.assertEqual(win.settings_tabs.currentIndex(), row)
+        self.assertTrue(win.settings_tabs.tabText(row).startswith("\u2022"))
+        self.assertFalse(win.settings_tabs.tabText(win._settings_category_rows["Privacy"]).startswith("\u2022"))
+        win.settings_search_edit.setText("notify")      # matches more than one tab: Enter moves on
+        first = win.settings_tabs.currentIndex()
+        if len(win._settings_search_hits) > 1:
+            win._next_settings_search_hit()
+            self.assertNotEqual(win.settings_tabs.currentIndex(), first)
+        win.settings_search_edit.clear()
+        self.assertFalse(win.settings_tabs.tabText(row).startswith("\u2022"))
+
+    def test_search_settings_command_exists(self):
+        ids = [c.id for c in self.win._build_commands()]
+        self.assertIn("settings.search", ids)
+
+    def test_advanced_options_have_help_tooltips(self):
+        panel = self.win.options_panel
+        for name in ("proxy_edit", "sponsorblock_check", "retry_delay_spin", "container_combo"):
+            self.assertTrue(getattr(panel, name).toolTip(), name)
+
+    def test_density_setting_shrinks_padding_and_persists(self):
+        import theme
+        from core.persistence import validate_settings
+        qss = "QPushButton {\n    padding: 10px 20px;\n    padding-right: 28px;\n}\nQLabel { padding: 0 0 8px 0; }\n"
+        self.assertEqual(theme.apply_density(qss, "comfortable"), qss)
+        compact = theme.apply_density(qss, "compact")
+        self.assertIn("padding: 7px 14px;", compact)
+        self.assertIn("padding-right: 28px;", compact)        # arrow room kept
+        win = self.win
+        before = len(QApplication.instance().styleSheet())
+        win.density_combo.setCurrentIndex(win.density_combo.findData("compact"))
+        self.addCleanup(lambda: win.density_combo.setCurrentIndex(win.density_combo.findData("comfortable")))
+        self.assertEqual(win._current_settings_dict()["ui_density"], "compact")
+        self.assertNotEqual(len(QApplication.instance().styleSheet()), before)
+        self.assertEqual(validate_settings({"ui_density": "huge"}, {})["ui_density"], "comfortable")
+        self.assertEqual(validate_settings({"ui_density": "compact"}, {})["ui_density"], "compact")

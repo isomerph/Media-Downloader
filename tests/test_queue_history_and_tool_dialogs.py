@@ -226,6 +226,174 @@ class QueueHistoryDialogTests(unittest.TestCase):
         removed = [c.args[0] for c in fake.manager.remove_item.call_args_list]
         self.assertEqual(removed, ["a"])
 
+    def test_retry_with_passes_overrides_to_manager(self):
+        import queue_widget as qw
+        fake = MagicMock()
+        fake.manager.get_item.return_value = {"options": {"proxy": "http://p"}, "status": "Failed"}
+        qw.QueueWidget._retry_with(fake, "a", "no_proxy")
+        fake.manager.retry_item.assert_called_once_with("a", option_overrides={"proxy": ""})
+        fake.manager.retry_item.reset_mock()
+        fake.manager.get_item.return_value = {"options": {}, "status": "Failed"}
+        qw.QueueWidget._retry_with(fake, "a", "no_proxy")      # nothing to drop: no retry
+        fake.manager.retry_item.assert_not_called()
+
+    def test_retry_with_menu_lists_proxy_and_cookie_entries(self):
+        import queue_widget as qw
+        from PySide6.QtWidgets import QMenu
+        fake = MagicMock()
+        menu = QMenu()
+        profiles = [{"name": "Work", "source": "Browser", "browser": "firefox"}]
+        with patch("core.persistence.load_cookie_profiles", return_value=profiles):
+            qw.QueueWidget._add_retry_with_menu(fake, menu, "a", {"options": {"proxy": "http://p"}})
+        sub = menu.actions()[0].menu()
+        labels = [a.text() for a in sub.actions()]
+        self.assertEqual(labels[:3], ["Best available quality", "Audio only", "No proxy"])
+        self.assertEqual(labels[3], "Cookie profile")
+        self.assertEqual(sub.actions()[3].menu().actions()[0].text(), "Work")
+        fake2 = MagicMock()
+        menu2 = QMenu()
+        with patch("core.persistence.load_cookie_profiles", return_value=[]):
+            qw.QueueWidget._add_retry_with_menu(fake2, menu2, "a", {"options": {}})
+        self.assertEqual([a.text() for a in menu2.actions()[0].menu().actions()],
+                         ["Best available quality", "Audio only"])
+
+    def test_link_card_failure_shows_reason_and_fix(self):
+        from link_card import LinkCard
+        from core.utils import categorize_error
+        card = LinkCard("https://example.com/x")
+        self.addCleanup(card.deleteLater)
+        msg = next(m for m in ("Unable to extract video data", "ERROR: Unable to extract uploader id",
+                               "Unable to extract initial player response")
+                   if categorize_error(m)["category"] == "extraction")
+        got = []
+        card.fix_requested.connect(lambda u, a: got.append((u, a)))
+        card.set_result({"valid": False, "error": msg})
+        self.assertTrue(card.fix_btn.isVisibleTo(card))
+        self.assertEqual(card.title_label.text(), "Extraction Error")
+        card.fix_btn.click()
+        self.assertEqual(got, [("https://example.com/x", "update_ytdlp")])
+        card.set_result({"valid": False, "error": "protected by DRM"})
+        self.assertFalse(card.fix_btn.isVisibleTo(card))
+        card.set_result({"valid": True, "info": {"title": "T"}, "website": "w"})
+        self.assertFalse(card.fix_btn.isVisibleTo(card))
+        self.assertEqual(card.title_label.text(), "T")
+
+    def test_link_card_pulses_only_while_checking(self):
+        import motion
+        from link_card import LinkCard
+        card = LinkCard("https://e.com/p")
+        self.addCleanup(card.deleteLater)
+        os.environ["MD_REDUCED_MOTION"] = "0"
+        motion.reset_cache()
+        try:
+            card.set_checking()
+            self.assertIsNotNone(card._pulse)
+            self.assertIsNotNone(card.title_label.graphicsEffect())
+            card.set_checking()                         # a second check doesn't stack animations
+            card.set_result({"valid": True, "info": {"title": "T"}})
+            self.assertIsNone(card._pulse)
+            self.assertIsNone(card.title_label.graphicsEffect())
+            os.environ["MD_REDUCED_MOTION"] = "1"
+            motion.reset_cache()
+            card.set_checking()
+            self.assertIsNone(getattr(card, "_pulse", None))
+        finally:
+            os.environ["MD_REDUCED_MOTION"] = "1"
+            motion.reset_cache()
+
+    def test_arrow_keys_move_focus_between_cards(self):
+        from link_card import LinkCard
+        from PySide6.QtWidgets import QWidget, QVBoxLayout
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        lay = QVBoxLayout(host)
+        cards = [LinkCard(f"https://e.com/{i}") for i in range(3)]
+        for c in cards:
+            lay.addWidget(c)
+        host.show()
+        app.processEvents()
+        cards[0].setFocus()
+        QTest.keyClick(cards[0], Qt.Key_Down)
+        self.assertIs(app.focusWidget(), cards[1])
+        QTest.keyClick(cards[1], Qt.Key_End)
+        self.assertIs(app.focusWidget(), cards[2])
+        QTest.keyClick(cards[2], Qt.Key_Up)
+        self.assertIs(app.focusWidget(), cards[1])
+        QTest.keyClick(cards[1], Qt.Key_Home)
+        self.assertIs(app.focusWidget(), cards[0])
+        QTest.keyClick(cards[0], Qt.Key_Up)           # at the top: stays put
+        self.assertIs(app.focusWidget(), cards[0])
+
+    def test_bulk_buckets_and_actions(self):
+        import queue_widget as qw
+        items = {
+            "q": {"status": "Queued"}, "d": {"status": "Downloading"}, "v": {"status": "Verifying"},
+            "p": {"status": "Paused"}, "f": {"status": "Failed"}, "c": {"status": "Canceled"},
+            "x": {"status": "Done"},
+        }
+        fake = MagicMock()
+        fake.manager.get_item.side_effect = items.get
+        b = qw.QueueWidget._bulk_buckets(fake, list(items) + ["gone"])
+        self.assertEqual(b["queued"], ["q"])
+        self.assertEqual(sorted(b["active"]), ["d", "v"])
+        self.assertEqual((b["paused"], b["failed"], b["canceled"], b["done"]), (["p"], ["f"], ["c"], ["x"]))
+        qw.QueueWidget._bulk_set_priority(fake, ["q", "r"], "High")
+        self.assertEqual([c.args for c in fake.manager.set_item_priority.call_args_list],
+                         [("q", "High"), ("r", "High")])
+        qw.QueueWidget._bulk_retry(fake, ["f", "c"])
+        self.assertEqual([c.args[0] for c in fake.manager.retry_item.call_args_list], ["f", "c"])
+
+    def test_bulk_menu_offers_only_applicable_actions(self):
+        import queue_widget as qw
+        items = {"q": {"status": "Queued", "url": "u1"}, "f": {"status": "Failed", "url": "u2"}}
+        fake = MagicMock()
+        fake.manager.get_item.side_effect = items.get
+        fake._bulk_buckets = lambda ids: qw.QueueWidget._bulk_buckets(fake, ids)
+        texts = []
+        from PySide6.QtWidgets import QMenu
+
+        class RecordingMenu(QMenu):
+            def __init__(self, parent=None):
+                super().__init__()
+
+            def exec(self, pos=None):
+                texts.extend(a.text() for a in self.actions())
+
+        with patch.object(qw, "QMenu", RecordingMenu):
+            qw.QueueWidget._show_bulk_menu(fake, ["q", "f"], None)
+        joined = " | ".join(texts)
+        self.assertIn("2 items selected", joined)
+        self.assertIn("Set priority (1 queued)", joined)
+        self.assertIn("Retry 1 failed/canceled", joined)
+        self.assertIn("Cancel 1", joined)
+        self.assertIn("Remove 2", joined)
+        self.assertNotIn("Pause", joined)
+        self.assertNotIn("Resume", joined)
+
+    def test_queue_enter_and_ctrl_r_shortcuts(self):
+        import queue_widget as qw
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        fake = MagicMock()
+        fake._selected_item_ids.return_value = ["f"]
+        fake.manager.get_item.return_value = {"status": "Failed"}
+        fake._bulk_buckets = lambda ids: {"failed": ["f"], "canceled": []}
+
+        def press(key, mods=Qt.NoModifier):
+            return qw.QueueWidget.eventFilter(
+                fake, fake.tree, QKeyEvent(QEvent.KeyPress, key, mods))
+
+        self.assertTrue(press(Qt.Key_Return))
+        fake._show_error_details.assert_called_once_with("f")
+        self.assertTrue(press(Qt.Key_R, Qt.ControlModifier))
+        fake._bulk_retry.assert_called_once_with(["f"])
+        with patch.object(qw, "open_file") as opener:
+            fake.manager.get_item.return_value = {"status": "Done", "file_path": "/x.mp4"}
+            self.assertTrue(press(Qt.Key_Return))
+            opener.assert_called_once_with("/x.mp4")
+
     def test_copy_metadata_keeps_typed_values(self):
         import media_tools_dialog as mtd
         from PySide6.QtWidgets import QFileDialog

@@ -32,6 +32,8 @@ from core.utils import (
 )
 from core.queue_manager import QueueManager
 from core.error_display import translated_error_text
+from core.error_actions import fix_actions_for, retry_overrides
+from card_nav import focus_sibling_card
 import theme
 import ui_kit
 from status_widgets import CardProgress, StatusChip, tone_for_status
@@ -425,6 +427,9 @@ class QueueItemCard(QFrame):
         # themselves focusable, so Tab within the card cycles
         # card -> quick action -> menu button; this handler only fires
         # when the card itself has focus.
+        if focus_sibling_card(self, event.key()):
+            event.accept()
+            return
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.clicked.emit(self.item_id)
             event.accept()
@@ -524,6 +529,9 @@ class QueueWidget(QWidget):
     open_folder_requested = Signal(str)
     # Item 47: emitted from the More menu with a format string.
     report_export_requested = Signal(str)
+    # A one-click fix chosen on a failed item: (action id, item id). The
+    # main window maps ids from core.error_actions to real handlers.
+    fix_action_requested = Signal(str, str)
 
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
@@ -844,6 +852,11 @@ class QueueWidget(QWidget):
 
         # -- Keyboard shortcuts on the tree view only ----------------------
         self.tree.installEventFilter(self)
+        self.tree.setToolTip(tr(
+            "Delete: remove \u00b7 Space: pause/resume \u00b7 Enter: open file or "
+            "error details \u00b7 Ctrl+R: retry failed \u00b7 Ctrl+\u2191/\u2193: reorder "
+            "\u00b7 right-click several rows for bulk actions", "QueueWidget",
+        ))
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.tree and event.type() == QEvent.KeyPress:
@@ -857,6 +870,20 @@ class QueueWidget(QWidget):
                 return True
             if key == Qt.Key_Down and event.modifiers() & Qt.ControlModifier and len(rows) == 1:
                 self.manager.move_item(rows[0], "down")
+                return True
+            if key in (Qt.Key_Return, Qt.Key_Enter) and len(rows) == 1:
+                item = self.manager.get_item(rows[0])
+                if item and item["status"] == "Done" and item.get("file_path"):
+                    open_file(item["file_path"])
+                    return True
+                if item and item["status"] == "Failed":
+                    self._show_error_details(rows[0])
+                    return True
+            if key == Qt.Key_R and event.modifiers() & Qt.ControlModifier and rows:
+                failed = self._bulk_buckets(rows)
+                redo = failed["failed"] + failed["canceled"]
+                if redo:
+                    self._bulk_retry(redo)
                 return True
             if key == Qt.Key_Space and len(rows) == 1:
                 item = self.manager.get_item(rows[0])
@@ -1932,15 +1959,114 @@ class QueueWidget(QWidget):
         row = self.tree.itemAt(pos)
         if row is None:
             return
+        global_pos = self.tree.viewport().mapToGlobal(pos)
+        # Right-clicking inside a multi-selection keeps it and opens the
+        # bulk menu; setCurrentItem would have collapsed it to one row.
+        if row.isSelected() and len(self.tree.selectedItems()) > 1:
+            ids = self._bulk_item_ids()
+            if len(ids) > 1:
+                self._show_bulk_menu(ids, global_pos)
+                return
         self.tree.setCurrentItem(row)
         key = self._row_key_for(row)
         if key is None:
             return
-        global_pos = self.tree.viewport().mapToGlobal(pos)
         if self.manager.get_group(key) is not None:
             self._show_group_menu(key, global_pos)
         else:
             self._show_item_menu(key, global_pos)
+
+    def _bulk_item_ids(self) -> List[str]:
+        """Selected download rows (group header rows are skipped)."""
+        ids = []
+        for row in self.tree.selectedItems():
+            key = self._row_key_for(row)
+            if (key is not None and key in self.manager.queue_items
+                    and self.manager.get_group(key) is None):
+                ids.append(key)
+        return ids
+
+    def _bulk_buckets(self, ids: List[str]) -> Dict[str, List[str]]:
+        buckets = {"queued": [], "active": [], "paused": [], "failed": [],
+                   "done": [], "canceled": []}
+        for item_id in ids:
+            item = self.manager.get_item(item_id)
+            if not item:
+                continue
+            status = item.get("status")
+            if status == "Queued":
+                buckets["queued"].append(item_id)
+            elif status in ("Downloading", "Verifying"):
+                buckets["active"].append(item_id)
+            elif status == "Paused":
+                buckets["paused"].append(item_id)
+            elif status == "Failed":
+                buckets["failed"].append(item_id)
+            elif status == "Done":
+                buckets["done"].append(item_id)
+            elif status == "Canceled":
+                buckets["canceled"].append(item_id)
+        return buckets
+
+    def _show_bulk_menu(self, ids: List[str], global_pos: QPoint) -> None:
+        b = self._bulk_buckets(ids)
+        menu = QMenu(self)
+        menu.addAction(
+            tr("{n} items selected", "QueueWidget").format(n=len(ids))
+        ).setEnabled(False)
+        menu.addSeparator()
+        if b["queued"]:
+            prio = menu.addMenu(
+                tr("Set priority ({n} queued)", "QueueWidget").format(n=len(b["queued"]))
+            )
+            for level in PRIORITY_LEVELS:
+                prio.addAction(
+                    _priority_display(level),
+                    lambda l=level: self._bulk_set_priority(b["queued"], l),
+                )
+        if b["active"]:
+            menu.addAction(
+                tr("Pause {n} running", "QueueWidget").format(n=len(b["active"])),
+                lambda: [self.manager.pause_item(i) for i in b["active"]],
+            )
+        if b["paused"]:
+            menu.addAction(
+                tr("Resume {n} paused", "QueueWidget").format(n=len(b["paused"])),
+                lambda: [self.manager.resume_item(i) for i in b["paused"]],
+            )
+        if b["failed"] or b["canceled"]:
+            redo = b["failed"] + b["canceled"]
+            menu.addAction(
+                tr("Retry {n} failed/canceled", "QueueWidget").format(n=len(redo)),
+                lambda: self._bulk_retry(redo),
+            )
+        if b["queued"] or b["active"] or b["paused"]:
+            cancelable = b["queued"] + b["active"] + b["paused"]
+            menu.addAction(
+                tr("Cancel {n}", "QueueWidget").format(n=len(cancelable)),
+                lambda: [self.manager.cancel_item(i) for i in cancelable],
+            )
+        menu.addSeparator()
+        menu.addAction(
+            tr("Copy {n} URLs", "QueueWidget").format(n=len(ids)),
+            lambda: self._copy_to_clipboard("\n".join(
+                (self.manager.get_item(i) or {}).get("url", "") for i in ids
+                if (self.manager.get_item(i) or {}).get("url")
+            )),
+        )
+        menu.addAction(
+            tr("Remove {n}", "QueueWidget").format(n=len(ids)),
+            lambda: self._remove_items_with_undo(ids, tr("Removed", "QueueWidget")),
+        )
+        menu.exec(global_pos)
+
+    def _bulk_set_priority(self, ids: List[str], level: str) -> None:
+        for item_id in ids:
+            self.manager.set_item_priority(item_id, level)
+
+    def _bulk_retry(self, ids: List[str]) -> None:
+        for item_id in list(ids):
+            self.manager.retry_item(item_id)
 
     def _show_item_menu(self, item_id: str, global_pos: QPoint) -> None:
         item = self.manager.get_item(item_id)
@@ -1978,8 +2104,20 @@ class QueueWidget(QWidget):
             menu.addAction(tr("Cancel", "QueueWidget"), lambda: self.manager.cancel_item(item_id))
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
         elif status in ("Failed", "Canceled"):
+            if status == "Failed":
+                fixes = fix_actions_for(
+                    categorize_error(item.get("error") or "")["category"]
+                )
+                for action_id, label in fixes:
+                    menu.addAction(
+                        tr(label, "QueueWidget"),
+                        lambda a=action_id: self.fix_action_requested.emit(a, item_id),
+                    )
+                if fixes:
+                    menu.addSeparator()
             menu.addAction(tr("Restart", "QueueWidget"), lambda: self._restart_item(item_id))
             menu.addAction(tr("Retry", "QueueWidget"), lambda: self.manager.retry_item(item_id))
+            self._add_retry_with_menu(menu, item_id, item)
             # Item 14: even a failed item has a URL worth copying -
             # whether to open it in a browser, share it, or paste it
             # somewhere else to retry manually. Previously only Done
@@ -2111,6 +2249,45 @@ class QueueWidget(QWidget):
         QApplication.clipboard().setText(text)
         self.manager.log.emit(f"Copied to clipboard: {text[:60]}...")
 
+    def _add_retry_with_menu(self, menu, item_id: str, item: dict) -> None:
+        """"Retry with..." submenu: the same download with one thing changed."""
+        options = item.get("options") or {}
+        sub = menu.addMenu(tr("Retry with...", "QueueWidget"))
+        sub.addAction(
+            tr("Best available quality", "QueueWidget"),
+            lambda: self._retry_with(item_id, "best_quality"),
+        )
+        sub.addAction(
+            tr("Audio only", "QueueWidget"),
+            lambda: self._retry_with(item_id, "audio_only"),
+        )
+        if options.get("proxy"):
+            sub.addAction(
+                tr("No proxy", "QueueWidget"),
+                lambda: self._retry_with(item_id, "no_proxy"),
+            )
+        try:
+            from core.persistence import load_cookie_profiles
+            profiles = load_cookie_profiles()
+        except Exception:  # noqa: BLE001
+            profiles = []
+        if profiles:
+            cookie_menu = sub.addMenu(tr("Cookie profile", "QueueWidget"))
+            for profile in profiles:
+                cookie_menu.addAction(
+                    str(profile.get("name") or tr("Unnamed", "QueueWidget")),
+                    lambda p=profile: self._retry_with(item_id, "cookies", p),
+                )
+
+    def _retry_with(self, item_id: str, kind: str, cookie_profile: Optional[dict] = None):
+        item = self.manager.get_item(item_id)
+        if not item:
+            return None
+        overrides = retry_overrides(kind, item.get("options"), cookie_profile)
+        if overrides is None:
+            return None
+        return self.manager.retry_item(item_id, option_overrides=overrides)
+
     def _show_error_details(self, item_id: str) -> None:
         item = self.manager.get_item(item_id)
         if not item:
@@ -2122,4 +2299,11 @@ class QueueWidget(QWidget):
         box.setWindowTitle(tr("Error Details", "QueueWidget"))
         box.setText(f"{error_info['icon']} {title}\n\n{suggestion}")
         box.setDetailedText(f"{error_msg}\n\nURL: {item.get('url', 'Unknown')}")
+        fix_buttons = {}
+        for action_id, label in fix_actions_for(error_info["category"]):
+            fix_buttons[box.addButton(tr(label, "QueueWidget"), QMessageBox.ActionRole)] = action_id
+        box.addButton(QMessageBox.Close)
         box.exec()
+        action_id = fix_buttons.get(box.clickedButton())
+        if action_id:
+            self.fix_action_requested.emit(action_id, item_id)

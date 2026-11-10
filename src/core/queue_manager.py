@@ -3119,7 +3119,8 @@ class QueueManager :
         self._refresh_schedule_timer()
         return item
 
-    def retry_item(self, item_id: str, is_auto: bool = False) -> Optional[str]:
+    def retry_item(self, item_id: str, is_auto: bool = False,
+                   option_overrides: Optional[dict] = None) -> Optional[str]:
         """Re-enqueues a fresh copy of this item, preserving every
         per-item attribute that enqueue() understands.
 
@@ -3158,6 +3159,10 @@ class QueueManager :
         reserved_folder = old.get("reserved_folder")
         reserved_title = old.get("reserved_title")
         options = copy.deepcopy(old_options)
+        if option_overrides:
+            # "Retry with..." (see core.error_actions): None deletes a key.
+            from core.error_actions import apply_overrides
+            options = apply_overrides(options, copy.deepcopy(option_overrides))
         title = old["title"]
         folder = old.get("folder")
         website = old.get("website")

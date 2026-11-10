@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QPlainTextEdit
 from core.utils import extract_urls_from_text, normalize_url, validate_url
 
@@ -101,7 +102,12 @@ class UrlDropTextEdit(QPlainTextEdit):
             super().dropEvent(event)
             return
         event.acceptProposedAction()
+        self.add_urls(urls)
 
+    def add_urls(self, urls: List[str]) -> int:
+        """Append ``urls`` not already present, one per line. Returns how
+        many were added. Shared by this box's own drop handler and the
+        main window's drop-anywhere handler."""
         existing = self.toPlainText()
         existing_lines = set(existing.splitlines())
         new_lines = [u for u in urls if u not in existing_lines]
@@ -111,9 +117,10 @@ class UrlDropTextEdit(QPlainTextEdit):
             # wiped all three and left the caret at the end of the
             # rewritten document.
             cursor = self.textCursor()
-            cursor.movePosition(cursor.End)
+            cursor.movePosition(QTextCursor.MoveOperation.End)
             if existing.strip() and not existing.endswith("\n"):
                 cursor.insertText("\n")
             cursor.insertText("\n".join(new_lines))
             self.setTextCursor(cursor)
+        return len(new_lines)
         self.urls_dropped.emit(urls)

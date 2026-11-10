@@ -54,7 +54,7 @@ from core import format_choice
 if any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run")):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QSize, QRect, QLockFile
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, QSize, QRect, QLockFile
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QScrollArea, QLabel, QPushButton, QTextEdit, QLineEdit,
@@ -126,7 +126,7 @@ from dialogs import (
     summarize_dependency_results, IgnoredLinksDialog, PlaylistDownloadDialog,
     URLPreviewDialog, URLRulesDialog, BandwidthScheduleDialog,
 )
-from url_drop_text_edit import UrlDropTextEdit
+from url_drop_text_edit import UrlDropTextEdit, _extract_urls_from_mime
 from core.i18n import tr
 from update_checker import UpdateCheckMixin
 from core.download_job import DownloadJob
@@ -358,6 +358,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(*self._initial_window_size())
         self.setMinimumSize(*MIN_WINDOW_SIZE)
+        self.setAcceptDrops(True)
         # Every child dialog inherits this icon through Qt's default,
         # but setting it on the main window makes the assignment
         # explicit and works even when DownloaderWindow is created
@@ -628,6 +629,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._autosave_timer.timeout.connect(self._auto_save)
         self._autosave_timer.start(30000)
 
+        self._restore_window_state()
         QTimer.singleShot(150, self._startup_dependency_check)
         QTimer.singleShot(300, self._check_saved_queue_state)
         QTimer.singleShot(2000, self._maybe_auto_check_ytdlp_update)
@@ -696,6 +698,72 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 self._selected_url = None
                 self._on_selection_changed()
                 return
+    # ------------------------------------------------------------------
+    # Window memory and drop-anywhere
+    # ------------------------------------------------------------------
+
+    def _current_page_name(self) -> str:
+        row = self.nav_list.currentRow() if hasattr(self, "nav_list") else -1
+        for name, index in getattr(self, "_nav_rows", {}).items():
+            if index == row:
+                return name
+        return "download"
+
+    def _restore_window_state(self) -> None:
+        """Re-apply the saved size/position and last page. Qt's
+        restoreGeometry moves a window that was on a now-missing monitor
+        back onto a visible screen; anything malformed is ignored."""
+        try:
+            text = self.settings.get("window_geometry") or ""
+            if text:
+                data = QByteArray.fromBase64(text.encode("ascii"))
+                if self.restoreGeometry(data):
+                    self.resize(
+                        max(self.width(), MIN_WINDOW_SIZE[0]),
+                        max(self.height(), MIN_WINDOW_SIZE[1]),
+                    )
+            page = self.settings.get("last_page")
+            if page in self._nav_rows:
+                self._show_page(page)
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"Could not restore window state: {error}")
+
+    def dragEnterEvent(self, event) -> None:
+        mime = event.mimeData()
+        if mime.hasUrls() or mime.hasText():
+            event.acceptProposedAction()
+            self.statusBar().showMessage(tr("Drop to add links", "MainWindow"))
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:
+        mime = event.mimeData()
+        if mime.hasUrls() or mime.hasText():
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event) -> None:
+        self.statusBar().clearMessage()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        """Links, text or .txt files dropped anywhere on the window go
+        into the URL box and the Download page opens."""
+        self.statusBar().clearMessage()
+        urls = _extract_urls_from_mime(event.mimeData())
+        if not urls:
+            self._toast(tr("No links found in what you dropped.", "MainWindow"), "warning")
+            event.acceptProposedAction()
+            return
+        event.acceptProposedAction()
+        added = self.url_text.add_urls(urls)
+        self._show_page("download")
+        if added:
+            self._toast(tr("Added {n} link(s).", "MainWindow").format(n=added))
+        else:
+            self._toast(tr("Those links are already in the box.", "MainWindow"))
+
     # ------------------------------------------------------------------
     # Window sizing
     # ------------------------------------------------------------------
@@ -1234,6 +1302,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     def _build_queue_page(self) -> QWidget:
         self.queue_widget = QueueWidget(self.queue_manager, lambda: self.dark_mode)
         self.queue_widget.open_folder_requested.connect(self._open_save_folder)
+        self.queue_widget.fix_action_requested.connect(self._on_fix_action)
         # Item 47: report export from the Queue page's More menu.
         self.queue_widget.report_export_requested.connect(
             self._export_queue_report,
@@ -1253,6 +1322,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.history_widget = HistoryWidget()
         self.history_widget.redownload_requested.connect(self._redownload_from_history)
         self.history_widget.history_action_requested.connect(self._handle_history_action)
+        self.history_widget.history_cleared.connect(self._offer_history_undo)
         return self.history_widget
 
     def _build_tools_page(self) -> QWidget:
@@ -1428,6 +1498,36 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             webbrowser.open(url)
         except Exception:  # noqa: BLE001
             pass        
+
+    def _on_card_fix(self, url: str, action_id: str) -> None:
+        """One-click fix chosen on a link card whose check failed."""
+        if action_id == "open_url":
+            self._open_url_in_browser(url)
+        else:
+            self._on_fix_action(action_id, "")
+
+    def _on_fix_action(self, action_id: str, item_id: str) -> None:
+        """One-click fix chosen on a failed queue item."""
+        item = self.queue_manager.get_item(item_id) or {}
+        if action_id == "login":
+            from browser_login import webengine_available
+            if webengine_available():
+                self._open_login_browser()
+            else:
+                self._open_cookie_profiles_dialog()
+        elif action_id == "update_ytdlp":
+            self._check_ytdlp_update(silent=False)
+        elif action_id == "diagnostics":
+            self._manual_dependency_check()
+        elif action_id == "open_folder":
+            from core.utils import open_folder
+            target = item.get("folder") or self.folder_edit.text()
+            if target and os.path.isdir(target):
+                open_folder(target)
+            else:
+                self._open_save_folder()
+        elif action_id == "open_url" and item.get("url"):
+            self._open_url_in_browser(item["url"])
 
     def _open_login_browser(self) -> None:
         from browser_login import LoginBrowserDialog
@@ -1610,6 +1710,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
         outer.addWidget(self._page_header(tr("Settings", "MainWindow")))
 
+        self.settings_search_edit = QLineEdit()
+        self.settings_search_edit.setClearButtonEnabled(True)
+        self.settings_search_edit.setPlaceholderText(
+            tr("Search settings (proxy, subtitles, notifications...)", "MainWindow")
+        )
+        self.settings_search_edit.setAccessibleName(tr("Search settings", "MainWindow"))
+        self.settings_search_edit.textChanged.connect(self._on_settings_search)
+        self.settings_search_edit.returnPressed.connect(self._next_settings_search_hit)
+        outer.addWidget(self.settings_search_edit)
+
         self.settings_tabs = QTabWidget()
         self.settings_tabs.setObjectName("settingsTabs")
         self.settings_tabs.setDocumentMode(True)
@@ -1643,6 +1753,79 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
         outer.addWidget(self.settings_tabs, 1)
         return root
+
+    # -- Settings search ------------------------------------------------
+
+    def _settings_tab_texts(self) -> dict:
+        """Lower-cased searchable text of every settings tab: labels,
+        checkbox and button captions, group titles, placeholders and
+        tooltips. Built once, on first use."""
+        cached = getattr(self, "_settings_text_cache", None)
+        if cached is not None:
+            return cached
+        texts = {}
+        for stable_id, row in self._settings_category_rows.items():
+            page = self.settings_tabs.widget(row)
+            parts = [stable_id, tr(stable_id, "SettingsNavigation")]
+            for w in page.findChildren(QWidget):
+                for getter in ("text", "title", "placeholderText"):
+                    fn = getattr(w, getter, None)
+                    if callable(fn):
+                        try:
+                            value = fn()
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if isinstance(value, str) and value:
+                            parts.append(value)
+                if w.toolTip():
+                    parts.append(w.toolTip())
+            texts[stable_id] = " ".join(parts).lower()
+        self._settings_text_cache = texts
+        return texts
+
+    def _settings_search_matches(self, query: str) -> list:
+        query = (query or "").strip().lower()
+        if not query:
+            return []
+        texts = self._settings_tab_texts()
+        words = query.split()
+        return [
+            stable_id for stable_id, _ in sorted(
+                self._settings_category_rows.items(), key=lambda kv: kv[1],
+            )
+            if all(word in texts.get(stable_id, "") for word in words)
+        ]
+
+    def _on_settings_search(self, text: str) -> None:
+        hits = self._settings_search_matches(text)
+        self._settings_search_hits = hits
+        bar = self.settings_tabs.tabBar()
+        for stable_id, row in self._settings_category_rows.items():
+            label = tr(stable_id, "SettingsNavigation")
+            bar.setTabText(row, ("\u2022 " + label) if stable_id in hits else label)
+        if hits:
+            current_id = next(
+                (sid for sid, row in self._settings_category_rows.items()
+                 if row == self.settings_tabs.currentIndex()), None,
+            )
+            if current_id not in hits:
+                self._show_settings_category(hits[0])
+        elif text.strip():
+            self.statusBar().showMessage(tr("No settings match that search.", "MainWindow"), 3000)
+
+    def _focus_settings_search(self) -> None:
+        self._show_page("settings")
+        self.settings_search_edit.setFocus()
+        self.settings_search_edit.selectAll()
+
+    def _next_settings_search_hit(self) -> None:
+        hits = getattr(self, "_settings_search_hits", [])
+        if not hits:
+            return
+        rows = [self._settings_category_rows[h] for h in hits]
+        current = self.settings_tabs.currentIndex()
+        later = [r for r in rows if r > current]
+        self.settings_tabs.setCurrentIndex(later[0] if later else rows[0])
 
     def _show_settings_category(self, name: str) -> None:
         """Select a settings tab by its translated category name. Kept
@@ -2204,6 +2387,19 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         scale_row.addStretch(1)
         outer.addLayout(scale_row)
 
+        # Density: "compact" tightens padding so lists and forms show more rows.
+        density_row = QHBoxLayout()
+        density_row.addWidget(QLabel(tr("Density:", "MainWindow")))
+        self.density_combo = QComboBox()
+        self.density_combo.addItem(tr("Comfortable", "MainWindow"), "comfortable")
+        self.density_combo.addItem(tr("Compact", "MainWindow"), "compact")
+        idx = self.density_combo.findData(self.settings.get("ui_density", "comfortable"))
+        self.density_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.density_combo.currentIndexChanged.connect(self._on_density_changed)
+        density_row.addWidget(self.density_combo)
+        density_row.addStretch(1)
+        outer.addLayout(density_row)
+
         # PART 2: RTL layout support. "Auto" lets Qt follow the OS
         # locale; "LTR" / "RTL" force it. A manual override is useful
         # for RTL-language users on an LTR-locale OS (and vice-versa).
@@ -2227,6 +2423,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         rtl_row.addStretch(1)
         outer.addLayout(rtl_row)
         return box
+
+    def _on_density_changed(self, _index: int) -> None:
+        self.settings["ui_density"] = self.density_combo.currentData() or "comfortable"
+        self._apply_theme(self.dark_mode)
 
     def _on_layout_direction_changed(self, _index: int) -> None:
         value = self.layout_direction_combo.currentData() or "auto"
@@ -2391,9 +2591,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         completion_row.addWidget(QLabel(tr("after", "MainWindow")))
         self.completion_delay_spin = QSpinBox()
         self.completion_delay_spin.setRange(10, 600)
-        self.completion_delay_spin.setValue(
-            int(self.settings.get("completion_action_delay_seconds", 60) or 60)
-        )
+        try:
+            _delay = int(self.settings.get("completion_action_delay_seconds", 60) or 60)
+        except (TypeError, ValueError):
+            _delay = 60
+        self.completion_delay_spin.setValue(_delay)
         self.completion_delay_spin.setSuffix(tr(" s", "MainWindow"))
         self.completion_delay_spin.valueChanged.connect(
             self._on_completion_delay_changed
@@ -2642,7 +2844,29 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.folder_edit.setText(chosen)
 
     def _clear_urls(self) -> None:
+        previous = self.url_text.toPlainText()
         self.url_text.clear()
+        if previous.strip():
+            count = len([line for line in previous.splitlines() if line.strip()])
+            self._toast(
+                tr("Cleared {n} link(s).", "MainWindow").format(n=count),
+                action_text=tr("Undo", "MainWindow"),
+                on_action=lambda text=previous: self._restore_url_text(text),
+            )
+
+    def _restore_url_text(self, text: str) -> None:
+        # Only restore into an empty box; if the user already typed
+        # something new, put the old links after it instead of losing either.
+        current = self.url_text.toPlainText()
+        self.url_text.setPlainText(text if not current.strip() else current.rstrip("\n") + "\n" + text)
+
+    def _offer_history_undo(self, removed: list) -> None:
+        self._toast(
+            tr("History cleared ({n} entries).", "MainWindow").format(n=len(removed)),
+            action_text=tr("Undo", "MainWindow"),
+            on_action=lambda entries=removed: self.history_widget.restore_history(entries),
+            duration_ms=10000,
+        )
 
     def _clean_url_list(self) -> None:
         from core.url_ops import clean_url_list
@@ -3548,13 +3772,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             scale = float(self.settings.get("ui_font_scale", 100)) / 100.0
         except (TypeError, ValueError):
             scale = 1.0
-        qss = self.appearance.decorate(theme.build_stylesheet(name, scale))
+        qss = self.appearance.decorate(theme.apply_density(
+            theme.build_stylesheet(name, scale),
+            str(self.settings.get("ui_density", "comfortable")),
+        ))
         if qss != getattr(self, "_applied_qss", None):
             QApplication.instance().setStyleSheet(qss)
             self._applied_qss = qss
         ui_kit.set_theme(name)
         self.appearance.apply_window(name)
-        self.theme_btn.setText("\u2600  Light mode" if dark else "\U0001f319  Dark mode")
+        self.theme_btn.setText(("\u2600  " + tr("Light mode", "MainWindow")) if dark else ("\U0001f319  " + tr("Dark mode", "MainWindow")))
         # PART 2: layout direction. Applied here so every theme change
         # also re-syncs it; the setting itself is read via .get() because
         # __init__ calls _apply_theme before the Appearance widgets exist.
@@ -3741,6 +3968,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         card.clicked.connect(self._on_card_clicked)
         card.change_format_requested.connect(self._on_card_change_format)
         card.more_info_requested.connect(self._on_card_more_info)
+        card.fix_requested.connect(self._on_card_fix)
         self._link_cards[url] = card
         self._link_cards_layout.addWidget(card)
 
@@ -4168,6 +4396,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             Command("options.advanced", tr("Advanced options...", "MainWindow"),
                     tr("Download", "MainWindow"), ("settings", "format", "subtitles"), "", "settings",
                     self._open_advanced_options),
+            Command("settings.search", tr("Search settings", "MainWindow"),
+                    tr("Settings", "MainWindow"), ("find", "option", "preferences"), "", "search",
+                    self._focus_settings_search),
             Command("raw.options", tr("Raw yt-dlp options...", "MainWindow"),
                     tr("Power", "MainWindow"), ("flags", "cli", "command line", "arguments"), "", "terminal",
                     self._open_raw_options),
@@ -7389,6 +7620,11 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # settings file would never gain the key and the validation
         # fallback (100) would fire on every load.
         d["ui_font_scale"] = self.settings.get("ui_font_scale", 100)
+        try:
+            d["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        except Exception:  # noqa: BLE001
+            d["window_geometry"] = self.settings.get("window_geometry", "")
+        d["last_page"] = self._current_page_name()
         d["folder"] = self.folder_edit.text()
         d["max_concurrent_downloads"] = self.queue_widget.concurrency_spin.value()
         d["speed_limit"] = (

@@ -13,6 +13,7 @@ Widgets opt into looks through dynamic properties rather than subclasses:
 """
 
 import atexit
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -123,6 +124,28 @@ def _write_assets(theme_name: str) -> dict:
             pass  # unwritable temp dir: controls fall back to Qt's native look
         urls[name] = f'url("{path.as_posix()}")'
     return urls
+
+
+COMPACT_PADDING_SCALE = 0.7
+
+
+def apply_density(qss: str, density: str) -> str:
+    """"compact" shrinks every ``padding: ...`` shorthand by 30% so lists
+    and forms fit more rows. Longhand rules (``padding-right`` reserved for
+    dropdown arrows) are left alone. Any other value returns ``qss``
+    unchanged."""
+    if density != "compact":
+        return qss
+
+    def shrink(match):
+        values = re.sub(
+            r"(\d+)px",
+            lambda m: f"{max(1, round(int(m.group(1)) * COMPACT_PADDING_SCALE))}px",
+            match.group(2),
+        )
+        return f"{match.group(1)}padding: {values};"
+
+    return re.sub(r"(?m)^(\s*)padding:\s*([^;]+);", shrink, qss)
 
 
 def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:

@@ -1,5 +1,6 @@
 """
-Three-step first-run wizard: welcome + terms, save folder, preferences.
+Four-step first-run wizard: welcome + terms, save folder, preferences,
+quick tour with a setup check.
 
 Replaces the single legal-disclaimer dialog that used to run before the
 main window. Shown only when CONFIG_PATH doesn't yet exist, so existing
@@ -7,8 +8,9 @@ users are never interrupted by it. Returns a partial settings dict that
 main() feeds through persistence.validate_settings() and save_settings().
 """
 
+import os
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
@@ -33,6 +35,32 @@ def _header(text: str) -> QLabel:
     return lbl
 
 
+def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str, str]]:
+    """(level, message) rows for the wizard's last page. ``level`` is
+    "ok" or "warn". Pure so it can be tested without a window."""
+    rows: List[Tuple[str, str]] = []
+    folder = (folder or "").strip()
+    target = Path(folder) if folder else None
+    probe = target
+    while probe is not None and not probe.exists() and probe.parent != probe:
+        probe = probe.parent  # nearest existing ancestor: where the folder would be created
+    if target is None:
+        rows.append(("warn", tr("No download folder chosen yet.", "Onboarding")))
+    elif probe is not None and probe.exists() and os.access(str(probe), os.W_OK):
+        rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
+    else:
+        rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
+    if ffmpeg_path:
+        rows.append(("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding")))
+    else:
+        rows.append(("warn", tr(
+            "FFmpeg not found. Downloads still work, but merging the best video and "
+            "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
+            "Onboarding",
+        )))
+    return rows
+
+
 class FirstRunWizard(QDialog):
     """A small wizard shown only on first launch.
 
@@ -42,7 +70,7 @@ class FirstRunWizard(QDialog):
     pages 2 and 3 have sensible defaults, so a user who just clicks
     through still gets a working setup."""
 
-    TOTAL_STEPS = 3
+    TOTAL_STEPS = 4
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -58,6 +86,7 @@ class FirstRunWizard(QDialog):
         self.pages.addWidget(self._build_welcome_page())
         self.pages.addWidget(self._build_folder_page())
         self.pages.addWidget(self._build_preferences_page())
+        self.pages.addWidget(self._build_tour_page())
         layout.addWidget(self.pages, 1)
 
         nav_row = QHBoxLayout()
@@ -144,6 +173,40 @@ class FirstRunWizard(QDialog):
         layout.addStretch(1)
         return page
 
+    def _build_tour_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+        layout.addWidget(_header(tr("You're ready", "Onboarding")))
+        layout.addWidget(_muted(tr("How it works:", "Onboarding")))
+        for line in (
+            tr("1.  Paste or drop one or more links on the Download page.", "Onboarding"),
+            tr("2.  Pick a quality, or leave it on the default.", "Onboarding"),
+            tr("3.  Click Download. Progress, pause and retry live on the Queue page.", "Onboarding"),
+            tr("Tip: press Ctrl+K for the command palette, or F1 for all shortcuts.", "Onboarding"),
+        ):
+            label = QLabel(line)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        layout.addSpacing(8)
+        layout.addWidget(_header(tr("Setup check", "Onboarding")))
+        self.setup_check_label = QLabel("")
+        self.setup_check_label.setWordWrap(True)
+        layout.addWidget(self.setup_check_label)
+        layout.addStretch(1)
+        return page
+
+    def _refresh_setup_check(self) -> None:
+        try:
+            from core.utils import find_ffmpeg
+            ffmpeg = find_ffmpeg()
+        except Exception:  # noqa: BLE001
+            ffmpeg = None
+        rows = setup_check_lines(self.folder_edit.text(), ffmpeg)
+        self.setup_check_label.setText("\n".join(
+            ("\u2713  " if level == "ok" else "\u26a0  ") + text for level, text in rows
+        ))
+
     def _build_preferences_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -196,6 +259,8 @@ class FirstRunWizard(QDialog):
             tr("Step {n} of {total}", "Onboarding").format(n=index + 1, total=self.TOTAL_STEPS)
         )
         self.back_btn.setVisible(index > 0)
+        if index == self.TOTAL_STEPS - 1:
+            self._refresh_setup_check()
         self.next_btn.setText(
             tr("Finish", "Onboarding") if index == self.TOTAL_STEPS - 1
             else tr("Next", "Onboarding")

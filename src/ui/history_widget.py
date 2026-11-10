@@ -184,6 +184,9 @@ class VerificationHistoryDialog(QDialog):
 class HistoryWidget(QWidget):
     redownload_requested = Signal(list)
     history_action_requested = Signal(str, dict)
+    # Emitted after "Clear history" with the removed entries, so the
+    # window can offer Undo (restore_history puts them back).
+    history_cleared = Signal(list)
 
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
@@ -743,7 +746,10 @@ class HistoryWidget(QWidget):
     def _clear_history(self) -> None:
         reply = QMessageBox.question(self, tr("Clear History", "HistoryWidget"), tr("Delete all download history?", "HistoryWidget"))
         if reply == QMessageBox.Yes:
+            removed = self.history
             self.history = []
+            if removed:
+                self.history_cleared.emit(list(removed))
             if not save_history(self.history):
                 QMessageBox.warning(
                     self, tr("Clear History", "HistoryWidget"),
@@ -755,6 +761,15 @@ class HistoryWidget(QWidget):
                 )
             self._selected_entry_id = None
             self._refresh()
+
+    def restore_history(self, entries: list) -> None:
+        """Undo for "Clear history": put ``entries`` back. Entries added
+        since the clear are kept (newest first), ids stay unique."""
+        existing_ids = {e.get("id") for e in self.history}
+        restored = [e for e in entries if e.get("id") not in existing_ids]
+        self.history = list(self.history) + restored
+        save_history(self.history)
+        self._refresh()
 
     def _verify_files(self) -> None:
         checked = 0
