@@ -18,6 +18,7 @@
 |   |   +-- download_job.py
 |   |   +-- download_service.py
 |   |   +-- dynamic_color.py
+|   |   +-- error_actions.py
 |   |   +-- error_display.py
 |   |   +-- events.py
 |   |   +-- format_choice.py
@@ -48,6 +49,7 @@
 |   |   +-- appearance.py
 |   |   +-- audio_processing_dialog.py
 |   |   +-- browser_login.py
+|   |   +-- card_nav.py
 |   |   +-- command_palette.py
 |   |   +-- dialogs.py
 |   |   +-- fonts.py
@@ -84,38 +86,19 @@
 |   |   +-- video_tab.py
 +-- tests
 |   +-- _qt_test_setup.py
-|   +-- test_audio_processing.py
-|   +-- test_audit_fixes.py
-|   +-- test_bug_fixes.py
-|   +-- test_bugfixes4.py
-|   +-- test_bugfixes5.py
-|   +-- test_bugfixes6.py
-|   +-- test_cookie_security.py
-|   +-- test_core_has_no_qt.py
-|   +-- test_icons.py
-|   +-- test_kit_components.py
-|   +-- test_media_tools.py
-|   +-- test_part_3.py
-|   +-- test_part2.py
-|   +-- test_part4.py
-|   +-- test_part5.py
-|   +-- test_part6.py
-|   +-- test_part7.py
-|   +-- test_part8.py
-|   +-- test_persistence.py
-|   +-- test_phase1_regressions.py
-|   +-- test_phase5_regressions.py
-|   +-- test_phase67.py
-|   +-- test_playlist.py
-|   +-- test_queue_manager.py
-|   +-- test_stats.py
-|   +-- test_ui.py
-|   +-- test_utils.py
-|   +-- test_verification.py
-|   +-- test_video_processing.py
-|   +-- test_workers.py
+|   +-- test_cli_and_raw_options.py
+|   +-- test_core_persistence_and_stats.py
+|   +-- test_core_queue_and_timers.py
+|   +-- test_main_window.py
+|   +-- test_media_processing.py
+|   +-- test_navigation_and_dialogs.py
+|   +-- test_playlist_and_format_selection.py
+|   +-- test_queue_history_and_tool_dialogs.py
+|   +-- test_status_widgets_and_dynamic_colour.py
+|   +-- test_ui_kit_components.py
 +-- .gitignore
 +-- Changelog.md
++-- LICENSE
 +-- project_structure.txt
 +-- README.md
-+-- requirements.txt
++-- requirments.txt
