@@ -473,3 +473,88 @@ class QueueHistoryDialogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostRulesDialogAndHistoryTests(unittest.TestCase):
+    def test_dialog_edits_reorders_and_returns_clean_rules(self):
+        from post_rules_dialog import PostRulesDialog
+        d = PostRulesDialog([])
+        self.addCleanup(d.deleteLater)
+        self.assertFalse(d.form_widget.isEnabled())
+        d._add()
+        d._add()
+        self.assertEqual(d.list_widget.count(), 2)
+        d.list_widget.setCurrentRow(0)
+        d.name_edit.setText("First")
+        d.action_combo.setCurrentIndex(d.action_combo.findData("move"))
+        d.dest_edit.setText("/tmp/out")
+        self.assertTrue(d.dest_row.isVisibleTo(d.form_widget))
+        self.assertFalse(d.audio_row.isVisibleTo(d.form_widget))
+        d.list_widget.setCurrentRow(1)
+        d.name_edit.setText("Second")
+        d.format_combo.setCurrentIndex(d.format_combo.findData("flac"))
+        self.assertFalse(d.bitrate_spin.isEnabled())              # FLAC has no bitrate
+        d._move(-1)
+        self.assertEqual([r["name"] for r in d.rules()], ["Second", "First"])
+        from PySide6.QtCore import Qt
+        d.list_widget.item(0).setCheckState(Qt.Unchecked)
+        self.assertFalse(d.rules()[0]["enabled"])
+        d.list_widget.setCurrentRow(1)
+        d._remove()
+        self.assertEqual([r["name"] for r in d.rules()], ["Second"])
+
+    def test_history_follows_a_relocated_file(self):
+        from history_widget import HistoryWidget
+        w = HistoryWidget()
+        self.addCleanup(w.deleteLater)
+        w.history = [{"id": "a", "file_path": "/m/a.webm", "folder": "/m", "format": "WEBM", "size": "1 KB",
+                      "file_sha256": "abc", "verification_status": "verified"},
+                     {"id": "b", "file_path": "/m/b.webm"}]
+        with patch("history_widget.save_history", return_value=True):
+            w.relocate_file("/m/a.webm", "/music/a.mp3")
+        a, b = w.history
+        self.assertEqual((a["file_path"], a["folder"], a["format"]), ("/music/a.mp3", "/music", "MP3"))
+        self.assertIsNone(a["file_sha256"])
+        self.assertEqual(a["verification_status"], "unavailable")
+        self.assertEqual(b["file_path"], "/m/b.webm")
+
+
+class SubscriptionsDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_add_edit_remove_and_merge(self):
+        from subscriptions_dialog import SubscriptionsDialog, describe_status
+        from core.subscriptions import new_subscription, merge_user_edits
+        existing = new_subscription("https://example.com/c", "One")
+        existing["pending"] = [{"id": "x", "url": "https://example.com/x", "title": ""}]
+        dialog = SubscriptionsDialog([existing], default_url="https://example.com/new")
+        dialog.list_widget.setCurrentRow(0)
+        dialog.name_edit.setText("Renamed")
+        dialog.interval_spin.setValue(12)
+        self.assertTrue(dialog.review_btn.isEnabled())
+        dialog._add()
+        self.assertEqual(dialog.url_edit.text(), "https://example.com/new")
+        self.assertEqual(len(dialog.subscriptions()), 2)
+        dialog.list_widget.setCurrentRow(0)
+        dialog._remove()
+        self.assertEqual(len(dialog.subscriptions()), 1)
+        edited = SubscriptionsDialog([existing])
+        edited.list_widget.setCurrentRow(0)
+        edited.name_edit.setText("Renamed")
+        live = dict(existing, pending=[{"id": "y", "url": "https://example.com/y", "title": ""}])
+        merged = merge_user_edits([live], edited.subscriptions())
+        self.assertEqual(merged[0]["name"], "Renamed")
+        self.assertEqual(merged[0]["pending"][0]["id"], "y")      # runtime state kept
+        self.assertIn("Not checked yet", describe_status(existing))
+
+    def test_changing_url_resets_state(self):
+        from core.subscriptions import new_subscription, merge_user_edits
+        old = new_subscription("https://example.com/a", "A")
+        old.update(initialized=True, seen=["1"], pending=[{"id": "1", "url": "https://example.com/1", "title": ""}])
+        edited = dict(old, url="https://example.com/b")
+        merged = merge_user_edits([old], [edited])
+        self.assertEqual(merged[0]["seen"], [])
+        self.assertFalse(merged[0]["initialized"])

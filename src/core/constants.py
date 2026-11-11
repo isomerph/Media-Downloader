@@ -122,6 +122,8 @@ SITE_PROFILES_PATH = APP_DATA_DIR / ".ytdlp_gui_site_profiles.json"
 # clipboard watching or the watch-folder feature (they can still be
 # pasted in manually). See persistence.load_ignored_urls/save_ignored_urls.
 IGNORED_URLS_PATH = APP_DATA_DIR / ".ytdlp_gui_ignored_urls.json"
+# Channels / playlists the app watches for new uploads (core.subscriptions).
+SUBSCRIPTIONS_PATH = APP_DATA_DIR / ".ytdlp_gui_subscriptions.json"
 URL_RULES_PATH = APP_DATA_DIR / ".ytdlp_gui_url_rules.json"
 DEFAULT_STALL_TIMEOUT_SECONDS = 90
 
@@ -268,7 +270,7 @@ SETTINGS_SCHEMA_VERSION = 1
 # edit to this line.
 # ---------------------------------------------------------------------------
 
-APP_UPDATE_REPO = "yourusername/media-downloader-ultra"
+APP_UPDATE_REPO = "isomerph/Media-Downloader"
 
 # Every spelling of the placeholder repo that should be treated as
 # "not configured yet". Matched case-insensitively against the whole
@@ -662,8 +664,8 @@ SUBTITLE_FORMAT_OPTIONS = ["SRT", "VTT", "ASS"]
 PRIORITY_LEVELS = ["High", "Normal", "Low"]
 PRIORITY_RANK = {"High": 0, "Normal": 1, "Low": 2}
 
-# Auto-retry backoff for transient failures: each retry waits 
-# the configured delay (or the next value from the schedule list), capped at the max
+# Auto-retry backoff for transient failures: each successive retry waits
+# twice as long as the previous one, capped at the max.
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRY_BACKOFF_MAX_SECONDS = 60.0
 RETRY_CATEGORY_KEYS = {

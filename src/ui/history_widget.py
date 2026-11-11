@@ -30,7 +30,7 @@ from PySide6.QtGui import QColor, QFont
 from core.constants import HISTORY_SEARCH_DEBOUNCE_MS
 from core.persistence import load_history, save_history
 from core.queue_report import _csv_safe_cell
-from core.utils import open_folder, open_file
+from core.utils import open_folder, open_file, format_size
 from core.workers import heavy_pool
 from ui.qt_bridge import run_in_background
 from core.i18n import tr
@@ -760,6 +760,29 @@ class HistoryWidget(QWidget):
                     ),
                 )
             self._selected_entry_id = None
+            self._refresh()
+
+    def relocate_file(self, old_path: str, new_path: str) -> None:
+        """A post-download rule moved or converted a finished file: point
+        its history entries at the new location. The stored hash described
+        the old bytes, so it is cleared rather than left to mismatch."""
+        changed = False
+        for entry in self.history:
+            if entry.get("file_path") != old_path:
+                continue
+            entry["file_path"] = new_path
+            entry["folder"] = os.path.dirname(new_path)
+            entry["format"] = (os.path.splitext(new_path)[1].lstrip(".") or entry.get("format", "")).upper()
+            try:
+                entry["size"] = format_size(os.path.getsize(new_path))
+            except OSError:
+                pass
+            entry["file_sha256"] = None
+            entry["verification_status"] = "unavailable"
+            entry["verification_error"] = None
+            changed = True
+        if changed:
+            self._save_timer.start()
             self._refresh()
 
     def restore_history(self, entries: list) -> None:

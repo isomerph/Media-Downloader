@@ -42,6 +42,9 @@ loosely: practical releases use date-based versions in the pattern
 | 🔐 **Safer imports and updates** | Confirmation for commands *and* webhooks in imported settings, pinned update hosts, SHA-256 verification |
 | ♿ **Accessibility** | Colour-blind-safe glyphs and legends, RTL layout, font scaling, Linux accessibility settings |
 | 🤖 **Automation** | Recurring schedules, metered-connection hold, bandwidth schedules, site profiles, webhooks |
+| 🔁 **After-download rules** | Convert audio, remux or move each finished download automatically |
+| 📡 **Subscriptions** | Follow channels and playlists; get notified or auto-queue new uploads |
+| ✨ **Everyday UX** | Drag-and-drop anywhere, command palette, settings search, fix-it buttons on failures, filename preview |
 
 ---
 
@@ -267,6 +270,34 @@ loosely: practical releases use date-based versions in the pattern
   sleep / shut down, with a configurable delay (10 to 600 s), a
   confirmation dialog on enabling, a cancellable countdown banner, and no
   firing while paused or on a metered hold.
+
+### 🔁 After-download rules and subscriptions
+
+- **After-download rules** (Settings → Automation → "After-download rules..."): ordered rules run on each finished
+  download — **convert audio** (mp3 / m4a / opus / flac), **remux** (mp4 / mkv) or **move**. Rules can be limited by
+  audio/video, website and minimum size. Output goes to a temporary file first; existing files are never
+  overwritten; the original is removed only after success unless "keep original" is set; a failed step stops the
+  chain and leaves the download untouched. History and the queue item update to the new path, format and size.
+  Private downloads never run rules.
+- **Post-download program field:** the long-standing `post_download_command` setting now has a text box in
+  Settings → Automation (`{file}` is the finished path; no shell).
+- **Subscriptions** (Settings → Automation → "Subscriptions..." or the command palette): watch a channel or
+  playlist for new uploads. Per-subscription interval, include/exclude keywords, minimum/maximum length and mode.
+  *Tell me* shows a toast with **Review** (puts the links in the link box); *Automatic* queues them when the link
+  box is idle and otherwise falls back to the toast. The first check only records what exists (optionally "also
+  grab the latest N"). One subscription is checked at a time, about 45 s after start and every 10 minutes for due
+  ones; failures retry hourly. Stored in `.ytdlp_gui_subscriptions.json`.
+
+### ✨ Everyday usability
+
+- Drag links, text or files onto the window; the window remembers its size and last page.
+- Command palette and **settings search**; compact / comfortable density; contextual help tooltips.
+- Failed cards and the queue offer one-click fixes and **Retry with...**; bulk actions on selected items
+  (priority, retry); Enter / Ctrl+R shortcuts.
+- **Undo** after clearing the link box or the history.
+- **Filename template builder** with live preview; **free-space check** before large batches;
+  **"New only"** selection in the playlist picker.
+- First-run tour with a setup check.
 
 ### ⏰ Automation
 

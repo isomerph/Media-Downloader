@@ -297,3 +297,102 @@ class PersistenceFixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubscriptionTests(unittest.TestCase):
+    def _feed(self, *ids, **extra):
+        return {"title": "Chan", "entries": [
+            {"id": i, "url": f"https://v/{i}", "title": extra.get(i, f"Video {i}"), "duration": 600}
+            for i in ids]}
+
+    def test_first_check_records_existing_without_announcing(self):
+        from core.subscriptions import new_subscription, check_subscription
+        sub = new_subscription("https://example.com/c/chan")
+        sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("c", "b", "a"), now=100)
+        self.assertEqual(added, [])
+        self.assertTrue(sub["initialized"])
+        self.assertEqual(sorted(sub["seen"]), ["a", "b", "c"])
+        self.assertEqual(sub["name"], "Chan")                  # named from the feed on first success
+        sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("d", "c", "b", "a"), now=200)
+        self.assertEqual([a["id"] for a in added], ["d"])
+        self.assertEqual([p["id"] for p in sub["pending"]], ["d"])
+        sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("d", "c"), now=300)
+        self.assertEqual(added, [])                            # already seen / pending: not announced twice
+        self.assertEqual(sub["found_total"], 1)
+
+    def test_backfill_takes_most_recent_on_first_check(self):
+        from core.subscriptions import new_subscription, check_subscription
+        sub = new_subscription("https://example.com/c")
+        sub["backfill"] = 2
+        sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("e", "d", "c", "b"), now=1)
+        self.assertEqual([a["id"] for a in added], ["e", "d"])
+        self.assertEqual(len(sub["seen"]), 4)
+
+    def test_filters_and_filtered_ids_stay_seen(self):
+        from core.subscriptions import new_subscription, check_subscription, passes_filters
+        sub = new_subscription("https://example.com/c")
+        sub["initialized"] = True
+        sub["include"] = "tutorial, guide"
+        sub["exclude"] = "trailer"
+        sub["max_minutes"] = 20
+        feed = {"entries": [
+            {"id": "1", "url": "u1", "title": "Python Tutorial", "duration": 600},
+            {"id": "2", "url": "u2", "title": "Vlog", "duration": 600},
+            {"id": "3", "url": "u3", "title": "Tutorial trailer", "duration": 60},
+            {"id": "4", "url": "u4", "title": "Long guide", "duration": 3600},
+            {"id": "5", "url": "u5", "title": "Guide, no length known"},
+        ]}
+        sub, added = check_subscription(sub, fetch=lambda u, c: feed, now=5)
+        self.assertEqual([a["id"] for a in added], ["1", "5"])
+        self.assertEqual(sorted(sub["seen"]), ["1", "2", "3", "4", "5"])
+        self.assertFalse(passes_filters({"min_minutes": 5}, {"title": "x", "duration": 60}))
+
+    def test_errors_are_recorded_and_retried_sooner(self):
+        from core.subscriptions import new_subscription, check_subscription, is_due
+        sub = new_subscription("https://example.com/c")
+        sub["interval_hours"] = 24
+
+        def boom(u, c):
+            raise RuntimeError("ERROR: Unable to download webpage\nmore detail")
+        sub, added = check_subscription(sub, fetch=boom, now=1000)
+        self.assertEqual((added, sub["last_error"]), ([], "Unable to download webpage"))
+        self.assertFalse(is_due(sub, 1000 + 600))
+        self.assertTrue(is_due(sub, 1000 + 3600))              # a failed check retries within the hour
+        ok, _ = check_subscription(sub, fetch=lambda u, c: self._feed("a"), now=5000)
+        self.assertEqual(ok["last_error"], "")
+        self.assertFalse(is_due(ok, 5000 + 3600))
+        self.assertTrue(is_due(ok, 5000 + 24 * 3600))
+
+    def test_due_rules_and_disabled(self):
+        from core.subscriptions import new_subscription, is_due
+        sub = new_subscription("https://example.com/c")
+        self.assertTrue(is_due(sub, 10))                       # never checked
+        sub["enabled"] = False
+        self.assertFalse(is_due(sub, 10 ** 9))
+
+    def test_normalize_and_storage(self):
+        import tempfile, os
+        from unittest.mock import patch
+        import core.subscriptions as subs
+        self.assertIsNone(subs.normalize_subscription({"url": "ftp://x"}))
+        self.assertIsNone(subs.normalize_subscription("x"))
+        s = subs.normalize_subscription({"url": "https://a/b", "interval_hours": 9999, "mode": "x",
+                                         "seen": ["1", None, "2"], "pending": [{"id": 1}, {"id": 2, "url": "u"}]})
+        self.assertEqual((s["interval_hours"], s["mode"], s["seen"]), (168, "notify", ["1", "2"]))
+        self.assertEqual([p["id"] for p in s["pending"]], ["2"])
+        dup = [{"url": "https://a", "id": "x"}, {"url": "https://b", "id": "x"}]
+        self.assertEqual(len(subs.normalize_subscriptions(dup)), 1)
+        path = os.path.join(tempfile.mkdtemp(), "subs.json")
+        with patch.object(subs, "SUBSCRIPTIONS_PATH", path):
+            self.assertEqual(subs.load_subscriptions(), [])
+            self.assertTrue(subs.save_subscriptions([subs.new_subscription("https://a/b", "A")]))
+            self.assertEqual(subs.load_subscriptions()[0]["name"], "A")
+            open(path, "w").write("{not json")
+            self.assertEqual(subs.load_subscriptions(), [])
+
+    def test_feed_flattening_skips_channel_tabs(self):
+        from core.subscriptions import _flatten
+        feed = [{"ie_key": "YoutubeTab", "id": "tab"},
+                {"entries": [{"id": "v1"}, {"id": "v2", "ie_key": "Youtube"}]},
+                "junk", {"id": "v3"}]
+        self.assertEqual([e["id"] for e in _flatten(feed)], ["v1", "v2", "v3"])

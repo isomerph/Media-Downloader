@@ -1411,6 +1411,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["post_download_command"] = _str_field(
         raw, base, "post_download_command", "", allow_empty=True,
     )
+    from core.post_rules import normalize_rules
+    validated["post_download_rules"] = normalize_rules(
+        raw["post_download_rules"] if "post_download_rules" in raw
+        else (base or {}).get("post_download_rules", [])
+    )
     validated["avoid_overwrite"] = _bool_field(raw, base, "avoid_overwrite", True)
     validated["embed_metadata"] = _bool_field(raw, base, "embed_metadata", False)
     validated["embed_chapters"] = _bool_field(raw, base, "embed_chapters", False)

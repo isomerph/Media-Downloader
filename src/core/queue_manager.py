@@ -275,6 +275,10 @@ class QueueManager :
         self.webhook_event = Event()
         self.storage_warning = Event()
         self.history_entry = Event()
+        # (old_path, new_path): a post-download rule moved or converted a
+        # finished file, so history entries pointing at the old path should follow.
+        self.file_relocated = Event()
+        self._rules_abort = threading.Event()
 
         # Shutdown coordination.
         self._inflight_done_cond = threading.Condition()
@@ -358,6 +362,7 @@ class QueueManager :
         # the only sane way to reach settings from QueueManager, which
         # is Qt-only and doesn't own the settings dict.
         self.post_download_command_provider = None
+        self.post_download_rules_provider = None
         # Optional callable returning the user's current speed limit in
         # bytes/s (or None for "unlimited"). Consulted at _start_worker
         # time rather than at enqueue time, so a limit change made
@@ -438,6 +443,12 @@ class QueueManager :
         (shlex-split, shell=False, 60s timeout) after each successful
         non-private download. See utils.run_post_download_command."""
         self.post_download_command_provider = provider
+
+    def set_post_download_rules_provider(self, provider) -> None:
+        """Register a zero-argument callable returning the user's list of
+        post-download rules (see core.post_rules). They run, in order, on
+        each finished non-private download before the post-download command."""
+        self.post_download_rules_provider = provider
 
     def set_speed_limit_provider(self, provider) -> None:
         """Register a zero-argument callable that returns the current
@@ -788,6 +799,7 @@ class QueueManager :
         the QThreadPool destructor will keep waiting anyway - but
         main.py logs it so a hung download is visible in the log."""
         self._shutting_down = True
+        self._rules_abort.set()       # stop any ffmpeg a rule is running
         # Belt-and-braces: even if some future code path calls
         # _try_start_next during the drain, the paused flag stops it.
         self.queue_paused = True
@@ -2126,7 +2138,7 @@ class QueueManager :
                     # that private downloads leave no trace and never
                     # touch external processes. Asynchronous so a slow
                     # command (up to 60 s) can't block the GUI.
-                    self._maybe_run_post_download_command(item)
+                    self._run_post_download_actions(item_id, item)
                 if self.notify_on_complete and not self.notify_only_when_all_done:
                     # R-Private: a tray balloon or toast bearing a
                     # private download's title defeats the point of
@@ -2333,6 +2345,55 @@ class QueueManager :
             # 15-second timer if it happened to be armed) fired the
             # scheduler again.
             self._try_start_next()
+
+    def _run_post_download_actions(self, item_id: str, item: dict) -> None:
+        """Rules first (convert / remux / move), then the command, so the
+        command sees the file where it finally ended up."""
+        rules = []
+        provider = self.post_download_rules_provider
+        if provider is not None:
+            try:
+                from core.post_rules import normalize_rules
+                rules = normalize_rules(provider())
+            except Exception as e:  # noqa: BLE001
+                self.log.emit(f"Post-download rules provider failed: {e}")
+        file_path = item.get("file_path")
+        if not rules or not file_path or self._shutting_down:
+            self._maybe_run_post_download_command(item)
+            return
+        from core.post_rules import run_rules
+        title = item.get("title", "")
+        run_in_background(
+            run_rules, rules, file_path, item.get("website", ""), self._rules_abort,
+            on_done=lambda result: self._on_post_rules_done(item_id, item, result),
+            on_error=lambda message: self._on_post_rules_error(item, message),
+            pool=heavy_pool,
+            scheduler=self.scheduler,
+        )
+
+    def _on_post_rules_error(self, item: dict, message: str) -> None:
+        self.log.emit(f"Post-download rules failed for {item.get('title', '')!r}: {message}")
+        self._maybe_run_post_download_command(item)
+
+    def _on_post_rules_done(self, item_id: str, item: dict, result: dict) -> None:
+        title = item.get("title", "")
+        for step in result.get("steps", []):
+            if not step["ok"]:
+                self.log.emit(f"Rule '{step['rule']}' failed for {title!r}: {step['error']}")
+            elif not step["skipped"]:
+                self.log.emit(f"Rule '{step['rule']}' applied to {title!r}.")
+        old_path = item.get("file_path")
+        final = result.get("final_path")
+        if result.get("changed") and final and old_path and not os.path.exists(old_path):
+            item["file_path"] = final
+            try:
+                item["file_size_bytes"] = os.path.getsize(final)
+            except OSError:
+                pass
+            if item_id in self.queue_items:
+                self.item_changed.emit(item_id)
+            self.file_relocated.emit(old_path, final)
+        self._maybe_run_post_download_command(item)
 
     def _maybe_run_post_download_command(self, item: dict) -> None:
         """M27.2: run the user-configured post-download command (if any)

@@ -459,8 +459,13 @@ class PlaylistPicker(ExpressiveDialog):
     def __init__(self, title: str, total_entries: int, selected_title: str = "",
                  entries: Optional[list] = None, parent: Optional[QWidget] = None,
                  is_channel: bool = False, url: str = "", cookie_opts: Optional[dict] = None,
-                 proxy: str = "", thumbnail_cache: Optional[ThumbnailCache] = None):
+                 proxy: str = "", thumbnail_cache: Optional[ThumbnailCache] = None,
+                 known_ids=(), known_urls=()):
         super().__init__(parent, tr("Download from playlist", "Dialogs"), width=780, icon="list-video")
+        # Ids and normalised URLs already in the download history, so
+        # "Select new only" can leave out what you've got.
+        self._known_ids = set(known_ids or ())
+        self._known_urls = set(known_urls or ())
         self.playlist_title = title
         self.total_entries = total_entries
         self._selected_title = selected_title or ""
@@ -608,7 +613,11 @@ class PlaylistPicker(ExpressiveDialog):
         self.failed_button.setProperty("variant", "text")
         self.failed_button.clicked.connect(
             lambda: self.model.set_checked(ps.failed_indexes(self.model.entries), True))
-        for b in (self.select_visible_button, self.clear_button, self.invert_button, self.failed_button):
+        self.new_only_button = QPushButton(_tr("Select new only"))
+        self.new_only_button.setProperty("variant", "text")
+        self.new_only_button.clicked.connect(self._select_new_only)
+        for b in (self.select_visible_button, self.clear_button, self.invert_button,
+                  self.failed_button, self.new_only_button):
             actions.addWidget(b)
         actions.addStretch(1)
         self.count_label = QLabel("")
@@ -621,7 +630,27 @@ class PlaylistPicker(ExpressiveDialog):
         self.list_view.setItemDelegate(EntryDelegate(self.cache, self.list_view))
         self.list_view.setMinimumHeight(250)
         lay.addWidget(self.list_view, 1)
+        self.model.modelReset.connect(self._refresh_new_only_button)
+        self._refresh_new_only_button()
         return page
+
+    def _downloaded_rows(self) -> List[int]:
+        return ps.downloaded_indexes(self.model.entries, self._known_ids, self._known_urls)
+
+    def _select_new_only(self) -> None:
+        """Tick every shown entry that is not already in the history."""
+        have = set(self._downloaded_rows())
+        rows = [r for r in self.proxy.source_rows() if r not in have]
+        self.model.set_checked(self.model.checked_rows(), False)
+        self.model.set_checked(rows, True)
+
+    def _refresh_new_only_button(self) -> None:
+        have = len(self._downloaded_rows())
+        self.new_only_button.setEnabled(have > 0)
+        self.new_only_button.setToolTip(
+            _tr("{n} of these are already in your download history.").format(n=have)
+            if have else _tr("Nothing here is in your download history yet.")
+        )
 
     def _build_range_page(self) -> QWidget:
         page = QWidget()

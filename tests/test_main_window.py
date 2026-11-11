@@ -705,3 +705,165 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         self.assertNotEqual(len(QApplication.instance().styleSheet()), before)
         self.assertEqual(validate_settings({"ui_density": "huge"}, {})["ui_density"], "comfortable")
         self.assertEqual(validate_settings({"ui_density": "compact"}, {})["ui_density"], "compact")
+
+    def test_space_shortfall_math(self):
+        from core.utils import space_shortfall
+        gb = 1024 ** 3
+        self.assertIsNone(space_shortfall(None, 10 * gb))
+        self.assertIsNone(space_shortfall(0, 10 * gb))
+        self.assertIsNone(space_shortfall(5 * gb, None))        # unknown free space: don't nag
+        self.assertIsNone(space_shortfall(5 * gb, 10 * gb))
+        self.assertIsNone(space_shortfall(10 * gb, 10 * gb + 600 * 1024 ** 2))   # fits with margin
+        self.assertEqual(space_shortfall(10 * gb, 10 * gb), int(10 * gb * 0.05))
+
+    def test_enough_space_prompt_only_when_batch_does_not_fit(self):
+        from PySide6.QtWidgets import QMessageBox
+        from pathlib import Path
+        win = self.win
+        gb = 1024 ** 3
+        with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
+                patch("main.free_disk_bytes", return_value=100 * gb), \
+                patch.object(QMessageBox, "warning") as warn:
+            self.assertTrue(win._confirm_enough_space(Path("/tmp")))
+            warn.assert_not_called()
+        with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
+                patch("main.free_disk_bytes", return_value=5 * gb), \
+                patch.object(QMessageBox, "warning", return_value=QMessageBox.No) as warn:
+            self.assertFalse(win._confirm_enough_space(Path("/tmp")))
+            self.assertEqual(warn.call_count, 1)
+            self.assertIn("short", warn.call_args.args[2])
+        with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
+                patch("main.free_disk_bytes", return_value=5 * gb), \
+                patch.object(QMessageBox, "warning", return_value=QMessageBox.Yes):
+            self.assertTrue(win._confirm_enough_space(Path("/tmp")))
+        win._dry_run_dialog_shown = True                       # the playlist prompt already covered it
+        with patch.object(QMessageBox, "warning") as warn:
+            self.assertTrue(win._confirm_enough_space(Path("/tmp")))
+            warn.assert_not_called()
+        win._dry_run_dialog_shown = False
+
+    def test_batch_estimate_sums_single_videos(self):
+        win = self.win
+        class Tab:
+            def __init__(self, size, playlist=False):
+                self.check_result = {"valid": True, "is_playlist": playlist}
+                self._size = size
+            def estimate_size_bytes(self, media, adv):
+                return self._size
+        old = win.video_tabs
+        try:
+            win.video_tabs = {"a": Tab(100), "b": Tab(250), "c": Tab(None)}
+            with patch.object(win, "_playlist_dry_run_specs", return_value=[{"estimate": 1000, "count": 4}]):
+                total, complete = win._estimate_batch_bytes()
+            self.assertEqual((total, complete), (1350, False))   # one video had no estimate
+        finally:
+            win.video_tabs = old
+
+    def test_history_lookup_sets_for_playlist_picker(self):
+        hw = self.win.history_widget
+        old = hw.history
+        self.addCleanup(lambda: setattr(hw, "history", old))
+        hw.history = [
+            {"id": "1", "status": "Completed", "video_id": "abc", "url": "https://example.com/watch?v=abc"},
+            {"id": "2", "status": "Failed", "video_id": "bad", "url": "https://example.com/bad"},
+            {"id": "3", "status": "Completed", "url": "https://example.com/only-url"},
+        ]
+        self.assertEqual(self.win._history_video_ids(), {"abc"})
+        urls = self.win._history_urls()
+        self.assertEqual(len(urls), 2)                       # the failed one is not "already downloaded"
+        self.assertNotIn(None, urls)
+
+
+    def test_post_download_settings_controls(self):
+        win = self.win
+        old = dict(win.settings)
+        self.addCleanup(lambda: win.settings.update(old))
+        fake = MagicMock()
+        fake.exec.return_value = True
+        fake.rules.return_value = [{"name": "r", "enabled": True}]
+        with patch("post_rules_dialog.PostRulesDialog", return_value=fake), \
+                patch.object(win, "_save_settings_now") as save:
+            win._open_post_rules()
+        self.assertEqual(win.settings["post_download_rules"], [{"name": "r", "enabled": True}])
+        self.assertIn("1 of 1", win.post_rules_label.text())
+        save.assert_called_once()
+        with patch.object(win, "_save_settings_now") as save:
+            win.post_download_command_edit.setText("  tool {file} ")
+            win._on_post_command_edited()
+            self.assertEqual(win.settings["post_download_command"], "tool {file}")
+            win._on_post_command_edited()                    # unchanged: no second save
+            save.assert_called_once()
+        provider = win.queue_manager.post_download_rules_provider
+        self.assertEqual(provider(), [{"name": "r", "enabled": True}])
+
+    def _sub_fixture(self, mode="notify"):
+        from core.subscriptions import new_subscription
+        win = self.win
+        old = (win.subscriptions, win._sub_check_running, win._sub_auto_queue)
+        def restore():
+            win.subscriptions, win._sub_check_running, win._sub_auto_queue = old
+        self.addCleanup(restore)
+        sub = new_subscription("https://example.com/channel", "Chan")
+        sub["mode"] = mode
+        win.subscriptions = [sub]
+        patcher = patch.object(win, "_save_subscriptions")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return win, sub
+
+    def test_subscription_result_notifies_with_review_action(self):
+        win, sub = self._sub_fixture()
+        updated = dict(sub, pending=[{"id": "a", "url": "https://example.com/a", "title": "A"}],
+                       initialized=True, last_checked=5.0, seen=["a"])
+        win._sub_check_running = True
+        with patch.object(win, "_toast") as toast, patch.object(win, "_check_due_subscriptions"):
+            win._on_subscription_checked(sub["id"], (updated, updated["pending"]))
+        self.assertFalse(win._sub_check_running)
+        self.assertEqual(win.subscriptions[0]["pending"], updated["pending"])
+        self.assertIn("1 new video", toast.call_args[0][0])
+        self.assertEqual(toast.call_args[0][2], "Review")
+
+    def test_subscription_review_moves_pending_into_link_box(self):
+        win, sub = self._sub_fixture()
+        sub["pending"] = [{"id": "a", "url": "https://example.com/a", "title": "A"}]
+        before = win.url_text.toPlainText()
+        self.addCleanup(lambda: win.url_text.setPlainText(before))
+        win._review_subscription(sub["id"])
+        self.assertIn("https://example.com/a", win.url_text.toPlainText())
+        self.assertEqual(sub["pending"], [])
+
+    def test_subscription_queue_mode_falls_back_when_box_busy(self):
+        win, sub = self._sub_fixture(mode="queue")
+        sub["pending"] = [{"id": "a", "url": "https://example.com/a", "title": "A"}]
+        win._checking_count += 1
+        self.addCleanup(lambda: setattr(win, "_checking_count", max(0, win._checking_count - 1)))
+        self.assertFalse(win._start_subscription_queue(sub))
+        self.assertIsNone(win._sub_auto_queue)
+
+    def test_subscription_auto_queue_waits_for_checks_then_adds(self):
+        import time as _t
+        win, sub = self._sub_fixture(mode="queue")
+        sub["pending"] = [{"id": "a", "url": "https://example.com/a", "title": "A"}]
+        win._sub_auto_queue = (sub["id"], _t.time() + 60)
+        saved_tabs = win.video_tabs
+        win.video_tabs = {"u": object()}
+        self.addCleanup(lambda: setattr(win, "video_tabs", saved_tabs))
+        with patch.object(win, "_add_all_to_queue") as add, patch.object(win, "_toast"):
+            win._checking_count += 1
+            win._maybe_auto_queue_subscription()
+            add.assert_not_called()
+            win._checking_count -= 1
+            win._maybe_auto_queue_subscription()
+            add.assert_called_once()
+        self.assertEqual(sub["pending"], [])
+        self.assertIsNone(win._sub_auto_queue)
+
+    def test_subscription_check_due_skips_when_running(self):
+        win, sub = self._sub_fixture()
+        with patch.object(win, "_check_subscription") as chk:
+            win._sub_check_running = True
+            win._check_due_subscriptions()
+            chk.assert_not_called()
+            win._sub_check_running = False
+            win._check_due_subscriptions()
+            chk.assert_called_once_with(sub["id"])

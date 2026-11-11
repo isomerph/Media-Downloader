@@ -107,7 +107,7 @@ from core.utils import (
     resolve_entry_url, resolve_outtmpl_for_entry, resolve_optional_ydl_extras,
     build_aria2c_ydl_options, resolve_playlist_folder, normalize_url, extract_urls_from_text,
     url_matches_host_rules, format_size,
-    estimate_playlist_total_size, free_disk_bytes,
+    estimate_playlist_total_size, free_disk_bytes, space_shortfall,
     app_update_repo_configured,
      # Phase 6:
     run_dependency_checks, categorize_error,
@@ -115,6 +115,9 @@ from core.utils import (
     site_support_hint, parse_custom_headers
 )
 from ui.qt_bridge import run_in_background
+from core.subscriptions import (
+    check_subscription, is_due, load_subscriptions, merge_user_edits, save_subscriptions,
+)
 from options_panel import OptionsPanel
 from advanced_options_dialog import AdvancedOptionsDialog
 from video_tab import VideoTabWidget
@@ -432,6 +435,17 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._theme_sync_timer = QTimer(self)
         self._theme_sync_timer.timeout.connect(self._sync_theme_with_system)
 
+        # Subscriptions: channels/playlists watched for new uploads. One is
+        # checked at a time; the first check runs shortly after startup.
+        self.subscriptions = load_subscriptions()
+        self._sub_check_running = False
+        self._sub_auto_queue = None          # (subscription id, deadline) while waiting on link checks
+        self._sub_timer = QTimer(self)
+        self._sub_timer.setInterval(10 * 60 * 1000)
+        self._sub_timer.timeout.connect(self._check_due_subscriptions)
+        self._sub_timer.start()
+        QTimer.singleShot(45_000, self._check_due_subscriptions)
+
         # L18: coalesce tray-state rebuilds. During a burst of
         # completions, item_changed/summary_changed fire dozens of
         # times per second; each rebuild re-lists the whole queue and
@@ -496,6 +510,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # the pages are built (add_all_btn, url_text, queue_widget, etc).
         self._install_shortcuts()
         self.queue_manager.history_entry.connect(self.history_widget.add_entry)
+        self.queue_manager.file_relocated.connect(self.history_widget.relocate_file)
+        self.queue_manager.set_post_download_rules_provider(
+            lambda: self.settings.get("post_download_rules", [])
+        )
         self._setup_tray()
         self.options_panel.apply_settings(self.settings)
         self.queue_manager.set_retry_policy(self.options_panel.retry_policy())
@@ -1818,6 +1836,150 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.settings_search_edit.setFocus()
         self.settings_search_edit.selectAll()
 
+    # ---- subscriptions -------------------------------------------------
+    def _save_subscriptions(self) -> None:
+        if not save_subscriptions(self.subscriptions):
+            logger.warning("Could not save subscriptions")
+
+    def _find_subscription(self, sub_id: str):
+        return next((s for s in self.subscriptions if s["id"] == sub_id), None)
+
+    def _open_subscriptions(self, default_url: str = "") -> None:
+        from subscriptions_dialog import SubscriptionsDialog
+        if not default_url:
+            clip = QApplication.clipboard().text().strip() if QApplication.clipboard() else ""
+            default_url = clip if clip.startswith(("http://", "https://")) and "\n" not in clip else ""
+        dialog = SubscriptionsDialog(self.subscriptions, self, default_url=default_url)
+        dialog.check_now_requested.connect(lambda sid: self._check_subscription(sid, manual=True))
+        dialog.review_requested.connect(self._review_subscription)
+        if dialog.exec():
+            self.subscriptions = merge_user_edits(self.subscriptions, dialog.subscriptions())
+            self._save_subscriptions()
+            QTimer.singleShot(1000, self._check_due_subscriptions)
+
+    def _check_due_subscriptions(self) -> None:
+        if self._sub_check_running:
+            return
+        now = time.time()
+        for sub in self.subscriptions:
+            if is_due(sub, now):
+                self._check_subscription(sub["id"])
+                return
+
+    def _check_subscription(self, sub_id: str, manual: bool = False) -> None:
+        sub = self._find_subscription(sub_id)
+        if sub is None or self._sub_check_running:
+            return
+        self._sub_check_running = True
+        try:
+            cookie_opts = self.options_panel.cookie_ydl_options()
+        except Exception:  # noqa: BLE001
+            cookie_opts = None
+        run_in_background(
+            check_subscription, dict(sub), cookie_opts,
+            on_done=lambda result, sid=sub_id: self._on_subscription_checked(sid, result, manual),
+            on_error=lambda err, sid=sub_id: self._on_subscription_checked(sid, None, manual),
+        )
+
+    def _on_subscription_checked(self, sub_id: str, result, manual: bool = False) -> None:
+        self._sub_check_running = False
+        live = self._find_subscription(sub_id)
+        if live is None or not result:
+            QTimer.singleShot(1000, self._check_due_subscriptions)
+            return
+        updated, added = result
+        for key in ("seen", "pending", "initialized", "last_checked", "last_error", "found_total"):
+            live[key] = updated.get(key, live.get(key))
+        self._save_subscriptions()
+        if added:
+            if live["mode"] == "queue" and self._start_subscription_queue(live):
+                pass
+            else:
+                self._toast(
+                    tr("{n} new video(s) from {name}", "MainWindow").format(n=len(live["pending"]), name=live["name"]),
+                    "info", tr("Review", "MainWindow"),
+                    lambda sid=sub_id: self._review_subscription(sid), 15000)
+        elif manual:
+            if live["last_error"]:
+                self._toast(tr("Couldn't check {name}: {error}", "MainWindow").format(
+                    name=live["name"], error=live["last_error"]), "warning")
+            else:
+                self._toast(tr("No new videos from {name}.", "MainWindow").format(name=live["name"]))
+        QTimer.singleShot(1000, self._check_due_subscriptions)
+
+    def _review_subscription(self, sub_id: str) -> None:
+        """Put the waiting videos in the link box so they can be looked over."""
+        sub = self._find_subscription(sub_id)
+        if sub is None or not sub["pending"]:
+            return
+        urls = [p["url"] for p in sub["pending"]]
+        self.url_text.add_urls(urls)
+        sub["pending"] = []
+        self._save_subscriptions()
+        self._show_page("download")
+
+    def _start_subscription_queue(self, sub: dict) -> bool:
+        """Automatic mode: only when the link box is idle, so it never
+        mixes with something the user is working on. False means the caller
+        should fall back to telling the user."""
+        if (self.url_text.toPlainText().strip() or self._checking_count > 0
+                or self.video_tabs or self._sub_auto_queue):
+            return False
+        urls = [p["url"] for p in sub["pending"]]
+        if not urls or not self.url_text.add_urls(urls):
+            return False
+        self._sub_auto_queue = (sub["id"], time.time() + 180)
+        return True
+
+    def _maybe_auto_queue_subscription(self) -> None:
+        pending = self._sub_auto_queue
+        if not pending:
+            return
+        sub_id, deadline = pending
+        if time.time() > deadline:
+            self._sub_auto_queue = None
+            return
+        if self._checking_count > 0 or not self.video_tabs:
+            return
+        self._sub_auto_queue = None
+        sub = self._find_subscription(sub_id)
+        if sub is not None:
+            count = len(sub["pending"])
+            sub["pending"] = []
+            self._save_subscriptions()
+            self._toast(tr("Adding {n} new video(s) from {name}", "MainWindow").format(n=count, name=sub["name"]))
+        self._add_all_to_queue()
+
+    def _save_settings_now(self) -> None:
+        """Write settings immediately (they are otherwise saved on exit), so
+        a rule or command you just set isn't lost if the app crashes."""
+        try:
+            save_settings(self._current_settings_dict())
+        except Exception as error:  # noqa: BLE001
+            logger.warning(f"Could not save settings: {error}")
+
+    def _refresh_rules_summary(self) -> None:
+        rules = self.settings.get("post_download_rules") or []
+        active = sum(1 for r in rules if isinstance(r, dict) and r.get("enabled", True))
+        self.post_rules_label.setText(
+            tr("{active} of {total} rule(s) on", "MainWindow").format(active=active, total=len(rules))
+            if rules else tr("No rules yet", "MainWindow")
+        )
+
+    def _open_post_rules(self) -> None:
+        from post_rules_dialog import PostRulesDialog
+        dialog = PostRulesDialog(self.settings.get("post_download_rules") or [], self)
+        if dialog.exec():
+            self.settings["post_download_rules"] = dialog.rules()
+            self._refresh_rules_summary()
+            self._save_settings_now()
+
+    def _on_post_command_edited(self) -> None:
+        text = self.post_download_command_edit.text().strip()
+        if text != (self.settings.get("post_download_command") or ""):
+            self.settings["post_download_command"] = text
+            self._save_settings_now()
+
     def _next_settings_search_hit(self) -> None:
         hits = getattr(self, "_settings_search_hits", [])
         if not hits:
@@ -2468,6 +2630,45 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         )
         ignored_btn.clicked.connect(self._manage_ignored_links)
         v.addWidget(ignored_btn, 0, Qt.AlignLeft)
+
+        # After each finished download: rules (convert / remux / move),
+        # then an optional program. Both skip private downloads.
+        rules_row = QHBoxLayout()
+        self.post_rules_btn = QPushButton(tr("After-download rules...", "MainWindow"))
+        self.post_rules_btn.setToolTip(tr(
+            "Convert audio, change the container or move files automatically when a download finishes",
+            "MainWindow"))
+        self.post_rules_btn.clicked.connect(self._open_post_rules)
+        rules_row.addWidget(self.post_rules_btn)
+        self.post_rules_label = QLabel("")
+        self.post_rules_label.setProperty("role", "muted")
+        rules_row.addWidget(self.post_rules_label, 1)
+        v.addLayout(rules_row)
+
+        subs_row = QHBoxLayout()
+        self.subscriptions_btn = QPushButton(tr("Subscriptions...", "MainWindow"))
+        self.subscriptions_btn.setToolTip(tr(
+            "Watch channels or playlists and be told (or auto-queue) when new videos appear",
+            "MainWindow"))
+        self.subscriptions_btn.clicked.connect(lambda: self._open_subscriptions())
+        subs_row.addWidget(self.subscriptions_btn)
+        subs_row.addStretch(1)
+        v.addLayout(subs_row)
+
+        command_row = QHBoxLayout()
+        command_row.addWidget(QLabel(tr("Run a program after each download:", "MainWindow")))
+        self.post_download_command_edit = QLineEdit(self.settings.get("post_download_command", ""))
+        self.post_download_command_edit.setPlaceholderText(tr("e.g. mytool --input {file}", "MainWindow"))
+        self.post_download_command_edit.editingFinished.connect(self._on_post_command_edited)
+        command_row.addWidget(self.post_download_command_edit, 1)
+        v.addLayout(command_row)
+        command_hint = QLabel(tr(
+            "{file} becomes the finished file's path. The program runs without a shell. "
+            "Only use programs you trust. Private downloads never run it.", "MainWindow"))
+        command_hint.setWordWrap(True)
+        command_hint.setProperty("role", "muted")
+        v.addWidget(command_hint)
+        self._refresh_rules_summary()
 
         # Item 43: metered-connection hold. The checkbox is disabled
         # when the OS backend doesn't support the Metered feature, so
@@ -4399,6 +4600,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             Command("settings.search", tr("Search settings", "MainWindow"),
                     tr("Settings", "MainWindow"), ("find", "option", "preferences"), "", "search",
                     self._focus_settings_search),
+            Command("subscriptions.open", tr("Subscriptions...", "MainWindow"),
+                    tr("Download", "MainWindow"), ("channel", "playlist", "watch", "new videos", "follow"), "", "bell",
+                    self._open_subscriptions),
             Command("raw.options", tr("Raw yt-dlp options...", "MainWindow"),
                     tr("Power", "MainWindow"), ("flags", "cli", "command line", "arguments"), "", "terminal",
                     self._open_raw_options),
@@ -4495,6 +4699,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _on_tab_check_complete(self, url: str, result: dict, expected_tab=None) -> None:
         self._checking_count = max(0, self._checking_count - 1)
+        if self._sub_auto_queue:
+            QTimer.singleShot(0, self._maybe_auto_queue_subscription)
         tab = self.video_tabs.get(url)
         if tab is None or (expected_tab is not None and tab is not expected_tab):
             # N11: the link was removed (or removed and re-added) while this
@@ -5384,6 +5590,18 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             folder, enabled_checks=enabled, settings=self.settings,
         )
 
+    def _history_video_ids(self) -> set:
+        return {
+            str(entry["video_id"]) for entry in self.history_widget.history
+            if entry.get("status") == "Completed" and entry.get("video_id")
+        }
+
+    def _history_urls(self) -> set:
+        return {
+            normalize_url(entry["url"]) for entry in self.history_widget.history
+            if entry.get("status") == "Completed" and entry.get("url")
+        }
+
     def _history_duplicate(self, url: str, video_id: Optional[str]) -> Optional[dict]:
         normalized = normalize_url(url)
         return next((
@@ -6242,6 +6460,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             return
         if not self._confirm_playlist_dry_run(base_folder):
             return
+        if not self._confirm_enough_space(base_folder):
+            return
 
         added = 0
         skipped_invalid = 0
@@ -6387,6 +6607,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 url=url,
                 cookie_opts=self.options_panel.cookie_ydl_options(),
                 proxy=self.options_panel.proxy(),
+                known_ids=self._history_video_ids(),
+                known_urls=self._history_urls(),
             )
             if not dialog.exec():
                 self._pending_playlist_choices.clear()
@@ -6399,7 +6621,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self._pending_playlist_choices[url] = choice
         return True
 
-    def _confirm_playlist_dry_run(self, base_folder: Path) -> bool:
+    def _playlist_dry_run_specs(self) -> list:
         specs = []
         for tab in self.video_tabs.values():
             result = tab.check_result
@@ -6438,10 +6660,63 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
                 "count": count,
                 "estimate": estimate,
             })
+        return specs
+
+    def _estimate_batch_bytes(self):
+        """(total estimated bytes, complete?) for everything about to be
+        queued: single videos from their chosen format, playlists from the
+        sampled first video times the number of items."""
+        total = 0
+        complete = True
+        for tab in self.video_tabs.values():
+            result = tab.check_result
+            if not (result and result.get("valid")) or result.get("is_playlist"):
+                continue
+            size = tab.estimate_size_bytes(
+                self.options_panel.media_type(), self.options_panel.advanced_formats(),
+            )
+            if size:
+                total += size
+            else:
+                complete = False
+        for spec in self._playlist_dry_run_specs():
+            if spec["estimate"]:
+                total += spec["estimate"]
+            else:
+                complete = False
+        return total, complete
+
+    def _confirm_enough_space(self, base_folder: Path) -> bool:
+        """Warn before queueing a batch that likely won't fit. The large-
+        playlist confirmation already covers this when it is shown, so this
+        only speaks up for smaller batches."""
+        if getattr(self, "_dry_run_dialog_shown", False):
+            return True
+        total, _complete = self._estimate_batch_bytes()
+        free = free_disk_bytes(str(base_folder))
+        shortfall = space_shortfall(total, free)
+        if shortfall is None:
+            return True
+        reply = QMessageBox.warning(
+            self, tr("Not enough free space", "MainWindow"),
+            tr(
+                "This batch needs about {need}, but only {free} is free in\n{folder}.\n"
+                "You're about {short} short, so some downloads will probably fail.\n\n"
+                "Queue it anyway?", "MainWindow",
+            ).format(need=format_size(total), free=format_size(free),
+                     folder=base_folder, short=format_size(shortfall)),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
+
+    def _confirm_playlist_dry_run(self, base_folder: Path) -> bool:
+        self._dry_run_dialog_shown = False
+        specs = self._playlist_dry_run_specs()
 
         total_items = sum(s["count"] for s in specs)
         if total_items <= PLAYLIST_DRY_RUN_THRESHOLD:
             return True
+        self._dry_run_dialog_shown = True
 
         known_estimates = [s["estimate"] for s in specs if s["estimate"]]
         total_bytes = sum(known_estimates) if known_estimates else None
@@ -7509,6 +7784,9 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         # Simple/Advanced level; both live outside the widgets above, so
         # without this the old values stayed active until a restart.
         raw_options.set_active(s.get("raw_ydl_options", ""))
+        if hasattr(self, "post_rules_label"):
+            self._refresh_rules_summary()
+            self.post_download_command_edit.setText(s.get("post_download_command", "") or "")
         if hasattr(self, "simple_picker"):
             self._apply_ui_level(s.get("ui_level"))
             self._sync_simple_picker()

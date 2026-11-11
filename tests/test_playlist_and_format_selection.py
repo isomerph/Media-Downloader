@@ -656,3 +656,36 @@ class PlaylistAnchorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectNewOnlyTests(unittest.TestCase):
+    ENTRIES = [
+        {"id": "a1", "title": "One"},
+        {"id": "b2", "title": "Two", "url": "https://www.youtube.com/watch?v=b2"},
+        {"id": "c3", "title": "Three", "url": "https://example.com/v/3"},
+        {"id": "d4", "title": "Four"},
+    ]
+
+    def test_downloaded_indexes_match_by_id_and_url(self):
+        from core import playlist_selection as ps
+        from core.utils import normalize_url
+        got = ps.downloaded_indexes(self.ENTRIES, {"a1"}, {normalize_url("https://example.com/v/3")})
+        self.assertEqual(got, [0, 2])
+        self.assertEqual(ps.downloaded_indexes(self.ENTRIES, (), ()), [])
+        self.assertEqual(ps.downloaded_indexes([{"title": "no id"}], {"x"}, {"y"}), [])
+
+    def test_picker_selects_only_new_entries(self):
+        from playlist_page import PlaylistPicker
+        p = PlaylistPicker("L", 4, "", self.ENTRIES, None, known_ids={"a1", "d4"})
+        self.addCleanup(p.deleteLater)
+        self.assertTrue(p.new_only_button.isEnabled())
+        self.assertIn("2 of these", p.new_only_button.toolTip())
+        p.model.set_checked([0, 1], True)             # a leftover tick on a downloaded entry
+        p._select_new_only()
+        self.assertEqual(p.model.checked_rows(), [1, 2])
+
+    def test_button_disabled_when_nothing_downloaded(self):
+        from playlist_page import PlaylistPicker
+        p = PlaylistPicker("L", 4, "", self.ENTRIES, None)
+        self.addCleanup(p.deleteLater)
+        self.assertFalse(p.new_only_button.isEnabled())

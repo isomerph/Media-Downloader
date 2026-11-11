@@ -2689,6 +2689,15 @@ def format_duration(seconds) -> str:
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
+
+def format_count(n) -> str:
+    if n is None:
+        return "Unknown"
+    try:
+        return f"{int(n):,}"
+    except (ValueError, TypeError):
+        return str(n)
+
 def format_count(n) -> str:
     if n is None:
         return "Unknown"
@@ -3743,6 +3752,18 @@ def estimate_playlist_total_size(sample_formats: list, quality_value: str, count
     if per_video is None:
         return None
     return int(per_video * count)
+
+
+def space_shortfall(needed_bytes: Optional[int], free_bytes: Optional[int],
+                    margin: float = 0.05) -> Optional[int]:
+    """How many bytes short the destination is, or None when everything
+    fits (or either figure is unknown). ``margin`` keeps a little headroom
+    because size estimates are rough and partial files, thumbnails and
+    merges need scratch space."""
+    if not needed_bytes or free_bytes is None:
+        return None
+    required = int(needed_bytes * (1 + margin))
+    return required - free_bytes if required > free_bytes else None
 
 
 def free_disk_bytes(folder) -> Optional[int]:

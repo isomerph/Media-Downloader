@@ -17,11 +17,11 @@ _refresh_all_quality_options() call sites).
 
 from typing import Optional
 from pathlib import Path
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QGridLayout, QHBoxLayout, QGroupBox, QLabel,
     QComboBox, QCheckBox, QRadioButton, QButtonGroup, QLineEdit, QSpinBox,
-    QPushButton, QFileDialog, QToolButton, QTabWidget, QPlainTextEdit, QMessageBox,
+    QPushButton, QFileDialog, QToolButton, QTabWidget, QPlainTextEdit, QMessageBox, QMenu,
 )
 
 from core.constants import (
@@ -71,6 +71,7 @@ class OptionsPanel(QGroupBox):
         self._collapsed_frame: Optional[QWidget] = None
         self._build()
         self._apply_help_tooltips()
+        self._on_filename_format_changed()
 
     def _apply_help_tooltips(self) -> None:
         """Plain-language help for options that had none. Existing
@@ -409,6 +410,29 @@ class OptionsPanel(QGroupBox):
         self.custom_filename_edit = QLineEdit("%(title)s.%(ext)s")
         self.custom_filename_edit.setEnabled(False)
         grid.addWidget(self.custom_filename_edit, row, 2, 1, 2)
+        row += 1
+
+        # Live preview of the template on sample metadata, plus a menu that
+        # inserts fields so nobody has to remember the %(...)s syntax.
+        self.filename_insert_btn = QToolButton()
+        self.filename_insert_btn.setText(tr("Insert field", "OptionsPanel"))
+        self.filename_insert_btn.setPopupMode(QToolButton.InstantPopup)
+        self.filename_insert_btn.setToolTip(tr(
+            "Add a field such as the title or upload date to a custom template.", "OptionsPanel"))
+        insert_menu = QMenu(self.filename_insert_btn)
+        from core.filename_preview import TOKENS, token_text
+        for field, description in TOKENS:
+            insert_menu.addAction(
+                tr(description, "OptionsPanel"),
+                lambda f=field: self._insert_filename_field(token_text(f)),
+            )
+        self.filename_insert_btn.setMenu(insert_menu)
+        grid.addWidget(self.filename_insert_btn, row, 0)
+        self.filename_preview_label = QLabel("")
+        self.filename_preview_label.setWordWrap(True)
+        self.filename_preview_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        grid.addWidget(self.filename_preview_label, row, 1, 1, 3)
+        self.custom_filename_edit.textChanged.connect(self._update_filename_preview)
         row += 1
 
         # -- Auto-organize -------------------------------------------------
@@ -930,7 +954,29 @@ class OptionsPanel(QGroupBox):
         self.subtitle_delivery_combo.setEnabled(checked)
 
     def _on_filename_format_changed(self, *_args) -> None:
-        self.custom_filename_edit.setEnabled(self.filename_format_combo.currentText() == "Custom")
+        is_custom = self.filename_format_combo.currentText() == "Custom"
+        self.custom_filename_edit.setEnabled(is_custom)
+        if hasattr(self, "filename_insert_btn"):
+            self.filename_insert_btn.setEnabled(is_custom)
+        self._update_filename_preview()
+
+    def _insert_filename_field(self, text: str) -> None:
+        self.custom_filename_edit.insert(text)
+        self.custom_filename_edit.setFocus()
+
+    def _update_filename_preview(self, *_args) -> None:
+        if not hasattr(self, "filename_preview_label"):
+            return
+        from core.constants import FILENAME_TEMPLATES
+        from core.filename_preview import preview_filename
+        choice = self.filename_format_combo.currentText()
+        template = FILENAME_TEMPLATES.get(choice) or self.custom_filename_edit.text()
+        name, warnings = preview_filename(template)
+        lines = []
+        if name is not None:
+            lines.append(tr("Example: {name}", "OptionsPanel").format(name=name))
+        lines.extend(tr(w, "OptionsPanel") for w in warnings)
+        self.filename_preview_label.setText("\n".join(lines))
 
     def _on_cookie_source_changed(self, *_args) -> None:
         is_file = self.cookie_source_combo.currentText() == "Cookies file..."

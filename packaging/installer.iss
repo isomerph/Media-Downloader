@@ -14,7 +14,7 @@
 ; Before shipping:
 ;   - Make AppVersion match constants.__version__ (the only other place
 ;     the version is written).
-;   - Replace AppPublisher and AppURL below.
+;   - Check AppPublisher and AppURL below (set to the GitHub project).
 ;   - Put a plain-text LICENSE.txt in the repository root (shown on the
 ;     licence page; the page is skipped if the file is missing).
 ;   - Sign the output exe with signtool.exe if you have a certificate.
@@ -23,8 +23,8 @@
   #define AppVersion "0.1.0"
 #endif
 #define AppName "Media Downloader Ultra"
-#define AppPublisher "Your Name"
-#define AppURL "https://example.com/media-downloader-ultra"
+#define AppPublisher "isomerph"
+#define AppURL "https://github.com/isomerph/Media-Downloader"
 #define AppExeName "MediaDownloaderUltra.exe"
 #define BuildDir "dist\MediaDownloaderUltra"
 #define IconFile "..\assets\ICON.ico"
@@ -32,7 +32,7 @@
 [Setup]
 ; Unique application identifier. DO NOT change this between releases -
 ; changing it turns an upgrade into a second install.
-AppId={{8B7D3F2A-3E1A-4F5B-A3C4-6D2E1F0A9C7B}
+AppId={8B7D3F2A-3E1A-4F5B-A3C4-6D2E1F0A9C7B}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
@@ -144,6 +144,7 @@ begin
   RemoveDataFile(Dir, '.ytdlp_gui_site_profiles.json');
   RemoveDataFile(Dir, '.ytdlp_gui_ignored_urls.json');
   RemoveDataFile(Dir, '.ytdlp_gui_url_rules.json');
+  RemoveDataFile(Dir, '.ytdlp_gui_subscriptions.json');
   RemoveDataFile(Dir, '.ytdlp_gui_archive.txt');
   RemoveDataFile(Dir, '.ytdlp_gui_session_active');
   DeleteFile(Dir + '\.ytdlp_gui.log');

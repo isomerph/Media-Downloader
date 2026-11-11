@@ -211,3 +211,45 @@ class RetryWithTests(unittest.TestCase):
         self.assertNotIn("proxy", item["options"])
         self.assertEqual(item["priority"], "High")
         self.assertNotIn(item_id, m.queue_items)
+
+
+class PostRulesQueueTests(unittest.TestCase):
+    def test_rules_run_after_completion_and_relocate_the_file(self):
+        import shutil, subprocess, tempfile, threading
+        from core.queue_manager import QueueManager
+        from core.scheduler import SynchronousScheduler
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = os.path.join(tmp, "song.webm")
+        if subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                           "sine=frequency=440:duration=1", "-c:a", "libopus", src]).returncode:
+            self.skipTest("ffmpeg can't build the test file")
+        m = QueueManager(scheduler=SynchronousScheduler())
+        done = threading.Event()
+        moves = []
+        m.file_relocated.connect(lambda old, new: (moves.append((old, new)), done.set()))
+        logs = []
+        m.log.connect(logs.append)
+        m.set_post_download_rules_provider(lambda: [{"name": "mp3", "kind": "audio", "action": "convert_audio",
+                                                     "audio_format": "mp3", "bitrate_kbps": 128}])
+        item = {"title": "Song", "website": "youtube.com", "file_path": src, "file_size_bytes": 1}
+        m.queue_items["x"] = item
+        m._run_post_download_actions("x", item)
+        self.assertTrue(done.wait(30), logs)
+        self.assertEqual(moves[0][0], src)
+        self.assertTrue(moves[0][1].endswith(".mp3"))
+        self.assertEqual(item["file_path"], moves[0][1])
+        self.assertGreater(item["file_size_bytes"], 1)
+        self.assertFalse(os.path.exists(src))
+
+    def test_no_rules_runs_only_the_command(self):
+        from core.queue_manager import QueueManager
+        from core.scheduler import SynchronousScheduler
+        m = QueueManager(scheduler=SynchronousScheduler())
+        calls = []
+        m._maybe_run_post_download_command = lambda item: calls.append(item["title"])
+        m._run_post_download_actions("x", {"title": "T", "file_path": "/nope.mp3"})
+        self.assertEqual(calls, ["T"])
+        m.set_post_download_rules_provider(lambda: "garbage")      # a bad provider value is ignored
+        m._run_post_download_actions("x", {"title": "U", "file_path": "/nope.mp3"})
+        self.assertEqual(calls, ["T", "U"])

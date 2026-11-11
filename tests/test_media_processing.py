@@ -450,3 +450,164 @@ class MediaProcessingFixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FilenamePreviewTests(unittest.TestCase):
+    def test_preview_matches_ytdlp_naming(self):
+        from core.filename_preview import preview_filename, token_text
+        name, warns = preview_filename("%(title)s [%(id)s].%(ext)s")
+        self.assertEqual(name, "Sample Video\uff1a Part 1 [dQw4w9WgXcQ].mp4")   # yt-dlp swaps ':' for a safe look-alike
+        self.assertEqual(warns, [])
+        name, _ = preview_filename(token_text("playlist_index") + " - %(title)s.%(ext)s")
+        self.assertTrue(name.startswith("003 - "))
+        name, _ = preview_filename("%(upload_date>%Y-%m-%d)s %(title)s.%(ext)s")
+        self.assertTrue(name.startswith("2026-01-31 "))
+
+    def test_preview_flags_problems(self):
+        from core.filename_preview import preview_filename
+        name, warns = preview_filename("%(title")
+        self.assertIsNone(name)
+        self.assertIn("isn't valid", warns[0])
+        self.assertIsNone(preview_filename("   ")[0])
+        _, warns = preview_filename("%(title)s")
+        self.assertTrue(any("extension" in w for w in warns))
+        _, warns = preview_filename("%(nope)s.%(ext)s")
+        self.assertTrue(any("nope" in w for w in warns))
+        _, warns = preview_filename("%(uploader)s/%(title)s.%(ext)s")
+        self.assertTrue(any("subfolders" in w for w in warns))
+        name, warns = preview_filename("%(title)s.%(ext)s", {"title": "Mine"})
+        self.assertEqual((name, warns), ("Mine.mp4", []))
+
+    def test_panel_shows_preview_and_inserts_fields(self):
+        from options_panel import OptionsPanel
+        panel = OptionsPanel()
+        self.addCleanup(panel.deleteLater)
+        self.assertIn("Example: Sample Video", panel.filename_preview_label.text())
+        self.assertFalse(panel.filename_insert_btn.isEnabled())
+        panel.filename_format_combo.setCurrentText("Custom")
+        self.assertTrue(panel.filename_insert_btn.isEnabled())
+        panel.custom_filename_edit.setText("")
+        panel._insert_filename_field("%(id)s")
+        panel._insert_filename_field(".%(ext)s")
+        self.assertEqual(panel.custom_filename_edit.text(), "%(id)s.%(ext)s")
+        self.assertIn("dQw4w9WgXcQ.mp4", panel.filename_preview_label.text())
+        panel.custom_filename_edit.setText("%(broken")
+        self.assertIn("isn't valid", panel.filename_preview_label.text())
+        panel.filename_format_combo.setCurrentText("Title + ID")
+        self.assertIn("[dQw4w9WgXcQ]", panel.filename_preview_label.text())
+
+
+class PostRulesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _make(self, name, *extra):
+        path = os.path.join(self.tmp, name)
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", *extra, path]
+        if subprocess.run(cmd, capture_output=True).returncode:
+            self.skipTest("this ffmpeg can't build the test file")
+        return path
+
+    def _tone(self, name, codec="libopus"):
+        return self._make(name, "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", codec)
+
+    def _rule(self, **kw):
+        from core.post_rules import default_rule, normalize_rule
+        rule = default_rule()
+        rule.update(kw)
+        return normalize_rule(rule)
+
+    def test_normalize_rejects_bad_values(self):
+        from core.post_rules import normalize_rule, normalize_rules, MAX_RULES
+        r = normalize_rule({"name": " x ", "action": "rm -rf", "kind": "nope", "bitrate_kbps": 99999,
+                            "min_mb": "abc", "audio_format": "wav"})
+        self.assertEqual((r["name"], r["action"], r["kind"], r["bitrate_kbps"], r["min_mb"], r["audio_format"]),
+                         ("x", "convert_audio", "audio", 320, 0, "mp3"))
+        self.assertIsNone(normalize_rule("text"))
+        self.assertEqual(normalize_rules("nope"), [])
+        self.assertEqual(len(normalize_rules([{}] * 50)), MAX_RULES)
+
+    def test_matching_by_kind_site_extension_and_size(self):
+        from core.post_rules import rule_matches
+        f = os.path.join(self.tmp, "a.m4a")
+        open(f, "wb").write(b"x" * 2048)
+        self.assertTrue(rule_matches(self._rule(), f))
+        self.assertFalse(rule_matches(self._rule(kind="video"), f))
+        self.assertFalse(rule_matches(self._rule(enabled=False), f))
+        self.assertTrue(rule_matches(self._rule(sites="youtube, vimeo"), f, "www.YouTube.com"))
+        self.assertFalse(rule_matches(self._rule(sites="vimeo"), f, "youtube.com"))
+        self.assertTrue(rule_matches(self._rule(extensions="m4a, .mp3"), f))
+        self.assertFalse(rule_matches(self._rule(extensions="webm"), f))
+        self.assertFalse(rule_matches(self._rule(min_mb=1), f))
+        self.assertTrue(rule_matches(self._rule(min_mb=1), f, size_bytes=5 * 1024 * 1024))
+        self.assertFalse(rule_matches(self._rule(kind="any"), os.path.join(self.tmp, "notes.txt")))
+
+    def test_audio_only_webm_counts_as_audio(self):
+        from core.post_rules import detect_kind
+        self.assertEqual(detect_kind(self._tone("a.webm")), "audio")
+        video = self._make("v.mkv", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10", "-c:v", "mpeg4")
+        self.assertEqual(detect_kind(video), "video")
+
+    def test_convert_audio_replaces_original(self):
+        from core.post_rules import run_rules
+        src = self._tone("a.webm")
+        out = run_rules([self._rule(audio_format="mp3", bitrate_kbps=128)], src, "youtube.com")
+        self.assertTrue(out["changed"])
+        self.assertTrue(out["final_path"].endswith(".mp3"))
+        self.assertTrue(os.path.getsize(out["final_path"]) > 0)
+        self.assertFalse(os.path.exists(src))
+        self.assertEqual([x for x in os.listdir(self.tmp) if "converting" in x], [])
+
+    def test_keep_original_and_no_overwrite(self):
+        from core.post_rules import run_rules
+        src = self._tone("a.webm")
+        existing = os.path.join(self.tmp, "a.mp3")
+        open(existing, "wb").write(b"keep me")
+        out = run_rules([self._rule(keep_original=True)], src)
+        self.assertTrue(os.path.exists(src))
+        self.assertEqual(open(existing, "rb").read(), b"keep me")
+        self.assertTrue(out["final_path"].endswith("a (1).mp3"))
+
+    def test_same_format_is_skipped(self):
+        from core.post_rules import run_rules
+        src = self._tone("a.mp3", "libmp3lame")
+        out = run_rules([self._rule(audio_format="mp3")], src)
+        self.assertFalse(out["changed"])
+        self.assertTrue(out["steps"][0]["skipped"])
+
+    def test_remux_container(self):
+        from core.post_rules import run_rules
+        src = self._make("v.mkv", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10", "-c:v", "mpeg4")
+        out = run_rules([self._rule(kind="video", action="remux", container="mp4")], src)
+        self.assertTrue(out["final_path"].endswith("v.mp4"), out)
+        self.assertFalse(os.path.exists(src))
+
+    def test_move_and_chain(self):
+        from core.post_rules import run_rules
+        src = self._tone("a.webm")
+        dest = os.path.join(self.tmp, "Music")
+        rules = [self._rule(name="to mp3"), self._rule(name="file it", action="move", kind="audio", dest_folder=dest)]
+        out = run_rules(rules, src)
+        self.assertEqual(os.path.dirname(out["final_path"]), dest)
+        self.assertTrue(out["final_path"].endswith(".mp3"))
+        self.assertEqual([s["ok"] for s in out["steps"]], [True, True])
+        # moving a second file with the same name never overwrites
+        again = self._tone("a2.webm")
+        shutil.copy(out["final_path"], os.path.join(self.tmp, "a2.mp3"))
+        out2 = run_rules([self._rule(action="move", kind="audio", dest_folder=dest, extensions="mp3")],
+                         os.path.join(self.tmp, "a2.mp3"))
+        self.assertEqual(len(os.listdir(dest)), 2)
+
+    def test_failure_keeps_original_and_stops_chain(self):
+        from core.post_rules import run_rules
+        bad = os.path.join(self.tmp, "broken.m4a")
+        open(bad, "wb").write(b"not audio at all")
+        dest = os.path.join(self.tmp, "Out")
+        out = run_rules([self._rule(), self._rule(action="move", dest_folder=dest)], bad)
+        self.assertEqual(len(out["steps"]), 1)
+        self.assertFalse(out["steps"][0]["ok"])
+        self.assertTrue(os.path.exists(bad))
+        self.assertFalse(os.path.exists(dest))
+        self.assertEqual([x for x in os.listdir(self.tmp) if "converting" in x], [])
+        self.assertFalse(out["changed"])

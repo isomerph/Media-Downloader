@@ -304,3 +304,14 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PostRulesSettingsTests(unittest.TestCase):
+    def test_settings_validation_cleans_rules(self):
+        from core.persistence import validate_settings
+        v = validate_settings({"post_download_rules": [
+            {"name": "ok", "action": "move", "dest_folder": "/x"}, "junk", {"action": "rm"}]}, {})
+        self.assertEqual([r["action"] for r in v["post_download_rules"]], ["move", "convert_audio"])
+        self.assertEqual(validate_settings({"post_download_rules": "no"}, {})["post_download_rules"], [])
+        base = {"post_download_rules": [{"name": "kept"}]}
+        self.assertEqual(validate_settings({}, base)["post_download_rules"][0]["name"], "kept")

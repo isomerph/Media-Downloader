@@ -106,6 +106,28 @@ def entry_key(entry: dict, index: int) -> str:
     return f"index:{index}"
 
 
+def downloaded_indexes(entries: List[dict], known_ids=(), known_urls=()) -> List[int]:
+    """Positions of entries already present in the download history.
+
+    ``known_ids`` are video ids and ``known_urls`` already-normalised URLs
+    (see core.utils.normalize_url) taken from completed history entries."""
+    from core.utils import normalize_url
+    ids = {str(i) for i in known_ids if i}
+    urls = {u for u in known_urls if u}
+    found = []
+    for position, entry in enumerate(entries):
+        entry_id = entry.get("id")
+        if entry_id and str(entry_id) in ids:
+            found.append(position)
+            continue
+        for key in ("url", "webpage_url"):
+            value = entry.get(key)
+            if value and normalize_url(str(value)) in urls:
+                found.append(position)
+                break
+    return found
+
+
 def entry_title(entry: dict, index: int) -> str:
     return str(entry.get("title") or entry.get("id") or f"Item {index}")
 
