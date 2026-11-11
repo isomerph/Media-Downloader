@@ -80,8 +80,8 @@ else:
 
 # --- Analysis (shared by both executables) ------------------------------
 a = Analysis(
-    [str(SRC / "main.py")],
-    pathex=[str(SRC)],
+    [str(SRC / "ui" / "main.py")],
+    pathex=[str(SRC), str(SRC / "ui")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
