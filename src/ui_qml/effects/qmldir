@@ -1,0 +1,3 @@
+module MduEffects
+AmbientGlow 1.0 AmbientGlow.qml
+GlowBlob 1.0 GlowBlob.qml

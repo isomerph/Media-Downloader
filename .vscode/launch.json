@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "QML UI",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/qml_main.py",
+      "cwd": "${workspaceFolder}/src",
+      "console": "integratedTerminal",
+      "env": { "QT_QUICK_BACKEND": "software" }
+    }
+  ]
+}

@@ -589,3 +589,23 @@ class ThemeIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TeardownRobustnessTests(unittest.TestCase):
+    def test_overlay_filter_survives_missing_button(self):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QPushButton
+        from kit_base import StateLayerOverlay
+        button = QPushButton("hello world")
+        button.resize(200, 40)
+        overlay = StateLayerOverlay(button)
+        del overlay._button
+        self.assertFalse(overlay.eventFilter(button, QEvent(QEvent.Enter)))
+
+    def test_tween_tick_after_owner_gone(self):
+        from PySide6.QtCore import QObject
+        from motion import Tween
+        owner = QObject()
+        tween = Tween(owner, 0.0, lambda: None)
+        tween._anim.valueChanged.emit(0.5)
+        self.assertAlmostEqual(tween.value, 0.5)
+        del tween, owner

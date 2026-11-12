@@ -558,3 +558,132 @@ class SubscriptionsDialogTests(unittest.TestCase):
         merged = merge_user_edits([old], [edited])
         self.assertEqual(merged[0]["seen"], [])
         self.assertFalse(merged[0]["initialized"])
+
+
+class LibraryWidgetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _widget(self, entries):
+        import history_widget as hw
+        patches = [mock.patch.object(hw, "load_history", return_value=entries),
+                   mock.patch.object(hw, "save_history", return_value=True)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        w = hw.HistoryWidget()
+        self.addCleanup(w.deleteLater)
+        return w
+
+    def _entries(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        f = os.path.join(d, "a.mp4")
+        with open(f, "wb") as fh:
+            fh.write(b"x" * 100)
+        return [{"id": "a", "title": "Alpha", "status": "Completed", "website": "y.com", "date": "2026-11-10 10:00",
+                 "file_path": f, "folder": d, "format": "mp4", "duration": 90.0, "url": "https://y/a"},
+                {"id": "b", "title": "Beta", "status": "Completed", "website": "s.com", "date": "2026-01-01 10:00",
+                 "file_path": os.path.join(d, "gone.mp3"), "format": "mp3", "url": "https://s/b"}]
+
+    def test_flags_tags_and_filters(self):
+        w = self._widget(self._entries())
+        w._toggle_flag(w.history[0], "favorite")
+        with mock.patch.object(w, "_save_timer"):
+            pass
+        self.assertTrue(w.history[0]["favorite"])
+        w.favorites_btn.setChecked(True)
+        self.assertEqual([e["id"] for e in w._visible_rows()], ["a"])
+        w.favorites_btn.setChecked(False)
+        with mock.patch("history_widget.QInputDialog.getText", return_value=("Math, Study", True)):
+            w._edit_tags(w.history[1])
+        self.assertEqual(w.history[1]["tags"], ["math", "study"])
+        self.assertGreaterEqual(w.tag_filter.count(), 3)
+        w.tag_filter.setCurrentIndex(w.tag_filter.findData("math"))
+        self.assertEqual([e["id"] for e in w._visible_rows()], ["b"])
+        w._clear_filters()
+        self.assertEqual(len(w._visible_rows()), 2)
+        w.kind_filter.setCurrentIndex(w.kind_filter.findData("audio"))
+        self.assertEqual([e["id"] for e in w._visible_rows()], ["b"])
+
+    def test_card_buttons_and_watch_later_play(self):
+        w = self._widget(self._entries())
+        card = w._cards["a"]
+        self.assertFalse(card.quick_buttons["play"].isHidden())
+        self.assertFalse(w._cards["b"].quick_buttons["play"].isHidden())   # has a path, file checked on click
+        w._toggle_flag(w.history[0], "watch_later")
+        self.assertTrue(w.history[0]["watch_later"])
+        with mock.patch("history_widget.open_file") as opened:
+            w._on_card_action("a", "play")
+        opened.assert_called_once()
+        self.assertNotIn("watch_later", w.history[0])
+        self.assertTrue(w.history[0]["watched"])
+        with mock.patch("history_widget.QMessageBox.information") as info:
+            w._on_card_action("b", "play")
+        info.assert_called_once()
+        with mock.patch("history_widget.open_folder") as folder:
+            w._on_card_action("a", "folder")
+        folder.assert_called_once()
+        w._on_card_action("a", "copy")
+        self.assertEqual(self.app.clipboard().text(), w.history[0]["file_path"])
+
+    def test_grid_view_and_thumbnail_results(self):
+        w = self._widget(self._entries())
+        with mock.patch("history_widget.run_in_background") as bg:
+            w._switch_view(w.VIEW_GRID)
+        self.assertEqual(w.grid.count(), 2)
+        self.assertEqual(w.content_stack.currentWidget(), w.grid)
+        self.assertEqual(bg.call_count, 1)           # only the entry whose file exists is queued
+        w._thumb_active = 1
+        with mock.patch.object(w, "_pump_thumbnails"):
+            w._on_thumbnail_ready(w.history[0], {"path": None, "duration": 12.0, "kind": "audio"})
+        self.assertEqual(w.history[0]["kind"], "audio")
+        w.grid.setCurrentRow(0)
+        self.assertTrue(w._selected_entries())
+
+    def test_import_export_and_delete_hooks(self):
+        w = self._widget(self._entries())
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, "h.json")
+        with mock.patch("history_widget.QFileDialog.getSaveFileName", return_value=(p, "")), \
+             mock.patch("history_widget.QMessageBox.information"):
+            w._export_json()
+        w2 = self._widget([])
+        with mock.patch("history_widget.QMessageBox.information"):
+            self.assertEqual(w2.import_history_file(p), 2)
+            self.assertEqual(w2.import_history_file(p), 0)
+        w._on_files_deleted([w.history[0]["file_path"]])
+        self.assertIsNone(w.history[0]["file_path"])
+        self.assertEqual(w.history[0]["verification_status"], "unavailable")
+
+    def test_storage_dialog_cleanup(self):
+        from library_dialogs import StorageDashboardDialog
+        rows = self._entries()
+        d = StorageDashboardDialog(rows)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual(d.site_table.rowCount(), 1)
+        d.age_spin.setValue(0)
+        d.find_candidates()
+        self.assertEqual(d.cleanup_table.rowCount(), 1)
+        from PySide6.QtCore import Qt
+        d.cleanup_table.item(0, 0).setCheckState(Qt.Checked)
+        seen = []
+        d.files_deleted.connect(seen.append)
+        self.assertEqual(len(d.delete_ticked(confirm=False)), 1)
+        self.assertEqual(len(seen[0]), 1)
+        self.assertFalse(os.path.exists(rows[0]["file_path"]))
+
+    def test_folder_dialog_reports_results(self):
+        from library_dialogs import FolderIntegrityDialog
+        d = FolderIntegrityDialog("")
+        self.addCleanup(d.deleteLater)
+        got = []
+        d.scan_finished.connect(got.append)
+        d._on_done({"results": [{"path": "/x/a.mp4", "size": 5, "status": "failed", "error": "truncated"},
+                                {"path": "/x/b.mp4", "size": 5, "status": "passed", "error": None}],
+                    "partial": ["/x/c.part"], "checked": 2, "aborted": False})
+        self.assertEqual(d.result_table.rowCount(), 2)
+        self.assertIn("1 fine", d.status_label.text())
+        self.assertEqual(len(got), 1)

@@ -1,11 +1,22 @@
 ﻿+-- .vscode
+|   +-- launch.json
 |   +-- settings.json
 +-- docs
+|   +-- QML_MIGRATION
+|   |   +-- 01_ARCHITECTURE_AUDIT.md
+|   |   +-- 02_MODULE_CLASSIFICATION.md
+|   |   +-- 03_DEPENDENCY_MAP.md
+|   |   +-- 04_MIGRATION_DECISIONS.md
 +-- packaging
 |   +-- build.spec
 |   +-- installer.iss
-+-- resources
 +-- src
+|   +-- bridge
+|   |   +-- __init__.py
+|   |   +-- accessibility_bridge.py
+|   |   +-- palette.py
+|   |   +-- qml_app.py
+|   |   +-- theme_bridge.py
 |   +-- core
 |   |   +-- audio_processing.py
 |   |   +-- bandwidth_schedule.py
@@ -21,10 +32,13 @@
 |   |   +-- error_actions.py
 |   |   +-- error_display.py
 |   |   +-- events.py
+|   |   +-- filename_preview.py
 |   |   +-- format_choice.py
 |   |   +-- group_tracker.py
 |   |   +-- i18n.py
 |   |   +-- job_files.py
+|   |   +-- library.py
+|   |   +-- library_thumbs.py
 |   |   +-- media_duplicates.py
 |   |   +-- media_metadata.py
 |   |   +-- media_probe.py
@@ -32,12 +46,14 @@
 |   |   +-- output_paths.py
 |   |   +-- persistence.py
 |   |   +-- playlist_selection.py
+|   |   +-- post_rules.py
 |   |   +-- queue_manager.py
 |   |   +-- queue_report.py
 |   |   +-- raw_options.py
 |   |   +-- scheduler.py
 |   |   +-- site_profiles.py
 |   |   +-- stats_analytics.py
+|   |   +-- subscriptions.py
 |   |   +-- timer.py
 |   |   +-- url_ops.py
 |   |   +-- utils.py
@@ -60,6 +76,7 @@
 |   |   +-- icons.py
 |   |   +-- kit_base.py
 |   |   +-- kit_widgets.py
+|   |   +-- library_dialogs.py
 |   |   +-- link_card.py
 |   |   +-- link_info_dialog.py
 |   |   +-- main.py
@@ -68,6 +85,7 @@
 |   |   +-- onboarding.py
 |   |   +-- options_panel.py
 |   |   +-- playlist_page.py
+|   |   +-- post_rules_dialog.py
 |   |   +-- qt_bridge.py
 |   |   +-- queue_widget.py
 |   |   +-- sidebar_nav.py
@@ -75,6 +93,7 @@
 |   |   +-- stats_charts.py
 |   |   +-- stats_dashboard.py
 |   |   +-- status_widgets.py
+|   |   +-- subscriptions_dialog.py
 |   |   +-- surfaces.py
 |   |   +-- theme.py
 |   |   +-- ui_gallery.py
@@ -84,6 +103,50 @@
 |   |   +-- url_drop_text_edit.py
 |   |   +-- video_processing_dialog.py
 |   |   +-- video_tab.py
+|   +-- ui_qml
+|   |   +-- components
+|   |   |   +-- AppDialog.qml
+|   |   |   +-- CircleButton.qml
+|   |   |   +-- DownloadCard.qml
+|   |   |   +-- EmptyState.qml
+|   |   |   +-- FloatingHeader.qml
+|   |   |   +-- FloatingNav.qml
+|   |   |   +-- GlassButton.qml
+|   |   |   +-- GlassCard.qml
+|   |   |   +-- GlassPanel.qml
+|   |   |   +-- GlassSurface.qml
+|   |   |   +-- Icon.qml
+|   |   |   +-- IconButton.qml
+|   |   |   +-- ListRow.qml
+|   |   |   +-- NavigationItem.qml
+|   |   |   +-- NowDownloadingDock.qml
+|   |   |   +-- NowDownloadingSheet.qml
+|   |   |   +-- PageBase.qml
+|   |   |   +-- ProgressIndicator.qml
+|   |   |   +-- qmldir
+|   |   |   +-- SearchField.qml
+|   |   |   +-- SectionHeader.qml
+|   |   |   +-- SegmentedChoice.qml
+|   |   |   +-- Sidebar.qml
+|   |   |   +-- TileCard.qml
+|   |   |   +-- Toast.qml
+|   |   |   +-- WavyProgress.qml
+|   |   +-- effects
+|   |   |   +-- AmbientGlow.qml
+|   |   |   +-- GlowBlob.qml
+|   |   |   +-- qmldir
+|   |   +-- pages
+|   |   |   +-- DownloadPage.qml
+|   |   |   +-- HistoryPage.qml
+|   |   |   +-- qmldir
+|   |   |   +-- QueuePage.qml
+|   |   |   +-- SettingsPage.qml
+|   |   |   +-- ToolsPage.qml
+|   |   +-- theme
+|   |   |   +-- qmldir
+|   |   |   +-- Theme.qml
+|   |   +-- Main.qml
+|   +-- qml_main.py
 +-- tests
 |   +-- _qt_test_setup.py
 |   +-- test_cli_and_raw_options.py
@@ -93,12 +156,16 @@
 |   +-- test_media_processing.py
 |   +-- test_navigation_and_dialogs.py
 |   +-- test_playlist_and_format_selection.py
+|   +-- test_qml_shell.py
 |   +-- test_queue_history_and_tool_dialogs.py
 |   +-- test_status_widgets_and_dynamic_colour.py
 |   +-- test_ui_kit_components.py
++-- tools
+|   +-- audit_modules.py
+|   +-- qml_env_check.py
 +-- .gitignore
 +-- Changelog.md
 +-- LICENSE
 +-- project_structure.txt
 +-- README.md
-+-- requirments.txt
++-- requirements.txt

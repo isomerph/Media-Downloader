@@ -475,6 +475,9 @@ class _MenuStyler(QObject):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Polish and isinstance(obj, QMenu):
+            from PySide6.QtCore import QCoreApplication
+            if QCoreApplication.closingDown():
+                return False
             if not obj.property("_expStyled") and not obj.isVisible():
                 obj.setProperty("_expStyled", True)
                 obj.setWindowFlags(obj.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)

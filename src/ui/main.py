@@ -445,6 +445,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self._sub_timer.timeout.connect(self._check_due_subscriptions)
         self._sub_timer.start()
         QTimer.singleShot(45_000, self._check_due_subscriptions)
+        # Fill in length / type for older history so the library filters work.
+        QTimer.singleShot(20_000, lambda: self.history_widget.scan_library_facts())
 
         # L18: coalesce tray-state rebuilds. During a burst of
         # completions, item_changed/summary_changed fire dozens of
@@ -1843,6 +1845,10 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
     def _find_subscription(self, sub_id: str):
         return next((s for s in self.subscriptions if s["id"] == sub_id), None)
+
+    def _open_library_view(self) -> None:
+        self._show_page("history")
+        self.history_widget._switch_view(self.history_widget.VIEW_GRID)
 
     def _open_subscriptions(self, default_url: str = "") -> None:
         from subscriptions_dialog import SubscriptionsDialog
@@ -4603,6 +4609,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             Command("subscriptions.open", tr("Subscriptions...", "MainWindow"),
                     tr("Download", "MainWindow"), ("channel", "playlist", "watch", "new videos", "follow"), "", "bell",
                     self._open_subscriptions),
+            Command("library.open", tr("Open the Library (thumbnail grid)", "MainWindow"),
+                    tr("History", "MainWindow"), ("thumbnails", "grid", "browse", "downloads", "favourites", "tags"), "", "folder-open",
+                    self._open_library_view),
+            Command("library.storage", tr("Storage and clean-up...", "MainWindow"),
+                    tr("History", "MainWindow"), ("disk", "space", "largest", "delete"), "", "folder-open",
+                    lambda: (self._show_page("history"), self.history_widget._show_storage())),
+            Command("library.check", tr("Check a folder for damaged files...", "MainWindow"),
+                    tr("History", "MainWindow"), ("integrity", "verify", "corrupt", "truncated"), "", "folder-open",
+                    lambda: (self._show_page("history"), self.history_widget._check_folder())),
             Command("raw.options", tr("Raw yt-dlp options...", "MainWindow"),
                     tr("Power", "MainWindow"), ("flags", "cli", "command line", "arguments"), "", "terminal",
                     self._open_raw_options),
@@ -5627,7 +5642,15 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
 
         reasons = []
         if history_entry:
-            reasons.append(tr("This video appears in completed download history.", "MainWindow"))
+            when = str(history_entry.get("date") or "")[:10]
+            try:
+                from datetime import datetime as _dt
+                when = _dt.strptime(when, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+            except ValueError:
+                pass
+            reasons.append(
+                tr("You already downloaded this on {date}.", "MainWindow").format(date=when)
+                if when else tr("This video appears in completed download history.", "MainWindow"))
             self._show_notification(tr("Already downloaded", "MainWindow"), title, False)
         if queued:
             reasons.append(tr("This video is already in the queue.", "MainWindow"))

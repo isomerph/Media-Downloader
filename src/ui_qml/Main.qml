@@ -1,0 +1,174 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import MDU.Bridge
+import "theme"
+import "components"
+import "pages"
+import "effects"
+
+ApplicationWindow {
+    id: window
+    objectName: "mainWindow"
+    width: 1280
+    height: 820
+    minimumWidth: 720
+    minimumHeight: 520
+    visible: true
+    title: qsTr("Media Downloader Ultra")
+    color: Theme.background
+
+    property int pageIndex: 0
+    property bool sheetOpen: false
+    property bool nowPaused: false
+    readonly property var titles: [qsTr("Download"), qsTr("Queue"), qsTr("History"), qsTr("Tools"), qsTr("Settings")]
+    // Placeholder "now downloading" state until the queue bridge exists (phase 5).
+    readonly property string nowTitle: qsTr("Sample lecture - Part 1")
+    readonly property real nowProgress: 0.62
+
+    Behavior on color { ColorAnimation { duration: Theme.durMedium } }
+
+    // ---- content layer: ambient light + pages. Also the backdrop the glass pieces blur. ----
+    Item {
+        id: contentLayer
+        anchors.fill: parent
+        AmbientGlow { anchors.fill: parent; z: 0 }
+        Item {
+            id: stage
+            anchors.fill: parent
+            // Pages stay alive and cross-fade with a small rise, so typed links and scroll positions survive.
+            DownloadPage {
+                id: downloadPage; objectName: "page0"; anchors.fill: parent
+                onToast: (t) => toast.show(t)
+            visible: opacity > 0.01; opacity: window.pageIndex === 0 ? 1 : 0; y: window.pageIndex === 0 ? 0 : 12
+                Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
+                Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
+            }
+            QueuePage {
+                id: queuePage; objectName: "page1"; anchors.fill: parent
+                visible: opacity > 0.01; opacity: window.pageIndex === 1 ? 1 : 0; y: window.pageIndex === 1 ? 0 : 12
+                Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
+                Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
+            }
+            HistoryPage {
+                id: historyPage; objectName: "page2"; anchors.fill: parent
+                visible: opacity > 0.01; opacity: window.pageIndex === 2 ? 1 : 0; y: window.pageIndex === 2 ? 0 : 12
+                Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
+                Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
+            }
+            ToolsPage {
+                id: toolsPage; objectName: "page3"; anchors.fill: parent
+                visible: opacity > 0.01; opacity: window.pageIndex === 3 ? 1 : 0; y: window.pageIndex === 3 ? 0 : 12
+                Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
+                Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
+            }
+            SettingsPage {
+                id: settingsPage; objectName: "page4"; anchors.fill: parent
+                onShowDiagnostics: diagnostics.open()
+            visible: opacity > 0.01; opacity: window.pageIndex === 4 ? 1 : 0; y: window.pageIndex === 4 ? 0 : 12
+                Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
+                Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
+            }
+        }
+    }
+
+    // ---- floating layer ----
+    // fade so content scrolling under the header never collides with the title
+    Rectangle {
+        x: 0; y: 0; width: parent.width; height: Theme.headerHeight + Theme.floatInset * 2
+        gradient: Gradient { GradientStop { position: 0; color: Theme.background }
+                             GradientStop { position: 0.7; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.9) }
+                             GradientStop { position: 1; color: "transparent" } }
+    }
+    FloatingNav {
+        id: nav
+        objectName: "nav"
+        x: Theme.floatInset; anchors.verticalCenter: parent.verticalCenter
+        blurSource: contentLayer
+        currentIndex: window.pageIndex
+        onDestinationSelected: (i) => window.pageIndex = i
+    }
+    FloatingHeader {
+        id: header
+        x: Theme.navWidth + Theme.floatInset * 2; y: Theme.floatInset
+        width: parent.width - x - Theme.floatInset - 8
+        title: window.titles[window.pageIndex]
+        blurSource: contentLayer
+        onSearchRequested: { window.pageIndex = 0; downloadPage.focusLink() }
+    }
+    NowDownloadingDock {
+        id: dock
+        x: Theme.navWidth + Theme.floatInset * 2
+        width: Math.min(560, parent.width - x - Theme.floatInset - 8)
+        y: parent.height - height - Theme.floatInset
+        sourceItem: contentLayer
+        visible: !window.sheetOpen
+        title: window.nowTitle; subtitle: qsTr("youtube.com  ·  1080p MP4  ·  8.4 MB/s")
+        progress: window.nowProgress; paused: window.nowPaused
+        onOpened: window.sheetOpen = true
+        onToggled: window.nowPaused = !window.nowPaused
+        onSkipped: toast.show(qsTr("Skipped to the next download"))
+    }
+    NowDownloadingSheet {
+        id: sheet
+        x: 0; width: parent.width; height: parent.height
+        open: window.sheetOpen
+        title: window.nowTitle; uploader: "youtube.com"; formatText: "1080p MP4 • 8.4 MB/s"
+        progress: window.nowProgress; paused: window.nowPaused
+        elapsedText: "1:12"; remainingText: "-0:44"
+        onCloseRequested: window.sheetOpen = false
+        onToggled: window.nowPaused = !window.nowPaused
+    }
+    // Artwork recolours the interface while the detail sheet is open (placeholder seed until real thumbnails are wired).
+    onSheetOpenChanged: if (sheetOpen) ThemeBridge.setContentSeed("#C2603E"); else ThemeBridge.clearContentSeed()
+
+    Toast {
+        id: toast
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: parent.height - height - Theme.dockHeight - Theme.floatInset * 2
+        blurSource: contentLayer
+    }
+
+    AppDialog {
+        id: diagnostics
+        title: qsTr("Interface diagnostics")
+        showReject: false
+        acceptText: qsTr("Close")
+        ColumnLayout {
+            width: parent.width; spacing: 12
+            RowLayout { Layout.fillWidth: true; spacing: 10
+                Repeater {
+                    model: [ { k: qsTr("Theme"), v: ThemeBridge.themeName }, { k: qsTr("Effects"), v: ThemeBridge.profile },
+                             { k: qsTr("Motion"), v: Theme.reducedMotion ? qsTr("Reduced") : qsTr("Full") } ]
+                    delegate: Rectangle {
+                        required property var modelData
+                        Layout.fillWidth: true; implicitHeight: 84; radius: 24; color: Theme.secondaryContainer
+                        Column { anchors.centerIn: parent; spacing: 4
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.v; font.family: Theme.displayFamily; font.pixelSize: 20; font.weight: Font.Black; color: Theme.fgSecondaryContainer }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.k; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted } }
+                    }
+                }
+            }
+            Repeater {
+                model: [ { k: qsTr("Blur"), v: Theme.blur ? qsTr("On") : qsTr("Off") }, { k: qsTr("Shadows"), v: Theme.shadows ? qsTr("On") : qsTr("Off") },
+                         { k: qsTr("Glow"), v: Theme.glow ? qsTr("On") : qsTr("Off") }, { k: qsTr("System reduced motion"), v: AccessibilityBridge.osReducedMotion ? qsTr("Yes") : qsTr("No") },
+                         { k: qsTr("Accent seed"), v: ThemeBridge.seedColor } ]
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Text { text: modelData.k; Layout.fillWidth: true; font.family: Theme.fontFamily; font.pixelSize: 14; color: Theme.textMuted }
+                    Text { text: modelData.v; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; color: Theme.text }
+                }
+            }
+        }
+    }
+
+    // Keyboard: Ctrl+1..5 jump between pages.
+    Repeater {
+        model: 5
+        delegate: Item {
+            required property int index
+            Shortcut { sequence: "Ctrl+" + (index + 1); onActivated: window.pageIndex = index }
+        }
+    }
+}

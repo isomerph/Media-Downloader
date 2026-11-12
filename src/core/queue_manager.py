@@ -2102,6 +2102,7 @@ class QueueManager :
                     self.history_entry.emit({
                         "title": item["title"], "website": item.get("website", "Unknown"),
                         "size": format_size(item.get("file_size_bytes", 0)),
+                        "size_bytes": int(item.get("file_size_bytes") or 0),
                         # Container/extension, not the yt-dlp format
                         # string - see _container_label. The format
                         # string made every download its own "Top

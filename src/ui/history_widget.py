@@ -23,10 +23,12 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QComboBox, QTreeWidget, QTreeWidgetItem, QMenu, QMessageBox, QFileDialog,
     QApplication, QAbstractItemView, QToolButton, QStackedWidget, QDialog,
-    QScrollArea, QButtonGroup,
+    QScrollArea, QButtonGroup, QListWidget, QListWidgetItem, QListView, QInputDialog,
 )
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 
+from core import library
+from core import library_thumbs
 from core.constants import HISTORY_SEARCH_DEBOUNCE_MS
 from core.persistence import load_history, save_history
 from core.queue_report import _csv_safe_cell
@@ -36,6 +38,7 @@ from ui.qt_bridge import run_in_background
 from core.i18n import tr
 import ui_kit
 from history_card import HistoryCard
+import library_dialogs
 
 
 # 2.5: minimal extension sets used to relabel "Open File" as "Play".
@@ -190,6 +193,9 @@ class HistoryWidget(QWidget):
 
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
+    VIEW_GRID = "grid"
+    GRID_ICON = QSize(176, 100)
+    MAX_THUMB_JOBS = 3
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -245,10 +251,18 @@ class HistoryWidget(QWidget):
         self.table_view_btn.setCheckable(True)
         toggle_layout.addWidget(self.table_view_btn)
 
+        self.grid_view_btn = QToolButton()
+        self.grid_view_btn.setText(tr("Library", "HistoryWidget"))
+        self.grid_view_btn.setToolTip(tr("Browse downloads as a thumbnail grid", "HistoryWidget"))
+        self.grid_view_btn.setCheckable(True)
+        toggle_layout.addWidget(self.grid_view_btn)
+
         self._view_group = QButtonGroup(self)
         self._view_group.setExclusive(True)
         self._view_group.addButton(self.cards_view_btn)
         self._view_group.addButton(self.table_view_btn)
+        self._view_group.addButton(self.grid_view_btn)
+        self.grid_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_GRID))
         self.cards_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_CARDS))
         self.table_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_TABLE))
         toolbar.addWidget(self.view_toggle)
@@ -267,6 +281,13 @@ class HistoryWidget(QWidget):
         more_menu = QMenu(more_btn)
         more_menu.addAction(tr("Copy URL", "HistoryWidget"), self._copy_selected_url)
         more_menu.addAction(tr("Export CSV", "HistoryWidget"), self._export_csv)
+        more_menu.addAction(tr("Export JSON...", "HistoryWidget"), self._export_json)
+        more_menu.addAction(tr("Export HTML report...", "HistoryWidget"), self._export_html)
+        more_menu.addAction(tr("Import history...", "HistoryWidget"), self._import_history)
+        more_menu.addSeparator()
+        more_menu.addAction(tr("Storage and clean-up...", "HistoryWidget"), self._show_storage)
+        more_menu.addAction(tr("Check a folder for damaged files...", "HistoryWidget"), self._check_folder)
+        more_menu.addSeparator()
         more_menu.addAction(tr("Verify files", "HistoryWidget"), self._verify_files)
         more_menu.addAction(tr("Re-verify selected", "HistoryWidget"), self._reverify_selected)
         more_menu.addAction(tr("Verification history...", "HistoryWidget"), self._show_verification_history)
@@ -315,6 +336,45 @@ class HistoryWidget(QWidget):
         filters_row.addStretch(1)
         layout.addLayout(filters_row)
 
+        library_row = QHBoxLayout()
+        self.kind_filter = QComboBox()
+        self.kind_filter.setAccessibleName(tr("Type", "HistoryWidget"))
+        self.kind_filter.addItem(tr("Any type", "HistoryWidget"), None)
+        self.kind_filter.addItem(tr("Video", "HistoryWidget"), "video")
+        self.kind_filter.addItem(tr("Audio", "HistoryWidget"), "audio")
+        self.kind_filter.addItem(tr("Other", "HistoryWidget"), "other")
+        self.date_filter = QComboBox()
+        self.date_filter.setAccessibleName(tr("Date", "HistoryWidget"))
+        self.date_filter.addItem(tr("Any date", "HistoryWidget"), 0)
+        for label, days in ((tr("Today", "HistoryWidget"), 1), (tr("Last 7 days", "HistoryWidget"), 7),
+                            (tr("Last 30 days", "HistoryWidget"), 30), (tr("Last year", "HistoryWidget"), 365)):
+            self.date_filter.addItem(label, days)
+        self.length_filter = QComboBox()
+        self.length_filter.setAccessibleName(tr("Length", "HistoryWidget"))
+        self.length_filter.addItem(tr("Any length", "HistoryWidget"), None)
+        self.length_filter.addItem(tr("Under 10 min", "HistoryWidget"), "short")
+        self.length_filter.addItem(tr("10 to 60 min", "HistoryWidget"), "medium")
+        self.length_filter.addItem(tr("Over 1 hour", "HistoryWidget"), "long")
+        self.length_filter.setToolTip(tr("Length is filled in as the library scans your files.", "HistoryWidget"))
+        self.tag_filter = QComboBox()
+        self.tag_filter.setAccessibleName(tr("Tag", "HistoryWidget"))
+        self.tag_filter.setMinimumWidth(110)
+        self.tag_filter.addItem(tr("Any tag", "HistoryWidget"), None)
+        self.favorites_btn = QToolButton()
+        self.favorites_btn.setText("\u2605 " + tr("Favourites", "HistoryWidget"))
+        self.favorites_btn.setCheckable(True)
+        self.watch_later_btn = QToolButton()
+        self.watch_later_btn.setText("\u23f0 " + tr("Watch later", "HistoryWidget"))
+        self.watch_later_btn.setCheckable(True)
+        for widget in (self.kind_filter, self.date_filter, self.length_filter, self.tag_filter):
+            widget.currentIndexChanged.connect(self._refresh)
+            library_row.addWidget(widget)
+        for button in (self.favorites_btn, self.watch_later_btn):
+            button.toggled.connect(lambda _c: self._refresh())
+            library_row.addWidget(button)
+        library_row.addStretch(1)
+        layout.addLayout(library_row)
+
         # -- Content stack: empty / cards / tree -------------------------
         self.content_stack = QStackedWidget()
 
@@ -362,9 +422,30 @@ class HistoryWidget(QWidget):
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.tree.itemSelectionChanged.connect(self._on_tree_selection_changed)
 
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListView.IconMode)
+        self.grid.setResizeMode(QListView.Adjust)
+        self.grid.setMovement(QListView.Static)
+        self.grid.setWrapping(True)
+        self.grid.setWordWrap(True)
+        self.grid.setUniformItemSizes(True)
+        self.grid.setIconSize(self.GRID_ICON)
+        self.grid.setGridSize(QSize(self.GRID_ICON.width() + 24, self.GRID_ICON.height() + 64))
+        self.grid.setSpacing(6)
+        self.grid.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.grid.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.grid.customContextMenuRequested.connect(self._show_grid_menu)
+        self.grid.itemDoubleClicked.connect(self._on_grid_double_click)
+        self.grid.itemSelectionChanged.connect(self._on_grid_selection_changed)
+        self._thumb_pending: list = []
+        self._thumb_active = 0
+        self._thumb_requested: set = set()
+        self._placeholder_icon = None
+
         self.content_stack.addWidget(self.empty_state)
         self.content_stack.addWidget(self.cards_scroll)
         self.content_stack.addWidget(self.tree)
+        self.content_stack.addWidget(self.grid)
         layout.addWidget(self.content_stack, 1)
 
         # Debounce the search field. Every keystroke used to fire
@@ -399,7 +480,10 @@ class HistoryWidget(QWidget):
         self._view_mode = mode
         self.cards_view_btn.setChecked(mode == self.VIEW_CARDS)
         self.table_view_btn.setChecked(mode == self.VIEW_TABLE)
-        if mode == self.VIEW_CARDS:
+        self.grid_view_btn.setChecked(mode == self.VIEW_GRID)
+        if mode == self.VIEW_GRID:
+            self._populate_grid(self._visible_rows())
+        elif mode == self.VIEW_CARDS:
             # Copy any tree selection across so the same entry stays
             # highlighted after switching.
             selected = self._selected_entries()
@@ -475,33 +559,18 @@ class HistoryWidget(QWidget):
         return any(normalize_url(h.get("url", "")) == normalized for h in self.history if h.get("url"))
 
     def _visible_rows(self) -> List[dict]:
-        query = self.search_edit.text().strip().lower()
-        status = self.status_filter.currentData()
-        site = self.site_filter.currentData()
-
-        rows = []
-        for entry in reversed(self.history):
-            if status is not None:
-                entry_status = str(entry.get("status") or "")
-                matches = entry_status == status or (
-                    status == "Failed" and entry_status.startswith("Failed:")
-                )
-                if not matches:
-                    continue
-            if site is not None and str(entry.get("website") or "Unknown") != site:
-                continue
-            if query:
-                # 2.1: description added to the haystack so full-text
-                # search over a video's description works. Older
-                # entries don't carry the field; `entry.get(k, "")`
-                # makes that a no-op for them rather than an error.
-                haystack = " ".join(str(entry.get(k, "")) for k in
-                                     ("title", "description", "website",
-                                      "url", "format", "folder")).lower()
-                if query not in haystack:
-                    continue
-            rows.append(entry)
-        return rows
+        return library.filter_entries(
+            self.history,
+            query=self.search_edit.text(),
+            status=self.status_filter.currentData(),
+            site=self.site_filter.currentData(),
+            kind=self.kind_filter.currentData(),
+            days=self.date_filter.currentData() or 0,
+            length=self.length_filter.currentData(),
+            tag=self.tag_filter.currentData(),
+            favorites_only=self.favorites_btn.isChecked(),
+            watch_later_only=self.watch_later_btn.isChecked(),
+        )
 
     def _refresh(self) -> None:
         # Rebuild the site filter without dropping the user's choice.
@@ -516,6 +585,16 @@ class HistoryWidget(QWidget):
         self.site_filter.setCurrentIndex(restore_index if restore_index >= 0 else 0)
         self.site_filter.blockSignals(False)
 
+        current_tag = self.tag_filter.currentData()
+        self.tag_filter.blockSignals(True)
+        self.tag_filter.clear()
+        self.tag_filter.addItem(tr("Any tag", "HistoryWidget"), None)
+        for tag, count in library.all_tags(self.history):
+            self.tag_filter.addItem(f"{tag} ({count})", tag)
+        tag_index = self.tag_filter.findData(current_tag)
+        self.tag_filter.setCurrentIndex(tag_index if tag_index >= 0 else 0)
+        self.tag_filter.blockSignals(False)
+
         # Compute the filtered list once and hand it to every consumer.
         # The old code recomputed it inside _refresh_content_state,
         # which - combined with the search box firing _refresh on
@@ -525,6 +604,8 @@ class HistoryWidget(QWidget):
         rows = self._visible_rows()
         self._populate_tree(rows)
         self._rebuild_cards(rows)
+        if self._view_mode == self.VIEW_GRID:
+            self._populate_grid(rows)
         self._refresh_content_state(rows)
 
         total = len(self.history)
@@ -548,6 +629,8 @@ class HistoryWidget(QWidget):
         if has_rows:
             if self._view_mode == self.VIEW_CARDS:
                 self.content_stack.setCurrentWidget(self.cards_scroll)
+            elif self._view_mode == self.VIEW_GRID:
+                self.content_stack.setCurrentWidget(self.grid)
             else:
                 self.content_stack.setCurrentWidget(self.tree)
             return
@@ -628,6 +711,7 @@ class HistoryWidget(QWidget):
             card.double_clicked.connect(self._on_card_double_clicked)
             card.redownload_clicked.connect(self._on_card_redownload)
             card.menu_requested.connect(self._on_card_menu_requested)
+            card.action_clicked.connect(self._on_card_action)
             if entry_id == self._selected_entry_id:
                 card.set_selected(True)
             self._cards[entry_id] = card
@@ -637,6 +721,15 @@ class HistoryWidget(QWidget):
         self.search_edit.clear()
         self.status_filter.setCurrentIndex(0)
         self.site_filter.setCurrentIndex(0)
+        for combo in (self.kind_filter, self.date_filter, self.length_filter, self.tag_filter):
+            combo.blockSignals(True)
+            combo.setCurrentIndex(0)
+            combo.blockSignals(False)
+        for button in (self.favorites_btn, self.watch_later_btn):
+            button.blockSignals(True)
+            button.setChecked(False)
+            button.blockSignals(False)
+        self._refresh()
 
     # ------------------------------------------------------------------
     # Selection helpers
@@ -655,6 +748,8 @@ class HistoryWidget(QWidget):
             card.set_selected(eid == entry_id)
 
     def _selected_entries(self) -> List[dict]:
+        if self._view_mode == self.VIEW_GRID:
+            return [e for e in (self._entry_by_id(i.data(Qt.UserRole)) for i in self.grid.selectedItems()) if e]
         if self._view_mode == self.VIEW_CARDS:
             if not self._selected_entry_id:
                 return []
@@ -675,7 +770,7 @@ class HistoryWidget(QWidget):
         if not entry:
             return
         if entry.get("file_path") and os.path.isfile(entry["file_path"]):
-            open_file(entry["file_path"])
+            self._play_entry(entry)
         elif entry.get("folder") and os.path.isdir(entry["folder"]):
             open_folder(entry["folder"])
 
@@ -980,7 +1075,9 @@ class HistoryWidget(QWidget):
                 _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
             )
             _label = tr("Play", "HistoryWidget") if _is_media else tr("Open File", "HistoryWidget")
-            menu.addAction(_label, lambda p=file_path: open_file(p))
+            menu.addAction(_label, lambda e=entry: self._play_entry(e))
+            if _is_media and library_dialogs.preview_available():
+                menu.addAction(tr("Preview here", "HistoryWidget"), lambda e=entry: self._preview_entry(e))
         if folder and os.path.isdir(folder):
             menu.addAction(tr("Open Folder", "HistoryWidget"), lambda p=folder: open_folder(p))
         if file_path:
@@ -988,6 +1085,17 @@ class HistoryWidget(QWidget):
                            lambda p=file_path: QApplication.clipboard().setText(p))
         menu.addAction(tr("Copy URL", "HistoryWidget"),
                        lambda u=entry.get("url", ""): QApplication.clipboard().setText(u))
+
+        menu.addSeparator()
+        menu.addAction(
+            tr("Remove from favourites", "HistoryWidget") if library.is_favorite(entry)
+            else tr("Add to favourites", "HistoryWidget"),
+            lambda e=entry: self._toggle_flag(e, "favorite"))
+        menu.addAction(
+            tr("Remove from Watch later", "HistoryWidget") if library.is_watch_later(entry)
+            else tr("Add to Watch later", "HistoryWidget"),
+            lambda e=entry: self._toggle_flag(e, "watch_later"))
+        menu.addAction(tr("Edit tags...", "HistoryWidget"), lambda e=entry: self._edit_tags(e))
 
         if entry.get("url"):
             menu.addSeparator()
@@ -1026,6 +1134,267 @@ class HistoryWidget(QWidget):
             lambda eid=entry.get("id"): self._remove_entries([eid]),
         )
         return menu
+
+    # ------------------------------------------------------------------
+    # Library: quick actions, tags, grid, storage, integrity, import/export
+    # ------------------------------------------------------------------
+
+    def _changed(self, rebuild: bool = True) -> None:
+        self._save_timer.start()
+        if rebuild:
+            self._refresh()
+
+    def _on_card_action(self, entry_id: str, action: str) -> None:
+        entry = self._entry_by_id(entry_id)
+        if entry is None:
+            return
+        self._set_selected_entry(entry_id)
+        path = entry.get("file_path")
+        if action == "favorite":
+            self._toggle_flag(entry, "favorite")
+        elif action == "play":
+            self._play_entry(entry)
+        elif action == "folder":
+            self._show_in_folder(entry)
+        elif action == "copy" and path:
+            QApplication.clipboard().setText(path)
+
+    def _toggle_flag(self, entry: dict, key: str) -> None:
+        if key == "favorite":
+            library.set_favorite(entry, not library.is_favorite(entry))
+        else:
+            library.set_watch_later(entry, not library.is_watch_later(entry))
+            if library.is_watch_later(entry):
+                library.mark_watched(entry, False)
+        self._changed()
+
+    def _edit_tags(self, entry: dict) -> None:
+        text, ok = QInputDialog.getText(
+            self, tr("Edit tags", "HistoryWidget"),
+            tr("Tags, separated by commas:", "HistoryWidget"), text=", ".join(library.entry_tags(entry)))
+        if ok:
+            library.set_tags(entry, text)
+            self._changed()
+
+    def _play_entry(self, entry: dict) -> None:
+        path = entry.get("file_path")
+        if not path or not os.path.isfile(path):
+            QMessageBox.information(self, tr("Play", "HistoryWidget"),
+                                    tr("The file is no longer at its saved location.", "HistoryWidget"))
+            return
+        open_file(path)
+        # Playing something takes it off the Watch later list.
+        if library.is_watch_later(entry):
+            library.set_watch_later(entry, False)
+            library.mark_watched(entry, True)
+            self._changed()
+        elif not entry.get("watched"):
+            library.mark_watched(entry, True)
+            self._save_timer.start()
+
+    def _preview_entry(self, entry: dict) -> None:
+        path = entry.get("file_path")
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            dialog = library_dialogs.PreviewDialog(path, str(entry.get("title") or ""), self)
+        except Exception:  # noqa: BLE001 - no multimedia backend: use the system player
+            self._play_entry(entry)
+            return
+        dialog.setAttribute(Qt.WA_DeleteOnClose, True)
+        dialog.show()
+        dialog.player.play()
+
+    def _show_in_folder(self, entry: dict) -> None:
+        path = entry.get("file_path")
+        folder = str(Path(path).parent) if path else entry.get("folder")
+        if folder and os.path.isdir(folder):
+            open_folder(folder)
+
+    # ---- grid ("Library" view)
+    def _grid_placeholder(self) -> QIcon:
+        if self._placeholder_icon is None:
+            pixmap = QPixmap(self.GRID_ICON)
+            pixmap.fill(QColor(ui_kit.palette().get("surface", "#3a3a3a")))
+            self._placeholder_icon = QIcon(pixmap)
+        return self._placeholder_icon
+
+    def _populate_grid(self, rows: List[dict]) -> None:
+        self.grid.clear()
+        selected = self._selected_entry_id
+        for entry in rows:
+            flags = ("\u2605 " if library.is_favorite(entry) else "") + ("\u23f0 " if library.is_watch_later(entry) else "")
+            item = QListWidgetItem(self._grid_placeholder(), flags + str(entry.get("title") or "Unknown")[:60])
+            item.setData(Qt.UserRole, entry.get("id", ""))
+            item.setToolTip("\n".join(x for x in (
+                str(entry.get("title") or ""), str(entry.get("website") or ""),
+                str(entry.get("date") or ""), str(entry.get("size") or ""),
+                " ".join("#" + t for t in library.entry_tags(entry))) if x))
+            item.setSizeHint(self.grid.gridSize())
+            self.grid.addItem(item)
+            if entry.get("id") == selected:
+                item.setSelected(True)
+            self._queue_thumbnail(entry)
+        self._pump_thumbnails()
+
+    def _queue_thumbnail(self, entry: dict) -> None:
+        path = entry.get("file_path")
+        if not path or entry.get("status") != "Completed":
+            return
+        key = (entry.get("id"), path)
+        if key in self._thumb_requested:
+            self._apply_cached_thumbnail(entry)
+            return
+        self._thumb_requested.add(key)
+        self._thumb_pending.append(entry)
+
+    def _apply_cached_thumbnail(self, entry: dict) -> None:
+        dest = library_thumbs.thumb_path_for(entry.get("file_path") or "")
+        if dest is not None and dest.is_file():
+            self._set_grid_icon(entry.get("id"), str(dest))
+
+    def _pump_thumbnails(self) -> None:
+        while self._thumb_active < self.MAX_THUMB_JOBS and self._thumb_pending:
+            entry = self._thumb_pending.pop(0)
+            path = entry.get("file_path")
+            if not path or not os.path.isfile(path):
+                continue
+            self._thumb_active += 1
+            run_in_background(
+                library_thumbs.ensure_thumbnail, path,
+                on_done=lambda result, e=entry: self._on_thumbnail_ready(e, result),
+                on_error=lambda _err, e=entry: self._on_thumbnail_ready(e, None),
+                pool=heavy_pool,
+            )
+
+    def _on_thumbnail_ready(self, entry: dict, result: Optional[dict]) -> None:
+        self._thumb_active = max(0, self._thumb_active - 1)
+        if result:
+            changed = False
+            if result.get("duration") and not entry.get("duration"):
+                entry["duration"] = float(result["duration"])
+                changed = True
+            if result.get("kind") and entry.get("kind") != result["kind"]:
+                entry["kind"] = result["kind"]
+                changed = True
+            if changed:
+                self._save_timer.start()
+            if result.get("path"):
+                self._set_grid_icon(entry.get("id"), result["path"])
+        self._pump_thumbnails()
+
+    def _set_grid_icon(self, entry_id: Optional[str], image_path: str) -> None:
+        try:
+            for index in range(self.grid.count()):
+                item = self.grid.item(index)
+                if item.data(Qt.UserRole) == entry_id:
+                    pixmap = QPixmap(image_path)
+                    if not pixmap.isNull():
+                        item.setIcon(QIcon(pixmap.scaled(
+                            self.GRID_ICON, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+                    return
+        except RuntimeError:
+            pass                      # widget closed while a job was running
+
+    def scan_library_facts(self) -> None:
+        """Fill in missing length / type for entries that have a file, so the
+        length filter works for older history. Runs a few at a time."""
+        for entry in self.history:
+            if entry.get("status") == "Completed" and entry.get("file_path") and entry.get("duration") is None:
+                self._queue_thumbnail(entry)
+        self._pump_thumbnails()
+
+    def _show_grid_menu(self, pos) -> None:
+        item = self.grid.itemAt(pos)
+        if item is None:
+            return
+        entry = self._entry_by_id(item.data(Qt.UserRole))
+        if entry:
+            self._set_selected_entry(entry.get("id"))
+            self._build_entry_menu(entry).exec(self.grid.viewport().mapToGlobal(pos))
+
+    def _on_grid_double_click(self, item) -> None:
+        self._on_card_double_clicked(item.data(Qt.UserRole))
+
+    def _on_grid_selection_changed(self) -> None:
+        items = self.grid.selectedItems()
+        if items:
+            self._selected_entry_id = items[0].data(Qt.UserRole)
+
+    # ---- storage dashboard and integrity check
+    def _show_storage(self) -> None:
+        dialog = library_dialogs.StorageDashboardDialog(self.history, self)
+        dialog.files_deleted.connect(self._on_files_deleted)
+        dialog.exec()
+
+    def _on_files_deleted(self, paths: list) -> None:
+        gone = {os.path.normcase(p) for p in paths}
+        for entry in self.history:
+            path = entry.get("file_path")
+            if path and os.path.normcase(path) in gone:
+                entry["file_path"] = None
+                entry["verification_status"] = "unavailable"
+                entry.pop("file_sha256", None)
+        self.save_now()
+
+    def _check_folder(self) -> None:
+        folder = ""
+        for entry in reversed(self.history):
+            if entry.get("folder") and os.path.isdir(entry["folder"]):
+                folder = entry["folder"]
+                break
+        dialog = library_dialogs.FolderIntegrityDialog(folder, self)
+        dialog.scan_finished.connect(self._on_folder_scan)
+        dialog.exec()
+
+    def _on_folder_scan(self, scan: dict) -> None:
+        if library.apply_scan_to_history(self.history, scan):
+            self.save_now()
+
+    # ---- export / import
+    def _export_json(self) -> None:
+        self._export_with(tr("JSON (*.json)", "HistoryWidget"), "download_history.json", library.export_history_json)
+
+    def _export_html(self) -> None:
+        self._export_with(tr("HTML (*.html)", "HistoryWidget"), "download_history.html", library.export_history_html)
+
+    def _export_with(self, file_filter: str, default_name: str, writer) -> None:
+        rows = self._visible_rows()
+        if not rows:
+            QMessageBox.information(self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget"))
+            return
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export history", "HistoryWidget"), default_name, file_filter)
+        if not path:
+            return
+        try:
+            count = writer(rows, path)
+        except OSError as exc:
+            QMessageBox.warning(self, tr("Export history", "HistoryWidget"), str(exc))
+            return
+        QMessageBox.information(self, tr("Export history", "HistoryWidget"),
+                                tr("Exported {n} item(s).", "HistoryWidget").format(n=count))
+
+    def _import_history(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Import history", "HistoryWidget"), "",
+            tr("History files (*.json *.csv)", "HistoryWidget"))
+        if path:
+            self.import_history_file(path)
+
+    def import_history_file(self, path: str) -> int:
+        try:
+            fresh, skipped = library.import_history(path, self.history)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, tr("Import history", "HistoryWidget"), str(exc))
+            return 0
+        if fresh:
+            self.history = (self.history + fresh)[-library.HISTORY_LIMIT:]
+            self._changed()
+        QMessageBox.information(
+            self, tr("Import history", "HistoryWidget"),
+            tr("Added {added} item(s); skipped {skipped} already present or invalid.", "HistoryWidget")
+            .format(added=len(fresh), skipped=skipped))
+        return len(fresh)
 
     def _show_context_menu(self, pos) -> None:
         item = self.tree.itemAt(pos)

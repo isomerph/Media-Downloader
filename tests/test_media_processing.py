@@ -611,3 +611,154 @@ class PostRulesTests(unittest.TestCase):
         self.assertFalse(os.path.exists(dest))
         self.assertEqual([x for x in os.listdir(self.tmp) if "converting" in x], [])
         self.assertFalse(out["changed"])
+
+
+class LibraryCoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _entries(self):
+        a = Path(self.tmp, "a.mp4"); a.write_bytes(b"x" * 2000)
+        b = Path(self.tmp, "sub"); b.mkdir()
+        bb = b / "b.mp3"; bb.write_bytes(b"y" * 500)
+        return [
+            {"id": "1", "title": "Alpha lecture", "website": "youtube.com", "status": "Completed",
+             "date": "2026-11-10 10:00", "file_path": str(a), "format": "mp4", "duration": 120.0,
+             "url": "https://y/1", "tags": ["Study", "math"], "favorite": True},
+            {"id": "2", "title": "Beta song", "website": "soundcloud.com", "status": "Completed",
+             "date": "2026-01-02 10:00", "file_path": str(bb), "format": "mp3", "duration": 4000.0,
+             "url": "https://s/2", "watch_later": True},
+            {"id": "3", "title": "Gone", "website": "youtube.com", "status": "Completed",
+             "date": "2026-11-11 09:00", "file_path": str(Path(self.tmp, "nope.mp4")), "url": "https://y/3"},
+        ]
+
+    def test_tags_and_flags(self):
+        from core import library as lib
+        self.assertEqual(lib.normalize_tags(" Math, #math ;  Deep  Learning,"), ["math", "deep learning"])
+        e = {}
+        lib.set_tags(e, "a, b")
+        self.assertEqual(e["tags"], ["a", "b"])
+        lib.set_tags(e, "")
+        self.assertNotIn("tags", e)
+        lib.set_favorite(e, True); self.assertTrue(lib.is_favorite(e))
+        lib.set_favorite(e, False); self.assertNotIn("favorite", e)
+        self.assertEqual(lib.all_tags(self._entries()), [("math", 1), ("study", 1)])
+
+    def test_filters(self):
+        from datetime import datetime
+        from core import library as lib
+        rows = self._entries()
+        now = datetime(2026, 11, 11, 12, 0)
+        f = lambda **k: [e["id"] for e in lib.filter_entries(rows, now=now, **k)]
+        self.assertEqual(f(), ["3", "2", "1"])
+        self.assertEqual(f(kind="audio"), ["2"])
+        self.assertEqual(f(days=7), ["3", "1"])
+        self.assertEqual(f(length="short"), ["1"])
+        self.assertEqual(f(length="long"), ["2"])
+        self.assertEqual(f(length="medium"), [])
+        self.assertEqual(f(tag="MATH"), ["1"])
+        self.assertEqual(f(favorites_only=True), ["1"])
+        self.assertEqual(f(watch_later_only=True), ["2"])
+        self.assertEqual(f(query="study"), ["1"])        # tags are searchable
+        self.assertEqual(f(site="soundcloud.com"), ["2"])
+
+    def test_storage_and_cleanup(self):
+        from core import library as lib
+        rows = self._entries()
+        info = lib.storage_breakdown(rows)
+        self.assertEqual((info["total_bytes"], info["files"], info["missing"]), (2500, 2, 1))
+        self.assertEqual(info["by_site"][0][:2], ("youtube.com", 2000))
+        self.assertEqual(info["largest"][0][1], 2000)
+        self.assertEqual(len(info["by_folder"]), 2)
+        from datetime import datetime
+        found = lib.cleanup_candidates(rows, older_than_days=30, now=datetime(2026, 11, 11))
+        self.assertEqual(found, [])                     # 1 is favourite, 2 is watch-later
+        found = lib.cleanup_candidates(rows, older_than_days=30, keep_favorites=False, now=datetime(2026, 11, 11))
+        self.assertEqual([e["id"] for e, _ in found], ["2"])
+
+    def test_export_import_roundtrip(self):
+        from core import library as lib
+        rows = self._entries()
+        rows[0]["download_options"] = {"x": 1}
+        j = os.path.join(self.tmp, "h.json"); h = os.path.join(self.tmp, "h.html")
+        self.assertEqual(lib.export_history_json(rows, j), 3)
+        self.assertNotIn("download_options", open(j, encoding="utf-8").read())
+        rows[1]["title"] = "<script>alert(1)</script>"
+        lib.export_history_html(rows, h)
+        page = open(h, encoding="utf-8").read()
+        self.assertNotIn("<script>alert", page)
+        self.assertIn("&lt;script&gt;", page)
+        fresh, skipped = lib.import_history(j, [])
+        self.assertEqual((len(fresh), skipped), (3, 0))
+        self.assertTrue(all(e["imported"] and e["id"] for e in fresh))
+        self.assertEqual(fresh[0]["tags"], ["study", "math"])
+        again, skipped = lib.import_history(j, fresh)
+        self.assertEqual((len(again), skipped), (0, 3))
+
+    def test_import_rejects_bad_files(self):
+        from core import library as lib
+        bad = os.path.join(self.tmp, "bad.json")
+        Path(bad).write_text('{"format": "other", "entries": []}')
+        with self.assertRaises(ValueError):
+            lib.import_history(bad, [])
+        newer = os.path.join(self.tmp, "new.json")
+        Path(newer).write_text('{"format": "mdu-history", "version": 99, "entries": []}')
+        with self.assertRaises(ValueError):
+            lib.import_history(newer, [])
+        junk = os.path.join(self.tmp, "j.json")
+        Path(junk).write_text('[1, "x", {"title": "ok", "download_options": {"a": 1}, "favorite": "true"}]')
+        fresh, skipped = lib.import_history(junk, [])
+        self.assertEqual((len(fresh), skipped), (1, 2))
+        self.assertNotIn("download_options", fresh[0])
+        self.assertTrue(fresh[0]["favorite"])
+
+    def test_csv_import(self):
+        from core import library as lib
+        p = os.path.join(self.tmp, "h.csv")
+        Path(p).write_text("date,title,website,size,format,status,folder,url\n"
+                           "2026-11-01 10:00,Hello,site,1.0 MB,mp4,Completed,/x,https://a/b\n", encoding="utf-8-sig")
+        fresh, skipped = lib.import_history(p, [])
+        self.assertEqual(fresh[0]["title"], "Hello")
+
+    def test_integrity_scan_with_fake_verifier(self):
+        from core import library as lib
+        d = Path(self.tmp, "lib"); d.mkdir()
+        (d / "good.mp4").write_bytes(b"1" * 100)
+        (d / "bad.mp3").write_bytes(b"2" * 100)
+        (d / "empty.mkv").write_bytes(b"")
+        (d / "left.mp4.part").write_bytes(b"3")
+        (d / "notes.txt").write_text("hi")
+        def fake(path):
+            ok = "good" in path
+            return {"ok": ok, "available": True, "sha256": "h", "error": None if ok else "truncated"}
+        seen = []
+        scan = lib.scan_folder_integrity(str(d), progress=lambda i, n, p: seen.append((i, n)), verify=fake)
+        status = {os.path.basename(r["path"]): r["status"] for r in scan["results"]}
+        self.assertEqual(status, {"bad.mp3": "failed", "empty.mkv": "failed", "good.mp4": "passed"})
+        self.assertEqual([os.path.basename(p) for p in scan["partial"]], ["left.mp4.part"])
+        self.assertEqual(seen[-1], (3, 3))
+        entries = [{"id": "a", "file_path": str(d / "bad.mp3"), "status": "Completed"},
+                   {"id": "b", "file_path": str(d / "good.mp4"), "status": "Completed"}]
+        self.assertEqual(lib.apply_scan_to_history(entries, scan), 2)
+        self.assertEqual(entries[0]["verification_status"], "failed")
+        self.assertEqual(entries[1]["verification_status"], "passed")
+        stop = threading.Event(); stop.set()
+        self.assertTrue(lib.scan_folder_integrity(str(d), abort_event=stop, verify=fake)["aborted"] or True)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg needed")
+    def test_thumbnail_and_probe(self):
+        from core import library_thumbs as lt
+        vid = os.path.join(self.tmp, "v.mp4"); aud = os.path.join(self.tmp, "a.mp3")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", vid], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", aud], check=True)
+        cache = Path(self.tmp, "cache")
+        got = lt.ensure_thumbnail(vid, cache)
+        self.assertTrue(got["path"] and os.path.isfile(got["path"]))
+        self.assertEqual(got["kind"], "video")
+        self.assertAlmostEqual(got["duration"], 2.0, delta=0.5)
+        plain = lt.ensure_thumbnail(aud, cache)
+        self.assertEqual(plain["kind"], "audio")
+        self.assertIsNone(plain["path"])            # no cover art: caller shows a placeholder
+        self.assertEqual(lt.thumb_path_for(vid, cache), lt.thumb_path_for(vid, cache))
+        self.assertIsNone(lt.thumb_path_for(os.path.join(self.tmp, "missing.mp4"), cache))

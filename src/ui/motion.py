@@ -9,6 +9,7 @@ Every animation in the app should go through here, so that:
 
 import os
 import time
+import weakref
 from typing import Callable, Optional
 
 from PySide6.QtCore import QEasingCurve, QObject, QVariantAnimation
@@ -72,7 +73,19 @@ class Tween(QObject):
         self._token = token
         self._on_value = on_value
         self._anim = QVariantAnimation(self)
-        self._anim.valueChanged.connect(self._tick)
+        # Connect through a closure holding a weak reference rather than the
+        # bound method. PySide registers a bound QObject method as a named
+        # slot on the receiver; if a tick arrives while the Tween is being
+        # torn down (app closing, owner widget deleted) that lookup fails
+        # with "Slot 'Tween::' not found".
+        ref = weakref.ref(self)
+
+        def _forward(value, _ref=ref):
+            tween = _ref()
+            if tween is not None:
+                tween._tick(value)
+
+        self._anim.valueChanged.connect(_forward)
 
     @property
     def value(self) -> float:

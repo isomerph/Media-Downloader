@@ -59,6 +59,8 @@ class HistoryCard(QFrame):
     double_clicked = Signal(str)
     redownload_clicked = Signal(str)
     menu_requested = Signal(str, QPoint)
+    # (entry_id, action) with action one of play / folder / copy / favorite
+    action_clicked = Signal(str, str)
 
     def __init__(self, entry_id: str, parent=None):
         super().__init__(parent)
@@ -112,6 +114,20 @@ class HistoryCard(QFrame):
 
         layout.addLayout(middle, 1)
 
+        # Quick actions. Play / folder / copy only make sense for a finished
+        # download that has a file; they are hidden otherwise.
+        self.quick_buttons = {}
+        for action, icon, tip in (
+            ("favorite", "star", tr("Favourite", "HistoryWidget")),
+            ("play", "play", tr("Play", "HistoryWidget")),
+            ("folder", "folder-open", tr("Show in folder", "HistoryWidget")),
+            ("copy", "copy", tr("Copy path", "HistoryWidget")),
+        ):
+            button = ui_kit.icon_button(icon, tip)
+            button.clicked.connect(lambda _c=False, a=action: self.action_clicked.emit(self.entry_id, a))
+            layout.addWidget(button, 0, Qt.AlignTop)
+            self.quick_buttons[action] = button
+
         # Right: download-again + menu.
         self.redownload_btn = ui_kit.icon_button(
             "rotate-ccw", tr("Download again", "HistoryWidget"),
@@ -162,7 +178,14 @@ class HistoryCard(QFrame):
 
         raw_title = entry.get("title") or "Unknown"
         display_title = raw_title if len(raw_title) <= 100 else raw_title[:97] + "\u2026"
-        self.title_label.setText(display_title)
+        marks = ("\u2605 " if entry.get("favorite") else "") + ("\u23f0 " if entry.get("watch_later") else "")
+        self.title_label.setText(marks + display_title)
+        has_file = status == "Completed" and bool(entry.get("file_path"))
+        for action in ("play", "folder", "copy"):
+            self.quick_buttons[action].setVisible(has_file)
+        self.quick_buttons["favorite"].setToolTip(
+            tr("Remove from favourites", "HistoryWidget") if entry.get("favorite")
+            else tr("Add to favourites", "HistoryWidget"))
         self.title_label.setToolTip(raw_title)
 
         # Item 7: same colour-blind-safe rule as the queue card - glyph
@@ -199,6 +222,10 @@ class HistoryCard(QFrame):
                     from core.utils import format_date_localized
                     value = format_date_localized(str(value))
                 parts.append(str(value))
+        from core.library import entry_tags
+        tags = entry_tags(entry)
+        if tags:
+            parts.append(" ".join("#" + t.replace(" ", "_") for t in tags))
         self.meta_label.setText("  \u00b7  ".join(parts))
 
     def set_selected(self, selected: bool) -> None:

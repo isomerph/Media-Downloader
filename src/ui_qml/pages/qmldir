@@ -1,0 +1,6 @@
+module MduPages
+DownloadPage 1.0 DownloadPage.qml
+QueuePage 1.0 QueuePage.qml
+HistoryPage 1.0 HistoryPage.qml
+ToolsPage 1.0 ToolsPage.qml
+SettingsPage 1.0 SettingsPage.qml

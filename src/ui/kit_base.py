@@ -59,6 +59,11 @@ _CONTENT_ROLE = {
 
 # --- state layer + ripple -------------------------------------------------------
 
+def _app_closing() -> bool:
+    from PySide6.QtCore import QCoreApplication
+    return QCoreApplication.closingDown()
+
+
 class StateLayerOverlay(QWidget):
     """Transparent child widget painted on top of a button."""
 
@@ -85,7 +90,10 @@ class StateLayerOverlay(QWidget):
     # -- event handling (events of the *button*) ----------------------------------
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is not self._button:
+        # Events can still arrive while the app is closing or after this
+        # overlay was half torn down; never raise out of an event filter.
+        button = getattr(self, "_button", None)
+        if button is None or obj is not button or _app_closing():
             return False
         kind = event.type()
         if kind == QEvent.Resize or kind == QEvent.Show:
@@ -176,8 +184,12 @@ class ButtonEffects(QObject):
         return cls._instance
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if event.type() == QEvent.Show and isinstance(obj, (QPushButton, QToolButton)):
-            self._attach(obj)
+        try:
+            if (event.type() == QEvent.Show and isinstance(obj, (QPushButton, QToolButton))
+                    and not _app_closing()):
+                self._attach(obj)
+        except RuntimeError:
+            pass          # widget deleted underneath us
         return False
 
     @staticmethod
