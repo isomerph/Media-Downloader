@@ -105,7 +105,16 @@ class QmlShellTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from bridge.qml_app import QmlApp
-        cls.qml = QmlApp("dark", "balanced", "off", poll_accessibility_ms=0,
+        from application.queue_service import QueueService
+        from core.queue_manager import QueueManager
+        cls.manager = QueueManager()
+        cls.manager._try_start_next = lambda: None      # never touch the network in tests
+        cls.service = QueueService(cls.manager, os.path.join(os.path.dirname(__file__), "_dl_tmp"))
+        from application.history_service import HistoryService
+        cls.saved = []
+        cls.history = HistoryService(lambda: [], lambda entries: cls.saved.append(len(entries)) or True)
+        cls.qml = QmlApp("dark", "balanced", "off", poll_accessibility_ms=0, queue_service=cls.service,
+                         history_service=cls.history,
                          accessibility=AccessibilityBridge("off", motion_probe=lambda: False,
                                                            contrast_probe=lambda: False))
         cls.loaded = cls.qml.load()
@@ -168,6 +177,68 @@ class QmlShellTests(unittest.TestCase):
         self.assertEqual(self.qml.theme.seedColor, base)
         window.setProperty("pageIndex", 0)
 
+    def test_queue_page_and_dock_follow_python_queue(self):
+        window = self.qml.window
+        q = self.qml.queue
+        self.assertFalse(q.hasNow)
+        self.assertFalse(window.findChild(QObject, "dock").property("visible"))
+        self.assertTrue(q.addUrl("https://example.com/watch?v=one", "video"))
+        self._wait(150)
+        self.assertEqual(q.model.rowCount(), 1)
+        self.assertTrue(q.hasNow)
+        self.assertEqual(q.queuedCount, 1)
+        self._wait(200)
+        self.assertTrue(window.findChild(QObject, "dock").property("visible"))
+        self.assertFalse(q.addUrl("https://example.com/watch?v=one"))      # duplicate refused
+        self.assertFalse(q.addUrl("not a link"))
+        item_id = q.nowId
+        self.manager.queue_items[item_id]["status"] = "Failed"
+        self.manager.item_changed.emit(item_id)
+        self._wait(150)
+        self.assertFalse(q.hasNow)
+        self.assertEqual(q.failedCount, 1)
+        q.setFilter("failed")
+        self.assertEqual(q.model.rowCount(), 1)
+        q.setFilter("active")
+        self.assertEqual(q.model.rowCount(), 0)
+        q.setFilter("all")
+        q.remove(item_id)
+        self._wait(150)
+        self.assertEqual(q.model.rowCount(), 0)
+
+    def test_history_page_follows_finished_downloads(self):
+        window = self.qml.window
+        h = self.qml.history
+        self.assertEqual(h.model.rowCount(), 0)
+        self.manager.history_entry.emit({"title": "Finished clip", "website": "Example", "size": "12.0 MB",
+                                         "format": "MP4", "status": "Completed", "url": "https://example.com/1",
+                                         "file_path": None})
+        self.manager.history_entry.emit({"title": "Broken one", "website": "Example", "size": "Failed",
+                                         "format": "MP4", "status": "Failed", "url": "https://example.com/2"})
+        self._wait(200)
+        self.assertEqual(h.model.rowCount(), 2)
+        self.assertEqual(h.totalCount, 2)
+        h.setFilter("failed")
+        self.assertEqual(h.model.rowCount(), 1)
+        h.setFilter("all")
+        h.setQuery("finished")
+        self.assertEqual(h.model.rowCount(), 1)
+        h.setQuery("")
+        entry_id = h.model.data(h.model.index(0, 0), Qt.UserRole + 1)
+        h.toggleFavorite(entry_id)
+        self.assertEqual(h.favoriteCount, 1)
+        h.setFilter("favorites")
+        self.assertEqual(h.model.rowCount(), 1)
+        h.setFilter("all")
+        self._wait(700)                                     # debounced save
+        self.assertTrue(self.saved and self.saved[-1] == 2)
+        window.setProperty("pageIndex", 2)
+        self._wait(500)
+        self.assertGreater(window.findChild(QObject, "page2").property("opacity"), 0.5)
+        h.remove(entry_id)
+        self.assertEqual(h.totalCount, 1)
+        window.setProperty("pageIndex", 0)
+
     def test_wavy_toggle_and_toast_exist(self):
         window = self.qml.window
         self.assertIsNotNone(window.findChild(QObject, "toast"))
@@ -201,6 +272,149 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(qml_app._saved_preferences(), ("light", "full", "auto"))
         with mock.patch("core.persistence.load_settings", side_effect=OSError):
             self.assertEqual(qml_app._saved_preferences(), ("dark", "balanced", "auto"))
+
+
+class QueueServiceTests(unittest.TestCase):
+    def test_formatting_and_status_mapping(self):
+        from application import queue_service as qs
+        self.assertEqual(qs.status_key("Verifying"), "downloading")
+        self.assertEqual(qs.status_key("Canceled"), "canceled")
+        self.assertEqual(qs.status_key("???"), "queued")
+        self.assertEqual(qs.format_speed(2_621_440), "2.5 MB/s")
+        self.assertEqual(qs.format_speed(None), "")
+        self.assertEqual(qs.format_eta(75), "1m 15s left")
+        self.assertEqual(qs.format_eta(-1), "")
+        self.assertEqual(qs.format_eta(7500), "2h 05m left")
+
+    def test_row_and_options(self):
+        from application import queue_service as qs
+        row = qs.row_for("a", {"url": "https://www.example.com/x", "title": "T", "status": "Downloading",
+                               "percentage": 150, "speed": 1024, "eta": 5, "website": "Unknown"})
+        self.assertEqual(row["progress"], 1.0)
+        self.assertEqual(row["site"], "example.com")
+        self.assertEqual(row["filter"], "active")
+        failed = qs.row_for("b", {"url": "u", "status": "Failed", "error": "boom\nmore"})
+        self.assertEqual(failed["subtitle"], "boom")
+        from pathlib import Path
+        self.assertIn("FFmpegExtractAudio", str(qs.build_options("audio", Path("x"))))
+        self.assertIn("720", qs.build_options("quick720", Path("x"))["format"])
+        self.assertTrue(qs.looks_like_url("https://a.b/c"))
+        self.assertFalse(qs.looks_like_url("ftp://a.b"))
+        self.assertFalse(qs.looks_like_url("https://a b"))
+
+    def test_service_actions_against_real_manager(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from core.queue_manager import QueueManager
+        m = QueueManager()
+        m._try_start_next = lambda: None
+        svc = QueueService(m, tempfile.mkdtemp())
+        result = svc.add_url("https://example.com/a")
+        self.assertTrue(result["ok"])
+        self.assertEqual(svc.summary()["queued"], 1)
+        self.assertEqual(svc.summary()["now"]["itemId"], result["itemId"])
+        m.queue_items[result["itemId"]]["status"] = "Failed"
+        m.queue_items[result["itemId"]]["error"] = "boom"
+        self.assertEqual(svc.summary()["failed"], 1)
+        self.assertEqual(svc.summary()["now"], None)
+        self.assertEqual(svc.remove(result["itemId"]), "")
+        self.assertEqual(svc.rows(), [])
+        self.assertNotEqual(svc.pause("missing"), None)      # never raises
+
+
+class PanelOptionsTests(unittest.TestCase):
+    def _opts(self, **settings):
+        import tempfile
+        from application.download_options import PanelOptions
+        base = {"folder": tempfile.mkdtemp()}
+        base.update(settings)
+        return PanelOptions(base)
+
+    def test_uses_saved_settings_like_the_classic_window(self):
+        po = self._opts(embed_metadata=True, download_thumb=True, sponsorblock=True,
+                        proxy="http://127.0.0.1:8080", container="MP4")
+        built = po.build("https://www.example.com/v", "video")
+        o = built["options"]
+        self.assertEqual(o["proxy"], "http://127.0.0.1:8080")
+        self.assertTrue(o["writethumbnail"])
+        keys = [pp["key"] for pp in o["postprocessors"]]
+        for k in ("FFmpegVideoRemuxer", "FFmpegMetadata", "SponsorBlock", "ModifyChapters"):
+            self.assertIn(k, keys)
+        self.assertEqual(built["website"], "Example")
+        self.assertEqual(built["download_settings"]["quick_preset"], "video")
+        self.assertTrue(built["folder"].startswith(po.settings["folder"]))
+
+    def test_presets_choose_media_type_and_quality(self):
+        po = self._opts()
+        self.assertIn("height<=720", po.build("https://a.com/x", "quick720")["options"]["format"])
+        audio = po.build("https://a.com/x", "audio")["options"]
+        self.assertEqual(audio["format"], "bestaudio/best")
+        self.assertIn("FFmpegExtractAudio", [p["key"] for p in audio["postprocessors"]])
+        self.assertEqual(po.build("https://a.com/x", "video_only")["options"]["format"], "bestvideo/best")
+
+    def test_subtitles_need_a_language_like_before(self):
+        self.assertNotIn("writesubtitles", self._opts(download_subs=True, sub_lang="").build("https://a.com/x")["options"])
+        o = self._opts(download_subs=True, sub_lang="en, fr").build("https://a.com/x")["options"]
+        self.assertTrue(o["writesubtitles"])
+        self.assertEqual(o["subtitleslangs"], ["en", "fr"])
+
+    def test_service_enqueues_with_full_options(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from core.queue_manager import QueueManager
+        m = QueueManager()
+        m._try_start_next = lambda: None
+        svc = QueueService(m, tempfile.mkdtemp(), options_source=self._opts(proxy="http://p:1"))
+        r = svc.add_url("https://example.com/watch?v=1", "audio")
+        self.assertTrue(r["ok"], r)
+        item = m.get_item(r["itemId"])
+        self.assertEqual(item["options"]["proxy"], "http://p:1")
+        self.assertEqual(item["website"], "Example")
+        self.assertEqual(item["download_settings"]["quick_preset"], "audio")
+
+
+class HistoryServiceTests(unittest.TestCase):
+    def test_service_roundtrip_and_rows(self):
+        from application.history_service import HistoryService, row_for
+        store = []
+        svc = HistoryService(lambda: list(store), lambda e: store.__setitem__(slice(None), e) or True)
+        a = svc.add_entry({"title": "A", "website": "Site", "status": "Completed", "format": "mp3", "size": "5.0 MB"})
+        svc.add_entry({"title": "B", "status": "Failed: boom", "format": "mp4"})
+        self.assertTrue(svc.dirty)
+        self.assertEqual(svc.counts()["failed"], 1)
+        self.assertEqual([e["title"] for e in svc.query()], ["B", "A"])        # newest first
+        self.assertEqual([e["title"] for e in svc.query(filter_key="audio")], ["A"])
+        self.assertTrue(svc.toggle_favorite(a["id"]))
+        self.assertTrue(svc.toggle_watch_later(a["id"]))
+        self.assertEqual(svc.counts()["favorites"], 1)
+        row = row_for(svc.get(a["id"]))
+        self.assertTrue(row["favorite"] and row["watchLater"])
+        self.assertIn("Site", row["subtitle"])
+        self.assertTrue(svc.save())
+        self.assertFalse(svc.dirty)
+        self.assertEqual(len(store), 2)
+        self.assertTrue(svc.remove(a["id"]))
+        self.assertFalse(svc.remove("nope"))
+
+    def test_bridge_without_service_is_safe(self):
+        from bridge.history_bridge import HistoryBridge
+        b = HistoryBridge(None)
+        b.toggleFavorite("x"); b.remove("x"); b.play("x"); b.copyPath("x"); b.setFilter("bogus")
+        self.assertEqual(b.model.rowCount(), 0)
+        self.assertEqual(b.filterKey, "all")
+
+
+class QueueBridgeTests(unittest.TestCase):
+    def test_empty_bridge_is_safe(self):
+        from bridge.queue_bridge import QueueBridge
+        b = QueueBridge(None)
+        seen = []
+        b.message.connect(seen.append)
+        self.assertFalse(b.addUrl("https://example.com/x"))
+        b.pause("x"); b.retry("x"); b.toggleNow(); b.pauseAll()
+        self.assertEqual(b.model.rowCount(), 0)
+        self.assertFalse(b.hasNow)
+        self.assertEqual(len(seen), 1)
 
 
 class PaletteTests(unittest.TestCase):

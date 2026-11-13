@@ -42,8 +42,8 @@ Based on the generated audit (`01`–`03`) and on what was actually built in ear
 | 2 | QML environment check | **Script ready** (`python tools/qml_env_check.py`) — run it on your Windows machine |
 | 3 | Design system | **Started**: theme singleton, glass card/button/icon button/nav item/search/progress/dialog, ambient glow |
 | 4 | Application shell | **Started**: window, sidebar, header, 5 placeholder pages, page transitions |
-| 5 | Backend extraction | Not started |
-| 6 | Bridges | Accessibility, theme/appearance (rendering profile) done; download/queue/history next |
+| 5 | Backend extraction | **Mostly done**: `application/queue_service.py`, `application/download_options.py` (real options via shared `core.download_service.build_media_options`), `application/history_service.py`. Still to extract: analyze/format picker, playlist selection, duplicate pre-checks, title reservation |
+| 6 | Bridges | Accessibility, theme, **queue, history/library** done; settings, analyze/format picker, subscriptions, tools next |
 | 7–9 | Pages, effects, packaging | Not started |
 
 ## Known risks

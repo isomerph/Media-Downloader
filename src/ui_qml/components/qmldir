@@ -24,3 +24,4 @@ SectionHeader 1.0 SectionHeader.qml
 TileCard 1.0 TileCard.qml
 EmptyState 1.0 EmptyState.qml
 Toast 1.0 Toast.qml
+HistoryTile 1.0 HistoryTile.qml

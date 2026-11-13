@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import MDU.Bridge
 import "../components"
 import "../theme"
 
@@ -8,7 +9,11 @@ PageBase {
     id: page
     title: qsTr("Download")
     signal toast(string text)
+    property string preset: "video"
     function focusLink() { urlField.forceActiveFocus() }
+    function submit(presetName) {
+        if (QueueBridge.addUrl(urlField.text, presetName || page.preset)) urlField.clear()
+    }
 
     // hero card
     Rectangle {
@@ -26,6 +31,7 @@ PageBase {
                 id: urlField
                 objectName: "urlField"
                 Layout.fillWidth: true; implicitHeight: 56
+                onAccepted: page.submit()
                 placeholderText: qsTr("https://...")
                 font.family: Theme.fontFamily; font.pixelSize: Theme.sizeBody
                 color: Theme.text; placeholderTextColor: Theme.textMuted
@@ -35,9 +41,8 @@ PageBase {
                     border.width: urlField.activeFocus ? 2 : 0; border.color: Theme.primary }
             }
             RowLayout { spacing: 12
-                GlassButton { text: qsTr("Analyze"); iconName: "search"; enabled: urlField.text.length > 0
-                              onClicked: page.toast(qsTr("Analyze will connect to the engine in the next phase")) }
-                GlassButton { text: qsTr("Add to queue"); variant: "tonal"; iconName: "add"; enabled: urlField.text.length > 0 }
+                GlassButton { objectName: "downloadNow"; text: qsTr("Download"); iconName: "download"; enabled: urlField.text.length > 0
+                              onClicked: page.submit() }
                 Item { Layout.fillWidth: true }
                 GlassButton { text: qsTr("Save to..."); variant: "text"; iconName: "folder" }
             }
@@ -47,23 +52,23 @@ PageBase {
     SectionHeader { section: qsTr("Save as") }
     SegmentedChoice {
         label: qsTr("Download type")
-        current: "video"
+        current: page.preset
         model: [ { label: qsTr("Video"), value: "video" }, { label: qsTr("Audio"), value: "audio" }, { label: qsTr("Video only"), value: "video_only" } ]
-        onActivated: (value) => current = value
+        onActivated: (value) => page.preset = value
     }
 
     SectionHeader { section: qsTr("Quick access") }
     GridLayout {
         Layout.fillWidth: true
         columns: Math.max(2, Math.floor((parent ? parent.width : 900) / 180)); columnSpacing: 12; rowSpacing: 12
-        TileCard { title: qsTr("Best video"); caption: qsTr("Up to 4K MP4"); iconName: "video"; from: Theme.primaryContainer; to: Theme.secondaryContainer }
-        TileCard { title: qsTr("Music"); caption: qsTr("MP3 320 kbps"); iconName: "music"; from: Theme.tertiaryContainer; to: Theme.secondaryContainer }
-        TileCard { title: qsTr("Quick 720p"); caption: qsTr("Small and fast"); iconName: "bolt"; from: Theme.secondaryContainer; to: Theme.tertiaryContainer }
+        TileCard { enabled: urlField.text.length > 0; opacity: enabled ? 1 : 0.6; onClicked: page.submit("best_video"); title: qsTr("Best video"); caption: qsTr("Up to 4K MP4"); iconName: "video"; from: Theme.primaryContainer; to: Theme.secondaryContainer }
+        TileCard { enabled: urlField.text.length > 0; opacity: enabled ? 1 : 0.6; onClicked: page.submit("music"); title: qsTr("Music"); caption: qsTr("MP3 320 kbps"); iconName: "music"; from: Theme.tertiaryContainer; to: Theme.secondaryContainer }
+        TileCard { enabled: urlField.text.length > 0; opacity: enabled ? 1 : 0.6; onClicked: page.submit("quick720"); title: qsTr("Quick 720p"); caption: qsTr("Small and fast"); iconName: "bolt"; from: Theme.secondaryContainer; to: Theme.tertiaryContainer }
         TileCard { title: qsTr("Playlist"); caption: qsTr("Whole list"); iconName: "list"; from: Theme.secondaryContainer; to: Theme.primaryContainer }
     }
     Text {
         Layout.fillWidth: true; wrapMode: Text.Wrap; topPadding: 8
-        text: qsTr("Preview: these controls show the new look. They connect to the download engine in the next phase.")
+        text: qsTr("Paste a link, then press Download or pick a quick-access tile. Advanced options are still in the classic window for now.")
         font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted
     }
 }

@@ -1,0 +1,79 @@
+"""Build real download options (the same ones the widget UI uses) without any visible widget.
+
+``PanelOptions`` owns a hidden ``OptionsPanel`` loaded from the saved settings and runs the shared option
+builders in ``core.download_service``. That keeps behaviour identical to the classic window (network,
+cookies, archive, subtitles, thumbnails, SponsorBlock, clip, sidecar files, raw options...). Replace the
+hidden panel with a pure settings object later without changing callers.
+"""
+from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib.parse import urlparse
+
+from core import download_service as ds
+
+#: preset -> (media type, quality, format-selector override)
+PRESETS = {
+    "video": ("video", None, None),
+    "best_video": ("video", "Best", None),
+    "quick720": ("video", "720p", None),
+    "video_only": ("video", "Best", "bestvideo/best"),
+    "audio": ("audio", None, None),
+    "music": ("audio", None, None),
+}
+
+
+def site_name(url: str) -> str:
+    host = (urlparse(url).hostname or "Unknown").removeprefix("www.")
+    parts = host.split(".")
+    core = parts[-2] if len(parts) >= 2 else parts[0]
+    return core.capitalize() or "Unknown"
+
+
+class PanelOptions:
+    """Options source for QueueService. ``settings`` is the dict from ``core.persistence.load_settings``."""
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, panel=None):
+        self.settings = dict(settings or {})
+        if panel is None:
+            from ui.options_panel import OptionsPanel      # imported lazily: needs a QApplication
+            panel = OptionsPanel()
+            panel.apply_settings(self.settings)
+        self.panel = panel
+
+    @property
+    def base_folder(self) -> Path:
+        return Path(self.settings.get("folder") or (Path.home() / "Downloads"))
+
+    def reload(self, settings: Dict[str, Any]) -> None:
+        self.settings = dict(settings)
+        self.panel.apply_settings(self.settings)
+
+    def retry_policy(self) -> dict:
+        return self.panel.retry_policy()
+
+    def build(self, url: str, preset: str = "video") -> Dict[str, Any]:
+        """Return the pieces ``QueueManager.enqueue`` needs for a link that has not been analysed yet."""
+        media, quality, selector = PRESETS.get(preset, PRESETS["video"])
+        p = self.panel
+        (p.video_radio if media == "video" else p.audio_radio).setChecked(True)
+        website = site_name(url)
+        folder = ds.resolve_standalone_folder(
+            self.base_folder, website,
+            folder_structure=p.folder_structure(), media_type=media,
+            subdirectory_extractor=p.subdirectory_extractor(),
+            video_folder_name=self.settings.get("video_folder_name", "Videos"),
+            audio_folder_name=self.settings.get("audio_folder_name", "Audio"),
+        )
+        retry = p.retry_policy()
+        options, warning = ds.build_base_options(
+            p, retry, folder, p.current_outtmpl(),
+            aux_paths=ds.aux_subfolder_paths(folder, enabled_checks={}, settings=self.settings),
+        )
+        quality = quality or p.preferred_quality() or "Best"
+        options.update(ds.build_media_options(p, quality, format_selector_override=selector))
+        snapshot = ds.download_settings_snapshot(
+            panel=p.current_settings_dict(), quick_preset=preset, folder=folder, quality=quality,
+            selector=selector, vbr=None, fps=None, vcodec=None, acodec=None,
+        )
+        return {"options": options, "folder": str(folder), "website": website, "retry_policy": retry,
+                "download_settings": snapshot, "warning": warning}

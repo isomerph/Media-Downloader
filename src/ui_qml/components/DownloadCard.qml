@@ -11,6 +11,7 @@ GlassCard {
     property string status: "queued"      // queued | downloading | done | failed | paused
     property string speedText: ""
     property string etaText: ""
+    property bool showActions: false
     signal actionRequested(string action)
 
     implicitHeight: 104
@@ -22,7 +23,7 @@ GlassCard {
     readonly property string statusText: status === "done" ? qsTr("Completed")
         : status === "failed" ? qsTr("Failed")
         : status === "downloading" ? qsTr("Downloading")
-        : status === "paused" ? qsTr("Paused") : qsTr("Queued")
+        : status === "paused" ? qsTr("Paused") : status === "canceled" ? qsTr("Canceled") : qsTr("Queued")
     Accessible.role: Accessible.ListItem
     Accessible.name: title + ", " + statusText + (status === "downloading" ? ", " + Math.round(progress * 100) + "%" : "")
 
@@ -72,6 +73,23 @@ GlassCard {
                    font.pixelSize: Theme.sizeBody; font.weight: Font.Medium; Layout.alignment: Qt.AlignRight }
             Text { text: root.etaText; color: Theme.textMuted; font.family: Theme.fontFamily
                    font.pixelSize: Theme.sizeLabel; Layout.alignment: Qt.AlignRight }
+        }
+        Row {   // actions: [primary] [cancel / remove]
+            spacing: 8
+            visible: root.showActions
+            CircleButton {
+                diameter: 40
+                iconName: root.status === "downloading" ? "pause" : root.status === "failed" ? "refresh" : "play"
+                visible: root.status !== "done"
+                tooltip: root.status === "downloading" ? qsTr("Pause") : root.status === "failed" ? qsTr("Retry") : qsTr("Start")
+                onClicked: root.actionRequested(root.status === "downloading" ? "pause" : root.status === "failed" ? "retry" : "resume")
+            }
+            CircleButton {
+                diameter: 40; tone: "tonal"
+                iconName: (root.status === "done" || root.status === "failed" || root.status === "canceled") ? "trash" : "close"
+                tooltip: (root.status === "done" || root.status === "failed" || root.status === "canceled") ? qsTr("Remove from list") : qsTr("Cancel download")
+                onClicked: root.actionRequested((root.status === "done" || root.status === "failed" || root.status === "canceled") ? "remove" : "cancel")
+            }
         }
     }
 }

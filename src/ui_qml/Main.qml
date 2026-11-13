@@ -20,11 +20,9 @@ ApplicationWindow {
 
     property int pageIndex: 0
     property bool sheetOpen: false
-    property bool nowPaused: false
     readonly property var titles: [qsTr("Download"), qsTr("Queue"), qsTr("History"), qsTr("Tools"), qsTr("Settings")]
-    // Placeholder "now downloading" state until the queue bridge exists (phase 5).
-    readonly property string nowTitle: qsTr("Sample lecture - Part 1")
-    readonly property real nowProgress: 0.62
+    readonly property bool hasNow: QueueBridge.hasNow
+    onHasNowChanged: if (!hasNow) sheetOpen = false
 
     Behavior on color { ColorAnimation { duration: Theme.durMedium } }
 
@@ -46,6 +44,7 @@ ApplicationWindow {
             }
             QueuePage {
                 id: queuePage; objectName: "page1"; anchors.fill: parent
+                onGoToDownload: window.pageIndex = 0
                 visible: opacity > 0.01; opacity: window.pageIndex === 1 ? 1 : 0; y: window.pageIndex === 1 ? 0 : 12
                 Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
                 Behavior on y { NumberAnimation { duration: Theme.durMedium; easing.type: Theme.easeStandard } }
@@ -102,25 +101,28 @@ ApplicationWindow {
         width: Math.min(560, parent.width - x - Theme.floatInset - 8)
         y: parent.height - height - Theme.floatInset
         sourceItem: contentLayer
-        visible: !window.sheetOpen
-        title: window.nowTitle; subtitle: qsTr("youtube.com  ·  1080p MP4  ·  8.4 MB/s")
-        progress: window.nowProgress; paused: window.nowPaused
+        visible: window.hasNow && !window.sheetOpen
+        title: QueueBridge.nowTitle; subtitle: QueueBridge.nowSubtitle
+        progress: QueueBridge.nowProgress; paused: QueueBridge.nowPaused
         onOpened: window.sheetOpen = true
-        onToggled: window.nowPaused = !window.nowPaused
-        onSkipped: toast.show(qsTr("Skipped to the next download"))
+        onToggled: QueueBridge.toggleNow()
+        onSkipped: { window.pageIndex = 1 }
     }
     NowDownloadingSheet {
         id: sheet
         x: 0; width: parent.width; height: parent.height
         open: window.sheetOpen
-        title: window.nowTitle; uploader: "youtube.com"; formatText: "1080p MP4 • 8.4 MB/s"
-        progress: window.nowProgress; paused: window.nowPaused
-        elapsedText: "1:12"; remainingText: "-0:44"
+        title: QueueBridge.nowTitle; uploader: QueueBridge.nowSubtitle; formatText: Math.round(QueueBridge.nowProgress * 100) + "%"
+        progress: QueueBridge.nowProgress; paused: QueueBridge.nowPaused
+        elapsedText: ""; remainingText: ""
         onCloseRequested: window.sheetOpen = false
-        onToggled: window.nowPaused = !window.nowPaused
+        onToggled: QueueBridge.toggleNow()
     }
     // Artwork recolours the interface while the detail sheet is open (placeholder seed until real thumbnails are wired).
     onSheetOpenChanged: if (sheetOpen) ThemeBridge.setContentSeed("#C2603E"); else ThemeBridge.clearContentSeed()
+
+    Connections { target: QueueBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: HistoryBridge; function onMessage(text) { toast.show(text) } }
 
     Toast {
         id: toast
