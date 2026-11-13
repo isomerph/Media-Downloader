@@ -51,26 +51,59 @@ class PanelOptions:
     def retry_policy(self) -> dict:
         return self.panel.retry_policy()
 
-    def build(self, url: str, preset: str = "video") -> Dict[str, Any]:
-        """Return the pieces ``QueueManager.enqueue`` needs for a link that has not been analysed yet."""
-        media, quality, selector = PRESETS.get(preset, PRESETS["video"])
+    # ---- helpers used by the analyse -> enqueue flow ------------------------------------------------
+    def outtmpl(self) -> str:
+        return self.panel.current_outtmpl()
+
+    def avoid_overwrite(self) -> bool:
+        return bool(self.panel.avoid_overwrite())
+
+    def folder_for(self, url: str, media: str = "video", website: Optional[str] = None,
+                   playlist_title: Optional[str] = None) -> Path:
+        from core.utils import resolve_playlist_folder
         p = self.panel
-        (p.video_radio if media == "video" else p.audio_radio).setChecked(True)
-        website = site_name(url)
-        folder = ds.resolve_standalone_folder(
-            self.base_folder, website,
-            folder_structure=p.folder_structure(), media_type=media,
+        website = website or site_name(url)
+        if playlist_title is not None:
+            folder = resolve_playlist_folder(
+                self.base_folder, playlist_title, website,
+                subdirectory_extractor=p.subdirectory_extractor(),
+                subdirectory_playlist_title=bool(self.settings.get("subdirectory_playlist_title", True)))
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return self.base_folder
+            return folder
+        return ds.resolve_standalone_folder(
+            self.base_folder, website, folder_structure=p.folder_structure(), media_type=media,
             subdirectory_extractor=p.subdirectory_extractor(),
             video_folder_name=self.settings.get("video_folder_name", "Videos"),
-            audio_folder_name=self.settings.get("audio_folder_name", "Audio"),
-        )
+            audio_folder_name=self.settings.get("audio_folder_name", "Audio"))
+
+    def build(self, url: str, preset: str = "video", *, media: Optional[str] = None,
+              quality: Optional[str] = None, container: Optional[str] = None,
+              folder: Optional[Path] = None, outtmpl: Optional[str] = None,
+              website: Optional[str] = None, selector: Optional[str] = None,
+              audio_formats: Optional[list] = None, audio_format_id: Optional[str] = None,
+              noplaylist: bool = True) -> Dict[str, Any]:
+        """Pieces ``QueueManager.enqueue`` needs. Overrides come from the analyse step; with none given
+        this is a one-click download of a link that has not been analysed."""
+        p_media, p_quality, p_selector = PRESETS.get(preset, PRESETS["video"])
+        media = media or p_media
+        selector = selector if selector is not None else p_selector
+        p = self.panel
+        (p.video_radio if media == "video" else p.audio_radio).setChecked(True)
+        p.container_combo.setCurrentText(container or self.settings.get("container") or "Auto")
+        website = website or site_name(url)
+        folder = Path(folder) if folder else self.folder_for(url, media, website)
         retry = p.retry_policy()
         options, warning = ds.build_base_options(
-            p, retry, folder, p.current_outtmpl(),
+            p, retry, folder, outtmpl or p.current_outtmpl(),
             aux_paths=ds.aux_subfolder_paths(folder, enabled_checks={}, settings=self.settings),
         )
-        quality = quality or p.preferred_quality() or "Best"
-        options.update(ds.build_media_options(p, quality, format_selector_override=selector))
+        options["noplaylist"] = noplaylist
+        quality = quality or p_quality or p.preferred_quality() or "Best"
+        options.update(ds.build_media_options(
+            p, quality, audio_formats, audio_format_id, None, format_selector_override=selector))
         snapshot = ds.download_settings_snapshot(
             panel=p.current_settings_dict(), quick_preset=preset, folder=folder, quality=quality,
             selector=selector, vbr=None, fps=None, vcodec=None, acodec=None,

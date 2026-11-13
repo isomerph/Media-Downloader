@@ -108,8 +108,11 @@ def looks_like_url(text: str) -> bool:
 
 
 class QueueService:
-    def __init__(self, manager, default_folder: Optional[Path] = None, options_source=None):
+    def __init__(self, manager, default_folder: Optional[Path] = None, options_source=None,
+                 history_lookup=None):
         self.manager = manager
+        #: callable returning the history entries (for duplicate checks)
+        self.history_lookup = history_lookup or (lambda: [])
         #: optional object with build(url, preset) -> dict (see application.download_options.PanelOptions)
         self.options_source = options_source
         self.default_folder = Path(default_folder) if default_folder else Path.home() / "Downloads"
@@ -186,3 +189,90 @@ class QueueService:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "itemId": "", "error": str(exc) or exc.__class__.__name__}
         return {"ok": True, "itemId": item_id, "error": ""}
+
+    # ---- analysed downloads (single video or playlist selection) ---------------------------------------
+    def check_duplicate(self, raw: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
+        """Duplicate report for the single video in ``raw`` (playlists are checked per entry on add)."""
+        from application.analyze_service import duplicate_report
+        src = self.options_source
+        if src is None or raw.get("is_playlist"):
+            return {"duplicate": False, "reasons": [], "canOverwrite": False}
+        url = choice.get("url") or ""
+        media = choice.get("media", "video")
+        title = (raw.get("info") or {}).get("title") or ""
+        folder = src.folder_for(url, media, raw.get("website"))
+        return duplicate_report(self.manager, self.history_lookup(), url, raw.get("video_id"), title,
+                                folder, src.outtmpl())
+
+    def add_analyzed(self, raw: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
+        """Queue what the user picked after analysing. ``choice``: url, media, quality, container,
+        duplicate ("download" | "skip" | "anyway" | "overwrite"), indexes (playlist positions).
+        Returns {"ok", "added", "skipped", "error"}."""
+        from core.utils import resolve_entry_url, resolve_outtmpl_for_entry
+        src = self.options_source
+        if src is None:
+            return {"ok": False, "added": 0, "skipped": 0, "error": "Download options are not available."}
+        url = choice.get("url") or ""
+        media = choice.get("media", "video")
+        quality = choice.get("quality") or None
+        container = choice.get("container") or None
+        action = choice.get("duplicate", "download")
+        audio_formats = raw.get("audio_formats") if media == "audio" else None
+        added = skipped = 0
+        try:
+            if raw.get("is_playlist"):
+                entries = raw.get("entries") or []
+                info = raw.get("info") or {}
+                playlist_title = info.get("title") or "Playlist"
+                folder = src.folder_for(url, media, raw.get("website"), playlist_title=playlist_title)
+                group_id = self.manager.new_group_id()
+                for pos in sorted(set(int(i) for i in choice.get("indexes") or [])):
+                    if not (0 <= pos < len(entries)):
+                        continue
+                    entry = entries[pos]
+                    entry_url = resolve_entry_url(entry)
+                    if not entry_url:
+                        skipped += 1
+                        continue
+                    if action != "anyway" and (self.manager.is_already_queued(entry_url)):
+                        skipped += 1
+                        continue
+                    outtmpl = resolve_outtmpl_for_entry(src.outtmpl(), pos + 1)
+                    built = src.build(entry_url, media=media, quality=quality, container=container,
+                                      folder=folder, outtmpl=outtmpl, website=raw.get("website"),
+                                      audio_formats=audio_formats, noplaylist=True)
+                    self.manager.set_retry_policy(built["retry_policy"])
+                    self.manager.enqueue(
+                        entry_url, built["options"], title=entry.get("title"), folder=built["folder"],
+                        group_id=group_id, group_title=playlist_title, website=built["website"],
+                        retry_policy=built["retry_policy"], download_settings=built["download_settings"],
+                        video_id=entry.get("id"))
+                    added += 1
+                return {"ok": added > 0, "added": added, "skipped": skipped,
+                        "error": "" if added else "Nothing new to add."}
+            # single video
+            if action == "skip":
+                return {"ok": False, "added": 0, "skipped": 1, "error": ""}
+            title = (raw.get("info") or {}).get("title") or ""
+            folder = src.folder_for(url, media, raw.get("website"))
+            base = src.outtmpl()
+            if action == "overwrite":
+                outtmpl, reserved = base, self.manager.reserve_exact_title(folder, title)
+            elif action == "anyway" and "%(title)s" not in base:
+                outtmpl, reserved = self.manager.reserve_unique_output_template(folder, base)
+            else:
+                outtmpl, reserved = self.manager.reserve_unique_title(
+                    folder, base, title, src.avoid_overwrite() or action == "anyway")
+            built = src.build(url, media=media, quality=quality, container=container, folder=folder,
+                              outtmpl=outtmpl, website=raw.get("website"), audio_formats=audio_formats)
+            if action == "overwrite":
+                built["options"]["overwrites"] = True
+                built["options"]["continuedl"] = False
+            self.manager.set_retry_policy(built["retry_policy"])
+            self.manager.enqueue(
+                url, built["options"], title=title or None, folder=built["folder"], website=built["website"],
+                reserved_folder=built["folder"], reserved_title=reserved, retry_policy=built["retry_policy"],
+                download_settings=built["download_settings"], video_id=raw.get("video_id") or None)
+            return {"ok": True, "added": 1, "skipped": 0, "error": ""}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": added > 0, "added": added, "skipped": skipped, "error": str(exc) or exc.__class__.__name__}

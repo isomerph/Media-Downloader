@@ -322,6 +322,298 @@ class QueueServiceTests(unittest.TestCase):
         self.assertNotEqual(svc.pause("missing"), None)      # never raises
 
 
+def fake_video(url, cookies=None):
+    formats = [{"format_id": "v1", "height": 1080, "vcodec": "avc1", "acodec": "none", "ext": "mp4", "filesize": 80_000_000},
+               {"format_id": "v2", "height": 720, "vcodec": "vp9", "acodec": "none", "ext": "webm", "filesize": 40_000_000},
+               {"format_id": "a1", "vcodec": "none", "acodec": "mp4a", "ext": "m4a", "abr": 128, "filesize": 4_000_000}]
+    if "list" in url:
+        entries = [{"id": f"id{i}", "title": f"Track {i}", "url": f"https://example.com/watch?v=id{i}", "duration": 100 + i}
+                   for i in range(3)]
+        return {"valid": True, "is_playlist": True, "url_type": "playlist", "playlist_count": 3, "entries": entries,
+                "website": "Example", "video_id": None, "formats": formats, "audio_formats": [formats[2]],
+                "subtitle_langs": [], "info": {"title": "My list", "uploader": "Me"}}
+    if "bad" in url:
+        return {"valid": False, "error": "Unsupported URL"}
+    return {"valid": True, "is_playlist": False, "url_type": "video", "playlist_count": None, "entries": None,
+            "website": "Example", "video_id": "vid1", "formats": formats, "audio_formats": [formats[2]],
+            "subtitle_langs": ["en"], "info": {"title": "Nice clip", "uploader": "Chan", "duration": 125,
+                                               "thumbnail": "https://example.com/t.jpg"}}
+
+
+class AnalyzeFlowTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from application.analyze_service import AnalyzeService
+        from application.download_options import PanelOptions
+        from application.queue_service import QueueService
+        from bridge.analyze_bridge import AnalyzeBridge
+        from core.queue_manager import QueueManager
+        self.manager = QueueManager()
+        self.manager._try_start_next = lambda: None
+        self.folder = tempfile.mkdtemp()
+        self.history = []
+        self.svc = QueueService(self.manager, self.folder, options_source=PanelOptions({"folder": self.folder}),
+                                history_lookup=lambda: self.history)
+        self.bridge = AnalyzeBridge(AnalyzeService(check=fake_video), self.svc)
+
+    def _analyze(self, url):
+        from PySide6.QtCore import QEventLoop, QTimer
+        self.bridge.analyze(url)
+        loop = QEventLoop()
+        self.bridge.changed.connect(lambda: None if self.bridge.busy else loop.quit())
+        QTimer.singleShot(3000, loop.quit)
+        loop.exec()
+
+    def test_summary_and_choices(self):
+        self._analyze("https://example.com/watch?v=vid1")
+        b = self.bridge
+        self.assertTrue(b.ready)
+        self.assertEqual((b.title, b.uploader, b.duration), ("Nice clip", "Chan", "2:05"))
+        self.assertEqual([q["value"] for q in b.qualities], ["Best", "1080p", "720p"])
+        self.assertIn("MP4", [c["value"] for c in b.containers if c["available"]])
+        b.setQuality("720p")
+        self.assertEqual(b.quality, "720p")
+        b.setContainer("WebM")
+        b.setQuality("1080p")                    # WebM has no 1080p stream here -> falls back
+        self.assertEqual(b.container, "Auto")
+
+    def test_bad_link_reports_error(self):
+        self._analyze("https://example.com/bad")
+        self.assertFalse(self.bridge.ready)
+        self.assertEqual(self.bridge.error, "Unsupported URL")
+
+    def test_add_single_with_choices_and_reservation(self):
+        self._analyze("https://example.com/watch?v=vid1")
+        b = self.bridge
+        b.setQuality("720p")
+        self.assertTrue(b.confirm("download"))
+        item = list(self.manager.queue_items.values())[0]
+        self.assertIn("height<=720", item["options"]["format"])
+        self.assertEqual(item["title"], "Nice clip")
+        self.assertEqual(item["video_id"], "vid1")
+        self.assertFalse(b.ready)                # card resets after adding
+
+    def test_duplicate_detection_and_actions(self):
+        import os
+        self.history.append({"status": "Completed", "video_id": "vid1", "url": "https://example.com/watch?v=vid1",
+                             "date": "2026-11-03 10:00"})
+        self._analyze("https://example.com/watch?v=vid1")
+        b = self.bridge
+        self.assertTrue(b.duplicate)
+        self.assertIn("You already downloaded this on 3 Nov 2026.", b.duplicateText)
+        self.assertFalse(b.confirm("skip"))
+        self.assertEqual(self.manager.queue_items, {})
+        self._analyze("https://example.com/watch?v=vid1")
+        self.assertTrue(b.confirm("anyway"))
+        self.assertEqual(len(self.manager.queue_items), 1)
+        self._analyze("https://example.com/watch?v=vid1")           # now also queued
+        self.assertIn("already in the queue", b.duplicateText)
+        self.assertFalse(b.canOverwrite)
+
+    def test_existing_file_offers_overwrite(self):
+        import os
+        open(os.path.join(self.folder, "Nice clip.mp4"), "wb").close()
+        self._analyze("https://example.com/watch?v=vid1")
+        b = self.bridge
+        self.assertTrue(b.duplicate and b.canOverwrite)
+        self.assertIn("already exists", b.duplicateText)
+        self.assertTrue(b.confirm("overwrite"))
+        item = list(self.manager.queue_items.values())[0]
+        self.assertTrue(item["options"]["overwrites"])
+
+    def test_playlist_selection_and_group(self):
+        self.history.append({"status": "Completed", "video_id": "id1", "url": "x", "date": "2026-11-01 10:00"})
+        self._analyze("https://example.com/playlist?list=1")
+        b = self.bridge
+        self.assertTrue(b.isPlaylist)
+        self.assertEqual(b.playlistCount, 3)
+        self.assertEqual(b.selectedCount, 2)               # the already-downloaded one starts unchecked
+        b.selectAll(True)
+        self.assertEqual(b.selectedCount, 3)
+        b.toggleEntry(2)
+        self.assertEqual(b.selectedCount, 2)
+        self.assertTrue(b.confirm("download"))
+        items = list(self.manager.queue_items.values())
+        self.assertEqual(len(items), 2)
+        self.assertEqual({i["group_title"] for i in items}, {"My list"})
+        self.assertEqual(len({i["group_id"] for i in items}), 1)
+        self.assertTrue(all("My list" in i["folder"] for i in items))
+
+    def test_playlist_requires_selection(self):
+        self._analyze("https://example.com/playlist?list=1")
+        self.bridge.selectAll(False)
+        seen = []
+        self.bridge.message.connect(seen.append)
+        self.assertFalse(self.bridge.confirm("download"))
+        self.assertEqual(seen, ["Select at least one item."])
+
+    def test_not_connected_is_safe(self):
+        from bridge.analyze_bridge import AnalyzeBridge
+        b = AnalyzeBridge(None, None)
+        seen = []
+        b.message.connect(seen.append)
+        b.analyze("https://example.com/x")
+        self.assertFalse(b.confirm())
+        self.assertEqual(len(seen), 1)
+
+
+class SettingsServiceTests(unittest.TestCase):
+    def _svc(self, initial=None):
+        from application.settings_service import SettingsService
+        self.store = dict(initial or {})
+        self.applied = []
+
+        def save(d):
+            self.store = dict(d)
+            return True
+        return SettingsService(lambda: dict(self.store), save, self.applied.append)
+
+    def test_set_validates_saves_and_applies(self):
+        svc = self._svc()
+        self.assertTrue(svc.set("embed_metadata", True)["ok"])
+        self.assertTrue(self.store["embed_metadata"])
+        self.assertEqual(len(self.applied), 1)
+        self.assertTrue(svc.values()["embed_metadata"])
+        r = svc.set("max_concurrent_downloads", 99)                  # clamped like the classic window
+        self.assertLessEqual(r["value"], 10)
+        self.assertFalse(svc.set("max_concurrent_downloads", "abc")["ok"])
+        self.assertFalse(svc.set("speed_limit", "Warp 9")["ok"])
+        self.assertTrue(svc.set("speed_limit", "1 MB/s")["ok"])
+        self.assertFalse(svc.set("not_a_key", 1)["ok"])
+        self.assertEqual(self.store["speed_limit"], "1 MB/s")
+
+    def test_bridge_roundtrip(self):
+        from bridge.settings_bridge import SettingsBridge
+        b = SettingsBridge(self._svc())
+        seen = []
+        b.changed.connect(lambda: seen.append(1))
+        b.setValue("sponsorblock", True)
+        self.assertTrue(b.values["sponsorblock"])
+        self.assertEqual(len(seen), 1)
+        b.setFolderUrl("file:///tmp/my_downloads")
+        self.assertEqual(self.store["folder"], "/tmp/my_downloads")
+        self.assertTrue(any(s["key"] == "speed_limit" and "Unlimited" in s["choices"] for s in b.specs))
+        none = SettingsBridge(None)
+        msgs = []
+        none.message.connect(msgs.append)
+        none.setValue("proxy", "x")
+        self.assertEqual(len(msgs), 1)
+
+
+class ToolsTests(unittest.TestCase):
+    def _bridge(self, entries=None, fetch=None):
+        import tempfile
+        from application.history_service import HistoryService
+        from bridge.tools_bridge import ToolsBridge
+        self.subs_store = []
+        hist = HistoryService(lambda: list(entries or []), lambda e: True)
+        return hist, ToolsBridge(hist, None, None, load_subs=lambda: list(self.subs_store),
+                                 save_subs=lambda s: self.subs_store.__setitem__(slice(None), s) or True, fetch=fetch)
+
+    def _wait(self, ms=300):
+        from PySide6.QtCore import QEventLoop, QTimer
+        loop = QEventLoop()
+        QTimer.singleShot(ms, loop.quit)
+        loop.exec()
+
+    def test_storage_summary(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "a.mp4")
+        with open(p, "wb") as fh:
+            fh.write(b"x" * 2048)
+        hist, b = self._bridge([{"status": "Completed", "website": "Site", "file_path": p, "title": "A"},
+                                {"status": "Completed", "website": "Site", "file_path": p + ".gone", "title": "B"}])
+        b.refreshStorage()
+        st = b.storage
+        self.assertEqual(st["files"], 1)
+        self.assertEqual(st["missing"], 1)
+        self.assertEqual(st["total"], "2.0 KB")
+        self.assertEqual(st["sites"][0]["name"], "Site")
+
+    def test_export_and_import_roundtrip(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        entries = [{"id": "1", "title": "One", "url": "https://e.com/1", "status": "Completed", "date": "2026-11-01 10:00", "website": "E"},
+                   {"id": "2", "title": "Two", "url": "https://e.com/2", "status": "Completed", "date": "2026-11-02 10:00", "website": "E"}]
+        hist, b = self._bridge(entries)
+        for name in ("h.json", "h.html", "h.csv"):
+            b.exportHistory(os.path.join(d, name))
+            self.assertTrue(os.path.getsize(os.path.join(d, name)) > 20, name)
+        hist2, b2 = self._bridge([])
+        msgs = []
+        b2.message.connect(msgs.append)
+        b2.importHistory(os.path.join(d, "h.json"))
+        self.assertEqual(len(hist2.entries), 2)
+        b2.importHistory(os.path.join(d, "h.json"))                    # no duplicates the second time
+        self.assertEqual(len(hist2.entries), 2)
+        self.assertIn("Imported 0 entries, skipped 2", msgs[-1])
+        b2.importHistory(os.path.join(d, "missing.json"))
+        self.assertTrue(msgs[-1].startswith("Import failed"))
+
+    def test_integrity_scan_reports_problems(self):
+        import tempfile
+        from application import tools_service as ts
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "good.mp4"), "wb").close()
+        open(os.path.join(d, "bad.mp4"), "wb").close()
+        fake = lambda folder, rec, abort, prog: {"results": [
+            {"path": os.path.join(d, "good.mp4"), "size": 1, "status": "passed", "error": ""},
+            {"path": os.path.join(d, "bad.mp4"), "size": 0, "status": "failed", "error": "empty file"}],
+            "partial": [], "checked": 2, "aborted": False}
+        out = ts.run_integrity(d, scan=fake)
+        self.assertEqual((out["checked"], out["failed"]), (2, 1))
+        self.assertEqual(out["failedFiles"][0]["name"], "bad.mp4")
+
+    def test_subscriptions_lifecycle(self):
+        feed = {"title": "Chan", "entries": [{"id": "a", "url": "https://e.com/a", "title": "A"},
+                                              {"id": "b", "url": "https://e.com/b", "title": "B"}]}
+        hist, b = self._bridge(fetch=lambda url, cookies: feed)
+        msgs = []
+        b.message.connect(msgs.append)
+        self.assertFalse(b.addSubscription("nope"))
+        self.assertTrue(b.addSubscription("https://e.com/c/chan"))
+        self.assertFalse(b.addSubscription("https://e.com/c/chan"))
+        sid = b.subscriptions[0]["id"]
+        self.assertEqual(len(self.subs_store), 1)
+        b.checkSubscription(sid)
+        self._wait(600)
+        row = b.subscriptions[0]
+        self.assertEqual(row["name"], "Chan")
+        self.assertEqual(row["error"], "")
+        b.toggleSubscription(sid)
+        self.assertFalse(b.subscriptions[0]["enabled"])
+        b.removeSubscription(sid)
+        self.assertEqual(b.subscriptions, [])
+        self.assertEqual(self.subs_store, [])
+
+    def test_failed_check_is_reported(self):
+        def boom(url, cookies):
+            raise RuntimeError("ERROR: HTTP 404")
+        hist, b = self._bridge(fetch=boom)
+        b.addSubscription("https://e.com/c/x")
+        b.checkSubscription(b.subscriptions[0]["id"])
+        self._wait(600)
+        self.assertIn("HTTP 404", b.subscriptions[0]["error"])
+
+    def test_queue_pending_items(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from bridge.tools_bridge import ToolsBridge
+        from core import subscriptions as sc
+        from core.queue_manager import QueueManager
+        m = QueueManager()
+        m._try_start_next = lambda: None
+        q = QueueService(m, tempfile.mkdtemp())
+        sub = sc.new_subscription("https://e.com/c/x")
+        sub["pending"] = [{"id": "a", "url": "https://e.com/watch?v=a", "title": "A"}]
+        store = [sub]
+        b = ToolsBridge(None, None, q, load_subs=lambda: store, save_subs=lambda s: True)
+        b.queuePending(sub["id"])
+        self.assertEqual(len(m.queue_items), 1)
+        self.assertEqual(b.subscriptions[0]["pending"], 0)
+
+
 class PanelOptionsTests(unittest.TestCase):
     def _opts(self, **settings):
         import tempfile

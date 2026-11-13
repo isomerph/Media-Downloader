@@ -8,8 +8,11 @@ from PySide6.QtCore import QObject, QUrl
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonInstance
 
 from bridge.accessibility_bridge import AccessibilityBridge
+from bridge.analyze_bridge import AnalyzeBridge
 from bridge.history_bridge import HistoryBridge
 from bridge.queue_bridge import QueueBridge
+from bridge.settings_bridge import SettingsBridge
+from bridge.tools_bridge import ToolsBridge
 from bridge.theme_bridge import ThemeBridge
 
 QML_DIR = Path(__file__).resolve().parent.parent / "ui_qml"
@@ -22,12 +25,17 @@ class QmlApp:
     def __init__(self, theme: str = "dark", profile: str = "balanced", motion_mode: str = "auto",
                  qml_dir: Optional[Path] = None, poll_accessibility_ms: int = 5000,
                  accessibility: Optional[AccessibilityBridge] = None, queue_service=None,
-                 history_service=None):
+                 history_service=None, analyze_service=None, settings_service=None,
+                 tools=None):
         self.qml_dir = qml_dir or QML_DIR
         self.theme = ThemeBridge(theme, profile)
         self.accessibility = accessibility or AccessibilityBridge(motion_mode, poll_ms=poll_accessibility_ms)
         self.queue = QueueBridge(queue_service)
         self.history = HistoryBridge(history_service)
+        self.analyze = AnalyzeBridge(analyze_service, queue_service)
+        self.settings = SettingsBridge(settings_service)
+        self.tools = tools if tools is not None else ToolsBridge(
+            history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:
             self.history.connect_manager(queue_service.manager)
         self.theme.set_animate_colors(not self.accessibility.reducedMotion)
@@ -46,6 +54,9 @@ class QmlApp:
         qmlRegisterSingletonInstance(AccessibilityBridge, MODULE, 1, 0, "AccessibilityBridge", self.accessibility)
         qmlRegisterSingletonInstance(QueueBridge, MODULE, 1, 0, "QueueBridge", self.queue)
         qmlRegisterSingletonInstance(HistoryBridge, MODULE, 1, 0, "HistoryBridge", self.history)
+        qmlRegisterSingletonInstance(AnalyzeBridge, MODULE, 1, 0, "AnalyzeBridge", self.analyze)
+        qmlRegisterSingletonInstance(SettingsBridge, MODULE, 1, 0, "SettingsBridge", self.settings)
+        qmlRegisterSingletonInstance(ToolsBridge, MODULE, 1, 0, "ToolsBridge", self.tools)
 
     def load(self, main: str = "Main.qml") -> bool:
         self.engine.load(QUrl.fromLocalFile(str(self.qml_dir / main)))
@@ -73,13 +84,57 @@ def run(argv: Optional[List[str]] = None) -> int:
     theme, profile, motion = _saved_preferences()
     service = _make_queue_service(app)
     history = _make_history_service()
-    qml = QmlApp(theme, profile, motion, queue_service=service, history_service=history)
+    analyzer = None
+    if service is not None:
+        if history is not None:
+            service.history_lookup = lambda: history.entries
+        try:
+            from application.analyze_service import AnalyzeService
+            src = service.options_source
+            analyzer = AnalyzeService(cookie_opts=(lambda: src.panel.cookie_ydl_options()) if src else None)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Analyse step unavailable: {exc}", file=sys.stderr)
+    settings_service = _make_settings_service(service)
+    tools = None
+    try:
+        from bridge.tools_bridge import ToolsBridge
+        tools = ToolsBridge(history, None, service,
+                            cookie_opts=(lambda: service.options_source.panel.cookie_ydl_options())
+                            if service is not None and service.options_source else None)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Tools unavailable: {exc}", file=sys.stderr)
+    qml = QmlApp(theme, profile, motion, queue_service=service, history_service=history,
+                 analyze_service=analyzer, settings_service=settings_service, tools=tools)
+    if qml.tools is tools and tools is not None:
+        tools._hbridge = qml.history
     app.aboutToQuit.connect(qml.history.flush)
     if not qml.load():
         for warning in qml.warnings:
             print(warning, file=sys.stderr)
         return 1
     return app.exec()
+
+
+def _make_settings_service(queue_service):
+    try:
+        from application.settings_service import SettingsService
+        from core.persistence import load_settings, save_settings
+
+        def apply(settings: dict) -> None:
+            if queue_service is None:
+                return
+            queue_service.manager.set_max_concurrent(int(settings.get("max_concurrent_downloads") or 2))
+            if settings.get("folder"):
+                from pathlib import Path
+                queue_service.default_folder = Path(settings["folder"])
+            if queue_service.options_source is not None:
+                queue_service.options_source.reload(settings)
+        service = SettingsService(load_settings, save_settings, apply)
+        apply(service.settings)
+        return service
+    except Exception as exc:  # noqa: BLE001
+        print(f"Settings unavailable: {exc}", file=sys.stderr)
+        return None
 
 
 def _make_history_service():

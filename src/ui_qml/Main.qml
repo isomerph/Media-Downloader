@@ -122,6 +122,9 @@ ApplicationWindow {
     onSheetOpenChanged: if (sheetOpen) ThemeBridge.setContentSeed("#C2603E"); else ThemeBridge.clearContentSeed()
 
     Connections { target: QueueBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: AnalyzeBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: SettingsBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: ToolsBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: HistoryBridge; function onMessage(text) { toast.show(text) } }
 
     Toast {

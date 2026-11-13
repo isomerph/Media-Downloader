@@ -1,0 +1,210 @@
+"""Python <-> QML bridge for the Tools page: storage, export/import, folder check, subscriptions."""
+import threading
+from typing import Any, Callable, Dict, List, Optional
+
+from PySide6.QtCore import Property, QObject, QUrl, Qt, Signal, Slot
+
+from application import tools_service as ts
+from core import subscriptions as subs_core
+
+
+class ToolsBridge(QObject):
+    changed = Signal()
+    message = Signal(str)
+    _scanProgress = Signal(int, int, str)
+    _scanDone = Signal(dict)
+    _subDone = Signal(str, dict, list)
+
+    def __init__(self, history_service=None, history_bridge=None, queue_service=None,
+                 load_subs: Callable[[], list] = subs_core.load_subscriptions,
+                 save_subs: Callable[[list], bool] = subs_core.save_subscriptions,
+                 fetch=None, cookie_opts: Optional[Callable[[], dict]] = None, parent=None):
+        super().__init__(parent)
+        self._history, self._hbridge, self._queue = history_service, history_bridge, queue_service
+        self._load_subs, self._save_subs, self._fetch = load_subs, save_subs, fetch
+        self._cookie_opts = cookie_opts or (lambda: {})
+        self._subs: List[dict] = list(load_subs() or [])
+        self._storage: Dict[str, Any] = {"total": "", "files": 0, "missing": 0, "sites": [], "folders": [], "largest": []}
+        self._scan = {"running": False, "checked": 0, "total": 0, "current": "", "failed": 0, "partial": 0,
+                      "done": False, "files": []}
+        self._abort = threading.Event()
+        self._checking: set = set()
+        self._scanProgress.connect(self._on_progress, Qt.QueuedConnection)
+        self._scanDone.connect(self._on_scan_done, Qt.QueuedConnection)
+        self._subDone.connect(self._on_sub_done, Qt.QueuedConnection)
+
+    def _entries(self) -> list:
+        return self._history.entries if self._history else []
+
+    # ---- storage ------------------------------------------------------------------------------------
+    @Slot()
+    def refreshStorage(self) -> None:  # noqa: N802
+        self._storage = ts.storage_summary(self._entries())
+        self.changed.emit()
+
+    @Property("QVariantMap", notify=changed)
+    def storage(self): return self._storage
+
+    # ---- export / import --------------------------------------------------------------------------------
+    @Slot(str)
+    def exportHistory(self, url: str) -> None:  # noqa: N802
+        path = QUrl(url).toLocalFile() or url
+        if not path:
+            return
+        try:
+            n = ts.export_history(self._entries(), path)
+            self.message.emit(f"Exported {n} entries")
+        except OSError as exc:
+            self.message.emit(f"Export failed: {exc}")
+
+    @Slot(str)
+    def importHistory(self, url: str) -> None:  # noqa: N802
+        path = QUrl(url).toLocalFile() or url
+        if not path or self._history is None:
+            return
+        try:
+            fresh, skipped = ts.import_history(path, self._entries())
+        except (OSError, ValueError) as exc:
+            self.message.emit(f"Import failed: {exc}")
+            return
+        for entry in fresh:
+            self._history.entries.append(entry)
+        if fresh:
+            self._history.dirty = True
+            if self._hbridge:
+                self._hbridge._save_timer.start()
+                self._hbridge.refresh()
+        self.message.emit(f"Imported {len(fresh)} entries" + (f", skipped {skipped}" if skipped else ""))
+
+    # ---- integrity check -------------------------------------------------------------------------------------
+    @Property("QVariantMap", notify=changed)
+    def scan(self): return self._scan
+
+    @Slot(str)
+    def startIntegrity(self, folder_url: str) -> None:  # noqa: N802
+        folder = QUrl(folder_url).toLocalFile() or folder_url
+        if not folder or self._scan["running"]:
+            return
+        self._abort.clear()
+        self._scan = {"running": True, "checked": 0, "total": 0, "current": "", "failed": 0, "partial": 0,
+                      "done": False, "files": []}
+        self.changed.emit()
+
+        def work():
+            result = ts.run_integrity(folder, self._abort, lambda i, n, name: self._scanProgress.emit(i, n, name))
+            self._scanDone.emit(result)
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot()
+    def cancelIntegrity(self) -> None:  # noqa: N802
+        self._abort.set()
+
+    @Slot(int, int, str)
+    def _on_progress(self, i: int, n: int, name: str) -> None:
+        self._scan = {**self._scan, "checked": i, "total": n, "current": name}
+        self.changed.emit()
+
+    @Slot(dict)
+    def _on_scan_done(self, result: dict) -> None:
+        from core import library
+        marked = library.apply_scan_to_history(self._entries(), result["scan"]) if self._history else 0
+        if marked and self._history:
+            self._history.dirty = True
+            if self._hbridge:
+                self._hbridge._save_timer.start()
+        self._scan = {"running": False, "checked": result["checked"], "total": result["checked"], "current": "",
+                      "failed": result["failed"], "partial": result["partial"], "done": True,
+                      "files": result["failedFiles"]}
+        self.message.emit("Check cancelled" if result["aborted"] else
+                          (f"Check finished: {result['failed']} problem file(s)" if result["failed"] else "Check finished: no problems found"))
+        self.changed.emit()
+
+    # ---- subscriptions -------------------------------------------------------------------------------------------
+    @Property("QVariantList", notify=changed)
+    def subscriptions(self): return [ts.sub_row(s) for s in self._subs]
+
+    def _persist(self) -> None:
+        if not self._save_subs(self._subs):
+            self.message.emit("Could not save subscriptions.")
+        self.changed.emit()
+
+    def _find(self, sub_id: str) -> Optional[int]:
+        return next((i for i, s in enumerate(self._subs) if s["id"] == sub_id), None)
+
+    @Slot(str, result=bool)
+    def addSubscription(self, url: str) -> bool:  # noqa: N802
+        from application.queue_service import looks_like_url
+        url = (url or "").strip()
+        if not looks_like_url(url):
+            self.message.emit("That doesn't look like a channel or playlist link.")
+            return False
+        if any(s["url"] == url for s in self._subs):
+            self.message.emit("You already follow this.")
+            return False
+        self._subs.append(subs_core.new_subscription(url))
+        self._persist()
+        self.message.emit("Subscription added")
+        return True
+
+    @Slot(str)
+    def removeSubscription(self, sub_id: str) -> None:  # noqa: N802
+        self._subs = [s for s in self._subs if s["id"] != sub_id]
+        self._persist()
+
+    @Slot(str)
+    def toggleSubscription(self, sub_id: str) -> None:  # noqa: N802
+        i = self._find(sub_id)
+        if i is not None:
+            self._subs[i] = {**self._subs[i], "enabled": not self._subs[i].get("enabled")}
+            self._persist()
+
+    @Slot(str)
+    def checkSubscription(self, sub_id: str) -> None:  # noqa: N802
+        i = self._find(sub_id)
+        if i is None or sub_id in self._checking:
+            return
+        self._checking.add(sub_id)
+        self._snap = getattr(self, "_snap", {})
+        self._snap[sub_id] = dict(self._subs[i])
+        sub, cookies, fetch = dict(self._subs[i]), self._cookie_opts(), self._fetch
+
+        def work():
+            updated, added = subs_core.check_subscription(sub, cookies, fetch)
+            self._subDone.emit(sub_id, updated, added)
+        threading.Thread(target=work, daemon=True).start()
+        self.message.emit("Checking...")
+
+    @Slot(str, dict, list)
+    def _on_sub_done(self, sub_id: str, updated: dict, added: list) -> None:
+        self._checking.discard(sub_id)
+        i = self._find(sub_id)
+        if i is None:
+            return
+        before = getattr(self, "_snap", {}).pop(sub_id, None) or {}
+        now = self._subs[i]
+        edited = any(now.get(k) != before.get(k) for k in ("enabled", "url", "mode", "interval_hours", "include", "exclude"))
+        # keep what the user changed while the check was running, otherwise take the check's result as is
+        self._subs[i] = (subs_core.merge_user_edits([updated], [now]) or [updated])[0] if edited else updated
+        self._persist()
+        if updated.get("last_error"):
+            self.message.emit(f"Check failed: {updated['last_error']}")
+        else:
+            self.message.emit(f"{len(added)} new item(s)" if added else "Nothing new")
+
+    @Slot(str)
+    def queuePending(self, sub_id: str) -> None:  # noqa: N802
+        i = self._find(sub_id)
+        if i is None or self._queue is None:
+            return
+        sub = dict(self._subs[i])
+        queued = 0
+        keep = []
+        for item in sub.get("pending") or []:
+            if self._queue.add_url(item.get("url", ""), "video")["ok"]:
+                queued += 1
+            else:
+                keep.append(item)
+        sub["pending"] = keep
+        self._subs[i] = sub
+        self._persist()
+        self.message.emit(f"Queued {queued} new item(s)" if queued else "Nothing could be queued")

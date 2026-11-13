@@ -9,6 +9,7 @@ PageBase {
     id: page
     title: qsTr("Download")
     signal toast(string text)
+    Connections { target: AnalyzeBridge; function onAdded() { urlField.clear() } }
     property string preset: "video"
     function focusLink() { urlField.forceActiveFocus() }
     function submit(presetName) {
@@ -41,13 +42,17 @@ PageBase {
                     border.width: urlField.activeFocus ? 2 : 0; border.color: Theme.primary }
             }
             RowLayout { spacing: 12
-                GlassButton { objectName: "downloadNow"; text: qsTr("Download"); iconName: "download"; enabled: urlField.text.length > 0
+                GlassButton { objectName: "analyzeNow"; text: qsTr("Analyze"); iconName: "search"; enabled: urlField.text.length > 0 && !AnalyzeBridge.busy
+                              onClicked: AnalyzeBridge.analyze(urlField.text) }
+                GlassButton { objectName: "downloadNow"; text: qsTr("Download now"); variant: "tonal"; iconName: "download"; enabled: urlField.text.length > 0
                               onClicked: page.submit() }
                 Item { Layout.fillWidth: true }
                 GlassButton { text: qsTr("Save to..."); variant: "text"; iconName: "folder" }
             }
         }
     }
+
+    AnalyzeCard { Layout.fillWidth: true }
 
     SectionHeader { section: qsTr("Save as") }
     SegmentedChoice {
