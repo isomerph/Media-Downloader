@@ -9,6 +9,7 @@ Item {
     property string title: ""
     property Item blurSource: null
     signal searchRequested()
+    signal menuRequested(Item anchor)
     implicitHeight: Theme.headerHeight
 
     Text {
@@ -27,6 +28,7 @@ Item {
             id: btns
             anchors.centerIn: parent; spacing: 6
             CircleButton { diameter: 44; tone: "glass"; iconName: "search"; tooltip: qsTr("Jump to link field"); onClicked: root.searchRequested() }
+            CircleButton { id: menuBtn; objectName: "menuButton"; diameter: 44; tone: "glass"; iconName: "more"; tooltip: qsTr("Menu"); onClicked: root.menuRequested(menuBtn) }
             CircleButton { objectName: "themeToggle"; diameter: 44; tone: "glass"; iconName: ThemeBridge.dark ? "sun" : "moon"
                            tooltip: ThemeBridge.dark ? qsTr("Switch to light theme") : qsTr("Switch to dark theme"); onClicked: ThemeBridge.toggleTheme() }
         }

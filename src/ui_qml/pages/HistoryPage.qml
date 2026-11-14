@@ -8,9 +8,11 @@ import "../theme"
 PageBase {
     id: page
     title: qsTr("History")
+    function focusSearch() { hSearch.forceActiveFocus(); hSearch.selectAll() }
+    function clearSearch() { if (hSearch.text.length) { hSearch.clear(); return true } return false }
 
     SearchField {
-        objectName: "historySearch"
+        id: hSearch; objectName: "historySearch"
         Layout.fillWidth: true; placeholderText: qsTr("Search your library")
         onTextChanged: HistoryBridge.setQuery(text)
     }

@@ -10,6 +10,8 @@ import "../theme"
 PageBase {
     id: page
     title: qsTr("Settings")
+    function focusSearch() { sSearch.forceActiveFocus(); sSearch.selectAll() }
+    function clearSearch() { if (sSearch.text.length) { sSearch.clear(); return true } return false }
     signal showDiagnostics()
     readonly property var vals: SettingsBridge.values
     readonly property bool advanced: vals.ui_level === "advanced"
@@ -46,7 +48,7 @@ PageBase {
     }
 
     SearchField {
-        objectName: "settingsSearch"
+        id: sSearch; objectName: "settingsSearch"
         Layout.fillWidth: true
         placeholderText: qsTr("Search settings")
         onTextChanged: page.query = text

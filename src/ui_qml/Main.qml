@@ -98,6 +98,7 @@ ApplicationWindow {
         title: window.titles[window.pageIndex]
         blurSource: contentLayer
         onSearchRequested: { window.pageIndex = 0; downloadPage.focusLink() }
+        onMenuRequested: (a) => { appMenu.popup(a, 0, a.height + 6) }
     }
     NowDownloadingDock {
         id: dock
@@ -177,6 +178,24 @@ ApplicationWindow {
     }
 
     EditorDialog { id: editorDialog }
+    AppMenu { id: appMenu; onPaletteRequested: palette.openPalette() }
+    CommandPalette { id: palette }
+    AppActionsHost { id: actionsHost; linkField: downloadPage.linkField
+                     onThemeToggle: ThemeBridge.toggleTheme(); onFocusLinks: { window.pageIndex = 0; downloadPage.focusLink() } }
+    Connections { target: AppBridge; function onMessage(text) { toast.show(text) }
+                  function onPageRequested(i) { window.pageIndex = i }
+                  function onQuitRequested() { Qt.quit() } }
+    function searchPage() { return [downloadPage, queuePage, historyPage, toolsPage, settingsPage][window.pageIndex] }
+    Shortcut { sequence: "Ctrl+K"; onActivated: palette.openPalette() }
+    Shortcut { sequence: "F1"; onActivated: AppBridge.showShortcuts() }
+    Shortcut { sequence: "F5"; onActivated: AppBridge.checkDependencies() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+N"; onActivated: { window.pageIndex = 0; downloadPage.focusLink() } }
+    Shortcut { sequence: "Ctrl+O"; onActivated: AppBridge.run("import") }
+    Shortcut { sequence: "Ctrl+S"; onActivated: AppBridge.run("export") }
+    Shortcut { sequence: "Ctrl+D"; onActivated: { window.pageIndex = 0; downloadPage.submit() } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { var p = window.searchPage(); if (p && p.focusSearch) p.focusSearch(); else { window.pageIndex = 2; historyPage.focusSearch() } } }
+    Shortcut { sequence: "Escape"; onActivated: { var p = window.searchPage(); if (p && p.clearSearch) p.clearSearch() } }
     MessageHost { id: messageHost }
 
     // Keyboard: Ctrl+1..5 jump between pages.

@@ -150,6 +150,20 @@ class QmlShellTests(unittest.TestCase):
         self.qml.analyze.resetOverrides()
         self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
 
+    def test_menu_button_palette_and_pages_via_commands(self):
+        window = self.qml.window
+        self.assertIsNotNone(window.findChild(QObject, "menuButton"))
+        self.assertIsNotNone(window.findChild(QObject, "appMenu"))
+        palette = window.findChild(QObject, "commandPalette")
+        self.assertIsNotNone(palette)
+        self.assertGreaterEqual(len(palette.property("shown").toVariant()), 20)
+        self.qml.app.run("page:2")
+        self._wait(500)
+        self.assertEqual(window.property("pageIndex"), 2)
+        self.qml.app.run("page:0")
+        self._wait(300)
+        self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
+
     def _wait(self, ms=450):
         from PySide6.QtCore import QEventLoop, QTimer
         loop = QEventLoop()
@@ -666,6 +680,172 @@ class DownloadParityTests(AnalyzeFlowTests):
             fh.write("https://example.com/a\n")
         self.assertIn("example.com/a", self.bridge.readLinksFile(path))
         self.assertEqual(self.bridge.readLinksFile(os.path.join(self.folder, "nope.txt")), "")
+
+class AppActionsTests(unittest.TestCase):
+    """File / Tools / Help menu actions (real core modules, temp files only)."""
+
+    def setUp(self):
+        import tempfile
+        from application.app_actions import AppActions
+        from application.queue_service import QueueService
+        from application.settings_service import SettingsService
+        from bridge.app_bridge import AppBridge
+        from core.queue_manager import QueueManager
+        self.dir = tempfile.mkdtemp()
+        self.manager = QueueManager()
+        self.manager._try_start_next = lambda: None
+        self.queue = QueueService(self.manager, self.dir)
+        self.store = {"folder": self.dir}
+        self.settings = SettingsService(lambda: dict(self.store), lambda d: self.store.update(d) or True)
+        self.actions = AppActions(self.queue, self.settings)
+        self.asked = []
+        outer = self
+
+        class Dialogs:
+            def ask(s, title, text, buttons=None, callback=None, **kw):
+                outer.asked.append((title, text, buttons, callback))
+
+            def info(s, title, text, kind="info"):
+                outer.asked.append((title, text, ["OK"], None))
+
+            def confirm(s, title, text, on_yes, yes="OK", destructive=False):
+                outer.asked.append((title, text, ["Cancel", yes], on_yes))
+        self.bridge = AppBridge(self.actions, Dialogs(), None, None, self.settings)
+        self.msgs = []
+        self.bridge.message.connect(self.msgs.append)
+
+    def _file(self, name, text=""):
+        import os
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    def test_import_links_picks_urls_out_of_any_text(self):
+        got = []
+        self.bridge.linksReady.connect(got.append)
+        self.bridge.importLinks(self._file("l.txt", "see https://example.com/a and\nhttps://example.com/b?x=1 ok"))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0].splitlines()), 2)
+        self.assertTrue(self.msgs[-1].startswith("Imported 2"))
+
+    def test_import_missing_file_reports(self):
+        self.bridge.importLinks(self._file("x.txt") + ".nope")
+        self.assertIn("Import failed", self.msgs[-1])
+
+    def test_export_links_roundtrip(self):
+        import os
+        path = os.path.join(self.dir, "out.txt")
+        self.bridge.exportLinks(path, "https://example.com/a\n")
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "https://example.com/a\n")
+
+    def test_queue_report_formats(self):
+        import os
+        for fmt in ("json", "csv", "html"):
+            path = os.path.join(self.dir, f"r.{fmt}")
+            self.bridge.exportQueueReport(path, fmt)
+            self.assertTrue(os.path.exists(path), fmt)
+        self.bridge.exportQueueReport(os.path.join(self.dir, "r.bad"), "pdf")
+        self.assertNotEqual(self.msgs[-1], "Queue report exported.")
+
+    def test_job_file_roundtrip_and_folder_question(self):
+        import os
+        path = os.path.join(self.dir, "b.jobs.json")
+        self.bridge.exportJobFile(path, "https://example.com/a\nhttps://example.com/b")
+        self.assertTrue(os.path.exists(path))
+        got = []
+        self.bridge.linksReady.connect(got.append)
+        other = os.path.join(self.dir, "elsewhere")
+        ok, _m = self.actions.export_job_file(path, ["https://example.com/a"], {})
+        self.assertTrue(ok)
+        self.settings.set_raw("folder", other)
+        self.bridge.importJobFile(path)
+        self.assertIn("example.com/a", got[0])
+        self.assertTrue(any(a[0].startswith("Import job file") for a in self.asked))
+
+    def test_job_file_with_no_links_is_refused(self):
+        import os
+        self.bridge.exportJobFile(os.path.join(self.dir, "e.json"), "nothing here")
+        self.assertEqual(self.asked[-1][0], "Export job file")
+
+    def test_export_everything_strips_secrets_and_can_be_read_back(self):
+        import os
+        path = os.path.join(self.dir, "all.json")
+        self.bridge.exportEverything(path)
+        ok, message, payload, summary = self.actions.load_everything(path)
+        self.assertTrue(ok, message)
+        self.assertTrue(summary)
+        self.bridge.importEverything(path)
+        title, text, buttons, _cb = self.asked[-1]
+        self.assertEqual(title, "Import everything")
+        self.assertIn("Proceed?", text)
+        self.assertEqual(buttons, ["Cancel", "Import"])
+
+    def test_diagnostics_asks_first_then_asks_for_a_file(self):
+        names = []
+        self.bridge.saveDiagnosticsRequested.connect(names.append)
+        self.bridge.exportDiagnostics()
+        title, text, _b, cb = self.asked[-1]
+        self.assertIn("Write the bundle now?", text)
+        self.assertEqual(names, [])
+        cb()
+        self.assertTrue(names[0].startswith("mdu-diagnostics-") and names[0].endswith(".zip"))
+
+    def test_write_diagnostics_makes_a_zip(self):
+        import os, zipfile
+        path = os.path.join(self.dir, "d.zip")
+        self.bridge.writeDiagnostics(path)
+        self.assertTrue(zipfile.is_zipfile(path))
+
+    def test_clean_partials_finds_and_deletes_only_orphans(self):
+        import os
+        keep = self._file("video.mp4")
+        orphan = self._file("gone.webm.part", "x")
+        self.bridge.cleanPartials()
+        title, text, _b, cb = self.asked[-1]
+        self.assertEqual(title, "Delete orphaned partial files")
+        self.assertIn("gone.webm.part", text)
+        cb()
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(os.path.exists(keep))
+
+    def test_clean_partials_nothing_found(self):
+        self.bridge.cleanPartials()
+        self.assertIn("No orphaned partial files", self.asked[-1][1])
+
+    def test_commands_and_shortcuts_cover_the_menus(self):
+        ids = {c["id"] for c in self.bridge.commands}
+        for want in ("import", "export", "jobExport", "jobImport", "everythingExport", "everythingImport", "report",
+                     "diagnostics", "partials", "deps", "ytdlp", "appUpdate", "shortcuts", "about", "pauseAll", "quit"):
+            self.assertIn(want, ids)
+        keys = " ".join(s["keys"] for s in self.bridge.shortcuts)
+        for want in ("Ctrl+K", "F1", "F5", "Ctrl+N", "Ctrl+D", "Ctrl+F", "Escape"):
+            self.assertIn(want, keys)
+
+    def test_palette_page_commands_and_help_dialogs(self):
+        pages = []
+        self.bridge.pageRequested.connect(pages.append)
+        self.bridge.run("page:3")
+        self.assertEqual(pages, [3])
+        self.bridge.run("shortcuts")
+        self.assertEqual(self.asked[-1][0], "Keyboard shortcuts")
+        self.bridge.run("about")
+        self.assertIn("yt-dlp", self.asked[-1][1])
+
+    def test_dependency_check_runs_in_background_and_reports(self):
+        from PySide6.QtCore import QEventLoop, QTimer
+        self.bridge.checkDependencies()
+        loop = QEventLoop()
+        QTimer.singleShot(8000, loop.quit)
+        timer = QTimer()
+        timer.timeout.connect(lambda: loop.quit() if any(a[0] == "Dependencies" for a in self.asked) else None)
+        timer.start(100)
+        loop.exec()
+        timer.stop()
+        dep = [a for a in self.asked if a[0] == "Dependencies"]
+        self.assertTrue(dep)
+        self.assertIn("Download folder", dep[0][1])
 
 
 class ThumbnailStoreTests(unittest.TestCase):

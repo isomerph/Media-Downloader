@@ -8,6 +8,8 @@ import "../theme"
 PageBase {
     id: page
     title: qsTr("Queue")
+    function focusSearch() { qSearch.forceActiveFocus(); qSearch.selectAll() }
+    function clearSearch() { if (qSearch.text.length) { qSearch.clear(); return true } return false }
     signal goToDownload()
 
     SegmentedChoice {
@@ -18,7 +20,7 @@ PageBase {
         onActivated: (value) => { current = value; QueueBridge.setFilter(value) }
     }
     SearchField {
-        objectName: "queueSearch"; Layout.fillWidth: true
+        id: qSearch; objectName: "queueSearch"; Layout.fillWidth: true
         placeholderText: qsTr("Search the queue")
         onTextChanged: QueueBridge.setSearch(text)
     }

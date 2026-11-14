@@ -9,6 +9,8 @@ from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonInstance
 
 from bridge.accessibility_bridge import AccessibilityBridge
 from bridge.analyze_bridge import AnalyzeBridge
+from bridge.app_bridge import AppBridge
+from application.app_actions import AppActions
 from bridge.history_bridge import HistoryBridge
 from bridge.queue_bridge import QueueBridge
 from bridge.settings_bridge import SettingsBridge
@@ -40,6 +42,8 @@ class QmlApp:
         self.dialogs = DialogBridge()
         self.queue.dialogs = self.dialogs
         self.analyze.dialogs = self.dialogs
+        self.app = AppBridge(AppActions(queue_service, settings_service), self.dialogs, self.analyze, self.queue, settings_service)
+        self.app.changed.connect(self.settings.changed)
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:
@@ -65,6 +69,7 @@ class QmlApp:
         qmlRegisterSingletonInstance(EditorBridge, MODULE, 1, 0, "EditorBridge", self.editors)
         qmlRegisterSingletonInstance(DialogBridge, MODULE, 1, 0, "DialogBridge", self.dialogs)
         qmlRegisterSingletonInstance(ToolsBridge, MODULE, 1, 0, "ToolsBridge", self.tools)
+        qmlRegisterSingletonInstance(AppBridge, MODULE, 1, 0, "AppBridge", self.app)
 
     def load(self, main: str = "Main.qml") -> bool:
         self.engine.load(QUrl.fromLocalFile(str(self.qml_dir / main)))
