@@ -230,11 +230,6 @@ def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) 
     # ffmpeg's filter parser treats ":" as an option separator and
     # backslashes as escapes; forward slashes are safe on Windows too.
     sub_for_filter = str(subtitle).replace("\\", "/").replace(":", "\\:")
-    # BUG-44: the value goes through two levels of unescaping (filter graph,
-    # then the filter's own option parser) inside single quotes, so an
-    # apostrophe becomes  '\\\''  (close quote, backslash, escaped quote,
-    # reopen). The single-level  '\''  silently drops the apostrophe.
-    sub_for_filter = sub_for_filter.replace("'", "'\\\\\\''")
     return [
         ffmpeg, "-y", "-i", str(video),
         "-map", "0:v:0", "-map", "0:a?",
@@ -550,7 +545,7 @@ class DownloadWorker:
                 d.get("fragment_index"), d.get("fragment_count"),
             )
             self.signals.progress.emit(self.item_id, percentage, title, None, speed, eta)
-        elif status == "finished":
+        elif d["status"] == "finished":
             info = d.get("info_dict") or {}
             filename = d.get("filename") or info.get("filepath") or info.get("_filename")
             if filename:
@@ -605,6 +600,8 @@ class DownloadWorker:
         )
 
         try:
+            from core.pyenv import repair_lazy_imports
+            repair_lazy_imports()
             yt_dlp.YoutubeDL(options).download([self.url])
         except PauseException:
             self.signals.paused.emit(self.item_id)

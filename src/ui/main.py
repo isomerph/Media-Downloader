@@ -67,6 +67,9 @@ from PySide6.QtGui import (
     QShortcut, QKeySequence,
 )
 
+from core.pyenv import repair_lazy_imports
+repair_lazy_imports()
+
 from core.constants import (
     APP_NAME, __version__, URL_SCAN_DEBOUNCE_MS, URL_CACHE_TTL_SECONDS,
     APP_ICON_PATH,

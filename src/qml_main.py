@@ -13,6 +13,9 @@ for _path in (os.path.join(_HERE, "ui"), _HERE):
         sys.path.insert(0, _path)
 
 from bridge.qml_app import run  # noqa: E402
+from core.pyenv import repair_lazy_imports  # noqa: E402
+
+repair_lazy_imports()
 
 if __name__ == "__main__":
     sys.exit(run())
