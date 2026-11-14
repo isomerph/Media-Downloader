@@ -38,3 +38,4 @@ DataDialog 1.0 DataDialog.qml
 AppMenu 1.0 AppMenu.qml
 CommandPalette 1.0 CommandPalette.qml
 AppActionsHost 1.0 AppActionsHost.qml
+Banners 1.0 Banners.qml

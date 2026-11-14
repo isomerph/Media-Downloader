@@ -100,6 +100,11 @@ ApplicationWindow {
         onSearchRequested: { window.pageIndex = 0; downloadPage.focusLink() }
         onMenuRequested: (a) => { appMenu.popup(a, 0, a.height + 6) }
     }
+    Banners {
+        objectName: "banners"
+        x: Theme.navWidth + Theme.floatInset * 2; y: Theme.headerHeight + Theme.floatInset * 2
+        width: Math.min(900, parent.width - x - Theme.floatInset - 8)
+    }
     NowDownloadingDock {
         id: dock
         x: Theme.navWidth + Theme.floatInset * 2
@@ -130,6 +135,7 @@ ApplicationWindow {
     onSheetOpenChanged: if (sheetOpen) ThemeBridge.setContentSeed("#C2603E"); else ThemeBridge.clearContentSeed()
 
     Connections { target: QueueBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: EngineBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: AnalyzeBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: SettingsBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: EditorBridge; function onMessage(text) { toast.show(text) } }

@@ -48,6 +48,13 @@ Item {
         }
     }
     Connections {
+        target: EngineBridge
+        function onLinksReady(text) {
+            if (!root.linkField) return
+            root.linkField.text = (root.linkField.text ? root.linkField.text + "\n" : "") + text
+        }
+    }
+    Connections {
         target: DialogBridge
         function onResult(tag, button, value) {
             if (tag === "reportFormat" && button !== "Cancel" && button !== "") {

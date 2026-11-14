@@ -847,6 +847,164 @@ class AppActionsTests(unittest.TestCase):
         self.assertTrue(dep)
         self.assertIn("Download folder", dep[0][1])
 
+class EngineWiringTests(unittest.TestCase):
+    """The engine hooks the classic window sets at start-up, now wired for the QML app."""
+
+    def setUp(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from application.settings_service import SettingsService
+        from bridge.engine_bridge import EngineBridge
+        from core.queue_manager import QueueManager
+        self.dir = tempfile.mkdtemp()
+        self.manager = QueueManager()
+        self.manager._try_start_next = lambda: None
+        self.service = QueueService(self.manager, self.dir)
+        self.store = {"folder": self.dir}
+        self.settings = SettingsService(lambda: dict(self.store), lambda d: self.store.update(d) or True)
+        self.asked = []
+        outer = self
+
+        class Dialogs:
+            def ask(s, title, text, buttons=None, callback=None, **kw):
+                outer.asked.append((title, text, buttons, callback))
+
+            def info(s, title, text, kind="info"):
+                outer.asked.append((title, text, ["OK"], None))
+        self.engine = EngineBridge(self.service, self.settings, Dialogs())
+        self.engine.install()
+        for t in (self.engine._clip, self.engine._watch, self.engine._save):
+            t.stop()
+        self.msgs = []
+        self.engine.message.connect(self.msgs.append)
+
+    def tearDown(self):
+        self.engine._tick.stop()
+
+    def test_providers_follow_the_saved_settings(self):
+        m = self.manager
+        self.assertIsNone(m.speed_limit_provider(""))
+        self.settings.set_raw("speed_limit", "1 MB/s")
+        self.assertEqual(m.speed_limit_provider("https://example.com/x"), 1024 * 1024)
+        self.settings.set_raw("speed_limit", "Custom")
+        self.settings.set_raw("custom_speed", "1.5M")
+        self.assertEqual(m.speed_limit_provider(""), 1572864)
+        self.settings.set_raw("per_site_speed_limits", {"example.com": 100})
+        self.assertNotEqual(m.speed_limit_provider("https://example.com/x"), 1572864)
+        self.settings.set_raw("stall_timeout_seconds", 45)
+        self.assertEqual(m.stall_timeout_provider(), 45)
+        self.settings.set_raw("post_download_command", "echo hi")
+        self.assertEqual(m.post_download_command_provider(), "echo hi")
+        self.settings.set_raw("post_download_rules", [{"name": "Tidy", "kind": "audio", "action": "convert_audio"}])
+        rules = m.post_download_rules_provider()
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["name"], "Tidy")
+        self.assertEqual(m._current_request_delay("https://nowhere.test/"), (None, None))
+
+    def test_refresh_applies_concurrency_and_per_domain_cap(self):
+        self.settings.set_raw("max_concurrent_downloads", 5)
+        self.settings.set_raw("max_concurrent_per_domain", 3)
+        self.engine.refresh()
+        self.assertEqual(self.manager.max_concurrent_per_domain, 3)
+
+    def test_paused_flag_is_exposed(self):
+        self.assertFalse(self.engine.queuePaused)
+        self.manager.pause_all()
+        self.assertTrue(self.engine.queuePaused)
+        self.engine.resumeAll()
+        self.assertFalse(self.engine.queuePaused)
+
+    def test_completion_countdown_can_be_cancelled(self):
+        self.settings.set_raw("completion_action", "shutdown")
+        self.settings.set_raw("completion_action_delay_seconds", 30)
+        self.engine._on_queue_complete()
+        self.assertIn("shutting down in 30s", self.engine.completionText)
+        self.engine._completion_tick()
+        self.assertIn("29s", self.engine.completionText)
+        self.engine.cancelCompletion()
+        self.assertEqual(self.engine.completionText, "")
+        self.assertEqual(self.msgs[-1], "Automatic action cancelled.")
+
+    def test_no_countdown_when_action_is_none(self):
+        self.settings.set_raw("completion_action", "none")
+        self.engine._on_queue_complete()
+        self.assertEqual(self.engine.completionText, "")
+
+    def test_new_work_cancels_the_countdown(self):
+        self.settings.set_raw("completion_action", "sleep")
+        self.engine._on_queue_complete()
+        self.manager.queue_items["x"] = {"status": "Queued"}
+        self.engine._completion_tick()
+        self.assertEqual(self.engine.completionText, "")
+        self.manager.queue_items.pop("x")
+
+    def test_low_disk_notice_and_dismiss(self):
+        self.engine._on_storage_warning("C:/dl", 123_000_000)
+        self.assertIn("Low disk space", self.engine.lowDiskText)
+        self.engine.dismissLowDisk()
+        self.assertEqual(self.engine.lowDiskText, "")
+
+    def test_storage_warning_notify_is_not_shown_twice(self):
+        self.engine._on_notify("Storage Warning", "low", False)
+        self.assertEqual(self.msgs, [])
+        self.engine._on_notify("Done", "clip", True)
+        self.assertEqual(self.msgs[-1], "Done: clip")
+
+    def test_watch_folder_adds_links_once_per_file_change(self):
+        import os
+        got = []
+        self.engine.linksReady.connect(got.append)
+        watch = os.path.join(self.dir, "watch")
+        os.makedirs(watch)
+        with open(os.path.join(watch, "a.txt"), "w") as fh:
+            fh.write("grab https://example.com/watch?v=1 and https://example.com/watch?v=2.")
+        self.settings.set_raw("watch_folder_enabled", True)
+        self.settings.set_raw("watch_folder_path", watch)
+        self.engine._poll_watch_folder()
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0].splitlines()), 2)
+        self.engine._poll_watch_folder()
+        self.assertEqual(len(got), 1)                      # same file, same mtime: not re-added
+
+    def test_watch_folder_off_or_missing_does_nothing(self):
+        got = []
+        self.engine.linksReady.connect(got.append)
+        self.engine._poll_watch_folder()
+        self.settings.set_raw("watch_folder_enabled", True)
+        self.settings.set_raw("watch_folder_path", self.dir + "/nope")
+        self.engine._poll_watch_folder()
+        self.assertEqual(got, [])
+        self.assertIn("not a folder", self.msgs[-1])
+
+    def test_clipboard_monitor_adds_new_links_only_when_enabled(self):
+        from PySide6.QtWidgets import QApplication
+        got = []
+        self.engine.linksReady.connect(got.append)
+        QApplication.clipboard().setText("https://example.com/watch?v=clip1")
+        self.engine._poll_clipboard()
+        self.assertEqual(got, [])                          # monitor is off
+        self.settings.set_raw("clipboard_monitor", True)
+        self.engine._poll_clipboard()
+        self.assertEqual(got, ["https://example.com/watch?v=clip1"])
+        self.engine._poll_clipboard()
+        self.assertEqual(len(got), 1)                      # unchanged clipboard: nothing new
+
+    def test_saved_queue_is_offered_back(self):
+        from core.queue_manager import QueueManager
+        state = {"items": {"a": {"url": "https://example.com/a", "status": "Queued"}}, "skipped_private": 0}
+        QueueManager.load_saved_state = staticmethod(lambda: state)
+        cleared = []
+        QueueManager.clear_saved_state = staticmethod(lambda: cleared.append(1))
+        try:
+            self.engine.checkSavedState()
+        finally:
+            del QueueManager.load_saved_state
+            del QueueManager.clear_saved_state
+        title, text, buttons, cb = self.asked[-1]
+        self.assertEqual(title, "Resume previous session")
+        self.assertIn("1 download", text)
+        self.assertEqual(buttons, ["No", "Restore"])
+
 
 class ThumbnailStoreTests(unittest.TestCase):
     def test_register_fetch_cache_and_persist(self):
