@@ -15,9 +15,35 @@ from application import analyze_service as az
 
 ROLE_NAMES = ["jobId", "url", "label", "state", "error", "title", "uploader", "site", "thumbnail", "duration",
               "isPlaylist", "playlistCount", "selectedCount", "qualities", "containers", "hasVideo", "media",
-              "quality", "container", "duplicate", "duplicateText", "canOverwrite", "entries", "isSearch"]
+              "quality", "container", "duplicate", "duplicateText", "canOverwrite", "entries", "isSearch", "selector"]
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 MAX_PARALLEL = 3
+
+
+EMBED_TEXT = {
+    "video_webm": "You've chosen WebM as the video container. WebM can't hold an embedded thumbnail.",
+    "video_auto_maybe_webm": "Your container is set to Auto. YouTube's higher-quality streams (VP9 / AV1) merge into "
+                             ".webm, which can't hold an embedded thumbnail. H.264-only sources are fine.",
+    "audio_auto_maybe_webm": "Your audio format is Auto (keep original). Most video sites serve audio in a .webm "
+                             "container, which can't hold an embedded thumbnail.",
+    "audio_wav": "WAV files can't hold an embedded thumbnail.",
+}
+
+
+def _py(value):
+    return value.toVariant() if hasattr(value, "toVariant") else value
+
+
+def _apply(choice: Dict[str, Any], tweak: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(choice)
+    for k, v in (tweak or {}).items():
+        if k == "overrides":
+            out["overrides"] = {**out.get("overrides", {}), **v}
+        elif k == "container" and out.get("media") != "video":
+            continue
+        else:
+            out[k] = v
+    return out
 
 
 def split_input(text: str) -> List[Dict[str, str]]:
@@ -91,7 +117,7 @@ class JobModel(QAbstractListModel):
 
 def _blank(job_id: str, url: str, label: str, media: str, is_search: bool) -> Dict[str, Any]:
     row = {n: "" for n in ROLE_NAMES}
-    row.update(jobId=job_id, url=url, label=label, state="analyzing", media=media, quality="Best", container="Auto",
+    row.update(selector="", jobId=job_id, url=url, label=label, state="analyzing", media=media, quality="Best", container="Auto",
                isPlaylist=False, playlistCount=0, selectedCount=0, qualities=[], containers=[], hasVideo=True,
                duplicate=False, canOverwrite=False, entries=[], isSearch=is_search)
     return row
@@ -103,9 +129,12 @@ class AnalyzeBridge(QObject):
     added = Signal(int)                       # number of items queued
     _done = Signal(str, dict)                 # worker thread -> GUI thread (job id, raw result)
 
-    def __init__(self, analyzer: Optional[az.AnalyzeService] = None, queue_service=None, parent=None):
+    def __init__(self, analyzer: Optional[az.AnalyzeService] = None, queue_service=None, settings_service=None, parent=None):
         super().__init__(parent)
-        self._analyzer, self._queue = analyzer, queue_service
+        self._analyzer, self._queue, self._settings = analyzer, queue_service, settings_service
+        self.dialogs = None
+        self._overrides: Dict[str, Any] = {}
+        self._selectors: Dict[str, str] = {}
         self._jobs = JobModel(self)
         self._raw: Dict[str, Dict[str, Any]] = {}
         self._seq = 0
@@ -113,6 +142,139 @@ class AnalyzeBridge(QObject):
         # per-download defaults for the links on this page (never written to the global settings)
         self._media, self._quality, self._container, self._folder = "video", "Best", "Auto", ""
         self._done.connect(self._on_done, Qt.QueuedConnection)
+
+    # ---- per-download options (overrides of the saved settings; never written back) ----------------------
+    @Property("QVariantList", constant=True)
+    def overrideSpecs(self):  # noqa: N802
+        return self._settings.override_specs() if self._settings else []
+
+    @Property("QVariantMap", notify=changed)
+    def overrides(self):
+        return dict(self._overrides)
+
+    @Property(int, notify=changed)
+    def overrideCount(self) -> int:  # noqa: N802
+        return len(self._overrides)
+
+    @Property("QVariantMap", notify=changed)
+    def effective(self):
+        return self._settings.effective(self._overrides) if self._settings else {}
+
+    @Slot(str, "QVariant")
+    def setOverride(self, key: str, value) -> None:  # noqa: N802
+        if self._settings is None:
+            return
+        result = self._settings.validate_override(key, _py(value))
+        if not result["ok"]:
+            self.message.emit(result["error"])
+            return
+        if result["value"] == self._settings.values().get(key):
+            self._overrides.pop(key, None)       # same as the saved value: not an override
+        else:
+            self._overrides[key] = result["value"]
+        self.changed.emit()
+
+    @Slot(str)
+    def resetOverride(self, key: str) -> None:  # noqa: N802
+        self._overrides.pop(key, None)
+        self.changed.emit()
+
+    @Slot()
+    def resetOverrides(self) -> None:  # noqa: N802
+        self._overrides.clear()
+        self.changed.emit()
+
+    # ---- link info, format explorer, URL tools -------------------------------------------------------------
+    @Slot(str, result="QVariantMap")
+    def linkInfo(self, job_id: str):  # noqa: N802
+        from application.link_inspect import link_info
+        raw = self._raw.get(job_id)
+        return link_info(self._row(job_id).get("url", ""), raw) if raw else {}
+
+    @Slot(str, result="QVariantList")
+    def formatRows(self, job_id: str):  # noqa: N802
+        from application.link_inspect import explorer_rows
+        raw = self._raw.get(job_id)
+        return explorer_rows(raw) if raw else []
+
+    @Slot(str, str)
+    def setSelector(self, job_id: str, selector: str) -> None:  # noqa: N802
+        """Use one exact format for this link (from the format explorer); empty clears it."""
+        if job_id in self._raw:
+            self._selectors[job_id] = selector
+            self._jobs.update(job_id, selector=selector)
+            self.changed.emit()
+
+    @Slot(str, result=str)
+    def selectorFor(self, job_id: str) -> str:  # noqa: N802
+        return self._selectors.get(job_id, "")
+
+    @Slot(str, result=str)
+    def cleanLinks(self, text: str) -> str:  # noqa: N802
+        """Normalise, de-duplicate and rule-check a pasted list. Returns the cleaned text (one link per line)."""
+        from core import persistence, url_ops
+        res = url_ops.clean_url_list(text, persistence.load_url_rules())
+        self.message.emit(f"Kept {len(res['kept'])} of {res['total_candidates']} links"
+                          + (f" ({res['blocked']} blocked or invalid, {res['removed'] - res['blocked']} duplicates)"
+                             if res["removed"] else ""))
+        return "\n".join(res["kept"])
+
+    @Slot(str, result=str)
+    def readLinksFile(self, file_url: str) -> str:  # noqa: N802
+        """Text of a .txt/.csv file of links (a file:// URL or a path); links are picked out when analysed."""
+        path = QUrl(file_url).toLocalFile() or file_url
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                return fh.read()
+        except OSError as exc:
+            self.message.emit(f"Couldn't read that file: {exc.strerror or exc}")
+            return ""
+
+    @Slot(str, result="QVariantMap")
+    def previewLinks(self, text: str):  # noqa: N802
+        """What would be analysed: kept links plus counts, without starting anything."""
+        from core import persistence, url_ops
+        res = url_ops.clean_url_list(text, persistence.load_url_rules())
+        return {"kept": res["kept"], "total": res["total_candidates"], "blocked": res["blocked"], "removed": res["removed"]}
+
+    # ---- thumbnail embedding vs. container (asks once, can remember the answer) ---------------------------
+    def _embed_gate(self, media: str, container: str, proceed) -> None:
+        """``proceed(tweak)``: tweak is a dict of changes for this batch ({} = none); not called on cancel."""
+        if self._settings is None:
+            return proceed({})
+        from core import download_service as ds
+        eff = self._settings.effective(self._overrides)
+        action, reason = ds.check_thumbnail_embed_compatibility(
+            embed_thumb=bool(eff.get("embed_thumb_in_file")), media_type=media,
+            container=container or "Auto", audio_format=str(eff.get("audio_format") or "Auto"),
+            saved_choice=str(self._settings.raw("thumbnail_webm_choice", "") or ""))
+        if action == "ok":
+            return proceed({})
+        if action == "use_mkv":
+            return proceed(self._tweak("mkv", media))
+        if action == "skip_embed":
+            return proceed(self._tweak("skip", media))
+        if self.dialogs is None:
+            return proceed({})
+        text = EMBED_TEXT.get(reason, "The chosen format can't hold an embedded thumbnail.")
+        mkv = "Switch to MKV and embed" if media == "video" else "Switch to Opus and embed"
+        buttons = ["Cancel", "Skip embedding", mkv, "Skip always", "Switch always"]
+        def answered(button, _v):
+            if button not in buttons[1:]:
+                return
+            choice = "skip" if "kip" in button else "mkv"
+            if button.endswith("always") and self._settings is not None:
+                self._settings.set_raw("thumbnail_webm_choice", choice)
+            proceed(self._tweak(choice, media))
+        self.dialogs.ask("Thumbnail embedding not supported",
+                         text + "\n\nSwitching is a lossless remux (no re-encoding). Skipping writes the thumbnail "
+                         "next to the file instead.", buttons, answered)
+
+    @staticmethod
+    def _tweak(choice: str, media: str) -> Dict[str, Any]:
+        if choice == "skip":
+            return {"overrides": {"embed_thumb_in_file": False}}
+        return {"container": "MKV"} if media == "video" else {"overrides": {"audio_format": "Opus"}}
 
     # ---- model + counters -----------------------------------------------------------------------------
     @Property(QObject, constant=True)
@@ -335,7 +497,8 @@ class AnalyzeBridge(QObject):
         video = row["media"] == "video"
         return {"url": row["url"], "media": row["media"], "quality": row["quality"] if video else None,
                 "container": row["container"] if video else None, "duplicate": duplicate,
-                "indexes": [e["index"] for e in row["entries"] if e["checked"]], "folder": self._folder}
+                "indexes": [e["index"] for e in row["entries"] if e["checked"]], "folder": self._folder,
+                "overrides": dict(self._overrides), "selector": self._selectors.get(job_id) or None}
 
     def _refresh_dup(self, job_id: str) -> None:
         raw = self._raw.get(job_id)
@@ -360,7 +523,21 @@ class AnalyzeBridge(QObject):
         if row["isPlaylist"] and not any(e["checked"] for e in row["entries"]):
             self.message.emit("Select at least one item.")
             return False
-        result = self._queue.add_analyzed(raw, self._choice(job_id, duplicate))
+        done: Dict[str, Any] = {}
+
+        def go(tweak):
+            done["r"] = self._finish(job_id, duplicate, _apply(self._choice(job_id, duplicate), tweak))
+        if duplicate == "skip":
+            go({})
+        else:
+            self._embed_gate(row["media"], row["container"], go)
+        return bool(done.get("r", False))
+
+    def _finish(self, job_id: str, duplicate: str, choice: Dict[str, Any]) -> bool:
+        raw = self._raw.get(job_id)
+        if raw is None or self._queue is None:
+            return False
+        result = self._queue.add_analyzed(raw, choice)
         if result["added"]:
             n = result["added"]
             self.message.emit("Added 1 item to the queue" if n == 1 else f"Added {n} items to the queue")
@@ -376,12 +553,22 @@ class AnalyzeBridge(QObject):
     @Slot(result=int)
     def addAll(self) -> int:  # noqa: N802
         """Queue every ready link that isn't a duplicate (duplicates and empty playlists stay for a decision)."""
+        ready = [dict(r) for r in self._jobs.rows if r["state"] == "ready"]
+        if not ready:
+            return 0
+        box: Dict[str, Any] = {}
+        self._embed_gate(self._media, self._container, lambda tw: box.update(t=tw))
+        if "t" not in box:                       # the question is open; the user presses Add all again after it
+            return 0
+        return self._add_all(ready, box["t"])
+
+    def _add_all(self, ready, tweak) -> int:
         total = kept = 0
-        for row in [dict(r) for r in self._jobs.rows if r["state"] == "ready"]:
+        for row in ready:
             if row["duplicate"] or (row["isPlaylist"] and not any(e["checked"] for e in row["entries"])):
                 kept += 1
                 continue
-            result = self._queue.add_analyzed(self._raw[row["jobId"]], self._choice(row["jobId"])) if self._queue else {"added": 0}
+            result = self._queue.add_analyzed(self._raw[row["jobId"]], _apply(self._choice(row["jobId"]), tweak)) if self._queue else {"added": 0}
             if result.get("added"):
                 total += result["added"]
                 self.dismiss(row["jobId"])
@@ -396,6 +583,7 @@ class AnalyzeBridge(QObject):
     @Slot(str)
     def dismiss(self, job_id: str) -> None:
         self._raw.pop(job_id, None)
+        self._selectors.pop(job_id, None)
         self._jobs.remove(job_id)
         self.changed.emit()
 

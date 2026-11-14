@@ -18,6 +18,8 @@ PageBase {
         if (AnalyzeBridge.addLinks(urlField.text) > 0) urlField.clear()
     }
 
+    FileDialog { id: linksFile; nameFilters: [qsTr("Text files (*.txt *.csv *.list)"), qsTr("All files (*)")]
+                 onAccepted: { var s = AnalyzeBridge.readLinksFile(selectedFile.toString()); if (s) urlField.text = (urlField.text ? urlField.text + "\n" : "") + s } }
     FolderDialog { id: folderDialog; onAccepted: AnalyzeBridge.setSaveFolderUrl(selectedFolder.toString()) }
 
     // ---- hero: one box for links (or a search) -----------------------------------------------------
@@ -68,6 +70,15 @@ PageBase {
                     }
                 }
             }
+            Flow {
+                Layout.fillWidth: true; spacing: 8
+                GlassButton { objectName: "pasteLinks"; text: qsTr("Paste"); iconName: "copy"; variant: "tonal"; onClicked: urlField.paste() }
+                GlassButton { objectName: "analyzeLinks"; text: qsTr("Analyze"); iconName: "search"; onClicked: page.submit() }
+                GlassButton { objectName: "cleanLinks"; text: qsTr("Clean list"); variant: "tonal"; enabled: urlField.text.length > 0
+                              onClicked: urlField.text = AnalyzeBridge.cleanLinks(urlField.text) }
+                GlassButton { objectName: "openLinksFile"; text: qsTr("Open links file…"); variant: "tonal"; onClicked: linksFile.open() }
+                GlassButton { text: qsTr("Clear"); variant: "text"; enabled: urlField.text.length > 0; onClicked: urlField.clear() }
+            }
         }
     }
 
@@ -106,6 +117,8 @@ PageBase {
             }
         }
     }
+
+    DownloadOptionsPanel { objectName: "optionsPanel" }
 
     // ---- links: one card each ----------------------------------------------------------------------
     RowLayout {

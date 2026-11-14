@@ -5,6 +5,7 @@ builders in ``core.download_service``. That keeps behaviour identical to the cla
 cookies, archive, subtitles, thumbnails, SponsorBlock, clip, sidecar files, raw options...). Replace the
 hidden panel with a pure settings object later without changing callers.
 """
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
@@ -47,6 +48,24 @@ class PanelOptions:
     def reload(self, settings: Dict[str, Any]) -> None:
         self.settings = dict(settings)
         self.panel.apply_settings(self.settings)
+
+    @contextmanager
+    def overriding(self, overrides: Optional[Dict[str, Any]]):
+        """Apply per-download overrides to the panel and settings for the duration of one enqueue, then
+        restore the saved ones. Nothing here is written to the saved settings."""
+        if not overrides:
+            yield
+            return
+        saved = self.settings
+        merged = dict(saved)
+        merged.update(overrides)
+        self.settings = merged
+        self.panel.apply_settings(merged)
+        try:
+            yield
+        finally:
+            self.settings = saved
+            self.panel.apply_settings(saved)
 
     def retry_policy(self) -> dict:
         return self.panel.retry_policy()

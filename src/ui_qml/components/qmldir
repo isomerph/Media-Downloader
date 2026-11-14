@@ -33,3 +33,5 @@ SettingControl 1.0 SettingControl.qml
 SettingRow 1.0 SettingRow.qml
 EditorDialog 1.0 EditorDialog.qml
 MessageHost 1.0 MessageHost.qml
+DownloadOptionsPanel 1.0 DownloadOptionsPanel.qml
+DataDialog 1.0 DataDialog.qml

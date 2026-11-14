@@ -284,6 +284,14 @@ class QueueService:
         return folder
 
     def add_analyzed(self, raw: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
+        """Queue what the user picked; ``choice["overrides"]`` are per-download settings (not saved)."""
+        src = self.options_source
+        if src is None or not hasattr(src, "overriding"):
+            return self._add_analyzed(raw, choice)
+        with src.overriding(choice.get("overrides")):
+            return self._add_analyzed(raw, choice)
+
+    def _add_analyzed(self, raw: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
         """Queue what the user picked after analysing. ``choice``: url, media, quality, container,
         duplicate ("download" | "skip" | "anyway" | "overwrite"), indexes (playlist positions).
         Returns {"ok", "added", "skipped", "error"}."""
@@ -346,7 +354,8 @@ class QueueService:
                 outtmpl, reserved = self.manager.reserve_unique_title(
                     folder, base, title, src.avoid_overwrite() or action == "anyway")
             built = src.build(url, media=media, quality=quality, container=container, folder=folder,
-                              outtmpl=outtmpl, website=raw.get("website"), audio_formats=audio_formats)
+                              outtmpl=outtmpl, website=raw.get("website"), audio_formats=audio_formats,
+                              selector=choice.get("selector"))
             if action == "overwrite":
                 built["options"]["overwrites"] = True
                 built["options"]["continuedl"] = False

@@ -129,6 +129,27 @@ class QmlShellTests(unittest.TestCase):
         self.assertTrue(self.loaded, "\n".join(self.qml.warnings))
         self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
 
+    def test_download_options_panel_lists_every_per_download_setting(self):
+        window = self.qml.window
+        window.setProperty("pageIndex", 0)
+        self._wait(400)
+        panel = window.findChild(QObject, "optionsPanel")
+        self.assertIsNotNone(panel)
+        keys = list(panel.property("visibleKeys").toVariant()) if hasattr(panel.property("visibleKeys"), "toVariant") \
+            else list(panel.property("visibleKeys"))
+        for k in ("container", "embed_thumb_in_file", "download_subs", "sponsorblock", "clip_enabled", "max_retries",
+                  "proxy", "cookie_source", "auto_verify_enabled", "categorize_enabled", "filename_format"):
+            self.assertIn(k, keys)
+        self.assertNotIn("theme_mode", keys)
+        self.qml.analyze.setOverride("proxy", "http://127.0.0.1:65000")
+        self._wait(100)
+        self.assertEqual(self.qml.analyze.overrideCount, 1)
+        panel.setProperty("expanded", True)
+        self._wait(200)
+        self.assertTrue(panel.property("expanded"))
+        self.qml.analyze.resetOverrides()
+        self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
+
     def _wait(self, ms=450):
         from PySide6.QtCore import QEventLoop, QTimer
         loop = QEventLoop()
@@ -518,6 +539,133 @@ class AnalyzeFlowTests(unittest.TestCase):
         self.assertEqual(b.addLinks("https://example.com/x"), 0)
         self.assertFalse(b.confirm("j1", "download"))
         self.assertEqual(len(seen), 1)
+
+class DownloadParityTests(AnalyzeFlowTests):
+    """Per-download options, thumbnail-embed prompt, link info, format explorer and URL tools."""
+
+    def setUp(self):
+        super().setUp()
+        from application.settings_service import SettingsService
+        self.store = {"folder": self.folder}
+        self.settings = SettingsService(lambda: dict(self.store), lambda d: self.store.update(d) or True)
+        self.bridge = type(self.bridge)(self.bridge._analyzer, self.svc, self.settings)
+        self.asked = []
+
+        class Dialogs:
+            def ask(s, title, text, buttons, callback=None, **kw):
+                self.asked.append((title, buttons, callback))
+        self.bridge.dialogs = Dialogs()
+
+    def _queued(self):
+        return [self.manager.queue_items[i] for i in self.manager.queue_items] if isinstance(
+            self.manager.queue_items, dict) else list(self.manager.queue_items)
+
+    def _opts(self):
+        item = self._queued()[-1]
+        return item.get("options") if isinstance(item, dict) else getattr(item, "options")
+
+    def test_override_reaches_the_download_but_not_saved_settings(self):
+        self._add("https://example.com/watch?v=vid1")
+        self.bridge.setOverride("max_retries", 9)
+        self.bridge.setOverride("proxy", "http://127.0.0.1:9")
+        self.assertEqual(self.bridge.overrideCount, 2)
+        self.assertEqual(self.bridge.effective["max_retries"], 9)
+        self.assertTrue(self.bridge.confirm(self._job()["jobId"], "download"))
+        self.assertEqual(self._opts().get("proxy"), "http://127.0.0.1:9")
+        self.assertEqual(self._queued()[-1]["retry_policy"]["max_retries"], 9)
+        self.assertNotEqual(self.settings.values()["max_retries"], 9)       # not saved
+        self.assertNotEqual(self.svc.options_source.settings.get("max_retries"), 9)  # panel restored
+
+    def test_override_equal_to_saved_value_is_not_an_override(self):
+        saved = self.settings.values()["max_retries"]
+        self.bridge.setOverride("max_retries", saved)
+        self.assertEqual(self.bridge.overrideCount, 0)
+
+    def test_bad_and_global_only_overrides_are_refused(self):
+        msgs = []
+        self.bridge.message.connect(msgs.append)
+        self.bridge.setOverride("max_retries", "abc")
+        self.bridge.setOverride("theme_mode", "dark")
+        self.assertEqual(self.bridge.overrideCount, 0)
+        self.assertEqual(len(msgs), 2)
+
+    def test_reset_override(self):
+        self.bridge.setOverride("max_retries", 7)
+        self.bridge.setOverride("proxy", "http://127.0.0.1:1")
+        self.bridge.resetOverride("max_retries")
+        self.assertEqual(list(self.bridge.overrides), ["proxy"])
+        self.bridge.resetOverrides()
+        self.assertEqual(self.bridge.overrideCount, 0)
+
+    def test_override_panel_lists_only_per_download_settings(self):
+        keys = {s["key"] for s in self.bridge.overrideSpecs}
+        self.assertIn("embed_thumb_in_file", keys)
+        self.assertIn("sub_lang", keys)
+        self.assertNotIn("theme_mode", keys)
+        self.assertNotIn("clipboard_monitor", keys)
+
+    def test_thumbnail_embed_asks_then_applies_choice(self):
+        self._add("https://example.com/watch?v=vid1")
+        self.bridge.setOverride("embed_thumb_in_file", True)
+        self.bridge.setContainer(self._job()["jobId"], "WebM")
+        self.assertFalse(self.bridge.confirm(self._job()["jobId"], "download"))   # waiting for the answer
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self._queued(), [])
+        self.asked[0][2]("Skip embedding", "")
+        self.assertEqual(len(self._queued()), 1)
+        self.assertFalse(any(p.get("key") == "EmbedThumbnail" for p in self._opts().get("postprocessors", [])))
+
+    def test_thumbnail_embed_cancel_queues_nothing(self):
+        self._add("https://example.com/watch?v=vid1")
+        self.bridge.setOverride("embed_thumb_in_file", True)
+        self.bridge.setContainer(self._job()["jobId"], "WebM")
+        self.bridge.confirm(self._job()["jobId"], "download")
+        self.asked[0][2]("Cancel", "")
+        self.assertEqual(self._queued(), [])
+        self.assertEqual(self.bridge.count, 1)       # the card stays
+
+    def test_thumbnail_embed_remembered_choice_skips_the_question(self):
+        self.settings.set_raw("thumbnail_webm_choice", "skip")
+        self._add("https://example.com/watch?v=vid1")
+        self.bridge.setOverride("embed_thumb_in_file", True)
+        self.bridge.setContainer(self._job()["jobId"], "WebM")
+        self.assertTrue(self.bridge.confirm(self._job()["jobId"], "download"))
+        self.assertEqual(self.asked, [])
+
+    def test_link_info_has_every_tab(self):
+        self._add("https://example.com/watch?v=vid1")
+        info = self.bridge.linkInfo(self._job()["jobId"])
+        self.assertEqual(info["title"], "Nice clip")
+        self.assertEqual(len(info["formats"]), 3)
+        self.assertEqual(info["audio"][0]["codec"], "mp4a")
+        self.assertEqual(info["subtitles"], ["en"])
+        self.assertIn("Chan", info["meta"])
+
+    def test_format_explorer_pick_becomes_the_selector(self):
+        self._add("https://example.com/watch?v=vid1")
+        jid = self._job()["jobId"]
+        rows = self.bridge.formatRows(jid)
+        v1 = next(r for r in rows if r["id"] == "v1")
+        self.assertEqual(v1["selector"], "v1+bestaudio/best")
+        self.bridge.setSelector(jid, v1["selector"])
+        self.assertEqual(self._job()["selector"], "v1+bestaudio/best")
+        self.assertTrue(self.bridge.confirm(jid, "download"))
+        self.assertIn("v1", self._opts()["format"])
+
+    def test_clean_links_dedupes_and_reports(self):
+        msgs = []
+        self.bridge.message.connect(msgs.append)
+        out = self.bridge.cleanLinks("https://example.com/a\nhttps://example.com/a\nnot a link\nhttps://example.com/b")
+        self.assertEqual(out.splitlines(), ["https://example.com/a", "https://example.com/b"])
+        self.assertTrue(msgs and msgs[-1].startswith("Kept 2"))
+
+    def test_links_file_is_read(self):
+        import os
+        path = os.path.join(self.folder, "links.txt")
+        with open(path, "w") as fh:
+            fh.write("https://example.com/a\n")
+        self.assertIn("example.com/a", self.bridge.readLinksFile(path))
+        self.assertEqual(self.bridge.readLinksFile(os.path.join(self.folder, "nope.txt")), "")
 
 
 class ThumbnailStoreTests(unittest.TestCase):

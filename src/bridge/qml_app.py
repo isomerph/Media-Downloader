@@ -34,11 +34,12 @@ class QmlApp:
         self.accessibility = accessibility or AccessibilityBridge(motion_mode, poll_ms=poll_accessibility_ms)
         self.queue = QueueBridge(queue_service)
         self.history = HistoryBridge(history_service, thumbs=thumbs)
-        self.analyze = AnalyzeBridge(analyze_service, queue_service)
+        self.analyze = AnalyzeBridge(analyze_service, queue_service, settings_service)
         self.settings = SettingsBridge(settings_service)
         self.editors = EditorBridge(editor_registry)
         self.dialogs = DialogBridge()
         self.queue.dialogs = self.dialogs
+        self.analyze.dialogs = self.dialogs
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:

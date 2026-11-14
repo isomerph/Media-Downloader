@@ -164,6 +164,10 @@ Rectangle {
             }
         }
 
+        Text { Layout.fillWidth: true; visible: root.ready && (job.selector || "") !== ""; wrapMode: Text.Wrap
+               text: qsTr("Using exact format: %1").arg(job.selector || "")
+               font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.primary }
+
         // ---- actions ----------------------------------------------------------------------------
         Flow {
             Layout.fillWidth: true; spacing: 8; visible: root.ready
@@ -172,7 +176,11 @@ Rectangle {
                           onClicked: AnalyzeBridge.confirm(root.jid, "download") }
             GlassButton { objectName: "linkSkip"; visible: job.duplicate; text: qsTr("Skip"); variant: "tonal"; onClicked: AnalyzeBridge.confirm(root.jid, "skip") }
             GlassButton { objectName: "linkAnyway"; visible: job.duplicate; text: qsTr("Add anyway"); iconName: "add"; onClicked: AnalyzeBridge.confirm(root.jid, "anyway") }
+            GlassButton { objectName: "linkInfo"; text: qsTr("More info"); iconName: "info"; variant: "text"; onClicked: dataDialog.open_info(root.jid) }
+            GlassButton { objectName: "linkFormats"; visible: job.media === "video"; text: qsTr("Explore formats"); iconName: "list"
+                          variant: "text"; onClicked: dataDialog.open_explore(root.jid) }
             GlassButton { visible: job.duplicate && job.canOverwrite; text: qsTr("Overwrite"); variant: "outline"; onClicked: AnalyzeBridge.confirm(root.jid, "overwrite") }
         }
     }
+    DataDialog { id: dataDialog }
 }

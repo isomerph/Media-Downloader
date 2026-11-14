@@ -186,6 +186,33 @@ class SettingsService:
             out.append(item)
         return out
 
+    # ---- per-download overrides (same settings, applied to one batch without saving them)
+    OVERRIDE_GROUPS = ("Quality and files", "Reliability", "Network", "Verification", "Organisation")
+    OVERRIDE_EXTRA = ("folder_structure", "filename_format", "custom_filename_template")
+
+    def override_specs(self) -> List[Dict[str, Any]]:
+        return [s for s in self.specs() if s["group"] in self.OVERRIDE_GROUPS or s["key"] in self.OVERRIDE_EXTRA]
+
+    def validate_override(self, key: str, value: Any) -> Dict[str, Any]:
+        """Check one override like ``set`` does, without saving. Returns {"ok", "value", "error"}."""
+        from core.persistence import validate_settings
+        spec = _BY_KEY.get(key)
+        if spec is None or not (spec["group"] in self.OVERRIDE_GROUPS or key in self.OVERRIDE_EXTRA):
+            return {"ok": False, "value": None, "error": "This option can't be changed per download."}
+        try:
+            value = self._coerce(spec, value)
+        except (ValueError, TypeError):
+            return {"ok": False, "value": self.values().get(key), "error": "Enter a valid value."}
+        candidate = dict(self.settings)
+        candidate[key] = value
+        return {"ok": True, "value": validate_settings(candidate, base=self.settings).get(key), "error": ""}
+
+    def effective(self, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Saved values with ``overrides`` laid on top."""
+        out = dict(self.values())
+        out.update(overrides or {})
+        return out
+
     def values(self) -> Dict[str, Any]:
         from core.persistence import validate_settings
         full = validate_settings(self.settings, base=self.settings)
