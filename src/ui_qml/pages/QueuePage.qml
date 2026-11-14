@@ -17,6 +17,20 @@ PageBase {
                  { label: qsTr("Done"), value: "done" }, { label: qsTr("Failed"), value: "failed" } ]
         onActivated: (value) => { current = value; QueueBridge.setFilter(value) }
     }
+    SearchField {
+        objectName: "queueSearch"; Layout.fillWidth: true
+        placeholderText: qsTr("Search the queue")
+        onTextChanged: QueueBridge.setSearch(text)
+    }
+    Flow {
+        Layout.fillWidth: true; spacing: 8
+        visible: QueueBridge.failedCount > 0 || QueueBridge.doneCount > 0
+        GlassButton { objectName: "retryFailed"; visible: QueueBridge.failedCount > 0; variant: "tonal"; iconName: "refresh"
+                      text: qsTr("Retry failed"); onClicked: QueueBridge.retryFailed() }
+        GlassButton { objectName: "removeFailed"; visible: QueueBridge.failedCount > 0; variant: "tonal"; iconName: "trash"
+                      text: qsTr("Remove failed"); onClicked: QueueBridge.removeFailed() }
+        GlassButton { objectName: "clearCompleted"; variant: "text"; text: qsTr("Clear finished"); onClicked: QueueBridge.clearCompleted() }
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: QueueBridge.activeCount + QueueBridge.queuedCount > 0
@@ -35,6 +49,7 @@ PageBase {
             title: model.title
             subtitle: model.status === "failed" && model.error !== "" ? model.error : model.subtitle
             status: model.status
+            thumb: model.thumb
             progress: model.progress
             speedText: model.speedText
             etaText: model.etaText
@@ -46,6 +61,7 @@ PageBase {
                 else if (action === "retry") QueueBridge.retry(itemId)
                 else if (action === "cancel") QueueBridge.cancel(itemId)
                 else if (action === "remove") QueueBridge.remove(itemId)
+                else QueueBridge.act(itemId, action)
             }
         }
     }

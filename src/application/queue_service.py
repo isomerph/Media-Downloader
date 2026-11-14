@@ -4,6 +4,7 @@ The QML bridge (and, later, the widget UI) talk to this instead of reaching into
 ``queue_items`` dictionaries, so the status vocabulary, the row shape and the
 "simple download" option building live in one tested place.
 """
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -64,6 +65,7 @@ def row_for(item_id: str, item: Dict[str, Any]) -> Dict[str, Any]:
     if key == "failed" and item.get("error"):
         subtitle_bits = [str(item["error"]).splitlines()[0][:120]]
     return {
+        "thumb": "",
         "itemId": item_id,
         "title": item.get("title") or item.get("url") or item_id,
         "subtitle": "  ·  ".join(subtitle_bits),
@@ -115,15 +117,34 @@ class QueueService:
         self.history_lookup = history_lookup or (lambda: [])
         #: optional object with build(url, preset) -> dict (see application.download_options.PanelOptions)
         self.options_source = options_source
+        try:                                   # Python 3.15 lazy-import placeholders break yt-dlp's HLS/DASH downloads
+            from core.pyenv import repair_lazy_imports
+            repair_lazy_imports()
+        except Exception:  # noqa: BLE001
+            pass
         self.default_folder = Path(default_folder) if default_folder else Path.home() / "Downloads"
+        #: optional application.thumbnails.ThumbnailStore
+        self.thumbs = None
 
     # ---- reads -------------------------------------------------------------------------------
     def row(self, item_id: str) -> Optional[Dict[str, Any]]:
         item = self.manager.get_item(item_id)
-        return row_for(item_id, item) if item is not None else None
+        return self._with_thumb(row_for(item_id, item), item) if item is not None else None
 
     def rows(self) -> List[Dict[str, Any]]:
-        return [row_for(i, it) for i, it in list(self.manager.queue_items.items())]
+        return [self._with_thumb(row_for(i, it), it) for i, it in list(self.manager.queue_items.items())]
+
+    def _with_thumb(self, row: Dict[str, Any], item: Dict[str, Any]) -> Dict[str, Any]:
+        if self.thumbs is not None:
+            path = self.thumbs.local(item.get("url") or "", item.get("video_id"))
+            if path:
+                from PySide6.QtCore import QUrl  # local import keeps this module Qt-free at import time
+                row["thumb"] = QUrl.fromLocalFile(path).toString()
+        return row
+
+    def _remember_thumb(self, url: str, video_id, remote: str) -> None:
+        if self.thumbs is not None and remote:
+            self.thumbs.register(url, video_id, remote)
 
     def summary(self) -> Dict[str, Any]:
         counts = {"active": 0, "queued": 0, "paused": 0, "done": 0, "failed": 0}
@@ -143,7 +164,17 @@ class QueueService:
                 if row["status"] in ("paused", "queued"):
                     now = row
                     break
-        return {**counts, "now": now}
+        rows = self.rows()
+        live = [r for r in rows if r["status"] in ("downloading", "queued", "paused", "done")]
+        overall = sum(r["progress"] if r["status"] != "done" else 1.0 for r in live) / len(live) if live else 0.0
+        speed = 0.0
+        for it in list(self.manager.queue_items.values()):
+            try:
+                if (it.get("status") or "").lower().startswith("download"):
+                    speed += float(it.get("speed") or 0)
+            except (TypeError, ValueError):
+                pass
+        return {**counts, "now": now, "overall": overall, "speedText": format_speed(speed) if speed else ""}
 
     # ---- actions (all swallow manager errors and report them as text) --------------------------
     def _do(self, fn, *args) -> str:
@@ -160,6 +191,38 @@ class QueueService:
     def remove(self, item_id: str) -> str: return self._do(self.manager.remove_item, item_id)
     def pause_all(self) -> str: return self._do(self.manager.pause_all)
     def resume_all(self) -> str: return self._do(self.manager.resume_all)
+    def retry_failed(self) -> str: return self._do(self.manager.retry_all_failed)
+    def move(self, item_id: str, direction: str) -> str: return self._do(self.manager.move_item, item_id, direction)
+    def set_priority(self, item_id: str, level: str) -> str: return self._do(self.manager.set_item_priority, item_id, level)
+    def restart(self, item_id: str) -> str: return self._do(self.manager.restart_item, item_id)
+    def delete_file(self, item_id: str) -> str: return self._do(self.manager.delete_downloaded_file, item_id)
+
+    def item(self, item_id: str) -> Optional[Dict[str, Any]]:
+        return self.manager.get_item(item_id)
+
+    def remove_many(self, *statuses: str) -> int:
+        ids = list(self.manager.ids_with_status(*statuses))
+        for i in ids:
+            self._do(self.manager.remove_item, i)
+        return len(ids)
+
+    def remove_failed(self) -> int: return self.remove_many("Failed", "Canceled")
+    def clear_completed(self) -> int: return self.remove_many("Done", "Failed", "Canceled")
+
+    def open_path(self, item_id: str, what: str) -> str:
+        """what: file | folder. Returns an error text ('' when fine)."""
+        item = self.manager.get_item(item_id) or {}
+        try:
+            from core.utils import open_file, open_folder
+            if what == "file" and item.get("file_path") and os.path.isfile(item["file_path"]):
+                open_file(item["file_path"])
+            elif item.get("folder"):
+                open_folder(item["folder"])
+            else:
+                return "Nothing to open yet."
+        except Exception as exc:  # noqa: BLE001
+            return str(exc) or exc.__class__.__name__
+        return ""
 
     def toggle(self, item_id: str) -> str:
         row = self.row(item_id)
@@ -204,6 +267,22 @@ class QueueService:
         return duplicate_report(self.manager, self.history_lookup(), url, raw.get("video_id"), title,
                                 folder, src.outtmpl())
 
+    @staticmethod
+    def _override_folder(choice: Dict[str, Any], playlist_title: str = "") -> Optional[Path]:
+        """Per-download "Save to" folder chosen on the Download page (never changes the global default)."""
+        base = (choice.get("folder") or "").strip()
+        if not base:
+            return None
+        folder = Path(base)
+        if playlist_title:
+            safe = "".join(c for c in playlist_title if c not in '<>:"/\\|?*').strip(" .") or "Playlist"
+            folder = folder / safe
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        return folder
+
     def add_analyzed(self, raw: Dict[str, Any], choice: Dict[str, Any]) -> Dict[str, Any]:
         """Queue what the user picked after analysing. ``choice``: url, media, quality, container,
         duplicate ("download" | "skip" | "anyway" | "overwrite"), indexes (playlist positions).
@@ -224,7 +303,8 @@ class QueueService:
                 entries = raw.get("entries") or []
                 info = raw.get("info") or {}
                 playlist_title = info.get("title") or "Playlist"
-                folder = src.folder_for(url, media, raw.get("website"), playlist_title=playlist_title)
+                folder = self._override_folder(choice, playlist_title) or src.folder_for(
+                    url, media, raw.get("website"), playlist_title=playlist_title)
                 group_id = self.manager.new_group_id()
                 for pos in sorted(set(int(i) for i in choice.get("indexes") or [])):
                     if not (0 <= pos < len(entries)):
@@ -247,6 +327,8 @@ class QueueService:
                         group_id=group_id, group_title=playlist_title, website=built["website"],
                         retry_policy=built["retry_policy"], download_settings=built["download_settings"],
                         video_id=entry.get("id"))
+                    from application.analyze_service import best_thumbnail
+                    self._remember_thumb(entry_url, entry.get("id"), best_thumbnail(entry) or best_thumbnail(info))
                     added += 1
                 return {"ok": added > 0, "added": added, "skipped": skipped,
                         "error": "" if added else "Nothing new to add."}
@@ -254,7 +336,7 @@ class QueueService:
             if action == "skip":
                 return {"ok": False, "added": 0, "skipped": 1, "error": ""}
             title = (raw.get("info") or {}).get("title") or ""
-            folder = src.folder_for(url, media, raw.get("website"))
+            folder = self._override_folder(choice) or src.folder_for(url, media, raw.get("website"))
             base = src.outtmpl()
             if action == "overwrite":
                 outtmpl, reserved = base, self.manager.reserve_exact_title(folder, title)
@@ -273,6 +355,8 @@ class QueueService:
                 url, built["options"], title=title or None, folder=built["folder"], website=built["website"],
                 reserved_folder=built["folder"], reserved_title=reserved, retry_policy=built["retry_policy"],
                 download_settings=built["download_settings"], video_id=raw.get("video_id") or None)
+            from application.analyze_service import best_thumbnail
+            self._remember_thumb(url, raw.get("video_id") or None, best_thumbnail(raw.get("info") or {}))
             return {"ok": True, "added": 1, "skipped": 0, "error": ""}
         except Exception as exc:  # noqa: BLE001
             return {"ok": added > 0, "added": added, "skipped": skipped, "error": str(exc) or exc.__class__.__name__}

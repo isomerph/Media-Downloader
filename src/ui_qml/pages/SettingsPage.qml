@@ -52,8 +52,23 @@ PageBase {
         onTextChanged: page.query = text
     }
 
+    // Specs grouped once (the old nested Repeater built groups x specs rows). Rows are created the first time
+    // the page is actually shown, so start-up and tab switches stay light.
+    readonly property var byGroup: {
+        var m = {}
+        for (var i = 0; i < SettingsBridge.specs.length; i++) {
+            var sp = SettingsBridge.specs[i]
+            if (!m[sp.group]) m[sp.group] = []
+            m[sp.group].push(sp)
+        }
+        return m
+    }
+    property bool built: false
+    onVisibleChanged: if (visible) built = true
+    Component.onCompleted: if (visible) built = true
+
     Repeater {
-        model: SettingsBridge.groups
+        model: page.built ? SettingsBridge.groups : []
         delegate: ColumnLayout {
             id: grp
             required property string modelData
@@ -61,13 +76,13 @@ PageBase {
             visible: page.groupCount(modelData) > 0
             SectionHeader { section: grp.modelData }
             Repeater {
-                model: SettingsBridge.specs
+                model: page.byGroup[grp.modelData] || []
                 delegate: SettingRow {
                     required property var modelData
                     required property int index
                     objectName: "row_" + modelData.key
                     Layout.fillWidth: true
-                    visible: modelData.group === grp.modelData && page.visibleRow(modelData)
+                    visible: page.visibleRow(modelData)
                     Layout.preferredHeight: visible ? implicitHeight : 0
                     spec: modelData; value: page.vals[modelData.key]
                     enabled: SettingsBridge.available

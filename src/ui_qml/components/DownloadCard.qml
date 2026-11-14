@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "../theme"
 
@@ -7,6 +8,7 @@ GlassCard {
     id: root
     property string title: ""
     property string subtitle: ""
+    property string thumb: ""
     property real progress: 0
     property string status: "queued"      // queued | downloading | done | failed | paused
     property string speedText: ""
@@ -32,15 +34,24 @@ GlassCard {
         anchors.margins: Theme.spaceLg
         spacing: Theme.spaceLg
 
-        Rectangle {          // status chip, shape + colour + glyph so colour is never the only signal
-            Layout.preferredWidth: 56; Layout.preferredHeight: 56
-            radius: root.status === "downloading" ? 28 : 16
-            color: Qt.rgba(root.statusColor.r, root.statusColor.g, root.statusColor.b, 0.18)
-            Behavior on radius { NumberAnimation { duration: Theme.durSlow; easing.type: Theme.easeSpring } }
-            Icon {
-                anchors.centerIn: parent; size: 26; color: root.statusColor
-                name: root.status === "done" ? "check" : root.status === "failed" ? "close"
-                    : root.status === "downloading" ? "download" : "queue"
+        Item {               // thumbnail (or tinted placeholder) with a status badge, shape + glyph + colour
+            Layout.preferredWidth: 96; Layout.preferredHeight: 56
+            Rectangle {
+                anchors.fill: parent; radius: 14; clip: true
+                color: Qt.rgba(root.statusColor.r, root.statusColor.g, root.statusColor.b, 0.18)
+                Image { anchors.fill: parent; source: root.thumb; fillMode: Image.PreserveAspectCrop; asynchronous: true
+                        sourceSize.width: 192; visible: root.thumb !== "" && status === Image.Ready }
+                Icon { anchors.centerIn: parent; size: 24; color: root.statusColor; visible: root.thumb === ""
+                       name: root.status === "done" ? "check" : root.status === "failed" ? "close"
+                           : root.status === "downloading" ? "download" : "queue" }
+            }
+            Rectangle {
+                width: 22; height: 22; radius: 11; x: parent.width - 16; y: parent.height - 16
+                color: root.statusColor; border.width: 2; border.color: Theme.surfaceContainer
+                visible: root.thumb !== ""
+                Icon { anchors.centerIn: parent; size: 12; color: Theme.surface
+                       name: root.status === "done" ? "check" : root.status === "failed" ? "close"
+                           : root.status === "downloading" ? "download" : "queue" }
             }
         }
         ColumnLayout {
@@ -83,6 +94,32 @@ GlassCard {
                 visible: root.status !== "done"
                 tooltip: root.status === "downloading" ? qsTr("Pause") : root.status === "failed" ? qsTr("Retry") : qsTr("Start")
                 onClicked: root.actionRequested(root.status === "downloading" ? "pause" : root.status === "failed" ? "retry" : "resume")
+            }
+            CircleButton {
+                objectName: "cardMore"; diameter: 40; tone: "tonal"; iconName: "more"; tooltip: qsTr("More actions")
+                onClicked: moreMenu.popup()
+                Menu {
+                    id: moreMenu
+                    readonly property bool finished: root.status === "done"
+                    readonly property bool live: root.status === "downloading"
+                    readonly property bool waiting: root.status === "queued" || root.status === "paused"
+                    MenuItem { text: qsTr("Open file"); visible: moreMenu.finished; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("open_file") }
+                    MenuItem { text: qsTr("Open folder"); onTriggered: root.actionRequested("open_folder") }
+                    MenuItem { text: qsTr("Copy file path"); visible: moreMenu.finished; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("copy_path") }
+                    MenuItem { text: qsTr("Copy link"); onTriggered: root.actionRequested("copy_url") }
+                    MenuSeparator { visible: moreMenu.waiting; height: visible ? implicitHeight : 0 }
+                    MenuItem { text: qsTr("Move to top"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("move_top") }
+                    MenuItem { text: qsTr("Move up"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("move_up") }
+                    MenuItem { text: qsTr("Move down"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("move_down") }
+                    MenuItem { text: qsTr("Move to bottom"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("move_bottom") }
+                    MenuItem { text: qsTr("Priority: High"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("priority_High") }
+                    MenuItem { text: qsTr("Priority: Normal"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("priority_Normal") }
+                    MenuItem { text: qsTr("Priority: Low"); visible: moreMenu.waiting; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("priority_Low") }
+                    MenuSeparator { }
+                    MenuItem { text: qsTr("Restart"); visible: !moreMenu.live; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("restart") }
+                    MenuItem { text: qsTr("Show error details"); visible: root.status === "failed"; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("error_details") }
+                    MenuItem { text: qsTr("Delete file from disk"); visible: moreMenu.finished; height: visible ? implicitHeight : 0; onTriggered: root.actionRequested("delete_file") }
+                }
             }
             CircleButton {
                 diameter: 40; tone: "tonal"

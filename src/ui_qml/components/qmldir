@@ -25,7 +25,7 @@ TileCard 1.0 TileCard.qml
 EmptyState 1.0 EmptyState.qml
 Toast 1.0 Toast.qml
 HistoryTile 1.0 HistoryTile.qml
-AnalyzeCard 1.0 AnalyzeCard.qml
+LinkCard 1.0 LinkCard.qml
 ChoiceBox 1.0 ChoiceBox.qml
 StepperField 1.0 StepperField.qml
 TextInputField 1.0 TextInputField.qml

@@ -49,9 +49,16 @@ class HistoryBridge(QObject):
     _thumbDone = Signal(str, str)           # entry id, path (worker thread -> GUI thread)
     _entryIn = Signal(dict)                 # manager event -> GUI thread
 
-    def __init__(self, service: Optional[HistoryService] = None, thumb_dir=None, parent=None):
+    _storeReady = Signal()
+
+    def __init__(self, service: Optional[HistoryService] = None, thumb_dir=None, parent=None, thumbs=None):
         super().__init__(parent)
         self._service = service
+        self._store = thumbs
+        if thumbs is not None:
+            self._storeReady.connect(self.refresh, Qt.QueuedConnection)
+            prev = thumbs.on_ready
+            thumbs.on_ready = lambda key: (prev(key) if prev else None, self._storeReady.emit())[0]
         self._thumb_dir = thumb_dir
         self._model = HistoryModel(self)
         self._query = ""
@@ -94,6 +101,10 @@ class HistoryBridge(QObject):
     def _row(self, entry: dict) -> Dict[str, Any]:
         eid = str(entry.get("id") or "")
         thumb = self._thumbs.get(eid, "")
+        if not thumb and self._store is not None:
+            cached = self._store.local(entry.get("url") or "", entry.get("video_id"))
+            if cached:
+                thumb = QUrl.fromLocalFile(cached).toString()
         row = row_for(entry, thumb)
         if not thumb and row["filePath"] and not row["fileMissing"] and row["kind"] == "video":
             self._request_thumb(eid, row["filePath"])

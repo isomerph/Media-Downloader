@@ -57,13 +57,15 @@ GlassSurface {
                 Behavior on scale { NumberAnimation { duration: Theme.durFast; easing.type: Easing.OutBack } }
                 background: Rectangle { color: "transparent"; radius: width / 2
                     border.width: parent.visualFocus ? 2 : 0; border.color: Theme.primary }
-                contentItem: Column {
-                    anchors.centerIn: parent; spacing: 3
-                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: modelData.icon; size: 24
-                           color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.text
-                           font.family: Theme.fontFamily; font.pixelSize: Theme.fs(10); font.weight: on ? Font.DemiBold : Font.Medium
-                           color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
+                contentItem: Item {
+                    Column {
+                        anchors.centerIn: parent; spacing: 3
+                        Icon { anchors.horizontalCenter: parent.horizontalCenter; name: modelData.icon; size: 24
+                               color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.text
+                               font.family: Theme.fontFamily; font.pixelSize: Theme.fs(10); font.weight: on ? Font.DemiBold : Font.Medium
+                               color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
+                    }
                 }
             }
         }

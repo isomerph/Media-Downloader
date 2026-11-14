@@ -1,4 +1,5 @@
 """Python <-> QML bridge for the download queue: a list model plus a controller object."""
+import os
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import (Property, QAbstractListModel, QByteArray, QModelIndex, QObject,
@@ -6,7 +7,7 @@ from PySide6.QtCore import (Property, QAbstractListModel, QByteArray, QModelInde
 
 from application.queue_service import QueueService
 
-ROLE_NAMES = ["itemId", "title", "subtitle", "status", "filter", "progress", "speedText", "etaText", "url", "site", "error"]
+ROLE_NAMES = ["itemId", "title", "subtitle", "status", "filter", "progress", "speedText", "etaText", "url", "site", "error", "thumb"]
 
 
 class QueueModel(QAbstractListModel):
@@ -65,9 +66,32 @@ class QueueFilterModel(QSortFilterProxyModel):
     def __init__(self, source: QueueModel, parent=None):
         super().__init__(parent)
         self._key = "all"
+        self._search = ""
         self.setSourceModel(source)
         self.setFilterRole(Qt.UserRole + 1 + ROLE_NAMES.index("filter"))
         self.countChanged = None
+
+    def _refilter(self) -> None:
+        if hasattr(self, "beginFilterChange"):       # Qt 6.10+; invalidateFilter() is deprecated there
+            self.beginFilterChange()
+            self.endFilterChange()
+        else:
+            self.invalidateFilter()
+
+    def set_search(self, text: str) -> None:
+        self._search = (text or "").strip().lower()
+        self._refilter()
+
+    def filterAcceptsRow(self, row, parent):  # noqa: N802
+        src = self.sourceModel()
+        idx = src.index(row, 0, parent)
+        if self._key != "all" and src.data(idx, self.filterRole()) != self._key:
+            return False
+        if self._search:
+            hay = " ".join(str(src.data(idx, Qt.UserRole + 1 + ROLE_NAMES.index(r)) or "")
+                           for r in ("title", "site", "url", "subtitle")).lower()
+            return self._search in hay
+        return True
 
     @Property(str, notify=filterKeyChanged)
     def filterKey(self) -> str:  # noqa: N802
@@ -78,7 +102,7 @@ class QueueFilterModel(QSortFilterProxyModel):
         key = key if key in ("all", "active", "done", "failed") else "all"
         if key != self._key:
             self._key = key
-            self.setFilterFixedString("" if key == "all" else key)
+            self._refilter()
             self.filterKeyChanged.emit()
 
     @Property(int, notify=filterKeyChanged)
@@ -93,22 +117,30 @@ class QueueBridge(QObject):
     _itemChanged = Signal(str)               # internal: marshals manager events onto this thread
     _itemRemoved = Signal(str)
     _summary = Signal()
+    _thumbReady = Signal()
 
     def __init__(self, service: Optional[QueueService] = None, parent=None):
         super().__init__(parent)
         self._service = service
+        self.dialogs = None                       # DialogBridge, set by QmlApp
         self._model = QueueModel(self)
         self._proxy = QueueFilterModel(self._model, self)
         self._sum: Dict[str, Any] = {"active": 0, "queued": 0, "paused": 0, "done": 0, "failed": 0, "now": None}
         self._itemChanged.connect(self._on_item_changed, Qt.QueuedConnection)
         self._itemRemoved.connect(self._on_item_removed, Qt.QueuedConnection)
         self._summary.connect(self._refresh_summary, Qt.QueuedConnection)
+        self._thumbReady.connect(self._reload_rows, Qt.QueuedConnection)
         if service is not None:
+            store = getattr(service, "thumbs", None)
+            if store is not None:
+                store.on_ready = lambda _key: self._thumbReady.emit()
             m = service.manager
             m.item_added.connect(self._itemChanged.emit)
             m.item_changed.connect(self._itemChanged.emit)
             m.item_removed.connect(self._itemRemoved.emit)
             m.summary_changed.connect(self._summary.emit)
+            if hasattr(m, "queue_reordered"):
+                m.queue_reordered.connect(self._reorder)
             self._model.reset(service.rows())
             self._refresh_summary()
 
@@ -145,6 +177,19 @@ class QueueBridge(QObject):
     def nowPaused(self) -> bool:  # noqa: N802
         return self._now().get("status") == "paused"
 
+    @Property(float, notify=summaryChanged)
+    def overallProgress(self) -> float:  # noqa: N802
+        return float(self._sum.get("overall", 0.0))
+
+    @Property(str, notify=summaryChanged)
+    def totalSpeedText(self) -> str:  # noqa: N802
+        return str(self._sum.get("speedText", ""))
+
+    @Property(bool, notify=summaryChanged)
+    def hasWork(self) -> bool:  # noqa: N802
+        s = self._sum
+        return bool(s.get("active") or s.get("queued") or s.get("paused") or s.get("failed"))
+
     @Property(int, notify=summaryChanged)
     def activeCount(self) -> int:  # noqa: N802
         return int(self._sum["active"])
@@ -162,6 +207,23 @@ class QueueBridge(QObject):
         return int(self._sum["failed"])
 
     # ---- internal event handlers (always on the GUI thread) -------------------------------------------
+    @Slot()
+    def _reorder(self) -> None:
+        """Waiting items follow the manager's pending order (Move up / down / top / bottom)."""
+        svc = self._service
+        if svc is None:
+            return
+        pending = {i: n for n, i in enumerate(svc.manager.pending_ids)}
+        rows = svc.rows()
+        rows.sort(key=lambda r: (1, pending[r["itemId"]]) if r["itemId"] in pending else (0, 0))
+        self._model.reset(rows)
+
+    @Slot()
+    def _reload_rows(self) -> None:
+        if self._service:
+            for row in self._service.rows():
+                self._model.upsert(row)
+
     @Slot(str)
     def _on_item_changed(self, item_id: str) -> None:
         row = self._service.row(item_id) if self._service else None
@@ -224,12 +286,87 @@ class QueueBridge(QObject):
             self._report(self._service.toggle(self.nowId))
 
     @Slot()
+    def retryFailed(self) -> None:  # noqa: N802
+        if self._service: self._report(self._service.retry_failed())
+
+    @Slot()
     def pauseAll(self) -> None:  # noqa: N802
         if self._service: self._report(self._service.pause_all())
 
     @Slot()
     def resumeAll(self) -> None:  # noqa: N802
         if self._service: self._report(self._service.resume_all())
+
+    @Slot(str)
+    def setSearch(self, text: str) -> None:  # noqa: N802
+        self._proxy.set_search(text)
+        self.summaryChanged.emit()
+
+    @Slot()
+    def removeFailed(self) -> None:  # noqa: N802
+        if self._service:
+            n = self._service.remove_failed()
+            self.message.emit(f"Removed {n} failed download{'s' if n != 1 else ''}" if n else "No failed downloads")
+
+    @Slot()
+    def clearCompleted(self) -> None:  # noqa: N802
+        if self._service:
+            n = self._service.clear_completed()
+            self.message.emit(f"Cleared {n} finished download{'s' if n != 1 else ''}" if n else "Nothing to clear")
+
+    @Slot(str, str)
+    def act(self, item_id: str, action: str) -> None:
+        """Per-item actions from the card menu (pause/resume/retry/cancel/remove stay on their own slots)."""
+        svc = self._service
+        if svc is None:
+            return
+        item = svc.item(item_id) or {}
+        if action in ("move_up", "move_down", "move_top", "move_bottom"):
+            self._report(svc.move(item_id, action[5:].replace("up", "up")))
+        elif action in ("priority_High", "priority_Normal", "priority_Low"):
+            self._report(svc.set_priority(item_id, action.split("_", 1)[1]))
+        elif action in ("open_file", "open_folder"):
+            self._report(svc.open_path(item_id, action[5:]))
+        elif action == "copy_path":
+            self._copy(item.get("file_path") or "", "Path")
+        elif action == "copy_url":
+            self._copy(item.get("url") or "", "Link")
+        elif action == "restart":
+            has_file = item.get("status") == "Done" and item.get("file_path") and os.path.isfile(item["file_path"])
+            if has_file and self.dialogs is not None:
+                self.dialogs.confirm("Restart download", "Restarting will replace the existing downloaded file. Continue?",
+                                     lambda: (svc.delete_file(item_id), self._report(svc.restart(item_id))),
+                                     yes="Restart", destructive=True)
+            else:
+                self._report(svc.restart(item_id))
+        elif action == "delete_file":
+            if self.dialogs is not None and item.get("file_path"):
+                self.dialogs.confirm("Delete downloaded file", f"Permanently delete '{item.get('title', 'this file')}' from disk?",
+                                     lambda: self._report(svc.delete_file(item_id)), yes="Delete", destructive=True)
+        elif action == "error_details":
+            self._error_details(item)
+
+    def _copy(self, text: str, what: str) -> None:
+        if not text:
+            self.message.emit(f"{what} not available yet")
+            return
+        from PySide6.QtGui import QGuiApplication
+        QGuiApplication.clipboard().setText(text)
+        self.message.emit(f"{what} copied")
+
+    def _error_details(self, item: Dict[str, Any]) -> None:
+        if self.dialogs is None:
+            return
+        msg = item.get("error") or "Unknown error"
+        title, hint = "Error details", ""
+        try:
+            from core.utils import categorize_error
+            from core.error_display import translated_error_text
+            t, hint = translated_error_text(categorize_error(msg))
+            title = t or title
+        except Exception:  # noqa: BLE001
+            pass
+        self.dialogs.info(title, (hint + "\n\n" if hint else "") + str(msg), "error")
 
     @Slot(str)
     def setFilter(self, key: str) -> None:  # noqa: N802

@@ -26,6 +26,7 @@ PageBase {
         visible: HistoryBridge.totalCount > 0
         text: qsTr("%1 shown  ·  %2 total  ·  %3 favourites").arg(HistoryBridge.shownCount).arg(HistoryBridge.totalCount).arg(HistoryBridge.favoriteCount)
     }
+    property int limit: 60
     GridLayout {
         id: grid
         Layout.fillWidth: true
@@ -33,19 +34,33 @@ PageBase {
         Repeater {
             id: tiles
             model: HistoryBridge.model
-            delegate: HistoryTile {
+            // Tiles are built only for the first `limit` rows (big libraries stay quick); "Show more" raises it.
+            delegate: Loader {
+                id: slot
                 required property var model
+                required property int index
                 Layout.fillWidth: true; Layout.preferredWidth: 200
-                title: model.title; subtitle: model.subtitle; kind: model.kind; thumb: model.thumb
-                favorite: model.favorite; watchLater: model.watchLater; failed: model.failed; fileMissing: model.fileMissing
-                onClicked: HistoryBridge.play(model.entryId)
-                onFavoriteToggled: HistoryBridge.toggleFavorite(model.entryId)
-                onWatchLaterToggled: HistoryBridge.toggleWatchLater(model.entryId)
-                onFolderRequested: HistoryBridge.showInFolder(model.entryId)
-                onCopyRequested: HistoryBridge.copyPath(model.entryId)
-                onRemoveRequested: HistoryBridge.remove(model.entryId)
+                Layout.preferredHeight: item ? item.implicitHeight : 0
+                visible: index < page.limit
+                active: index < page.limit
+                sourceComponent: HistoryTile {
+                    title: slot.model.title; subtitle: slot.model.subtitle; kind: slot.model.kind; thumb: slot.model.thumb
+                    favorite: slot.model.favorite; watchLater: slot.model.watchLater; failed: slot.model.failed; fileMissing: slot.model.fileMissing
+                    onClicked: HistoryBridge.play(slot.model.entryId)
+                    onFavoriteToggled: HistoryBridge.toggleFavorite(slot.model.entryId)
+                    onWatchLaterToggled: HistoryBridge.toggleWatchLater(slot.model.entryId)
+                    onFolderRequested: HistoryBridge.showInFolder(slot.model.entryId)
+                    onCopyRequested: HistoryBridge.copyPath(slot.model.entryId)
+                    onRemoveRequested: HistoryBridge.remove(slot.model.entryId)
+                }
             }
         }
+    }
+    GlassButton {
+        objectName: "historyMore"; Layout.alignment: Qt.AlignHCenter; variant: "tonal"
+        visible: tiles.count > page.limit
+        text: qsTr("Show more (%1 left)").arg(tiles.count - page.limit)
+        onClicked: page.limit += 60
     }
     EmptyState {
         Layout.fillWidth: true; Layout.topMargin: 24

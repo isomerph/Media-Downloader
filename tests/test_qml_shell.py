@@ -193,6 +193,12 @@ class QmlShellTests(unittest.TestCase):
         self.assertEqual(q.queuedCount, 1)
         self._wait(200)
         self.assertTrue(window.findChild(QObject, "dock").property("visible"))
+        window.setProperty("pageIndex", 1)                      # the global bar hides on the Queue tab
+        self._wait(100)
+        self.assertFalse(window.findChild(QObject, "dock").property("visible"))
+        window.setProperty("pageIndex", 0)
+        self._wait(100)
+        self.assertGreaterEqual(q.overallProgress, 0.0)
         self.assertFalse(q.addUrl("https://example.com/watch?v=one"))      # duplicate refused
         self.assertFalse(q.addUrl("not a link"))
         item_id = q.nowId
@@ -360,83 +366,130 @@ class AnalyzeFlowTests(unittest.TestCase):
                                 history_lookup=lambda: self.history)
         self.bridge = AnalyzeBridge(AnalyzeService(check=fake_video), self.svc)
 
-    def _analyze(self, url):
+    def _add(self, text):
         from PySide6.QtCore import QEventLoop, QTimer
-        self.bridge.analyze(url)
+        n = self.bridge.addLinks(text)
         loop = QEventLoop()
         self.bridge.changed.connect(lambda: None if self.bridge.busy else loop.quit())
-        QTimer.singleShot(3000, loop.quit)
-        loop.exec()
+        QTimer.singleShot(4000, loop.quit)
+        if self.bridge.busy:
+            loop.exec()
+        return n
+
+    def _job(self, i=0):
+        return self.bridge.jobs.rows[i]
+
+    def test_split_input_handles_many_links_and_search(self):
+        from bridge.analyze_bridge import split_input
+        found = split_input("https://a.com/x  https://b.com/y,\nhttps://a.com/x\nfunny cats\nwww.c.com/z")
+        self.assertEqual([(f["kind"], f["value"]) for f in found],
+                         [("url", "https://a.com/x"), ("url", "https://b.com/y"), ("search", "funny cats"),
+                          ("url", "https://www.c.com/z")])
+
+    def test_each_link_analyses_itself_and_bad_ones_fail_alone(self):
+        self.assertEqual(self._add("https://example.com/watch?v=vid1\nhttps://example.com/bad\nhttps://example.com/watch?v=vid1"), 2)
+        states = {r["url"]: r["state"] for r in self.bridge.jobs.rows}
+        self.assertEqual(states, {"https://example.com/watch?v=vid1": "ready", "https://example.com/bad": "error"})
+        bad = next(r for r in self.bridge.jobs.rows if r["state"] == "error")
+        self.assertEqual(bad["error"], "Unsupported URL")
+        self.assertEqual((self.bridge.count, self.bridge.readyCount), (2, 1))
 
     def test_summary_and_choices(self):
-        self._analyze("https://example.com/watch?v=vid1")
+        self._add("https://example.com/watch?v=vid1")
+        r = self._job()
+        self.assertEqual((r["title"], r["uploader"], r["duration"]), ("Nice clip", "Chan", "2:05"))
+        self.assertEqual([q["value"] for q in r["qualities"]], ["Best", "1080p", "720p"])
+        self.assertIn("MP4", [c["value"] for c in r["containers"] if c["available"]])
         b = self.bridge
-        self.assertTrue(b.ready)
-        self.assertEqual((b.title, b.uploader, b.duration), ("Nice clip", "Chan", "2:05"))
-        self.assertEqual([q["value"] for q in b.qualities], ["Best", "1080p", "720p"])
-        self.assertIn("MP4", [c["value"] for c in b.containers if c["available"]])
-        b.setQuality("720p")
-        self.assertEqual(b.quality, "720p")
-        b.setContainer("WebM")
-        b.setQuality("1080p")                    # WebM has no 1080p stream here -> falls back
-        self.assertEqual(b.container, "Auto")
+        b.setQuality(r["jobId"], "720p")
+        b.setContainer(r["jobId"], "WebM")
+        self.assertEqual(self._job()["container"], "WebM")
+        b.setQuality(r["jobId"], "1080p")                    # WebM has no 1080p stream here -> falls back
+        self.assertEqual(self._job()["container"], "Auto")
 
-    def test_bad_link_reports_error(self):
-        self._analyze("https://example.com/bad")
-        self.assertFalse(self.bridge.ready)
-        self.assertEqual(self.bridge.error, "Unsupported URL")
+    def test_defaults_apply_to_new_links_only(self):
+        b = self.bridge
+        b.setDefaultMedia("audio")
+        b.setDefaultQuality("720p")
+        self._add("https://example.com/watch?v=vid1")
+        self.assertEqual((self._job()["media"], self._job()["quality"]), ("audio", "720p"))
+        self.assertEqual(self.svc.options_source.settings.get("folder"), self.folder)   # global settings untouched
 
     def test_add_single_with_choices_and_reservation(self):
-        self._analyze("https://example.com/watch?v=vid1")
-        b = self.bridge
-        b.setQuality("720p")
-        self.assertTrue(b.confirm("download"))
+        self._add("https://example.com/watch?v=vid1")
+        b, jid = self.bridge, self._job()["jobId"]
+        b.setQuality(jid, "720p")
+        self.assertTrue(b.confirm(jid, "download"))
         item = list(self.manager.queue_items.values())[0]
         self.assertIn("height<=720", item["options"]["format"])
         self.assertEqual(item["title"], "Nice clip")
         self.assertEqual(item["video_id"], "vid1")
-        self.assertFalse(b.ready)                # card resets after adding
+        self.assertEqual(b.count, 0)                         # card goes away after adding
+
+    def test_save_to_override_is_used_and_resettable(self):
+        import os, tempfile
+        target = tempfile.mkdtemp()
+        self.bridge.setSaveFolderUrl(target)
+        self.assertEqual(self.bridge.saveFolder, target)
+        self._add("https://example.com/watch?v=vid1")
+        self.assertTrue(self.bridge.confirm(self._job()["jobId"], "download"))
+        item = list(self.manager.queue_items.values())[0]
+        self.assertTrue(os.path.normcase(item["folder"]).startswith(os.path.normcase(target)))
+        self.bridge.setSaveFolderUrl("")
+        self.assertEqual(self.bridge.saveFolder, "")
 
     def test_duplicate_detection_and_actions(self):
-        import os
         self.history.append({"status": "Completed", "video_id": "vid1", "url": "https://example.com/watch?v=vid1",
                              "date": "2026-11-03 10:00"})
-        self._analyze("https://example.com/watch?v=vid1")
-        b = self.bridge
-        self.assertTrue(b.duplicate)
-        self.assertIn("You already downloaded this on 3 Nov 2026.", b.duplicateText)
-        self.assertFalse(b.confirm("skip"))
+        self._add("https://example.com/watch?v=vid1")
+        b, jid = self.bridge, self._job()["jobId"]
+        self.assertTrue(self._job()["duplicate"])
+        self.assertIn("You already downloaded this on 3 Nov 2026.", self._job()["duplicateText"])
+        self.assertFalse(b.confirm(jid, "skip"))
         self.assertEqual(self.manager.queue_items, {})
-        self._analyze("https://example.com/watch?v=vid1")
-        self.assertTrue(b.confirm("anyway"))
+        self._add("https://example.com/watch?v=vid1")
+        self.assertTrue(b.confirm(self._job()["jobId"], "anyway"))
         self.assertEqual(len(self.manager.queue_items), 1)
-        self._analyze("https://example.com/watch?v=vid1")           # now also queued
-        self.assertIn("already in the queue", b.duplicateText)
-        self.assertFalse(b.canOverwrite)
+        self._add("https://example.com/watch?v=vid1")           # now also queued
+        self.assertIn("already in the queue", self._job()["duplicateText"])
+        self.assertFalse(self._job()["canOverwrite"])
 
     def test_existing_file_offers_overwrite(self):
         import os
         open(os.path.join(self.folder, "Nice clip.mp4"), "wb").close()
-        self._analyze("https://example.com/watch?v=vid1")
-        b = self.bridge
-        self.assertTrue(b.duplicate and b.canOverwrite)
-        self.assertIn("already exists", b.duplicateText)
-        self.assertTrue(b.confirm("overwrite"))
+        self._add("https://example.com/watch?v=vid1")
+        r = self._job()
+        self.assertTrue(r["duplicate"] and r["canOverwrite"])
+        self.assertIn("already exists", r["duplicateText"])
+        self.assertTrue(self.bridge.confirm(r["jobId"], "overwrite"))
         item = list(self.manager.queue_items.values())[0]
         self.assertTrue(item["options"]["overwrites"])
 
+    def test_add_all_skips_duplicates_and_adds_the_rest(self):
+        self.history.append({"status": "Completed", "video_id": "zzz", "url": "https://example.com/watch?v=vid1",
+                             "date": "2026-11-03 10:00"})
+        self._add("https://example.com/watch?v=vid1\nhttps://example.com/watch?v=other")
+        self.assertEqual(self.bridge.readyCount, 2)
+        self.assertEqual(self.bridge.addAll(), 1)
+        self.assertEqual(self.bridge.count, 1)               # the duplicate stays for a decision
+
     def test_playlist_selection_and_group(self):
         self.history.append({"status": "Completed", "video_id": "id1", "url": "x", "date": "2026-11-01 10:00"})
-        self._analyze("https://example.com/playlist?list=1")
-        b = self.bridge
-        self.assertTrue(b.isPlaylist)
-        self.assertEqual(b.playlistCount, 3)
-        self.assertEqual(b.selectedCount, 2)               # the already-downloaded one starts unchecked
-        b.selectAll(True)
-        self.assertEqual(b.selectedCount, 3)
-        b.toggleEntry(2)
-        self.assertEqual(b.selectedCount, 2)
-        self.assertTrue(b.confirm("download"))
+        self._add("https://example.com/playlist?list=1")
+        b, r = self.bridge, self._job()
+        self.assertTrue(r["isPlaylist"])
+        self.assertEqual(r["playlistCount"], 3)
+        self.assertEqual(r["selectedCount"], 2)              # the already-downloaded one starts unchecked
+        b.selectAll(r["jobId"], True)
+        self.assertEqual(self._job()["selectedCount"], 3)
+        b.toggleEntry(r["jobId"], 2)
+        self.assertEqual(self._job()["selectedCount"], 2)
+        b.selectRange(r["jobId"], "range", 1, 2)
+        self.assertEqual(self._job()["selectedCount"], 2)
+        b.selectRange(r["jobId"], "invert", 0, 0)
+        self.assertEqual(self._job()["selectedCount"], 1)
+        b.selectRange(r["jobId"], "range", 1, 2)
+        self.assertTrue(b.confirm(r["jobId"], "download"))
         items = list(self.manager.queue_items.values())
         self.assertEqual(len(items), 2)
         self.assertEqual({i["group_title"] for i in items}, {"My list"})
@@ -444,21 +497,55 @@ class AnalyzeFlowTests(unittest.TestCase):
         self.assertTrue(all("My list" in i["folder"] for i in items))
 
     def test_playlist_requires_selection(self):
-        self._analyze("https://example.com/playlist?list=1")
-        self.bridge.selectAll(False)
+        self._add("https://example.com/playlist?list=1")
+        jid = self._job()["jobId"]
+        self.bridge.selectAll(jid, False)
         seen = []
         self.bridge.message.connect(seen.append)
-        self.assertFalse(self.bridge.confirm("download"))
+        self.assertFalse(self.bridge.confirm(jid, "download"))
         self.assertEqual(seen, ["Select at least one item."])
+
+    def test_search_text_becomes_a_search_job(self):
+        self._add("lofi beats")
+        self.assertEqual(self._job()["url"], "ytsearch10:lofi beats")
+        self.assertTrue(self._job()["isSearch"])
 
     def test_not_connected_is_safe(self):
         from bridge.analyze_bridge import AnalyzeBridge
         b = AnalyzeBridge(None, None)
         seen = []
         b.message.connect(seen.append)
-        b.analyze("https://example.com/x")
-        self.assertFalse(b.confirm())
+        self.assertEqual(b.addLinks("https://example.com/x"), 0)
+        self.assertFalse(b.confirm("j1", "download"))
         self.assertEqual(len(seen), 1)
+
+
+class ThumbnailStoreTests(unittest.TestCase):
+    def test_register_fetch_cache_and_persist(self):
+        import tempfile, time
+        from application.thumbnails import ThumbnailStore
+        d = tempfile.mkdtemp()
+        ready = []
+        store = ThumbnailStore(d, fetch=lambda url: (b"\xff\xd8img", "image/jpeg"), on_ready=ready.append)
+        self.assertEqual(store.local("https://a.com/v", "vid1"), "")
+        store.register("https://a.com/v", "vid1", "https://img/x.jpg")
+        for _ in range(50):
+            if ready:
+                break
+            time.sleep(0.05)
+        path = store.local("https://a.com/v", "vid1")
+        self.assertTrue(path.endswith(".jpg") and ready)
+        again = ThumbnailStore(d, fetch=lambda u: (_ for _ in ()).throw(AssertionError("no refetch")))
+        self.assertEqual(again.local("https://a.com/v", "vid1"), path)     # survives restart, found by id or url
+        self.assertEqual(again.local("https://a.com/v", None), path)
+
+    def test_failed_fetch_is_quietly_ignored(self):
+        import tempfile, time
+        from application.thumbnails import ThumbnailStore
+        store = ThumbnailStore(tempfile.mkdtemp(), fetch=lambda u: (_ for _ in ()).throw(OSError("offline")))
+        store.register("https://a.com/v", None, "https://img/x.jpg")
+        time.sleep(0.3)
+        self.assertEqual(store.local("https://a.com/v", None), "")
 
 
 class SettingsServiceTests(unittest.TestCase):
@@ -1028,3 +1115,59 @@ for _name in dir(_SettingsAndEditorsChecks):
     if _name.startswith("test_") or _name == "_shown":
         setattr(QmlShellTests, _name if _name != "test_loaded_cleanly" else "test_settings_editors_loaded_cleanly",
                 getattr(_SettingsAndEditorsChecks, _name))
+
+
+class QueueParityTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from bridge.queue_bridge import QueueBridge
+        from core.queue_manager import QueueManager
+        self.manager = QueueManager()
+        self.manager._try_start_next = lambda: None
+        self.svc = QueueService(self.manager, tempfile.mkdtemp())
+        self.bridge = QueueBridge(self.svc)
+        for n in ("a", "b", "c"):
+            self.svc.add_url(f"https://example.com/watch?v={n}")
+        APP.processEvents()
+
+    def _ids(self):
+        return list(self.manager.queue_items)
+
+    def test_move_and_priority(self):
+        ids = self._ids()
+        self.bridge.act(ids[2], "move_top")
+        self.assertEqual(list(self.manager.pending_ids)[0], ids[2])
+        APP.processEvents()
+        self.assertEqual(self.bridge._model._rows[0]["itemId"], ids[2])      # the list follows the new order
+        self.bridge.act(ids[0], "priority_High")
+        self.assertEqual(self.manager.queue_items[ids[0]]["priority"], "High")
+
+    def test_remove_failed_and_clear_completed(self):
+        ids = self._ids()
+        self.manager.queue_items[ids[0]]["status"] = "Failed"
+        self.manager.queue_items[ids[1]]["status"] = "Done"
+        seen = []
+        self.bridge.message.connect(seen.append)
+        self.bridge.removeFailed()
+        self.assertEqual(len(self.manager.queue_items), 2)
+        self.bridge.clearCompleted()
+        self.assertEqual(len(self.manager.queue_items), 1)
+        self.assertEqual(len(seen), 2)
+
+    def test_search_filters_rows(self):
+        self.bridge._reload_rows()
+        self.assertEqual(self.bridge.model.rowCount(), 3)
+        self.bridge.setSearch("v=b")
+        self.assertEqual(self.bridge.model.rowCount(), 1)
+        self.bridge.setSearch("")
+        self.assertEqual(self.bridge.model.rowCount(), 3)
+
+    def test_copy_url_and_restart(self):
+        from PySide6.QtGui import QGuiApplication
+        ids = self._ids()
+        self.bridge.act(ids[0], "copy_url")
+        self.assertIn("v=a", QGuiApplication.clipboard().text())
+        self.manager.queue_items[ids[1]]["status"] = "Failed"
+        self.bridge.act(ids[1], "restart")
+        self.assertNotEqual(self.manager.queue_items[ids[1]]["status"], "Failed")

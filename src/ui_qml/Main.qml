@@ -100,18 +100,19 @@ ApplicationWindow {
         onSearchRequested: { window.pageIndex = 0; downloadPage.focusLink() }
     }
     NowDownloadingDock {
-        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: dock
         x: Theme.navWidth + Theme.floatInset * 2
-        width: Math.min(560, parent.width - x - Theme.floatInset - 8)
+        width: Math.min(640, parent.width - x - Theme.floatInset - 8)
         y: parent.height - height - Theme.floatInset
         sourceItem: contentLayer
-        visible: window.hasNow && !window.sheetOpen
-        title: QueueBridge.nowTitle; subtitle: QueueBridge.nowSubtitle
-        progress: QueueBridge.nowProgress; paused: QueueBridge.nowPaused
-        onOpened: window.sheetOpen = true
-        onToggled: QueueBridge.toggleNow()
-        onSkipped: { window.pageIndex = 1 }
+        visible: QueueBridge.hasWork && window.pageIndex !== 1 && !window.sheetOpen
+        activeCount: QueueBridge.activeCount; waitingCount: QueueBridge.queuedCount; failedCount: QueueBridge.failedCount
+        progress: QueueBridge.overallProgress; speedText: QueueBridge.totalSpeedText; currentTitle: QueueBridge.nowTitle
+        onOpenDetails: if (QueueBridge.hasNow) window.sheetOpen = true
+        onOpenQueue: window.pageIndex = 1
+        onPauseAll: QueueBridge.pauseAll()
+        onResumeAll: QueueBridge.resumeAll()
+        onRetryFailed: QueueBridge.retryFailed()
     }
     NowDownloadingSheet {
         LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true

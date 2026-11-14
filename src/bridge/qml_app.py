@@ -28,16 +28,17 @@ class QmlApp:
                  qml_dir: Optional[Path] = None, poll_accessibility_ms: int = 5000,
                  accessibility: Optional[AccessibilityBridge] = None, queue_service=None,
                  history_service=None, analyze_service=None, settings_service=None, editor_registry=None,
-                 tools=None):
+                 tools=None, thumbs=None):
         self.qml_dir = qml_dir or QML_DIR
         self.theme = ThemeBridge(theme, profile)
         self.accessibility = accessibility or AccessibilityBridge(motion_mode, poll_ms=poll_accessibility_ms)
         self.queue = QueueBridge(queue_service)
-        self.history = HistoryBridge(history_service)
+        self.history = HistoryBridge(history_service, thumbs=thumbs)
         self.analyze = AnalyzeBridge(analyze_service, queue_service)
         self.settings = SettingsBridge(settings_service)
         self.editors = EditorBridge(editor_registry)
         self.dialogs = DialogBridge()
+        self.queue.dialogs = self.dialogs
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:
@@ -104,6 +105,14 @@ def run(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"Analyse step unavailable: {exc}", file=sys.stderr)
     settings_service = _make_settings_service(service)
+    thumbs = None
+    try:
+        from application.thumbnails import ThumbnailStore
+        thumbs = ThumbnailStore()
+        if service is not None:
+            service.thumbs = thumbs
+    except Exception as exc:  # noqa: BLE001
+        print(f"Thumbnail cache unavailable: {exc}", file=sys.stderr)
     tools = None
     try:
         from bridge.tools_bridge import ToolsBridge
@@ -113,7 +122,7 @@ def run(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"Tools unavailable: {exc}", file=sys.stderr)
     qml = QmlApp(theme, profile, motion, queue_service=service, history_service=history,
-                 analyze_service=analyzer, settings_service=settings_service, tools=tools,
+                 analyze_service=analyzer, settings_service=settings_service, tools=tools, thumbs=thumbs,
                  editor_registry=_make_editor_registry(settings_service))
     _THEME_BRIDGE[0] = qml.theme
     if settings_service is not None:
