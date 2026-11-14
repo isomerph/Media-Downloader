@@ -26,3 +26,10 @@ EmptyState 1.0 EmptyState.qml
 Toast 1.0 Toast.qml
 HistoryTile 1.0 HistoryTile.qml
 AnalyzeCard 1.0 AnalyzeCard.qml
+ChoiceBox 1.0 ChoiceBox.qml
+StepperField 1.0 StepperField.qml
+TextInputField 1.0 TextInputField.qml
+SettingControl 1.0 SettingControl.qml
+SettingRow 1.0 SettingRow.qml
+EditorDialog 1.0 EditorDialog.qml
+MessageHost 1.0 MessageHost.qml

@@ -28,6 +28,7 @@ ApplicationWindow {
 
     // ---- content layer: ambient light + pages. Also the backdrop the glass pieces blur. ----
     Item {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: contentLayer
         anchors.fill: parent
         AmbientGlow { anchors.fill: parent; z: 0 }
@@ -74,12 +75,14 @@ ApplicationWindow {
     // ---- floating layer ----
     // fade so content scrolling under the header never collides with the title
     Rectangle {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         x: 0; y: 0; width: parent.width; height: Theme.headerHeight + Theme.floatInset * 2
         gradient: Gradient { GradientStop { position: 0; color: Theme.background }
                              GradientStop { position: 0.7; color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.9) }
                              GradientStop { position: 1; color: "transparent" } }
     }
     FloatingNav {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: nav
         objectName: "nav"
         x: Theme.floatInset; anchors.verticalCenter: parent.verticalCenter
@@ -88,6 +91,7 @@ ApplicationWindow {
         onDestinationSelected: (i) => window.pageIndex = i
     }
     FloatingHeader {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: header
         x: Theme.navWidth + Theme.floatInset * 2; y: Theme.floatInset
         width: parent.width - x - Theme.floatInset - 8
@@ -96,6 +100,7 @@ ApplicationWindow {
         onSearchRequested: { window.pageIndex = 0; downloadPage.focusLink() }
     }
     NowDownloadingDock {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: dock
         x: Theme.navWidth + Theme.floatInset * 2
         width: Math.min(560, parent.width - x - Theme.floatInset - 8)
@@ -109,6 +114,7 @@ ApplicationWindow {
         onSkipped: { window.pageIndex = 1 }
     }
     NowDownloadingSheet {
+        LayoutMirroring.enabled: Theme.rtl; LayoutMirroring.childrenInherit: true
         id: sheet
         x: 0; width: parent.width; height: parent.height
         open: window.sheetOpen
@@ -124,6 +130,7 @@ ApplicationWindow {
     Connections { target: QueueBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: AnalyzeBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: SettingsBridge; function onMessage(text) { toast.show(text) } }
+    Connections { target: EditorBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: ToolsBridge; function onMessage(text) { toast.show(text) } }
     Connections { target: HistoryBridge; function onMessage(text) { toast.show(text) } }
 
@@ -149,8 +156,8 @@ ApplicationWindow {
                         required property var modelData
                         Layout.fillWidth: true; implicitHeight: 84; radius: 24; color: Theme.secondaryContainer
                         Column { anchors.centerIn: parent; spacing: 4
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.v; font.family: Theme.displayFamily; font.pixelSize: 20; font.weight: Font.Black; color: Theme.fgSecondaryContainer }
-                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.k; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted } }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.v; font.family: Theme.displayFamily; font.pixelSize: Theme.fs(20); font.weight: Font.Black; color: Theme.fgSecondaryContainer }
+                            Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.k; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted } }
                     }
                 }
             }
@@ -161,12 +168,15 @@ ApplicationWindow {
                 delegate: RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    Text { text: modelData.k; Layout.fillWidth: true; font.family: Theme.fontFamily; font.pixelSize: 14; color: Theme.textMuted }
-                    Text { text: modelData.v; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; color: Theme.text }
+                    Text { text: modelData.k; Layout.fillWidth: true; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); color: Theme.textMuted }
+                    Text { text: modelData.v; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); font.weight: Font.DemiBold; color: Theme.text }
                 }
             }
         }
     }
+
+    EditorDialog { id: editorDialog }
+    MessageHost { id: messageHost }
 
     // Keyboard: Ctrl+1..5 jump between pages.
     Repeater {

@@ -22,7 +22,7 @@ PageBase {
         onActivated: (value) => HistoryBridge.setFilter(value)
     }
     Text {
-        Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+        Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
         visible: HistoryBridge.totalCount > 0
         text: qsTr("%1 shown  ·  %2 total  ·  %3 favourites").arg(HistoryBridge.shownCount).arg(HistoryBridge.totalCount).arg(HistoryBridge.favoriteCount)
     }

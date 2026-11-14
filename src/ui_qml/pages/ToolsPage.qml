@@ -30,8 +30,8 @@ PageBase {
                 required property var modelData
                 Layout.fillWidth: true; implicitHeight: 84; radius: 24; color: Theme.secondaryContainer
                 Column { anchors.centerIn: parent; spacing: 4
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.v; font.family: Theme.displayFamily; font.pixelSize: 22; font.weight: Font.Black; color: Theme.fgSecondaryContainer }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.k; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted } }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.v; font.family: Theme.displayFamily; font.pixelSize: Theme.fs(22); font.weight: Font.Black; color: Theme.fgSecondaryContainer }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.k; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted } }
             }
         }
     }
@@ -46,7 +46,7 @@ PageBase {
                 Layout.fillWidth: true; implicitHeight: 60; chevron: false; iconName: "cloud"
                 position: siteRepeater.count === 1 ? "single" : index === 0 ? "first" : index === siteRepeater.count - 1 ? "last" : "middle"
                 title: modelData.name; subtitle: qsTr("%1 files").arg(modelData.count)
-                Text { text: modelData.size; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; color: Theme.text; anchors.verticalCenter: parent ? parent.verticalCenter : undefined }
+                Text { text: modelData.size; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); font.weight: Font.DemiBold; color: Theme.text; anchors.verticalCenter: parent ? parent.verticalCenter : undefined }
             }
         }
     }
@@ -68,14 +68,14 @@ PageBase {
         ColumnLayout {
             id: scanCol
             anchors.fill: parent; anchors.margins: 16; spacing: 10
-            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+            Text { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
                    text: qsTr("Checks every media file in a folder and flags damaged or cut-off downloads.") }
             WavyProgress { Layout.fillWidth: true; visible: ToolsBridge.scan.running
                            value: ToolsBridge.scan.total > 0 ? ToolsBridge.scan.checked / ToolsBridge.scan.total : 0
                            accessibleName: qsTr("Integrity check progress") }
             Text { Layout.fillWidth: true; elide: Text.ElideMiddle; visible: ToolsBridge.scan.running; color: Theme.textMuted
-                   font.family: Theme.fontFamily; font.pixelSize: 12; text: ToolsBridge.scan.checked + " / " + ToolsBridge.scan.total + "  " + ToolsBridge.scan.current }
-            Text { Layout.fillWidth: true; visible: ToolsBridge.scan.done; wrapMode: Text.Wrap; font.family: Theme.fontFamily; font.pixelSize: 14
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); text: ToolsBridge.scan.checked + " / " + ToolsBridge.scan.total + "  " + ToolsBridge.scan.current }
+            Text { Layout.fillWidth: true; visible: ToolsBridge.scan.done; wrapMode: Text.Wrap; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14)
                    color: ToolsBridge.scan.failed > 0 ? Theme.danger : Theme.success
                    text: ToolsBridge.scan.failed > 0 ? qsTr("%1 of %2 files have problems").arg(ToolsBridge.scan.failed).arg(ToolsBridge.scan.checked)
                                                       : qsTr("All %1 files look fine").arg(ToolsBridge.scan.checked) }
@@ -83,7 +83,7 @@ PageBase {
                 model: ToolsBridge.scan.files || []
                 delegate: Text { required property var modelData; Layout.fillWidth: true; elide: Text.ElideMiddle
                                  text: modelData.name + (modelData.error !== "" ? "  -  " + modelData.error : "")
-                                 font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.text }
+                                 font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.text }
             }
             RowLayout {
                 GlassButton { objectName: "scanStart"; text: qsTr("Choose folder..."); iconName: "folder"; visible: !ToolsBridge.scan.running; onClicked: scanDialog.open() }
@@ -128,6 +128,6 @@ PageBase {
         }
     }
     Text { Layout.fillWidth: true; visible: subRepeater.count === 0; wrapMode: Text.Wrap; leftPadding: 8; color: Theme.textMuted
-           font.family: Theme.fontFamily; font.pixelSize: 13
+           font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
            text: qsTr("Follow a channel or playlist and new uploads are found here. Automatic background checks and auto-queue still run from the classic window.") }
 }

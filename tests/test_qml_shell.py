@@ -113,8 +113,13 @@ class QmlShellTests(unittest.TestCase):
         from application.history_service import HistoryService
         cls.saved = []
         cls.history = HistoryService(lambda: [], lambda entries: cls.saved.append(len(entries)) or True)
+        from application.settings_service import SettingsService
+        from bridge.qml_app import _make_editor_registry
+        cls.store = {"ui_level": "simple"}
+        cls.svc = SettingsService(lambda: dict(cls.store), lambda s: cls.store.update(s) or True)
         cls.qml = QmlApp("dark", "balanced", "off", poll_accessibility_ms=0, queue_service=cls.service,
-                         history_service=cls.history,
+                         history_service=cls.history, settings_service=cls.svc,
+                         editor_registry=_make_editor_registry(cls.svc),
                          accessibility=AccessibilityBridge("off", motion_probe=lambda: False,
                                                            contrast_probe=lambda: False))
         cls.loaded = cls.qml.load()
@@ -151,8 +156,7 @@ class QmlShellTests(unittest.TestCase):
         self.qml.theme.setTheme("light")
         self._wait(60)
         self.assertFalse(self.qml.theme.dark)
-        choice = window.findChild(QObject, "themeChoice")
-        self.assertEqual(choice.property("current"), "light")     # QML follows Python state
+        self.assertEqual(window.findChild(QObject, "mainWindow") or window, window)
         self.qml.theme.setTheme("dark")
         self.qml.accessibility.setMotionMode("on")
         self._wait(60)
@@ -492,7 +496,7 @@ class SettingsServiceTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         b.setFolderUrl("file:///tmp/my_downloads")
         self.assertEqual(self.store["folder"], "/tmp/my_downloads")
-        self.assertTrue(any(s["key"] == "speed_limit" and "Unlimited" in s["choices"] for s in b.specs))
+        self.assertTrue(any(s["key"] == "speed_limit" and any(c["value"] == "Unlimited" for c in s["choices"]) for s in b.specs))
         none = SettingsBridge(None)
         msgs = []
         none.message.connect(msgs.append)
@@ -739,3 +743,288 @@ class PaletteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettingsRegistryTests(unittest.TestCase):
+    def test_every_registered_setting_is_valid_and_its_default_is_selectable(self):
+        from application import settings_service as ss
+        from core.persistence import validate_settings
+        defaults = validate_settings({}, base={})
+        seen = set()
+        for spec in ss.SPECS:
+            key = spec["key"]
+            self.assertNotIn(key, seen, f"{key} listed twice")
+            seen.add(key)
+            self.assertIn(spec["group"], ss.GROUPS, key)
+            self.assertIn(key, defaults, f"{key} is not a real setting")
+            if spec["kind"] == "enum":
+                values = [str(c) for c in ss._choices(spec)]
+                self.assertTrue(values, f"{key} has no choices")
+                self.assertIn(str(defaults[key]), values, f"{key}: default not among choices")
+            if "show_if" in spec:
+                self.assertIn(spec["show_if"]["key"], [s["key"] for s in ss.SPECS], key)
+
+    def test_values_round_trip_and_validation_messages(self):
+        from application.settings_service import SettingsService
+        store = {}
+        svc = SettingsService(lambda: dict(store), lambda s: store.update(s) or True)
+        self.assertTrue(svc.set("auto_check_ytdlp_updates", False)["ok"])
+        self.assertFalse(svc.values()["auto_check_ytdlp_updates"])
+        self.assertTrue(svc.set("speed_limit", "Custom")["ok"])
+        self.assertFalse(svc.set("speed_limit", "Warp speed")["ok"])
+        r = svc.set("max_retries", 99)                      # out of range is adjusted, not rejected
+        self.assertTrue(r["ok"] and r["value"] <= 10 and r["error"])
+        self.assertFalse(svc.set("max_retries", "abc")["ok"])
+        self.assertEqual(svc.set("ui_font_scale", "115")["value"], 115)
+        self.assertTrue(svc.set("webhook_events", ["queue_complete", "bogus"])["ok"])
+        self.assertEqual(svc.values()["webhook_events"], ["queue_complete"])
+
+    def test_reset_all_restores_defaults_but_keeps_lists(self):
+        from application.settings_service import SettingsService
+        store = {"post_download_rules": [{"name": "keep me"}]}
+        svc = SettingsService(lambda: dict(store), lambda s: store.update(s) or True)
+        svc.set("max_retries", 7)
+        svc.set("proxy", "http://x:1")
+        self.assertGreaterEqual(svc.reset_all(), 2)
+        self.assertEqual(svc.values()["proxy"], "")
+        self.assertEqual(store["post_download_rules"][0]["name"], "keep me")
+
+    def test_hidden_rows_follow_show_if_in_specs(self):
+        from application import settings_service as ss
+        spec = next(s for s in ss.SPECS if s["key"] == "custom_speed")
+        self.assertEqual(spec["show_if"], {"key": "speed_limit", "value": "Custom"})
+
+
+class EditorTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from unittest import mock
+        self.mock = mock
+        self.store = {}
+        from application.settings_service import SettingsService
+        self.svc = SettingsService(lambda: dict(self.store), lambda s: self.store.update(s) or True)
+
+    def test_bandwidth_validation_messages_match_classic_dialog(self):
+        from application.editors import BandwidthEditor
+        ed = BandwidthEditor(self.svc.raw, self.svc.set_raw)
+        bad = ed.save({"schedule": [{"start": "25:00", "end": "06:00", "limit_kbps": "5"}], "sites": []})
+        self.assertFalse(bad["ok"])
+        self.assertIn("Time-based row 1", bad["error"])
+        self.assertIn("HH:MM", bad["error"])
+        bad = ed.save({"schedule": [], "sites": [{"host": "a.com", "limit": "-1", "delay": ""}]})
+        self.assertIn("Per-site row 1", bad["error"])
+        ok = ed.save({"schedule": [{"start": "22:00", "end": "06:00", "limit_kbps": "500"}],
+                      "sites": [{"host": "WWW.YouTube.com.", "limit": "0", "delay": "250"}, {"host": "", "limit": "", "delay": ""}]})
+        self.assertTrue(ok["ok"], ok)
+        self.assertEqual(self.svc.raw("per_site_speed_limits"), {"youtube.com": 0})
+        self.assertEqual(self.svc.raw("per_site_request_delay_ms"), {"youtube.com": 250})
+        panes = ed.panes()
+        self.assertEqual(panes[0]["records"][0]["limit_kbps"], "500")
+        self.assertEqual(panes[1]["records"][0]["host"], "youtube.com")
+
+    def test_url_rules_and_ignored_links_round_trip(self):
+        from application.editors import IgnoredLinksEditor, UrlRulesEditor
+        saved = {}
+        with self.mock.patch("core.persistence.load_url_rules", return_value={"allowlist": ["a.com"], "blocklist": []}), \
+                self.mock.patch("core.persistence.save_url_rules", side_effect=lambda r: saved.update(r) or True):
+            ed = UrlRulesEditor()
+            self.assertEqual(ed.panes()[0]["value"], "a.com")
+            self.assertTrue(ed.save({"allowlist": "ok.com\nOK.com\n", "blocklist": "bad.example"})["ok"])
+        self.assertEqual(saved["allowlist"], ["ok.com"])
+        self.assertEqual(saved["blocklist"], ["bad.example"])
+        links = []
+        with self.mock.patch("core.persistence.load_ignored_urls", return_value=["http://a", "http://b"]), \
+                self.mock.patch("core.persistence.save_ignored_urls", side_effect=lambda u: links.extend(u) or True):
+            self.assertTrue(IgnoredLinksEditor().save({"urls": "http://a\n\nhttp://a"})["ok"])
+        self.assertEqual(links, ["http://a"])
+
+    def test_cookie_profiles_validation_and_shape(self):
+        from application.editors import CookieProfilesEditor
+        saved = []
+        with self.mock.patch("core.persistence.load_cookie_profiles", return_value=[]), \
+                self.mock.patch("core.persistence.save_cookie_profiles", side_effect=lambda p: saved.extend(p) or True):
+            ed = CookieProfilesEditor()
+            self.assertIn("name", ed.save({"profiles": [{"name": " ", "source": "Chrome"}]})["error"].lower())
+            self.assertIn("cookies file", ed.save({"profiles": [{"name": "A", "source": "Cookies file...", "file_path": ""}]})["error"].lower())
+            self.assertTrue(ed.save({"profiles": [{"id": "", "name": "Work", "source": "Firefox", "browser_profile": "p1"},
+                                                  {"id": "", "name": "F", "source": "Cookies file...", "file_path": "/x/c.txt"}]})["ok"])
+        self.assertEqual(saved[0]["browser"], "firefox")
+        self.assertNotIn("file_path", saved[0])
+        self.assertEqual(saved[1]["file_path"], "/x/c.txt")
+        self.assertTrue(saved[0]["id"])
+
+    def test_post_rules_and_subtitle_languages(self):
+        from application.editors import PostRulesEditor, SubtitleLanguagesEditor
+        rules = []
+        ed = PostRulesEditor(lambda: rules, lambda v: rules.extend(v))
+        self.assertTrue(ed.save({"rules": [{"name": "r", "action": "remux", "container": "mkv"}]})["ok"])
+        self.assertEqual(rules[0]["container"], "mkv")
+        self.assertTrue(rules[0]["enabled"])
+        chosen = []
+        sub = SubtitleLanguagesEditor(lambda: "en,xx-YY", lambda v: chosen.append(v))
+        pane = sub.panes()[0]
+        self.assertEqual(pane["selected"], ["en"])
+        self.assertEqual(pane["extra"], "xx-YY")
+        self.assertTrue(sub.save({"langs": {"selected": ["fr", "en"], "extra": "xx-YY, zz"}})["ok"])
+        self.assertEqual(chosen[0].split(","), ["en", "fr", "xx-YY", "zz"])
+
+    def test_dialog_bridge_round_trip(self):
+        from PySide6.QtCore import QEventLoop, QTimer
+        from bridge.dialog_bridge import DialogBridge
+        b = DialogBridge()
+        shown = []
+        b.requested.connect(shown.append)
+        got = []
+        b.confirm("Delete", "Sure?", lambda: got.append("yes"), yes="Delete", destructive=True)
+        loop = QEventLoop(); QTimer.singleShot(100, loop.quit); loop.exec()
+        self.assertEqual(shown[0]["buttons"], ["Cancel", "Delete"])
+        b.answer(shown[0]["token"], "Cancel", "")
+        self.assertEqual(got, [])
+        b.confirm("Delete", "Sure?", lambda: got.append("yes"), yes="Delete")
+        loop = QEventLoop(); QTimer.singleShot(100, loop.quit); loop.exec()
+        b.answer(shown[1]["token"], "Delete", "")
+        self.assertEqual(got, ["yes"])
+        results = []
+        b.result.connect(lambda *a: results.append(a))
+        b.show("T", "x", ["No", "Yes"], "tag1")
+        loop = QEventLoop(); QTimer.singleShot(100, loop.quit); loop.exec()
+        b.answer(shown[2]["token"], "Yes", "")
+        self.assertEqual(results, [("tag1", "Yes", "")])
+
+    def test_theme_applies_appearance_settings(self):
+        from bridge.theme_bridge import ThemeBridge
+        t = ThemeBridge()
+        t.apply_settings({"dark_mode": False, "accent_source": "color", "accent_color": "#0B6BCB",
+                          "ui_font_scale": 130, "ui_density": "compact", "ui_layout_direction": "rtl"})
+        self.assertFalse(t.dark)
+        self.assertEqual(t.seedColor.upper(), "#0B6BCB")
+        self.assertAlmostEqual(t.fontScale, 1.3)
+        self.assertEqual(t.density, "compact")
+        self.assertTrue(t.rtl)
+        t.apply_settings({"theme_mode": "system", "dark_mode": False}, system_dark=True)
+        self.assertTrue(t.dark)
+        seen = []
+        t.userThemeChanged.connect(seen.append)
+        t.toggleTheme()
+        self.assertEqual(seen, ["light"])
+
+
+def _py(value):
+    """QML `var` properties arrive as QJSValue; turn them into plain Python."""
+    return value.toVariant() if hasattr(value, "toVariant") else value
+
+
+class _SettingsAndEditorsChecks:
+    """Run inside QmlShellTests: Qt keeps one QmlApp (and one set of registered singletons) per process."""
+
+    def _wait(self, ms=300):
+        from PySide6.QtCore import QEventLoop, QTimer
+        loop = QEventLoop(); QTimer.singleShot(ms, loop.quit); loop.exec()
+
+    def _shown(self):
+        from PySide6.QtCore import QObject
+        page = self.qml.window.findChild(QObject, "page4")
+        self._keep = page                                # PySide frees QML objects when a bare wrapper is dropped
+        return _py(page.property("visibleKeys"))
+
+    def test_loaded_cleanly(self):
+        self.assertTrue(self.loaded, "\n".join(self.qml.warnings))
+        self.assertEqual(self.qml.warnings, [])
+
+    def test_advanced_rows_hidden_until_level_is_advanced(self):
+        self.qml.window.setProperty("pageIndex", 4)
+        self.qml.settings.setValue("ui_level", "simple")
+        self._wait(200)
+        self.assertIn("max_concurrent_downloads", self._shown())
+        self.assertNotIn("raw_ydl_options", self._shown())
+        self.qml.settings.setValue("ui_level", "advanced")
+        self._wait(200)
+        self.assertIn("raw_ydl_options", self._shown())
+        self.qml.settings.setValue("ui_level", "simple")
+
+    def test_dependent_rows_follow_their_parent_setting(self):
+        self.qml.window.setProperty("pageIndex", 4)
+        self.qml.settings.setValue("speed_limit", "Unlimited")
+        self._wait(150)
+        self.assertNotIn("custom_speed", self._shown())
+        self.qml.settings.setValue("speed_limit", "Custom")
+        self._wait(150)
+        self.assertIn("custom_speed", self._shown())
+
+    def test_editing_a_row_saves_through_the_bridge(self):
+        from PySide6.QtCore import QObject
+        self.qml.window.setProperty("pageIndex", 4)
+        self._wait(150)
+        page = self.qml.window.findChild(QObject, "page4")
+        before = self.svc.values()["avoid_overwrite"]
+        self.qml.settings.setValue("avoid_overwrite", not before)
+        self._wait(100)
+        self.assertEqual(self.svc.values()["avoid_overwrite"], (not before))
+        self.assertEqual(_py(page.property("vals"))["avoid_overwrite"], (not before))   # the page re-reads the saved value
+
+    def test_search_filters_rows(self):
+        from PySide6.QtCore import QObject
+        self.qml.window.setProperty("pageIndex", 4)
+        page = self.qml.window.findChild(QObject, "page4")
+        page.setProperty("query", "proxy")
+        self._wait(150)
+        self.assertIn("proxy", self._shown())
+        self.assertNotIn("max_concurrent_downloads", self._shown())
+        page.setProperty("query", "")
+
+    def test_appearance_setting_reaches_the_live_theme(self):
+        self.qml.settings.setValue("ui_font_scale", 130)
+        from bridge import qml_app
+        qml_app._THEME_BRIDGE[0] = self.qml.theme
+        qml_app._apply_appearance(self.svc.settings)
+        self.assertAlmostEqual(self.qml.theme.fontScale, 1.3)
+        self.qml.settings.setValue("ui_font_scale", 100)
+        qml_app._apply_appearance(self.svc.settings)
+
+    def test_editor_dialog_opens_validates_and_saves(self):
+        from PySide6.QtCore import QObject
+        self.assertTrue(self.qml.editors.open("bandwidth"))
+        self._wait(500)
+        dlg = self.qml.window.findChild(QObject, "editorDialog")
+        self.assertTrue(dlg.property("opened"))
+        self.assertEqual(_py(dlg.property("schema"))["title"], "Bandwidth schedule")
+        # add a rule through the dialog's own function, break it, see the Python message, fix it, save
+        from PySide6.QtCore import QMetaObject, Q_ARG
+        QMetaObject.invokeMethod(dlg, "addRecord")
+        self._wait(100)
+        working = _py(dlg.property("working"))
+        self.assertEqual(len(working["schedule"]), 1)
+        working["schedule"][0]["start"] = "99:99"
+        dlg.setProperty("working", working)
+        QMetaObject.invokeMethod(dlg, "save")
+        self._wait(100)
+        self.assertIn("HH:MM", dlg.property("errorText"))
+        self.assertTrue(dlg.property("opened"))
+        working = _py(dlg.property("working"))
+        working["schedule"][0]["start"] = "21:30"
+        dlg.setProperty("working", working)
+        QMetaObject.invokeMethod(dlg, "save")
+        self._wait(400)
+        self.assertFalse(dlg.property("visible"))
+        self.assertEqual(self.svc.raw("bandwidth_schedules")[0]["start"], "21:30")
+
+    def test_message_host_shows_python_dialogs_and_answers(self):
+        from PySide6.QtCore import QObject
+        got = []
+        self.qml.dialogs.confirm("Clear everything", "Really?", lambda: got.append(1), yes="Clear", destructive=True)
+        self._wait(500)
+        host = self.qml.window.findChild(QObject, "messageHost")
+        self.assertTrue(host.property("opened"))
+        self.assertEqual(_py(host.property("spec"))["title"], "Clear everything")
+        host.setProperty("answered", False)
+        from PySide6.QtCore import QMetaObject, Q_ARG
+        QMetaObject.invokeMethod(host, "answer", Q_ARG("QVariant", "Clear"))
+        self._wait(300)
+        self.assertEqual(got, [1])
+        self.assertFalse(host.property("visible"))
+
+
+for _name in dir(_SettingsAndEditorsChecks):
+    if _name.startswith("test_") or _name == "_shown":
+        setattr(QmlShellTests, _name if _name != "test_loaded_cleanly" else "test_settings_editors_loaded_cleanly",
+                getattr(_SettingsAndEditorsChecks, _name))

@@ -41,7 +41,9 @@ Button {
             visible: root.visualFocus
         }
     }
-    contentItem: Row {
+    contentItem: Item {
+      implicitWidth: row.implicitWidth; implicitHeight: row.implicitHeight
+      Row {
         id: row
         spacing: 8
         anchors.centerIn: parent
@@ -53,5 +55,6 @@ Button {
             font.family: Theme.fontFamily; font.pixelSize: Theme.sizeBody; font.weight: Font.Medium
             anchors.verticalCenter: parent.verticalCenter
         }
+      }
     }
 }

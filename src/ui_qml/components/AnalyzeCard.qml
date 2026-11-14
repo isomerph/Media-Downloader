@@ -42,8 +42,8 @@ Rectangle {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     Text { Layout.fillWidth: true; text: AnalyzeBridge.title; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-                           font.family: Theme.displayFamily; font.pixelSize: 20; font.weight: Font.Bold; color: Theme.text }
-                    Text { Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+                           font.family: Theme.displayFamily; font.pixelSize: Theme.fs(20); font.weight: Font.Bold; color: Theme.text }
+                    Text { Layout.fillWidth: true; elide: Text.ElideRight; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
                            text: [AnalyzeBridge.uploader, AnalyzeBridge.site, AnalyzeBridge.isPlaylist
                                   ? qsTr("%1 items").arg(AnalyzeBridge.playlistCount) : AnalyzeBridge.duration].filter(function (x) { return x !== "" }).join("  ·  ") }
                 }
@@ -76,7 +76,7 @@ Rectangle {
                 Layout.fillWidth: true; spacing: 6; visible: AnalyzeBridge.isPlaylist
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+                    Text { Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
                            text: qsTr("%1 of %2 selected").arg(AnalyzeBridge.selectedCount).arg(AnalyzeBridge.playlistCount) }
                     GlassButton { text: qsTr("All"); variant: "text"; onClicked: AnalyzeBridge.selectAll(true) }
                     GlassButton { text: qsTr("None"); variant: "text"; onClicked: AnalyzeBridge.selectAll(false) }
@@ -89,7 +89,7 @@ Rectangle {
                         checked: model.checked; enabled: !model.failed
                         text: (model.index + 1) + ".  " + model.title + (model.downloaded ? "   " + qsTr("(already downloaded)") : "")
                               + (model.duration !== "" ? "   " + model.duration : "")
-                        font.family: Theme.fontFamily; font.pixelSize: 13
+                        font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
                         contentItem: Text { text: parent.text; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter
                                             leftPadding: 4; rightPadding: 40; font: parent.font; color: parent.enabled ? Theme.text : Theme.textMuted }
                         indicator: Rectangle {
@@ -113,9 +113,9 @@ Rectangle {
                 color: Qt.rgba(Theme.warning.r, Theme.warning.g, Theme.warning.b, 0.16)
                 ColumnLayout {
                     id: dup; anchors.fill: parent; anchors.margins: 14; spacing: 6
-                    Text { text: qsTr("Possible duplicate"); font.family: Theme.displayFamily; font.pixelSize: 15; font.weight: Font.Bold; color: Theme.warning }
+                    Text { text: qsTr("Possible duplicate"); font.family: Theme.displayFamily; font.pixelSize: Theme.fs(15); font.weight: Font.Bold; color: Theme.warning }
                     Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: AnalyzeBridge.duplicateText
-                           font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.text }
+                           font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13); color: Theme.text }
                 }
             }
 

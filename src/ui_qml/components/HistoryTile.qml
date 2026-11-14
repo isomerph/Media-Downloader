@@ -44,15 +44,15 @@ AbstractButton {
             Rectangle {   // "file missing" badge
                 visible: root.fileMissing; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 8
                 radius: 10; height: 20; width: miss.implicitWidth + 14; color: Theme.surfaceHighest
-                Text { id: miss; anchors.centerIn: parent; text: qsTr("File missing"); font.pixelSize: 10; font.family: Theme.fontFamily; color: Theme.text }
+                Text { id: miss; anchors.centerIn: parent; text: qsTr("File missing"); font.pixelSize: Theme.fs(10); font.family: Theme.fontFamily; color: Theme.text }
             }
         }
         Column {
             x: 14; y: art.y + art.height + 8; width: parent.width - 28; spacing: 2
             Text { width: parent.width; text: root.title; elide: Text.ElideRight; font.family: Theme.fontFamily
-                   font.pixelSize: 14; font.weight: Font.DemiBold; color: Theme.text }
+                   font.pixelSize: Theme.fs(14); font.weight: Font.DemiBold; color: Theme.text }
             Text { width: parent.width; text: root.subtitle; elide: Text.ElideRight; font.family: Theme.fontFamily
-                   font.pixelSize: 11; color: Theme.textMuted }
+                   font.pixelSize: Theme.fs(11); color: Theme.textMuted }
         }
         CircleButton {
             id: heart

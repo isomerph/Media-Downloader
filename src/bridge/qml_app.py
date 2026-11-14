@@ -12,6 +12,8 @@ from bridge.analyze_bridge import AnalyzeBridge
 from bridge.history_bridge import HistoryBridge
 from bridge.queue_bridge import QueueBridge
 from bridge.settings_bridge import SettingsBridge
+from bridge.editor_bridge import EditorBridge
+from bridge.dialog_bridge import DialogBridge
 from bridge.tools_bridge import ToolsBridge
 from bridge.theme_bridge import ThemeBridge
 
@@ -25,7 +27,7 @@ class QmlApp:
     def __init__(self, theme: str = "dark", profile: str = "balanced", motion_mode: str = "auto",
                  qml_dir: Optional[Path] = None, poll_accessibility_ms: int = 5000,
                  accessibility: Optional[AccessibilityBridge] = None, queue_service=None,
-                 history_service=None, analyze_service=None, settings_service=None,
+                 history_service=None, analyze_service=None, settings_service=None, editor_registry=None,
                  tools=None):
         self.qml_dir = qml_dir or QML_DIR
         self.theme = ThemeBridge(theme, profile)
@@ -34,6 +36,8 @@ class QmlApp:
         self.history = HistoryBridge(history_service)
         self.analyze = AnalyzeBridge(analyze_service, queue_service)
         self.settings = SettingsBridge(settings_service)
+        self.editors = EditorBridge(editor_registry)
+        self.dialogs = DialogBridge()
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:
@@ -56,6 +60,8 @@ class QmlApp:
         qmlRegisterSingletonInstance(HistoryBridge, MODULE, 1, 0, "HistoryBridge", self.history)
         qmlRegisterSingletonInstance(AnalyzeBridge, MODULE, 1, 0, "AnalyzeBridge", self.analyze)
         qmlRegisterSingletonInstance(SettingsBridge, MODULE, 1, 0, "SettingsBridge", self.settings)
+        qmlRegisterSingletonInstance(EditorBridge, MODULE, 1, 0, "EditorBridge", self.editors)
+        qmlRegisterSingletonInstance(DialogBridge, MODULE, 1, 0, "DialogBridge", self.dialogs)
         qmlRegisterSingletonInstance(ToolsBridge, MODULE, 1, 0, "ToolsBridge", self.tools)
 
     def load(self, main: str = "Main.qml") -> bool:
@@ -64,8 +70,11 @@ class QmlApp:
 
     @property
     def window(self) -> Optional[QObject]:
-        roots = self.engine.rootObjects()
-        return roots[0] if roots else None
+        if getattr(self, "_window_ref", None) is None:
+            roots = self.engine.rootObjects()
+            # Keep one Python wrapper alive: PySide can free the C++ window when a temporary wrapper is dropped.
+            self._window_ref = roots[0] if roots else None
+        return self._window_ref
 
 
 def run(argv: Optional[List[str]] = None) -> int:
@@ -104,7 +113,17 @@ def run(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"Tools unavailable: {exc}", file=sys.stderr)
     qml = QmlApp(theme, profile, motion, queue_service=service, history_service=history,
-                 analyze_service=analyzer, settings_service=settings_service, tools=tools)
+                 analyze_service=analyzer, settings_service=settings_service, tools=tools,
+                 editor_registry=_make_editor_registry(settings_service))
+    _THEME_BRIDGE[0] = qml.theme
+    if settings_service is not None:
+        def _remember_theme(name: str) -> None:
+            settings_service.set("theme_mode", "manual")
+            settings_service.set("dark_mode", name == "dark")
+            qml.settings.changed.emit()
+        qml.theme.userThemeChanged.connect(_remember_theme)
+    if settings_service is not None:
+        _apply_appearance(settings_service.settings)
     if qml.tools is tools and tools is not None:
         tools._hbridge = qml.history
     app.aboutToQuit.connect(qml.history.flush)
@@ -115,12 +134,59 @@ def run(argv: Optional[List[str]] = None) -> int:
     return app.exec()
 
 
+_THEME_BRIDGE = [None]
+
+
+def _apply_appearance(settings: dict) -> None:
+    """Push the saved appearance settings into the live ThemeBridge (no-op until it exists)."""
+    theme = _THEME_BRIDGE[0]
+    if theme is None:
+        return
+    system_dark = system_accent = wallpaper_accent = None
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+        scheme = QGuiApplication.styleHints().colorScheme()
+        if scheme != Qt.ColorScheme.Unknown:
+            system_dark = scheme == Qt.ColorScheme.Dark
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from core import dynamic_color
+        if settings.get("accent_source") == "system":
+            system_accent = dynamic_color.windows_accent()
+        elif settings.get("accent_source") == "wallpaper":
+            path = dynamic_color.wallpaper_path()
+            if path:
+                from bridge import palette
+                wallpaper_accent = palette.extract_accent(path)
+    except Exception:  # noqa: BLE001
+        pass
+    theme.apply_settings(settings, system_dark, system_accent, wallpaper_accent)
+
+
+def _make_editor_registry(settings_service):
+    """Every list/table editor the classic window opens as a dialog."""
+    from application import editors
+    reg = editors.EditorRegistry()
+    if settings_service is not None:
+        raw = settings_service.raw
+        reg.add(editors.BandwidthEditor(raw, settings_service.set_raw))
+        reg.add(editors.SubtitleLanguagesEditor(lambda: raw("sub_lang", ""), lambda v: settings_service.set("sub_lang", v)))
+        reg.add(editors.PostRulesEditor(lambda: raw("post_download_rules", []), lambda v: settings_service.set_raw("post_download_rules", v)))
+    for cls in (editors.UrlRulesEditor, editors.IgnoredLinksEditor, editors.SiteProfilesEditor,
+                editors.CookieProfilesEditor, editors.DownloadProfilesEditor):
+        reg.add(cls())
+    return reg
+
+
 def _make_settings_service(queue_service):
     try:
         from application.settings_service import SettingsService
         from core.persistence import load_settings, save_settings
 
         def apply(settings: dict) -> None:
+            _apply_appearance(settings)
             if queue_service is None:
                 return
             queue_service.manager.set_max_concurrent(int(settings.get("max_concurrent_downloads") or 2))

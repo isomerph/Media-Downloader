@@ -62,7 +62,7 @@ GlassSurface {
                     Icon { anchors.horizontalCenter: parent.horizontalCenter; name: modelData.icon; size: 24
                            color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: modelData.text
-                           font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: on ? Font.DemiBold : Font.Medium
+                           font.family: Theme.fontFamily; font.pixelSize: Theme.fs(10); font.weight: on ? Font.DemiBold : Font.Medium
                            color: on ? Theme.fgSecondaryContainer : Theme.textMuted }
                 }
             }

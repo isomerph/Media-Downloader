@@ -28,8 +28,8 @@ ColumnLayout {
                 NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine } }
         }
     }
-    Text { Layout.alignment: Qt.AlignHCenter; text: root.title; font.family: Theme.displayFamily; font.pixelSize: 20; font.weight: Font.Bold; color: Theme.text }
+    Text { Layout.alignment: Qt.AlignHCenter; text: root.title; font.family: Theme.displayFamily; font.pixelSize: Theme.fs(20); font.weight: Font.Bold; color: Theme.text }
     Text { Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: 360; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-           text: root.message; font.family: Theme.fontFamily; font.pixelSize: 14; color: Theme.textMuted }
+           text: root.message; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); color: Theme.textMuted }
     GlassButton { Layout.alignment: Qt.AlignHCenter; visible: root.actionText !== ""; text: root.actionText; variant: "tonal"; onClicked: root.action() }
 }

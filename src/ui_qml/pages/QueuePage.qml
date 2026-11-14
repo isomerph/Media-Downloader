@@ -20,7 +20,7 @@ PageBase {
     RowLayout {
         Layout.fillWidth: true
         visible: QueueBridge.activeCount + QueueBridge.queuedCount > 0
-        Text { Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: 13
+        Text { Layout.fillWidth: true; leftPadding: 8; color: Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
                text: qsTr("%1 active  ·  %2 waiting").arg(QueueBridge.activeCount).arg(QueueBridge.queuedCount) }
         GlassButton { text: qsTr("Pause all"); variant: "tonal"; iconName: "pause"; onClicked: QueueBridge.pauseAll() }
         GlassButton { text: qsTr("Resume all"); variant: "tonal"; iconName: "play"; onClicked: QueueBridge.resumeAll() }

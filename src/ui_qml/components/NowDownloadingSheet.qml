@@ -47,7 +47,7 @@ Item {
         RowLayout { Layout.fillWidth: true
             CircleButton { objectName: "sheetClose"; iconName: "chevron"; rotation: 90; tooltip: qsTr("Close details"); onClicked: root.closeRequested() }
             Item { Layout.fillWidth: true }
-            Text { text: qsTr("Now downloading"); font.family: Theme.fontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; color: Theme.fgPrimaryContainer }
+            Text { text: qsTr("Now downloading"); font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13); font.weight: Font.DemiBold; color: Theme.fgPrimaryContainer }
             Item { Layout.fillWidth: true }
             Item { width: 48; height: 48 }
         }
@@ -61,18 +61,18 @@ Item {
         }
         ColumnLayout { Layout.fillWidth: true; spacing: 4
             Text { Layout.fillWidth: true; text: root.title; elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.Wrap
-                   font.family: Theme.displayFamily; font.pixelSize: 26; font.weight: Font.Black; color: Theme.text }
+                   font.family: Theme.displayFamily; font.pixelSize: Theme.fs(26); font.weight: Font.Black; color: Theme.text }
             Text { Layout.fillWidth: true; text: root.uploader; elide: Text.ElideRight
-                   font.family: Theme.fontFamily; font.pixelSize: 15; color: Theme.textMuted }
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(15); color: Theme.textMuted }
         }
         WavyProgress { Layout.fillWidth: true; value: root.progress; accessibleName: qsTr("Download progress") }
         RowLayout { Layout.fillWidth: true
-            Text { text: root.elapsedText; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted }
+            Text { text: root.elapsedText; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted }
             Item { Layout.fillWidth: true }
             Rectangle { radius: 14; height: 28; width: fmt.implicitWidth + 24; color: Theme.secondaryContainer
-                Text { id: fmt; anchors.centerIn: parent; text: root.formatText + "  ›"; font.family: Theme.fontFamily; font.pixelSize: 12; font.weight: Font.Medium; color: Theme.fgSecondaryContainer } }
+                Text { id: fmt; anchors.centerIn: parent; text: root.formatText + "  ›"; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); font.weight: Font.Medium; color: Theme.fgSecondaryContainer } }
             Item { Layout.fillWidth: true }
-            Text { text: root.remainingText; font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted }
+            Text { text: root.remainingText; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted }
         }
         RowLayout { Layout.alignment: Qt.AlignHCenter; spacing: 14
             CircleButton { diameter: 56; iconName: "prev"; tooltip: qsTr("Previous download") }

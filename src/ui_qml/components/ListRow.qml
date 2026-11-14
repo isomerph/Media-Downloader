@@ -43,9 +43,9 @@ AbstractButton {
                     Icon { anchors.centerIn: parent; name: root.iconName; size: 22; color: root.badgeIcon } }
         ColumnLayout { Layout.fillWidth: true; spacing: 2
             Text { Layout.fillWidth: true; text: root.title; elide: Text.ElideRight
-                   font.family: Theme.fontFamily; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.text }
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(16); font.weight: Font.DemiBold; color: Theme.text }
             Text { Layout.fillWidth: true; visible: root.subtitle !== ""; text: root.subtitle; elide: Text.ElideRight
-                   font.family: Theme.fontFamily; font.pixelSize: 13; color: Theme.textMuted } }
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13); color: Theme.textMuted } }
         Row { id: trail; Layout.rightMargin: 4 }
         Icon { Layout.rightMargin: 16; visible: root.chevron; name: "chevron"; size: 22; color: Theme.textMuted }
     }

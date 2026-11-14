@@ -35,9 +35,9 @@ GlassSurface {
         anchors.right: btns.left; anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter; spacing: 3
         Text { width: parent.width; text: root.title; elide: Text.ElideRight
-               font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.DemiBold; color: Theme.fgSecondaryContainer }
+               font.family: Theme.fontFamily; font.pixelSize: Theme.fs(15); font.weight: Font.DemiBold; color: Theme.fgSecondaryContainer }
         Text { width: parent.width; text: root.subtitle; elide: Text.ElideRight
-               font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted }
+               font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted }
         Rectangle { width: parent.width; height: 3; radius: 1.5; color: Theme.outlineVariant
             Rectangle { width: parent.width * Math.max(0, Math.min(1, root.progress)); height: parent.height; radius: 1.5; color: Theme.primary
                         Behavior on width { enabled: !Theme.reducedMotion; NumberAnimation { duration: 260 } } } }

@@ -25,9 +25,9 @@ PageBase {
         ColumnLayout {
             id: hero
             anchors.fill: parent; anchors.margins: 24; spacing: 14
-            Text { text: qsTr("What do you want to save?"); font.family: Theme.displayFamily; font.pixelSize: 26; font.weight: Font.Black; color: Theme.fgPrimaryContainer }
+            Text { text: qsTr("What do you want to save?"); font.family: Theme.displayFamily; font.pixelSize: Theme.fs(26); font.weight: Font.Black; color: Theme.fgPrimaryContainer }
             Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Paste a link from any supported site.")
-                   font.family: Theme.fontFamily; font.pixelSize: 14; color: Theme.fgPrimaryContainer; opacity: 0.8 }
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); color: Theme.fgPrimaryContainer; opacity: 0.8 }
             TextField {
                 id: urlField
                 objectName: "urlField"
@@ -74,6 +74,6 @@ PageBase {
     Text {
         Layout.fillWidth: true; wrapMode: Text.Wrap; topPadding: 8
         text: qsTr("Paste a link, then press Download or pick a quick-access tile. Advanced options are still in the classic window for now.")
-        font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.textMuted
+        font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.textMuted
     }
 }

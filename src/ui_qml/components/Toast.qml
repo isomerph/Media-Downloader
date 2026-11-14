@@ -15,5 +15,5 @@ GlassSurface {
     function show(text) { message = text; opacity = 1; hideTimer.restart() }
     Behavior on opacity { NumberAnimation { duration: Theme.durMedium } }
     Timer { id: hideTimer; interval: 2600; onTriggered: root.opacity = 0 }
-    Text { id: label; anchors.centerIn: parent; text: root.message; font.family: Theme.fontFamily; font.pixelSize: 14; color: Theme.text }
+    Text { id: label; anchors.centerIn: parent; text: root.message; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14); color: Theme.text }
 }

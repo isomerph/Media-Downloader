@@ -49,25 +49,31 @@ QtObject {
     readonly property int radiusLg: r.lg
     readonly property int radiusXl: r.xl
     readonly property int radiusPill: 999
-    readonly property int spaceXs: s.xs
-    readonly property int spaceSm: s.sm
-    readonly property int spaceMd: s.md
-    readonly property int spaceLg: s.lg
-    readonly property int spaceXl: s.xl
-    readonly property int spaceXxl: s.xxl
+    readonly property int spaceXs: sp(s.xs)
+    readonly property int spaceSm: sp(s.sm)
+    readonly property int spaceMd: sp(s.md)
+    readonly property int spaceLg: sp(s.lg)
+    readonly property int spaceXl: sp(s.xl)
+    readonly property int spaceXxl: sp(s.xxl)
 
     // ---- type ------------------------------------------------------------------------------------
     readonly property string fontFamily: "Inter"
     // Wide geometric display face for titles (falls back to Inter when Outfit/Lexend are not installed).
     readonly property var displayFamilies: ["Outfit", "Lexend", "Inter"]
     readonly property string displayFamily: "Outfit"
-    readonly property int sizeHero: 40
+    // User text-size setting (90-130 %) and density; every pixel size in the UI goes through fs().
+    readonly property real fontScale: ThemeBridge.fontScale
+    function fs(px) { return Math.round(px * fontScale) }
+    readonly property real spaceFactor: ThemeBridge.spaceFactor
+    function sp(px) { return Math.round(px * spaceFactor) }
+    readonly property bool rtl: ThemeBridge.rtl
+    readonly property int sizeHero: fs(40)
     readonly property string monoFamily: "JetBrains Mono"
-    readonly property int sizeDisplay: 32
-    readonly property int sizeHeadline: 24
-    readonly property int sizeTitle: 18
-    readonly property int sizeBody: 14
-    readonly property int sizeLabel: 12
+    readonly property int sizeDisplay: fs(32)
+    readonly property int sizeHeadline: fs(24)
+    readonly property int sizeTitle: fs(18)
+    readonly property int sizeBody: fs(14)
+    readonly property int sizeLabel: fs(12)
 
     // ---- motion (respects reduced motion) ------------------------------------------------------
     readonly property bool reducedMotion: AccessibilityBridge.reducedMotion

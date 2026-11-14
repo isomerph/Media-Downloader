@@ -34,8 +34,9 @@ Item {
                     anchors.margins: 3
                     anchors.fill: parent
                     radius: height / 2
-                    color: on ? Theme.secondaryContainer : "transparent"
-                    Behavior on color { ColorAnimation { duration: Theme.durFast } }
+                    color: Theme.secondaryContainer
+                    opacity: on ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.durFast } }
                     border.width: visualFocus ? 2 : 0
                     border.color: Theme.text
                 }

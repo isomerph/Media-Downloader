@@ -28,6 +28,7 @@ def _tokens():
 class ThemeBridge(QObject):
     changed = Signal()
     shownChanged = Signal()
+    userThemeChanged = Signal(str)   # the person flipped light/dark (header button); persisted by QmlApp
 
     def __init__(self, theme: str = "dark", profile: str = "balanced", parent: Optional[QObject] = None):
         super().__init__(parent)
@@ -36,6 +37,9 @@ class ThemeBridge(QObject):
         self._seed = palette_module.DEFAULT_SEED
         self._content_seed = ""            # set while something with artwork is on screen
         self._wavy = False
+        self._font_scale = 1.0
+        self._density = "comfortable"
+        self._rtl = False
         self._animate = True               # QmlApp turns this off while motion is reduced
         self._target = self.palette
         self._shown = dict(self._target)   # what QML reads; eases toward `palette`
@@ -65,6 +69,7 @@ class ThemeBridge(QObject):
     @Slot()
     def toggleTheme(self) -> None:  # noqa: N802
         self.setTheme("light" if self._theme == "dark" else "dark")
+        self.userThemeChanged.emit(self._theme)
 
     @Property("QVariantMap", notify=changed)
     def palette(self) -> dict:
@@ -143,6 +148,77 @@ class ThemeBridge(QObject):
     def setWavyProgress(self, on: bool) -> None:  # noqa: N802
         if bool(on) != self._wavy:
             self._wavy = bool(on)
+            self.changed.emit()
+
+    # -- appearance settings (text size, density, direction, accent) -------------------------------------
+    @Property(float, notify=changed)
+    def fontScale(self) -> float:  # noqa: N802
+        return self._font_scale
+
+    @Property(str, notify=changed)
+    def density(self) -> str:
+        return self._density
+
+    @Property(float, notify=changed)
+    def spaceFactor(self) -> float:  # noqa: N802
+        return 0.8 if self._density == "compact" else 1.0
+
+    @Property(bool, notify=changed)
+    def rtl(self) -> bool:
+        return self._rtl
+
+    @Slot(str)
+    def setSeed(self, color: str) -> None:  # noqa: N802
+        """Base accent used when no artwork is driving the colours."""
+        try:
+            palette_module.hex_to_rgb(color)
+        except (ValueError, IndexError):
+            color = palette_module.DEFAULT_SEED
+        if color.upper() != self._seed.upper():
+            self._seed = color
+            self.changed.emit()
+
+    def apply_settings(self, settings: dict, system_dark=None, system_accent=None, wallpaper_accent=None) -> None:
+        """Mirror the saved appearance settings (same keys as the classic window)."""
+        if settings.get("theme_mode") == "system" and system_dark is not None:
+            dark = bool(system_dark)
+        else:
+            dark = bool(settings.get("dark_mode", True))
+        changed = False
+        theme = "dark" if dark else "light"
+        if theme != self._theme and theme in _palettes():
+            self._theme = theme
+            changed = True
+        source = settings.get("accent_source", "default")
+        seed = {"color": settings.get("accent_color"), "system": system_accent, "wallpaper": wallpaper_accent}.get(source) \
+            or palette_module.DEFAULT_SEED
+        try:
+            palette_module.hex_to_rgb(seed)
+        except (ValueError, IndexError):
+            seed = palette_module.DEFAULT_SEED
+        if seed.upper() != self._seed.upper():
+            self._seed = seed
+            changed = True
+        try:
+            scale = int(settings.get("ui_font_scale", 100)) / 100.0
+        except (TypeError, ValueError):
+            scale = 1.0
+        if abs(scale - self._font_scale) > 1e-6:
+            self._font_scale = scale
+            changed = True
+        density = settings.get("ui_density", "comfortable")
+        if density in ("comfortable", "compact") and density != self._density:
+            self._density = density
+            changed = True
+        direction = settings.get("ui_layout_direction", "auto")
+        rtl = direction == "rtl"
+        if direction == "auto":
+            from PySide6.QtCore import QLocale
+            rtl = QLocale().textDirection().name == "RightToLeft"
+        if rtl != self._rtl:
+            self._rtl = rtl
+            changed = True
+        if changed:
             self.changed.emit()
 
     # -- shape / spacing ----------------------------------------------------------------------

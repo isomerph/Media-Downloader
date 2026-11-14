@@ -26,8 +26,8 @@ AbstractButton {
         Icon { x: 18; y: 16; name: root.iconName; size: 28; color: Theme.fgPrimaryContainer }
         Column { x: 18; anchors.bottom: parent.bottom; anchors.bottomMargin: 16; width: parent.width - 36; spacing: 2
             Text { width: parent.width; text: root.title; elide: Text.ElideRight
-                   font.family: Theme.displayFamily; font.pixelSize: 17; font.weight: Font.Bold; color: Theme.fgPrimaryContainer }
+                   font.family: Theme.displayFamily; font.pixelSize: Theme.fs(17); font.weight: Font.Bold; color: Theme.fgPrimaryContainer }
             Text { width: parent.width; text: root.caption; elide: Text.ElideRight
-                   font.family: Theme.fontFamily; font.pixelSize: 12; color: Theme.fgPrimaryContainer; opacity: 0.75 } }
+                   font.family: Theme.fontFamily; font.pixelSize: Theme.fs(12); color: Theme.fgPrimaryContainer; opacity: 0.75 } }
     }
 }

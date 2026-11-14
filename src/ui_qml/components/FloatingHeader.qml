@@ -15,7 +15,7 @@ Item {
         id: heading
         anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
         text: root.title
-        font.family: Theme.displayFamily; font.pixelSize: 36; font.weight: Font.Black
+        font.family: Theme.displayFamily; font.pixelSize: Theme.fs(36); font.weight: Font.Black
         color: Theme.text
         Accessible.role: Accessible.Heading; Accessible.name: root.title
     }
