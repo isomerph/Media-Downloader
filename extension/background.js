@@ -1,0 +1,72 @@
+// Media Downloader Ultra - background worker.
+// All talking to the app goes through the native-messaging host "com.mdu.host", which forwards to the
+// app's local API with the access token (the extension never sees the token).
+const HOST = "com.mdu.host";
+const api = typeof browser !== "undefined" ? browser : chrome;
+
+function sendToHost(message) {
+  return new Promise((resolve) => {
+    try {
+      api.runtime.sendNativeMessage(HOST, message, (reply) => {
+        if (api.runtime.lastError || !reply) {
+          resolve({ ok: false, error: (api.runtime.lastError && api.runtime.lastError.message) || "No reply from the host" });
+        } else {
+          resolve(reply);
+        }
+      });
+    } catch (e) {
+      resolve({ ok: false, error: String(e) });
+    }
+  });
+}
+
+function isHttp(url) { return /^https?:\/\//i.test(url || ""); }
+
+async function sendUrls(urls, tabId) {
+  const good = urls.filter(isHttp);
+  if (!good.length) return { ok: false, error: "Nothing to send" };
+  const reply = await sendToHost({ type: "add", urls: good });
+  notify(reply.ok ? `Queued ${good.length} link${good.length > 1 ? "s" : ""}` : (reply.error || "Could not reach the app"), reply.ok, tabId);
+  return reply;
+}
+
+function notify(text, ok, tabId) {
+  api.action.setBadgeText({ text: ok ? "OK" : "!" });
+  api.action.setBadgeBackgroundColor({ color: ok ? "#2e7d32" : "#c62828" });
+  api.action.setTitle({ title: "Media Downloader Ultra: " + text });
+  setTimeout(() => api.action.setBadgeText({ text: "" }), 4000);
+}
+
+api.runtime.onInstalled.addListener(() => {
+  api.contextMenus.removeAll(() => {
+    api.contextMenus.create({ id: "mdu-link", title: "Download link with Media Downloader", contexts: ["link"] });
+    api.contextMenus.create({ id: "mdu-media", title: "Download this media with Media Downloader", contexts: ["video", "audio"] });
+    api.contextMenus.create({ id: "mdu-page", title: "Download this page with Media Downloader", contexts: ["page"] });
+  });
+});
+
+api.contextMenus.onClicked.addListener((info, tab) => {
+  const url = info.menuItemId === "mdu-link" ? info.linkUrl
+    : info.menuItemId === "mdu-media" ? (info.srcUrl && isHttp(info.srcUrl) ? info.srcUrl : info.pageUrl)
+    : info.pageUrl;
+  sendUrls([url], tab && tab.id);
+});
+
+api.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg && msg.type === "send-urls") { sendUrls(msg.urls || [], sender.tab && sender.tab.id).then(respond); return true; }
+  if (msg && msg.type === "status") { sendToHost({ type: "status" }).then(respond); return true; }
+  if (msg && msg.type === "queue") { sendToHost({ type: "queue" }).then(respond); return true; }
+  return false;
+});
+
+// Optional: take over browser downloads. Off by default. The browser's own download is cancelled ONLY after the
+// app has accepted the link, so if the app is closed the browser carries on as normal.
+api.downloads.onCreated.addListener(async (item) => {
+  const { captureDownloads } = await api.storage.local.get({ captureDownloads: false });
+  if (!captureDownloads || !isHttp(item.finalUrl || item.url)) return;
+  const reply = await sendToHost({ type: "add", urls: [item.finalUrl || item.url] });
+  if (reply && reply.ok) {
+    api.downloads.cancel(item.id, () => api.downloads.erase({ id: item.id }));
+    notify("Sent to Media Downloader", true);
+  }
+});

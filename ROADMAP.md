@@ -9,8 +9,8 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 
 | Phase | Items | Status |
 |---|---|---|
-| 1. Automation foundation | 1, 3, 5 | 🟡 2 of 3 done |
-| 2. Capture | 2, 12 | ⬜ |
+| 1. Automation foundation | 1, 3, 5 | 🟡 items 1 and 3 done, 5 partial |
+| 2. Capture | 2, 12 | ✅ done (cookies and store listing still open) |
 | 3. Direct-file engine | 4, 8 | ⬜ |
 | 4. Parity work | 6, 7, 9, 10, 11 | ⬜ |
 | 5. Breadth | 13-19 | ⬜ |
@@ -23,7 +23,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 1 | Local REST API over the queue | P0 | M | ✅ | `core/api_server.py`, Settings toggle, [docs/API.md](docs/API.md), tests |
 | 3 | MCP server on the API | P0 | S-M | ✅ | `core/mcp_server.py`, stdio, 11 tools |
 | 5 | Release hygiene: signing, auto-update, portable build | P0 | M | 🟡 | Update check and installer exist. Still needs: code-signing certificate, portable build, release workflow |
-| 2 | Browser extension + native-messaging host | P0 | L | ⬜ | Needs item 1 (done). Next up |
+| 2 | Browser extension + native-messaging host | P0 | L | ✅ | `extension/`, `core/native_host.py`, one-click setup, [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md). Open: pass browser cookies, Chrome/Edge store listing, signed Firefox add-on |
 | 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | ⬜ | Behind the same queue, so history, rules and verification apply |
 | 6 | Queue windows + shutdown/sleep on finish | P1 | S-M | ⬜ | Extends bandwidth schedules and scheduled start |
 | 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | ⬜ | |
@@ -31,7 +31,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ⬜ | Extends post-download rules |
-| 12 | In-page video button | P1 | M | ⬜ | Via the extension |
+| 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`) |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | ⬜ | |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
@@ -45,4 +45,5 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 
 ## Log
 
+- 2026-11-15: items 2 and 12 shipped (browser extension, native host, video button). Next: item 4 (direct-file engine), preceded by item 5 packaging work.
 - 2026-11-15: items 1 and 3 shipped (API + MCP). Item 5 started (nothing signed yet; needs a certificate).

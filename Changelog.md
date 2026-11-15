@@ -44,12 +44,27 @@ loosely: practical releases use date-based versions in the pattern
 | 🤖 **Automation** | Recurring schedules, metered-connection hold, bandwidth schedules, site profiles, webhooks |
 | 🔁 **After-download rules** | Convert audio, remux or move each finished download automatically |
 | 📡 **Subscriptions** | Follow channels and playlists; get notified or auto-queue new uploads |
+| 🌐 **Browser extension** | Right-click or button-on-video capture for Chrome, Edge, Brave and Firefox, through a native-messaging host |
 | 🔌 **Local API and MCP** | Drive the running app from scripts and AI assistants (opt-in, loopback only, token protected) |
 | ✨ **Everyday UX** | Drag-and-drop anywhere, command palette, settings search, fix-it buttons on failures, filename preview |
 
 ---
 
 ## ✨ Added
+
+### 🌐 Browser extension and native-messaging host
+
+- **Extension** (`extension/`, Manifest V3): context-menu entries for links, media and pages; a toolbar popup with
+  connection status and **Download this page**; an optional button over videos (on by default, switchable); and an
+  optional **Take over browser downloads** mode (off by default) that cancels the browser's own download only after the
+  app has accepted the link, so it falls back to the browser when the app is closed.
+- **Native host** (`core/native_host.py`, no Qt, standard library only): started by the browser with
+  `main.py --native-host`; forwards `status`, `queue` and `add` requests to the Local API using the saved token, so the
+  extension never sees the token.
+- **One-click setup:** *Settings → Automation → Set up browser integration* writes the host manifests and the per-user
+  registry entries for Chrome, Edge, Brave and Firefox (no administrator rights) and enables the Local API. The extension
+  id is pinned with a `key`, and the host only accepts that extension. See [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md).
+- The extension folder is bundled by the PyInstaller spec.
 
 ### 🔌 Local REST API and MCP server
 

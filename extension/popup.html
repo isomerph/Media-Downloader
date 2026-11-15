@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Media Downloader Ultra</title>
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 12px; color: #222; }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  #status { padding: 6px 8px; border-radius: 6px; background: #eee; margin-bottom: 8px; }
+  #status.ok { background: #e8f5e9; } #status.bad { background: #ffebee; }
+  button { width: 100%; padding: 8px; margin: 4px 0; border: 0; border-radius: 8px; background: #1565c0; color: #fff; font: inherit; cursor: pointer; }
+  label { display: block; margin-top: 8px; }
+  small { color: #666; }
+</style></head>
+<body>
+  <h1>Media Downloader Ultra</h1>
+  <div id="status">Checking the app…</div>
+  <button id="send">Download this page</button>
+  <label><input type="checkbox" id="capture"> Take over browser downloads</label>
+  <label><input type="checkbox" id="button"> Show a button on videos</label>
+  <small>If the app is closed, the browser downloads as usual.</small>
+  <script src="popup.js"></script>
+</body></html>

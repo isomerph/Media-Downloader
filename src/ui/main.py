@@ -34,6 +34,12 @@ if _HERE not in sys.path:
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
+if "--native-host" in sys.argv[1:]:
+    # Started by the browser extension: speak native messaging on stdin/stdout. Done before the heavy
+    # imports below so the browser gets an answer quickly, and no Qt is loaded.
+    from core.native_host import main as _native_host_main
+    sys.exit(_native_host_main())
+
 from core import *  # noqa: F401,F403 — re-export transitional shims
 import time
 import uuid
@@ -2622,6 +2628,13 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         api_row.addWidget(self.api_token_btn)
         v.addLayout(api_row)
 
+        browser_row = QHBoxLayout()
+        browser_row.addWidget(QLabel(tr("Browser extension (Chrome, Edge, Brave, Firefox):", "MainWindow")), 1)
+        self.browser_install_btn = QPushButton(tr("Set up browser integration", "MainWindow"))
+        self.browser_install_btn.clicked.connect(self._install_browser_integration)
+        browser_row.addWidget(self.browser_install_btn)
+        v.addLayout(browser_row)
+
         watch_row = QHBoxLayout()
         self.watch_folder_check = QCheckBox(tr("Watch folder for link files (.txt/.url/.list):", "MainWindow"))
         self.watch_folder_check.toggled.connect(self._on_watch_folder_toggled)
@@ -3210,6 +3223,24 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             self.api_check.blockSignals(blocker)
         elif checked:
             self.log(f"Local API listening on {self._api.url}")
+
+    def _install_browser_integration(self) -> None:
+        """Register the native host, turn the local API on, and show how to load the extension."""
+        from core import browser_integration
+        from core.constants import APP_DATA_DIR
+        try:
+            browser_integration.install(APP_DATA_DIR)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, tr("Browser integration", "MainWindow"), str(exc))
+            return
+        self.api_check.setChecked(True)
+        folder = browser_integration.extension_dir()
+        QMessageBox.information(
+            self, tr("Browser integration", "MainWindow"),
+            tr("The app side is ready and the local API is on.\n\nNow add the extension from this folder:\n{folder}\n\n"
+               "Chrome / Edge / Brave: open the extensions page, switch on Developer mode, choose \"Load unpacked\" and "
+               "pick that folder.\nFirefox: open about:debugging, choose \"This Firefox\" > \"Load Temporary Add-on\" and "
+               "pick manifest.json in that folder.", "MainWindow").replace("{folder}", str(folder)))
 
     def _copy_api_token(self) -> None:
         QApplication.clipboard().setText(self._api_controller().token)

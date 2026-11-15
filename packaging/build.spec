@@ -47,6 +47,13 @@ if ASSETS.is_dir():
         if path.is_file():
             datas.append((str(path), "assets"))
 
+# Browser extension (loaded unpacked from the install folder; see docs/BROWSER_EXTENSION.md).
+EXTENSION = PROJECT / "extension"
+if EXTENSION.is_dir():
+    for path in EXTENSION.rglob("*"):
+        if path.is_file():
+            datas.append((str(path), str(Path("extension") / path.parent.relative_to(EXTENSION))))
+
 # Binaries: bundle only what exists.
 binaries = []
 if BIN_DIR.is_dir():
