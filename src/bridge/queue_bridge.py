@@ -114,6 +114,7 @@ class QueueBridge(QObject):
     """QML-facing controller. Safe to use without a manager (shows an empty queue)."""
     summaryChanged = Signal()
     message = Signal(str)                    # short text for a toast
+    undoChanged = Signal()
     _itemChanged = Signal(str)               # internal: marshals manager events onto this thread
     _itemRemoved = Signal(str)
     _summary = Signal()
@@ -276,9 +277,43 @@ class QueueBridge(QObject):
     def retry(self, item_id: str) -> None:
         if self._service: self._report(self._service.retry(item_id))
 
+    # ---- undo of removals ------------------------------------------------------------------------------
+    _undo_text = ""
+
+    def _offer_undo(self, count: int) -> None:
+        if count > 0:
+            self._undo_text = f"Removed {count} item{'s' if count != 1 else ''}."
+            self.undoChanged.emit()
+            if getattr(self, "_undo_timer", None) is None:
+                from PySide6.QtCore import QTimer
+                self._undo_timer = QTimer(self)
+                self._undo_timer.setSingleShot(True)
+                self._undo_timer.timeout.connect(self.dismissUndo)
+            self._undo_timer.start(15000)
+
+    @Property(str, notify=undoChanged)
+    def undoText(self) -> str:  # noqa: N802
+        return self._undo_text
+
+    @Slot()
+    def undo(self) -> None:
+        if not self._service:
+            return
+        n = self._service.undo()
+        self._undo_text = ""
+        self.undoChanged.emit()
+        self.message.emit(f"Undo: restored {n} item{'s' if n != 1 else ''} to the end of the queue." if n else "Nothing to restore.")
+
+    @Slot()
+    def dismissUndo(self) -> None:  # noqa: N802
+        if self._undo_text:
+            self._undo_text = ""
+            self.undoChanged.emit()
+
     @Slot(str)
     def remove(self, item_id: str) -> None:
-        if self._service: self._report(self._service.remove(item_id))
+        if self._service:
+            self._offer_undo(self._service.remove_with_undo([item_id]))
 
     @Slot()
     def toggleNow(self) -> None:  # noqa: N802
@@ -306,13 +341,17 @@ class QueueBridge(QObject):
     def removeFailed(self) -> None:  # noqa: N802
         if self._service:
             n = self._service.remove_failed()
-            self.message.emit(f"Removed {n} failed download{'s' if n != 1 else ''}" if n else "No failed downloads")
+            self._offer_undo(n)
+            if not n:
+                self.message.emit("No failed downloads")
 
     @Slot()
     def clearCompleted(self) -> None:  # noqa: N802
         if self._service:
             n = self._service.clear_completed()
-            self.message.emit(f"Cleared {n} finished download{'s' if n != 1 else ''}" if n else "Nothing to clear")
+            self._offer_undo(n)
+            if not n:
+                self.message.emit("Nothing to clear")
 
     @Slot(str, str)
     def act(self, item_id: str, action: str) -> None:

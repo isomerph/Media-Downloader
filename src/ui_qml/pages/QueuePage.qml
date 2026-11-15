@@ -24,6 +24,27 @@ PageBase {
         placeholderText: qsTr("Search the queue")
         onTextChanged: QueueBridge.setSearch(text)
     }
+    Rectangle {
+        objectName: "undoBar"
+        Layout.fillWidth: true; implicitHeight: 48; radius: 16; color: Theme.secondaryContainer
+        visible: QueueBridge.undoText !== ""
+        RowLayout { anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 8; spacing: 8
+            Text { Layout.fillWidth: true; text: QueueBridge.undoText; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fs(14) }
+            GlassButton { objectName: "undoRemove"; text: qsTr("Undo"); variant: "tonal"; iconName: "undo"; onClicked: QueueBridge.undo() }
+            GlassButton { text: qsTr("Dismiss"); variant: "text"; onClicked: QueueBridge.dismissUndo() } }
+    }
+    Flow {
+        Layout.fillWidth: true; spacing: 8
+        GlassButton { objectName: "toggleQueueOptions"; variant: "tonal"; iconName: "more"
+                      text: queueOptions.visible ? qsTr("Hide queue options") : qsTr("Queue options"); onClicked: queueOptions.visible = !queueOptions.visible }
+        GlassButton { objectName: "exportReport"; variant: "tonal"; text: qsTr("Export report…"); onClicked: AppBridge.run("report") }
+        GlassButton { objectName: "cleanPartials"; variant: "tonal"; text: qsTr("Clean up partial files…"); onClicked: AppBridge.run("partials") }
+    }
+    SettingsStrip {
+        id: queueOptions; objectName: "queueOptions"; Layout.fillWidth: true; visible: false
+        keys: ["max_concurrent_downloads", "max_concurrent_per_domain", "speed_limit", "custom_speed", "scheduled_start",
+               "notify_on_complete", "notify_only_when_all_done"]
+    }
     Flow {
         Layout.fillWidth: true; spacing: 8
         visible: QueueBridge.failedCount > 0 || QueueBridge.doneCount > 0

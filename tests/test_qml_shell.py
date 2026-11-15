@@ -164,6 +164,20 @@ class QmlShellTests(unittest.TestCase):
         self._wait(300)
         self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
 
+    def test_queue_page_has_undo_bar_options_and_actions(self):
+        window = self.qml.window
+        window.setProperty("pageIndex", 1)
+        self._wait(400)
+        for name in ("undoBar", "toggleQueueOptions", "exportReport", "cleanPartials", "queueOptions"):
+            self.assertIsNotNone(window.findChild(QObject, name), name)
+        keys = window.findChild(QObject, "queueOptions").property("visibleKeys")
+        keys = list(keys.toVariant()) if hasattr(keys, "toVariant") else list(keys)
+        for k in ("max_concurrent_downloads", "max_concurrent_per_domain", "speed_limit", "scheduled_start", "notify_on_complete"):
+            self.assertIn(k, keys)
+        window.setProperty("pageIndex", 0)
+        self._wait(300)
+        self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
+
     def _wait(self, ms=450):
         from PySide6.QtCore import QEventLoop, QTimer
         loop = QEventLoop()
@@ -907,6 +921,15 @@ class EngineWiringTests(unittest.TestCase):
         self.engine.refresh()
         self.assertEqual(self.manager.max_concurrent_per_domain, 3)
 
+    def test_scheduled_start_is_applied_and_remembered(self):
+        self.settings.set_raw("scheduled_start", "23:30")
+        self.engine.refresh()
+        self.assertTrue(self.manager.get_schedule_target_iso())
+        self.assertEqual(self.settings.settings.get("scheduled_start_at"), self.manager.get_schedule_target_iso())
+        self.settings.set_raw("scheduled_start", "")
+        self.engine.refresh()
+        self.assertEqual(self.manager.get_schedule_target_iso(), "")
+
     def test_paused_flag_is_exposed(self):
         self.assertFalse(self.engine.queuePaused)
         self.manager.pause_all()
@@ -992,18 +1015,103 @@ class EngineWiringTests(unittest.TestCase):
     def test_saved_queue_is_offered_back(self):
         from core.queue_manager import QueueManager
         state = {"items": {"a": {"url": "https://example.com/a", "status": "Queued"}}, "skipped_private": 0}
+        real_load, real_clear = QueueManager.__dict__["load_saved_state"], QueueManager.__dict__["clear_saved_state"]
         QueueManager.load_saved_state = staticmethod(lambda: state)
         cleared = []
         QueueManager.clear_saved_state = staticmethod(lambda: cleared.append(1))
         try:
             self.engine.checkSavedState()
         finally:
-            del QueueManager.load_saved_state
-            del QueueManager.clear_saved_state
+            QueueManager.load_saved_state = real_load
+            QueueManager.clear_saved_state = real_clear
         title, text, buttons, cb = self.asked[-1]
         self.assertEqual(title, "Resume previous session")
         self.assertIn("1 download", text)
         self.assertEqual(buttons, ["No", "Restore"])
+
+class QueueUndoTests(AnalyzeFlowTests):
+    """Removing queue items can be undone (same rules as the widget queue)."""
+
+    def _queue_two(self):
+        self._add("https://example.com/watch?v=vid1\nhttps://example.com/watch?v=vid2")
+        for row in list(self.bridge.jobs.rows):
+            self.bridge.confirm(row["jobId"], "download")
+        return list(self.manager.queue_items)
+
+    def test_remove_then_undo_restores_the_item(self):
+        from bridge.queue_bridge import QueueBridge
+        ids = self._queue_two()
+        self.assertEqual(len(ids), 2)
+        q = QueueBridge(self.svc)
+        q.remove(ids[0])
+        self.assertEqual(len(self.manager.queue_items), 1)
+        self.assertIn("Removed 1 item", q.undoText)
+        q.undo()
+        self.assertEqual(len(self.manager.queue_items), 2)
+        self.assertEqual(q.undoText, "")
+
+    def test_clear_completed_offers_undo_and_running_items_are_kept(self):
+        from bridge.queue_bridge import QueueBridge
+        ids = self._queue_two()
+        self.manager.queue_items[ids[0]]["status"] = "Done"
+        self.manager.queue_items[ids[1]]["status"] = "Downloading"
+        q = QueueBridge(self.svc)
+        q.clearCompleted()
+        self.assertEqual(len(self.manager.queue_items), 1)          # the running one stays
+        self.assertIn("Removed 1 item", q.undoText)
+
+    def test_undo_with_nothing_removed_is_harmless(self):
+        from bridge.queue_bridge import QueueBridge
+        q = QueueBridge(self.svc)
+        msgs = []
+        q.message.connect(msgs.append)
+        q.undo()
+        self.assertEqual(msgs, ["Nothing to restore."])
+
+
+class TrayBridgeTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from application.queue_service import QueueService
+        from application.settings_service import SettingsService
+        from bridge.tray_bridge import TrayBridge
+        from core.queue_manager import QueueManager
+        self.manager = QueueManager()
+        self.manager._try_start_next = lambda: None
+        self.service = QueueService(self.manager, tempfile.mkdtemp())
+        self.settings = SettingsService(lambda: {}, lambda d: True)
+        self.tray = TrayBridge(self.service, self.settings)
+
+    def test_without_a_tray_the_window_closes_for_real(self):
+        self.assertFalse(self.tray.available)
+        self.assertEqual(self.tray.closeDecision(), "quit")
+
+    def test_running_downloads_ask_before_quitting(self):
+        self.manager.active_count = 2
+        self.assertEqual(self.tray.closeDecision(), "confirm")
+        self.manager.active_count = 0
+
+    def test_close_behaviour_choices(self):
+        self.tray.tray = object()                    # pretend a tray exists
+        self.settings.set_raw("close_behavior", "tray_always")
+        self.assertEqual(self.tray.closeDecision(), "hide")
+        self.settings.set_raw("close_behavior", "quit")
+        self.assertEqual(self.tray.closeDecision(), "quit")
+        self.settings.set_raw("close_behavior", "tray_if_active")
+        self.assertEqual(self.tray.closeDecision(), "quit")          # nothing unfinished
+        self.manager.queue_items["a"] = {"status": "Queued"}
+        self.manager.pending_ids.append("a")
+        self.assertEqual(self.tray.closeDecision(), "hide")
+        self.manager.queue_items.clear()
+        self.manager.pending_ids.clear()
+
+    def test_explicit_quit_never_hides_and_can_be_cancelled(self):
+        self.tray.tray = object()
+        self.settings.set_raw("close_behavior", "tray_always")
+        self.tray.requestQuit()
+        self.assertEqual(self.tray.closeDecision(), "quit")
+        self.tray.cancelQuit()
+        self.assertEqual(self.tray.closeDecision(), "hide")
 
 
 class ThumbnailStoreTests(unittest.TestCase):
@@ -1637,9 +1745,12 @@ class QueueParityTests(unittest.TestCase):
         self.bridge.message.connect(seen.append)
         self.bridge.removeFailed()
         self.assertEqual(len(self.manager.queue_items), 2)
+        self.assertIn("Removed 1 item", self.bridge.undoText)       # removals can be undone
         self.bridge.clearCompleted()
         self.assertEqual(len(self.manager.queue_items), 1)
-        self.assertEqual(len(seen), 2)
+        self.assertIn("Removed 1 item", self.bridge.undoText)
+        self.bridge.undo()
+        self.assertEqual(len(self.manager.queue_items), 2)
 
     def test_search_filters_rows(self):
         self.bridge._reload_rows()

@@ -20,6 +20,21 @@ ApplicationWindow {
 
     property int pageIndex: 0
     property bool sheetOpen: false
+    onClosing: (close) => {
+        var d = TrayBridge.closeDecision()
+        if (d === "hide") { close.accepted = false; window.hide(); return }
+        if (d === "confirm") { close.accepted = false
+            DialogBridge.show(qsTr("Downloads still running"),
+                qsTr("Downloads are still running.\n\nQuit and stop them? Progress so far is kept on disk and the queue records them as paused, so they can be resumed next time the app starts."),
+                ["Keep running", "Quit"], "quitConfirm", true); return }
+        close.accepted = false
+        TrayBridge.quitNow()
+    }
+    Connections { target: DialogBridge
+        function onResult(tag, button, value) {
+            if (tag !== "quitConfirm") return
+            if (button === "Quit") TrayBridge.quitNow(); else TrayBridge.cancelQuit()
+        } }
     readonly property var titles: [qsTr("Download"), qsTr("Queue"), qsTr("History"), qsTr("Tools"), qsTr("Settings")]
     readonly property bool hasNow: QueueBridge.hasNow
     onHasNowChanged: if (!hasNow) sheetOpen = false
@@ -190,12 +205,12 @@ ApplicationWindow {
                      onThemeToggle: ThemeBridge.toggleTheme(); onFocusLinks: { window.pageIndex = 0; downloadPage.focusLink() } }
     Connections { target: AppBridge; function onMessage(text) { toast.show(text) }
                   function onPageRequested(i) { window.pageIndex = i }
-                  function onQuitRequested() { Qt.quit() } }
+                  function onQuitRequested() { TrayBridge.requestQuit() } }
     function searchPage() { return [downloadPage, queuePage, historyPage, toolsPage, settingsPage][window.pageIndex] }
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.openPalette() }
     Shortcut { sequence: "F1"; onActivated: AppBridge.showShortcuts() }
     Shortcut { sequence: "F5"; onActivated: AppBridge.checkDependencies() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: TrayBridge.requestQuit() }
     Shortcut { sequence: "Ctrl+N"; onActivated: { window.pageIndex = 0; downloadPage.focusLink() } }
     Shortcut { sequence: "Ctrl+O"; onActivated: AppBridge.run("import") }
     Shortcut { sequence: "Ctrl+S"; onActivated: AppBridge.run("export") }

@@ -36,6 +36,7 @@ class EngineBridge(QObject):
         self._watch_seen: Dict[str, float] = {}
         self._watch_dead = False
         self._installed = False
+        self._last_start = None
         self.crash_timestamp: Optional[float] = None
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -85,6 +86,7 @@ class EngineBridge(QObject):
             m.restore_schedule_target(self._s("scheduled_start_at", ""))
         except Exception:  # noqa: BLE001
             pass
+        self._last_start = str(self._s("scheduled_start", "") or "")
         try:
             from core.persistence import session_crashed_last_time
             self.crash_timestamp = session_crashed_last_time()
@@ -112,6 +114,15 @@ class EngineBridge(QObject):
                 pass
         self._watch_seen.clear()
         self._watch_dead = False
+        start = str(self._s("scheduled_start", "") or "")
+        if start != self._last_start:
+            self._last_start = start
+            try:
+                m.set_scheduled_start(start)
+                if self.settings is not None:
+                    self.settings.set_raw("scheduled_start_at", m.get_schedule_target_iso())
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---- providers -----------------------------------------------------------------------------------------
     def _speed_limit(self, url: str = ""):
@@ -291,6 +302,11 @@ class EngineBridge(QObject):
         m = self._manager()
         ok = True
         if m is not None:
+            try:
+                if self.settings is not None:
+                    self.settings.set_raw("scheduled_start_at", m.get_schedule_target_iso())
+            except Exception:  # noqa: BLE001
+                pass
             try:
                 ok = bool(m.save_state())
             except Exception:  # noqa: BLE001

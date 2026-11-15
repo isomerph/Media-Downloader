@@ -188,7 +188,9 @@ class QueueService:
     def resume(self, item_id: str) -> str: return self._do(self.manager.resume_item, item_id)
     def cancel(self, item_id: str) -> str: return self._do(self.manager.cancel_item, item_id)
     def retry(self, item_id: str) -> str: return self._do(self.manager.retry_item, item_id)
-    def remove(self, item_id: str) -> str: return self._do(self.manager.remove_item, item_id)
+    def remove(self, item_id: str) -> str:
+        self.remove_with_undo([item_id])
+        return ""
     def pause_all(self) -> str: return self._do(self.manager.pause_all)
     def resume_all(self) -> str: return self._do(self.manager.resume_all)
     def retry_failed(self) -> str: return self._do(self.manager.retry_all_failed)
@@ -202,9 +204,55 @@ class QueueService:
 
     def remove_many(self, *statuses: str) -> int:
         ids = list(self.manager.ids_with_status(*statuses))
-        for i in ids:
-            self._do(self.manager.remove_item, i)
-        return len(ids)
+        return self.remove_with_undo(ids)
+
+    # ---- undo for removals (one batch, like the widget queue) ------------------------------------------
+    undo_batch: Optional[Dict[str, Any]] = None
+
+    def remove_with_undo(self, item_ids, label: str = "Removed") -> int:
+        """Remove items that aren't running and remember them so ``undo`` can put them back. Returns the count."""
+        import copy
+        records, removable = [], []
+        for item_id in item_ids:
+            item = self.manager.get_item(item_id)
+            if not item or item["status"] in ("Downloading", "Verifying"):
+                continue                      # a running download is never cancelled by Remove
+            removable.append(item_id)
+            records.append({
+                "url": item["url"], "options": copy.deepcopy(item["options"]), "title": item["title"],
+                "folder": item.get("folder"), "group_id": item.get("group_id"),
+                "group_title": item.get("group_title") or "", "website": item.get("website"),
+                "reserved_folder": item.get("reserved_folder"), "reserved_title": item.get("reserved_title"),
+                "priority": item.get("priority", "Normal"), "retry_count": item.get("retry_count", 0),
+                "video_id": item.get("video_id"), "download_settings": copy.deepcopy(item.get("download_settings") or {}),
+                "retry_policy": copy.deepcopy(item.get("retry_policy") or {}), "private": bool(item.get("private", False)),
+            })
+        for item_id in removable:
+            self._do(self.manager.remove_item, item_id)
+        if records:
+            self.undo_batch = {"label": label, "items": records}
+        return len(records)
+
+    def undo(self) -> int:
+        """Put the last removed batch back at the end of the queue; returns how many came back."""
+        batch, self.undo_batch = self.undo_batch, None
+        if not batch:
+            return 0
+        restored = 0
+        for rec in batch["items"]:
+            if self.manager.is_already_queued(rec["url"]):
+                continue
+            if rec.get("reserved_folder") and rec.get("reserved_title"):
+                self.manager.add_reservation(rec["reserved_folder"], rec["reserved_title"])
+            self.manager.enqueue(
+                rec["url"], rec["options"], rec["title"], rec.get("folder"), group_id=rec.get("group_id"),
+                website=rec.get("website"), reserved_folder=rec.get("reserved_folder"),
+                reserved_title=rec.get("reserved_title"), priority=rec.get("priority"),
+                retry_count=rec.get("retry_count", 0), group_title=rec.get("group_title") or None,
+                private=rec.get("private", False), video_id=rec.get("video_id"),
+                download_settings=rec.get("download_settings"), retry_policy=rec.get("retry_policy"))
+            restored += 1
+        return restored
 
     def remove_failed(self) -> int: return self.remove_many("Failed", "Canceled")
     def clear_completed(self) -> int: return self.remove_many("Done", "Failed", "Canceled")

@@ -11,6 +11,7 @@ from bridge.accessibility_bridge import AccessibilityBridge
 from bridge.analyze_bridge import AnalyzeBridge
 from bridge.app_bridge import AppBridge
 from bridge.engine_bridge import EngineBridge
+from bridge.tray_bridge import TrayBridge
 from application.app_actions import AppActions
 from bridge.history_bridge import HistoryBridge
 from bridge.queue_bridge import QueueBridge
@@ -47,6 +48,8 @@ class QmlApp:
         self.app.changed.connect(self.settings.changed)
         self.engine_bridge = EngineBridge(queue_service, settings_service, self.dialogs)
         self.settings.changed.connect(self.engine_bridge.refresh)
+        self.tray = TrayBridge(queue_service, settings_service)
+        self.engine_bridge.notificationRequested.connect(self.tray.notify)
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
         if queue_service is not None and history_service is not None:
@@ -74,6 +77,7 @@ class QmlApp:
         qmlRegisterSingletonInstance(ToolsBridge, MODULE, 1, 0, "ToolsBridge", self.tools)
         qmlRegisterSingletonInstance(AppBridge, MODULE, 1, 0, "AppBridge", self.app)
         qmlRegisterSingletonInstance(EngineBridge, MODULE, 1, 0, "EngineBridge", self.engine_bridge)
+        qmlRegisterSingletonInstance(TrayBridge, MODULE, 1, 0, "TrayBridge", self.tray)
 
     def load(self, main: str = "Main.qml") -> bool:
         self.engine.load(QUrl.fromLocalFile(str(self.qml_dir / main)))
@@ -147,6 +151,8 @@ def run(argv: Optional[List[str]] = None) -> int:
         tools._hbridge = qml.history
     app.aboutToQuit.connect(qml.history.flush)
     qml.engine_bridge.install()
+    qml.tray.install(qml.window)
+    app.aboutToQuit.connect(qml.history.flush)
     try:
         from core.persistence import mark_session_active
         mark_session_active()
