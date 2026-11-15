@@ -3418,6 +3418,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
             with opener.open(req, timeout=10) as resp:
                 return True, getattr(resp, "status", 200)
         except urllib.error.HTTPError as error:
+            error.close()          # the error owns the response body; release it
             return False, f"HTTP {error.code}"
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             return False, str(error)

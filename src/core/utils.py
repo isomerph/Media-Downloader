@@ -1336,6 +1336,7 @@ def expand_url_redirect(url: str, timeout: float = 6.0, proxy: str = "") -> str:
             with opener.open(request, timeout=timeout) as response:
                 return response.geturl()
         except urllib.error.HTTPError as error:
+            error.close()
             if error.code in (405, 501) and method == "HEAD":
                 continue
             return error.geturl()
@@ -1551,6 +1552,7 @@ def check_app_update(current_version: str, channel: str, repo: Optional[str] = N
         # HTTPError is a subclass of URLError, so it must be caught
         # first to preserve the status code in the message.
         reason = getattr(e, "reason", None) or "no reason given"
+        e.close()
         return {"status": "error", "error": f"GitHub API returned HTTP {e.code}: {reason}"}
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return {"status": "error", "error": clean_error_text(str(e))}
@@ -1790,6 +1792,7 @@ def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> Opti
             raw = resp.read(4096)
     except urllib.error.HTTPError as error:
         if error.code == 404:
+            error.close()
             return None  # sidecar not published - expected absence
         # Any other HTTP status is a real failure to check; bubble it
         # up so the caller can decide (Stable will refuse to install,
@@ -2501,6 +2504,7 @@ def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
             status = getattr(response, "status", 200)
             return status < 500, f"HTTP {status}; connected to {response.geturl()}"
     except urllib.error.HTTPError as error:
+        error.close()
         return error.code < 500, f"HTTP {error.code}; server responded at {error.geturl()}"
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
         return False, clean_error_text(str(error))
