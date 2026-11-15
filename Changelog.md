@@ -52,6 +52,17 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### ⬇️ Direct-file download engine (stage 1, not yet connected to the queue)
+
+- **`core/direct_download.py`** (Qt-free): plain http(s) downloads with several connections and **work stealing** (an idle
+  connection splits the largest remaining part, so every connection stays busy to the last byte), **crash-safe resume**
+  (progress in `<file>.mdu`, reused only if the server still reports the same size and ETag/Last-Modified), automatic
+  one-connection fallback when a server ignores Range, `429`/`503` back-off that lowers the connection count, retries with
+  exponential delay, a total speed limit, cancel, optional SHA-256 check, safe file names (RFC 5987 names, no path
+  traversal, Windows reserved names) and an atomic rename at the end. Existing files are never overwritten.
+- Tested against a local fault-injecting server (dropped connections, 503s, no Range, redirects, changed file, corrupt
+  state). Wiring into the queue, history and UI is the next step.
+
 ### 🌐 Browser extension and native-messaging host
 
 - **Extension** (`extension/`, Manifest V3): context-menu entries for links, media and pages; a toolbar popup with
