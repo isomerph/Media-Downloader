@@ -52,7 +52,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
-### ⬇️ Direct-file download engine (stage 1, not yet connected to the queue)
+### ⬇️ Direct files in the queue (engine stage 2)
+
+- ✨ Plain files (archives, installers, disk images, documents) now download through our own segmented engine as a normal queue item: progress, pause/resume, cancel, retry, history, speed limit and per-domain cap all work like any other download. New `core/direct_worker.py` has the same interface as the yt-dlp worker, so `QueueManager` starts either kind.
+- ✨ Link routing (`core/link_router.py`): a link goes to the direct engine only when its path ends in a known file extension and no yt-dlp site extractor claims it. Everything else still goes to yt-dlp. The CLI and the local API use this automatically.
+- ✨ Finished direct files are marked verified (SHA-256 when one was given, size always) so the media verifier is not run on archives.
+- 🔄 `ui/job_builder.py` gained `build_direct_job`; credentials-bearing headers (`Cookie`, `Authorization`) are never stored in the queue file for direct jobs.
+- 🧪 New `tests/test_direct_queue.py` (11 tests: routing, completion, checksum, cancel, pause/resume, errors).
+
+### ⬇️ Direct-file download engine (stage 1)
 
 - **`core/direct_download.py`** (Qt-free): plain http(s) downloads with several connections and **work stealing** (an idle
   connection splits the largest remaining part, so every connection stays busy to the last byte), **crash-safe resume**

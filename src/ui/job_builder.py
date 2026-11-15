@@ -5,10 +5,39 @@ like one started from the window: format / container / subtitles / SponsorBlock 
 cookies all come from the panel."""
 from pathlib import Path
 
+from core.direct_worker import DIRECT_KIND
 from core.download_job import DownloadJob
+from core.link_router import DIRECT, classify_url, direct_filename
+
+
+def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str = "CLI"):
+    """A plain-file job for the direct engine. Only headers that are safe to keep in the queue file."""
+    from core.utils import parse_custom_headers
+    headers = {}
+    user_agent = panel.user_agent()
+    if user_agent:
+        headers["User-Agent"] = user_agent
+    referer = panel.referer()
+    if referer:
+        headers["Referer"] = referer
+    for key, value in parse_custom_headers(panel.custom_headers()).items():
+        if key.lower() not in ("cookie", "authorization"):
+            headers[key] = value
+    spin = getattr(panel, "aria2c_connections_spin", None)
+    options = {
+        "_job_kind": DIRECT_KIND,
+        "direct_folder": str(folder),
+        "direct_connections": int(spin.value()) if spin is not None else 8,
+        "direct_headers": headers,
+        "direct_sha256": "",
+    }
+    return DownloadJob(url=url, options=options, title=direct_filename(url), folder=str(folder),
+                       website=website, retry_policy=retry_policy)
 
 
 def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url: str, website: str = "CLI"):
+    if classify_url(url) == DIRECT:
+        return build_direct_job(panel, folder, retry_policy, url, website)
     from core.utils import (
         resolve_optional_ydl_extras,
         build_aria2c_ydl_options,

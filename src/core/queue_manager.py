@@ -42,6 +42,7 @@ from core.persistence import (
     _scrub_download_settings,
 )
 from core.utils import categorize_error, sanitize_filename
+from core.direct_worker import DIRECT_KIND, DirectWorker
 from core.workers import DownloadWorker, run_in_background, heavy_pool
 from core.group_tracker import GroupTracker
 from urllib.parse import urlparse
@@ -1554,7 +1555,10 @@ class QueueManager :
                 item["options"].pop("sleep_interval", None)
                 item["options"].pop("max_sleep_interval", None)
 
-        worker = DownloadWorker(
+        # Job kinds share one worker interface: plain files use the direct
+        # engine, everything else goes through yt-dlp.
+        worker_class = DirectWorker if item["options"].get("_job_kind") == DIRECT_KIND else DownloadWorker
+        worker = worker_class(
             item_id, item["url"], item["options"],
             self.cancel_events[item_id], lambda iid=item_id: self.pause_flags.get(iid, False),
         )
