@@ -107,6 +107,7 @@ def _is_portable() -> bool:
 IS_PORTABLE = _is_portable()
 
 CONFIG_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.json"
+API_TOKEN_PATH = APP_DATA_DIR / ".mdu_api_token"
 CONFIG_BACKUP_PATH = APP_DATA_DIR / ".ytdlp_gui_settings.backup.json"
 HISTORY_PATH = APP_DATA_DIR / ".ytdlp_gui_history.json"
 QUEUE_STATE_PATH = APP_DATA_DIR / ".ytdlp_gui_queue_state.json"

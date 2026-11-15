@@ -1430,6 +1430,9 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         raw, base, "sponsorblock_cats", SPONSORBLOCK_PRESETS, SPONSORBLOCK_PRESETS[0],
     )
     validated["clipboard_monitor"] = _bool_field(raw, base, "clipboard_monitor", False)
+    # Local REST API / MCP bridge: opt-in, loopback only (see core/api_server.py).
+    validated["api_enabled"] = _bool_field(raw, base, "api_enabled", False)
+    validated["api_port"] = _int_field(raw, base, "api_port", 8765, min_val=1024, max_val=65535)
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the
     # queue while the OS reports a metered connection. Default False

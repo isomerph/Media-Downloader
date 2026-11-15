@@ -44,11 +44,27 @@ loosely: practical releases use date-based versions in the pattern
 | 🤖 **Automation** | Recurring schedules, metered-connection hold, bandwidth schedules, site profiles, webhooks |
 | 🔁 **After-download rules** | Convert audio, remux or move each finished download automatically |
 | 📡 **Subscriptions** | Follow channels and playlists; get notified or auto-queue new uploads |
+| 🔌 **Local API and MCP** | Drive the running app from scripts and AI assistants (opt-in, loopback only, token protected) |
 | ✨ **Everyday UX** | Drag-and-drop anywhere, command palette, settings search, fix-it buttons on failures, filename preview |
 
 ---
 
 ## ✨ Added
+
+### 🔌 Local REST API and MCP server
+
+- **Local REST API** (`core/api_server.py`, off by default): *Settings → Automation → Local API*. Listens on
+  `127.0.0.1` only (default port 8765) and needs `Authorization: Bearer <token>`; the token is created on first use and
+  can be copied with **Copy API token**. Routes under `/v1`: `status`, `downloads` (list, add, get, pause, resume,
+  cancel, retry, remove), `queue/{pause,resume,cancel,retry-failed}` and `history`. Details in [docs/API.md](docs/API.md).
+- **MCP server** (`core/mcp_server.py`, standard library only): a stdio bridge that lets AI assistants add, list, pause,
+  resume, cancel, retry and remove downloads, control the queue and search history through the API.
+- **Shared job builder** (`ui/job_builder.py`): the CLI and the API now build downloads from the saved options in one
+  place, so a scripted download uses the same format, container, subtitles, proxy, headers and cookies as the window.
+- **Roadmap:** new [ROADMAP.md](ROADMAP.md) tracks the plan and progress.
+- **Security of the API:** loopback bind, constant-time token check, `Host` check against DNS rebinding, `Origin`
+  refused unless allow-listed (web pages cannot drive it), 1 MB body cap, at most 200 links per request, links must be
+  valid http(s), and only plain fields of each download are returned.
 
 ### 🖥️ Headless CLI and automation
 
@@ -374,6 +390,13 @@ persisted file mean "no override" rather than "unlimited".
 ---
 
 ## 🛠️ Fixed
+
+- **Subtitle burning with an apostrophe in the file name** (for example `Don't Stop.srt`) no longer breaks the ffmpeg
+  filter.
+- **Leaked temporary files on HTTP errors:** `HTTPError` responses (such as the expected 404 for a missing checksum
+  file) are now closed, which removes the `ResourceWarning` on Python 3.15.
+- **Test suite:** ffmpeg-, `tzset`- and Windows-specific cases skip or adapt correctly; the offscreen Qt notices
+  *propagateSizeHints* and *window opacity* are silenced.
 
 ### ⚠️ Notable fixes
 

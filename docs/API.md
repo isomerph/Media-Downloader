@@ -1,0 +1,36 @@
+# Local API
+
+Turn it on in **Settings → Automation → Local API**. It only listens on `127.0.0.1` (port 8765 unless `api_port` is
+changed in the settings file). Click **Copy API token** and send it as `Authorization: Bearer <token>`.
+
+```
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/v1/status
+curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]}' http://127.0.0.1:8765/v1/downloads
+```
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1/health` | `{"ok": true}` (no token needed) |
+| `GET /v1/status` | App version, queue counts, paused flag |
+| `GET /v1/downloads?status=Queued,Failed` | List downloads (optional status filter) |
+| `POST /v1/downloads` | `{"urls": [...], "folder": "optional"}` queues links with your saved options |
+| `GET /v1/downloads/{id}` | One download |
+| `POST /v1/downloads/{id}/pause` · `resume` · `cancel` · `retry` | Act on one download |
+| `DELETE /v1/downloads/{id}` | Remove from the queue |
+| `POST /v1/queue/pause` · `resume` · `cancel` · `retry-failed` | Act on the whole queue |
+| `GET /v1/history?q=text&limit=50` | Search finished downloads |
+
+Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host or origin), 404, 413 or 500.
+
+## MCP (AI assistants)
+
+`python src/core/mcp_server.py` speaks MCP over stdio and forwards to this API (the app must be running with the API
+on). It reads the token from the app's data folder, or from `MDU_API_TOKEN`; `MDU_API_URL` / `MDU_API_PORT` override the
+address.
+
+```json
+{"mcpServers": {"media-downloader": {"command": "python", "args": ["C:/path/to/src/core/mcp_server.py"]}}}
+```
+
+Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,
+`retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`.

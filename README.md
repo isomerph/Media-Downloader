@@ -285,6 +285,8 @@ free-space check · command palette and settings search.
 - RSS / non-video feed subscriptions.
 - Further accessibility and interface polish.
 
+The full plan and progress are in [ROADMAP.md](ROADMAP.md). The local API and MCP server are documented in [docs/API.md](docs/API.md).
+
 See the [CHANGELOG](CHANGELOG.md) for version history.
 
 ## 🤝 Contributing

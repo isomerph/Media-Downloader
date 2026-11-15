@@ -31,7 +31,7 @@ class DownloadJob:
     retry_policy: Optional[dict] = None
     estimated_size_bytes: Optional[int] = None
 
-    def enqueue_with(self, queue_manager, auto_start: bool = True) -> None:
+    def enqueue_with(self, queue_manager, auto_start: bool = True):
         """Hands this job to QueueManager.enqueue() using its existing
         keyword-argument signature - the one place a DownloadJob's
         fields get unpacked back into that call.
@@ -56,4 +56,4 @@ class DownloadJob:
             kwargs["group_id"] = self.group_id
         if self.group_title:
             kwargs["group_title"] = self.group_title
-        queue_manager.enqueue(self.url, self.options, self.title, self.folder, **kwargs)
+        return queue_manager.enqueue(self.url, self.options, self.title, self.folder, **kwargs)

@@ -2612,6 +2612,16 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.clipboard_monitor_check.toggled.connect(self._on_clipboard_monitor_toggled)
         v.addWidget(self.clipboard_monitor_check)
 
+        api_row = QHBoxLayout()
+        self.api_check = QCheckBox(tr("Local API for scripts, browser extension and AI assistants (this computer only)", "MainWindow"))
+        self.api_check.setToolTip(tr("Listens on 127.0.0.1 only and needs the access token below.", "MainWindow"))
+        self.api_check.toggled.connect(self._on_api_toggled)
+        api_row.addWidget(self.api_check, 1)
+        self.api_token_btn = QPushButton(tr("Copy API token", "MainWindow"))
+        self.api_token_btn.clicked.connect(self._copy_api_token)
+        api_row.addWidget(self.api_token_btn)
+        v.addLayout(api_row)
+
         watch_row = QHBoxLayout()
         self.watch_folder_check = QCheckBox(tr("Watch folder for link files (.txt/.url/.list):", "MainWindow"))
         self.watch_folder_check.toggled.connect(self._on_watch_folder_toggled)
@@ -3181,6 +3191,29 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
     # ------------------------------------------------------------------
     # Clipboard watching
     # ------------------------------------------------------------------
+
+    def _api_controller(self):
+        if getattr(self, "_api", None) is None:
+            from api_bridge import ApiController
+            self._api = ApiController(self)
+            QApplication.instance().aboutToQuit.connect(self._api.stop)
+        return self._api
+
+    def _on_api_toggled(self, checked: bool) -> None:
+        port = int(self.settings.get("api_port", 8765) or 8765)
+        error = self._api_controller().apply(checked, port)
+        if error:
+            self.log(error)
+            self._toast(error, "error")
+            blocker = self.api_check.blockSignals(True)
+            self.api_check.setChecked(False)
+            self.api_check.blockSignals(blocker)
+        elif checked:
+            self.log(f"Local API listening on {self._api.url}")
+
+    def _copy_api_token(self) -> None:
+        QApplication.clipboard().setText(self._api_controller().token)
+        self._toast(tr("API token copied.", "MainWindow"), "info")
 
     def _on_clipboard_monitor_toggled(self, checked: bool) -> None:
         if checked:
@@ -7677,6 +7710,7 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         self.queue_widget.notify_on_complete_check.setChecked(s.get("notify_on_complete", True))
         self.queue_widget.notify_all_done_check.setChecked(s.get("notify_only_when_all_done", False))
         self.clipboard_monitor_check.setChecked(s.get("clipboard_monitor", False))
+        self.api_check.setChecked(bool(s.get("api_enabled", False)))
         self.private_mode_check.setChecked(s.get("private_mode", False))
         self.watch_folder_edit.setText(s.get("watch_folder_path", ""))
         self.watch_folder_check.setChecked(s.get("watch_folder_enabled", False))
@@ -7950,6 +7984,8 @@ class DownloaderWindow(QMainWindow, UpdateCheckMixin):
         d["app_update_channel"] = self.settings.get("app_update_channel", "Stable")
         d["last_app_update_check"] = self.settings.get("last_app_update_check", "")
         d["clipboard_monitor"] = self.clipboard_monitor_check.isChecked()
+        d["api_enabled"] = self.api_check.isChecked()
+        d["api_port"] = int(self.settings.get("api_port", 8765) or 8765)
         d["private_mode"] = self.private_mode_check.isChecked()
         d["minimize_to_tray"] = bool(self.settings.get("minimize_to_tray", True))
         selected_profile = self.download_preset_combo.currentData() or ""
@@ -8424,80 +8460,14 @@ def _cli_main(argv: list) -> int:
     retry_policy = panel.retry_policy()
     manager.set_retry_policy(retry_policy)
 
-    from core.utils import (
-        resolve_optional_ydl_extras,
-        build_aria2c_ydl_options,
-        parse_custom_headers,
-    )
+    from job_builder import build_download_job
 
     for url in accepted:
         # C2 fix: build the *full* yt-dlp options the same way the GUI
         # does, so the profile's format / audio / container / subtitle
         # / thumbnail / metadata choices actually take effect.
-        options = {
-            **resolve_optional_ydl_extras(),
-            "outtmpl": str(folder / base_outtmpl),
-            "noplaylist": True,
-            "quiet": True, "no_warnings": True,
-            "retries": 0, "fragment_retries": 0, "extractor_retries": 0,
-            "socket_timeout": 30,
-            "continuedl": retry_policy["resume_partial_downloads"],
-            "concurrent_fragment_downloads":
-                panel.concurrent_fragment_downloads(),
-            "http_chunk_size": 10 * 1024 * 1024,
-        }
-        # Per-site request pacing (PART 2).
-        min_ms = panel.min_request_interval_ms()
-        max_ms = panel.max_request_interval_ms()
-        if min_ms > 0:
-            options["sleep_interval"] = min_ms / 1000.0
-            if max_ms >= min_ms:
-                options["max_sleep_interval"] = max_ms / 1000.0
-        # Format / container / audio / subtitles / thumbnail /
-        # metadata / SponsorBlock / clip / chapter split all come from
-        # this one call — it is the CLI's equivalent of the GUI's
-        # _build_download_options media step.
-        options.update(panel.build_media_options(
-            panel.preferred_quality(),
-            audio_formats=None,
-            format_selector_override=None,
-        ))
-        if panel.download_archive_enabled() and panel.download_archive_path():
-            options["download_archive"] = panel.download_archive_path()
-        aria2c_opts = build_aria2c_ydl_options(
-            panel.aria2c_enabled(), panel.aria2c_connections(),
-        )
-        if aria2c_opts:
-            options.update(aria2c_opts)
-        # Network: proxy, UA, referer, custom headers, force-IP,
-        # source-address, cookies — all mirror _build_base_options so a
-        # CLI download behaves identically to a GUI one.
-        proxy = panel.proxy()
-        if proxy:
-            options["proxy"] = proxy
-        user_agent = panel.user_agent()
-        if user_agent:
-            options.setdefault("http_headers", {})["User-Agent"] = user_agent
-        referer = panel.referer()
-        if referer:
-            options.setdefault("http_headers", {})["Referer"] = referer
-        custom_headers = parse_custom_headers(panel.custom_headers())
-        if custom_headers:
-            options.setdefault("http_headers", {}).update(custom_headers)
-        force_ip = panel.force_ip_mode()
-        if force_ip == "ipv4":
-            options["force_ipv4"] = True
-        elif force_ip == "ipv6":
-            options["force_ipv6"] = True
-        src = panel.source_address()
-        if src:
-            options["source_address"] = src
-        options.update(panel.cookie_ydl_options())
-
-        DownloadJob(
-            url=url, options=options, title=url, folder=str(folder),
-            website="CLI",
-            retry_policy=retry_policy,
+        build_download_job(
+            panel, folder, base_outtmpl, retry_policy, url, "CLI",
         ).enqueue_with(manager, auto_start=True)
         if not args.quiet:
             print(f"queued: {url}", file=sys.stderr)
