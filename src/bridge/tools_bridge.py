@@ -2,10 +2,28 @@
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
-from PySide6.QtCore import Property, QObject, QUrl, Qt, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Qt, Signal, Slot
 
 from application import tools_service as ts
 from core import subscriptions as subs_core
+
+
+def status_text(sub: dict, now=None) -> str:
+    """One line: when it last ran, what is waiting, or what went wrong."""
+    import time
+    now = time.time() if now is None else now
+    parts, last = [], float(sub.get("last_checked") or 0)
+    if last <= 0:
+        parts.append("Not checked yet")
+    else:
+        m = max(0, int((now - last) // 60))
+        ago = "just now" if m < 1 else f"{m} min ago" if m < 60 else f"{m // 60} h ago" if m < 48 * 60 else f"{m // 1440} days ago"
+        parts.append(f"Checked {ago}")
+    if sub.get("pending"):
+        parts.append(f"{len(sub['pending'])} new waiting")
+    if sub.get("last_error"):
+        parts.append(f"Last check failed: {sub['last_error']}")
+    return " · ".join(parts)
 
 
 class ToolsBridge(QObject):
@@ -14,6 +32,7 @@ class ToolsBridge(QObject):
     _scanProgress = Signal(int, int, str)
     _scanDone = Signal(dict)
     _subDone = Signal(str, dict, list)
+    linksRequested = Signal(str)
 
     def __init__(self, history_service=None, history_bridge=None, queue_service=None,
                  load_subs: Callable[[], list] = subs_core.load_subscriptions,
@@ -29,6 +48,10 @@ class ToolsBridge(QObject):
                       "done": False, "files": []}
         self._abort = threading.Event()
         self._checking: set = set()
+        self.dialogs = None
+        self._sub_timer = QTimer(self)
+        self._sub_timer.setInterval(10 * 60 * 1000)
+        self._sub_timer.timeout.connect(self.checkDue)
         self._scanProgress.connect(self._on_progress, Qt.QueuedConnection)
         self._scanDone.connect(self._on_scan_done, Qt.QueuedConnection)
         self._subDone.connect(self._on_sub_done, Qt.QueuedConnection)
@@ -121,7 +144,7 @@ class ToolsBridge(QObject):
 
     # ---- subscriptions -------------------------------------------------------------------------------------------
     @Property("QVariantList", notify=changed)
-    def subscriptions(self): return [ts.sub_row(s) for s in self._subs]
+    def subscriptions(self): return [{**ts.sub_row(s), "status": status_text(s)} for s in self._subs]
 
     def _persist(self) -> None:
         if not self._save_subs(self._subs):
@@ -186,10 +209,64 @@ class ToolsBridge(QObject):
         # keep what the user changed while the check was running, otherwise take the check's result as is
         self._subs[i] = (subs_core.merge_user_edits([updated], [now]) or [updated])[0] if edited else updated
         self._persist()
+        if added and self._subs[i].get("mode") == "queue" and self._queue is not None:
+            self.queuePending(sub_id)
+            return
         if updated.get("last_error"):
             self.message.emit(f"Check failed: {updated['last_error']}")
         else:
             self.message.emit(f"{len(added)} new item(s)" if added else "Nothing new")
+
+    # ---- timer + editing ---------------------------------------------------------------------------
+    def startTimer(self) -> None:  # noqa: N802
+        """Check due subscriptions every 10 minutes, and once shortly after startup."""
+        self._sub_timer.start()
+        QTimer.singleShot(45_000, self.checkDue)
+
+    @Slot()
+    def checkDue(self) -> None:  # noqa: N802
+        import time
+        if self._checking:
+            return
+        for sub in self._subs:
+            if subs_core.is_due(sub, time.time()):
+                self.checkSubscription(sub["id"])
+                return
+
+    @Slot(str, str, "QVariant")
+    def updateSubscription(self, sub_id: str, field: str, value) -> None:  # noqa: N802
+        i = self._find(sub_id)
+        if i is None or field not in ("name", "interval_hours", "mode", "include", "exclude", "min_minutes",
+                                      "max_minutes", "backfill", "enabled", "url"):
+            return
+        if hasattr(value, "toVariant"):
+            value = value.toVariant()
+        merged = subs_core.normalize_subscription({**self._subs[i], field: value})
+        if merged:
+            self._subs[i] = merged
+            self._persist()
+
+    @Slot(str, result="QVariantMap")
+    def subscriptionDetail(self, sub_id: str):  # noqa: N802
+        i = self._find(sub_id)
+        if i is None:
+            return {}
+        from application.tools_service import sub_row
+        s = self._subs[i]
+        return {**sub_row(s), "status": status_text(s), "interval": s.get("interval_hours", 6), "include": s.get("include", ""),
+                "exclude": s.get("exclude", ""), "minMinutes": s.get("min_minutes", 0), "maxMinutes": s.get("max_minutes", 0),
+                "backfill": s.get("backfill", 0), "pendingItems": list(s.get("pending") or [])}
+
+    @Slot(str)
+    def reviewPending(self, sub_id: str) -> None:  # noqa: N802
+        """Put the waiting links in the Download page's link box to look over."""
+        i = self._find(sub_id)
+        if i is None or not self._subs[i].get("pending"):
+            return
+        urls = [p["url"] for p in self._subs[i]["pending"]]
+        self._subs[i] = {**self._subs[i], "pending": []}
+        self._persist()
+        self.linksRequested.emit("\n".join(urls))
 
     @Slot(str)
     def queuePending(self, sub_id: str) -> None:  # noqa: N802

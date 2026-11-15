@@ -1,6 +1,7 @@
 """Tests for the Qt Quick interface: bridges, QML loading, navigation, accessibility."""
 import os
 import sys
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -163,6 +164,18 @@ class QmlShellTests(unittest.TestCase):
         self.qml.app.run("page:0")
         self._wait(300)
         self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
+
+    def test_tools_page_loads_insights_and_subscription_editor(self):
+        window = self.qml.window
+        self.qml.app.run("page:3")
+        self._wait(800)
+        self.assertEqual(self.qml.warnings, [], "\n".join(self.qml.warnings))
+        self.assertIsNotNone(window.findChild(QObject, "statsRange"))
+        self.assertIsNotNone(window.findChild(QObject, "cleanupCard"))
+        self.assertIsNotNone(window.findChild(QObject, "siteSearch"))
+        self.assertIsNotNone(window.findChild(QObject, "subscriptionEditor"))
+        self.qml.app.run("page:0")
+        self._wait(200)
 
     def test_queue_page_has_undo_bar_options_and_actions(self):
         window = self.qml.window
@@ -1504,6 +1517,110 @@ class HistoryDepthTests(unittest.TestCase):
         self.bridge.linksRequested.connect(got.append)
         self.bridge.entryAction("2", "redownload_current")
         self.assertEqual(got, ["https://b.test/2"])
+
+
+class InsightsTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from application.history_service import HistoryService
+        from application.settings_service import SettingsService
+        from bridge.dialog_bridge import DialogBridge
+        from bridge.insights_bridge import InsightsBridge
+        self.dir = tempfile.mkdtemp()
+        self.store = {"folder": self.dir, "last_seen_version": ""}
+        self.settings = SettingsService(lambda: dict(self.store), lambda s: self.store.update(s) or True)
+        self.hist = HistoryService(lambda: [], lambda e: True)
+        self.dialogs = DialogBridge()
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        stats = [{"time": now, "success": True, "size": 5_000_000, "duration": 10, "website": "A", "format": "mp4"},
+                 {"time": now, "success": False, "size": 0, "duration": 0, "website": "B", "format": "mp3"}]
+        rows = [{"name": "YouTube", "description": "video", "hostname": "youtube.com", "url_pattern": "x"},
+                {"name": "Vimeo", "description": "", "hostname": "vimeo.com", "url_pattern": "y"}]
+        self.b = InsightsBridge(self.hist, None, self.settings, self.dialogs, load_stats=lambda: stats, extractors=lambda: rows)
+
+    def test_stats_report(self):
+        self.b.refreshStats()
+        k = {x["label"]: x["value"] for x in self.b.stats["kpis"]}
+        self.assertEqual((k["Downloads"], k["Succeeded"], k["Failed"]), ("2", "1", "1"))
+        self.b.setRange("all")
+        self.assertEqual(self.b.range, "all")
+        self.assertEqual({s["name"] for s in self.b.stats["sites"]}, {"A", "B"})
+
+    def test_supported_sites_filter(self):
+        from application.insights_service import filter_extractors
+        rows = [{"name": "YouTube", "description": "", "hostname": "youtube.com", "url_pattern": ""},
+                {"name": "Vimeo", "description": "", "hostname": "vimeo.com", "url_pattern": ""}]
+        r = filter_extractors(rows, "vimeo")
+        self.assertEqual((r["total"], r["matches"], r["rows"][0]["name"]), (2, 1, "Vimeo"))
+
+    def test_cleanup_deletes_oldest_and_keeps_history(self):
+        from application import insights_service as ins
+        paths = []
+        for i in range(3):
+            p = os.path.join(self.dir, f"f{i}.mp4")
+            with open(p, "wb") as fh:
+                fh.write(b"x" * 10)
+            os.utime(p, (1000 + i, 1000 + i))
+            paths.append(p)
+            self.hist.entries.append({"id": str(i), "status": "Completed", "file_path": p})
+        open(os.path.join(self.dir, "z.mp4.part"), "w").close()
+        self.b.refreshCleanup()
+        self.assertEqual((self.b.cleanup["completed"], self.b.cleanup["partials"]), (3, 1))
+        r = ins.delete_oldest(self.hist.entries, self.dir, 2)
+        self.assertEqual(r["deleted"], 2)
+        self.assertFalse(os.path.exists(paths[0]))
+        self.assertTrue(os.path.exists(paths[2]))
+        self.assertEqual(self.hist.entries[0]["file_path"], "")
+        self.assertEqual(len(self.hist.entries), 3)
+
+    def test_duplicate_rows_suggest_keeper(self):
+        from application.insights_service import duplicate_rows
+        a, b = os.path.join(self.dir, "a.bin"), os.path.join(self.dir, "a copy.bin")
+        for p in (a, b):
+            with open(p, "wb") as fh:
+                fh.write(b"same")
+        rows = duplicate_rows({"groups": [{"kind": "content", "sha256": "ab" * 32, "files": [a, b]}]})
+        self.assertEqual(rows[0]["keeper"], a)
+
+    def test_first_run_then_whats_new(self):
+        from core.constants import __version__
+        shown = []
+        self.dialogs.ask = lambda title, text, buttons=None, callback=None, **kw: shown.append((title, buttons, callback)) or 1
+        self.b.checkFirstRun()
+        self.assertEqual(shown[0][0], "Welcome to Media Downloader Ultra")
+        shown[0][2]("I agree", "")
+        self.assertEqual(shown[1][0], "Download folder")
+        shown[1][2]("Next", self.dir)
+        self.assertEqual(shown[2][0], "Setup check")
+        shown[2][2]("Get started", "")
+        self.assertEqual(self.store["last_seen_version"], __version__)
+        n = len(shown)
+        self.b.checkFirstRun()
+        self.assertEqual(len(shown), n)         # already stamped, nothing more
+
+    def test_subscription_timer_editing_and_review(self):
+        from bridge.tools_bridge import ToolsBridge, status_text
+        saved = []
+        tb = ToolsBridge(self.hist, None, None, load_subs=lambda: [], save_subs=lambda s: saved.append(len(s)) or True)
+        self.assertTrue(tb.addSubscription("https://example.com/channel"))
+        sid = tb.subscriptions[0]["id"]
+        tb.updateSubscription(sid, "interval_hours", 12)
+        tb.updateSubscription(sid, "mode", "queue")
+        tb.updateSubscription(sid, "include", "news")
+        d = tb.subscriptionDetail(sid)
+        self.assertEqual((d["interval"], d["mode"], d["include"]), (12, "queue", "news"))
+        tb._subs[0]["pending"] = [{"id": "1", "url": "https://example.com/v1", "title": "t"}]
+        got = []
+        tb.linksRequested.connect(got.append)
+        tb.reviewPending(sid)
+        self.assertEqual(got, ["https://example.com/v1"])
+        self.assertEqual(tb._subs[0]["pending"], [])
+        self.assertIn("Not checked yet", status_text(tb._subs[0]))
+        calls = []
+        tb.checkSubscription = lambda i: calls.append(i)
+        tb._subs[0]["last_checked"] = 0.0
+        tb.checkDue()
+        self.assertEqual(calls, [sid])
 
 
 if __name__ == "__main__":

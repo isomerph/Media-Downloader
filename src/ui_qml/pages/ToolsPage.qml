@@ -118,8 +118,10 @@ PageBase {
             Layout.fillWidth: true; chevron: false; iconName: "cloud"; implicitHeight: 76
             position: subRepeater.count === 1 ? "single" : index === 0 ? "first" : index === subRepeater.count - 1 ? "last" : "middle"
             title: modelData.name
-            subtitle: modelData.error !== "" ? modelData.error : qsTr("Checked %1").arg(modelData.lastChecked) + (modelData.pending > 0 ? "  ·  " + qsTr("%1 new").arg(modelData.pending) : "")
+            subtitle: modelData.status
+            onClicked: subEditor.openFor(modelData.id)
             Row { spacing: 4
+                CircleButton { diameter: 40; iconName: "search"; visible: modelData.pending > 0; tooltip: qsTr("Review new items"); onClicked: ToolsBridge.reviewPending(modelData.id) }
                 CircleButton { diameter: 40; iconName: "download"; visible: modelData.pending > 0; tooltip: qsTr("Queue new items"); onClicked: ToolsBridge.queuePending(modelData.id) }
                 CircleButton { diameter: 40; iconName: "refresh"; tooltip: qsTr("Check now"); onClicked: ToolsBridge.checkSubscription(modelData.id) }
                 Switch { checked: modelData.enabled; onToggled: ToolsBridge.toggleSubscription(modelData.id); Accessible.name: qsTr("Enabled") }
@@ -129,5 +131,7 @@ PageBase {
     }
     Text { Layout.fillWidth: true; visible: subRepeater.count === 0; wrapMode: Text.Wrap; leftPadding: 8; color: Theme.textMuted
            font.family: Theme.fontFamily; font.pixelSize: Theme.fs(13)
-           text: qsTr("Follow a channel or playlist and new uploads are found here. Automatic background checks and auto-queue still run from the classic window.") }
+           text: qsTr("Follow a channel or playlist. The first check only notes what is already there; new uploads are checked in the background and either wait for review or queue automatically. Click a subscription to edit it.") }
+    SubscriptionEditor { id: subEditor }
+    InsightsSections { Layout.fillWidth: true }
 }

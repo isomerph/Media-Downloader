@@ -19,6 +19,7 @@ from bridge.settings_bridge import SettingsBridge
 from bridge.editor_bridge import EditorBridge
 from bridge.dialog_bridge import DialogBridge
 from bridge.tools_bridge import ToolsBridge
+from bridge.insights_bridge import InsightsBridge
 from bridge.theme_bridge import ThemeBridge
 
 QML_DIR = Path(__file__).resolve().parent.parent / "ui_qml"
@@ -56,6 +57,11 @@ class QmlApp:
         self.engine_bridge.notificationRequested.connect(self.tray.notify)
         self.tools = tools if tools is not None else ToolsBridge(
             history_service, self.history, queue_service, load_subs=lambda: [], save_subs=lambda s: True)
+        self.tools.dialogs = self.dialogs
+        self.tools.linksRequested.connect(self.app.linksReady)
+        self.tools.linksRequested.connect(lambda _t: self.app.pageRequested.emit(0))
+        self.insights = InsightsBridge(history_service, queue_service, settings_service, self.dialogs)
+        self.insights.message.connect(self.app.message)
         if queue_service is not None and history_service is not None:
             self.history.connect_manager(queue_service.manager)
         self.theme.set_animate_colors(not self.accessibility.reducedMotion)
@@ -79,6 +85,7 @@ class QmlApp:
         qmlRegisterSingletonInstance(EditorBridge, MODULE, 1, 0, "EditorBridge", self.editors)
         qmlRegisterSingletonInstance(DialogBridge, MODULE, 1, 0, "DialogBridge", self.dialogs)
         qmlRegisterSingletonInstance(ToolsBridge, MODULE, 1, 0, "ToolsBridge", self.tools)
+        qmlRegisterSingletonInstance(InsightsBridge, MODULE, 1, 0, "InsightsBridge", self.insights)
         qmlRegisterSingletonInstance(AppBridge, MODULE, 1, 0, "AppBridge", self.app)
         qmlRegisterSingletonInstance(EngineBridge, MODULE, 1, 0, "EngineBridge", self.engine_bridge)
         qmlRegisterSingletonInstance(TrayBridge, MODULE, 1, 0, "TrayBridge", self.tray)
@@ -165,6 +172,8 @@ def run(argv: Optional[List[str]] = None) -> int:
     app.aboutToQuit.connect(qml.engine_bridge.shutdown)
     from PySide6.QtCore import QTimer
     QTimer.singleShot(800, qml.engine_bridge.checkSavedState)
+    qml.tools.startTimer()
+    QTimer.singleShot(1500, qml.insights.checkFirstRun)
     if not qml.load():
         for warning in qml.warnings:
             print(warning, file=sys.stderr)
