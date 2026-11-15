@@ -509,7 +509,11 @@ class PostRulesTests(unittest.TestCase):
     def _make(self, name, *extra):
         path = os.path.join(self.tmp, name)
         cmd = ["ffmpeg", "-y", "-loglevel", "error", *extra, path]
-        if subprocess.run(cmd, capture_output=True).returncode:
+        try:
+            failed = subprocess.run(cmd, capture_output=True).returncode
+        except FileNotFoundError:
+            self.skipTest("needs ffmpeg")
+        if failed:
             self.skipTest("this ffmpeg can't build the test file")
         return path
 

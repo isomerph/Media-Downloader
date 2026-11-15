@@ -544,8 +544,12 @@ class BottomSheetTests(unittest.TestCase):
         _animated()
         sheet = surfaces.BottomSheet(self.host, "Options")
         sheet.open()
-        _wait(40)
         top_mid = sheet.panel.geometry().top()
+        for _ in range(40):                 # a slow machine may start the slide late; sample until it moves
+            _wait(10)
+            top_mid = sheet.panel.geometry().top()
+            if top_mid > 0:
+                break
         _wait(600)
         top_end = sheet.panel.geometry().top()
         self.assertGreater(top_mid, top_end)

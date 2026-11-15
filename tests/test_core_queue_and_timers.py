@@ -221,8 +221,12 @@ class PostRulesQueueTests(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         src = os.path.join(tmp, "song.webm")
-        if subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-                           "sine=frequency=440:duration=1", "-c:a", "libopus", src]).returncode:
+        try:
+            failed = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                                     "sine=frequency=440:duration=1", "-c:a", "libopus", src]).returncode
+        except FileNotFoundError:
+            self.skipTest("needs ffmpeg")
+        if failed:
             self.skipTest("ffmpeg can't build the test file")
         m = QueueManager(scheduler=SynchronousScheduler())
         done = threading.Event()
