@@ -147,8 +147,12 @@ class NavRailTests(unittest.TestCase):
         rail.setCurrentRow(0)
         _wait(600)
         rail.setCurrentRow(4)
-        _wait(40)
         mid = rail.pill_position
+        for _ in range(40):                 # a slow machine may start the spring late; sample until it moves
+            _wait(10)
+            mid = rail.pill_position
+            if mid > 0.0:
+                break
         self.assertTrue(0.0 < mid < 4.5, mid)
         self.assertNotEqual(mid, 4.0)
         _wait(900)

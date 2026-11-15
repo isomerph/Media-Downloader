@@ -229,7 +229,10 @@ def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) 
     the burned file replaced the original."""
     # ffmpeg's filter parser treats ":" as an option separator and
     # backslashes as escapes; forward slashes are safe on Windows too.
-    sub_for_filter = str(subtitle).replace("\\", "/").replace(":", "\\:")
+    # An apostrophe would end the quoted filename, so close the quote, add an
+    # escaped one (\\\' survives both parsing levels) and reopen it.
+    sub_for_filter = (str(subtitle).replace("\\", "/").replace(":", "\\:")
+                      .replace("'", "'\\\\\\''"))
     return [
         ffmpeg, "-y", "-i", str(video),
         "-map", "0:v:0", "-map", "0:a?",

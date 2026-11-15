@@ -612,6 +612,7 @@ class PlaylistSelectionFixTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is not available on Windows")
     def test_timestamp_date_is_utc(self):
         from core import playlist_selection as ps
         old = os.environ.get("TZ")

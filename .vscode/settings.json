@@ -6,16 +6,5 @@
     "./src/ui",
     "./tests"
   ],
-  "python-envs.defaultEnvManager": "ms-python.python:system",
-
-  // QML support (Qt Qml extension)
-  "qt-qml.qmlls.useQmlImportPathEnvVar": true,
-  "files.associations": { "*.qml": "qml" },
-  "[qml]": { "editor.tabSize": 4, "editor.insertSpaces": true },
-
-  "qt-qml.qmlls.customExePath": "C:\\Users\\haide\\AppData\\Local\\Python\\pythoncore-3.15-64\\Lib\\site-packages\\PySide6\\qmlls.exe",
-  "qt-qml.qmlls.additionalImportPaths": [
-    "C:\\Users\\haide\\AppData\\Local\\Python\\pythoncore-3.15-64\\Lib\\site-packages\\PySide6\\qml",
-    "${workspaceFolder}\\src\\ui_qml"
-  ]
+  "python-envs.defaultEnvManager": "ms-python.python:system"
 }

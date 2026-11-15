@@ -1,4 +1,4 @@
-"""Shared Qt test bootstrap: silence the cosmetic QFontDatabase warning.
+"""Shared Qt test bootstrap: silence cosmetic Qt warnings (fonts, propagateSizeHints, window opacity).
 
 The warning
 
@@ -20,7 +20,8 @@ effect):
 
     import _qt_test_setup  # noqa: F401
 
-The handler filters ONLY the two known font-warning lines and forwards
+The handler filters ONLY the known cosmetic lines (font warnings and the offscreen
+plugin's propagateSizeHints / window-opacity notices) and forwards
 everything else to stderr unchanged, so genuine Qt warnings still
 surface.
 """
@@ -36,6 +37,9 @@ _SUPPRESSED_FRAGMENTS = (
     "Cannot find font directory",
     "Qt no longer ships fonts",
     "switch to fontconfig",
+    # Offscreen / headless platform plugins: cosmetic, printed once per window.
+    "This plugin does not support propagateSizeHints()",
+    "This plugin does not support setting window opacity",
 )
 
 

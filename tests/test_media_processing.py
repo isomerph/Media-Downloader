@@ -114,6 +114,7 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(Path(out).name, "a_1.mp4")
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class InPlaceAudioTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -166,6 +167,7 @@ class InPlaceAudioTests(unittest.TestCase):
 
 
 class SubtitleBurnTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
     def test_alternate_audio_tracks_survive(self):
         from core.workers import burn_subtitles_command
         d = Path(tempfile.mkdtemp())
@@ -249,6 +251,7 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
 
 
+@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
 class SizeSplitEndToEnd(unittest.TestCase):
     def test_split_by_size_keeps_the_whole_video(self):
         from core import video_processing as vp
@@ -319,7 +322,8 @@ class MediaToolFixes(unittest.TestCase):
         from core.media_verify import export_verification_report
         d = tempfile.mkdtemp(); p = os.path.join(d, "r.csv")
         export_verification_report([{"title": "=HYPERLINK(\"x\")", "file_path": "a"}], p)
-        row = next(csv.DictReader(open(p, encoding="utf-8")))
+        with open(p, encoding="utf-8") as fh:
+            row = next(csv.DictReader(fh))
         self.assertTrue(row["title"].startswith("'="))
 
 

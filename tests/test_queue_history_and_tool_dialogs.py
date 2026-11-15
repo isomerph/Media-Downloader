@@ -416,7 +416,9 @@ class QueueHistoryDialogTests(unittest.TestCase):
         import history_widget as hw
         fake = MagicMock()
         fake._reverifying_ids = set()
-        f = Path(tempfile.mkstemp()[1]); self.addCleanup(f.unlink)
+        fd, name = tempfile.mkstemp()
+        os.close(fd)                      # an open handle blocks the delete on Windows
+        f = Path(name); self.addCleanup(f.unlink)
         entry = {"id": "1", "status": "Completed", "file_path": str(f)}
         with patch.object(hw, "run_in_background", side_effect=RuntimeError("no scheduler")):
             hw.HistoryWidget._reverify_entries(fake, [entry])
@@ -446,7 +448,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
             d = tempfile.mkdtemp(); p = os.path.join(d, "h.csv")
             with mock.patch.object(hw.QFileDialog, "getSaveFileName", return_value=(p, "")):
                 w._export_csv()
-            rows = list(csv.DictReader(open(p, encoding="utf-8-sig")))
+            with open(p, encoding="utf-8-sig") as fh:
+                rows = list(csv.DictReader(fh))
             self.assertIn("'=x", [r["title"] for r in rows])
 
     def test_relabel_partial_and_card_warnings(self):

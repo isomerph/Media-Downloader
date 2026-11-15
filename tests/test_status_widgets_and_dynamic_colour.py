@@ -250,12 +250,14 @@ class DynamicColourTests(unittest.TestCase):
         # ColorizationColor is ARGB
         self.assertEqual(dc.windows_accent(lambda p, n: 0xC40063B1 if n == "ColorizationColor" else None), "#0063B1")
         self.assertIsNone(dc.windows_accent(lambda p, n: None))
-        self.assertIsNone(dc.windows_accent())                       # not Windows here
+        if sys.platform != "win32":
+            self.assertIsNone(dc.windows_accent())                   # not Windows here
 
     def test_wallpaper_path(self):
         self.assertEqual(dc.wallpaper_path(lambda p, n: "C:\\w.jpg"), "C:\\w.jpg")
         self.assertIsNone(dc.wallpaper_path(lambda p, n: ""))
-        self.assertIsNone(dc.wallpaper_path())
+        if sys.platform != "win32":
+            self.assertIsNone(dc.wallpaper_path())
 
     def test_seed_from_pixels(self):
         grey = [(128, 128, 128)] * 50
@@ -365,7 +367,8 @@ class EffectTests(unittest.TestCase):
         import appearance as a
         self.assertFalse(a._dwm_set(1, 20, 1))
         self.assertFalse(a._extend_frame(1, True))
-        self.assertEqual(a.windows_build(), 0)
+        if sys.platform != "win32":
+            self.assertEqual(a.windows_build(), 0)
 
     def test_overlay_qss(self):
         import appearance as a
@@ -629,9 +632,11 @@ class DynamicColourWindowTests(unittest.TestCase):
     def test_wallpaper_and_system_sources_fall_back_to_chosen_colour(self):
         w = self.win
         w.settings.update({"accent_source": "system", "accent_color": "#00796B"})
-        self.assertEqual(w.appearance.current_seed(), "#00796B")
-        w.settings["accent_source"] = "wallpaper"
-        self.assertEqual(w.appearance.current_seed(), "#00796B")
+        # Pretend the OS offers neither colour (a real Windows machine does).
+        with patch.object(dc, "windows_accent", return_value=None), patch.object(dc, "wallpaper_path", return_value=None):
+            self.assertEqual(w.appearance.current_seed(), "#00796B")
+            w.settings["accent_source"] = "wallpaper"
+            self.assertEqual(w.appearance.current_seed(), "#00796B")
         with patch.object(dc, "windows_accent", return_value="#123456"):
             w.settings["accent_source"] = "system"
             self.assertEqual(w.appearance.current_seed(), "#123456")
