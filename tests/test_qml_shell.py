@@ -1422,6 +1422,90 @@ class PaletteTests(unittest.TestCase):
         self.assertIsNone(palette.dominant_color([(10, 10, 10), (128, 128, 128)] * 20))
 
 
+class HistoryDepthTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from application.history_service import HistoryService
+        from bridge.history_bridge import HistoryBridge
+        self.dir = tempfile.mkdtemp()
+        f = os.path.join(self.dir, "a.mp4")
+        open(f, "wb").write(b"x")
+        self.entries = [
+            {"id": "1", "title": "Alpha", "url": "https://a.test/1", "website": "A", "status": "Completed",
+             "file_path": f, "date": "2099-01-01 10:00", "format": "mp4"},
+            {"id": "2", "title": "=cmd", "url": "https://b.test/2", "website": "B", "status": "Failed: boom",
+             "date": "2000-01-01 10:00", "format": "mp3"},
+            {"id": "3", "title": "Gone", "url": "https://a.test/3", "website": "A", "status": "Completed",
+             "file_path": os.path.join(self.dir, "nope.mp4"), "date": "2099-01-02 10:00", "format": "mp4"},
+        ]
+        self.saved = []
+        self.svc = HistoryService(lambda: [dict(e) for e in self.entries], lambda e: self.saved.append(len(e)) or True)
+        self.bridge = HistoryBridge(self.svc)
+
+    def test_filters_combine(self):
+        self.assertEqual(sorted(e["id"] for e in self.svc.query("", "all", {"site": "A"})), ["1", "3"])
+        self.assertEqual([e["id"] for e in self.svc.query("", "all", {"status": "Failed"})], ["2"])
+        self.assertEqual(sorted(e["id"] for e in self.svc.query("", "all", {"days": "30"})), ["1", "3"])
+        self.assertEqual(self.svc.sites(), ["A", "B"])
+        self.bridge.setFilterValue("site", "B")
+        self.assertEqual(self.bridge.shownCount, 1)
+        self.assertTrue(self.bridge.filtersActive)
+        self.bridge.clearFilters()
+        self.assertEqual(self.bridge.shownCount, 3)
+
+    def test_tags(self):
+        self.svc.set_tags("1", "work; Fun, work")
+        self.assertIn("work", self.svc.tags())
+        self.assertEqual([e["id"] for e in self.svc.query("", "all", {"tag": "fun"})], ["1"])
+
+    def test_clear_and_undo(self):
+        removed = self.svc.clear()
+        self.assertEqual(len(removed), 3)
+        self.bridge._offer_undo(removed, "History cleared")
+        self.assertTrue(self.bridge.canUndo)
+        self.bridge.undo()
+        self.assertEqual(self.bridge.totalCount, 3)
+        self.assertFalse(self.bridge.canUndo)
+
+    def test_export_import_roundtrip(self):
+        for fmt in ("csv", "json", "html"):
+            path = os.path.join(self.dir, "out." + fmt)
+            self.assertEqual(self.svc.export(path, fmt), 3)
+            self.assertTrue(os.path.getsize(path) > 0)
+        csv_text = open(os.path.join(self.dir, "out.csv"), encoding="utf-8-sig").read()
+        self.assertIn("'=cmd", csv_text)            # formula neutralised
+        self.svc.clear()
+        r = self.svc.import_file(os.path.join(self.dir, "out.json"))
+        self.assertEqual(r["added"], 3)
+        self.assertEqual(self.svc.import_file(os.path.join(self.dir, "out.json"))["added"], 0)
+        self.assertTrue(all(e.get("id") for e in self.svc.entries))
+
+    def test_missing_files_and_verification(self):
+        r = self.svc.missing()
+        self.assertEqual((r["checked"], [e["id"] for e in r["missing"]]), (2, ["3"]))
+        counts = self.svc.apply_verification(["1"], [{"ok": True, "available": True, "sha256": "ab" * 32}])
+        self.assertEqual(counts["passed"], 1)
+        recs = self.svc.verification_records("1")
+        self.assertEqual(recs[0]["status"], "passed")
+        out = os.path.join(self.dir, "rep.json")
+        self.svc.verification_report(out, {"1"})
+        self.assertIn("passed", open(out).read())
+
+    def test_clone_queues_with_saved_options(self):
+        from application.queue_service import QueueService
+        from core.queue_manager import QueueManager
+        m = QueueManager()
+        m._try_start_next = lambda: None
+        self.bridge.queue_service = QueueService(m, self.dir)
+        self.svc.entries[0]["download_options"] = {"format": "best"}
+        self.bridge.entryAction("1", "clone")
+        self.assertEqual(len(m.queue_items), 1)
+        got = []
+        self.bridge.linksRequested.connect(got.append)
+        self.bridge.entryAction("2", "redownload_current")
+        self.assertEqual(got, ["https://b.test/2"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

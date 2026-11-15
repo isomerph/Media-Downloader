@@ -67,8 +67,14 @@ class HistoryService:
     def get(self, entry_id: str) -> Optional[dict]:
         return next((e for e in self.entries if e.get("id") == entry_id), None)
 
-    def query(self, text: str = "", filter_key: str = "all") -> List[dict]:
+    def query(self, text: str = "", filter_key: str = "all", filters: Optional[Dict[str, Any]] = None) -> List[dict]:
         kwargs: Dict[str, Any] = {"query": text}
+        f = filters or {}
+        for key in ("status", "site", "kind", "length", "tag"):
+            if f.get(key):
+                kwargs[key] = f[key]
+        if f.get("days"):
+            kwargs["days"] = int(f["days"])
         if filter_key in ("video", "audio"):
             kwargs["kind"] = filter_key
         elif filter_key == "favorites":
@@ -111,6 +117,112 @@ class HistoryService:
         changed = len(self.entries) != before
         self.dirty = self.dirty or changed
         return changed
+
+    # ---- depth: sites / tags / bulk ---------------------------------------------------------------------
+    def sites(self) -> List[str]:
+        return sorted({str(e.get("website")) for e in self.entries
+                       if e.get("website") and e.get("website") != "Unknown"}, key=str.lower)
+
+    def tags(self) -> List[str]:
+        return [t for t, _n in library.all_tags(self.entries)]
+
+    def set_tags(self, entry_id: str, text: str) -> List[str]:
+        e = self.get(entry_id)
+        if e is None:
+            return []
+        result = library.set_tags(e, [t for t in (text or "").replace(";", ",").split(",")])
+        self.dirty = True
+        return result
+
+    def remove_many(self, ids) -> List[dict]:
+        ids = set(ids)
+        removed = [e for e in self.entries if e.get("id") in ids]
+        self.entries = [e for e in self.entries if e.get("id") not in ids]
+        self.dirty = self.dirty or bool(removed)
+        return removed
+
+    def clear(self) -> List[dict]:
+        removed, self.entries = list(self.entries), []
+        self.dirty = self.dirty or bool(removed)
+        return removed
+
+    def restore(self, entries: List[dict]) -> int:
+        have = {e.get("id") for e in self.entries}
+        back = [e for e in entries if e.get("id") not in have]
+        self.entries = list(self.entries) + back
+        self.dirty = self.dirty or bool(back)
+        return len(back)
+
+    # ---- export / import ----------------------------------------------------------------------------------
+    def export(self, path: str, fmt: str, entries: Optional[List[dict]] = None) -> int:
+        rows = list(self.entries if entries is None else entries)
+        if fmt == "json":
+            return library.export_history_json(rows, path)
+        if fmt == "html":
+            return library.export_history_html(rows, path)
+        import csv
+        from core.queue_report import _csv_safe_cell
+        cols = ("date", "title", "website", "size", "format", "status", "url", "file_path")
+        with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(cols + ("tags",))
+            for e in rows:
+                w.writerow([_csv_safe_cell(str(e.get(c, "") or "")) for c in cols]
+                           + [_csv_safe_cell(", ".join(library.entry_tags(e)))])
+        return len(rows)
+
+    def import_file(self, path: str) -> Dict[str, int]:
+        fresh, skipped = library.import_history(path, self.entries)
+        for e in fresh:
+            if not e.get("id"):
+                e["id"] = uuid.uuid4().hex[:12]
+        self.entries.extend(fresh)
+        self.dirty = self.dirty or bool(fresh)
+        return {"added": len(fresh), "skipped": skipped}
+
+    # ---- verification -------------------------------------------------------------------------------------
+    def missing(self) -> Dict[str, Any]:
+        checked, missing = 0, []
+        for e in self.entries:
+            if e.get("status") != "Completed" or not e.get("file_path"):
+                continue
+            checked += 1
+            if not os.path.exists(e["file_path"]):
+                missing.append(e)
+        return {"checked": checked, "missing": missing}
+
+    @staticmethod
+    def verify_paths(paths: list) -> list:
+        from core.media_verify import verify_media_file
+        return [verify_media_file(p) for p in paths]
+
+    def apply_verification(self, ids: list, results: list) -> Dict[str, int]:
+        from core.media_verify import apply_verification_result
+        counts = {"passed": 0, "failed": 0, "unavailable": 0, "changed": 0}
+        for eid, result in zip(ids, results):
+            e = self.get(eid)
+            if e is None:
+                continue
+            rec = apply_verification_result(e, result)
+            counts[rec["status"]] += 1
+            counts["changed"] += 1 if rec["changed"] else 0
+        self.dirty = True
+        return counts
+
+    def verification_records(self, entry_id: str) -> List[Dict[str, Any]]:
+        e = self.get(entry_id) or {}
+        out = []
+        for r in reversed(e.get("verification_history") or []):
+            sha = r.get("sha256") or ""
+            out.append({"checkedAt": r.get("checked_at", ""), "status": r.get("status", ""),
+                        "sha": (sha[:16] + "...") if sha else "", "changed": bool(r.get("changed")),
+                        "error": r.get("error") or ""})
+        return out
+
+    def verification_report(self, path: str, ids=None) -> str:
+        from core.media_verify import export_verification_report
+        entries = [e for e in self.entries if (not ids or e.get("id") in ids)]
+        return export_verification_report(entries, path)
 
     def save(self) -> bool:
         ok = self._save(self.entries)

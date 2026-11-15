@@ -18,6 +18,7 @@ AbstractButton {
     signal folderRequested()
     signal copyRequested()
     signal removeRequested()
+    signal contextRequested()
     implicitWidth: 200; implicitHeight: 220
     focusPolicy: Qt.StrongFocus
     Accessible.role: Accessible.Button
@@ -30,6 +31,9 @@ AbstractButton {
         Rectangle { anchors.fill: parent; radius: 28; color: Theme.text; opacity: root.hovered ? 0.05 : 0
                     Behavior on opacity { NumberAnimation { duration: Theme.durFast } } }
     }
+    TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.contextRequested() }
+    onPressAndHold: contextRequested()
+    Keys.onMenuPressed: contextRequested()
     contentItem: Item {
         Rectangle {
             id: art

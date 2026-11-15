@@ -43,9 +43,13 @@ class QmlApp:
         self.editors = EditorBridge(editor_registry)
         self.dialogs = DialogBridge()
         self.queue.dialogs = self.dialogs
+        self.history.dialogs = self.dialogs
+        self.history.queue_service = queue_service
         self.analyze.dialogs = self.dialogs
         self.app = AppBridge(AppActions(queue_service, settings_service), self.dialogs, self.analyze, self.queue, settings_service)
         self.app.changed.connect(self.settings.changed)
+        self.history.linksRequested.connect(self.app.linksReady)
+        self.history.linksRequested.connect(lambda _t: self.app.pageRequested.emit(0))
         self.engine_bridge = EngineBridge(queue_service, settings_service, self.dialogs)
         self.settings.changed.connect(self.engine_bridge.refresh)
         self.tray = TrayBridge(queue_service, settings_service)

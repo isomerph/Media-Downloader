@@ -46,6 +46,10 @@ class HistoryModel(QAbstractListModel):
 class HistoryBridge(QObject):
     changed = Signal()
     message = Signal(str)
+    undoChanged = Signal()
+    linksRequested = Signal(str)            # urls to put in the link box
+    _verified = Signal(list, list, int)     # ids, results, skipped (worker thread -> GUI)
+    _verifyFailed = Signal(str)
     _thumbDone = Signal(str, str)           # entry id, path (worker thread -> GUI thread)
     _entryIn = Signal(dict)                 # manager event -> GUI thread
 
@@ -63,6 +67,18 @@ class HistoryBridge(QObject):
         self._model = HistoryModel(self)
         self._query = ""
         self._filter = "all"
+        self._filters: Dict[str, Any] = {}
+        self.dialogs = None
+        self.queue_service = None
+        self._undo: List[dict] = []
+        self._undo_text = ""
+        self._verifying = False
+        self._verified.connect(self._on_verified, Qt.QueuedConnection)
+        self._verifyFailed.connect(self._on_verify_failed, Qt.QueuedConnection)
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.setInterval(15000)
+        self._undo_timer.timeout.connect(self.dismissUndo)
         self._thumbs: Dict[str, str] = {}
         self._thumb_pending = set()
         self._save_timer = QTimer(self)
@@ -112,13 +128,44 @@ class HistoryBridge(QObject):
 
     @Slot()
     def refresh(self) -> None:
-        rows = [self._row(e) for e in self._service.query(self._query, self._filter)] if self._service else []
+        rows = [self._row(e) for e in self._service.query(self._query, self._filter, self._filters)] if self._service else []
         self._model.reset(rows)
         self.changed.emit()
 
     @Slot(str)
     def setQuery(self, text: str) -> None:  # noqa: N802
         self._query = text or ""
+        self.refresh()
+
+    @Property("QVariantMap", notify=changed)
+    def filters(self):
+        return dict(self._filters)
+
+    @Property("QVariantList", notify=changed)
+    def siteChoices(self):  # noqa: N802
+        return [{"label": "All sites", "value": ""}] + [{"label": x, "value": x} for x in (self._service.sites() if self._service else [])]
+
+    @Property("QVariantList", notify=changed)
+    def tagChoices(self):  # noqa: N802
+        return [{"label": "Any tag", "value": ""}] + [{"label": x, "value": x} for x in (self._service.tags() if self._service else [])]
+
+    @Property(bool, notify=changed)
+    def filtersActive(self):  # noqa: N802
+        return bool(self._filters) or bool(self._query) or self._filter != "all"
+
+    @Slot(str, str)
+    def setFilterValue(self, name: str, value: str) -> None:  # noqa: N802
+        if name not in ("status", "site", "kind", "days", "length", "tag"):
+            return
+        if value:
+            self._filters[name] = value
+        else:
+            self._filters.pop(name, None)
+        self.refresh()
+
+    @Slot()
+    def clearFilters(self) -> None:  # noqa: N802
+        self._filters, self._query, self._filter = {}, "", "all"
         self.refresh()
 
     @Slot(str)
@@ -217,3 +264,244 @@ class HistoryBridge(QObject):
             from PySide6.QtGui import QGuiApplication
             QGuiApplication.clipboard().setText(path)
             self.message.emit("Path copied")
+
+    # ---- depth ---------------------------------------------------------------------------------------------
+    def _save_soon(self) -> None:
+        self._save_timer.start()
+        self.refresh()
+
+    @staticmethod
+    def _local(path: str) -> str:
+        return QUrl(path).toLocalFile() if path.startswith("file:") else path
+
+    def _entry(self, entry_id: str) -> Optional[dict]:
+        return self._service.get(entry_id) if self._service else None
+
+    @Slot(str)
+    def copyUrl(self, entry_id: str) -> None:  # noqa: N802
+        e = self._entry(entry_id)
+        if e and e.get("url"):
+            from PySide6.QtGui import QGuiApplication
+            QGuiApplication.clipboard().setText(e["url"])
+            self.message.emit("Link copied")
+
+    @Slot(str, result=str)
+    def tagsOf(self, entry_id: str) -> str:  # noqa: N802
+        from core import library
+        e = self._entry(entry_id)
+        return ", ".join(library.entry_tags(e)) if e else ""
+
+    @Slot(str)
+    def editTags(self, entry_id: str) -> None:  # noqa: N802
+        if self.dialogs is None:
+            return
+        def done(text):
+            self._service.set_tags(entry_id, text)
+            self._save_soon()
+        self.dialogs.prompt("Edit tags", "Tags, separated by commas", done, value=self.tagsOf(entry_id), ok="Save")
+
+    # undo for clear / bulk removal
+    @Property(bool, notify=undoChanged)
+    def canUndo(self):  # noqa: N802
+        return bool(self._undo)
+
+    @Property(str, notify=undoChanged)
+    def undoText(self):  # noqa: N802
+        return self._undo_text
+
+    def _offer_undo(self, removed: List[dict], text: str) -> None:
+        if not removed:
+            return
+        self._undo, self._undo_text = list(removed), text
+        self._undo_timer.start()
+        self.undoChanged.emit()
+
+    @Slot()
+    def undo(self) -> None:
+        if self._undo and self._service:
+            n = self._service.restore(self._undo)
+            self.message.emit(f"Restored {n} entries")
+            self.dismissUndo()
+            self._save_soon()
+
+    @Slot()
+    def dismissUndo(self) -> None:  # noqa: N802
+        self._undo, self._undo_text = [], ""
+        self._undo_timer.stop()
+        self.undoChanged.emit()
+
+    @Slot(str)
+    def remove(self, entry_id: str) -> None:  # noqa: F811
+        if self._service:
+            removed = self._service.remove_many([entry_id])
+            self._offer_undo(removed, "Removed from history")
+            self._save_soon()
+
+    @Slot()
+    def clearHistory(self) -> None:  # noqa: N802
+        if self.dialogs is None or not self._service or not self._service.entries:
+            return
+        def go():
+            removed = self._service.clear()
+            self._offer_undo(removed, f"History cleared ({len(removed)} entries)")
+            self._save_soon()
+        self.dialogs.confirm("Clear history", "Delete all download history?", go, yes="Clear", destructive=True)
+
+    # export / import
+    @Slot(str, str, bool)
+    def exportTo(self, path: str, fmt: str, shown_only: bool) -> None:  # noqa: N802
+        if not self._service:
+            return
+        try:
+            entries = self._service.query(self._query, self._filter, self._filters) if shown_only else None
+            n = self._service.export(self._local(path), fmt, entries)
+            self.message.emit(f"Exported {n} entries")
+        except Exception as exc:  # noqa: BLE001
+            self._error("Export history", str(exc))
+
+    @Slot(str)
+    def importFrom(self, path: str) -> None:  # noqa: N802
+        if not self._service:
+            return
+        try:
+            r = self._service.import_file(self._local(path))
+        except Exception as exc:  # noqa: BLE001
+            return self._error("Import history", str(exc))
+        self._save_soon()
+        self.message.emit(f"Imported {r['added']} entries ({r['skipped']} skipped as duplicates)")
+
+    def _error(self, title: str, text: str) -> None:
+        if self.dialogs:
+            self.dialogs.info(title, text, "error")
+        else:
+            self.message.emit(text)
+
+    # verification
+    @Slot()
+    def verifyFiles(self) -> None:  # noqa: N802
+        if not self._service or self.dialogs is None:
+            return
+        r = self._service.missing()
+        if not r["checked"]:
+            return self.dialogs.info("Verify files", "No completed downloads with a recorded file path to check.")
+        miss = r["missing"]
+        if not miss:
+            return self.dialogs.info("Verify files", f"All {r['checked']} completed files are still on disk.")
+        names = "\n".join("  \u2022 " + str(e.get("title", "Unknown")) for e in miss[:10])
+        more = f"\n  \u2026 and {len(miss) - 10} more" if len(miss) > 10 else ""
+        ids = [e.get("id") for e in miss]
+        def cb(button, _v):
+            if button == "Re-download missing":
+                urls = [e["url"] for e in miss if e.get("url")]
+                self._service.remove_many(ids)
+                self._save_soon()
+                if urls:
+                    self.linksRequested.emit("\n".join(urls))
+            elif button == "Remove missing entries":
+                self._offer_undo(self._service.remove_many(ids), f"Removed {len(ids)} entries with missing files")
+                self._save_soon()
+        self.dialogs.ask("Verify files", f"{len(miss)} of {r['checked']} completed files are missing from disk:\n\n{names}{more}",
+                         ["OK", "Remove missing entries", "Re-download missing"], cb, kind="warning")
+
+    @Slot("QVariantList")
+    def reverify(self, entry_ids) -> None:
+        if not self._service or self.dialogs is None:
+            return
+        title = "Re-verify"
+        ids = [str(i) for i in entry_ids]
+        entries = [e for e in (self._entry(i) for i in ids) if e and e.get("status") == "Completed"]
+        if not entries:
+            return self.dialogs.info(title, "Choose completed downloads first.")
+        runnable = [e for e in entries if e.get("file_path") and os.path.isfile(e["file_path"])]
+        if not runnable:
+            return self.dialogs.info(title, "None of the selected files could be found on disk.", "warning")
+        if self._verifying:
+            return self.dialogs.info(title, "A verification run is already in progress.")
+        self._verifying = True
+        run_ids, paths, skipped = [e["id"] for e in runnable], [e["file_path"] for e in runnable], len(entries) - len(runnable)
+        def work():
+            try:
+                self._verified.emit(run_ids, self._service.verify_paths(paths), skipped)
+            except Exception as exc:  # noqa: BLE001
+                self._verifyFailed.emit(str(exc))
+        threading.Thread(target=work, daemon=True).start()
+        self.message.emit(f"Verifying {len(run_ids)} file(s)…")
+
+    @Slot(list, list, int)
+    def _on_verified(self, ids, results, skipped) -> None:
+        self._verifying = False
+        c = self._service.apply_verification(ids, results)
+        self._save_soon()
+        lines = [f"{c['passed']} passed, {c['failed']} failed, {c['unavailable']} could not run."]
+        if c["changed"]:
+            lines.append(f"{c['changed']} file(s) changed since their previous check.")
+        if skipped:
+            lines.append(f"{skipped} selected file(s) were missing from disk and skipped.")
+        self.dialogs.info("Re-verify", "\n".join(lines), "warning" if c["failed"] or c["changed"] else "info")
+
+    @Slot(str)
+    def _on_verify_failed(self, message: str) -> None:
+        self._verifying = False
+        self._error("Re-verify", message)
+
+    @Slot(str, result="QVariantList")
+    def verificationRecords(self, entry_id: str):  # noqa: N802
+        return self._service.verification_records(entry_id) if self._service else []
+
+    @Slot(str)
+    def showVerificationHistory(self, entry_id: str) -> None:  # noqa: N802
+        recs = self.verificationRecords(entry_id)
+        if not recs:
+            return self.dialogs.info("Verification history", "No checks recorded")
+        lines = []
+        for r in recs:
+            note = r["error"] + (" File contents changed since the previous check." if r["changed"] else "")
+            lines.append(f"{r['checkedAt']}  {r['status']}  {r['sha']}  {note}".strip())
+        e = self._entry(entry_id) or {}
+        self.dialogs.info("Verification history", f"{e.get('title', '')}\n\n" + "\n".join(lines))
+
+    @Slot(str, "QVariantList")
+    def exportVerificationReport(self, path: str, ids) -> None:  # noqa: N802
+        try:
+            self._service.verification_report(self._local(path), {str(i) for i in ids} or None)
+            self.message.emit("Verification report saved")
+        except Exception as exc:  # noqa: BLE001
+            self._error("Verification report", str(exc))
+
+    # re-download actions
+    @Slot(str, str)
+    def entryAction(self, entry_id: str, action: str) -> None:  # noqa: N802
+        e = self._entry(entry_id)
+        if not e or not e.get("url"):
+            return
+        url = e["url"]
+        if action == "redownload_current":
+            self.linksRequested.emit(url)
+            return
+        settings = e.get("download_settings") or {}
+        if action == "use_settings":
+            panel = settings.get("panel") or settings
+            if not panel:
+                return self.dialogs.info("Previous settings", "This history entry does not contain saved settings.")
+            self.linksRequested.emit(url)
+            self.message.emit("Link added. Your previous settings are not applied automatically here yet.")
+            return
+        if action in ("clone", "redownload_previous"):
+            opts = e.get("download_options")
+            if not isinstance(opts, dict) or not opts or self.queue_service is None:
+                return self.dialogs.info("Clone previous download", "This history entry does not contain saved download options.")
+            opts = dict(opts)
+            clip = opts.pop("clip_range", None)
+            if clip:
+                end = clip.get("end_time")
+                span = {"start_time": clip.get("start_time", 0.0), "end_time": end if end is not None else float("inf")}
+                opts["download_ranges"] = lambda info, ydl, _s=span: [dict(_s)]
+            if action == "redownload_previous":
+                opts["overwrites"], opts["continuedl"] = True, False
+            mgr = self.queue_service.manager
+            if mgr.is_already_queued(url):
+                return self.message.emit("This link is already in the queue.")
+            folder = e.get("folder") or settings.get("folder") or str(self.queue_service.default_folder)
+            mgr.enqueue(url, opts, title=e.get("title"), folder=folder, website=e.get("website"),
+                        download_settings=settings or None, video_id=e.get("video_id"))
+            self.message.emit("Added to the queue")
