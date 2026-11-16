@@ -11,7 +11,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 |---|---|---|
 | 1. Automation foundation | 1, 3, 5 | 🟡 items 1 and 3 done, 5 partial |
 | 2. Capture | 2, 12 | ✅ done (cookies and store listing still open) |
-| 3. Direct-file engine | 4, 8 | 🟡 queue integration done (stage 2); per-host cap shared across files, UI entry and size checks next |
+| 3. Direct-file engine | 4, 8 | 🟡 queue integration done (stage 2); shared per-host cap and proxy done; UI entry and size checks next |
 | 4. Parity work | 6, 7, 9, 10, 11 | ⬜ |
 | 5. Breadth | 13-19 | ⬜ |
 | 6. Later | 20-22 | ⬜ |
@@ -24,9 +24,9 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 3 | MCP server on the API | P0 | S-M | ✅ | `core/integration.py` (mcp), stdio, 11 tools |
 | 5 | Release hygiene: signing, auto-update, portable build | P0 | M | 🟡 | Update check and installer exist. Still needs: code-signing certificate, portable build, release workflow |
 | 2 | Browser extension + native-messaging host | P0 | L | ✅ | `extension/`, `core/integration.py` (native host), one-click setup, [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md). Open: pass browser cookies, Chrome/Edge store listing, signed Firefox add-on |
-| 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | 🟡 | Stage 1 done: `core/direct_download.py` (work stealing, crash-safe resume, 429/503 backoff, speed limit, checksum, 16 tests). Stage 2 done: queue job kind (`core/direct_worker.py`), link routing, history, verification flag. Left: per-host cap shared across files, UI add-link routing, API response field for the job kind |
+| 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | 🟡 | Stage 1 done: `core/direct_download.py` (work stealing, crash-safe resume, 429/503 backoff, speed limit, checksum, 16 tests). Stage 2 done: queue job kind (`core/direct_worker.py`), link routing, history, verification flag. Stage 3 done: per-host cap shared across files (`HostLimiter`), proxy via `NetworkPolicy`. Left: UI add-link routing, API response field for the job kind |
 | 6 | Queue windows (weekday schedules, named queues) | P1 | M | 🟡 | Sleep/shut down when the queue finishes already exists (`_execute_completion_action`). Left: weekday windows, named queues |
-| 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | ⬜ | |
+| 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | 🟡 | Direct engine done (shared cap halves on 429/503, recovers over time); yt-dlp jobs not yet covered |
 | 8 | Checksum/size verification for direct files | P1 | S-M | ⬜ | Reuses `media_verify`; after item 4 |
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |

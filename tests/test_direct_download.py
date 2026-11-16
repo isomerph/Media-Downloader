@@ -106,6 +106,9 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        from core.utils import HOST_LIMITER
+        HOST_LIMITER._penalty.clear()                 # a 429 in one test must not throttle the next
+        HOST_LIMITER._in_use.clear()
 
     def serve(self, **kw):
         s = Server(**kw)

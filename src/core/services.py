@@ -48,6 +48,9 @@ from core.utils import (
     CancelledError,
     clean_error_text,
     detect_content_category,
+    HOST_LIMITER,
+    HostLimiter,
+    NetworkPolicy,
     parse_custom_headers,
     PauseException,
     QuietLogger,
@@ -782,10 +785,15 @@ class DirectDownloader:
                  headers: Optional[Dict[str, str]] = None, timeout: float = 20.0, retries: int = 5,
                  speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None,
                  cancel: Optional[threading.Event] = None, expected_sha256: str = "",
-                 min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0):
+                 min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
+                 policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None):
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
+        self.policy = policy or NetworkPolicy()
+        self.host_limiter = host_limiter or HOST_LIMITER
+        self.host = (urlparse(url).hostname or "").lower()
+        self._opener = self.policy.opener()
         self.filename = safe_filename(filename) if filename else None
         self.connections = max(1, min(MAX_CONNECTIONS, int(connections)))
         self.headers = {k: v for k, v in (headers or {}).items() if k.lower() not in ("range", "host")}
@@ -808,7 +816,7 @@ class DirectDownloader:
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
         req = urllib.request.Request(self.url, headers={**self.headers, **(extra or {})}, method=method)
-        return urllib.request.urlopen(req, timeout=self.timeout)
+        return self._opener.open(req, timeout=self.timeout)
 
     def probe(self) -> Probe:
         """Size, Range support and file name. Tries HEAD, then a 1-byte ranged GET."""
@@ -955,6 +963,7 @@ class DirectDownloader:
             code, retry_after = exc.code, exc.headers.get("Retry-After", "")
             exc.close()
             if code in (429, 503):
+                self.host_limiter.penalize(self.host)
                 try:
                     delay = min(60.0, float(retry_after))
                 except ValueError:
@@ -1102,6 +1111,11 @@ class DirectDownloader:
             self._fail(DownloadError("The download stopped before every part arrived"))
 
     def _counted_worker(self, part: Path) -> None:
+        # The first connection of a file is always allowed; extra ones must fit under the server's shared cap.
+        with self._lock:
+            first = self._active == 0
+        if not self.host_limiter.try_acquire(self.host, force=first):
+            return
         with self._lock:
             self._active += 1
             self._peak = max(self._peak, self._active)
@@ -1110,6 +1124,7 @@ class DirectDownloader:
         finally:
             with self._lock:
                 self._active -= 1
+            self.host_limiter.release(self.host)
 
     # ---- reporting / checksum ----------------------------------------------------------------------------------
     def _report(self, state: str, started: float, total: Optional[int]) -> None:
@@ -1199,12 +1214,13 @@ class DirectWorker:
         wall = time.time()
         threading.Thread(target=self._watch, daemon=True).start()
         opts = self.options
+        policy = NetworkPolicy.from_options(opts)
         try:
             result = DirectDownloader(
                 self.url, opts.get("direct_folder") or ".",
                 connections=int(opts.get("direct_connections") or 8),
-                headers=opts.get("direct_headers") or None,
-                speed_limit=int(opts.get("ratelimit") or 0),
+                headers=policy.header_dict() or None,
+                speed_limit=policy.rate_limit, policy=policy,
                 progress=self._on_progress, cancel=self._stop,
                 expected_sha256=opts.get("direct_sha256") or "",
                 retries=int(opts.get("direct_retries", 5)),

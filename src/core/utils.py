@@ -4752,3 +4752,106 @@ def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None
 def direct_filename(url: str) -> str:
     name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
     return name or urlparse(url).netloc or "download"
+
+
+# ============================================================================
+# network policy - one place that decides how a download talks to the network
+# ============================================================================
+
+class HostLimiter:
+    """Shared cap on simultaneous connections per server, across every file and every engine.
+
+    A server that answers 429 or 503 gets its cap halved; it climbs back one connection every
+    `recovery_seconds` without further complaints. Every download is always allowed one connection
+    (`force`), so a busy host slows files down but never starves them.
+    """
+
+    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Callable[[], float] = None):
+        import time as _time
+        self._clock = clock or _time.monotonic
+        self.default_cap = max(1, int(default_cap))
+        self.recovery_seconds = recovery_seconds
+        self._lock = threading.Lock()
+        self._in_use: Dict[str, int] = {}
+        self._penalty: Dict[str, Tuple[int, float]] = {}      # host -> (cap, time of last complaint)
+
+    def set_default_cap(self, cap: int) -> None:
+        self.default_cap = max(1, int(cap))
+
+    def _cap_locked(self, host: str) -> int:
+        entry = self._penalty.get(host)
+        if entry is None:
+            return self.default_cap
+        cap, when = entry
+        cap += int((self._clock() - when) // self.recovery_seconds)
+        if cap >= self.default_cap:
+            del self._penalty[host]
+            return self.default_cap
+        return max(1, cap)
+
+    def cap(self, host: str) -> int:
+        with self._lock:
+            return self._cap_locked(host)
+
+    def in_use(self, host: str) -> int:
+        with self._lock:
+            return self._in_use.get(host, 0)
+
+    def try_acquire(self, host: str, force: bool = False) -> bool:
+        with self._lock:
+            if force or self._in_use.get(host, 0) < self._cap_locked(host):
+                self._in_use[host] = self._in_use.get(host, 0) + 1
+                return True
+            return False
+
+    def release(self, host: str) -> None:
+        with self._lock:
+            left = self._in_use.get(host, 0) - 1
+            if left > 0:
+                self._in_use[host] = left
+            else:
+                self._in_use.pop(host, None)
+
+    def penalize(self, host: str) -> int:
+        """The server pushed back: halve its cap (never below 1) and return the new cap."""
+        with self._lock:
+            new_cap = max(1, self._cap_locked(host) // 2)
+            self._penalty[host] = (new_cap, self._clock())
+            return new_cap
+
+
+HOST_LIMITER = HostLimiter()
+
+
+@dataclass(frozen=True)
+class NetworkPolicy:
+    """Proxy, extra headers, speed limit and per-host cap for one job, read once from its options.
+
+    Both download engines build their requests from this, so a setting added here reaches yt-dlp
+    jobs and direct-file jobs alike.
+    """
+    proxy: str = ""
+    headers: Tuple[Tuple[str, str], ...] = ()
+    rate_limit: int = 0                     # bytes per second, 0 = unlimited
+    max_per_host: int = 0                   # 0 = use the shared HostLimiter default
+
+    @classmethod
+    def from_options(cls, options: dict) -> "NetworkPolicy":
+        headers = options.get("direct_headers") or options.get("http_headers") or {}
+        return cls(
+            proxy=str(options.get("proxy") or "").strip(),
+            headers=tuple(sorted((str(k), str(v)) for k, v in dict(headers).items())),
+            rate_limit=max(0, int(options.get("ratelimit") or 0)),
+            max_per_host=max(0, int(options.get("host_connection_cap") or 0)),
+        )
+
+    def header_dict(self) -> Dict[str, str]:
+        return dict(self.headers)
+
+    def opener(self):
+        """urllib opener that honours the proxy; used by the direct-file engine."""
+        import urllib.request
+        handlers = []
+        if self.proxy:
+            handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
+        return urllib.request.build_opener(*handlers)

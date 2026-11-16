@@ -60,6 +60,13 @@ loosely: practical releases use date-based versions in the pattern
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
+### 🚦 Shared network policy and per-server connection cap
+
+- ✨ New `HostLimiter`: all direct downloads share one cap on simultaneous connections per server (default 8). Every file always keeps at least one connection, so a busy server slows files down but never starves them.
+- ✨ A server that answers 429 or 503 gets its cap halved; it climbs back one connection every 30 seconds without complaints.
+- ✨ New `NetworkPolicy` carries proxy, headers, speed limit and cap for a job; the direct engine now honours the proxy setting.
+- 🧪 `tests/test_network_policy.py` (6 tests); engine tests reset the shared limiter so one test's 429 cannot throttle the next.
+
 ### ⬇️ Direct files in the queue (engine stage 2)
 
 - ✨ Plain files (archives, installers, disk images, documents) now download through our own segmented engine as a normal queue item: progress, pause/resume, cancel, retry, history, speed limit and per-domain cap all work like any other download. New `core/direct_worker.py` has the same interface as the yt-dlp worker, so `QueueManager` starts either kind.
