@@ -52,8 +52,10 @@ from core import media as raw_options
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
 # afterwards has no effect.
-if any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run")):
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if __name__ == "__main__" and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run")):
+    # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
+    from core.integration import cli_main
+    sys.exit(cli_main([a for a in sys.argv[1:] if a]))
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, QSize, QRect, QLockFile
 from PySide6.QtWidgets import (
@@ -4369,129 +4371,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         QApplication.quit()
 
 def _cli_main(argv: list) -> int:
-    """Headless batch download. Returns a process exit code.
+    """Headless batch download (no Qt at all); see ``core.integration.cli_main``."""
+    from core.integration import cli_main
+    return cli_main(argv)
 
-    0 = all succeeded, 1 = at least one failed, 2 = bad arguments.
-    Reuses QueueManager and DownloadJob unchanged; only the surrounding
-    window plumbing is replaced. History is still written so a later
-    GUI launch sees the result.
-    """
-    from core.integration import build_parser, urls_from_args
-
-    args = build_parser().parse_args(argv)
-    urls = urls_from_args(args)
-    if not urls:
-        print("mdu: no URLs given (use --url or --urls-file)", file=sys.stderr)
-        return 2
-
-    from core.utils import validate_url
-    accepted = []
-    for url in urls:
-        ok, checked = validate_url(url)
-        if ok:
-            accepted.append(checked)
-        else:
-            print(f"mdu: skipping invalid URL {url!r}: {checked}", file=sys.stderr)
-    if not accepted:
-        return 2
-
-    from core.base import configure_logging, load_settings, validate_settings
-    configure_logging()
-    settings = validate_settings(load_settings())
-
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(["mdu-cli"])
-
-    from core.queue_manager import QueueManager
-    from core.queue_manager import DownloadJob
-    from panels import OptionsPanel
-    from core.base import BUILTIN_DOWNLOAD_PROFILES
-    from tools import init_scheduler
-
-    scheduler = init_scheduler()
-    manager = QueueManager(scheduler=scheduler)
-    panel = OptionsPanel()
-    # The saved settings come first (as in the GUI); a profile, if any,
-    # is applied on top of them.
-    panel.apply_settings(settings)
-
-    # Resolve the requested profile (id takes precedence over name).
-    from core.integration import find_profile
-    from core.base import load_download_profiles
-    profile, profile_warning = find_profile(
-        args.profile_id, args.profile, load_download_profiles(),
-        BUILTIN_DOWNLOAD_PROFILES,
-    )
-    if profile_warning:
-        print(f"mdu: warning: {profile_warning}", file=sys.stderr)
-    if profile:
-        panel.apply_settings(profile.get("settings") or {})
-
-    folder = Path(
-        args.folder
-        or panel.current_settings_dict().get("folder")
-        or settings.get("folder")
-        or Path.home() / "Downloads"
-    ).expanduser()
-
-    # A dry run only reports; it must not create the folder.
-    if args.dry_run:
-        for url in accepted:
-            print(f"would queue: {url}")
-        return 0
-
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        print(f"mdu: cannot create folder {folder}: {e}", file=sys.stderr)
-        return 2
-
-    failures = []
-
-    def on_history(entry):
-        status = entry.get("status")
-        if status == "Failed":
-            failures.append(entry.get("title") or entry.get("url") or "?")
-        if not args.quiet:
-            label = entry.get("title") or entry.get("url")
-            print(f"{status}: {label}", file=sys.stderr)
-
-    manager.history_entry.connect(on_history)
-    manager.queue_complete.connect(app.quit)
-
-    timed_out = []
-
-    def on_timeout():
-        # Cancel what is left so nothing keeps running (or half-writing
-        # files) after we report; the short delay lets cancels settle.
-        timed_out.append(True)
-        print("mdu: timeout reached; cancelling the remaining downloads",
-              file=sys.stderr)
-        manager.cancel_all()
-        QTimer.singleShot(3000, app.quit)
-
-    if args.timeout > 0:
-        QTimer.singleShot(args.timeout * 1000, on_timeout)
-
-    base_outtmpl = panel.current_outtmpl()
-    retry_policy = panel.retry_policy()
-    manager.set_retry_policy(retry_policy)
-
-    from tools import build_download_job
-
-    for url in accepted:
-        # C2 fix: build the *full* yt-dlp options the same way the GUI
-        # does, so the profile's format / audio / container / subtitle
-        # / thumbnail / metadata choices actually take effect.
-        build_download_job(
-            panel, folder, base_outtmpl, retry_policy, url, "CLI",
-        ).enqueue_with(manager, auto_start=True)
-        if not args.quiet:
-            print(f"queued: {url}", file=sys.stderr)
-
-    app.exec()
-    from core.integration import exit_code
-    return exit_code(failures, bool(timed_out))
 
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.

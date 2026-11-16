@@ -14,6 +14,7 @@ import secrets
 import struct
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -690,6 +691,127 @@ def urls_from_args(args) -> list:
     return urls
 
 
+
+# ============================================================================
+# headless - batch CLI and the API server without Qt
+# ============================================================================
+
+def cli_main(argv: list) -> int:
+    """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
+    args = build_parser().parse_args(argv)
+    urls = urls_from_args(args)
+    if not urls:
+        print("mdu: no URLs given (use --url or --urls-file)", file=sys.stderr)
+        return 2
+    from core.utils import validate_url
+    accepted = []
+    for url in urls:
+        ok, checked = validate_url(url)
+        if ok:
+            accepted.append(checked)
+        else:
+            print(f"mdu: skipping invalid URL {url!r}: {checked}", file=sys.stderr)
+    if not accepted:
+        return 2
+
+    from core.base import (BUILTIN_DOWNLOAD_PROFILES, configure_logging, load_download_profiles)
+    from core.queue_manager import HeadlessCore, build_download_job
+    configure_logging()
+    core = HeadlessCore()
+    panel = core.panel
+    profile, warning = find_profile(args.profile_id, args.profile, load_download_profiles(), BUILTIN_DOWNLOAD_PROFILES)
+    if warning:
+        print(f"mdu: warning: {warning}", file=sys.stderr)
+    if profile:
+        panel.apply_settings(profile.get("settings") or {})
+    folder = Path(args.folder or panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
+    if args.dry_run:
+        for url in accepted:
+            print(f"would queue: {url}")
+        return 0
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"mdu: cannot create folder {folder}: {e}", file=sys.stderr)
+        return 2
+
+    failures: list = []
+
+    def on_history(entry):
+        if entry.get("status") == "Failed":
+            failures.append(entry.get("title") or entry.get("url") or "?")
+        if not args.quiet:
+            print(f"{entry.get('status')}: {entry.get('title') or entry.get('url')}", file=sys.stderr)
+
+    core.manager.history_entry.connect(on_history)
+    retry = panel.retry_policy()
+    core.manager.set_retry_policy(retry)
+    base = panel.current_outtmpl()
+
+    def queue_all():
+        for url in accepted:
+            build_download_job(panel, folder, base, retry, url, "CLI").enqueue_with(core.manager, auto_start=True)
+            if not args.quiet:
+                print(f"queued: {url}", file=sys.stderr)
+    core.scheduler.call(queue_all)
+
+    finished = core.run_until_done(float(args.timeout))
+    timed_out = []
+    if not finished:
+        timed_out.append(True)
+        print("mdu: timeout reached; cancelling the remaining downloads", file=sys.stderr)
+        core.scheduler.call(core.manager.cancel_all)
+        time.sleep(3)
+    core.shutdown()
+    return exit_code(failures, bool(timed_out))
+
+
+def serve_main(argv: list) -> int:
+    """Run the local API with no window: ``python integration.py serve [--port N]``."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="mdu serve", description="Media Downloader Ultra - headless API server")
+    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = ap.parse_args(argv)
+    from core.base import configure_logging, load_history, save_history
+    from core.queue_manager import HeadlessCore
+    from core import services as library
+    configure_logging()
+    core = HeadlessCore()
+    history_lock = threading.Lock()
+
+    def remember(entry):
+        with history_lock:
+            rows = load_history()
+            rows.append(dict(entry))
+            save_history(rows)
+    core.manager.history_entry.connect(remember)
+
+    class Backend(ApiBackend):
+        def manager(self):
+            return core.manager
+
+        def add_urls(self, urls, folder):
+            return core.add_urls(urls, folder)
+
+        def history(self, query, limit):
+            rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]
+            return [{k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")} for e in rows]
+
+    token = load_or_create_token(default_token_path())
+    server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call), args.port)
+    port = server.start()
+    print(f"mdu: API on http://127.0.0.1:{port}  token file: {default_token_path()}", file=sys.stderr)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop()
+        core.shutdown()
+    return 0
+
+
 if __name__ == "__main__":
     # `python integration.py mcp` runs the MCP server; `python integration.py native-host` the browser host.
     _command = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -697,4 +819,12 @@ if __name__ == "__main__":
         sys.exit(mcp_main())
     if _command == "native-host":
         sys.exit(native_host_main())
-    sys.exit("usage: python integration.py {mcp|native-host}")
+    if _command in ("serve", "cli"):
+        _src = str(Path(__file__).resolve().parent.parent)     # so `core.*` imports resolve when run as a script
+        if _src not in sys.path:
+            sys.path.insert(0, _src)
+    if _command == "serve":
+        sys.exit(serve_main(sys.argv[2:]))
+    if _command == "cli":
+        sys.exit(cli_main(sys.argv[2:]))
+    sys.exit("usage: python integration.py {mcp|native-host|serve|cli}")

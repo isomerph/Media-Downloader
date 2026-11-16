@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, MutableSet, Optional, Set, Tuple
 from urllib.parse import urlparse
+from core.utils import DIRECT, classify_url, direct_filename
 from core.base import (
     _history_safe_options,
     _scrub_download_settings,
@@ -4038,3 +4039,315 @@ def unique_output_path(folder, source_name: str, used: MutableSet[str]) -> Path:
         counter += 1
     used.add(candidate.name.lower())
     return candidate
+
+# ============================================================================
+# headless - job building and a Qt-free runner (no widgets, no event loop)
+# ============================================================================
+
+def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str = "CLI"):
+    """A plain-file job for the direct engine. Only headers that are safe to keep in the queue file."""
+    from core.utils import parse_custom_headers
+    headers = {}
+    user_agent = panel.user_agent()
+    if user_agent:
+        headers["User-Agent"] = user_agent
+    referer = panel.referer()
+    if referer:
+        headers["Referer"] = referer
+    for key, value in parse_custom_headers(panel.custom_headers()).items():
+        if key.lower() not in ("cookie", "authorization"):
+            headers[key] = value
+    connections = getattr(panel, "aria2c_connections", None)
+    options = {
+        "_job_kind": DIRECT_KIND,
+        "direct_folder": str(folder),
+        "direct_connections": int(connections()) if connections is not None else 8,
+        "direct_headers": headers,
+        "direct_sha256": "",
+    }
+    return DownloadJob(url=url, options=options, title=direct_filename(url), folder=str(folder),
+                       website=website, retry_policy=retry_policy)
+
+
+def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url: str, website: str = "CLI"):
+    if classify_url(url) == DIRECT:
+        return build_direct_job(panel, folder, retry_policy, url, website)
+    from core.utils import (
+        resolve_optional_ydl_extras,
+        build_aria2c_ydl_options,
+        parse_custom_headers,
+    )
+    options = {
+        **resolve_optional_ydl_extras(),
+        "outtmpl": str(Path(folder) / base_outtmpl),
+        "noplaylist": True,
+        "quiet": True, "no_warnings": True,
+        "retries": 0, "fragment_retries": 0, "extractor_retries": 0,
+        "socket_timeout": 30,
+        "continuedl": retry_policy["resume_partial_downloads"],
+        "concurrent_fragment_downloads":
+            panel.concurrent_fragment_downloads(),
+        "http_chunk_size": 10 * 1024 * 1024,
+    }
+    # Per-site request pacing (PART 2).
+    min_ms = panel.min_request_interval_ms()
+    max_ms = panel.max_request_interval_ms()
+    if min_ms > 0:
+        options["sleep_interval"] = min_ms / 1000.0
+        if max_ms >= min_ms:
+            options["max_sleep_interval"] = max_ms / 1000.0
+    # Format / container / audio / subtitles / thumbnail /
+    # metadata / SponsorBlock / clip / chapter split all come from
+    # this one call — it is the CLI's equivalent of the GUI's
+    # _build_download_options media step.
+    options.update(panel.build_media_options(
+        panel.preferred_quality(),
+        audio_formats=None,
+        format_selector_override=None,
+    ))
+    if panel.download_archive_enabled() and panel.download_archive_path():
+        options["download_archive"] = panel.download_archive_path()
+    aria2c_opts = build_aria2c_ydl_options(
+        panel.aria2c_enabled(), panel.aria2c_connections(),
+    )
+    if aria2c_opts:
+        options.update(aria2c_opts)
+    # Network: proxy, UA, referer, custom headers, force-IP,
+    # source-address, cookies — all mirror _build_base_options so a
+    # CLI download behaves identically to a GUI one.
+    proxy = panel.proxy()
+    if proxy:
+        options["proxy"] = proxy
+    user_agent = panel.user_agent()
+    if user_agent:
+        options.setdefault("http_headers", {})["User-Agent"] = user_agent
+    referer = panel.referer()
+    if referer:
+        options.setdefault("http_headers", {})["Referer"] = referer
+    custom_headers = parse_custom_headers(panel.custom_headers())
+    if custom_headers:
+        options.setdefault("http_headers", {}).update(custom_headers)
+    force_ip = panel.force_ip_mode()
+    if force_ip == "ipv4":
+        options["force_ipv4"] = True
+    elif force_ip == "ipv6":
+        options["force_ipv6"] = True
+    src = panel.source_address()
+    if src:
+        options["source_address"] = src
+    options.update(panel.cookie_ydl_options())
+
+    return DownloadJob(
+        url=url, options=options, title=url, folder=str(folder),
+        website=website,
+        retry_policy=retry_policy,
+    )
+
+
+class SettingsPanel:
+    """Answers the same questions as the options panel, straight from a saved-settings dict.
+
+    ``build_download_job`` and ``core.services.build_media_options`` only ask a handful of
+    getters, so the headless runner and the GUI build identical yt-dlp options.
+    """
+
+    def __init__(self, settings: Optional[dict] = None):
+        from core.base import validate_settings
+        self.s: dict = dict(validate_settings(dict(settings or {})))
+
+    def apply_settings(self, extra: dict) -> None:
+        self.s.update(extra or {})
+
+    def _text(self, key: str, default: str = "") -> str:
+        return str(self.s.get(key, default) or default).strip()
+
+    def _flag(self, key: str, default: bool = False) -> bool:
+        return bool(self.s.get(key, default))
+
+    def _int(self, key: str, default: int = 0) -> int:
+        try:
+            return int(self.s.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    def current_settings_dict(self) -> dict:
+        return dict(self.s)
+
+    # --- media ---------------------------------------------------------------------------------
+    def media_type(self): return "audio" if self.s.get("media_type", "video") == "audio" else "video"
+    def preferred_quality(self): return self._text("preferred_quality", "Best")
+    def container(self): return self._text("container", "Auto")
+    def audio_format(self): return self._text("audio_format", "MP3")
+    def mp3_quality(self): return self._text("mp3_quality", "192 kbps")
+    def download_subs(self): return self._flag("download_subs")
+    def include_auto_captions(self): return self._flag("include_auto_captions", True)
+    def download_thumb(self): return self._flag("download_thumb")
+    def sub_format(self): return self._text("sub_format", "SRT")
+    def sub_langs_entered(self): return bool(str(self.s.get("sub_lang", "en") or "").strip())
+
+    def sub_langs(self):
+        from core.utils import parse_language_list
+        return parse_language_list(str(self.s.get("sub_lang", "en") or "")) or ["en"]
+
+    def subtitle_delivery_mode(self): return self._text("subtitle_delivery_mode", "sidecar")
+    def thumbnail_format(self): return self._text("thumbnail_format", "Original")
+    def embed_metadata(self): return self._flag("embed_metadata")
+    def embed_chapters(self): return self._flag("embed_chapters")
+    def embed_thumb_in_file(self): return self._flag("embed_thumb_in_file")
+    def save_infojson(self): return self._flag("write_infojson")
+    def save_description(self): return self._flag("write_description")
+    def save_comments(self): return self._flag("save_comments")
+    def clip_enabled(self): return self._flag("clip_enabled")
+    def clip_start(self): return str(self.s.get("clip_start", "") or "")
+    def clip_end(self): return str(self.s.get("clip_end", "") or "")
+    def clip_keyframes(self): return self._flag("clip_keyframes")
+    def split_chapters(self): return self._flag("split_chapters")
+    def force_mkv_merge(self): return self._flag("force_mkv_merge")
+    def sponsorblock_enabled(self): return self._flag("sponsorblock")
+
+    def sponsorblock_categories(self):
+        from core.base import SPONSORBLOCK_PRESET_MAP
+        return SPONSORBLOCK_PRESET_MAP.get(self.s.get("sponsorblock_cats", ""), ["sponsor"])
+
+    def max_size_bytes(self):
+        mb = self._int("max_size_mb")
+        return mb * 1024 * 1024 if mb > 0 else None
+
+    # --- output name ---------------------------------------------------------------------------
+    def current_outtmpl(self) -> str:
+        from core.base import FILENAME_TEMPLATES
+        choice = self._text("filename_format", "Title")
+        if choice == "Custom":
+            custom = self._text("custom_filename_template")
+            if not custom:
+                return FILENAME_TEMPLATES["Title"]
+            custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
+            return custom if "%(ext)s" in custom else custom + ".%(ext)s"
+        return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
+
+    # --- network -------------------------------------------------------------------------------
+    def proxy(self): return self._text("proxy")
+    def user_agent(self): return self._text("user_agent")
+    def referer(self): return self._text("referer")
+    def custom_headers(self): return str(self.s.get("custom_headers", "") or "")
+    def force_ip_mode(self): return self._text("force_ip_mode", "auto")
+    def source_address(self): return self._text("source_address")
+    def min_request_interval_ms(self): return self._int("min_request_interval_ms")
+    def max_request_interval_ms(self): return self._int("max_request_interval_ms")
+    def concurrent_fragment_downloads(self): return self._int("concurrent_fragment_downloads", 1) or 1
+    def aria2c_enabled(self): return self._flag("aria2c_enabled")
+    def aria2c_connections(self): return self._int("aria2c_connections", 8) or 8
+    def download_archive_enabled(self): return self._flag("download_archive_enabled")
+    def download_archive_path(self): return self._text("download_archive_path")
+
+    def cookie_ydl_options(self) -> dict:
+        from core.base import load_cookie_profiles
+        from core.utils import cookie_options_from_profile
+        profile_id = self._text("cookie_profile_id")
+        if profile_id:
+            profile = next((p for p in load_cookie_profiles() if p.get("id") == profile_id), None)
+            if profile:
+                return cookie_options_from_profile(profile)
+        source = self._text("cookie_source", "None")
+        if source == "Cookies file...":
+            path = self._text("cookie_file")
+            return {"cookiefile": path} if path else {}
+        browser = {"Chrome": "chrome", "Firefox": "firefox", "Edge": "edge", "Brave": "brave", "Safari": "safari"}.get(source)
+        return {"cookiesfrombrowser": (browser,)} if browser else {}
+
+    def retry_policy(self) -> dict:
+        d = QueueManager.DEFAULT_RETRY_POLICY
+        return {k: (type(v)(self.s[k]) if k in self.s and self.s[k] is not None else v) for k, v in d.items()}
+
+    def build_media_options(self, quality_value, audio_formats=None, audio_format_id=None, video_format_info=None,
+                            format_selector_override=None, fps=None, vcodec=None, acodec=None, max_vbr=None) -> dict:
+        from core.services import build_media_options
+        return build_media_options(self, quality_value, audio_formats, audio_format_id, video_format_info,
+                                   format_selector_override=format_selector_override, fps=fps, vcodec=vcodec,
+                                   acodec=acodec, max_vbr=max_vbr)
+
+
+class ThreadScheduler(Scheduler):
+    """Runs posted callables one at a time on a single worker thread, so manager state is never touched concurrently."""
+
+    def __init__(self):
+        import queue
+        self._q: "queue.Queue" = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, name="mdu-core", daemon=True)
+        self._thread.start()
+
+    def post(self, fn, *args) -> None:
+        self._q.put((fn, args))
+
+    def _loop(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            fn, args = item
+            try:
+                fn(*args)
+            except Exception:  # noqa: BLE001 - one bad callback must not stop the dispatcher
+                import logging
+                logging.getLogger(__name__).exception("scheduled callback failed")
+
+    def call(self, fn: Callable[[], Any], timeout: float = 30.0) -> Any:
+        """Run ``fn`` on the dispatcher thread and return its result (used by the API's backend)."""
+        if threading.current_thread() is self._thread:
+            return fn()
+        done, box = threading.Event(), {}
+
+        def run():
+            try:
+                box["value"] = fn()
+            except BaseException as exc:  # noqa: BLE001 - re-raised on the caller's thread
+                box["error"] = exc
+            done.set()
+        self.post(run)
+        if not done.wait(timeout):
+            raise TimeoutError("core did not answer in time")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def stop(self) -> None:
+        self._q.put(None)
+
+
+class HeadlessCore:
+    """The whole download core without Qt: a queue manager, a dispatcher thread and the saved settings."""
+
+    def __init__(self, settings: Optional[dict] = None):
+        from core.base import load_settings
+        self.scheduler = ThreadScheduler()
+        self.manager = QueueManager(scheduler=self.scheduler)
+        self.panel = SettingsPanel(load_settings() if settings is None else settings)
+        self.manager.set_retry_policy(self.panel.retry_policy())
+
+    def default_folder(self) -> Path:
+        return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
+
+    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API") -> List[str]:
+        target = Path(folder).expanduser() if folder else self.default_folder()
+        target.mkdir(parents=True, exist_ok=True)
+        base, retry = self.panel.current_outtmpl(), self.panel.retry_policy()
+        ids = []
+
+        def add():
+            for url in urls:
+                item_id = build_download_job(self.panel, target, base, retry, url, website).enqueue_with(self.manager, auto_start=True)
+                if item_id:
+                    ids.append(item_id)
+        self.scheduler.call(add)
+        return ids
+
+    def run_until_done(self, timeout: float = 0.0) -> bool:
+        """Block until the queue empties. Returns False when ``timeout`` seconds passed first."""
+        done = threading.Event()
+        self.manager.queue_complete.connect(lambda *a: done.set())
+        return done.wait(timeout or None)
+
+    def shutdown(self) -> None:
+        self.scheduler.stop()
+
+

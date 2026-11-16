@@ -95,18 +95,19 @@ class CliHelperTests(unittest.TestCase):
 class CliRunTests(unittest.TestCase):
     def _run(self, argv, settings=None):
         import main
-        from panels import OptionsPanel
+        from core.queue_manager import SettingsPanel as OptionsPanel
         calls = []
-        real = OptionsPanel.apply_settings
+        real = OptionsPanel.current_settings_dict
 
-        def spy(panel, values):
+        def spy(panel):
+            values = real(panel)
             calls.append(dict(values))
-            return real(panel, values)
+            return values
 
         with patch("core.base.configure_logging"), \
                 patch("core.base.load_settings", return_value=settings or {}), \
                 patch("core.base.validate_settings", side_effect=lambda s: s), \
-                patch.object(OptionsPanel, "apply_settings", spy), \
+                patch.object(OptionsPanel, "current_settings_dict", spy), \
                 patch("sys.stdout", io.StringIO()), redirect_stderr(io.StringIO()) as err:
             code = main._cli_main(argv)
         return code, calls, err.getvalue()

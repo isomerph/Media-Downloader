@@ -34,3 +34,12 @@ address.
 
 Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,
 `retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`.
+
+
+## Running without a window
+
+```
+python src/core/integration.py serve --port 8765
+```
+
+Starts the same API with no Qt and no display (token file and routes unchanged). `python src/core/integration.py cli --url <link> --folder <dir>` runs the batch CLI the same way.

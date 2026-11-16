@@ -1,0 +1,2 @@
+2026-11-16 10:35:06,908 [INFO] Local API listening on 127.0.0.1:8792
+mdu: API on http://127.0.0.1:8792  token file: /tmp/tmp.Oe8NJESc5A/.config/mdu/.mdu_api_token

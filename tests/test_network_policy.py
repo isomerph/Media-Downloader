@@ -1,5 +1,9 @@
 """HostLimiter (shared per-server cap with 429 back-off) and NetworkPolicy."""
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from core.utils import HostLimiter, NetworkPolicy
 

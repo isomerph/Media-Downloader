@@ -33,7 +33,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ⬜ | Extends post-download rules |
 | 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`) |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
-| 14 | Headless mode + Docker image | P2 | M | ⬜ | |
+| 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
 | 16 | BitTorrent via a library | P2 | XL | ⬜ | Only if users ask |
 | 17 | Per-site mirror and proxy profiles | P2 | S | ⬜ | |

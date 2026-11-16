@@ -60,6 +60,14 @@ loosely: practical releases use date-based versions in the pattern
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
+### 🖥️ Headless core (no Qt)
+
+- ✨ The download core now runs with no Qt at all: `HeadlessCore` (queue manager, a single dispatcher thread, saved settings) and `SettingsPanel`, which answers the same questions as the options panel straight from the settings file.
+- ✨ `python src/core/integration.py serve [--port N]` runs the local API with no window (same token file, same routes). `python src/core/integration.py cli ...` is the same batch CLI as `--cli`.
+- 🔄 `main.py --cli/--url/--urls-file` now exits before PySide6 is imported, so a server or a scheduled task needs no display and no Qt install. Job building (`build_download_job`, `build_direct_job`) moved from `ui/tools.py` into `core/queue_manager.py`.
+- ✨ The headless API server writes finished downloads to the history file. (The batch CLI still does not; it reports results on stderr and by exit code.)
+- 🧪 `tests/test_headless.py`: options built from settings match the window panel's for six settings sets; a file downloads end to end through the headless core; importing the core never loads Qt.
+
 ### 🚦 Shared network policy and per-server connection cap
 
 - ✨ New `HostLimiter`: all direct downloads share one cap on simultaneous connections per server (default 8). Every file always keeps at least one connection, so a busy server slows files down but never starves them.
