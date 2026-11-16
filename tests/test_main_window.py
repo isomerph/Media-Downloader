@@ -21,8 +21,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 import io
 import threading
 import time
@@ -36,9 +36,9 @@ import re
 import stat
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-import motion
-from core import command_search as cs
-from core import raw_options as ro
+import kit as motion
+from core import utils as cs
+from core import media as ro
 
 app = None
 
@@ -55,13 +55,13 @@ class MainWindowBaseFolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import surfaces
-        from kit_base import ButtonEffects
+        import kit as surfaces
+        from kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -80,7 +80,7 @@ class MainWindowBaseFolderTests(unittest.TestCase):
         cls.win.close()
 
     def test_private_download_goes_to_hidden_folder(self):
-        from core.constants import PRIVATE_DOWNLOAD_DIR_NAME
+        from core.base import PRIVATE_DOWNLOAD_DIR_NAME
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
         self.win.folder_edit.setText(str(folder))
@@ -133,7 +133,7 @@ class ShutdownMarkerTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
         import main
         patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -146,7 +146,7 @@ class ShutdownMarkerTests(unittest.TestCase):
         win = main.DownloaderWindow()
         win._force_exit = True
         with patch.object(win, "_should_hide_to_tray", return_value=False), \
-                patch("core.persistence.mark_session_clean") as mark:
+                patch("core.base.mark_session_clean") as mark:
             win.closeEvent(QCloseEvent())
         return mark
 
@@ -161,13 +161,13 @@ class SettingsImportWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import surfaces
-        from kit_base import ButtonEffects
+        import kit as surfaces
+        from kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -194,8 +194,8 @@ class SettingsImportWindowTests(unittest.TestCase):
                   "save_ignored_urls": True}
         values.update(overrides)
         site = values.pop("save_site_profiles", True)
-        stack = [patch(f"core.persistence.{name}", return_value=v) for name, v in values.items()]
-        stack.append(patch("core.site_profiles.save_site_profiles", return_value=site))
+        stack = [patch(f"core.base.{name}", return_value=v) for name, v in values.items()]
+        stack.append(patch("core.base.save_site_profiles", return_value=site))
         stack.append(patch.object(self.win, "_apply_window_level_settings"))
         for p in stack:
             p.start()
@@ -246,13 +246,13 @@ class MainWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import surfaces
-        from kit_base import ButtonEffects
+        import kit as surfaces
+        from kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -351,14 +351,14 @@ class MainWindowBatch8Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import surfaces
-        from kit_base import ButtonEffects
+        import kit as surfaces
+        from kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.main = main
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -377,7 +377,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
         cls.win.close()
 
     def test_import_reactivates_raw_options_and_ui_level(self):
-        from core import raw_options
+        from core import media as raw_options
         win = self.win
         settings = win._current_settings_dict()
         settings["raw_ydl_options"] = "--no-mtime"
@@ -452,7 +452,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
 
 class MainWindowLinkTests(unittest.TestCase):
     def test_skip_removes_line(self):
-        src = Path(__import__("main").__file__).read_text(encoding="utf-8")
+        src = Path(__import__("main_parts").__file__).read_text(encoding="utf-8")
         self.assertIn("if line.strip() not in to_skip", src)
 
 
@@ -460,14 +460,14 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import surfaces
-        from kit_base import ButtonEffects
+        import kit as surfaces
+        from kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.saved = []
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", side_effect=lambda s: cls.saved.append(s) or True),
             patch("main.backup_config", return_value=None),
@@ -494,7 +494,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         ids = [c.id for c in cmds]
         self.assertEqual(len(ids), len(set(ids)))
         for needed in ("go.download", "go.queue", "go.history", "go.tools", "go.settings",
-                       "level.simple", "level.advanced", "theme.toggle", "raw.options", "shortcuts"):
+                       "level.simple", "level.advanced", "kit.toggle", "raw.options", "shortcuts"):
             self.assertIn(needed, ids)
         self.assertTrue(all(c.run for c in cmds))
 
@@ -521,7 +521,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
             run.assert_called_once()
 
     def test_raw_options_saved_and_applied(self):
-        from command_palette import RawOptionsDialog
+        from panels import RawOptionsDialog
         with patch.object(RawOptionsDialog, "exec", lambda self: (self.editor.setPlainText("--limit-rate 3M"), 1)[1]):
             self.win._open_raw_options()
         self.assertEqual(self.win.settings["raw_ydl_options"], "--limit-rate 3M")
@@ -529,14 +529,14 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         self.assertEqual(built["ratelimit"], 3 * 1024 * 1024)
 
     def test_raw_options_cancel_changes_nothing(self):
-        from command_palette import RawOptionsDialog
+        from panels import RawOptionsDialog
         before = self.win.settings.get("raw_ydl_options", "")
         with patch.object(RawOptionsDialog, "exec", lambda self: (self.editor.setPlainText("--limit-rate 9M"), 0)[1]):
             self.win._open_raw_options()
         self.assertEqual(self.win.settings.get("raw_ydl_options", ""), before)
 
     def test_persistence_roundtrip(self):
-        from core import persistence
+        from core import base as persistence
         out = persistence.validate_settings({"raw_ydl_options": "--limit-rate 1M"})
         self.assertEqual(out["raw_ydl_options"], "--limit-rate 1M")
         self.assertEqual(persistence.validate_settings({})["raw_ydl_options"], "")
@@ -568,7 +568,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         win.settings["window_geometry"] = "!!not base64!!"
         win.settings["last_page"] = "nonsense"
         win._restore_window_state()  # must not raise
-        from core.persistence import validate_settings
+        from core.base import validate_settings
         v = validate_settings({"window_geometry": "!!bad!!", "last_page": "x"}, {})
         self.assertEqual(v["window_geometry"], "")
         self.assertEqual(v["last_page"], "download")
@@ -690,8 +690,8 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             self.assertTrue(getattr(panel, name).toolTip(), name)
 
     def test_density_setting_shrinks_padding_and_persists(self):
-        import theme
-        from core.persistence import validate_settings
+        import kit as theme
+        from core.base import validate_settings
         qss = "QPushButton {\n    padding: 10px 20px;\n    padding-right: 28px;\n}\nQLabel { padding: 0 0 8px 0; }\n"
         self.assertEqual(theme.apply_density(qss, "comfortable"), qss)
         compact = theme.apply_density(qss, "compact")
@@ -781,7 +781,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         fake = MagicMock()
         fake.exec.return_value = True
         fake.rules.return_value = [{"name": "r", "enabled": True}]
-        with patch("post_rules_dialog.PostRulesDialog", return_value=fake), \
+        with patch("dialogs.PostRulesDialog", return_value=fake), \
                 patch.object(win, "_save_settings_now") as save:
             win._open_post_rules()
         self.assertEqual(win.settings["post_download_rules"], [{"name": "r", "enabled": True}])
@@ -797,7 +797,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         self.assertEqual(provider(), [{"name": "r", "enabled": True}])
 
     def _sub_fixture(self, mode="notify"):
-        from core.subscriptions import new_subscription
+        from core.base import new_subscription
         win = self.win
         old = (win.subscriptions, win._sub_check_running, win._sub_auto_queue)
         def restore():

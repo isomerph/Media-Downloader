@@ -1,50 +1,111 @@
-"""
-Secondary dialogs: dependency checker, download statistics, about box,
-keyboard shortcuts reference, cookie profile management.
-"""
+"""Dialogs: dialogs, onboarding, browser_login, subscriptions_dialog, post_rules_dialog, advanced_options_dialog, format_dialog.
 
-import uuid
+Merged from separate modules; each section keeps its original name in the banner."""
+
 import json
+import kit as ui_kit
+import os
 import platform
 import sys
-from datetime import datetime
-from pathlib import Path
-from typing import Optional
-
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
-    QMessageBox, QFormLayout, QLineEdit, QComboBox, QFileDialog, QScrollArea,
-    QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem, QHeaderView, QPlainTextEdit,
-    QAbstractItemView, QRadioButton, QSpinBox, QButtonGroup, QApplication, QCheckBox, QInputDialog,
-    QTabWidget,
-)
+import time
+import uuid
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-
-from core.constants import (
-    APP_NAME, __version__, COOKIE_PROFILE_SOURCE_OPTIONS, COOKIE_PROFILE_BROWSER_MAP,
-    COMMON_LANGUAGES, LANGUAGE_NAMES,
-    # Managed directory for cookie files written by the in-app login
-    # browser - see CookieProfilesDialog._delete_selected for why it
-    # matters that we only delete files under this root.
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSpinBox,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+from datetime import datetime
+from panels import OptionsPanel
+from pathlib import Path
+from typing import List, Optional, Tuple
+from tools import run_in_background
+from urllib.parse import urlparse
+from core.base import (
+    __version__,
+    APP_NAME,
+    AUDIO_BITRATES,
+    AUDIO_FORMAT_OPTIONS,
+    AUDIO_FORMATS_WITH_BITRATE,
     BROWSER_LOGIN_COOKIES_DIR,
+    BROWSER_LOGIN_QUICK_SITES,
+    COMMON_LANGUAGES,
+    CONTAINER_OPTIONS,
+    COOKIE_PROFILE_BROWSER_MAP,
+    COOKIE_PROFILE_SOURCE_OPTIONS,
+    LANGUAGE_NAMES,
+    load_cookie_profiles,
+    load_download_profiles,
+    load_ignored_urls,
+    load_url_rules,
+    logger,
+    MAX_SUBSCRIPTIONS,
+    new_subscription,
+    normalize_subscriptions,
+    save_cookie_profiles,
+    save_download_profiles,
+    save_ignored_urls,
+    save_url_rules,
+    tr,
+)
+from core.media import (
+    AUDIO_FORMATS,
+    default_rule,
+    MAX_RULES,
+    normalize_rule,
+    normalize_rules,
+    POST_RULE_CONTAINERS,
 )
 from core.utils import (
-    run_diagnostic_checks, cookie_profile_expiry_info, parse_language_list,
-    build_format_explorer_rows, format_selector_for_row, preview_url, normalize_url,
-    validate_url, detect_url_type, normalize_host_rule, build_channel_tab_url,
+    available_video_bitrate_values,
+    build_channel_tab_url,
+    build_format_explorer_rows,
+    cookie_profile_expiry_info,
+    detect_url_type,
+    format_selector_for_row,
+    normalize_host_rule,
+    normalize_url,
     open_folder,
+    parse_language_list,
+    preview_url,
+    run_diagnostic_checks,
+    sanitize_filename,
+    validate_url,
+    write_netscape_cookiefile,
 )
-from ui.qt_bridge import run_in_background
-from core.persistence import (
-    load_cookie_profiles, save_cookie_profiles, load_ignored_urls,
-    save_ignored_urls, load_download_profiles, save_download_profiles, load_url_rules,
-    save_url_rules,
-    logger,  # reused so the delete-failure warning lands in the same log file
-)
-from core.i18n import tr
-import ui_kit
 
+
+# ============================================================================
+# dialogs - Secondary dialogs: dependency checker, download statistics, about box,
+# ============================================================================
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
@@ -1328,7 +1389,7 @@ class PlaylistDownloadDialog(QDialog):
         self._current_tab = tab_id
         self._set_tab_loading(True)
         tab_url = build_channel_tab_url(self._channel_url, tab_id)
-        from ui.qt_bridge import run_in_background
+        from tools import run_in_background
         from core.utils import check_link_status as _check_link
 
         def on_done(result):
@@ -1917,7 +1978,7 @@ class BandwidthScheduleDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _save(self) -> None:
-        from core.bandwidth_schedule import _HHMM_RE
+        from core.base import _HHMM_RE
 
         # -- Validate time-based tab -------------------------------------
         result_schedules = []
@@ -2046,7 +2107,7 @@ class SiteProfilesDialog(QDialog):
         # Item 50 lives in site_profiles.py; imported here so
         # constants.SITE_PROFILES_PATH is only read when the dialog
         # actually opens (matches the pattern used by CookieProfilesDialog).
-        from core.site_profiles import load_site_profiles, save_site_profiles
+        from core.base import load_site_profiles, save_site_profiles
         self._load = load_site_profiles
         self._save = save_site_profiles
         self.profiles = self._load()
@@ -2081,8 +2142,8 @@ class SiteProfilesDialog(QDialog):
         self.finished.connect(self.deleteLater)
 
     def _refresh_list(self) -> None:
-        from core.persistence import load_download_profiles
-        from core.constants import BUILTIN_DOWNLOAD_PROFILES
+        from core.base import load_download_profiles
+        from core.base import BUILTIN_DOWNLOAD_PROFILES
         self.list_widget.clear()
         user_profiles = {p["id"]: p["name"] for p in load_download_profiles()}
         for host in sorted(self.profiles.keys()):
@@ -2097,8 +2158,8 @@ class SiteProfilesDialog(QDialog):
             self.list_widget.addItem(item)
 
     def _add(self) -> None:
-        from core.persistence import load_download_profiles
-        from core.constants import BUILTIN_DOWNLOAD_PROFILES
+        from core.base import load_download_profiles
+        from core.base import BUILTIN_DOWNLOAD_PROFILES
         host, ok = QInputDialog.getText(
             self, tr("Add Site Profile", "Dialogs"),
             tr("Hostname (e.g. youtube.com):", "Dialogs"),
@@ -3048,3 +3109,1690 @@ class DownloadProfilesDialog(QDialog):
         self.profiles = [profile for profile in self.profiles if profile["id"] != profile_id]
         save_download_profiles(self.profiles)
         self._refresh_list()
+
+# ============================================================================
+# onboarding - Four-step first-run wizard: welcome + terms, save folder, preferences,
+# ============================================================================
+
+def _header(text: str) -> QLabel:
+    lbl = QLabel(text)
+    lbl.setProperty("role", "header")
+    lbl.setWordWrap(True)
+    return lbl
+
+
+def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str, str]]:
+    """(level, message) rows for the wizard's last page. ``level`` is
+    "ok" or "warn". Pure so it can be tested without a window."""
+    rows: List[Tuple[str, str]] = []
+    folder = (folder or "").strip()
+    target = Path(folder) if folder else None
+    probe = target
+    while probe is not None and not probe.exists() and probe.parent != probe:
+        probe = probe.parent  # nearest existing ancestor: where the folder would be created
+    if target is None:
+        rows.append(("warn", tr("No download folder chosen yet.", "Onboarding")))
+    elif probe is not None and probe.exists() and os.access(str(probe), os.W_OK):
+        rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
+    else:
+        rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
+    if ffmpeg_path:
+        rows.append(("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding")))
+    else:
+        rows.append(("warn", tr(
+            "FFmpeg not found. Downloads still work, but merging the best video and "
+            "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
+            "Onboarding",
+        )))
+    return rows
+
+
+class FirstRunWizard(QDialog):
+    """A small wizard shown only on first launch.
+
+    Navigation is a QStackedWidget of three pages with a shared Back /
+    Next / Finish button row. The only mandatory step is accepting the
+    terms on page 1 (Next is disabled until the checkbox is ticked);
+    pages 2 and 3 have sensible defaults, so a user who just clicks
+    through still gets a working setup."""
+
+    TOTAL_STEPS = 4
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Welcome to {app}", "Onboarding").format(app=APP_NAME))
+        self.resize(640, 480)
+        self.setMinimumSize(520, 400)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_welcome_page())
+        self.pages.addWidget(self._build_folder_page())
+        self.pages.addWidget(self._build_preferences_page())
+        self.pages.addWidget(self._build_tour_page())
+        layout.addWidget(self.pages, 1)
+
+        nav_row = QHBoxLayout()
+        self.step_label = _muted("")
+        nav_row.addWidget(self.step_label)
+        nav_row.addStretch(1)
+        self.back_btn = QPushButton(tr("Back", "Onboarding"))
+        self.back_btn.clicked.connect(self._go_back)
+        nav_row.addWidget(self.back_btn)
+        self.next_btn = QPushButton(tr("Next", "Onboarding"))
+        self.next_btn.setProperty("variant", "accent")
+        self.next_btn.clicked.connect(self._go_next)
+        nav_row.addWidget(self.next_btn)
+        layout.addLayout(nav_row)
+
+        self.pages.currentChanged.connect(self._update_buttons)
+        self._update_buttons()
+        # L10: defensive deleteLater for symmetry with the other dialogs.
+        # Only runs once per process today, but a future "reset first-run
+        # wizard from Settings" flow would leak one wizard per reset
+        # without this.
+        self.finished.connect(self.deleteLater)
+
+    # ------------------------------------------------------------------
+    # Pages
+    # ------------------------------------------------------------------
+
+    def _build_welcome_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+
+        title = QLabel(tr("Welcome to {app}", "Onboarding").format(app=APP_NAME))
+        title.setProperty("role", "header")
+        layout.addWidget(title)
+        layout.addWidget(_muted(tr("Version {v}", "Onboarding").format(v=__version__)))
+
+        layout.addSpacing(8)
+
+        layout.addWidget(_muted(tr(
+            "This app downloads videos and audio from the internet using yt-dlp. "
+            "Before you start, please read and accept the terms below.",
+            "Onboarding",
+        )))
+
+        terms = QLabel(tr(
+            "You are responsible for complying with the terms of service of the sites "
+            "you download from, and with copyright law in your country. Only download "
+            "content you have the rights to save.",
+            "Onboarding",
+        ))
+        terms.setWordWrap(True)
+        layout.addWidget(terms)
+
+        layout.addSpacing(8)
+        self.accept_check = QCheckBox(tr("I understand and accept these terms", "Onboarding"))
+        self.accept_check.toggled.connect(self._update_buttons)
+        layout.addWidget(self.accept_check)
+
+        layout.addStretch(1)
+        return page
+
+    def _build_folder_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+
+        layout.addWidget(_header(tr("Where should downloads go?", "Onboarding")))
+        layout.addWidget(_muted(tr(
+            "This is where finished files will be saved. You can change it later "
+            "in Settings, and per-download from the Download page.",
+            "Onboarding",
+        )))
+
+        row = QHBoxLayout()
+        self.folder_edit = QLineEdit(str(Path.home() / "Downloads"))
+        self.folder_edit.setPlaceholderText(tr("Choose a folder...", "Onboarding"))
+        row.addWidget(self.folder_edit, 1)
+        browse = QPushButton(tr("Browse...", "Onboarding"))
+        browse.clicked.connect(self._browse_folder)
+        row.addWidget(browse)
+        layout.addLayout(row)
+
+        layout.addStretch(1)
+        return page
+
+    def _build_tour_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+        layout.addWidget(_header(tr("You're ready", "Onboarding")))
+        layout.addWidget(_muted(tr("How it works:", "Onboarding")))
+        for line in (
+            tr("1.  Paste or drop one or more links on the Download page.", "Onboarding"),
+            tr("2.  Pick a quality, or leave it on the default.", "Onboarding"),
+            tr("3.  Click Download. Progress, pause and retry live on the Queue page.", "Onboarding"),
+            tr("Tip: press Ctrl+K for the command palette, or F1 for all shortcuts.", "Onboarding"),
+        ):
+            label = QLabel(line)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        layout.addSpacing(8)
+        layout.addWidget(_header(tr("Setup check", "Onboarding")))
+        self.setup_check_label = QLabel("")
+        self.setup_check_label.setWordWrap(True)
+        layout.addWidget(self.setup_check_label)
+        layout.addStretch(1)
+        return page
+
+    def _refresh_setup_check(self) -> None:
+        try:
+            from core.utils import find_ffmpeg
+            ffmpeg = find_ffmpeg()
+        except Exception:  # noqa: BLE001
+            ffmpeg = None
+        rows = setup_check_lines(self.folder_edit.text(), ffmpeg)
+        self.setup_check_label.setText("\n".join(
+            ("\u2713  " if level == "ok" else "\u26a0  ") + text for level, text in rows
+        ))
+
+    def _build_preferences_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+
+        layout.addWidget(_header(tr("How will you use it?", "Onboarding")))
+        layout.addWidget(_muted(tr(
+            "These set the defaults. Every download can still be adjusted "
+            "individually - nothing here is final.",
+            "Onboarding",
+        )))
+
+        layout.addWidget(QLabel(tr("Default download type:", "Onboarding")))
+        self.quality_combo = QComboBox()
+        self.quality_combo.addItem(tr("Video, best quality available", "Onboarding"), "video_best")
+        self.quality_combo.addItem(tr("Video, capped at 1080p", "Onboarding"), "video_1080")
+        self.quality_combo.addItem(tr("Audio only (MP3)", "Onboarding"), "audio")
+        layout.addWidget(self.quality_combo)
+
+        layout.addSpacing(12)
+        self.tray_check = QCheckBox(tr(
+            "Minimize to the system tray when I close the window", "Onboarding",
+        ))
+        self.tray_check.setChecked(True)
+        self.tray_check.setToolTip(tr(
+            "Downloads keep running in the background. Turn this off to make "
+            "the X button fully quit the app instead.",
+            "Onboarding",
+        ))
+        layout.addWidget(self.tray_check)
+
+        layout.addStretch(1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Navigation
+    # ------------------------------------------------------------------
+
+    def _browse_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(
+            self, tr("Choose download folder", "Onboarding"),
+            self.folder_edit.text() or str(Path.home()),
+        )
+        if chosen:
+            self.folder_edit.setText(chosen)
+
+    def _update_buttons(self, *_args) -> None:
+        index = self.pages.currentIndex()
+        self.step_label.setText(
+            tr("Step {n} of {total}", "Onboarding").format(n=index + 1, total=self.TOTAL_STEPS)
+        )
+        self.back_btn.setVisible(index > 0)
+        if index == self.TOTAL_STEPS - 1:
+            self._refresh_setup_check()
+        self.next_btn.setText(
+            tr("Finish", "Onboarding") if index == self.TOTAL_STEPS - 1
+            else tr("Next", "Onboarding")
+        )
+        # The Next button is disabled on the welcome page until the user
+        # accepts the terms - the only mandatory step.
+        if index == 0:
+            self.next_btn.setEnabled(self.accept_check.isChecked())
+        else:
+            self.next_btn.setEnabled(True)
+
+    def _go_back(self) -> None:
+        self.pages.setCurrentIndex(max(0, self.pages.currentIndex() - 1))
+
+    def _go_next(self) -> None:
+        if self.pages.currentIndex() < self.TOTAL_STEPS - 1:
+            self.pages.setCurrentIndex(self.pages.currentIndex() + 1)
+        else:
+            self.accept()
+
+    # ------------------------------------------------------------------
+    # Result
+    # ------------------------------------------------------------------
+
+    def result_settings(self) -> dict:
+        """Partial settings dict. Missing keys default via
+        persistence.validate_settings()."""
+        result: dict = {
+            "folder": self.folder_edit.text().strip() or str(Path.home() / "Downloads"),
+            "minimize_to_tray": self.tray_check.isChecked(),
+        }
+        choice = self.quality_combo.currentData()
+        if choice == "audio":
+            result["media_type"] = "audio"
+            result["audio_format"] = "MP3"
+        elif choice == "video_1080":
+            result["media_type"] = "video"
+            result["preferred_quality"] = "1080p"
+        else:
+            result["media_type"] = "video"
+            result["preferred_quality"] = "Best"
+        return result
+
+
+def run_first_run_wizard(parent=None) -> Optional[dict]:
+    """Show the wizard modally. Returns the settings dict on Finish, or
+    None if the user cancelled / closed the dialog."""
+    wizard = FirstRunWizard(parent)
+    if wizard.exec() == QDialog.Accepted:
+        return wizard.result_settings()
+    return None
+
+
+# Item 5: What's New dialog shown once per version bump.
+
+# Curated release notes keyed by version. A version without an entry
+# here produces no dialog, so a patch release with no user-visible
+# changes simply doesn't nag anyone. The newest key wins when
+# multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
+# only).
+_WHATS_NEW_NOTES = {
+    "0.1.0": (
+        "First release. Highlights:\n"
+        "  \u2022 Download video/audio from any yt-dlp-supported site\n"
+        "  \u2022 Persistent queue with pause, priority, and retry\n"
+        "  \u2022 Scheduled start (one-shot or recurring)\n"
+        "  \u2022 Post-download verification and SHA-256 fingerprinting\n"
+        "  \u2022 Audio/video post-processing tools\n"
+        "  \u2022 Cookie profile manager and in-app login browser\n"
+        "  \u2022 Statistics dashboard\n"
+    ),
+}
+
+
+class WhatsNewDialog(QDialog):
+    """Item 5: shows the release notes for the current version after an
+    update.
+
+    Triggered from main.main() when settings["last_seen_version"] is
+    non-empty (i.e. this is an update, not a first install) and differs
+    from __version__. The dialog is purely informational; it doesn't
+    write settings itself - the caller stamps last_seen_version after
+    it closes so a crash mid-dialog doesn't lose the notice.
+    """
+
+    def __init__(self, version: str, notes: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("What's new in {app} {version}", "Onboarding").format(
+            app=APP_NAME, version=version,
+        ))
+        self.resize(560, 440)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 20)
+        layout.setSpacing(14)
+
+        header = QLabel(tr("What's new in {app} {version}", "Onboarding").format(
+            app=APP_NAME, version=version,
+        ))
+        header.setProperty("role", "header")
+        header.setWordWrap(True)
+        layout.addWidget(header)
+
+        body = QTextEdit()
+        body.setReadOnly(True)
+        body.setPlainText(notes)
+        layout.addWidget(body, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        ok_btn = QPushButton(tr("Got it", "Onboarding"))
+        ok_btn.setProperty("variant", "accent")
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
+
+
+def maybe_show_whats_new(settings: dict, parent=None) -> Optional[str]:
+    """Item 5: show the What's New dialog if this is an update to a
+    version with release notes.
+
+    Returns the version string whose notes were shown, or None if no
+    dialog was displayed. Callers (main.main) stamp the returned
+    version into settings["last_seen_version"] and save.
+    """
+    last_seen = str(settings.get("last_seen_version", "") or "").strip()
+    current = __version__
+    if not last_seen or last_seen == current:
+        return None
+    notes = _WHATS_NEW_NOTES.get(current)
+    if not notes:
+        return None
+    dlg = WhatsNewDialog(current, notes, parent)
+    dlg.exec()
+    return current
+
+# ============================================================================
+# browser_login - In-app login browser: lets the user log into a site inside the app and
+# ============================================================================
+
+# Item 17: palette-driven success color, replacing the hardcoded
+# #146C2E. Imported as a module so theme_changed() can be connected
+# below without a local binding that would defeat the shared signal.
+
+
+def webengine_available() -> bool:
+    """panels.py checks this before showing the 'Log in and save
+    cookies...' button, so the app degrades gracefully (button hidden,
+    no crash) if QtWebEngine isn't installed in this environment.
+
+    L24: use importlib.util.find_spec instead of an import-and-discard.
+    pyflakes ignores `# noqa` (unlike ruff/flake8), so the bare
+    `import PySide6.QtWebEngineWidgets` was still flagged. find_spec
+    does exactly what the probe wants — "is this module importable?" —
+    without importing it, and returns None on a missing package."""
+    import importlib.util
+    return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
+
+
+def _qcookie_to_dict(qcookie) -> dict:
+    """Converts a QNetworkCookie to the plain-dict shape
+    write_netscape_cookiefile() expects."""
+    expiry_dt = qcookie.expirationDate()
+    if qcookie.isSessionCookie() or not expiry_dt.isValid():
+        expiry = 0
+    else:
+        expiry = int(expiry_dt.toSecsSinceEpoch())
+    return {
+        "domain": qcookie.domain(),
+        "path": qcookie.path() or "/",
+        "secure": qcookie.isSecure(),
+        "expiry": expiry,
+        "name": bytes(qcookie.name()).decode("utf-8", errors="replace"),
+        "value": bytes(qcookie.value()).decode("utf-8", errors="replace"),
+    }
+
+
+class LoginBrowserDialog(QDialog):
+    """A minimal browser (address bar + quick-site picker + back/forward/
+    reload) backed by its own isolated QWebEngineProfile, so cookies set
+    here never mix with any other browser session on the machine. Cookies
+    are accumulated via cookieStore().cookieAdded (QtWebEngine has no
+    synchronous "give me everything" call); "Save as Cookie Profile"
+    writes the accumulated set to a Netscape cookie file and registers
+    it as a reusable profile.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Log In & Save Cookies", "LoginBrowser"))
+        self.resize(900, 700)
+
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        from PySide6.QtWebEngineCore import QWebEngineProfile
+
+        # An off-the-record profile: QWebEngineProfile(parent) with no
+        # storage name keeps cookies and cache in memory only, and
+        # discards them when the dialog (and this profile object) is
+        # destroyed. Passing a name here - which is what the previous
+        # code did, with a fresh "login-<hex>" on every open - silently
+        # selects the *persistent* constructor instead, writing a new
+        # profile directory under QStandardPaths::AppDataLocation on
+        # every login session and leaving the resulting session cookies
+        # on disk forever. Nothing in the UI ever cleaned those up.
+        self._qt_profile = QWebEngineProfile(self)
+        # M16(a): disable the disk HTTP cache entirely. The off-the-
+        # record constructor above already keeps cookies in memory, but
+        # the default cache policy can still write a cache directory
+        # under QStandardPaths::AppDataLocation. NoCache removes that
+        # path so a login session leaves no page content on disk.
+        try:
+            from PySide6.QtWebEngineCore import QWebEngineProfile as _Prof
+            self._qt_profile.setHttpCacheType(_Prof.HttpCacheType.NoCache)
+        except (ImportError, AttributeError):
+            pass
+        self._collected_cookies: dict = {}  # keyed by (domain,path,name) to naturally de-dupe updates
+
+        # Tracks the current site's domain and how many cookies have
+        # landed for it - a "you're probably logged in" heuristic (see
+        # _maybe_flag_login_success). Never blocks Save either way.
+        self._target_domain: Optional[str] = None
+        self._target_domain_cookie_count = 0
+        self._login_flagged = False
+
+        self._qt_profile.cookieStore().cookieAdded.connect(self._on_cookie_added)
+        # M16(b): keep the accumulated set in sync when the browser
+        # removes a cookie. A re-login under the same (domain,path,name)
+        # is a no-op here (the subsequent cookieAdded puts the fresh
+        # value back). A real logout leaves the set with one fewer
+        # cookie, matching what the browser actually holds - before
+        # this, a logged-out session cookie was still exported with
+        # the profile.
+        self._qt_profile.cookieStore().cookieRemoved.connect(self._on_cookie_removed)
+
+        layout = QVBoxLayout(self)
+
+        top_row = QHBoxLayout()
+        quick_sites_label = QLabel(tr("Quick sites:", "LoginBrowser"))
+        top_row.addWidget(quick_sites_label)
+        self.site_combo = QComboBox()
+        self.site_combo.addItem("(choose a site)")
+        self.site_combo.addItems(list(BROWSER_LOGIN_QUICK_SITES.keys()))
+        self.site_combo.currentTextChanged.connect(self._on_quick_site_chosen)
+        quick_sites_label.setBuddy(self.site_combo)
+        top_row.addWidget(self.site_combo)
+        top_row.addStretch(1)
+        layout.addWidget(QWidget())  # spacer for layout stability across platforms
+        layout.addLayout(top_row)
+
+        nav_row = QHBoxLayout()
+        back_btn = QPushButton("\u2190")
+        back_btn.setFixedWidth(36)
+        back_btn.setToolTip(tr("Back", "LoginBrowser"))
+        back_btn.setAccessibleName(tr("Back", "LoginBrowser"))
+        nav_row.addWidget(back_btn)
+        fwd_btn = QPushButton("\u2192")
+        fwd_btn.setFixedWidth(36)
+        fwd_btn.setToolTip(tr("Forward", "LoginBrowser"))
+        fwd_btn.setAccessibleName(tr("Forward", "LoginBrowser"))
+        nav_row.addWidget(fwd_btn)
+        reload_btn = QPushButton("\u21bb")
+        reload_btn.setFixedWidth(36)
+        reload_btn.setToolTip(tr("Reload", "LoginBrowser"))
+        reload_btn.setAccessibleName(tr("Reload", "LoginBrowser"))
+        nav_row.addWidget(reload_btn)
+        self.address_edit = QLineEdit()
+        self.address_edit.setPlaceholderText(tr("Enter a URL and press Enter, or pick a quick site above", "LoginBrowser"))
+        self.address_edit.returnPressed.connect(self._navigate_to_address_bar)
+        nav_row.addWidget(self.address_edit, 1)
+        go_btn = QPushButton(tr("Go", "LoginBrowser"))
+        go_btn.clicked.connect(self._navigate_to_address_bar)
+        nav_row.addWidget(go_btn)
+        layout.addLayout(nav_row)
+
+        self.view = QWebEngineView()
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        self.page = QWebEnginePage(self._qt_profile, self.view)
+        self.view.setPage(self.page)
+        self.view.urlChanged.connect(lambda url: self.address_edit.setText(url.toString()))
+        self.view.urlChanged.connect(self._on_navigated)
+        layout.addWidget(self.view, 1)
+
+        back_btn.clicked.connect(self.view.back)
+        fwd_btn.clicked.connect(self.view.forward)
+        reload_btn.clicked.connect(self.view.reload)
+
+        self.status_label = QLabel(tr("0 cookies captured so far. Log in normally, then click Save.", "LoginBrowser"))
+        self.status_label.setProperty("role", "muted")
+        layout.addWidget(self.status_label)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        close_btn = QPushButton(tr("Close without saving", "LoginBrowser"))
+        close_btn.clicked.connect(self.reject)
+        btn_row.addWidget(close_btn)
+        self.save_btn = QPushButton(tr("Save as Cookie Profile...", "LoginBrowser"))
+        self.save_btn.setProperty("variant", "accent")
+        self.save_btn.clicked.connect(self._save_as_profile)
+        btn_row.addWidget(self.save_btn)
+        layout.addLayout(btn_row)
+        # Item 17: re-tint the success hint (if any) when the theme
+        # flips mid-session. The green is derived from the palette;
+        # without this, opening the dialog in dark mode, switching to
+        # light, then seeing "logged in" would leave a stale color on
+        # the label until the dialog was reopened.
+        ui_kit.theme_changed().connect(self._on_theme_changed)
+        # L10: defer-free on close. The dialog is parented to
+        # OptionsPanel and re-opened from the same button every time -
+        # without this, every login session leaves a dead child QDialog
+        # under the panel for the life of the process.
+        self.finished.connect(self.deleteLater)
+
+    def closeEvent(self, event) -> None:
+        """M16: clear the profile's cookies when the dialog closes.
+
+        Also fixes the "Release of profile requested but WebEnginePage
+        still not deleted" warning: Python's GC doesn't respect Qt's
+        page-before-profile destruction order, so the page must be
+        deleted explicitly here, before the dialog (and its profile)
+        goes away. Without this, closing the login browser prints the
+        warning and can leave orphaned Chromium processes."""
+        # 1. Delete the page FIRST. This is what Qt requires: the page
+        #    holds a reference to the profile, so the profile must
+        #    outlive the page.
+        try:
+            if getattr(self, "page", None) is not None:
+                self.page.deleteLater()
+                self.page = None
+        except (AttributeError, RuntimeError):
+            pass
+        # 2. Then clear cookies (the page is gone, so this is safe).
+        try:
+            self._qt_profile.cookieStore().deleteAllCookies()
+        except (AttributeError, RuntimeError):
+            pass
+        super().closeEvent(event)
+
+    def _on_quick_site_chosen(self, name: str) -> None:
+        url = BROWSER_LOGIN_QUICK_SITES.get(name)
+        if url:
+            self._set_target_domain(url)
+            self.view.setUrl(url)
+
+    def _on_navigated(self, qurl) -> None:
+        self._set_target_domain(qurl.toString())
+
+    # M16(c): known multi-part public suffixes. Small, deliberate set -
+    # the aim is to stop "bbc.co.uk" from being reduced to "co.uk", not
+    # to be a full PSL. Every entry here turns a two-label suffix into
+    # a three-label target; anything not listed falls back to the
+    # last-two-labels behaviour, same as before.
+    _MULTI_PART_SUFFIXES = frozenset({
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk",
+        "com.au", "net.au", "org.au", "edu.au", "gov.au",
+        "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
+        "com.br", "net.br", "org.br", "gov.br",
+        "co.nz", "net.nz", "org.nz", "govt.nz",
+        "co.in", "net.in", "org.in", "gov.in",
+        "com.cn", "net.cn", "org.cn", "gov.cn",
+        "com.hk", "org.hk", "edu.hk", "gov.hk",
+        "co.kr", "or.kr", "ne.kr", "go.kr",
+        "com.mx", "net.mx", "org.mx", "gob.mx",
+        "co.za", "net.za", "org.za", "gov.za",
+        "com.sg", "net.sg", "org.sg", "gov.sg",
+        "com.tw", "net.tw", "org.tw", "gov.tw",
+        "co.il", "org.il", "net.il", "gov.il",
+    })
+
+    def _set_target_domain(self, url: str) -> None:
+        host = (urlparse(url).netloc or "").split("@")[-1].split(":")[0].lower()
+        # Track the registrable "site", not the exact host - Google's
+        # login flow (for the YouTube quick-site) redirects through
+        # accounts.google.com before landing back on youtube.com, and
+        # should still count as the same target. But reduce to the last
+        # THREE labels when the last two form a known multi-part suffix,
+        # so "bbc.co.uk" stays "bbc.co.uk" instead of collapsing to
+        # "co.uk" (which would treat every .co.uk site as the same
+        # target and export all their cookies as one profile).
+        labels = [l for l in host.split(".") if l]
+        if len(labels) >= 3:
+            last_two = ".".join(labels[-2:])
+            site = ".".join(labels[-3:]) if last_two in self._MULTI_PART_SUFFIXES else last_two
+        elif len(labels) == 2:
+            site = ".".join(labels)
+        else:
+            site = host
+        if site and site != self._target_domain:
+            self._target_domain = site
+            self._target_domain_cookie_count = 0
+            self._login_flagged = False
+            self._reset_status_style()
+
+    def _navigate_to_address_bar(self) -> None:
+        text = self.address_edit.text().strip()
+        if not text:
+            return
+        if "://" not in text:
+            text = "https://" + text
+        self.view.setUrl(text)
+
+    def _on_cookie_added(self, qcookie) -> None:
+        cookie = _qcookie_to_dict(qcookie)
+        key = (cookie["domain"], cookie["path"], cookie["name"])
+        self._collected_cookies[key] = cookie
+
+        domain = cookie["domain"].lstrip(".").lower()
+        # Label-boundary suffix check, not a bare endswith.
+        # "notyoutube.com".endswith("youtube.com") is True and would
+        # have been counted as a cookie for the target - the same bug
+        # class as the URL-host-rule matcher in utils. Requiring the
+        # character before the suffix to be a dot (or the domain to be
+        # an exact match) keeps "www.youtube.com" and "youtube.com"
+        # both matching, while "notyoutube.com" doesn't.
+        if self._target_domain and (
+            domain == self._target_domain
+            or domain.endswith("." + self._target_domain)
+        ):
+            self._target_domain_cookie_count += 1
+        if not self._login_flagged:
+            self.status_label.setText(
+                f"{len(self._collected_cookies)} cookies captured so far. Log in normally, then click Save."
+            )
+        self._maybe_flag_login_success()
+
+    def _on_cookie_removed(self, qcookie) -> None:
+        """M16(b): drop a removed cookie from the accumulated set."""
+        cookie = _qcookie_to_dict(qcookie)
+        key = (cookie["domain"], cookie["path"], cookie["name"])
+        if key in self._collected_cookies:
+            del self._collected_cookies[key]
+            if not self._login_flagged:
+                self.status_label.setText(
+                    f"{len(self._collected_cookies)} cookies captured so far. "
+                    "Log in normally, then click Save."
+                )
+
+    def _success_color(self) -> str:
+        """Item 17: success color for the login-hint stylesheet.
+
+        Reads from the current palette instead of a hardcoded hex.
+        Before this fix the light theme's success green was baked in
+        as a literal - it matched the light theme perfectly and
+        became hard to read against the dark theme's surface. Reading
+        from ui_kit.palette()["success"] gives each theme its own
+        legible green.
+
+        Kept as a method (not a module constant) so a theme flip
+        between dialog-open and _maybe_flag_login_success produces
+        the right color at call time."""
+        return ui_kit.palette()["success"]
+
+    def _apply_login_success_style(self) -> None:
+        color = self._success_color()
+        self.status_label.setStyleSheet(
+            f"font-weight: 600; color: {color};"
+        )
+        self.save_btn.setStyleSheet(
+            f"QPushButton {{ border: 2px solid {color}; }}"
+        )
+
+    def _on_theme_changed(self, _name: str) -> None:
+        """Item 17: re-apply the palette-derived success style when
+        the theme flips mid-dialog."""
+        if self._login_flagged:
+            self._apply_login_success_style()
+
+    def _maybe_flag_login_success(self) -> None:
+        """Heuristic only: several cookies landing for the current site
+        very likely means the user just logged in, so nudge them toward
+        Save. Waits for more than one or two, since stray cookies
+        (consent banners/analytics) can appear before any real login."""
+        if self._login_flagged or self._target_domain_cookie_count < 3:
+            return
+        self._login_flagged = True
+        self.status_label.setText(
+            f"\u2713 Looks like you're logged in ({len(self._collected_cookies)} cookies captured). "
+            "Click \u201cSave as Cookie Profile...\u201d when ready."
+        )
+        self._apply_login_success_style()
+
+    def _reset_status_style(self) -> None:
+        self.status_label.setStyleSheet("")
+        self.save_btn.setStyleSheet("")
+        
+    def _save_as_profile(self) -> None:
+        if not self._collected_cookies:
+            QMessageBox.information(
+                self, tr("No cookies yet", "LoginBrowser"),
+                tr("No cookies have been captured yet - log into the site first, then save.", "LoginBrowser"),
+            )
+            return
+
+        # A handful of stray cookies (analytics/consent banners) can
+        # accumulate without a real login - confirm before saving that
+        # as a "profile".
+        if len(self._collected_cookies) < 3:
+            proceed = QMessageBox.question(
+                self, tr("Very few cookies captured", "LoginBrowser"),
+                tr(
+                    "Only {count} cookie(s) were captured, which usually means the login "
+                    "didn't fully complete. Save this as a profile anyway?", "LoginBrowser",
+                ).format(count=len(self._collected_cookies)),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if proceed != QMessageBox.Yes:
+                return
+
+        name, ok = QInputDialog.getText(self, tr("Save Cookie Profile", "LoginBrowser"), tr("Name this profile:", "LoginBrowser"))
+        name = (name or "").strip()
+        if not ok or not name:
+            return
+
+        BROWSER_LOGIN_COOKIES_DIR.mkdir(parents=True, exist_ok=True)
+        # Best-effort: keep the folder itself owner-only too, not just
+        # each file (see write_netscape_cookiefile's docstring for the
+        # same no-op-on-Windows caveat).
+        try:
+            os.chmod(BROWSER_LOGIN_COOKIES_DIR, 0o700)
+        except OSError:
+            pass
+        filename = f"{sanitize_filename(name)}_{int(time.time())}.txt"
+        file_path = BROWSER_LOGIN_COOKIES_DIR / filename
+
+        try:
+            write_netscape_cookiefile(list(self._collected_cookies.values()), str(file_path))
+        except OSError as e:
+            QMessageBox.critical(self, tr("Save failed", "LoginBrowser"), str(e))
+            return
+
+        profile = {
+            "id": uuid.uuid4().hex[:12],
+            "name": name,
+            "source": "Cookies file...",
+            "file_path": str(file_path),
+        }
+        profiles = load_cookie_profiles()
+        profiles.append(profile)
+        if not save_cookie_profiles(profiles):
+            QMessageBox.warning(
+                self, tr("Saved, But...", "LoginBrowser"),
+                tr(
+                    "The cookie file itself was written to {path}, but registering it as a "
+                    "reusable profile failed (disk full, permissions, or similar). You can still "
+                    "point Options at that file manually via 'Cookies file...'.", "LoginBrowser",
+                ).format(path=file_path),
+            )
+            self.accept()
+            return
+
+        QMessageBox.information(
+            self, tr("Saved", "LoginBrowser"),
+            tr(
+                "Saved {count} cookies as profile '{name}'. You can pick it from the cookie "
+                "profile dropdown in Options.", "LoginBrowser",
+            ).format(count=len(self._collected_cookies), name=name),
+        )
+        self.accept()
+
+# ============================================================================
+# subscriptions_dialog - Manage subscriptions (channels / playlists watched for new uploads).
+# ============================================================================
+
+def describe_status(sub: dict, now: Optional[float] = None) -> str:
+    """One line: when it last ran, what's waiting, or what went wrong."""
+    now = time.time() if now is None else now
+    parts = []
+    last = float(sub.get("last_checked") or 0)
+    if last <= 0:
+        parts.append(tr("Not checked yet", "Dialogs"))
+    else:
+        minutes = max(0, int((now - last) // 60))
+        if minutes < 1:
+            ago = tr("just now", "Dialogs")
+        elif minutes < 60:
+            ago = tr("{n} min ago", "Dialogs").format(n=minutes)
+        elif minutes < 48 * 60:
+            ago = tr("{n} h ago", "Dialogs").format(n=minutes // 60)
+        else:
+            ago = tr("{n} days ago", "Dialogs").format(n=minutes // (24 * 60))
+        parts.append(tr("Checked {ago}", "Dialogs").format(ago=ago))
+    waiting = len(sub.get("pending") or [])
+    if waiting:
+        parts.append(tr("{n} new waiting", "Dialogs").format(n=waiting))
+    if sub.get("last_error"):
+        parts.append(tr("Last check failed: {error}", "Dialogs").format(error=sub["last_error"]))
+    return " · ".join(parts)
+
+
+class SubscriptionsDialog(QDialog):
+    check_now_requested = Signal(str)     # subscription id
+    review_requested = Signal(str)        # subscription id
+
+    def __init__(self, subs: Optional[List[dict]] = None, parent: Optional[QWidget] = None,
+                 default_url: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Subscriptions", "Dialogs"))
+        self.resize(780, 520)
+        self._subs: List[dict] = normalize_subscriptions(subs or [])
+        self._default_url = default_url
+        self._loading = False
+
+        outer = QVBoxLayout(self)
+        intro = QLabel(tr(
+            "Watch a channel or playlist for new uploads. The first check only notes what "
+            "is already there, so nothing downloads until something new appears.", "Dialogs"))
+        intro.setWordWrap(True)
+        intro.setProperty("role", "muted")
+        outer.addWidget(intro)
+
+        body = QHBoxLayout()
+        left = QVBoxLayout()
+        self.list_widget = QListWidget()
+        self.list_widget.currentRowChanged.connect(self._on_row_changed)
+        self.list_widget.itemChanged.connect(self._on_item_checked)
+        left.addWidget(self.list_widget, 1)
+        row = QHBoxLayout()
+        self.add_btn = QPushButton(tr("Add", "Dialogs"))
+        self.add_btn.clicked.connect(self._add)
+        self.remove_btn = QPushButton(tr("Remove", "Dialogs"))
+        self.remove_btn.setProperty("variant", "danger")
+        self.remove_btn.clicked.connect(self._remove)
+        row.addWidget(self.add_btn)
+        row.addWidget(self.remove_btn)
+        left.addLayout(row)
+        body.addLayout(left, 2)
+
+        self.form_widget = QWidget()
+        form = QFormLayout(self.form_widget)
+        self.name_edit = QLineEdit()
+        form.addRow(tr("Name", "Dialogs"), self.name_edit)
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("https://www.youtube.com/@channel/videos")
+        form.addRow(tr("Link", "Dialogs"), self.url_edit)
+        self.interval_spin = QSpinBox()
+        self.interval_spin.setRange(1, 168)
+        self.interval_spin.setSuffix(tr(" hours", "Dialogs"))
+        form.addRow(tr("Check every", "Dialogs"), self.interval_spin)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem(tr("Tell me, I'll review", "Dialogs"), "notify")
+        self.mode_combo.addItem(tr("Add to the queue automatically", "Dialogs"), "queue")
+        self.mode_combo.setToolTip(tr(
+            "Automatic mode uses your current download options. It only starts when the "
+            "Download page's link box is empty; otherwise you're told instead.", "Dialogs"))
+        form.addRow(tr("New videos", "Dialogs"), self.mode_combo)
+        self.include_edit = QLineEdit()
+        self.include_edit.setPlaceholderText(tr("only titles containing any of: word, word", "Dialogs"))
+        form.addRow(tr("Include", "Dialogs"), self.include_edit)
+        self.exclude_edit = QLineEdit()
+        self.exclude_edit.setPlaceholderText(tr("skip titles containing: word, word", "Dialogs"))
+        form.addRow(tr("Exclude", "Dialogs"), self.exclude_edit)
+        self.min_spin = QSpinBox()
+        self.min_spin.setRange(0, 100000)
+        self.min_spin.setSuffix(tr(" min", "Dialogs"))
+        self.min_spin.setSpecialValueText(tr("no minimum", "Dialogs"))
+        form.addRow(tr("Shorter than this is skipped", "Dialogs"), self.min_spin)
+        self.max_spin = QSpinBox()
+        self.max_spin.setRange(0, 100000)
+        self.max_spin.setSuffix(tr(" min", "Dialogs"))
+        self.max_spin.setSpecialValueText(tr("no maximum", "Dialogs"))
+        form.addRow(tr("Longer than this is skipped", "Dialogs"), self.max_spin)
+        self.backfill_spin = QSpinBox()
+        self.backfill_spin.setRange(0, 50)
+        self.backfill_spin.setSpecialValueText(tr("none", "Dialogs"))
+        self.backfill_spin.setToolTip(tr(
+            "On the first check, also take this many of the most recent videos.", "Dialogs"))
+        form.addRow(tr("Also grab the latest", "Dialogs"), self.backfill_spin)
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setProperty("role", "muted")
+        form.addRow(self.status_label)
+        actions = QHBoxLayout()
+        self.check_btn = QPushButton(tr("Check now", "Dialogs"))
+        self.check_btn.clicked.connect(self._on_check_now)
+        self.review_btn = QPushButton(tr("Review new videos", "Dialogs"))
+        self.review_btn.clicked.connect(self._on_review)
+        actions.addWidget(self.check_btn)
+        actions.addWidget(self.review_btn)
+        actions.addStretch(1)
+        form.addRow(actions)
+        body.addWidget(self.form_widget, 3)
+        outer.addLayout(body, 1)
+
+        for signal in (
+            self.name_edit.textChanged, self.url_edit.textChanged, self.include_edit.textChanged,
+            self.exclude_edit.textChanged, self.interval_spin.valueChanged,
+            self.mode_combo.currentIndexChanged, self.min_spin.valueChanged,
+            self.max_spin.valueChanged, self.backfill_spin.valueChanged,
+        ):
+            signal.connect(self._on_edited)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton(tr("Cancel", "Dialogs"))
+        cancel.clicked.connect(self.reject)
+        save = QPushButton(tr("Save", "Dialogs"))
+        save.setDefault(True)
+        save.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(save)
+        outer.addLayout(buttons)
+        self._refresh_list(select=0)
+
+    def subscriptions(self) -> List[dict]:
+        return normalize_subscriptions(self._subs)
+
+    def _current_id(self) -> Optional[str]:
+        row = self.list_widget.currentRow()
+        return self._subs[row]["id"] if 0 <= row < len(self._subs) else None
+
+    def _refresh_list(self, select: int = -1) -> None:
+        self._loading = True
+        self.list_widget.clear()
+        for sub in self._subs:
+            item = QListWidgetItem(sub["name"])
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if sub["enabled"] else Qt.Unchecked)
+            self.list_widget.addItem(item)
+        self._loading = False
+        if self._subs:
+            self.list_widget.setCurrentRow(max(0, min(select, len(self._subs) - 1)))
+        else:
+            self._on_row_changed(-1)
+
+    def _add(self) -> None:
+        if len(self._subs) >= MAX_SUBSCRIPTIONS:
+            return
+        # normalize_subscription needs a real URL, so a blank one starts as a placeholder
+        # the user must replace; it is dropped on save if they don't.
+        sub = new_subscription(self._default_url or "https://")
+        sub["name"] = tr("New subscription", "Dialogs")
+        self._subs.append(sub)
+        self._refresh_list(select=len(self._subs) - 1)
+        self.url_edit.setFocus()
+        self.url_edit.selectAll()
+
+    def _remove(self) -> None:
+        row = self.list_widget.currentRow()
+        if 0 <= row < len(self._subs):
+            del self._subs[row]
+            self._refresh_list(select=row)
+
+    def _on_item_checked(self, item: QListWidgetItem) -> None:
+        if self._loading:
+            return
+        row = self.list_widget.row(item)
+        if 0 <= row < len(self._subs):
+            self._subs[row]["enabled"] = item.checkState() == Qt.Checked
+
+    def _on_row_changed(self, row: int) -> None:
+        has = 0 <= row < len(self._subs)
+        for w in (self.form_widget, self.remove_btn):
+            w.setEnabled(has)
+        self.add_btn.setEnabled(len(self._subs) < MAX_SUBSCRIPTIONS)
+        if not has:
+            return
+        sub = self._subs[row]
+        self._loading = True
+        self.name_edit.setText(sub["name"])
+        self.url_edit.setText(sub["url"])
+        self.interval_spin.setValue(sub["interval_hours"])
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(sub["mode"])))
+        self.include_edit.setText(sub["include"])
+        self.exclude_edit.setText(sub["exclude"])
+        self.min_spin.setValue(sub["min_minutes"])
+        self.max_spin.setValue(sub["max_minutes"])
+        self.backfill_spin.setValue(sub["backfill"])
+        self._loading = False
+        self._refresh_status()
+
+    def _refresh_status(self) -> None:
+        row = self.list_widget.currentRow()
+        if not (0 <= row < len(self._subs)):
+            return
+        sub = self._subs[row]
+        self.status_label.setText(describe_status(sub))
+        self.review_btn.setEnabled(bool(sub.get("pending")))
+        self.review_btn.setText(
+            tr("Review {n} new video(s)", "Dialogs").format(n=len(sub["pending"]))
+            if sub.get("pending") else tr("Review new videos", "Dialogs")
+        )
+
+    def _on_edited(self, *_args) -> None:
+        if self._loading:
+            return
+        row = self.list_widget.currentRow()
+        if not (0 <= row < len(self._subs)):
+            return
+        sub = self._subs[row]
+        sub.update({
+            "name": self.name_edit.text().strip() or sub["name"],
+            "url": self.url_edit.text().strip(),
+            "interval_hours": self.interval_spin.value(),
+            "mode": self.mode_combo.currentData(),
+            "include": self.include_edit.text(), "exclude": self.exclude_edit.text(),
+            "min_minutes": self.min_spin.value(), "max_minutes": self.max_spin.value(),
+            "backfill": self.backfill_spin.value(),
+        })
+        item = self.list_widget.item(row)
+        if item is not None and item.text() != sub["name"]:
+            self._loading = True
+            item.setText(sub["name"])
+            self._loading = False
+
+    def _on_check_now(self) -> None:
+        sub_id = self._current_id()
+        if sub_id:
+            self.check_now_requested.emit(sub_id)
+
+    def _on_review(self) -> None:
+        sub_id = self._current_id()
+        if sub_id:
+            self.review_requested.emit(sub_id)
+            self.accept()
+
+# ============================================================================
+# post_rules_dialog - Editor for post-download rules (see core.media).
+# ============================================================================
+
+_KIND_LABELS = (("audio", "Audio files"), ("video", "Video files"), ("any", "Audio or video"))
+_ACTION_LABELS = (
+    ("convert_audio", "Convert audio"),
+    ("remux", "Change container (no re-encode)"),
+    ("move", "Move to folder"),
+)
+
+
+class PostRulesDialog(QDialog):
+    """Add, edit, reorder and switch off rules. ``rules()`` returns the
+    normalised list after the dialog is accepted."""
+
+    def __init__(self, rules: Optional[List[dict]] = None, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("After-download rules", "Dialogs"))
+        self.resize(760, 480)
+        self._rules: List[dict] = normalize_rules(rules or [])
+        self._loading = False
+
+        outer = QVBoxLayout(self)
+        intro = QLabel(tr(
+            "When a download finishes, matching rules run top to bottom on the file. "
+            "Nothing is overwritten; the original is only removed after the new file "
+            "is made, and only if \"Keep original\" is off.", "Dialogs"))
+        intro.setWordWrap(True)
+        intro.setProperty("role", "muted")
+        outer.addWidget(intro)
+
+        body = QHBoxLayout()
+        left = QVBoxLayout()
+        self.list_widget = QListWidget()
+        self.list_widget.currentRowChanged.connect(self._on_row_changed)
+        self.list_widget.itemChanged.connect(self._on_item_checked)
+        left.addWidget(self.list_widget, 1)
+        row = QHBoxLayout()
+        self.add_btn = QPushButton(tr("Add", "Dialogs"))
+        self.add_btn.clicked.connect(self._add)
+        self.remove_btn = QPushButton(tr("Remove", "Dialogs"))
+        self.remove_btn.setProperty("variant", "danger")
+        self.remove_btn.clicked.connect(self._remove)
+        self.up_btn = QPushButton("\u2191")
+        self.up_btn.setAccessibleName(tr("Move rule up", "Dialogs"))
+        self.up_btn.clicked.connect(lambda: self._move(-1))
+        self.down_btn = QPushButton("\u2193")
+        self.down_btn.setAccessibleName(tr("Move rule down", "Dialogs"))
+        self.down_btn.clicked.connect(lambda: self._move(1))
+        for b in (self.add_btn, self.remove_btn, self.up_btn, self.down_btn):
+            row.addWidget(b)
+        left.addLayout(row)
+        body.addLayout(left, 2)
+
+        self.form_widget = QWidget()
+        form = QFormLayout(self.form_widget)
+        self.name_edit = QLineEdit()
+        form.addRow(tr("Name", "Dialogs"), self.name_edit)
+        self.kind_combo = QComboBox()
+        for key, label in _KIND_LABELS:
+            self.kind_combo.addItem(tr(label, "Dialogs"), key)
+        form.addRow(tr("Applies to", "Dialogs"), self.kind_combo)
+        self.sites_edit = QLineEdit()
+        self.sites_edit.setPlaceholderText(tr("any site; or e.g. youtube, vimeo", "Dialogs"))
+        form.addRow(tr("Sites", "Dialogs"), self.sites_edit)
+        self.ext_edit = QLineEdit()
+        self.ext_edit.setPlaceholderText(tr("any; or e.g. webm, m4a", "Dialogs"))
+        form.addRow(tr("Extensions", "Dialogs"), self.ext_edit)
+        self.min_mb_spin = QDoubleSpinBox()
+        self.min_mb_spin.setRange(0, 1_000_000)
+        self.min_mb_spin.setDecimals(0)
+        self.min_mb_spin.setSuffix(" MB")
+        self.min_mb_spin.setSpecialValueText(tr("any size", "Dialogs"))
+        form.addRow(tr("At least", "Dialogs"), self.min_mb_spin)
+        self.action_combo = QComboBox()
+        for key, label in _ACTION_LABELS:
+            self.action_combo.addItem(tr(label, "Dialogs"), key)
+        form.addRow(tr("Then", "Dialogs"), self.action_combo)
+        self.format_combo = QComboBox()
+        for key in AUDIO_FORMATS:
+            self.format_combo.addItem(key.upper(), key)
+        self.bitrate_spin = QSpinBox()
+        self.bitrate_spin.setRange(32, 320)
+        self.bitrate_spin.setSuffix(" kbps")
+        self.audio_row = QWidget()
+        audio_lay = QHBoxLayout(self.audio_row)
+        audio_lay.setContentsMargins(0, 0, 0, 0)
+        audio_lay.addWidget(self.format_combo)
+        audio_lay.addWidget(self.bitrate_spin)
+        form.addRow(tr("Convert to", "Dialogs"), self.audio_row)
+        self.container_combo = QComboBox()
+        for key in POST_RULE_CONTAINERS:
+            self.container_combo.addItem(key.upper(), key)
+        form.addRow(tr("Container", "Dialogs"), self.container_combo)
+        self.dest_edit = QLineEdit()
+        self.dest_browse = QPushButton(tr("Browse...", "Dialogs"))
+        self.dest_browse.clicked.connect(self._browse)
+        self.dest_row = QWidget()
+        dest_lay = QHBoxLayout(self.dest_row)
+        dest_lay.setContentsMargins(0, 0, 0, 0)
+        dest_lay.addWidget(self.dest_edit, 1)
+        dest_lay.addWidget(self.dest_browse)
+        form.addRow(tr("Folder", "Dialogs"), self.dest_row)
+        self.keep_check = QCheckBox(tr("Keep the original file", "Dialogs"))
+        form.addRow("", self.keep_check)
+        self._form_rows = {
+            "audio": (self.audio_row, form.labelForField(self.audio_row)),
+            "container": (self.container_combo, form.labelForField(self.container_combo)),
+            "dest": (self.dest_row, form.labelForField(self.dest_row)),
+            "keep": (self.keep_check, None),
+        }
+        body.addWidget(self.form_widget, 3)
+        outer.addLayout(body, 1)
+
+        for signal in (
+            self.name_edit.textChanged, self.sites_edit.textChanged, self.ext_edit.textChanged,
+            self.dest_edit.textChanged, self.kind_combo.currentIndexChanged,
+            self.action_combo.currentIndexChanged, self.format_combo.currentIndexChanged,
+            self.container_combo.currentIndexChanged, self.min_mb_spin.valueChanged,
+            self.bitrate_spin.valueChanged, self.keep_check.toggled,
+        ):
+            signal.connect(self._on_edited)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = QPushButton(tr("Cancel", "Dialogs"))
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton(tr("Save", "Dialogs"))
+        ok.setDefault(True)
+        ok.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(ok)
+        outer.addLayout(buttons)
+
+        self._refresh_list(select=0)
+
+    # -- public -----------------------------------------------------------
+    def rules(self) -> List[dict]:
+        return normalize_rules(self._rules)
+
+    # -- list handling ----------------------------------------------------
+    def _refresh_list(self, select: int = -1) -> None:
+        self._loading = True
+        self.list_widget.clear()
+        for rule in self._rules:
+            item = QListWidgetItem(rule["name"])
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if rule["enabled"] else Qt.Unchecked)
+            self.list_widget.addItem(item)
+        self._loading = False
+        if self._rules:
+            self.list_widget.setCurrentRow(max(0, min(select, len(self._rules) - 1)))
+        else:
+            self._on_row_changed(-1)
+
+    def _current(self) -> int:
+        return self.list_widget.currentRow()
+
+    def _add(self) -> None:
+        if len(self._rules) >= MAX_RULES:
+            return
+        self._rules.append(default_rule())
+        self._refresh_list(select=len(self._rules) - 1)
+        self.name_edit.setFocus()
+        self.name_edit.selectAll()
+
+    def _remove(self) -> None:
+        row = self._current()
+        if 0 <= row < len(self._rules):
+            del self._rules[row]
+            self._refresh_list(select=row)
+
+    def _move(self, step: int) -> None:
+        row = self._current()
+        target = row + step
+        if 0 <= row < len(self._rules) and 0 <= target < len(self._rules):
+            self._rules[row], self._rules[target] = self._rules[target], self._rules[row]
+            self._refresh_list(select=target)
+
+    def _on_item_checked(self, item: QListWidgetItem) -> None:
+        if self._loading:
+            return
+        row = self.list_widget.row(item)
+        if 0 <= row < len(self._rules):
+            self._rules[row]["enabled"] = item.checkState() == Qt.Checked
+
+    # -- form <-> rule ----------------------------------------------------
+    def _on_row_changed(self, row: int) -> None:
+        has = 0 <= row < len(self._rules)
+        self.form_widget.setEnabled(has)
+        self.remove_btn.setEnabled(has)
+        self.up_btn.setEnabled(has and row > 0)
+        self.down_btn.setEnabled(has and row < len(self._rules) - 1)
+        self.add_btn.setEnabled(len(self._rules) < MAX_RULES)
+        if not has:
+            return
+        rule = self._rules[row]
+        self._loading = True
+        self.name_edit.setText(rule["name"])
+        self.kind_combo.setCurrentIndex(max(0, self.kind_combo.findData(rule["kind"])))
+        self.sites_edit.setText(rule["sites"])
+        self.ext_edit.setText(rule["extensions"])
+        self.min_mb_spin.setValue(rule["min_mb"])
+        self.action_combo.setCurrentIndex(max(0, self.action_combo.findData(rule["action"])))
+        self.format_combo.setCurrentIndex(max(0, self.format_combo.findData(rule["audio_format"])))
+        self.bitrate_spin.setValue(rule["bitrate_kbps"])
+        self.container_combo.setCurrentIndex(max(0, self.container_combo.findData(rule["container"])))
+        self.dest_edit.setText(rule["dest_folder"])
+        self.keep_check.setChecked(rule["keep_original"])
+        self._loading = False
+        self._show_action_fields()
+
+    def _show_action_fields(self) -> None:
+        action = self.action_combo.currentData()
+        visible = {"audio": action == "convert_audio", "container": action == "remux",
+                   "dest": action == "move", "keep": action != "move"}
+        for key, (widget, label) in self._form_rows.items():
+            widget.setVisible(visible[key])
+            if label is not None:
+                label.setVisible(visible[key])
+        fmt = self.format_combo.currentData()
+        self.bitrate_spin.setEnabled(bool(AUDIO_FORMATS.get(fmt, ("", "", True))[2]))
+
+    def _on_edited(self, *_args) -> None:
+        if self._loading:
+            return
+        row = self._current()
+        if not (0 <= row < len(self._rules)):
+            return
+        rule = dict(self._rules[row])
+        rule.update({
+            "name": self.name_edit.text(), "kind": self.kind_combo.currentData(),
+            "sites": self.sites_edit.text(), "extensions": self.ext_edit.text(),
+            "min_mb": self.min_mb_spin.value(), "action": self.action_combo.currentData(),
+            "audio_format": self.format_combo.currentData(),
+            "bitrate_kbps": self.bitrate_spin.value(),
+            "container": self.container_combo.currentData(),
+            "dest_folder": self.dest_edit.text(), "keep_original": self.keep_check.isChecked(),
+        })
+        self._rules[row] = normalize_rule(rule) or self._rules[row]
+        item = self.list_widget.item(row)
+        if item is not None and item.text() != self._rules[row]["name"]:
+            self._loading = True
+            item.setText(self._rules[row]["name"])
+            self._loading = False
+        self._show_action_fields()
+
+    def _browse(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, tr("Choose a folder", "Dialogs"), self.dest_edit.text())
+        if folder:
+            self.dest_edit.setText(folder)
+
+# ============================================================================
+# advanced_options_dialog - Staged, categorized download options shown only when requested.
+# ============================================================================
+
+class AdvancedOptionsDialog(QDialog):
+    tools_requested = Signal()
+
+    def __init__(self, settings: dict, quick_preset: str = "", initial_category: str = "",
+                 parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Advanced Download Options", "AdvancedOptions"))
+        self.resize(1060, 680)
+        self.setMinimumSize(720, 420)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.options_panel = OptionsPanel()
+        self.options_panel.apply_settings(settings)
+        self.options_panel.quality_preset_combo.setCurrentText(quick_preset)
+        self.options_panel.toggle_btn.setChecked(True)
+        self.options_panel.toggle_btn.hide()  # always expanded here
+
+        developer_page = QWidget()
+        developer_layout = QVBoxLayout(developer_page)
+        developer_layout.addWidget(QLabel(tr(
+            "Dependency checks are in Settings. The technical log is under Settings > Developer.",
+            "AdvancedOptions",
+        )))
+        developer_layout.addWidget(QPushButton(
+            tr("Open diagnostics and logs", "AdvancedOptions"),
+            clicked=self._open_tools,
+        ))
+        developer_layout.addStretch(1)
+        self.options_panel._collapsed_frame.addTab(
+            developer_page, tr("Developer", "AdvancedOptions"),
+        )
+        category_index = next(
+            (index for index in range(self.options_panel._collapsed_frame.count())
+             if self.options_panel._collapsed_frame.tabText(index) == tr(initial_category, "OptionsPanel")),
+            -1,
+        ) if initial_category else -1
+        if category_index >= 0:
+            self.options_panel._collapsed_frame.setCurrentIndex(category_index)
+
+        scroll.setWidget(self.options_panel)
+        layout.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "AdvancedOptions"))
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+        apply_btn = QPushButton(tr("Apply", "AdvancedOptions"))
+        apply_btn.setProperty("variant", "accent")
+        apply_btn.clicked.connect(self.accept)
+        buttons.addWidget(apply_btn)
+        layout.addLayout(buttons)
+        self.finished.connect(self.deleteLater)
+
+    def _open_tools(self) -> None:
+        self.tools_requested.emit()
+        self.reject()
+
+# ============================================================================
+# format_dialog - FormatDialog: one focused place to set a video/audio's quality, FPS,
+# ============================================================================
+
+
+def format_summary_text(tab, options_panel) -> str:
+    """One-line "1080p \u2022 H.264 \u2022 MP4" style summary for the
+    Download page's Format card, matching whatever FormatDialog would
+    show as the current state for this tab."""
+    if tab is None or not (tab.check_result and tab.check_result.get("valid")):
+        return tr("Add a link to choose its format", "FormatDialog")
+
+    if tab.preset_format_selector:
+        return tr("Custom selector: {selector}", "FormatDialog").format(selector=tab.preset_format_selector)
+
+    media_type = options_panel.media_type()
+    parts = [tab.quality_combo.currentText() or "Best"]
+    if media_type == "video":
+        fps, vcodec, acodec = tab.friendly_filters()
+        if fps:
+            parts.append(f"{fps} FPS")
+        if vcodec:
+            parts.append(vcodec)
+        if tab.video_bitrate_limit:
+            parts.append(tr("up to {bitrate} kb/s", "FormatDialog").format(bitrate=tab.video_bitrate_limit))
+        container = options_panel.container()
+        if container != "Auto":
+            parts.append(container)
+    else:
+        audio_format = options_panel.audio_format()
+        parts.append(audio_format)
+        # M27.3: bitrate is only meaningful for lossy formats. FLAC
+        # and WAV are lossless (no bitrate target), and Auto keeps
+        # the source as-is (no conversion). Showing "FLAC • 192 kbps"
+        # or "Auto • 192 kbps" is misleading — 192 kbps is a target
+        # for re-encoding, and neither of these re-encodes.
+        if audio_format in AUDIO_FORMATS_WITH_BITRATE:
+            bitrate = options_panel.mp3_quality()
+            if bitrate != "Auto":
+                parts.append(bitrate)
+    # Item 1: append the estimated size so the pre-download summary
+    # answers "how big will this be?" without making the user open
+    # the Format dialog or hover. The size label is kept in sync by
+    # update_size_estimate on every selection change; "Estimated
+    # size: Unknown" (no size info for this stream) simply omits the
+    # size rather than showing a misleading placeholder.
+    size_text = _estimated_size_text(tab)
+    if size_text:
+        parts.append(size_text)
+    return " \u2022 ".join(parts)
+
+
+def _estimated_size_text(tab) -> str:
+    """Extract the size portion of a VideoTabWidget's size_label text.
+
+    Returns "" when the estimate is "Unknown" (no filesize info) so
+    callers can omit the size fragment entirely instead of printing
+    "Estimated size: Unknown" in the middle of a summary line.
+    """
+    if tab is None:
+        return ""
+    label = getattr(tab, "size_label", None)
+    if label is None:
+        return ""
+    text = label.text()
+    if ":" not in text:
+        return ""
+    value = text.split(":", 1)[1].strip()
+    if not value or value.lower() == "unknown":
+        return ""
+    return value
+
+
+class FormatDialog(QDialog):
+    def __init__(self, tab, options_panel, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.tab = tab
+        self.options_panel = options_panel
+        self.setWindowTitle(tr("Format", "FormatDialog"))
+        self.resize(460, 380)
+
+        layout = QVBoxLayout(self)
+
+        if tab is None or not (tab.check_result and tab.check_result.get("valid")):
+            layout.addWidget(_muted(tr("Check a link first to choose its format.", "FormatDialog")))
+            btn_row = QHBoxLayout()
+            btn_row.addStretch(1)
+            close_btn = QPushButton(tr("Close", "FormatDialog"))
+            close_btn.clicked.connect(self.reject)
+            btn_row.addWidget(close_btn)
+            layout.addLayout(btn_row)
+            self.fps_combo = self.vcodec_combo = self.acodec_combo = None
+            self.container_combo = None
+            self.finished.connect(self.deleteLater)
+            return
+
+        media_type = options_panel.media_type()
+        is_video = media_type == "video"
+
+        form = QGridLayout()
+        r = 0
+
+        form.addWidget(QLabel(tr("Quality:", "FormatDialog") if is_video else tr("Audio quality:", "FormatDialog")), r, 0)
+        self.quality_combo = QComboBox()
+        self.quality_combo.addItems([tab.quality_combo.itemText(i) for i in range(tab.quality_combo.count())])
+        self.quality_combo.setCurrentText(tab.quality_combo.currentText())
+        form.addWidget(self.quality_combo, r, 1)
+        r += 1
+
+        self.fps_combo = self.vcodec_combo = self.acodec_combo = None
+        self.video_bitrate_combo = None
+        self.container_combo = None
+        self.audio_format_combo = None
+        self.bitrate_combo = None
+
+        if is_video:
+            # Phase 3: check the tab's *logical* filter state, not the
+            # inline row's visibility - the row is never shown inline
+            # anymore, but the combos still hold this video's available
+            # FPS/codec values, which the dialog now surfaces as the
+            # primary way to pick them.
+            if tab.has_friendly_filters():
+                for label_text, src_combo, attr in (
+                    (tr("FPS:", "FormatDialog"), tab.fps_combo, "fps_combo"),
+                    (tr("Video codec:", "FormatDialog"), tab.vcodec_combo, "vcodec_combo"),
+                    (tr("Audio codec:", "FormatDialog"), tab.acodec_combo, "acodec_combo"),
+                ):
+                    form.addWidget(QLabel(label_text), r, 0)
+                    combo = QComboBox()
+                    combo.addItems([src_combo.itemText(i) for i in range(src_combo.count())])
+                    combo.setCurrentText(src_combo.currentText())
+                    form.addWidget(combo, r, 1)
+                    setattr(self, attr, combo)
+                    r += 1
+
+            form.addWidget(QLabel(tr("Max video bitrate:", "FormatDialog")), r, 0)
+            self.video_bitrate_combo = QComboBox()
+            self.video_bitrate_combo.addItem(tr("Any", "FormatDialog"), None)
+            for bitrate in available_video_bitrate_values(tab.check_result.get("formats") or []):
+                self.video_bitrate_combo.addItem(f"{bitrate} kb/s", bitrate)
+            index = self.video_bitrate_combo.findData(tab.video_bitrate_limit)
+            self.video_bitrate_combo.setCurrentIndex(index if index >= 0 else 0)
+            form.addWidget(self.video_bitrate_combo, r, 1)
+            r += 1
+
+            form.addWidget(QLabel(tr("Container:", "FormatDialog")), r, 0)
+            self.container_combo = QComboBox()
+            self.container_combo.addItems(CONTAINER_OPTIONS)
+            self.container_combo.setCurrentText(options_panel.container())
+            form.addWidget(self.container_combo, r, 1)
+            r += 1
+        else:
+            form.addWidget(QLabel(tr("Save as:", "FormatDialog")), r, 0)
+            self.audio_format_combo = QComboBox()
+            for fmt in AUDIO_FORMAT_OPTIONS:
+                self.audio_format_combo.addItem(
+                    tr("Auto (keep original)", "FormatDialog") if fmt == "Auto" else fmt, fmt,
+                )
+            idx = self.audio_format_combo.findData(options_panel.audio_format())
+            if idx >= 0:
+                self.audio_format_combo.setCurrentIndex(idx)
+            form.addWidget(self.audio_format_combo, r, 1)
+            r += 1
+
+            form.addWidget(QLabel(tr("Bitrate:", "FormatDialog")), r, 0)
+            self.bitrate_combo = QComboBox()
+            for bitrate in AUDIO_BITRATES:
+                self.bitrate_combo.addItem(
+                    tr("Auto (keep source quality)", "FormatDialog") if bitrate == "Auto" else bitrate, bitrate,
+                )
+            idx = self.bitrate_combo.findData(options_panel.mp3_quality())
+            if idx >= 0:
+                self.bitrate_combo.setCurrentIndex(idx)
+            form.addWidget(self.bitrate_combo, r, 1)
+            r += 1
+
+        layout.addLayout(form)
+
+        power_row = QHBoxLayout()
+        explore_btn = QPushButton(tr("Explore Formats...", "FormatDialog"))
+        explore_btn.clicked.connect(self._open_explorer)
+        power_row.addWidget(explore_btn)
+        power_row.addStretch(1)
+        layout.addLayout(power_row)
+
+        layout.addWidget(_muted(tr("Custom yt-dlp selector (advanced, overrides everything above):", "FormatDialog")))
+        self.custom_selector_edit = QLineEdit(tab.preset_format_selector or "")
+        self.custom_selector_edit.setPlaceholderText(tr("e.g. bestvideo+bestaudio/best", "FormatDialog"))
+        layout.addWidget(self.custom_selector_edit)
+
+        layout.addStretch(1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        cancel_btn = QPushButton(tr("Cancel", "FormatDialog"))
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        apply_btn = QPushButton(tr("Apply", "FormatDialog"))
+        apply_btn.setProperty("variant", "accent")
+        apply_btn.clicked.connect(self._apply_and_accept)
+        btn_row.addWidget(apply_btn)
+        layout.addLayout(btn_row)
+        self.finished.connect(self.deleteLater)
+
+    def _open_explorer(self) -> None:
+        if not self.tab.check_result or not self.tab.check_result.get("valid"):
+            return
+        from dialogs import FormatExplorerDialog
+        dlg = FormatExplorerDialog(self.tab.check_result.get("formats") or [], self)
+        if dlg.exec() and dlg.chosen_selector():
+            self.custom_selector_edit.setText(dlg.chosen_selector())
+
+    def _apply_and_accept(self) -> None:
+        """Apply the dialog's choices.
+
+        Format per-link choices (quality, fps, codecs, bitrate limit,
+        custom selector) are written to the tab and affect only this
+        URL. Container and audio-format settings are global to the
+        panel, so changing them here would silently change every
+        *other* link's next download too - which is what the previous
+        implementation did. We now record what the user picked, and if
+        it differs from the panel's current value, ask before applying
+        it globally. Declining keeps the panel value and the download
+        uses that instead."""
+        tab = self.tab
+
+        tab.quality_combo.blockSignals(True)
+        tab.quality_combo.setCurrentText(self.quality_combo.currentText())
+        tab.quality_combo.blockSignals(False)
+
+        if self.fps_combo is not None:
+            for src, dst in (
+                (self.fps_combo, tab.fps_combo),
+                (self.vcodec_combo, tab.vcodec_combo),
+                (self.acodec_combo, tab.acodec_combo),
+            ):
+                dst.blockSignals(True)
+                dst.setCurrentText(src.currentText())
+                dst.blockSignals(False)
+
+        if self.video_bitrate_combo is not None:
+            tab.video_bitrate_limit = self.video_bitrate_combo.currentData()
+
+        # Container: only touch the panel if the pick actually differs,
+        # and confirm first.
+        if self.container_combo is not None:
+            wanted_container = self.container_combo.currentText()
+            if wanted_container != self.options_panel.container():
+                self._confirm_global_change(
+                    "Container",
+                    self.options_panel.container(),
+                    wanted_container,
+                    lambda: self.options_panel.container_combo.setCurrentText(wanted_container),
+                )
+
+        if self.audio_format_combo is not None:
+            data = self.audio_format_combo.currentData()
+            current_data = self.options_panel.audio_format_combo.currentData()
+            if data != current_data:
+                self._confirm_global_change(
+                    "Audio format",
+                    str(current_data),
+                    str(data),
+                    lambda: self._set_audio_format_data(data),
+                )
+
+        if self.bitrate_combo is not None:
+            data = self.bitrate_combo.currentData()
+            current_data = self.options_panel.mp3_quality_combo.currentData()
+            if data != current_data:
+                self._confirm_global_change(
+                    "Audio quality",
+                    str(current_data),
+                    str(data),
+                    lambda: self._set_audio_bitrate_data(data),
+                )
+
+        selector_text = self.custom_selector_edit.text().strip()
+        tab.apply_preset_format_selector(selector_text or None)
+
+        tab.update_size_estimate(self.options_panel.media_type(), self.options_panel.advanced_formats())
+        self.accept()
+
+    def _set_audio_format_data(self, data) -> None:
+        idx = self.options_panel.audio_format_combo.findData(data)
+        if idx >= 0:
+            self.options_panel.audio_format_combo.setCurrentIndex(idx)
+
+    def _set_audio_bitrate_data(self, data) -> None:
+        idx = self.options_panel.mp3_quality_combo.findData(data)
+        if idx >= 0:
+            self.options_panel.mp3_quality_combo.setCurrentIndex(idx)
+
+    def _confirm_global_change(self, label: str, old: str, new: str,
+                                apply_callable) -> None:
+        """Ask whether a container / audio setting change should apply
+        to all links or just be dropped. Applying writes to the shared
+        OptionsPanel; declining leaves the previous global value in
+        place, which means this link downloads with the old setting -
+        the correct behaviour since the download-options builder reads
+        from the panel, not the dialog."""
+        reply = QMessageBox.question(
+            self,
+            tr("Apply to all downloads?", "FormatDialog"),
+            tr(
+                "{label} is a global setting, shared with every other "
+                "link.\n\nChange it from \"{old}\" to \"{new}\" for all "
+                "of them?",
+                "FormatDialog",
+            ).format(label=label, old=old, new=new),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+        )
+        if reply == QMessageBox.Yes:
+            apply_callable()

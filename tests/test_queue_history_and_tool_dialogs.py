@@ -25,19 +25,19 @@ import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 import json
 import zipfile
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
-from core import persistence
+from core import base as persistence
 import logging
 import re
 import stat
 import os, sys, tempfile, unittest, csv
 from unittest import mock
-import motion
+import kit as motion
 
 app = None
 
@@ -70,16 +70,16 @@ class DialogEscapeTests(unittest.TestCase):
         self.assertFalse(d.isVisible())
 
     def test_audio_dialog(self):
-        from audio_processing_dialog import AudioProcessingDialog
+        from tools import AudioProcessingDialog
         self._check(AudioProcessingDialog)
 
     def test_video_dialog(self):
-        from video_processing_dialog import VideoProcessingDialog
+        from tools import VideoProcessingDialog
         self._check(VideoProcessingDialog)
 
     def test_idle_dialog_closes_without_prompt(self):
         from PySide6.QtWidgets import QMessageBox
-        from audio_processing_dialog import AudioProcessingDialog
+        from tools import AudioProcessingDialog
         d = AudioProcessingDialog()
         self.addCleanup(d.deleteLater)
         d.show()
@@ -97,7 +97,7 @@ class StaleResultTests(unittest.TestCase):
         self.file.write_bytes(b"x")
 
     def test_old_probe_result_is_dropped_after_the_path_changes(self):
-        import media_tools_dialog as mtd
+        import tools as mtd
         captured = []
         with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
             d = mtd.FFprobeDialog()
@@ -117,7 +117,7 @@ class StaleResultTests(unittest.TestCase):
             self.assertTrue(d.export_button.isEnabled())
 
     def test_old_duplicate_scan_is_dropped_after_the_folder_changes(self):
-        import media_tools_dialog as mtd
+        import tools as mtd
         captured = []
         with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
             d = mtd.DuplicateFilesDialog()
@@ -146,7 +146,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.files.append(str(p))
 
     def test_estimate_never_probes_on_the_ui_thread(self):
-        import video_processing_dialog as vpd
+        import tools as vpd
         captured = []
         with patch.object(vpd, "probe_video_info") as probe, \
                 patch.object(vpd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append((fn, a, kw))):
@@ -165,7 +165,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.assertEqual(len(captured), 1)
 
     def test_batch_label_says_first_file(self):
-        import video_processing_dialog as vpd
+        import tools as vpd
         with patch.object(vpd, "run_in_background"):
             d = vpd.VideoProcessingDialog()
             self.addCleanup(d.deleteLater)
@@ -176,7 +176,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.assertIn("first file", d.estimate_label.text())
 
     def test_quality_warning_checks_every_file(self):
-        import video_processing_dialog as vpd
+        import tools as vpd
         with patch.object(vpd, "run_in_background"):
             d = vpd.VideoProcessingDialog()
             self.addCleanup(d.deleteLater)
@@ -196,20 +196,20 @@ class ModuleIdentityTests(unittest.TestCase):
         ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
         import re
         bad = re.compile(r"^\s*(?:from ui\.(?!qt_bridge)\w+ import|import ui\.(?!qt_bridge)\w+)", re.M)
-        for name in ("kit_base.py", "ui_kit.py", "dialogs.py"):
+        for name in ("kit.py", "kit.py", "dialogs.py"):
             self.assertIsNone(bad.search((ui_dir / name).read_text(encoding="utf-8")), name)
-        self.assertNotIn("ui.ui_kit", (ui_dir / "dialogs.py").read_text(encoding="utf-8"))
+        self.assertNotIn("ui.kit", (ui_dir / "dialogs.py").read_text(encoding="utf-8"))
 
     def test_gallery_and_history(self):
         ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
-        self.assertIn("install_menu_style(app)", (ui_dir / "ui_gallery.py").read_text(encoding="utf-8"))
+        self.assertIn("install_menu_style(app)", (ui_dir / "tools.py").read_text(encoding="utf-8"))
         self.assertIn('tr("Export history", "HistoryWidget"), "download_history.csv"',
-                      (ui_dir / "history_widget.py").read_text(encoding="utf-8"))
+                      (ui_dir / "lists.py").read_text(encoding="utf-8"))
 
 
 class QueueHistoryDialogTests(unittest.TestCase):
     def test_chip_check_returns(self):
-        from kit_widgets import ChipGroup
+        from kit import ChipGroup
         g = ChipGroup(exclusive=True)
         g.addChip("a", "A", checked=True); g.addChip("b", "B")
         c = g.chip("a"); c.click(); app.processEvents()
@@ -217,7 +217,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertAlmostEqual(c._check.value, 1.0)
 
     def test_mixed_selection_only_removes_recorded(self):
-        import queue_widget as qw
+        import lists as qw
         items = {"a": {"status": "Queued", "url": "u1", "options": {}, "title": "A"},
                  "b": {"status": "Downloading", "url": "u2", "options": {}, "title": "B"}}
         fake = MagicMock()
@@ -227,7 +227,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual(removed, ["a"])
 
     def test_retry_with_passes_overrides_to_manager(self):
-        import queue_widget as qw
+        import lists as qw
         fake = MagicMock()
         fake.manager.get_item.return_value = {"options": {"proxy": "http://p"}, "status": "Failed"}
         qw.QueueWidget._retry_with(fake, "a", "no_proxy")
@@ -238,12 +238,12 @@ class QueueHistoryDialogTests(unittest.TestCase):
         fake.manager.retry_item.assert_not_called()
 
     def test_retry_with_menu_lists_proxy_and_cookie_entries(self):
-        import queue_widget as qw
+        import lists as qw
         from PySide6.QtWidgets import QMenu
         fake = MagicMock()
         menu = QMenu()
         profiles = [{"name": "Work", "source": "Browser", "browser": "firefox"}]
-        with patch("core.persistence.load_cookie_profiles", return_value=profiles):
+        with patch("core.base.load_cookie_profiles", return_value=profiles):
             qw.QueueWidget._add_retry_with_menu(fake, menu, "a", {"options": {"proxy": "http://p"}})
         sub = menu.actions()[0].menu()
         labels = [a.text() for a in sub.actions()]
@@ -252,13 +252,13 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual(sub.actions()[3].menu().actions()[0].text(), "Work")
         fake2 = MagicMock()
         menu2 = QMenu()
-        with patch("core.persistence.load_cookie_profiles", return_value=[]):
+        with patch("core.base.load_cookie_profiles", return_value=[]):
             qw.QueueWidget._add_retry_with_menu(fake2, menu2, "a", {"options": {}})
         self.assertEqual([a.text() for a in menu2.actions()[0].menu().actions()],
                          ["Best available quality", "Audio only"])
 
     def test_link_card_failure_shows_reason_and_fix(self):
-        from link_card import LinkCard
+        from lists import LinkCard
         from core.utils import categorize_error
         card = LinkCard("https://example.com/x")
         self.addCleanup(card.deleteLater)
@@ -279,8 +279,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual(card.title_label.text(), "T")
 
     def test_link_card_pulses_only_while_checking(self):
-        import motion
-        from link_card import LinkCard
+        import kit as motion
+        from lists import LinkCard
         card = LinkCard("https://e.com/p")
         self.addCleanup(card.deleteLater)
         os.environ["MD_REDUCED_MOTION"] = "0"
@@ -302,7 +302,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
             motion.reset_cache()
 
     def test_arrow_keys_move_focus_between_cards(self):
-        from link_card import LinkCard
+        from lists import LinkCard
         from PySide6.QtWidgets import QWidget, QVBoxLayout
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
@@ -327,7 +327,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertIs(app.focusWidget(), cards[0])
 
     def test_bulk_buckets_and_actions(self):
-        import queue_widget as qw
+        import lists as qw
         items = {
             "q": {"status": "Queued"}, "d": {"status": "Downloading"}, "v": {"status": "Verifying"},
             "p": {"status": "Paused"}, "f": {"status": "Failed"}, "c": {"status": "Canceled"},
@@ -346,7 +346,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in fake.manager.retry_item.call_args_list], ["f", "c"])
 
     def test_bulk_menu_offers_only_applicable_actions(self):
-        import queue_widget as qw
+        import lists as qw
         items = {"q": {"status": "Queued", "url": "u1"}, "f": {"status": "Failed", "url": "u2"}}
         fake = MagicMock()
         fake.manager.get_item.side_effect = items.get
@@ -373,7 +373,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertNotIn("Resume", joined)
 
     def test_queue_enter_and_ctrl_r_shortcuts(self):
-        import queue_widget as qw
+        import lists as qw
         from PySide6.QtCore import QEvent, Qt
         from PySide6.QtGui import QKeyEvent
         fake = MagicMock()
@@ -395,7 +395,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
             opener.assert_called_once_with("/x.mp4")
 
     def test_copy_metadata_keeps_typed_values(self):
-        import media_tools_dialog as mtd
+        import tools as mtd
         from PySide6.QtWidgets import QFileDialog
         d = mtd.MetadataEditorDialog()
         self.addCleanup(d.deleteLater)
@@ -413,7 +413,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual(d.metadata_edits["album"].text(), "")  # empty source values don't wipe fields
 
     def test_reverify_launch_failure_clears_state(self):
-        import history_widget as hw
+        import lists as hw
         fake = MagicMock()
         fake._reverifying_ids = set()
         fd, name = tempfile.mkstemp()
@@ -425,7 +425,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         fake._on_reverify_failed.assert_called_once()
 
     def test_verifying_items_are_not_removed_or_recorded(self):
-        import queue_widget as qw
+        import lists as qw
         items = {"a": {"status": "Queued", "url": "u1", "options": {}, "title": "A"},
                  "v": {"status": "Verifying", "url": "u2", "options": {}, "title": "V"}}
         fake = MagicMock()
@@ -437,7 +437,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
     def test_history_widget(self):
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
-        import history_widget as hw
+        import lists as hw
         data = [{"title": "=x", "status": "Completed", "website": None, "url": "u"},
                 {"title": "b", "status": "Failed", "website": "s"}]
         with mock.patch.object(hw, "load_history", return_value=data), \
@@ -455,8 +455,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
     def test_relabel_partial_and_card_warnings(self):
         from PySide6.QtWidgets import QApplication, QTabWidget
         app = QApplication.instance() or QApplication([])
-        from video_tab import VideoTabWidget
-        from link_card import LinkCard
+        from panels import VideoTabWidget
+        from lists import LinkCard
         t = VideoTabWidget("u"); t.check_result = {"valid": True}
         tw = QTabWidget(); tw.addTab(t, "x"); t.relabel(tw, 1)
         c = LinkCard("u"); c.set_warnings(["w"]); c.set_checking()
@@ -464,7 +464,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
 
     def test_notice_when_active_kept(self):
         from unittest.mock import MagicMock
-        import queue_widget as qw
+        import lists as qw
         w = MagicMock()
         items = {"a": {"status": "Downloading"}, "b": {"status": "Downloading"}}
         w.manager.get_item.side_effect = items.get
@@ -480,7 +480,7 @@ if __name__ == "__main__":
 
 class PostRulesDialogAndHistoryTests(unittest.TestCase):
     def test_dialog_edits_reorders_and_returns_clean_rules(self):
-        from post_rules_dialog import PostRulesDialog
+        from dialogs import PostRulesDialog
         d = PostRulesDialog([])
         self.addCleanup(d.deleteLater)
         self.assertFalse(d.form_widget.isEnabled())
@@ -507,13 +507,13 @@ class PostRulesDialogAndHistoryTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in d.rules()], ["Second"])
 
     def test_history_follows_a_relocated_file(self):
-        from history_widget import HistoryWidget
+        from lists import HistoryWidget
         w = HistoryWidget()
         self.addCleanup(w.deleteLater)
         w.history = [{"id": "a", "file_path": "/m/a.webm", "folder": "/m", "format": "WEBM", "size": "1 KB",
                       "file_sha256": "abc", "verification_status": "verified"},
                      {"id": "b", "file_path": "/m/b.webm"}]
-        with patch("history_widget.save_history", return_value=True):
+        with patch("lists.save_history", return_value=True):
             w.relocate_file("/m/a.webm", "/music/a.mp3")
         a, b = w.history
         self.assertEqual((a["file_path"], a["folder"], a["format"]), ("/music/a.mp3", "/music", "MP3"))
@@ -529,8 +529,8 @@ class SubscriptionsDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_add_edit_remove_and_merge(self):
-        from subscriptions_dialog import SubscriptionsDialog, describe_status
-        from core.subscriptions import new_subscription, merge_user_edits
+        from dialogs import SubscriptionsDialog, describe_status
+        from core.base import new_subscription, merge_user_edits
         existing = new_subscription("https://example.com/c", "One")
         existing["pending"] = [{"id": "x", "url": "https://example.com/x", "title": ""}]
         dialog = SubscriptionsDialog([existing], default_url="https://example.com/new")
@@ -554,7 +554,7 @@ class SubscriptionsDialogTests(unittest.TestCase):
         self.assertIn("Not checked yet", describe_status(existing))
 
     def test_changing_url_resets_state(self):
-        from core.subscriptions import new_subscription, merge_user_edits
+        from core.base import new_subscription, merge_user_edits
         old = new_subscription("https://example.com/a", "A")
         old.update(initialized=True, seen=["1"], pending=[{"id": "1", "url": "https://example.com/1", "title": ""}])
         edited = dict(old, url="https://example.com/b")
@@ -570,7 +570,7 @@ class LibraryWidgetTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def _widget(self, entries):
-        import history_widget as hw
+        import lists as hw
         patches = [mock.patch.object(hw, "load_history", return_value=entries),
                    mock.patch.object(hw, "save_history", return_value=True)]
         for p in patches:
@@ -600,7 +600,7 @@ class LibraryWidgetTests(unittest.TestCase):
         w.favorites_btn.setChecked(True)
         self.assertEqual([e["id"] for e in w._visible_rows()], ["a"])
         w.favorites_btn.setChecked(False)
-        with mock.patch("history_widget.QInputDialog.getText", return_value=("Math, Study", True)):
+        with mock.patch("lists.QInputDialog.getText", return_value=("Math, Study", True)):
             w._edit_tags(w.history[1])
         self.assertEqual(w.history[1]["tags"], ["math", "study"])
         self.assertGreaterEqual(w.tag_filter.count(), 3)
@@ -618,15 +618,15 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertFalse(w._cards["b"].quick_buttons["play"].isHidden())   # has a path, file checked on click
         w._toggle_flag(w.history[0], "watch_later")
         self.assertTrue(w.history[0]["watch_later"])
-        with mock.patch("history_widget.open_file") as opened:
+        with mock.patch("lists.open_file") as opened:
             w._on_card_action("a", "play")
         opened.assert_called_once()
         self.assertNotIn("watch_later", w.history[0])
         self.assertTrue(w.history[0]["watched"])
-        with mock.patch("history_widget.QMessageBox.information") as info:
+        with mock.patch("lists.QMessageBox.information") as info:
             w._on_card_action("b", "play")
         info.assert_called_once()
-        with mock.patch("history_widget.open_folder") as folder:
+        with mock.patch("lists.open_folder") as folder:
             w._on_card_action("a", "folder")
         folder.assert_called_once()
         w._on_card_action("a", "copy")
@@ -634,7 +634,7 @@ class LibraryWidgetTests(unittest.TestCase):
 
     def test_grid_view_and_thumbnail_results(self):
         w = self._widget(self._entries())
-        with mock.patch("history_widget.run_in_background") as bg:
+        with mock.patch("lists.run_in_background") as bg:
             w._switch_view(w.VIEW_GRID)
         self.assertEqual(w.grid.count(), 2)
         self.assertEqual(w.content_stack.currentWidget(), w.grid)
@@ -650,11 +650,11 @@ class LibraryWidgetTests(unittest.TestCase):
         w = self._widget(self._entries())
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
         p = os.path.join(d, "h.json")
-        with mock.patch("history_widget.QFileDialog.getSaveFileName", return_value=(p, "")), \
-             mock.patch("history_widget.QMessageBox.information"):
+        with mock.patch("lists.QFileDialog.getSaveFileName", return_value=(p, "")), \
+             mock.patch("lists.QMessageBox.information"):
             w._export_json()
         w2 = self._widget([])
-        with mock.patch("history_widget.QMessageBox.information"):
+        with mock.patch("lists.QMessageBox.information"):
             self.assertEqual(w2.import_history_file(p), 2)
             self.assertEqual(w2.import_history_file(p), 0)
         w._on_files_deleted([w.history[0]["file_path"]])
@@ -662,7 +662,7 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertEqual(w.history[0]["verification_status"], "unavailable")
 
     def test_storage_dialog_cleanup(self):
-        from library_dialogs import StorageDashboardDialog
+        from lists import StorageDashboardDialog
         rows = self._entries()
         d = StorageDashboardDialog(rows)
         self.addCleanup(d.deleteLater)
@@ -679,7 +679,7 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertFalse(os.path.exists(rows[0]["file_path"]))
 
     def test_folder_dialog_reports_results(self):
-        from library_dialogs import FolderIntegrityDialog
+        from lists import FolderIntegrityDialog
         d = FolderIntegrityDialog("")
         self.addCleanup(d.deleteLater)
         got = []

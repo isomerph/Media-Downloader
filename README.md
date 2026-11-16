@@ -263,14 +263,33 @@ Media-Downloader/
 ├── docs/               # Documentation
 ├── packaging/          # PyInstaller spec and Inno Setup script
 ├── src/
-│   ├── core/           # Qt-free logic: queue, rules, subscriptions, persistence
-│   └── ui/             # PySide6 interface
+│   ├── core/           # Qt-free logic (6 modules, see below)
+│   └── ui/             # PySide6 interface (8 modules, see below)
 ├── tests/              # Automated tests
 ├── CHANGELOG.md
 ├── LICENSE
 ├── requirements.txt
 └── README.md
 ```
+
+### Source layout
+
+Each module is a few thousand lines on purpose: fewer files to open, with every section labelled by banner comments.
+
+| Module | Holds |
+| --- | --- |
+| `core/base.py` | constants, settings and queue persistence, i18n, schedules, timers, subscriptions, site profiles |
+| `core/utils.py` | URL, file and network helpers, yt-dlp option building, error text, command search, link routing |
+| `core/media.py` | audio and video processing, probing, verification, metadata, duplicates, post-download rules, format and playlist selection |
+| `core/queue_manager.py` | the download queue, job files and group tracking |
+| `core/services.py` | yt-dlp worker, direct-file engine, history library, statistics, exports, diagnostics |
+| `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
+| `ui/main.py`, `ui/main_parts.py` | the main window and its mixin (queue, clipboard, watch folder, webhooks, update checks) |
+| `ui/kit.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
+| `ui/lists.py` | queue and history lists and cards |
+| `ui/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
+| `ui/panels.py` | options panel, playlist page, video tab, command palette |
+| `ui/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
 
 ## 🗺️ Roadmap
 

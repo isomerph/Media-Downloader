@@ -12,10 +12,10 @@ for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from core.link_router import DIRECT, MEDIA, classify_url, direct_filename, file_extension
-from core.direct_worker import DIRECT_KIND
+from core.utils import DIRECT, MEDIA, classify_url, direct_filename, file_extension
+from core.services import DIRECT_KIND
 from core.queue_manager import QueueManager
-from core.scheduler import SynchronousScheduler
+from core.base import SynchronousScheduler
 from test_direct_download import DATA, SHA, Server
 
 

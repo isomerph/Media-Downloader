@@ -22,12 +22,12 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox, QWidget
 
-import motion
-import surfaces
-import theme
-import ui_kit
-from kit_base import ButtonEffects
-from sidebar_nav import NavItemDelegate, NavRailDelegate, NavRailList
+import kit as motion
+import kit as surfaces
+import kit as theme
+import kit as ui_kit
+from kit import ButtonEffects
+from kit import NavItemDelegate, NavRailDelegate, NavRailList
 
 app = None
 _window = None
@@ -58,7 +58,7 @@ def setUpModule():
     _reduced()
     import main
     _patchers = [
-        patch("history_widget.save_history", return_value=True),
+        patch("lists.save_history", return_value=True),
         patch("main.load_settings", return_value={}),
         patch("main.save_settings", return_value=True),
         patch("main.backup_config", return_value=None),
@@ -654,7 +654,7 @@ if __name__ == "__main__":
 class FirstRunWizardTests(unittest.TestCase):
     def test_setup_check_rows(self):
         import tempfile
-        from onboarding import setup_check_lines
+        from dialogs import setup_check_lines
         rows = setup_check_lines(tempfile.gettempdir(), "/usr/bin/ffmpeg")
         self.assertEqual([r[0] for r in rows], ["ok", "ok"])
         rows = setup_check_lines(os.path.join(tempfile.gettempdir(), "new", "sub"), None)
@@ -663,7 +663,7 @@ class FirstRunWizardTests(unittest.TestCase):
         self.assertEqual(setup_check_lines("", "x")[0][0], "warn")
 
     def test_wizard_has_tour_page_with_check(self):
-        from onboarding import FirstRunWizard
+        from dialogs import FirstRunWizard
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual(w.pages.count(), w.TOTAL_STEPS)

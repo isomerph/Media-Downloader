@@ -20,10 +20,10 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 
 | # | Item | Priority | Effort | Status | Notes |
 |---|---|---|---|---|---|
-| 1 | Local REST API over the queue | P0 | M | ✅ | `core/api_server.py`, Settings toggle, [docs/API.md](docs/API.md), tests |
-| 3 | MCP server on the API | P0 | S-M | ✅ | `core/mcp_server.py`, stdio, 11 tools |
+| 1 | Local REST API over the queue | P0 | M | ✅ | `core/integration.py`, Settings toggle, [docs/API.md](docs/API.md), tests |
+| 3 | MCP server on the API | P0 | S-M | ✅ | `core/integration.py` (mcp), stdio, 11 tools |
 | 5 | Release hygiene: signing, auto-update, portable build | P0 | M | 🟡 | Update check and installer exist. Still needs: code-signing certificate, portable build, release workflow |
-| 2 | Browser extension + native-messaging host | P0 | L | ✅ | `extension/`, `core/native_host.py`, one-click setup, [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md). Open: pass browser cookies, Chrome/Edge store listing, signed Firefox add-on |
+| 2 | Browser extension + native-messaging host | P0 | L | ✅ | `extension/`, `core/integration.py` (native host), one-click setup, [docs/BROWSER_EXTENSION.md](docs/BROWSER_EXTENSION.md). Open: pass browser cookies, Chrome/Edge store listing, signed Firefox add-on |
 | 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | 🟡 | Stage 1 done: `core/direct_download.py` (work stealing, crash-safe resume, 429/503 backoff, speed limit, checksum, 16 tests). Stage 2 done: queue job kind (`core/direct_worker.py`), link routing, history, verification flag. Left: per-host cap shared across files, UI add-link routing, API response field for the job kind |
 | 6 | Queue windows (weekday schedules, named queues) | P1 | M | 🟡 | Sleep/shut down when the queue finishes already exists (`_execute_completion_action`). Left: weekday windows, named queues |
 | 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | ⬜ | |

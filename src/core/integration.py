@@ -1,0 +1,700 @@
+"""Integration: api_server, mcp_server, native_host, browser_integration, cli.
+
+Merged from separate modules; each section keeps its original name in the banner."""
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import struct
+import sys
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, BinaryIO, Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
+
+
+# ============================================================================
+# api_server - Local REST API (Qt-free).
+# ============================================================================
+
+LOG = logging.getLogger("MediaDownloader")
+MAX_BODY = 1024 * 1024
+MAX_URLS = 200
+DEFAULT_PORT = 8765
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+
+_PUBLIC_ITEM_KEYS = ("status", "title", "url", "folder", "website", "progress", "speed", "eta", "size",
+                     "error", "priority", "file_path", "group_id")
+
+
+def load_or_create_token(path: Path) -> str:
+    """Return the saved token, creating a new random one on first use."""
+    try:
+        token = Path(path).read_text(encoding="utf-8").strip()
+        if len(token) >= 24:
+            return token
+    except OSError:
+        pass
+    token = secrets.token_urlsafe(32)
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(token, encoding="utf-8")
+    except OSError as exc:
+        LOG.warning("Could not save the API token: %s", exc)
+    return token
+
+
+def public_item(item_id: str, item: dict) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"id": item_id}
+    for key in _PUBLIC_ITEM_KEYS:
+        if key in item and isinstance(item[key], (str, int, float, bool, type(None))):
+            out[key] = item[key]
+    return out
+
+
+def _host_only(value: str) -> str:
+    value = value.strip().lower()
+    if value.startswith("["):
+        return value.split("]")[0] + "]"
+    return value.rsplit(":", 1)[0] if ":" in value else value
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class ApiBackend:
+    """What the API needs from the app. The GUI subclasses/duck-types this."""
+    version = "0"
+
+    def manager(self):  # QueueManager
+        raise NotImplementedError
+
+    def add_urls(self, urls: List[str], folder: Optional[str]) -> List[str]:
+        """Queue the links; return the new item ids."""
+        raise NotImplementedError
+
+    def history(self, query: str, limit: int) -> List[dict]:
+        return []
+
+
+ITEM_ACTIONS = {"pause": "pause_item", "resume": "resume_item", "cancel": "cancel_item"}
+QUEUE_ACTIONS = {"pause": "pause_all", "resume": "resume_all", "cancel": "cancel_all", "retry-failed": "retry_all_failed"}
+
+
+class ApiService:
+    """Pure request -> (status, payload) logic, so it can be tested without sockets."""
+
+    def __init__(self, backend: ApiBackend, token: str, invoke: Optional[Callable] = None,
+                 allowed_origins: Iterable[str] = ()):
+        self.backend, self.token = backend, token
+        self.invoke = invoke or (lambda fn: fn())
+        self.allowed_origins = set(allowed_origins)
+
+    # ---- security ------------------------------------------------------------------------------------
+    def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> None:
+        host = _host_only(headers.get("host") or "")
+        if host not in LOOPBACK_HOSTS:
+            raise ApiError(403, "Host not allowed")
+        origin = headers.get("origin")
+        if origin and origin not in self.allowed_origins:
+            raise ApiError(403, "Origin not allowed")
+        if needs_auth:
+            sent = headers.get("authorization") or ""
+            if not sent.startswith("Bearer ") or not hmac.compare_digest(sent[7:].encode(), self.token.encode()):
+                raise ApiError(401, "Missing or wrong API token")
+
+    # ---- routing -------------------------------------------------------------------------------------
+    def handle(self, method: str, raw_path: str, headers: Dict[str, str], body: bytes = b"") -> Tuple[int, Any]:
+        try:
+            url = urlparse(raw_path)
+            path = url.path.rstrip("/") or "/"
+            if not path.startswith("/v1"):
+                raise ApiError(404, "Unknown route")
+            route = path[3:] or "/"
+            self.check_headers(headers, needs_auth=route != "/health")
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            data = self._json(body) if method in ("POST", "PUT", "DELETE") and body else {}
+            return 200, self.invoke(lambda: self._dispatch(method, route, query, data))
+        except ApiError as exc:
+            return exc.status, {"error": exc.message}
+        except Exception as exc:  # noqa: BLE001 - never let a bug kill the server thread
+            LOG.exception("API error")
+            return 500, {"error": f"Internal error: {type(exc).__name__}"}
+
+    @staticmethod
+    def _json(body: bytes) -> dict:
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "Body must be JSON")
+        if not isinstance(data, dict):
+            raise ApiError(400, "Body must be a JSON object")
+        return data
+
+    def _dispatch(self, method: str, route: str, query: dict, data: dict) -> Any:
+        mgr = self.backend.manager()
+        if route == "/health" and method == "GET":
+            return {"ok": True}
+        if route == "/status" and method == "GET":
+            return {"app": "Media Downloader Ultra", "version": self.backend.version, "counts": mgr.summary_counts(),
+                    "paused": bool(getattr(mgr, "queue_paused", False))}
+        if route == "/downloads" and method == "GET":
+            wanted = {s.strip().lower() for s in (query.get("status") or "").split(",") if s.strip()}
+            items = [public_item(i, it) for i, it in list(mgr.queue_items.items())
+                     if not wanted or str(it.get("status", "")).lower() in wanted]
+            return {"items": items}
+        if route == "/downloads" and method == "POST":
+            return {"items": self._add(mgr, data)}
+        m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry))?", route)
+        if m:
+            item_id, action = m.groups()
+            item = mgr.get_item(item_id)
+            if item is None:
+                raise ApiError(404, "No such download")
+            if action is None and method == "GET":
+                return public_item(item_id, item)
+            if action is None and method == "DELETE":
+                mgr.remove_item(item_id)
+                return {"removed": item_id}
+            if action and method == "POST":
+                if action == "retry":
+                    mgr.retry_item(item_id)
+                else:
+                    getattr(mgr, ITEM_ACTIONS[action])(item_id)
+                return public_item(item_id, mgr.get_item(item_id) or item)
+        m = re.fullmatch(r"/queue/(pause|resume|cancel|retry-failed)", route)
+        if m and method == "POST":
+            result = getattr(mgr, QUEUE_ACTIONS[m.group(1)])()
+            return {"affected": result if isinstance(result, int) else (result[0] if result else 0)}
+        if route == "/history" and method == "GET":
+            try:
+                limit = max(1, min(500, int(query.get("limit", 50))))
+            except ValueError:
+                raise ApiError(400, "limit must be a number")
+            return {"entries": self.backend.history(query.get("q", ""), limit)}
+        raise ApiError(404 if route != "/" else 400, "Unknown route or method")
+
+    def _add(self, mgr, data: dict) -> List[dict]:
+        urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
+        if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
+            raise ApiError(400, '"urls" must be a non-empty list of links')
+        if len(urls) > MAX_URLS:
+            raise ApiError(400, f"At most {MAX_URLS} links per request")
+        from core.utils import validate_url
+        good, rejected = [], []
+        for u in urls:
+            ok, checked = validate_url(u.strip())
+            (good if ok else rejected).append(checked if ok else u)
+        if not good:
+            raise ApiError(400, "No valid http(s) links given")
+        folder = data.get("folder")
+        if folder is not None and not isinstance(folder, str):
+            raise ApiError(400, '"folder" must be text')
+        ids = self.backend.add_urls(good, folder or None)
+        out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
+        for u in rejected:
+            out.append({"url": u, "status": "Rejected", "error": "Not a valid http(s) link"})
+        return out
+
+
+class _Handler(BaseHTTPRequestHandler):
+    service: ApiService = None  # set per server
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):  # silence the default stderr access log
+        pass
+
+    def _run(self, method: str) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            return self._send(413, {"error": "Body too large"})
+        body = self.rfile.read(length) if length else b""
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        status, payload = self.service.handle(method, self.path, headers, body)
+        self._send(status, payload)
+
+    def _send(self, status: int, payload: Any) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self): self._run("GET")        # noqa: E704,N802
+    def do_POST(self): self._run("POST")      # noqa: E704,N802
+    def do_DELETE(self): self._run("DELETE")  # noqa: E704,N802
+
+
+class ApiServer:
+    def __init__(self, service: ApiService, port: int = DEFAULT_PORT):
+        self.service, self.port = service, port
+        self._httpd: Optional[ThreadingHTTPServer] = None
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def running(self) -> bool:
+        return self._httpd is not None
+
+    def start(self) -> int:
+        """Start listening on 127.0.0.1; returns the real port (use 0 to pick a free one)."""
+        if self._httpd:
+            return self.port
+        handler = type("Handler", (_Handler,), {"service": self.service})
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
+        self._httpd.daemon_threads = True
+        self.port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, name="mdu-api", daemon=True)
+        self._thread.start()
+        LOG.info("Local API listening on 127.0.0.1:%s", self.port)
+        return self.port
+
+    def stop(self) -> None:
+        if self._httpd:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = self._thread = None
+
+# ============================================================================
+# mcp_server - MCP (Model Context Protocol) server for Media Downloader Ultra - stdio transport, standard library only.
+# ============================================================================
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_INFO = {"name": "media-downloader-ultra", "version": "1"}
+
+_ID = {"type": "string", "description": "Download id from list_downloads"}
+TOOLS = [
+    {"name": "add_downloads", "description": "Queue one or more links for download.",
+     "inputSchema": {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}},
+                                                      "folder": {"type": "string", "description": "Optional save folder"}},
+                     "required": ["urls"]}},
+    {"name": "list_downloads", "description": "List downloads in the queue, optionally filtered by status.",
+     "inputSchema": {"type": "object", "properties": {"status": {"type": "string",
+                     "description": "Comma separated: Queued, Downloading, Paused, Done, Failed, Canceled"}}}},
+    {"name": "get_download", "description": "Details and progress of one download.",
+     "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "pause_download", "description": "Pause one download.", "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "resume_download", "description": "Resume one download.", "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "cancel_download", "description": "Cancel one download.", "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "retry_download", "description": "Retry a failed download.", "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "remove_download", "description": "Remove a download from the queue.", "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]}},
+    {"name": "queue_status", "description": "Queue counts and whether the queue is paused.", "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "queue_control", "description": "Act on the whole queue.",
+     "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["pause", "resume", "cancel", "retry-failed"]}},
+                     "required": ["action"]}},
+    {"name": "search_history", "description": "Search finished downloads.",
+     "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}}}},
+]
+
+
+class ApiClient:
+    def __init__(self, base: str, token: str, timeout: float = 30.0):
+        self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
+
+    def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + "/v1" + path, data=data, method=method,
+                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                detail = json.loads(exc.read().decode("utf-8")).get("error", "")
+            except Exception:  # noqa: BLE001
+                detail = ""
+            exc.close()
+            raise RuntimeError(f"API returned {exc.code}: {detail}")
+        except (urllib.error.URLError, OSError) as exc:
+            raise RuntimeError("Media Downloader is not reachable. Open the app and enable Local API in Settings. "
+                               f"({exc})")
+
+
+def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
+    from urllib.parse import quote
+    if name == "add_downloads":
+        return api.request("POST", "/downloads", {"urls": args.get("urls", []), **({"folder": args["folder"]} if args.get("folder") else {})})
+    if name == "list_downloads":
+        return api.request("GET", "/downloads" + (f"?status={quote(str(args['status']))}" if args.get("status") else ""))
+    if name == "queue_status":
+        return api.request("GET", "/status")
+    if name == "queue_control":
+        return api.request("POST", f"/queue/{args.get('action', '')}")
+    if name == "search_history":
+        return api.request("GET", f"/history?q={quote(str(args.get('query', '')))}&limit={int(args.get('limit', 20))}")
+    if name in ("get_download", "pause_download", "resume_download", "cancel_download", "retry_download", "remove_download"):
+        item_id = quote(str(args.get("id", "")), safe="")
+        if name == "get_download":
+            return api.request("GET", f"/downloads/{item_id}")
+        if name == "remove_download":
+            return api.request("DELETE", f"/downloads/{item_id}")
+        return api.request("POST", f"/downloads/{item_id}/{name.split('_')[0]}")
+    raise KeyError(name)
+
+
+def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
+    """One JSON-RPC message in, one response (or None for notifications) out."""
+    method, mid = msg.get("method"), msg.get("id")
+    if mid is None:                         # notification (notifications/initialized, ...)
+        return None
+
+    def ok(result): return {"jsonrpc": "2.0", "id": mid, "result": result}
+    def err(code, text): return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": text}}
+
+    if method == "initialize":
+        return ok({"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        return ok({"tools": TOOLS})
+    if method == "tools/call":
+        params = msg.get("params") or {}
+        name, args = params.get("name"), params.get("arguments") or {}
+        if name not in {t["name"] for t in TOOLS}:
+            return err(-32602, f"Unknown tool: {name}")
+        try:
+            result = call_tool(api, name, args)
+            return ok({"content": [{"type": "text", "text": json.dumps(result, indent=2)}], "isError": False})
+        except Exception as exc:  # noqa: BLE001 - report tool failures to the model, not as protocol errors
+            return ok({"content": [{"type": "text", "text": str(exc)}], "isError": True})
+    return err(-32601, f"Method not found: {method}")
+
+
+def default_token_path() -> Path:
+    from core.base import API_TOKEN_PATH
+    return API_TOKEN_PATH
+
+
+def mcp_main(stdin=None, stdout=None) -> int:
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    token = os.environ.get("MDU_API_TOKEN", "")
+    if not token:
+        try:
+            token = default_token_path().read_text(encoding="utf-8").strip()
+        except Exception:  # noqa: BLE001
+            token = ""
+    port = os.environ.get("MDU_API_PORT", "8765")
+    api = ApiClient(os.environ.get("MDU_API_URL", f"http://127.0.0.1:{port}"), token)
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            response = handle_message(json.loads(line), api)
+        except ValueError:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        if response is not None:
+            stdout.write(json.dumps(response) + "\n")
+            stdout.flush()
+    return 0
+
+# ============================================================================
+# native_host - Native-messaging host for the browser extension (Qt-free, standard library only).
+# ============================================================================
+
+MAX_MESSAGE = 1024 * 1024           # browsers cap host -> browser at 1 MB; we cap the other way too
+HOST_NAME = "com.mdu.host"
+
+
+def read_message(stream: BinaryIO) -> Optional[dict]:
+    header = stream.read(4)
+    if len(header) < 4:
+        return None
+    (length,) = struct.unpack("<I", header)
+    if length > MAX_MESSAGE:
+        raise ValueError("message too large")
+    data = stream.read(length)
+    if len(data) < length:
+        return None
+    msg = json.loads(data.decode("utf-8"))
+    if not isinstance(msg, dict):
+        raise ValueError("message must be an object")
+    return msg
+
+
+def write_message(stream: BinaryIO, message: dict) -> None:
+    data = json.dumps(message).encode("utf-8")
+    if len(data) > MAX_MESSAGE:
+        data = json.dumps({"ok": False, "error": "reply too large"}).encode("utf-8")
+    stream.write(struct.pack("<I", len(data)) + data)
+    stream.flush()
+
+
+def _client(base: Optional[str] = None, token: Optional[str] = None):
+    from core.integration import ApiClient
+    if token is None:
+        token = os.environ.get("MDU_API_TOKEN", "")
+        if not token:
+            from core.base import API_TOKEN_PATH
+            try:
+                token = Path(API_TOKEN_PATH).read_text(encoding="utf-8").strip()
+            except OSError:
+                token = ""
+    if base is None:
+        base = os.environ.get("MDU_API_URL") or f"http://127.0.0.1:{os.environ.get('MDU_API_PORT', '8765')}"
+    return ApiClient(base, token, timeout=15.0)
+
+
+def handle(message: Dict[str, Any], api) -> Dict[str, Any]:
+    kind = message.get("type")
+    try:
+        if kind == "status":
+            return {"ok": True, "status": api.request("GET", "/status")}
+        if kind == "queue":
+            return {"ok": True, **api.request("GET", "/downloads")}
+        if kind == "add":
+            urls = message.get("urls")
+            if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
+                return {"ok": False, "error": "urls must be a non-empty list"}
+            body: Dict[str, Any] = {"urls": urls}
+            if isinstance(message.get("folder"), str) and message["folder"]:
+                body["folder"] = message["folder"]
+            result = api.request("POST", "/downloads", body)
+            accepted = [i for i in result.get("items", []) if i.get("status") != "Rejected"]
+            if not accepted:
+                return {"ok": False, "error": "The app did not accept those links", **result}
+            return {"ok": True, **result}
+        return {"ok": False, "error": f"Unknown request: {kind}"}
+    except RuntimeError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - never crash the pipe
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def serve(stdin: BinaryIO, stdout: BinaryIO, api=None) -> None:
+    api = api or _client()
+    while True:
+        try:
+            msg = read_message(stdin)
+        except (ValueError, UnicodeDecodeError) as exc:
+            write_message(stdout, {"ok": False, "error": f"Bad message: {exc}"})
+            return
+        if msg is None:
+            return
+        write_message(stdout, handle(msg, api))
+
+
+def native_host_main() -> int:
+    if sys.platform == "win32":
+        import msvcrt
+        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+    serve(sys.stdin.buffer, sys.stdout.buffer)
+    return 0
+
+# ============================================================================
+# browser_integration - Registers the native-messaging host with Chrome, Edge, Brave and Firefox (Windows registry; manifest files elsewhere).
+# ============================================================================
+
+FIREFOX_ID = "mdu@isomerph.github.io"
+CHROMIUM_KEYS = {
+    "Chrome": r"Software\Google\Chrome\NativeMessagingHosts",
+    "Edge": r"Software\Microsoft\Edge\NativeMessagingHosts",
+    "Brave": r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+    "Firefox": r"Software\Mozilla\NativeMessagingHosts",
+}
+
+
+def extension_dir() -> Path:
+    """The unpacked extension that ships next to the app."""
+    here = Path(__file__).resolve()
+    for base in (here.parents[2], Path(getattr(sys, "_MEIPASS", here.parents[2])), Path(sys.executable).parent):
+        if (base / "extension" / "manifest.json").exists():
+            return base / "extension"
+    return here.parents[2] / "extension"
+
+
+def extension_id(manifest_key_b64: str) -> str:
+    """Chromium derives an extension's id from its public key: sha256, first 16 bytes, hex digits -> a..p."""
+    digest = hashlib.sha256(base64.b64decode(manifest_key_b64)).hexdigest()[:32]
+    return "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
+def chromium_extension_id() -> str:
+    manifest = json.loads((extension_dir() / "manifest.json").read_text(encoding="utf-8"))
+    return extension_id(manifest["key"])
+
+
+def host_command() -> List[str]:
+    """How the browser should start the host."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--native-host"]
+    main_py = Path(__file__).resolve().parents[1] / "ui" / "main.py"
+    return [sys.executable, str(main_py), "--native-host"]
+
+
+def write_launcher(directory: Path) -> Path:
+    """A tiny .cmd (Windows) / shell script that starts the host; browsers need a single executable path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    cmd = host_command()
+    if sys.platform == "win32":
+        path = directory / "mdu_native_host.cmd"
+        path.write_text("@echo off\r\n" + " ".join(f'"{c}"' for c in cmd) + "\r\n", encoding="utf-8")
+    else:
+        path = directory / "mdu_native_host.sh"
+        path.write_text("#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in cmd) + "\n", encoding="utf-8")
+        path.chmod(0o755)
+    return path
+
+
+def host_manifest(launcher: Path, chromium: bool, ext_id: str = "") -> Dict:
+    base = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
+            "path": str(launcher), "type": "stdio"}
+    if chromium:
+        base["allowed_origins"] = [f"chrome-extension://{ext_id}/"]
+    else:
+        base["allowed_extensions"] = [FIREFOX_ID]
+    return base
+
+
+def install(data_dir: Path) -> Dict[str, str]:
+    """Write the manifests and (on Windows) the registry entries. Returns {browser: manifest path}."""
+    data_dir = Path(data_dir)
+    launcher = write_launcher(data_dir / "native_host")
+    ext_id = chromium_extension_id()
+    written: Dict[str, str] = {}
+    for browser in CHROMIUM_KEYS:
+        firefox = browser == "Firefox"
+        manifest_path = data_dir / "native_host" / f"{HOST_NAME}.{'firefox' if firefox else 'chromium'}.json"
+        manifest_path.write_text(json.dumps(host_manifest(launcher, not firefox, ext_id), indent=2), encoding="utf-8")
+        written[browser] = str(manifest_path)
+        if sys.platform == "win32":
+            import winreg
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CHROMIUM_KEYS[browser] + "\\" + HOST_NAME) as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+    return written
+
+
+def uninstall() -> None:
+    if sys.platform != "win32":
+        return
+    import winreg
+    for sub in CHROMIUM_KEYS.values():
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub + "\\" + HOST_NAME)
+        except OSError:
+            pass
+
+# ============================================================================
+# cli - Command-line interface for headless batch downloads.
+# ============================================================================
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_TIMEOUT = 0, 1, 2, 3
+
+
+def _non_negative_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more (0 = no timeout)")
+    return value
+
+
+def find_profile(profile_id: str, name: str, custom_profiles: list,
+                 builtin_profiles: dict) -> Tuple[Optional[dict], str]:
+    """Resolve --profile-id / --profile (the id wins).
+
+    Returns (profile, warning). `warning` is non-empty when a profile was
+    asked for but does not exist, so the caller can say so instead of
+    silently downloading with default settings."""
+    if profile_id:
+        if profile_id.startswith("builtin:"):
+            profile = builtin_profiles.get(profile_id.split(":", 1)[1])
+        else:
+            profile = next((p for p in custom_profiles if p.get("id") == profile_id), None)
+        if profile is None:
+            return None, f"no download profile with id {profile_id!r}; using the saved settings"
+        return profile, ""
+    if name:
+        needle = name.casefold()
+        profile = next((p for p in custom_profiles
+                        if str(p.get("name", "")).casefold() == needle), None)
+        if profile is None:
+            profile = next((p for p in builtin_profiles.values()
+                            if str(p.get("name", "")).casefold() == needle), None)
+        if profile is None:
+            return None, f"no download profile named {name!r}; using the saved settings"
+        return profile, ""
+    return None, ""
+
+
+def exit_code(failures, timed_out: bool) -> int:
+    """3 when the timeout cut the run short, else 1 on any failure, else 0."""
+    if timed_out:
+        return EXIT_TIMEOUT
+    return EXIT_FAILED if failures else EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="mdu",
+        description="Media Downloader Ultra — headless batch download",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python main.py --cli --url https://x.test/v --folder ~/Downloads\n"
+            "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
+        ),
+    )
+    p.add_argument("--cli", action="store_true",
+                   help="Run headless (implied by --url / --urls-file)")
+    p.add_argument("--url", action="append", default=[],
+                   help="URL to download; may be repeated")
+    p.add_argument("--urls-file", metavar="PATH", default="",
+                   help="Text file with one URL per line; # starts a comment")
+    p.add_argument("--folder", metavar="PATH", default="",
+                   help="Destination folder (default: from settings)")
+    p.add_argument("--profile-id", metavar="ID", default="",
+                   help="Download profile id (custom:<hex> or builtin:<name>)")
+    p.add_argument("--profile", metavar="NAME", default="",
+                   help="Download profile display name (case-insensitive)")
+    p.add_argument("--quiet", action="store_true",
+                   help="Suppress per-item progress on stderr")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Print what would be queued; do not download")
+    p.add_argument("--timeout", type=_non_negative_int, default=0, metavar="SECONDS",
+                   help="Overall timeout in seconds (0 = no timeout); remaining "
+                        "downloads are cancelled and the exit code is 3")
+    return p
+
+
+def urls_from_args(args) -> list:
+    urls = list(args.url or [])
+    if args.urls_file:
+        try:
+            text = Path(args.urls_file).read_text(
+                encoding="utf-8-sig", errors="ignore",
+            )
+        except OSError as e:
+            print(f"mdu: cannot read --urls-file: {e}", file=sys.stderr)
+            return []
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                urls.append(line)
+    return urls
+
+
+if __name__ == "__main__":
+    # `python integration.py mcp` runs the MCP server; `python integration.py native-host` the browser host.
+    _command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if _command == "mcp":
+        sys.exit(mcp_main())
+    if _command == "native-host":
+        sys.exit(native_host_main())
+    sys.exit("usage: python integration.py {mcp|native-host}")

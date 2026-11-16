@@ -1,52 +1,51 @@
-"""
-Queue engine (no UI): item/group lifecycle, scheduling, concurrency
-limits, retries, title-collision avoidance.
+"""Queue Manager: queue_manager, group_tracker, download_job, job_files, output_paths.
 
-Threading note: QueueManager is a QObject living on the GUI thread, and
-DownloadWorker (workers.py) reports back via Qt signals, which Qt
-auto-queues onto the GUI thread. So every method here that mutates
-queue_items/pending_ids/etc. only ever runs on the GUI thread - no lock
-needed. The one exception: DownloadWorker's _progress_hook reads
-cancel_event.is_set()/pause_flag_getter() from inside yt-dlp's own
-download loop, on the worker thread; those reads race benignly with
-GUI-thread writes (see workers.py's DownloadWorker docstring).
-"""
+Merged from separate modules; each section keeps its original name in the banner."""
+
+from __future__ import annotations
 import copy
 import glob
 import itertools
+import json
 import math
 import os
 import re
 import shutil
 import threading
 import time
+import yt_dlp
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
-import yt_dlp
-import threading
-from typing import Optional
-from core.events import Event
-from core.scheduler import Scheduler, SynchronousScheduler
-from core.timer import PeriodicTimer, OneShotTimer
-from core.i18n import tr
-from core.constants import (
-    ERROR_CATEGORIES,
-    MAX_CONCURRENT_DOWNLOADS_CAP, MIN_FREE_DISK_BYTES, PRIORITY_RANK,
-    RETRY_BACKOFF_BASE_SECONDS, RETRY_CATEGORY_KEYS,
-)
-from core.persistence import (
-    save_queue_state, load_queue_state, clear_queue_state,
+from typing import Any, Callable, Deque, Dict, List, MutableSet, Optional, Set, Tuple
+from urllib.parse import urlparse
+from core.base import (
     _history_safe_options,
     _scrub_download_settings,
+    clear_queue_state,
+    ERROR_CATEGORIES,
+    Event,
+    load_queue_state,
+    MAX_CONCURRENT_DOWNLOADS_CAP,
+    MIN_FREE_DISK_BYTES,
+    OneShotTimer,
+    PeriodicTimer,
+    PRIORITY_RANK,
+    RETRY_BACKOFF_BASE_SECONDS,
+    RETRY_CATEGORY_KEYS,
+    save_queue_state,
+    Scheduler,
+    SynchronousScheduler,
+    tr,
 )
+from core.services import DIRECT_KIND, DirectWorker, DownloadWorker, heavy_pool, run_in_background
 from core.utils import categorize_error, sanitize_filename
-from core.direct_worker import DIRECT_KIND, DirectWorker
-from core.workers import DownloadWorker, run_in_background, heavy_pool
-from core.group_tracker import GroupTracker
-from urllib.parse import urlparse
 
+
+# ============================================================================
+# queue_manager - Queue engine (no UI): item/group lifecycle, scheduling, concurrency
+# ============================================================================
 
 # Strict 24-hour HH:MM. Used both by the runtime "is it time yet?" check
 # and by the public is_valid_schedule_time() that settings validation /
@@ -151,7 +150,7 @@ def _verify_downloaded_media(path: str, abort_event=None) -> dict:
     """Runs on the helper pool. `abort_event` (optional threading.Event)
     lets the verification subprocess be killed mid-decode - see
     media_tools.verify_media_file's docstring."""
-    from core.media_verify import verify_media_file
+    from core.media import verify_media_file
     return verify_media_file(path, abort_event=abort_event)
 
 def _container_label(item: dict) -> str:
@@ -447,7 +446,7 @@ class QueueManager :
 
     def set_post_download_rules_provider(self, provider) -> None:
         """Register a zero-argument callable returning the user's list of
-        post-download rules (see core.post_rules). They run, in order, on
+        post-download rules (see core.media). They run, in order, on
         each finished non-private download before the post-download command."""
         self.post_download_rules_provider = provider
 
@@ -1835,7 +1834,7 @@ class QueueManager :
             return
 
         if success and item.get("file_path") and not item.pop("_verification_finished", False):
-            from core.media_verify import should_auto_verify
+            from core.media import should_auto_verify
             allowed, skip_reason = should_auto_verify(
                 self._current_verification_rules(), item["file_path"], item.get("file_size_bytes") or None,
             )
@@ -2053,7 +2052,7 @@ class QueueManager :
             self._try_start_next()
             return
 
-        from core.persistence import update_stats
+        from core.base import update_stats
         from core.utils import format_size
 
         try:
@@ -2358,7 +2357,7 @@ class QueueManager :
         provider = self.post_download_rules_provider
         if provider is not None:
             try:
-                from core.post_rules import normalize_rules
+                from core.media import normalize_rules
                 rules = normalize_rules(provider())
             except Exception as e:  # noqa: BLE001
                 self.log.emit(f"Post-download rules provider failed: {e}")
@@ -2366,7 +2365,7 @@ class QueueManager :
         if not rules or not file_path or self._shutting_down:
             self._maybe_run_post_download_command(item)
             return
-        from core.post_rules import run_rules
+        from core.media import run_rules
         title = item.get("title", "")
         run_in_background(
             run_rules, rules, file_path, item.get("website", ""), self._rules_abort,
@@ -3226,8 +3225,8 @@ class QueueManager :
         reserved_title = old.get("reserved_title")
         options = copy.deepcopy(old_options)
         if option_overrides:
-            # "Retry with..." (see core.error_actions): None deletes a key.
-            from core.error_actions import apply_overrides
+            # "Retry with..." (see core.utils): None deletes a key.
+            from core.utils import apply_overrides
             options = apply_overrides(options, copy.deepcopy(option_overrides))
         title = old["title"]
         folder = old.get("folder")
@@ -3745,3 +3744,297 @@ class QueueManager :
                 "(private items aren't saved to disk)."
             )
         return restored, skipped
+
+# ============================================================================
+# group_tracker - Playlist/group bookkeeping for QueueManager, split out so grouped-download
+# ============================================================================
+
+class GroupTracker:
+    def __init__(self, queue_items: Dict[str, Dict[str, Any]],
+                 cancel_item_fn: Callable[[str], None],
+                 remove_item_fn: Callable[[str], Optional[dict]]):
+        self._groups: Dict[str, Dict[str, Any]] = {}
+        self._queue_items = queue_items
+        self._cancel_item = cancel_item_fn
+        self._remove_item = remove_item_fn
+
+    def add_child(self, group_id: str, item_id: str, default_title: str) -> bool:
+        """Adds item_id under group_id, creating the group if needed.
+        Returns True if the group was just created (caller should emit
+        group_added), False if it already existed (group_changed)."""
+        group = self._groups.get(group_id)
+        is_new = group is None
+        if is_new:
+            group = {"title": default_title, "child_ids": []}
+            self._groups[group_id] = group
+        if item_id not in group["child_ids"]:
+            group["child_ids"].append(item_id)
+        return is_new
+
+    def remove_child(self, item_id: str, group_id: str) -> Optional[str]:
+        """Removes item_id from group_id. Returns "removed" if the group
+        is now empty and was deleted, "changed" if children remain, or
+        None if group_id isn't tracked."""
+        group = self._groups.get(group_id)
+        if not group:
+            return None
+        try:
+            group["child_ids"].remove(item_id)
+        except ValueError:
+            pass
+        if not group["child_ids"]:
+            self._groups.pop(group_id, None)
+            return "removed"
+        return "changed"
+
+    def get(self, group_id: str) -> Optional[dict]:
+        return self._groups.get(group_id)
+
+    def cancel_group(self, group_id: str) -> None:
+        """Cancel every non-terminal child of this group.
+
+        M9: previously only Downloading (via cancel) and Queued/Paused
+        (via remove) were handled - Verifying items and Failed items
+        with a pending auto-retry timer were silently skipped. Now every
+        non-terminal status is routed through cancel_item, which owns
+        the per-state dispatch (Downloading -> cancel_event, Verifying
+        -> abort event, Queued/Paused/Failed-with-retry-pending ->
+        remove + timer cleanup).
+
+        Iterating over a copy of child_ids is deliberate: cancel_item
+        for the remove-family states goes through QueueManager.remove_item,
+        which calls GroupTracker.remove_child and mutates this group's
+        child_ids (and, if it was the last child, pops the group). The
+        list(...) snapshot keeps the iteration valid through that."""
+        group = self._groups.get(group_id)
+        if not group:
+            return
+        for child_id in list(group["child_ids"]):
+            item = self._queue_items.get(child_id)
+            if not item:
+                continue
+            if item["status"] in ("Done", "Canceled"):
+                # Terminal - nothing to cancel.
+                continue
+            self._cancel_item(child_id)
+
+    def clear_finished(self, group_id: str) -> None:
+        group = self._groups.get(group_id)
+        if not group:
+            return
+        for child_id in list(group["child_ids"]):
+            item = self._queue_items.get(child_id)
+            if item and item["status"] in ("Done", "Failed", "Canceled"):
+                self._remove_item(child_id)
+
+    def remove_group(self, group_id: str) -> List[dict]:
+        group = self._groups.get(group_id)
+        if not group:
+            return []
+        removed = []
+        for child_id in list(group["child_ids"]):
+            snap = self._remove_item(child_id)
+            if snap:
+                removed.append(snap)
+        return removed
+
+    def summary(self, group_id: str) -> Optional[dict]:
+        group = self._groups.get(group_id)
+        if not group:
+            return None
+        statuses = [
+            self._queue_items[c]["status"] for c in group["child_ids"] if c in self._queue_items
+        ]
+        total = len(statuses)
+        if total == 0:
+            return None
+        done = statuses.count("Done")
+        # M25.3: a Verifying child has finished its bytes but is still
+        # actively being processed. The previous count only saw literal
+        # "Downloading", so a group whose remaining items were verifying
+        # folded into the `else` branch below and reported "Queued" —
+        # the most misleading tag, because it looks like the scheduler
+        # is stalling.
+        active = statuses.count("Downloading") + statuses.count("Verifying")
+        downloading = active
+        failed = statuses.count("Failed")
+        canceled = statuses.count("Canceled")
+        paused = statuses.count("Paused")
+        queued = statuses.count("Queued")
+        if done == total:
+            tag, status_text = "done", "Done"
+        elif downloading:
+            tag, status_text = "downloading", "Downloading"
+        elif paused:
+            tag, status_text = "paused", "Paused"
+        elif (failed or canceled) and not queued:
+            # Only "failed" once nothing is left waiting; a group with one
+            # failed child and others still queued is not finished.
+            tag, status_text = "failed", f"{done}/{total} done"
+        else:
+            tag, status_text = "queued", "Queued"
+
+        pct = (done / total) * 100
+        etas = [
+            self._queue_items[c].get("eta") for c in group["child_ids"]
+            if c in self._queue_items and self._queue_items[c]["status"] == "Downloading"
+            and isinstance(self._queue_items[c].get("eta"), (int, float))
+        ]
+        return {
+            "title": group["title"], "total": total, "done": done, "failed": failed + canceled,
+            "tag": tag, "status_text": status_text, "pct": pct,
+            "max_eta": max(etas) if etas else None, "child_ids": list(group["child_ids"]),
+        }
+
+# ============================================================================
+# download_job - DownloadJob: the thing the UI actually edits, instead of threading a
+# ============================================================================
+
+@dataclass
+class DownloadJob:
+    url: str
+    options: dict
+    title: str
+    folder: str
+    website: str = "Unknown"
+    reserved_folder: Optional[str] = None
+    reserved_title: Optional[str] = None
+    private: bool = False
+    group_id: Optional[str] = None
+    group_title: Optional[str] = None
+    video_id: Optional[str] = None
+    download_settings: Optional[dict] = None
+    retry_policy: Optional[dict] = None
+    estimated_size_bytes: Optional[int] = None
+
+    def enqueue_with(self, queue_manager, auto_start: bool = True):
+        """Hands this job to QueueManager.enqueue() using its existing
+        keyword-argument signature - the one place a DownloadJob's
+        fields get unpacked back into that call.
+
+        L21: `auto_start` is forwarded so bulk enqueue paths can suppress
+        the per-item scheduler kick and call _try_start_next() once at
+        the end. Without this, a 300-video playlist ran _try_start_next
+        (O(n) each) 300 times, which is O(n²) and made the UI stall for
+        several seconds on large playlists."""
+        kwargs = dict(
+            website=self.website,
+            reserved_folder=self.reserved_folder,
+            reserved_title=self.reserved_title,
+            private=self.private,
+            video_id=self.video_id,
+            download_settings=self.download_settings,
+            retry_policy=self.retry_policy,
+            estimated_size_bytes=self.estimated_size_bytes,
+            auto_start=auto_start,
+        )
+        if self.group_id:
+            kwargs["group_id"] = self.group_id
+        if self.group_title:
+            kwargs["group_title"] = self.group_title
+        return queue_manager.enqueue(self.url, self.options, self.title, self.folder, **kwargs)
+
+# ============================================================================
+# job_files - Export/import batch job files.
+# ============================================================================
+
+JOB_FILE_SCHEMA_VERSION = 1
+
+
+def export_job_file(path: str,
+                     urls: List[str],
+                     panel_settings: Dict) -> Tuple[bool, str]:
+    """Write a job file. Returns (ok, message)."""
+    if not urls:
+        return False, "No URLs to export."
+    payload = {
+        "schema_version": JOB_FILE_SCHEMA_VERSION,
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "options": _scrub_download_settings(panel_settings),
+        "jobs": [{"url": u, "title": ""} for u in urls],
+    }
+    try:
+        # V10: temp file + replace, so a crash mid-write can't leave a
+        # truncated job file.
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp_path, path)
+    except (OSError, TypeError, ValueError) as e:
+        return False, f"Could not write job file: {e}"
+    return True, f"Wrote {len(urls)} job(s) to {path}"
+
+
+MAX_JOB_FILE_BYTES = 5 * 1024 * 1024
+
+
+def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
+    """Read a job file.
+
+    Returns (ok, message, payload).
+    payload has keys: options (dict), jobs (list of {"url", "title"}).
+    """
+    try:
+        # V10: a job file is a few KB; refuse anything absurd instead of
+        # loading it into memory.
+        if os.path.getsize(path) > MAX_JOB_FILE_BYTES:
+            return False, "Job file is too large.", None
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        return False, f"Could not read job file: {e}", None
+
+    if not isinstance(raw, dict):
+        return False, "Job file must be a JSON object.", None
+
+    version = raw.get("schema_version")
+    if not isinstance(version, int) or version > JOB_FILE_SCHEMA_VERSION:
+        return False, (
+            f"Job file has unsupported schema_version {version!r} "
+            f"(this build understands up to {JOB_FILE_SCHEMA_VERSION})."
+        ), None
+
+    jobs_in = raw.get("jobs") or []
+    if not isinstance(jobs_in, list):
+        return False, "Job file has malformed 'jobs' field.", None
+
+    clean_jobs = []
+    for entry in jobs_in:
+        if not isinstance(entry, dict):
+            continue
+        url = str(entry.get("url", "") or "").strip()
+        if not url:
+            continue
+        clean_jobs.append({
+            "url": url,
+            "title": str(entry.get("title", "") or ""),
+        })
+    if not clean_jobs:
+        return False, "Job file contains no usable URLs.", None
+
+    options = raw.get("options")
+    if not isinstance(options, dict):
+        options = {}
+
+    return True, f"{len(clean_jobs)} job(s) loaded.", {
+        "options": options,
+        "jobs": clean_jobs,
+    }
+
+# ============================================================================
+# output_paths - Collision-free output paths for batch processing (audio and video dialogs).
+# ============================================================================
+
+def unique_output_path(folder, source_name: str, used: MutableSet[str]) -> Path:
+    """Return ``folder/source_name`` or the first ``stem_N.ext`` that is free.
+
+    `used` is the set of lower-cased names already assigned in this batch; the
+    chosen name is added to it."""
+    name = Path(source_name)
+    candidate = Path(folder) / name.name
+    counter = 1
+    while candidate.name.lower() in used or candidate.exists():
+        candidate = Path(folder) / f"{name.stem}_{counter}{name.suffix}"
+        counter += 1
+    used.add(candidate.name.lower())
+    return candidate

@@ -75,11 +75,11 @@ install_quiet_qt_handler()
 # Import paths (shared by every test)
 #
 # The app imports in two styles: UI siblings flat (`import motion`) and the
-# rest as packages (`core.utils`, `ui.qt_bridge`). A test may use either style
+# rest as packages (`core.utils`, `ui.tools`). A test may use either style
 # for UI modules. This block makes that safe:
 #   * src/ and src/ui/ are on sys.path, so both styles resolve;
 #   * `ui.<name>` is aliased to the very same module object as `<name>`, so
-#     `ui.motion.reset_cache()` resets the module the widgets actually use and
+#     `ui.kit.reset_cache()` resets the module the widgets actually use and
 #     there is never a second copy of a module (two themes, two schedulers...).
 # ---------------------------------------------------------------------------
 

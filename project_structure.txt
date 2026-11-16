@@ -1,6 +1,6 @@
 ﻿+-- .github
 |   +-- workflows
-|   |   +-- tests.yml
+|       +-- tests.yml
 +-- .vscode
 |   +-- launch.json
 |   +-- settings.json
@@ -13,102 +13,50 @@
 |   |   +-- JetBrainsMono-Medium.ttf
 |   |   +-- JetBrainsMono-Regular.ttf
 |   +-- ICON.ico
++-- docs
+|   +-- API.md
+|   +-- BROWSER_EXTENSION.md
++-- extension
+|   +-- icons
+|   |   +-- icon128.png
+|   |   +-- icon16.png
+|   |   +-- icon48.png
+|   +-- background.js
+|   +-- content.js
+|   +-- manifest.json
+|   +-- popup.html
+|   +-- popup.js
 +-- packaging
 |   +-- build.spec
 |   +-- installer.iss
 +-- src
+|   +-- application
+|   +-- bridge
 |   +-- core
-|   |   +-- audio_processing.py
-|   |   +-- bandwidth_schedule.py
-|   |   +-- cli.py
-|   |   +-- command_search.py
-|   |   +-- comprehensive_export.py
-|   |   +-- constants.py
-|   |   +-- design_tokens.py
-|   |   +-- diagnostics_bundle.py
-|   |   +-- download_job.py
-|   |   +-- download_service.py
-|   |   +-- dynamic_color.py
-|   |   +-- error_actions.py
-|   |   +-- error_display.py
-|   |   +-- events.py
-|   |   +-- filename_preview.py
-|   |   +-- format_choice.py
-|   |   +-- group_tracker.py
-|   |   +-- i18n.py
-|   |   +-- job_files.py
-|   |   +-- library.py
-|   |   +-- library_thumbs.py
-|   |   +-- media_duplicates.py
-|   |   +-- media_metadata.py
-|   |   +-- media_probe.py
-|   |   +-- media_verify.py
-|   |   +-- output_paths.py
-|   |   +-- persistence.py
-|   |   +-- playlist_selection.py
-|   |   +-- post_rules.py
-|   |   +-- pyenv.py
+|   |   +-- base.py
+|   |   +-- integration.py
+|   |   +-- media.py
 |   |   +-- queue_manager.py
-|   |   +-- queue_report.py
-|   |   +-- raw_options.py
-|   |   +-- scheduler.py
-|   |   +-- site_profiles.py
-|   |   +-- stats_analytics.py
-|   |   +-- subscriptions.py
-|   |   +-- timer.py
-|   |   +-- url_ops.py
+|   |   +-- services.py
 |   |   +-- utils.py
-|   |   +-- video_processing.py
-|   |   +-- workers.py
 |   +-- ui
-|   |   +-- accessibility.py
-|   |   +-- advanced_options_dialog.py
-|   |   +-- appearance.py
-|   |   +-- audio_processing_dialog.py
-|   |   +-- browser_login.py
-|   |   +-- card_nav.py
-|   |   +-- command_palette.py
-|   |   +-- dialogs.py
-|   |   +-- fonts.py
-|   |   +-- format_dialog.py
-|   |   +-- history_card.py
-|   |   +-- history_widget.py
-|   |   +-- i18n_qt.py
-|   |   +-- icons.py
-|   |   +-- kit_base.py
-|   |   +-- kit_widgets.py
-|   |   +-- library_dialogs.py
-|   |   +-- link_card.py
-|   |   +-- link_info_dialog.py
-|   |   +-- main.py
-|   |   +-- media_tools_dialog.py
-|   |   +-- motion.py
-|   |   +-- onboarding.py
-|   |   +-- options_panel.py
-|   |   +-- playlist_page.py
-|   |   +-- post_rules_dialog.py
-|   |   +-- qt_bridge.py
-|   |   +-- queue_widget.py
-|   |   +-- sidebar_nav.py
-|   |   +-- simple_panel.py
-|   |   +-- stats_charts.py
-|   |   +-- stats_dashboard.py
-|   |   +-- status_widgets.py
-|   |   +-- subscriptions_dialog.py
-|   |   +-- surfaces.py
-|   |   +-- theme.py
-|   |   +-- ui_gallery.py
-|   |   +-- ui_kit.py
-|   |   +-- ui_screenshot.py
-|   |   +-- update_checker.py
-|   |   +-- url_drop_text_edit.py
-|   |   +-- video_processing_dialog.py
-|   |   +-- video_tab.py
+|       +-- dialogs.py
+|       +-- kit.py
+|       +-- lists.py
+|       +-- main.py
+|       +-- main_parts.py
+|       +-- panels.py
+|       +-- tools.py
 +-- tests
+|   +-- _dl_tmp
 |   +-- _qt_test_setup.py
+|   +-- test_api_and_mcp.py
+|   +-- test_browser_integration.py
 |   +-- test_cli_and_raw_options.py
 |   +-- test_core_persistence_and_stats.py
 |   +-- test_core_queue_and_timers.py
+|   +-- test_direct_download.py
+|   +-- test_direct_queue.py
 |   +-- test_main_window.py
 |   +-- test_media_processing.py
 |   +-- test_navigation_and_dialogs.py
@@ -119,5 +67,7 @@
 +-- .gitignore
 +-- Changelog.md
 +-- LICENSE
++-- project_structure.txt
 +-- README.md
 +-- requirements.txt
++-- ROADMAP.md

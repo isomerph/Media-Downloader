@@ -24,12 +24,12 @@ Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host 
 
 ## MCP (AI assistants)
 
-`python src/core/mcp_server.py` speaks MCP over stdio and forwards to this API (the app must be running with the API
+`python src/core/integration.py mcp` speaks MCP over stdio and forwards to this API (the app must be running with the API
 on). It reads the token from the app's data folder, or from `MDU_API_TOKEN`; `MDU_API_URL` / `MDU_API_PORT` override the
 address.
 
 ```json
-{"mcpServers": {"media-downloader": {"command": "python", "args": ["C:/path/to/src/core/mcp_server.py"]}}}
+{"mcpServers": {"media-downloader": {"command": "python", "args": ["C:/path/to/src/core/integration.py", "mcp"]}}}
 ```
 
 Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,

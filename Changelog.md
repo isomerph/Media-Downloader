@@ -52,6 +52,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🧱 Source consolidation (94 modules to 13, no behaviour change)
+
+- 🔄 `src/core` is now 6 modules (`base`, `utils`, `media`, `queue_manager`, `services`, `integration`) and `src/ui` is 8 (`kit`, `lists`, `dialogs`, `panels`, `tools`, `main`, `main_parts`, plus the entry point), each a few thousand lines with banner comments marking the old module boundaries. See the table in README.md.
+- 🔄 `main.py` (8,700 lines) is split into `main.py` and `main_parts.py` (a mixin class plus the update checker). Methods that tests patch by name stay in `main.py`.
+- 🔄 The MCP server now starts with `python src/core/integration.py mcp` (was `core/mcp_server.py`); update your MCP client config. The browser native host is unchanged (`main.py --native-host`).
+- 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
+- 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
+
 ### ⬇️ Direct files in the queue (engine stage 2)
 
 - ✨ Plain files (archives, installers, disk images, documents) now download through our own segmented engine as a normal queue item: progress, pause/resume, cancel, retry, history, speed limit and per-domain cap all work like any other download. New `core/direct_worker.py` has the same interface as the yt-dlp worker, so `QueueManager` starts either kind.

@@ -1,11 +1,9 @@
-"""
-Pure utility functions - formatting, validation, yt-dlp helpers.
+"""Utils: utils, url_ops, filename_preview, error_display, error_actions, command_search, link_router.
 
-None of this module imports any UI toolkit. It is usable as-is from
-either the old Tkinter app or the new PySide6 app, which is why it
-ports over unchanged.
-"""
+Merged from separate modules; each section keeps its original name in the banner."""
 
+import ipaddress
+import locale
 import logging
 import os
 import platform
@@ -14,29 +12,33 @@ import shutil
 import socket
 import subprocess
 import sys
-import urllib.error
-import locale
 import threading
+import urllib.error
 import urllib.request
-import ipaddress
-from collections import OrderedDict
-from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse, parse_qs, parse_qsl, urlencode
-
 import yt_dlp
-
-from core.constants import (
-    ERROR_CATEGORIES, VIDEO_QUALITY_PRESETS, APP_UPDATE_REPO,
-    PRIVATE_DOWNLOAD_DIR_NAME,
-    AUDIO_FORMAT_CODEC, AUDIO_FORMATS_WITH_BITRATE, AUDIO_FORMAT_FAMILY,
-    VCODEC_SELECTOR_PREFIX, ACODEC_SELECTOR_PREFIX,
-    # H16: centralised placeholder detection for APP_UPDATE_REPO - see
-    # constants.app_update_repo_is_placeholder's docstring for why the
-    # "is this the shipped placeholder?" question was moved out of this
-    # module and next to the constant itself.
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlparse
+from core.base import (
+    ACODEC_SELECTOR_PREFIX,
+    APP_UPDATE_REPO,
     app_update_repo_is_placeholder,
+    AUDIO_FORMAT_CODEC,
+    AUDIO_FORMAT_FAMILY,
+    AUDIO_FORMATS_WITH_BITRATE,
+    ERROR_CATEGORIES,
+    PRIVATE_DOWNLOAD_DIR_NAME,
+    tr,
+    VCODEC_SELECTOR_PREFIX,
+    VIDEO_QUALITY_PRESETS,
 )
+
+
+# ============================================================================
+# utils - Pure utility functions - formatting, validation, yt-dlp helpers.
+# ============================================================================
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
@@ -724,7 +726,7 @@ def open_file(path: str) -> None:
     Only extensions on SAFE_TO_OPEN_EXTENSIONS are opened with their
     default handler; everything else falls back to reveal_file, which
     only ever opens the containing folder."""
-    from core.constants import SAFE_TO_OPEN_EXTENSIONS
+    from core.base import SAFE_TO_OPEN_EXTENSIONS
 
     path = (path or "").strip()
     if not path or not os.path.isfile(path):
@@ -2358,7 +2360,7 @@ def check_yt_dlp() -> tuple:
     will silently fail on newer site layouts. Catching that here
     gives the user an actionable error ("update yt-dlp") instead of
     a Failed row on every download until they figure it out."""
-    from core.constants import MIN_YTDLP_VERSION
+    from core.base import MIN_YTDLP_VERSION
     try:
         version_str = getattr(yt_dlp.version, "__version__", None) or ""
         if not version_str:
@@ -2395,7 +2397,7 @@ def check_ffmpeg() -> tuple:
     """Item 54: verify FFmpeg is present AND meets the minimum major
     version. Older FFmpeg (< 5.0) is missing filters the app depends
     on for HDR tone-mapping and two-pass loudnorm."""
-    from core.constants import MIN_FFMPEG_MAJOR_VERSION
+    from core.base import MIN_FFMPEG_MAJOR_VERSION
     bundled = find_bundled_ffmpeg()
     path = bundled or shutil.which("ffmpeg")
     if not path:
@@ -2693,14 +2695,6 @@ def format_duration(seconds) -> str:
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
-
-def format_count(n) -> str:
-    if n is None:
-        return "Unknown"
-    try:
-        return f"{int(n):,}"
-    except (ValueError, TypeError):
-        return str(n)
 
 def format_count(n) -> str:
     if n is None:
@@ -3541,7 +3535,7 @@ def available_vcodec_labels(formats: list) -> list:
     """Distinct simplified video-codec labels present, in a fixed
     sensible order (VCODEC_LABELS) rather than whatever order the
     formats happened to list them in."""
-    from core.constants import VCODEC_LABELS
+    from core.base import VCODEC_LABELS
     present = {simplify_vcodec(f.get("vcodec")) for f in formats if f.get("vcodec") not in (None, "none")}
     return [label for label in VCODEC_LABELS if label in present]
 
@@ -3549,7 +3543,7 @@ def available_vcodec_labels(formats: list) -> list:
 def available_acodec_labels(formats: list) -> list:
     """Distinct simplified audio-codec labels present among a video's
     audio-bearing formats (video+audio combined, or audio-only)."""
-    from core.constants import ACODEC_LABELS
+    from core.base import ACODEC_LABELS
     present = set()
     for f in formats:
         family = source_audio_family(f)
@@ -4317,3 +4311,444 @@ def site_support_hint(url: str, error_message: str) -> str:
                 f"Sites to check whether the site is supported at all."
             )
     return hint
+
+# ============================================================================
+# url_ops - Pure URL helpers extracted from main.py. No Qt.
+# ============================================================================
+
+def extract_url_candidates(text: str) -> List[str]:
+    """Extract unique valid URLs from a raw text blob. Matches the
+    body of main.DownloaderWindow._extract_url_candidates exactly -
+    extract, then rescue any line that is itself a valid URL, then
+    dedupe on the normalized form."""
+    candidates = extract_urls_from_text(text)
+    for line in (text or "").splitlines():
+        raw = line.strip().strip("{}[]()<>\"'")
+        valid, checked = validate_url(raw)
+        if valid:
+            candidates.append(checked)
+    unique: List[str] = []
+    seen = set()
+    for url in candidates:
+        key = normalize_url(url)
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(url)
+    return unique
+
+
+def url_allowed(url: str, rules: dict) -> bool:
+    """True if `url` passes the allow/block rules. `rules` is the
+    dict shape returned by persistence.load_url_rules()."""
+    allow = (rules or {}).get("allowlist", [])
+    block = (rules or {}).get("blocklist", [])
+    return url_matches_host_rules(url, allow, block)
+
+
+def filter_by_rules(urls: Iterable[str], rules: dict) -> List[str]:
+    """Keep only the URLs that pass the rules."""
+    return [u for u in urls if url_allowed(u, rules)]
+
+
+def clean_url_list(text: str, rules: dict) -> dict:
+    """Clean a raw URL blob for the Download page's "Clean URL List"
+    action. Returns:
+
+        {
+            "kept":              list[str]     # normalized, deduped, allowed
+            "total_candidates":  int           # before any filtering
+            "blocked":           int           # invalid or rule-blocked
+            "removed":           int           # total_candidates - len(kept)
+        }
+
+    Matches main._clean_url_list's semantics precisely, including the
+    distinction between "blocked" (rule/validation failure) and
+    "removed" (blocked plus duplicates)."""
+    candidates = extract_url_candidates(text)
+    unique: List[str] = []
+    seen = set()
+    blocked = 0
+    for url in candidates:
+        ok, checked = validate_url(url)
+        if not ok or not url_allowed(checked, rules):
+            blocked += 1
+            continue
+        normalized = normalize_url(checked)
+        if normalized not in seen:
+            seen.add(normalized)
+            unique.append(normalized)
+    return {
+        "kept": unique,
+        "total_candidates": len(candidates),
+        "blocked": blocked,
+        "removed": len(candidates) - len(unique),
+    }
+
+# ============================================================================
+# filename_preview - Live preview of a yt-dlp output template, for the filename option.
+# ============================================================================
+
+SAMPLE_INFO: Dict[str, object] = {
+    "id": "dQw4w9WgXcQ",
+    "title": "Sample Video: Part 1",
+    "ext": "mp4",
+    "uploader": "Sample Channel",
+    "channel": "Sample Channel",
+    "upload_date": "20260131",
+    "playlist": "Sample Playlist",
+    "playlist_title": "Sample Playlist",
+    "playlist_index": 3,
+    "n_entries": 12,
+    "height": 1080,
+    "width": 1920,
+    "resolution": "1920x1080",
+    "fps": 30,
+    "vcodec": "avc1",
+    "acodec": "mp4a",
+    "extractor": "youtube",
+    "extractor_key": "Youtube",
+    "duration": 212,
+    "epoch": 1769817600,
+}
+
+# (field, short description) offered as one-click insertions.
+TOKENS: List[Tuple[str, str]] = [
+    ("title", "Title"),
+    ("uploader", "Channel / uploader"),
+    ("upload_date", "Upload date (YYYYMMDD)"),
+    ("id", "Video ID"),
+    ("resolution", "Resolution"),
+    ("height", "Height (p)"),
+    ("playlist_index", "Playlist position"),
+    ("playlist_title", "Playlist title"),
+    ("extractor", "Site"),
+    ("ext", "File extension"),
+]
+
+
+def token_text(field: str) -> str:
+    """The template text to insert for ``field``."""
+    if field == "playlist_index":
+        return "%(playlist_index)03d"
+    return f"%({field})s"
+
+
+def preview_filename(template: str, info: Optional[dict] = None) -> Tuple[Optional[str], List[str]]:
+    """Return ``(example file name or None, warnings)``.
+
+    ``None`` means the template is unusable (the warnings say why). Warnings
+    are plain English; the UI shows them under the preview.
+    """
+    template = (template or "").strip()
+    if not template:
+        return None, ["Enter a template, for example %(title)s.%(ext)s"]
+    warnings: List[str] = []
+    data = dict(SAMPLE_INFO)
+    data.update(info or {})
+    try:
+        import yt_dlp
+        # Never let yt-dlp print its own error: capture and report.
+        class _Quiet:
+            def debug(self, msg): pass
+            def warning(self, msg): pass
+            def error(self, msg): warnings.append(str(msg))
+        ydl = yt_dlp.YoutubeDL({
+            "outtmpl": template, "quiet": True, "no_warnings": True,
+            "logger": _Quiet(),
+        })
+        name = ydl.prepare_filename(data)
+    except Exception as error:  # noqa: BLE001
+        text = str(error).replace("ERROR: ", "")
+        return None, [f"This template isn't valid: {text}"]
+    if not name:
+        return None, ["This template produces an empty name."]
+    if "%(ext)s" not in template and not re.search(r"\.\w{2,4}$", name):
+        warnings.append(
+            "No %(ext)s in the template, so files will be saved without an extension."
+        )
+    known = {k for k in data}
+    for field in re.findall(r"%\(([A-Za-z_][\w]*)", template):
+        if field not in known:
+            warnings.append(
+                f"%({field})s isn't a field this preview knows; it may be empty (NA) "
+                "for some videos."
+            )
+    if "/" in name or "\\" in name:
+        warnings.append("The / in the template creates subfolders.")
+    return name, warnings
+
+# ============================================================================
+# error_display - Translations for the error categories utils.categorize_error() returns.
+# ============================================================================
+
+def translated_error_text(error_info: dict) -> tuple:
+    """(title, suggestion) for an error_info dict from categorize_error().
+    Falls back to error_info's own English text for "unknown" or any
+    category id not listed below."""
+    translations = {
+        "unsupported": (
+            tr("Unsupported URL", "ErrorCategories"),
+            tr("This site or URL format is not supported by yt-dlp.", "ErrorCategories"),
+        ),
+        "network": (
+            tr("Network Error", "ErrorCategories"),
+            tr("Check your internet connection and try again.", "ErrorCategories"),
+        ),
+        "login": (
+            tr("Login Required", "ErrorCategories"),
+            tr("This content requires authentication. Try providing cookies.", "ErrorCategories"),
+        ),
+        "unavailable": (
+            tr("Video Unavailable", "ErrorCategories"),
+            tr("This video has been removed or is no longer available.", "ErrorCategories"),
+        ),
+        "region": (
+            tr("Region Restricted", "ErrorCategories"),
+            tr("This content is not available in your region. A VPN may help.", "ErrorCategories"),
+        ),
+        "ffmpeg": (
+            tr("FFmpeg Error", "ErrorCategories"),
+            tr("FFmpeg is missing or failed. Check the Dependencies dialog.", "ErrorCategories"),
+        ),
+        "extraction": (
+            tr("Extraction Error", "ErrorCategories"),
+            tr("Failed to extract video info. The site may have changed.", "ErrorCategories"),
+        ),
+        "disk": (
+            tr("Disk Error", "ErrorCategories"),
+            tr("Check disk space and permissions for the download folder.", "ErrorCategories"),
+        ),
+
+        "verification": (
+            tr("Verification Failed", "ErrorCategories"),
+            tr(
+                "The downloaded file failed the post-download decode check. "
+                "The source may be corrupt, or the download may have been "
+                "truncated.", "ErrorCategories",
+            ),
+        ),
+
+        # Item 8: stalled-download category.
+        "stalled": (
+            tr("Download Stalled", "ErrorCategories"),
+            tr(
+                "The download stopped making progress for too long. "
+                "Retrying usually resolves a stalled connection - "
+                "partial data is kept so the retry resumes where it "
+                "left off.", "ErrorCategories",
+            ),
+        ),
+
+        "unknown": (
+            tr("Unknown Error", "ErrorCategories"),
+            tr("An unexpected error occurred. Check the log for details.", "ErrorCategories"),
+        ),
+    }
+    translated = translations.get(error_info.get("category", ""))
+    if translated:
+        return translated
+    # BUG-51: categories without a translation entry (timeout, rate_limit,
+    # http, fragment, drm, age_restricted, expired_url, postprocessing)
+    # used to come back as an empty title, giving "Failed: " in History.
+    title = error_info.get("title") or ""
+    suggestion = error_info.get("suggestion") or ""
+    if not title:
+        from core.base import ERROR_CATEGORIES
+        entry = ERROR_CATEGORIES.get(error_info.get("category", ""), {})
+        title = entry.get("title", "")
+        suggestion = suggestion or entry.get("suggestion", "")
+    return title, suggestion
+
+
+def translated_error_title(category: str, fallback_title: str = "") -> str:
+    """Just the title, for call sites (history_widget.py) that only
+    stored the category id, not the full error_info dict."""
+    title, _ = translated_error_text({"category": category, "title": fallback_title, "suggestion": ""})
+    return title
+
+# ============================================================================
+# error_actions - What the app can offer to do about a failed download.
+# ============================================================================
+
+# category id (constants.ERROR_CATEGORIES) -> ordered fix actions
+_FIX_ACTIONS: Dict[str, List[Tuple[str, str]]] = {
+    "login": [("login", "Log in / add cookies")],
+    "age_restricted": [("login", "Log in / add cookies")],
+    "extraction": [("update_ytdlp", "Update yt-dlp")],
+    "http": [("update_ytdlp", "Update yt-dlp")],
+    "fragment": [("update_ytdlp", "Update yt-dlp")],
+    "unknown": [("update_ytdlp", "Update yt-dlp")],
+    "ffmpeg": [("diagnostics", "Open Diagnostics Center")],
+    "postprocessing": [("diagnostics", "Open Diagnostics Center")],
+    "disk": [("open_folder", "Open download folder")],
+    "expired_url": [("open_url", "Open page in browser")],
+}
+
+# Option keys that carry a cookie source; replaced as a set.
+_COOKIE_KEYS = ("cookiefile", "cookiesfrombrowser")
+
+RETRY_KINDS = ("best_quality", "audio_only", "no_proxy", "cookies")
+
+
+def fix_actions_for(category: str) -> List[Tuple[str, str]]:
+    return list(_FIX_ACTIONS.get(category or "", []))
+
+
+def retry_overrides(kind: str, options: Optional[dict] = None,
+                    cookie_profile: Optional[dict] = None) -> Optional[dict]:
+    """Option changes for a "Retry with..." choice, or None when the
+    choice doesn't apply (unknown kind, no proxy to drop, empty profile)."""
+    options = options or {}
+    if kind == "best_quality":
+        return {"format": "bestvideo*+bestaudio/best", "format_sort": None}
+    if kind == "audio_only":
+        return {"format": "bestaudio/best", "format_sort": None}
+    if kind == "no_proxy":
+        return {"proxy": ""} if options.get("proxy") else None
+    if kind == "cookies":
+        fresh = cookie_options_from_profile(cookie_profile or {})
+        if not fresh:
+            return None
+        changes = {key: None for key in _COOKIE_KEYS}
+        changes.update(fresh)
+        return changes
+    return None
+
+
+def apply_overrides(options: dict, overrides: Optional[dict]) -> dict:
+    """Return a copy of ``options`` with ``overrides`` applied
+    (``None`` values delete the key)."""
+    result = dict(options or {})
+    for key, value in (overrides or {}).items():
+        if value is None:
+            result.pop(key, None)
+        else:
+            result[key] = value
+    return result
+
+# ============================================================================
+# command_search - Command palette ranking (Part 6). Qt-free.
+# ============================================================================
+
+@dataclass
+class Command:
+    id: str
+    title: str
+    group: str = ""
+    keywords: Tuple[str, ...] = ()
+    shortcut: str = ""
+    icon: str = ""
+    run: Optional[Callable[[], None]] = field(default=None, compare=False, repr=False)
+    enabled: Callable[[], bool] = field(default=lambda: True, compare=False, repr=False)
+
+
+def _subsequence(needle: str, text: str) -> Optional[int]:
+    """Spread of an in-order letter match (smaller = tighter), None if absent."""
+    pos = -1
+    first = -1
+    for ch in needle:
+        pos = text.find(ch, pos + 1)
+        if pos < 0:
+            return None
+        if first < 0:
+            first = pos
+    return pos - first - len(needle) + 1
+
+
+def score_text(query: str, text: str) -> float:
+    q, t = query.casefold().strip(), text.casefold()
+    if not q:
+        return 0.0
+    if t == q:
+        return 100.0
+    if t.startswith(q):
+        return 90.0 - min(len(t) - len(q), 20) * 0.1
+    words = t.replace("-", " ").replace("/", " ").split()
+    if any(w.startswith(q) for w in words):
+        return 80.0
+    if q in t:
+        return 65.0 - min(t.find(q), 20) * 0.2
+    if all(w in t for w in q.split()) and " " in q:
+        return 60.0
+    spread = _subsequence(q.replace(" ", ""), t)
+    if spread is not None and len(q) >= 2:
+        return max(20.0, 45.0 - spread)
+    return 0.0
+
+
+def command_score(query: str, command: Command) -> float:
+    best = score_text(query, command.title)
+    for word in command.keywords:
+        best = max(best, score_text(query, word) * 0.9)
+    if command.group:
+        best = max(best, score_text(query, command.group) * 0.5)
+    return best
+
+
+def rank(commands: Iterable[Command], query: str, recent: Sequence[str] = ()) -> List[Command]:
+    available = []
+    for c in commands:
+        try:
+            if c.enabled():
+                available.append(c)
+        except Exception:
+            continue
+    query = (query or "").strip()
+    order = {cid: i for i, cid in enumerate(recent)}
+    if not query:
+        return sorted(available, key=lambda c: (order.get(c.id, 10 ** 6), c.group, c.title.casefold()))
+    scored = [(command_score(query, c), c) for c in available]
+    scored = [(s, c) for s, c in scored if s > 0]
+    scored.sort(key=lambda sc: (-sc[0], order.get(sc[1].id, 10 ** 6), sc[1].title.casefold()))
+    return [c for _, c in scored]
+
+# ============================================================================
+# link_router - Decide whether a pasted link is a media page (yt-dlp) or a plain file.
+# ============================================================================
+
+MEDIA = "media"
+DIRECT = "direct"
+
+DIRECT_EXTENSIONS = frozenset({
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst",
+    ".iso", ".img", ".dmg", ".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl",
+    ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
+    ".bin", ".dat", ".torrent",
+})
+
+
+def _yt_dlp_site(url: str) -> bool:
+    """True when a non-generic yt-dlp extractor claims this URL."""
+    try:
+        from yt_dlp.extractor import gen_extractor_classes
+    except Exception:  # noqa: BLE001 - yt-dlp missing or reorganised: treat as unknown
+        return False
+    for ie in gen_extractor_classes():
+        if ie.IE_NAME == "generic" or ie.ie_key() == "Generic":
+            continue
+        try:
+            if ie.suitable(url):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
+def file_extension(url: str) -> str:
+    path = unquote(urlparse(url).path or "")
+    name = path.rsplit("/", 1)[-1]
+    return ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
+
+
+def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None) -> str:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return MEDIA
+    if file_extension(url) not in DIRECT_EXTENSIONS:
+        return MEDIA
+    return MEDIA if (is_media_site or _yt_dlp_site)(url) else DIRECT
+
+
+def direct_filename(url: str) -> str:
+    name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
+    return name or urlparse(url).netloc or "download"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from core import direct_download as dd
+from core import services as dd
 
 DATA = os.urandom(5 * 1024 * 1024 + 123)
 SHA = hashlib.sha256(DATA).hexdigest()

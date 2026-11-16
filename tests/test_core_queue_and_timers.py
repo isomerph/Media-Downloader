@@ -21,8 +21,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 import io
 import threading
 import time
@@ -32,7 +32,7 @@ import logging
 import re
 from unittest.mock import MagicMock, patch
 import stat
-import motion
+import kit as motion
 
 app = None
 
@@ -48,7 +48,7 @@ def setUpModule():
 class VerifyingRestoreTests(unittest.TestCase):
     def test_verifying_item_is_restored_as_queued(self):
         from core.queue_manager import QueueManager
-        from core.scheduler import SynchronousScheduler
+        from core.base import SynchronousScheduler
         manager = QueueManager(scheduler=SynchronousScheduler())
         self.addCleanup(manager.shutdown, 200)
         state = {"version": 1, "timestamp": 0, "pending_ids": [], "skipped_private": 0, "items": {
@@ -68,7 +68,7 @@ class SaveStateTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
         import main
         patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -81,13 +81,13 @@ class SaveStateTests(unittest.TestCase):
         win = main.DownloaderWindow()
         win._force_exit = True
         with patch.object(win, "_should_hide_to_tray", return_value=False), \
-                patch("core.persistence.mark_session_clean") as mark:
+                patch("core.base.mark_session_clean") as mark:
             win.closeEvent(QCloseEvent())
         return mark
 
     def test_save_state_reports_failure(self):
         from core.queue_manager import QueueManager
-        from core.scheduler import SynchronousScheduler
+        from core.base import SynchronousScheduler
         m = QueueManager(scheduler=SynchronousScheduler())
         with patch("core.queue_manager.save_queue_state", return_value=False):
             self.assertFalse(m.save_state())
@@ -101,8 +101,8 @@ class TimerAndJobTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_oneshot_fires_once(self):
-        from core.timer import OneShotTimer
-        from core.scheduler import SynchronousScheduler
+        from core.base import OneShotTimer
+        from core.base import SynchronousScheduler
         hits = []
         t = OneShotTimer(0.15, lambda: hits.append(1), SynchronousScheduler())
         t.start(); t.start()
@@ -118,14 +118,14 @@ class TimerAndJobTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_timer_errors_are_logged(self):
-        from core.timer import OneShotTimer
-        from core.scheduler import SynchronousScheduler
+        from core.base import OneShotTimer
+        from core.base import SynchronousScheduler
         t = OneShotTimer(0.01, lambda: 1 / 0, SynchronousScheduler())
-        with self.assertLogs("core.timer", "ERROR"):
+        with self.assertLogs("core.base", "ERROR"):
             t.start(); time.sleep(0.2)
 
     def test_job_files(self):
-        from core import job_files as jf
+        from core import queue_manager as jf
         path = str(self.dir / "j.json")
         ok, _ = jf.export_job_file(path, ["https://a/b"], {"panel": {"proxy": "x"}})
         self.assertTrue(ok and not os.path.exists(path + ".tmp"))
@@ -136,15 +136,15 @@ class TimerAndJobTests(unittest.TestCase):
         self.assertFalse(ok); self.assertIn("too large", msg)
 
     def test_latent_guards(self):
-        from core import format_choice as fc, group_tracker as gt
+        from core import media as fc, queue_manager as gt
         self.assertFalse(fc._fits([], None, "not-a-container"))
         g = gt.GroupTracker({}, MagicMock(), MagicMock())
         g.add_child("g1", "a", "T"); g.add_child("g1", "a", "T")
         self.assertEqual(g._groups["g1"]["child_ids"], ["a"])
 
     def test_stop_from_own_callback(self):
-        from core.timer import PeriodicTimer
-        from core.scheduler import SynchronousScheduler
+        from core.base import PeriodicTimer
+        from core.base import SynchronousScheduler
         holder = {}
         done = threading.Event()
         def cb():
@@ -156,7 +156,7 @@ class TimerAndJobTests(unittest.TestCase):
             time.sleep(0.2)
 
     def test_group_with_queued_children_is_not_failed(self):
-        from core.group_tracker import GroupTracker
+        from core.queue_manager import GroupTracker
         items = {"a": {"status": "Failed"}, "b": {"status": "Queued"}}
         g = GroupTracker(items, MagicMock(), MagicMock())
         g.add_child("g", "a", "T"); g.add_child("g", "b", "T")
@@ -171,7 +171,7 @@ if __name__ == "__main__":
 
 class RetryWithTests(unittest.TestCase):
     def test_fix_actions_by_category(self):
-        from core.error_actions import fix_actions_for
+        from core.utils import fix_actions_for
         self.assertEqual(fix_actions_for("login")[0][0], "login")
         self.assertEqual(fix_actions_for("age_restricted")[0][0], "login")
         self.assertEqual(fix_actions_for("extraction")[0][0], "update_ytdlp")
@@ -180,7 +180,7 @@ class RetryWithTests(unittest.TestCase):
         self.assertEqual(fix_actions_for(None), [])
 
     def test_overrides(self):
-        from core.error_actions import retry_overrides, apply_overrides
+        from core.utils import retry_overrides, apply_overrides
         opts = {"format": "best[height<=480]", "format_sort": ["res"], "proxy": "http://p:1",
                 "cookiefile": "/old.txt"}
         out = apply_overrides(opts, retry_overrides("best_quality", opts))
@@ -199,7 +199,7 @@ class RetryWithTests(unittest.TestCase):
 
     def test_manager_retry_applies_overrides_and_keeps_the_rest(self):
         from core.queue_manager import QueueManager
-        from core.scheduler import SynchronousScheduler
+        from core.base import SynchronousScheduler
         m = QueueManager(scheduler=SynchronousScheduler())
         m.set_queue_paused(True) if hasattr(m, "set_queue_paused") else None
         item_id = m.enqueue("https://example.com/v", {"format": "worst", "proxy": "x"},
@@ -217,7 +217,7 @@ class PostRulesQueueTests(unittest.TestCase):
     def test_rules_run_after_completion_and_relocate_the_file(self):
         import shutil, subprocess, tempfile, threading
         from core.queue_manager import QueueManager
-        from core.scheduler import SynchronousScheduler
+        from core.base import SynchronousScheduler
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         src = os.path.join(tmp, "song.webm")
@@ -248,7 +248,7 @@ class PostRulesQueueTests(unittest.TestCase):
 
     def test_no_rules_runs_only_the_command(self):
         from core.queue_manager import QueueManager
-        from core.scheduler import SynchronousScheduler
+        from core.base import SynchronousScheduler
         m = QueueManager(scheduler=SynchronousScheduler())
         calls = []
         m._maybe_run_post_download_command = lambda item: calls.append(item["title"])

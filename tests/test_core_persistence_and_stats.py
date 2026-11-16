@@ -16,8 +16,8 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
 import _qt_test_setup  # noqa: F401
 
 import unittest
-from core import playlist_selection as ps, format_choice as fc, timer
-from core.scheduler import SynchronousScheduler
+from core import media as ps, media as fc, base as timer
+from core.base import SynchronousScheduler
 import json
 import shutil
 import subprocess
@@ -27,17 +27,17 @@ import zipfile
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 from unittest.mock import patch
-from core import persistence
+from core import base as persistence
 import logging
 import re
 import stat
 import threading
 import os, sys, tempfile, unittest, csv
 from unittest import mock
-import motion
+import kit as motion
 
 app = None
 
@@ -87,7 +87,7 @@ class UtilityGuardTests(unittest.TestCase):
             self.assertFalse(t.is_active())
 
     def test_analytics_limit_zero_is_empty_and_none_is_all(self):
-        from core import stats_analytics as sa
+        from core import services as sa
         entries = [{"website": "a", "success": True, "format": "mp4"}, {"website": "b", "success": True, "format": "mkv"}]
         for fn in (sa.by_website, sa.by_format):
             self.assertEqual(fn(entries, 0), [])
@@ -95,24 +95,24 @@ class UtilityGuardTests(unittest.TestCase):
             self.assertEqual(len(fn(entries, 1)), 1)
 
     def test_gnome_animation_setting(self):
-        from accessibility import _gnome_animations_disabled
+        from kit import _gnome_animations_disabled
         self.assertTrue(_gnome_animations_disabled("false\n"))
         self.assertFalse(_gnome_animations_disabled("true\n"))
         self.assertFalse(_gnome_animations_disabled(""))
         self.assertFalse(_gnome_animations_disabled("No such schema"))
 
     def test_stats_entry_cleaned(self):
-        from core.persistence import _normalize_stats
+        from core.base import _normalize_stats
         r = _normalize_stats({"history": [{"size": None, "duration": "x", "success": True}]})
         self.assertEqual(r["history"][0]["size"], 0)
         self.assertEqual(r["history"][0]["duration"], 0)
-        from core.stats_analytics import kpis, website_stats
+        from core.services import kpis, website_stats
         kpis(r["history"]); website_stats(r["history"])
 
 
 class DiagnosticsTests(unittest.TestCase):
     def test_redaction(self):
-        from core.diagnostics_bundle import redact_log_text
+        from core.services import redact_log_text
         text = ("GET https://example.com/watch?v=abc&x=1 failed\n"
                 r"saved C:\Users\haide\Videos\clip.mp4" "\n"
                 "also /home/alice/Downloads/x.mp3 and /Users/bob/y")
@@ -125,7 +125,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn(r"C:\Users\<user>\Videos\clip.mp4", out)
 
     def test_bundle_contains_only_redacted_logs(self):
-        from core import diagnostics_bundle as db
+        from core import services as db
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         log = d / "app.log"
@@ -142,14 +142,10 @@ class DiagnosticsTests(unittest.TestCase):
 class UpdateCheckerTests(unittest.TestCase):
     @staticmethod
     def _mixin(module):
-        import inspect
-        for _, cls in inspect.getmembers(module, inspect.isclass):
-            if hasattr(cls, "_maybe_auto_check_ytdlp_update"):
-                return cls
-        raise AssertionError("no class with the update-check methods")
+        return module.UpdateCheckMixin
 
     def test_timezone_aware_timestamp_does_not_raise(self):
-        import update_checker
+        import main_parts as update_checker
         stamp = datetime.now(timezone.utc).isoformat()           # recent, with +00:00
         for name, key in (("_maybe_auto_check_ytdlp_update", "last_ytdlp_update_check"),
                           ("_maybe_auto_check_app_update", "last_app_update_check")):
@@ -183,7 +179,7 @@ class PersistenceTests(TmpPaths):
         out = persistence.scrub_settings_for_export({
             "raw_ydl_options": "--password x", "watch_folder_path": r"C:\Users\bob\w", "theme": "dark"})
         self.assertEqual(out, {"theme": "dark"})
-        from core import diagnostics_bundle as db
+        from core import services as db
         src = Path(db.__file__).read_text(encoding="utf-8")
         self.assertIn("os.path.basename(_ff)", src)
         with patch("core.utils.find_ffmpeg", return_value=r"/home/bob/tools/ffmpeg"):
@@ -204,13 +200,13 @@ class PersistenceTests(TmpPaths):
                                            "bandwidth_schedules": [{"start": "01:00", "end": "02:00", "limit_kbps": inf}]})
         self.assertEqual(v["per_site_speed_limits"], {})
         self.assertEqual(v["bandwidth_schedules"], [])
-        from core.playlist_selection import duration_text
+        from core.media import duration_text
         self.assertTrue(duration_text(inf))
         keep = persistence.validate_settings({"accent_contrast": "bad"}, base={"accent_contrast": 0.4})
         self.assertAlmostEqual(keep["accent_contrast"], 0.4)
 
     def test_profiles_export_scrub_and_merge(self):
-        from core import comprehensive_export as ce
+        from core import services as ce
         prof = {"id": "p1", "name": "One", "settings": {
             "proxy": "http://u:p@h:1", "post_download_command": "calc", "webhook_url": "https://hook/x",
             "raw_ydl_options": "--password x", "folder": r"C:\Users\bob", "media_type": "audio"}}
@@ -233,26 +229,26 @@ class PersistenceTests(TmpPaths):
         self.assertNotIn("post_download_command", merged[0]["settings"])
 
     def test_history_never_shows_empty_reason(self):
-        from core.error_display import translated_error_title
+        from core.utils import translated_error_title
         for cat in ("timeout", "rate_limit", "http", "fragment", "drm", "age_restricted",
                     "expired_url", "postprocessing", "network", "unknown"):
             self.assertTrue(translated_error_title(cat), cat)
 
     def test_misc_guards(self):
-        from core.queue_report import _csv_safe_cell
+        from core.media import _csv_safe_cell
         self.assertTrue(_csv_safe_cell("\t=1+1").startswith("'"))
         self.assertTrue(_csv_safe_cell("\r=1").startswith("'"))
         (self.dir / "h.json").write_text(json.dumps([{"a": 1}, "x", None]), encoding="utf-8")
         self.assertEqual(persistence.load_history(), [{"a": 1}])
-        from core.events import Event
+        from core.base import Event
         ev = Event(); got = []
         ev.connect(lambda: 1 / 0); ev.connect(lambda: got.append(1))
-        with self.assertLogs("core.events", "ERROR"):
+        with self.assertLogs("core.base", "ERROR"):
             ev.emit()
         self.assertEqual(got, [1])
-        from core.media_probe import _stream_bit_depth
+        from core.media import _stream_bit_depth
         self.assertEqual(_stream_bit_depth({"pix_fmt": "yuvj420p"}), "8")
-        from core.comprehensive_export import export_all
+        from core.services import export_all
         bad = str(self.dir / "x.json")
         ok, _ = export_all({"theme": "dark"}, bad)
         self.assertTrue(ok and not os.path.exists(bad + ".tmp"))
@@ -264,7 +260,7 @@ class PersistenceFixTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_raw_option_secrets_not_persisted(self):
-        from core import persistence, raw_options
+        from core import base as persistence, media as raw_options
         opts = raw_options.parse(
             "--ap-username bob --ap-password hunter2 --geo-verification-proxy http://u:p@h:1 "
             "--extractor-args youtube:po_token=SECRET --extractor-args youtube:player_client=web").options
@@ -277,20 +273,20 @@ class PersistenceFixTests(unittest.TestCase):
         self.assertIn("player_client", text)          # harmless extractor args survive
 
     def test_aware_timestamp_does_not_crash_range_filter(self):
-        from core import stats_analytics as sa
+        from core import services as sa
         e = [{"time": "2099-01-01T10:00:00+00:00", "success": True, "size": 1, "website": "a", "format": "mp4"}]
         self.assertEqual(len(sa.entries_in_range(e, 30)), 1)
 
     @unittest.skipIf(sys.platform == "win32", "POSIX permissions")
     def test_temp_file_is_owner_only_from_creation(self):
-        from core import persistence
+        from core import base as persistence
         with patch.object(os, "chmod"):                 # the later chmod must not be what saves us
             self.assertTrue(persistence._atomic_write_json(self.dir / "s.json", {"a": 1}))
         mode = stat.S_IMODE(os.stat(self.dir / "s.json").st_mode)
         self.assertEqual(mode & 0o077, 0)
 
     def test_flat_download_settings_are_scrubbed(self):
-        from core import persistence
+        from core import base as persistence
         out = persistence._scrub_download_settings({"proxy": "http://u:p@h", "cookie_file": "/c", "quality": "1080p"})
         self.assertEqual(out, {"quality": "1080p"})
 
@@ -306,7 +302,7 @@ class SubscriptionTests(unittest.TestCase):
             for i in ids]}
 
     def test_first_check_records_existing_without_announcing(self):
-        from core.subscriptions import new_subscription, check_subscription
+        from core.base import new_subscription, check_subscription
         sub = new_subscription("https://example.com/c/chan")
         sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("c", "b", "a"), now=100)
         self.assertEqual(added, [])
@@ -321,7 +317,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(sub["found_total"], 1)
 
     def test_backfill_takes_most_recent_on_first_check(self):
-        from core.subscriptions import new_subscription, check_subscription
+        from core.base import new_subscription, check_subscription
         sub = new_subscription("https://example.com/c")
         sub["backfill"] = 2
         sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("e", "d", "c", "b"), now=1)
@@ -329,7 +325,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(len(sub["seen"]), 4)
 
     def test_filters_and_filtered_ids_stay_seen(self):
-        from core.subscriptions import new_subscription, check_subscription, passes_filters
+        from core.base import new_subscription, check_subscription, passes_filters
         sub = new_subscription("https://example.com/c")
         sub["initialized"] = True
         sub["include"] = "tutorial, guide"
@@ -348,7 +344,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertFalse(passes_filters({"min_minutes": 5}, {"title": "x", "duration": 60}))
 
     def test_errors_are_recorded_and_retried_sooner(self):
-        from core.subscriptions import new_subscription, check_subscription, is_due
+        from core.base import new_subscription, check_subscription, is_due
         sub = new_subscription("https://example.com/c")
         sub["interval_hours"] = 24
 
@@ -364,7 +360,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertTrue(is_due(ok, 5000 + 24 * 3600))
 
     def test_due_rules_and_disabled(self):
-        from core.subscriptions import new_subscription, is_due
+        from core.base import new_subscription, is_due
         sub = new_subscription("https://example.com/c")
         self.assertTrue(is_due(sub, 10))                       # never checked
         sub["enabled"] = False
@@ -373,7 +369,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_normalize_and_storage(self):
         import tempfile, os
         from unittest.mock import patch
-        import core.subscriptions as subs
+        import core.base as subs
         self.assertIsNone(subs.normalize_subscription({"url": "ftp://x"}))
         self.assertIsNone(subs.normalize_subscription("x"))
         s = subs.normalize_subscription({"url": "https://a/b", "interval_hours": 9999, "mode": "x",
@@ -391,7 +387,7 @@ class SubscriptionTests(unittest.TestCase):
             self.assertEqual(subs.load_subscriptions(), [])
 
     def test_feed_flattening_skips_channel_tabs(self):
-        from core.subscriptions import _flatten
+        from core.base import _flatten
         feed = [{"ie_key": "YoutubeTab", "id": "tab"},
                 {"entries": [{"id": "v1"}, {"id": "v2", "ie_key": "Youtube"}]},
                 "junk", {"id": "v3"}]

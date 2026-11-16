@@ -21,8 +21,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 import json
 import logging
 import re
@@ -32,9 +32,9 @@ import io
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
-import motion
-from core import playlist_selection as ps
-from core import format_choice as fc
+import kit as motion
+from core import media as ps
+from core import media as fc
 
 app = None
 
@@ -71,7 +71,7 @@ def _png() -> bytes:
 
 class PickerBase(unittest.TestCase):
     def make(self, n=6, selected="Video 1", **kw):
-        from playlist_page import PlaylistPicker, ThumbnailCache
+        from panels import PlaylistPicker, ThumbnailCache
         cache = ThumbnailCache("", None, runner=self._run, fetch=lambda url, proxy="": _png())
         picker = PlaylistPicker("My list", n, selected, make_entries(n), None,
                                 thumbnail_cache=cache, **kw)
@@ -265,8 +265,8 @@ class PlaylistPickerTests(PickerBase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text("{not json", encoding="utf-8")
-            with patch("playlist_page.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("playlist_page.QMessageBox.critical") as crit:
+            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("panels.QMessageBox.critical") as crit:
                 p._load_configuration()
                 crit.assert_called_once()
 
@@ -277,17 +277,17 @@ class PlaylistPickerTests(PickerBase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text(json.dumps(cfg), encoding="utf-8")
-            with patch("playlist_page.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("playlist_page.QMessageBox.question", return_value=QMessageBox.No):
+            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("panels.QMessageBox.question", return_value=QMessageBox.No):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "video")
-            with patch("playlist_page.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("playlist_page.QMessageBox.question", return_value=QMessageBox.Yes):
+            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("panels.QMessageBox.question", return_value=QMessageBox.Yes):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "all")
 
     def test_thumbnails_load_and_cache_is_bounded(self):
-        from playlist_page import ThumbnailCache
+        from panels import ThumbnailCache
         p = self.make()
         url = "https://img.example/0.jpg"
         p.cache.request(url)
@@ -305,7 +305,7 @@ class PlaylistPickerTests(PickerBase):
     def test_failed_entries_selectable(self):
         entries = make_entries(4)
         entries[2] = {"id": "v2", "title": "[Private video]", "availability": "private"}
-        from playlist_page import PlaylistPicker
+        from panels import PlaylistPicker
         p = PlaylistPicker("L", 4, "", entries, None)
         self.addCleanup(p.deleteLater)
         p.failed_button.click()
@@ -313,7 +313,7 @@ class PlaylistPickerTests(PickerBase):
 
     def test_large_list_is_fast(self):
         import time
-        from playlist_page import PlaylistPicker
+        from panels import PlaylistPicker
         entries = [{"id": f"i{i}", "title": f"T{i}", "duration": 10} for i in range(5000)]
         t = time.time()
         p = PlaylistPicker("Big", 5000, "", entries, None)
@@ -327,7 +327,7 @@ class ChannelTabTests(PickerBase):
     def test_switch_success_replaces_entries(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         new = make_entries(3)
-        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": True, "entries": new})), \
              patch("core.utils.build_channel_tab_url", return_value="u"):
             p.channel_tabs.setValue("shorts")
@@ -337,10 +337,10 @@ class ChannelTabTests(PickerBase):
 
     def test_switch_failure_reverts(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
-        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": False, "error": "nope"})), \
              patch("core.utils.build_channel_tab_url", return_value="u"), \
-             patch("playlist_page.QMessageBox.warning") as warn:
+             patch("panels.QMessageBox.warning") as warn:
             p.channel_tabs.setValue("streams")
         warn.assert_called_once()
         self.assertEqual(p.channel_tabs.value(), "videos")
@@ -350,7 +350,7 @@ class ChannelTabTests(PickerBase):
     def test_video_mode_falls_back_when_not_in_new_tab(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         other = [{"id": "z", "title": "Zed"}]
-        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": True, "entries": other})), \
              patch("core.utils.build_channel_tab_url", return_value="u"):
             p.channel_tabs.setValue("shorts")
@@ -359,9 +359,9 @@ class ChannelTabTests(PickerBase):
 
 class PlaylistRunnerTests(unittest.TestCase):
     def test_default_runner_uses_package_bridge_and_survives_missing_scheduler(self):
-        import playlist_page
+        import panels as playlist_page
         errors = []
-        with patch.dict(sys.modules, {"ui.qt_bridge": __import__("types").SimpleNamespace(
+        with patch.dict(sys.modules, {"tools": __import__("types").SimpleNamespace(
                 run_in_background=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no scheduler")))}):
             playlist_page._run_background(lambda: 1, on_done=lambda r: None, on_error=errors.append)
         self.assertEqual(errors, ["no scheduler"])
@@ -432,7 +432,7 @@ class FormatChoiceRuleTests(unittest.TestCase):
 
 class FormatPickerTests(unittest.TestCase):
     def make(self, formats=YT, quality="Best", container="Auto"):
-        from simple_panel import SimpleFormatPicker
+        from panels import SimpleFormatPicker
         p = SimpleFormatPicker()
         self.addCleanup(p.deleteLater)
         p.set_state(formats, quality, container)
@@ -486,7 +486,7 @@ class FormatPickerTests(unittest.TestCase):
         self.assertEqual(p2.container(), "Auto")   # unavailable MP4 falls back, silently
 
     def test_states(self):
-        from simple_panel import SimpleFormatPicker, make_level_switch
+        from panels import SimpleFormatPicker, make_level_switch
         p = SimpleFormatPicker()
         self.addCleanup(p.deleteLater)
         self.assertTrue(p.content.isHidden())
@@ -516,14 +516,14 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
-        import ui_kit
-        from kit_base import ButtonEffects
-        import surfaces
+        import kit as ui_kit
+        from kit import ButtonEffects
+        import kit as surfaces
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("history_widget.save_history", return_value=True),
+            patch("lists.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -545,7 +545,7 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
         cls.win.close()
 
     def add_link(self, formats=YT):
-        from video_tab import VideoTabWidget
+        from panels import VideoTabWidget
         w = self.win
         url = "https://example.com/watch?v=1"
         tab = VideoTabWidget(url)
@@ -601,7 +601,7 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
         self.assertTrue(w.simple_picker.content.isHidden())
 
     def test_persistence_validates_level(self):
-        from core import persistence
+        from core import base as persistence
         out = persistence.validate_settings({"ui_level": "advanced"})
         self.assertEqual(out["ui_level"], "advanced")
         self.assertEqual(persistence.validate_settings({"ui_level": "x"})["ui_level"], "simple")
@@ -614,7 +614,7 @@ class PlaylistSelectionFixTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is not available on Windows")
     def test_timestamp_date_is_utc(self):
-        from core import playlist_selection as ps
+        from core import media as ps
         old = os.environ.get("TZ")
         self.addCleanup(lambda: (os.environ.__setitem__("TZ", old) if old else os.environ.pop("TZ", None), time.tzset()))
         os.environ["TZ"] = "Pacific/Auckland"      # UTC+13: local date would be 20250101
@@ -622,14 +622,14 @@ class PlaylistSelectionFixTests(unittest.TestCase):
         self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")
 
     def test_range_start_below_one(self):
-        from core import playlist_selection as ps
+        from core import media as ps
         with self.assertRaises(ValueError):
             ps.build_choice("range", total=10, start=0, end=5)
 
 
 class PlaylistAnchorTests(unittest.TestCase):
     def test_shift_click_range_survives_filtering(self):
-        from playlist_page import EntryModel, EntryView, SearchProxy
+        from panels import EntryModel, EntryView, SearchProxy
         entries = [{"id": str(i), "title": f"video {i}"} for i in range(10)]
         model = EntryModel(entries)
         proxy = SearchProxy()
@@ -643,7 +643,7 @@ class PlaylistAnchorTests(unittest.TestCase):
         self.assertEqual(sorted(model.checked_rows()), [5, 7, 8])
 
     def test_hidden_anchor_falls_back_to_a_plain_toggle(self):
-        from playlist_page import EntryModel, EntryView, SearchProxy
+        from panels import EntryModel, EntryView, SearchProxy
         model = EntryModel([{"id": str(i), "title": f"v{i}"} for i in range(6)])
         proxy = SearchProxy()
         proxy.setSourceModel(model)
@@ -668,7 +668,7 @@ class SelectNewOnlyTests(unittest.TestCase):
     ]
 
     def test_downloaded_indexes_match_by_id_and_url(self):
-        from core import playlist_selection as ps
+        from core import media as ps
         from core.utils import normalize_url
         got = ps.downloaded_indexes(self.ENTRIES, {"a1"}, {normalize_url("https://example.com/v/3")})
         self.assertEqual(got, [0, 2])
@@ -676,7 +676,7 @@ class SelectNewOnlyTests(unittest.TestCase):
         self.assertEqual(ps.downloaded_indexes([{"title": "no id"}], {"x"}, {"y"}), [])
 
     def test_picker_selects_only_new_entries(self):
-        from playlist_page import PlaylistPicker
+        from panels import PlaylistPicker
         p = PlaylistPicker("L", 4, "", self.ENTRIES, None, known_ids={"a1", "d4"})
         self.addCleanup(p.deleteLater)
         self.assertTrue(p.new_only_button.isEnabled())
@@ -686,7 +686,7 @@ class SelectNewOnlyTests(unittest.TestCase):
         self.assertEqual(p.model.checked_rows(), [1, 2])
 
     def test_button_disabled_when_nothing_downloaded(self):
-        from playlist_page import PlaylistPicker
+        from panels import PlaylistPicker
         p = PlaylistPicker("L", 4, "", self.ENTRIES, None)
         self.addCleanup(p.deleteLater)
         self.assertFalse(p.new_only_button.isEnabled())

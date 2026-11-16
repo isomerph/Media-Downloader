@@ -25,17 +25,17 @@ import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
-import theme
-import ui_kit
+import kit as theme
+import kit as ui_kit
 import json
 import logging
 import re
 from unittest.mock import MagicMock, patch
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-import motion
-from core import command_search as cs
-from core import raw_options as ro
+import kit as motion
+from core import utils as cs
+from core import media as ro
 
 app = None
 
@@ -60,7 +60,7 @@ CMDS = [
 
 class CliHelperTests(unittest.TestCase):
     def test_negative_timeout_is_rejected_zero_and_positive_accepted(self):
-        from core.cli import build_parser
+        from core.integration import build_parser
         parser = build_parser()
         self.assertEqual(parser.parse_args(["--timeout", "0"]).timeout, 0)
         self.assertEqual(parser.parse_args(["--timeout", "30"]).timeout, 30)
@@ -68,7 +68,7 @@ class CliHelperTests(unittest.TestCase):
             parser.parse_args(["--timeout", "-1"])
 
     def test_find_profile_by_id_and_name(self):
-        from core.cli import find_profile
+        from core.integration import find_profile
         custom = [{"id": "custom:1", "name": "Mine"}]
         builtin = {"archive": {"name": "Archive MKV"}}
         self.assertEqual(find_profile("custom:1", "", custom, builtin), (custom[0], ""))
@@ -78,14 +78,14 @@ class CliHelperTests(unittest.TestCase):
         self.assertEqual(find_profile("", "", custom, builtin), (None, ""))
 
     def test_unknown_profile_gives_a_warning_not_silence(self):
-        from core.cli import find_profile
+        from core.integration import find_profile
         for pid, name in (("custom:zzz", ""), ("builtin:nope", ""), ("", "typo")):
             profile, warning = find_profile(pid, name, [], {})
             self.assertIsNone(profile)
             self.assertIn("no download profile", warning)
 
     def test_exit_codes(self):
-        from core.cli import exit_code
+        from core.integration import exit_code
         self.assertEqual(exit_code([], False), 0)
         self.assertEqual(exit_code(["x"], False), 1)
         self.assertEqual(exit_code([], True), 3)        # timeout with nothing failed yet
@@ -95,7 +95,7 @@ class CliHelperTests(unittest.TestCase):
 class CliRunTests(unittest.TestCase):
     def _run(self, argv, settings=None):
         import main
-        from options_panel import OptionsPanel
+        from panels import OptionsPanel
         calls = []
         real = OptionsPanel.apply_settings
 
@@ -103,9 +103,9 @@ class CliRunTests(unittest.TestCase):
             calls.append(dict(values))
             return real(panel, values)
 
-        with patch("core.persistence.configure_logging"), \
-                patch("core.persistence.load_settings", return_value=settings or {}), \
-                patch("core.persistence.validate_settings", side_effect=lambda s: s), \
+        with patch("core.base.configure_logging"), \
+                patch("core.base.load_settings", return_value=settings or {}), \
+                patch("core.base.validate_settings", side_effect=lambda s: s), \
                 patch.object(OptionsPanel, "apply_settings", spy), \
                 patch("sys.stdout", io.StringIO()), redirect_stderr(io.StringIO()) as err:
             code = main._cli_main(argv)
@@ -136,7 +136,7 @@ class RawOptionFlagTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_short_flag_clusters(self):
-        from core import raw_options as ro
+        from core import media as ro
         for denied in ("-xU", "-xs", "-xa /etc/hostname", "-xF", "-Uabc"):
             self.assertTrue(ro.parse(denied).errors, denied)
         for fine in ("-fbest", "-f best", "-x", "-qx", "--format best"):
@@ -245,7 +245,7 @@ class RawOptionsTests(unittest.TestCase):
 
 class PaletteAndRawOptionDialogTests(unittest.TestCase):
     def test_palette_filter_navigate_accept(self):
-        from command_palette import CommandPalette
+        from panels import CommandPalette
         p = CommandPalette(CMDS, ["theme"])
         self.addCleanup(p.deleteLater)
         self.assertEqual(p.visible_ids()[0], "theme")
@@ -256,7 +256,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(p.chosen().id, "go.download")
 
     def test_palette_keyboard_via_event_filter(self):
-        from command_palette import CommandPalette
+        from panels import CommandPalette
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.show()
@@ -266,7 +266,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(p.chosen().id, "go.download")
 
     def test_palette_no_match_and_accept_does_nothing(self):
-        from command_palette import CommandPalette
+        from panels import CommandPalette
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.search.setText("qqqq")
@@ -275,7 +275,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertIsNone(p.chosen())
 
     def test_run_palette_runs_after_close_and_tracks_recent(self):
-        import command_palette
+        import panels as command_palette
         ran = []
         cmds = [cs.Command("a", "Alpha", run=lambda: ran.append("a")), cs.Command("b", "Beta")]
         recent = ["b"]
@@ -289,7 +289,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(ran, ["a"])
 
     def test_raw_dialog_validation_gates_save(self):
-        from command_palette import RawOptionsDialog
+        from panels import RawOptionsDialog
         d = RawOptionsDialog("--limit-rate 1M")
         self.addCleanup(d.deleteLater)
         self.assertTrue(d.save_button.isEnabled())
@@ -308,7 +308,7 @@ if __name__ == "__main__":
 
 class PostRulesSettingsTests(unittest.TestCase):
     def test_settings_validation_cleans_rules(self):
-        from core.persistence import validate_settings
+        from core.base import validate_settings
         v = validate_settings({"post_download_rules": [
             {"name": "ok", "action": "move", "dest_folder": "/x"}, "junk", {"action": "rm"}]}, {})
         self.assertEqual([r["action"] for r in v["post_download_rules"]], ["move", "convert_audio"])

@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from core import browser_integration as bi
-from core import native_host as nh
-from core.api_server import ApiServer, ApiService
-from core.mcp_server import ApiClient
+from core import integration as bi
+from core import integration as nh
+from core.integration import ApiServer, ApiService
+from core.integration import ApiClient
 from test_api_and_mcp import FakeBackend, TOKEN
 
 

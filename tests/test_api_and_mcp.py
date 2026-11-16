@@ -10,8 +10,8 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from core.api_server import ApiBackend, ApiServer, ApiService, load_or_create_token, public_item
-from core import mcp_server
+from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token, public_item
+from core import integration as mcp_server
 
 
 class FakeManager:
@@ -165,7 +165,7 @@ class SocketTests(unittest.TestCase):
         os.environ["MDU_API_URL"] = "http://127.0.0.1:1"
         os.environ["MDU_API_TOKEN"] = "x"
         self.addCleanup(lambda: (os.environ.pop("MDU_API_URL", None), os.environ.pop("MDU_API_TOKEN", None)))
-        mcp_server.main(stdin, stdout)
+        mcp_server.mcp_main(stdin, stdout)
         lines = [json.loads(x) for x in stdout.getvalue().splitlines()]
         self.assertEqual(lines[0]["result"], {})
         self.assertEqual(lines[1]["error"]["code"], -32700)
@@ -182,7 +182,7 @@ class GuiThreadTests(unittest.TestCase):
         sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "ui")]
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
-        from api_bridge import GuiInvoker
+        from tools import GuiInvoker
         inv = GuiInvoker()
         out = []
         t = threading.Thread(target=lambda: out.append(inv(lambda: threading.current_thread() is threading.main_thread())))

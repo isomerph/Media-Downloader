@@ -24,7 +24,7 @@ Sends links, pages and videos from Chrome, Edge, Brave or Firefox to Media Downl
 ## How it works and what it can access
 
 ```
-browser extension -> native host (core/native_host.py) -> local API (127.0.0.1) -> queue
+browser extension -> native host (core/integration.py) -> local API (127.0.0.1) -> queue
 ```
 
 The extension never sees the API token; the host reads it from the app's data folder. The host manifest only allows this
