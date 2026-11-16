@@ -60,6 +60,10 @@ loosely: practical releases use date-based versions in the pattern
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
+### 🌐 Browser extension tested in a real browser
+
+- 🧪 `tests/test_browser_extension.py` loads the unpacked extension into a real Chromium (Playwright, persistent profile) with the native-messaging host registered, and checks: the extension id matches the pinned key; a status request travels extension -> native host -> local API; the video button queues the page; browser-download takeover is off by default, then works when switched on; a wrong API token is reported and nothing is queued. Linux only for now (Windows uses the registry); skipped when Playwright or Chromium is missing.
+
 ### 🗄️ SQLite storage for history and the queue
 
 - ✨ Download history and the saved queue now live in one SQLite file (`mdu.sqlite3`, next to the old history file) in WAL mode. Every save is a single transaction, so a crash or power cut can no longer leave a half-written file.

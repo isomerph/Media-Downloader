@@ -32,7 +32,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ⬜ | Extends post-download rules |
-| 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`) |
+| 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_browser_extension.py` |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
