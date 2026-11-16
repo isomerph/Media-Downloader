@@ -6,6 +6,8 @@ from __future__ import annotations
 import colorsys
 import functools
 import json
+from contextlib import closing
+import sqlite3
 import logging
 import math
 import os
@@ -2217,18 +2219,105 @@ def settings_diff(old: dict, new: dict) -> list:
 # History / ignored URLs / URL rules
 # ======================================================================
 
+HISTORY_LIMIT_ROWS = 20000
+LOG = logging.getLogger("MediaDownloader")
+
+
+def _db_path() -> Path:
+    """One SQLite file next to the history file (so a test or portable build that moves HISTORY_PATH moves it too)."""
+    return HISTORY_PATH.with_name("mdu.sqlite3")
+
+
+def open_db() -> "sqlite3.Connection":
+    """A short-lived connection: WAL, a busy timeout, and the schema ensured. Callers close it (use ``with closing``)."""
+    path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.executescript(
+        "CREATE TABLE IF NOT EXISTS history ("
+        " seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, date TEXT, status TEXT, url TEXT, title TEXT, data TEXT NOT NULL);"
+        "CREATE INDEX IF NOT EXISTS history_url ON history(url);"
+        "CREATE INDEX IF NOT EXISTS history_status ON history(status);"
+        "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+    )
+    return conn
+
+
+def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
+    """First run after the upgrade: read the old JSON file once, keep it as ``.migrated`` and return its content."""
+    if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():
+        return None
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        data = None
+    conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", (key, "1"))
+    if data is not None:
+        try:
+            os.replace(json_path, str(json_path) + ".migrated")
+        except OSError:
+            pass
+    return data
+
+
+def _history_row(entry: dict) -> tuple:
+    return (str(entry.get("id") or ""), str(entry.get("date") or ""), str(entry.get("status") or ""),
+            str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
+
+
 def load_history() -> list:
     try:
-        with open(HISTORY_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        # Keep only dict entries so one stray string/null doesn't break readers.
-        return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        with closing(open_db()) as conn, conn:
+            legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
+            if isinstance(legacy, list):
+                conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
+                                 [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+            rows = conn.execute("SELECT data FROM history ORDER BY seq").fetchall()
+    except sqlite3.Error:
+        LOG.exception("history database unreadable")
         return []
+    out = []
+    for (blob,) in rows:
+        try:
+            entry = json.loads(blob)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            out.append(entry)
+    return out
 
 
 def save_history(history: list) -> bool:
-    return _atomic_write_json(HISTORY_PATH, history[-1000:])
+    """Replace the stored history with ``history`` (newest ``HISTORY_LIMIT_ROWS`` kept) in one transaction."""
+    rows = [_history_row(e) for e in history[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)]
+    try:
+        with closing(open_db()) as conn, conn:
+            conn.execute("DELETE FROM history")
+            conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", rows)
+            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('history_imported', '1')")
+        return True
+    except sqlite3.Error:
+        LOG.exception("could not save history")
+        return False
+
+
+def append_history(entry: dict) -> bool:
+    """Add one finished download without rewriting the rest (used by the headless server)."""
+    try:
+        with closing(open_db()) as conn, conn:
+            legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
+            if isinstance(legacy, list):
+                conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
+                                 [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+            conn.execute("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", _history_row(entry))
+            conn.execute("DELETE FROM history WHERE seq <= (SELECT MAX(seq) FROM history) - ?", (HISTORY_LIMIT_ROWS,))
+        return True
+    except sqlite3.Error:
+        LOG.exception("could not append history")
+        return False
 
 
 def load_ignored_urls() -> list:
@@ -2449,7 +2538,7 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
                 "reserved_title": item.get("reserved_title"),
             }
     state["skipped_private"] = skipped_private
-    return _atomic_write_json(QUEUE_STATE_PATH, state)
+    return _store_queue_state(state)
 
 def migrate_queue_state(state: dict) -> dict:
     version = state.get("schema_version", 0)
@@ -2520,21 +2609,37 @@ def migrate_queue_state(state: dict) -> dict:
     }
 
 
+def _store_queue_state(state: dict) -> bool:
+    try:
+        with closing(open_db()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(state, ensure_ascii=False, default=str),))
+            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state_imported', '1')")
+        return True
+    except sqlite3.Error:
+        LOG.exception("could not save queue state")
+        return False
+
+
 def load_queue_state() -> Optional[dict]:
     try:
-        with open(QUEUE_STATE_PATH, "r", encoding="utf-8") as f:
-            state = json.load(f)
+        with closing(open_db()) as conn, conn:
+            legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported")
+            if isinstance(legacy, dict):
+                conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),))
+            row = conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()
+        state = json.loads(row[0]) if row else None
         if not isinstance(state, dict) or "items" not in state:
             return None
         return migrate_queue_state(state)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except (sqlite3.Error, ValueError):
         return None
 
 
 def clear_queue_state() -> None:
     try:
-        QUEUE_STATE_PATH.unlink(missing_ok=True)
-    except OSError:
+        with closing(open_db()) as conn, conn:
+            conn.execute("DELETE FROM kv WHERE key='queue_state'")
+    except sqlite3.Error:
         pass
 
 
@@ -3372,6 +3477,7 @@ def migrate_linux_legacy_data() -> list:
         ".ytdlp_gui_settings.json",
         ".ytdlp_gui_settings.backup.json",
         ".ytdlp_gui_history.json",
+        "mdu.sqlite3",
         ".ytdlp_gui_queue_state.json",
         ".ytdlp_gui_stats.json",
         ".ytdlp_gui_cookie_profiles.json",

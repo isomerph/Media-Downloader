@@ -50,6 +50,13 @@ def setUpModule():
     motion.reset_cache()
 
 
+def _stored_queue_text(directory):
+    """The queue state exactly as written to the database."""
+    import sqlite3
+    with sqlite3.connect(str(Path(directory) / "mdu.sqlite3")) as conn:
+        return conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()[0]
+
+
 class TmpPaths(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -170,7 +177,7 @@ class PersistenceTests(TmpPaths):
         items = {"1": {"id": "1", "url": "https://x/y", "title": "t", "status": "Queued",
                        "options": {"match_filter": (lambda info: None), "format": "best"}}}
         self.assertTrue(persistence.save_queue_state(items, ["1"]))
-        data = json.loads((self.dir / "q.json").read_text(encoding="utf-8"))
+        data = json.loads(_stored_queue_text(self.dir))
         saved = data["items"]["1"]
         self.assertNotIn("match_filter", json.dumps(saved))
         self.assertIn("best", json.dumps(saved))
@@ -264,10 +271,11 @@ class PersistenceFixTests(unittest.TestCase):
         opts = raw_options.parse(
             "--ap-username bob --ap-password hunter2 --geo-verification-proxy http://u:p@h:1 "
             "--extractor-args youtube:po_token=SECRET --extractor-args youtube:player_client=web").options
-        with patch.object(persistence, "QUEUE_STATE_PATH", self.dir / "q.json"):
+        with patch.object(persistence, "QUEUE_STATE_PATH", self.dir / "q.json"), \
+                patch.object(persistence, "HISTORY_PATH", self.dir / "h.json"):
             items = {"1": {"id": "1", "url": "https://x/y", "title": "t", "status": "Queued", "options": opts}}
             self.assertTrue(persistence.save_queue_state(items, ["1"]))
-        text = (self.dir / "q.json").read_text(encoding="utf-8")
+        text = _stored_queue_text(self.dir)
         for secret in ("hunter2", "u:p@h", "SECRET", "bob"):
             self.assertNotIn(secret, text)
         self.assertIn("player_client", text)          # harmless extractor args survive

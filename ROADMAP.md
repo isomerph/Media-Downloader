@@ -12,6 +12,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 1. Automation foundation | 1, 3, 5 | 🟡 items 1 and 3 done, 5 partial |
 | 2. Capture | 2, 12 | ✅ done (cookies and store listing still open) |
 | 3. Direct-file engine | 4, 8 | 🟡 queue integration done (stage 2); shared per-host cap and proxy done; UI entry and size checks next |
+| 0. Architecture | - | ✅ 13-file layout, headless core, shared network policy, SQLite storage done |
 | 4. Parity work | 6, 7, 9, 10, 11 | ⬜ |
 | 5. Breadth | 13-19 | ⬜ |
 | 6. Later | 20-22 | ⬜ |

@@ -1,0 +1,88 @@
+"""History and queue state live in SQLite; old JSON files are imported once."""
+import json
+import shutil
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from core import base
+
+
+class Storage(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for name, file in (("HISTORY_PATH", "h.json"), ("QUEUE_STATE_PATH", "q.json")):
+            p = patch.object(base, name, self.dir / file)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_round_trip_keeps_order_and_content(self):
+        rows = [{"id": str(i), "title": f"t{i}", "url": f"https://x/{i}", "status": "Completed"} for i in range(5)]
+        self.assertTrue(base.save_history(rows))
+        self.assertEqual(base.load_history(), rows)
+
+    def test_more_than_the_old_thousand_entry_cap_survives(self):
+        rows = [{"id": str(i), "title": "t"} for i in range(2500)]
+        base.save_history(rows)
+        self.assertEqual(len(base.load_history()), 2500)
+
+    def test_limit_keeps_newest(self):
+        with patch.object(base, "HISTORY_LIMIT_ROWS", 3):
+            base.save_history([{"id": str(i)} for i in range(10)])
+            self.assertEqual([e["id"] for e in base.load_history()], ["7", "8", "9"])
+            base.append_history({"id": "10"})
+            self.assertEqual([e["id"] for e in base.load_history()], ["8", "9", "10"])
+
+    def test_legacy_json_is_imported_once_and_kept_as_backup(self):
+        legacy = [{"id": "a", "title": "old"}, "junk", {"id": "b"}]
+        (self.dir / "h.json").write_text(json.dumps(legacy), encoding="utf-8")
+        self.assertEqual([e["id"] for e in base.load_history()], ["a", "b"])
+        self.assertTrue((self.dir / "h.json.migrated").exists())
+        self.assertFalse((self.dir / "h.json").exists())
+        base.save_history([{"id": "z"}])
+        (self.dir / "h.json").write_text(json.dumps(legacy), encoding="utf-8")   # a stale copy must not come back
+        self.assertEqual([e["id"] for e in base.load_history()], ["z"])
+
+    def test_deleting_everything_stays_empty(self):
+        base.save_history([{"id": "a"}])
+        base.save_history([])
+        self.assertEqual(base.load_history(), [])
+
+    def test_concurrent_appends_lose_nothing(self):
+        def work(n):
+            for i in range(20):
+                base.append_history({"id": f"{n}-{i}"})
+        threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(len(base.load_history()), 80)
+
+    def test_queue_state_round_trip_and_clear(self):
+        self.assertIsNone(base.load_queue_state())
+        state = {"schema_version": base.QUEUE_STATE_SCHEMA_VERSION, "items": {"item1": {"url": "u", "options": {}}}, "pending": []}
+        base._store_queue_state(state)
+        loaded = base.load_queue_state()
+        self.assertEqual(loaded["items"]["item1"]["url"], "u")
+        base.clear_queue_state()
+        self.assertIsNone(base.load_queue_state())
+
+    def test_queue_state_legacy_json_import(self):
+        state = {"schema_version": base.QUEUE_STATE_SCHEMA_VERSION, "items": {"item1": {"url": "u", "options": {}}}, "pending": []}
+        (self.dir / "q.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertEqual(base.load_queue_state()["items"]["item1"]["url"], "u")
+        self.assertTrue((self.dir / "q.json.migrated").exists())
+
+    def test_corrupt_database_does_not_crash(self):
+        (self.dir / "mdu.sqlite3").write_bytes(b"not a database" * 50)
+        self.assertEqual(base.load_history(), [])
+        self.assertIsNone(base.load_queue_state())
+
+
+if __name__ == "__main__":
+    unittest.main()

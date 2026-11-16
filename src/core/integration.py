@@ -772,19 +772,13 @@ def serve_main(argv: list) -> int:
     ap = argparse.ArgumentParser(prog="mdu serve", description="Media Downloader Ultra - headless API server")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = ap.parse_args(argv)
-    from core.base import configure_logging, load_history, save_history
+    from core.base import append_history, configure_logging, load_history
     from core.queue_manager import HeadlessCore
     from core import services as library
     configure_logging()
     core = HeadlessCore()
-    history_lock = threading.Lock()
 
-    def remember(entry):
-        with history_lock:
-            rows = load_history()
-            rows.append(dict(entry))
-            save_history(rows)
-    core.manager.history_entry.connect(remember)
+    core.manager.history_entry.connect(lambda entry: append_history(dict(entry)))
 
     class Backend(ApiBackend):
         def manager(self):

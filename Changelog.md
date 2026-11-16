@@ -60,6 +60,14 @@ loosely: practical releases use date-based versions in the pattern
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
+### 🗄️ SQLite storage for history and the queue
+
+- ✨ Download history and the saved queue now live in one SQLite file (`mdu.sqlite3`, next to the old history file) in WAL mode. Every save is a single transaction, so a crash or power cut can no longer leave a half-written file.
+- ✨ The 1,000-entry history cap is now 20,000 entries. Old JSON files are imported once on first start and kept as `.migrated` backups; a stale copy is never imported twice.
+- ✨ The headless server appends one row per finished download instead of rewriting the whole history.
+- 🔄 Settings, cookie profiles and other small files stay as atomic JSON with backups.
+- 🧪 `tests/test_sqlite_storage.py` (9 tests): round trip, order, the new cap, one-time import, concurrent writers, queue state, and a corrupt database file not crashing the app.
+
 ### 🖥️ Headless core (no Qt)
 
 - ✨ The download core now runs with no Qt at all: `HeadlessCore` (queue manager, a single dispatcher thread, saved settings) and `SettingsPanel`, which answers the same questions as the options panel straight from the settings file.
