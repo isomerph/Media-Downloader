@@ -73,3 +73,43 @@ class DirectJobProxyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class YtDlpJobsShareTheCapTests(unittest.TestCase):
+    def setUp(self):
+        from core.utils import HOST_LIMITER
+        self.limiter = HOST_LIMITER
+        self.limiter._penalty.clear()
+        self.limiter._in_use.clear()
+
+    def _run(self, behaviour):
+        import threading
+        from unittest.mock import patch
+        from core.services import DownloadWorker
+        seen = {}
+
+        class FakeYDL:
+            def __init__(self, options):
+                pass
+
+            def download(self, urls):
+                seen["in_use"] = self.outer.limiter.in_use("media.example.com")
+                behaviour()
+
+        FakeYDL.outer = self
+        worker = DownloadWorker("id1", "https://media.example.com/watch?v=1", {}, threading.Event(), lambda: False)
+        with patch("core.services.yt_dlp.YoutubeDL", FakeYDL):
+            worker.run()
+        return seen
+
+    def test_running_job_holds_a_slot_and_releases_it(self):
+        seen = self._run(lambda: None)
+        self.assertEqual(seen["in_use"], 1)
+        self.assertEqual(self.limiter.in_use("media.example.com"), 0)
+
+    def test_429_halves_the_servers_cap_and_still_releases(self):
+        def boom():
+            raise RuntimeError("HTTP Error 429: Too Many Requests")
+        self._run(boom)
+        self.assertEqual(self.limiter.cap("media.example.com"), self.limiter.default_cap // 2)
+        self.assertEqual(self.limiter.in_use("media.example.com"), 0)

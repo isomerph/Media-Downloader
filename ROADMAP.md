@@ -59,3 +59,4 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 - 2026-11-15: items 1 and 3 shipped (API + MCP). Item 5 started (nothing signed yet; needs a certificate).
 - Fix pass: launch import fixed, tests recovered (FFmpeg discovery, Qt font handler, SQLite sessions), pyflakes clean in src and tests. Windows runs still to be confirmed by the user.
 - Link routing: the window paste box sends file links to the direct engine (check_direct_link) and media links to yt-dlp. Next: apply the network policy to yt-dlp jobs.
+- Network policy: yt-dlp jobs share the per-host cap and 429/503 back-off with direct files. Proxy, headers and rate limit already reached yt-dlp through its options. Next: logged-in direct downloads (cookies), named queues.

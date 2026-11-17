@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Shared per-host cap for video jobs
+
+- **yt-dlp jobs now count against the same per-server connection cap as direct files.** A running job holds one slot on its host (never refused), and an HTTP 429/503 error halves that host's cap, recovering one connection every 30 s. Direct files and video jobs to the same server now back off together.
+
 ### Link routing in the window
 
 - **Pasting a plain-file link (zip, pdf, iso, exe and similar) into the Download page now skips the yt-dlp check.** It gets a card with the file name and size (from a HEAD request) and is queued on the direct engine, with the same pause, resume, retry and per-host cap as other jobs. Media pages still go through yt-dlp. Covered by `tests/test_window_link_routing.py`.

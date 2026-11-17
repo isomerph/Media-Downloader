@@ -513,6 +513,12 @@ class _ThumbnailAwareLogger(QuietLogger):
         self._maybe_forward(msg)
 
 
+def _is_throttle_error(message: str) -> bool:
+    """True when a server is telling us to slow down (HTTP 429 or 503)."""
+    text = message.lower()
+    return "http error 429" in text or "http error 503" in text or "too many requests" in text
+
+
 class DownloadWorker:
     """One yt-dlp download job. Reports back via core.base.Event.
 
@@ -642,7 +648,18 @@ class DownloadWorker:
         try:
             from core.base import repair_lazy_imports
             repair_lazy_imports()
-            yt_dlp.YoutubeDL(options).download([self.url])
+            # One slot on the shared per-host cap while this job runs, so yt-dlp jobs and direct files
+            # to the same server count against each other. Never refused: a media job always starts.
+            host = (urlparse(self.url).hostname or "").lower()
+            HOST_LIMITER.try_acquire(host, force=True)
+            try:
+                yt_dlp.YoutubeDL(options).download([self.url])
+            except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
+                if _is_throttle_error(str(error)):
+                    HOST_LIMITER.penalize(host)
+                raise
+            finally:
+                HOST_LIMITER.release(host)
         except PauseException:
             self.signals.paused.emit(self.item_id)
         except CancelledError:
