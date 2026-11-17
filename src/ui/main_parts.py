@@ -55,12 +55,15 @@ from core.base import (
     WATCH_FOLDER_POLL_MS,
     WATCH_FOLDER_URL_RE,
 )
-from core.queue_manager import DownloadJob
+from core.queue_manager import DownloadJob, build_direct_job
 from core.utils import (
     app_update_repo_configured,
     categorize_error,
     check_folder_writable,
+    check_direct_link,
     check_link_status,
+    classify_url,
+    DIRECT,
     estimate_playlist_total_size,
     format_size,
     normalize_url,
@@ -1975,7 +1978,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
         else:
             cookie_opts = self.options_panel.cookie_ydl_options()
             run_in_background(
-                check_link_status, url, cookie_opts,
+                check_direct_link if classify_url(url) == DIRECT else check_link_status, url, cookie_opts,
                 on_done=lambda result, u=url, t=tab: self._on_tab_check_complete(u, result, t),
                 on_error=lambda err, u=url, t=tab: self._on_tab_check_complete(u, {"valid": False, "error": err}, t),
             )
@@ -4251,6 +4254,16 @@ class DownloaderWindowParts(UpdateCheckMixin):
             result = tab.check_result
             if not result or not result.get("valid"):
                 skipped_invalid += 1
+                continue
+
+            if result.get("direct"):
+                # A plain file: no format, subtitle or playlist choices, so it goes straight to the direct engine.
+                with self._site_profile_applied(url, tab):
+                    file_folder = self._effective_base_folder(is_private)
+                    job = build_direct_job(self.options_panel, file_folder, self.options_panel.retry_policy(),
+                                           url, result.get("website", "Direct"))
+                job.enqueue_with(self.queue_manager)
+                added += 1
                 continue
 
             is_playlist = result["is_playlist"]

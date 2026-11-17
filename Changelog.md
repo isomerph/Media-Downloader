@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Link routing in the window
+
+- **Pasting a plain-file link (zip, pdf, iso, exe and similar) into the Download page now skips the yt-dlp check.** It gets a card with the file name and size (from a HEAD request) and is queued on the direct engine, with the same pause, resume, retry and per-host cap as other jobs. Media pages still go through yt-dlp. Covered by `tests/test_window_link_routing.py`.
+
 ### Fix pass: launch, tests, pyflakes
 
 - **Fixed: `python src/ui/main.py` failed with `ImportError: cannot import name 'i18n_qt' from 'ui'`.** The file merge rewrote `import X` and `from X import`, but left one `from ui import i18n_qt`. Startup now calls `tools.install_qt_translator()` and a launch test (`tests/test_app_launch.py`) starts the real entry point.

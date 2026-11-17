@@ -4749,6 +4749,35 @@ def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None
     return MEDIA if (is_media_site or _yt_dlp_site)(url) else DIRECT
 
 
+def check_direct_link(url: str, cookie_opts=None) -> dict:
+    """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
+
+    The result has every key the download page reads from a media result, so a file link gets a
+    normal card. ``direct`` marks it for the direct engine; the size is None when the server
+    won't say (the download still works).
+    """
+    import urllib.request
+    size = None
+    try:
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            length = response.headers.get("Content-Length")
+            size = int(length) if length and length.isdigit() else None
+    except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
+        size = None
+    name = direct_filename(url)
+    host = urlparse(url).netloc or "Unknown"
+    return {
+        "valid": True, "direct": True, "is_playlist": False, "url_type": "file",
+        "playlist_count": None, "playlist_id": None, "selected_video_id": None,
+        "selected_video_entry": None, "total_duration": None, "first_titles": [], "entries": None,
+        "website": host, "video_id": None, "like_count": None, "upload_date": None,
+        "resolutions": [], "formats": [], "audio_formats": [], "subtitle_langs": [],
+        "size_bytes": size,
+        "info": {"title": name, "uploader": host, "duration": None, "filesize": size},
+    }
+
+
 def direct_filename(url: str) -> str:
     name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
     return name or urlparse(url).netloc or "download"
