@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Fixed: app ran with no window
+
+- **`python src/ui/main.py` printed Qt "does not support setting window opacity" lines, showed no window and never exited.** A developer-only `QT_QPA_PLATFORM=offscreen` line from the screenshot tool was left at import level after the file merge, so the real app ran on Qt's invisible platform. It now applies only inside the `screenshot` and `gallery --shots` commands. `tests/test_app_launch.py` imports every UI module with the variable unset and fails if it appears.
+
 ### Logged-in file downloads
 
 - **Direct file downloads now use the cookie source you picked** (cookies file, browser, or saved cookie profile), so links that need a login work. Only the source is stored in the queue; cookies are read when the download starts and never saved to the queue file or history.

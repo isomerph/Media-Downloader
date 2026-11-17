@@ -43,5 +43,23 @@ class LaunchTests(unittest.TestCase):
         self.assertNotIn("Traceback", out.stderr)
 
 
+class NoHiddenHeadlessModeTests(unittest.TestCase):
+    """Importing the app must never switch Qt to the invisible 'offscreen' platform: the window would never appear."""
+
+    def test_importing_every_ui_module_leaves_the_platform_alone(self):
+        code = (
+            "import os, sys\n"
+            f"sys.path[:0] = [{str(ROOT / 'src')!r}, {str(ROOT / 'src' / 'ui')!r}]\n"
+            "import main, tools, panels, lists, dialogs, main_parts, kit\n"
+            "print('PLATFORM=' + repr(os.environ.get('QT_QPA_PLATFORM')))\n"
+        )
+        env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+        with tempfile.TemporaryDirectory() as home:
+            env.update(HOME=home, USERPROFILE=home, APPDATA=home, LOCALAPPDATA=home)
+            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
+                                 timeout=120, cwd=home)
+        self.assertIn("PLATFORM=None", out.stdout, out.stderr[-2000:])
+
+
 if __name__ == "__main__":
     unittest.main()

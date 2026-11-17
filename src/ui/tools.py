@@ -3226,8 +3226,6 @@ class HorizontalBarList(QWidget):
 # ui_gallery - Developer tool: shows every design-system component in one window.
 # ============================================================================
 
-if "--shots" in sys.argv:
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 
@@ -3434,6 +3432,8 @@ def apply(app: QApplication, name: str) -> None:
 
 
 def gallery_main(argv) -> int:
+    if "--shots" in argv:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # screenshots need no window
     app = QApplication(argv)
     from kit import ButtonEffects
     from kit import install_menu_style
@@ -4230,9 +4230,6 @@ def install_qt_translator() -> None:
 # ui_screenshot - Developer tool: renders every page of the real app to PNG files, for
 # ============================================================================
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-
 FAKE_CHECK_RESULT = {
     "valid": True, "is_playlist": False,
     "info": {"title": "Sample video title that is fairly long to test wrapping", "uploader": "Channel",
@@ -4252,6 +4249,8 @@ def _parse_size(arg: str) -> tuple:
 
 
 def screenshot_main(argv) -> int:
+    # Only this developer command renders without a window; setting it at import time would make the real app headless.
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = Path(argv[1])
     out.mkdir(parents=True, exist_ok=True)
 
