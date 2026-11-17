@@ -13,25 +13,21 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+from _media_tools import FFMPEG, need_ffmpeg
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import shutil
-import subprocess
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
-import io
 import threading
 import time
-from contextlib import redirect_stderr
-import json
-import logging
-import re
-from unittest.mock import MagicMock, patch
-import stat
+from unittest.mock import MagicMock
 import kit as motion
 
 app = None
@@ -215,17 +211,18 @@ class RetryWithTests(unittest.TestCase):
 
 class PostRulesQueueTests(unittest.TestCase):
     def test_rules_run_after_completion_and_relocate_the_file(self):
-        import shutil, subprocess, tempfile, threading
+        import shutil, tempfile, threading
         from core.queue_manager import QueueManager
         from core.base import SynchronousScheduler
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         src = os.path.join(tmp, "song.webm")
         try:
-            failed = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            failed = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
                                      "sine=frequency=440:duration=1", "-c:a", "libopus", src]).returncode
         except FileNotFoundError:
-            self.skipTest("needs ffmpeg")
+            need_ffmpeg(self)
+            raise
         if failed:
             self.skipTest("ffmpeg can't build the test file")
         m = QueueManager(scheduler=SynchronousScheduler())

@@ -99,7 +99,6 @@ from core.utils import (
     parse_language_list,
     pick_quality_for_target,
     translated_error_text,
-    video_format_selector,
 )
 
 

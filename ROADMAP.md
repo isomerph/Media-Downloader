@@ -57,3 +57,4 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 - 2026-11-15: item 4 stage 1: the direct-file transfer engine is in and tested; it is not connected to the queue yet.
 - 2026-11-15: items 2 and 12 shipped (browser extension, native host, video button). Next: item 4 (direct-file engine), preceded by item 5 packaging work.
 - 2026-11-15: items 1 and 3 shipped (API + MCP). Item 5 started (nothing signed yet; needs a certificate).
+- Fix pass: launch import fixed, tests recovered (FFmpeg discovery, Qt font handler, SQLite sessions), pyflakes clean in src and tests. Windows runs still to be confirmed by the user.

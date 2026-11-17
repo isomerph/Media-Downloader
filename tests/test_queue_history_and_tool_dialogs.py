@@ -13,29 +13,20 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
-import io
 import shutil
-import subprocess
 import tempfile
 import threading
-import time
+import re
 import unittest
-from contextlib import redirect_stderr
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
-import json
-import zipfile
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
-from core import base as persistence
-import logging
-import re
-import stat
-import os, sys, tempfile, unittest, csv
+from unittest.mock import MagicMock
+import os, sys, csv
 from unittest import mock
 import kit as motion
 
@@ -194,7 +185,6 @@ class VideoDialogProbeTests(unittest.TestCase):
 class ModuleIdentityTests(unittest.TestCase):
     def test_no_prefixed_duplicates(self):
         ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
-        import re
         bad = re.compile(r"^\s*(?:from ui\.(?!qt_bridge)\w+ import|import ui\.(?!qt_bridge)\w+)", re.M)
         for name in ("kit.py", "kit.py", "dialogs.py"):
             self.assertIsNone(bad.search((ui_dir / name).read_text(encoding="utf-8")), name)
@@ -436,7 +426,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
 
     def test_history_widget(self):
         from PySide6.QtWidgets import QApplication
-        app = QApplication.instance() or QApplication([])
+        QApplication.instance() or QApplication([])
         import lists as hw
         data = [{"title": "=x", "status": "Completed", "website": None, "url": "u"},
                 {"title": "b", "status": "Failed", "website": "s"}]
@@ -454,7 +444,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
 
     def test_relabel_partial_and_card_warnings(self):
         from PySide6.QtWidgets import QApplication, QTabWidget
-        app = QApplication.instance() or QApplication([])
+        QApplication.instance() or QApplication([])
         from panels import VideoTabWidget
         from lists import LinkCard
         t = VideoTabWidget("u"); t.check_result = {"valid": True}

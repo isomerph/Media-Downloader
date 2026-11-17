@@ -1,7 +1,8 @@
 """History and queue state live in SQLite; old JSON files are imported once."""
 import json
 import shutil
-import sqlite3
+import gc
+import warnings
 import sys
 import tempfile
 import threading
@@ -55,13 +56,58 @@ class Storage(unittest.TestCase):
         self.assertEqual(base.load_history(), [])
 
     def test_concurrent_appends_lose_nothing(self):
+        results = []
+
         def work(n):
             for i in range(20):
-                base.append_history({"id": f"{n}-{i}"})
+                results.append(base.append_history({"id": f"{n}-{i}"}))
         threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]
         [t.start() for t in threads]
         [t.join() for t in threads]
+        self.assertTrue(all(results))
         self.assertEqual(len(base.load_history()), 80)
+
+    def test_concurrent_saves_and_appends_never_fail(self):
+        results = []
+
+        def appender():
+            for i in range(25):
+                results.append(base.append_history({"id": f"a{i}"}))
+
+        def saver():
+            for i in range(10):
+                results.append(base.save_history([{"id": f"s{i}"}]))
+        threads = [threading.Thread(target=appender) for _ in range(3)] + [threading.Thread(target=saver)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertTrue(all(results))
+
+    def test_setup_reporting_locked_is_retried_not_lost(self):
+        import sqlite3
+        real, calls = base._init_connection, []
+
+        def flaky(conn, write):
+            calls.append(1)
+            if len(calls) <= 3:
+                raise sqlite3.OperationalError("database is locked")
+            return real(conn, write)
+        with patch.object(base, "_init_connection", flaky):
+            self.assertTrue(base.append_history({"id": "x"}))
+        self.assertGreater(len(calls), 3)
+        self.assertEqual([e["id"] for e in base.load_history()], ["x"])
+
+    def test_no_connection_is_left_open(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            base.save_history([{"id": "a"}])
+            base.load_history()
+            base.append_history({"id": "b"})
+            base._store_queue_state({"schema_version": base.QUEUE_STATE_SCHEMA_VERSION, "items": {}, "pending": []})
+            base.load_queue_state()
+            (self.dir / "mdu.sqlite3").write_bytes(b"not a database" * 50)     # the open-then-fail path
+            base.load_history()
+            gc.collect()
+        self.assertEqual([str(w.message) for w in caught if issubclass(w.category, ResourceWarning)], [])
 
     def test_queue_state_round_trip_and_clear(self):
         self.assertIsNone(base.load_queue_state())

@@ -15,7 +15,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["MD_REDUCED_MOTION"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _qt_test_setup  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QMouseEvent
@@ -23,10 +24,6 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QToolButton, QWidget
 
 import core.base
-import ui.kit
-import ui.kit
-import ui.kit
-import ui.kit
 import ui.kit
 from ui.kit import ChipGroup, ElevatedCard, FilterChip, Segmented, Skeleton, Switch, TextField, WavyProgress
 

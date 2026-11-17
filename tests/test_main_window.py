@@ -13,31 +13,18 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
-import io
-import threading
-import time
-from contextlib import redirect_stderr
-import json
-import zipfile
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
-import logging
-import re
-import stat
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
+from unittest.mock import MagicMock
 import kit as motion
-from core import utils as cs
 from core import media as ro
 
 app = None

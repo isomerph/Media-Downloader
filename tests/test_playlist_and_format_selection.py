@@ -13,25 +13,20 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import shutil
-import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
 import json
-import logging
-import re
-import time
-from unittest.mock import MagicMock, patch
-import io
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QDialog, QMessageBox
 import kit as motion
 from core import media as ps
 from core import media as fc
@@ -312,7 +307,6 @@ class PlaylistPickerTests(PickerBase):
         self.assertEqual(p.model.checked_rows(), [2])
 
     def test_large_list_is_fast(self):
-        import time
         from panels import PlaylistPicker
         entries = [{"id": f"i{i}", "title": f"T{i}", "duration": 10} for i in range(5000)]
         t = time.time()
@@ -516,7 +510,6 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
     def setUpClass(cls):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
-        import kit as ui_kit
         from kit import ButtonEffects
         import kit as surfaces
         ButtonEffects.install(app)
@@ -612,14 +605,19 @@ class PlaylistSelectionFixTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir, True)
 
-    @unittest.skipUnless(hasattr(time, "tzset"), "time.tzset is not available on Windows")
     def test_timestamp_date_is_utc(self):
+        """The date comes from UTC, whatever the machine's zone is (simulated, so it also runs on Windows)."""
+        from datetime import datetime as real_datetime, timedelta, timezone
         from core import media as ps
-        old = os.environ.get("TZ")
-        self.addCleanup(lambda: (os.environ.__setitem__("TZ", old) if old else os.environ.pop("TZ", None), time.tzset()))
-        os.environ["TZ"] = "Pacific/Auckland"      # UTC+13: local date would be 20250101
-        time.tzset()
-        self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")
+
+        class Auckland(real_datetime):               # a machine in UTC+13: naive local conversions shift the date
+            @classmethod
+            def fromtimestamp(cls, ts, tz=None):
+                if tz is None:
+                    return real_datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None) + timedelta(hours=13)
+                return real_datetime.fromtimestamp(ts, tz)
+        with patch.object(ps, "datetime", Auckland):
+            self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")   # 23:59:59 UTC on 31 Dec
 
     def test_range_start_below_one(self):
         from core import media as ps

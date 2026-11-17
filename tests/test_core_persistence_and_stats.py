@@ -13,30 +13,24 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import unittest
 from core import media as ps, media as fc, base as timer
 from core.base import SynchronousScheduler
 import json
 import shutil
-import subprocess
 import tempfile
-import time
 import zipfile
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
-from unittest.mock import patch
 from core import base as persistence
-import logging
-import re
 import stat
-import threading
-import os, sys, tempfile, unittest, csv
-from unittest import mock
+import os, sys
 import kit as motion
 
 app = None
@@ -391,7 +385,7 @@ class SubscriptionTests(unittest.TestCase):
             self.assertEqual(subs.load_subscriptions(), [])
             self.assertTrue(subs.save_subscriptions([subs.new_subscription("https://a/b", "A")]))
             self.assertEqual(subs.load_subscriptions()[0]["name"], "A")
-            open(path, "w").write("{not json")
+            Path(path).write_text("{not json")
             self.assertEqual(subs.load_subscriptions(), [])
 
     def test_feed_flattening_skips_channel_tabs(self):

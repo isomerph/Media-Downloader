@@ -4732,10 +4732,10 @@ class FolderIntegrityDialog(QDialog):
 
 def preview_available() -> bool:
     try:
-        from PySide6.QtMultimedia import QMediaPlayer  # noqa: F401
-        from PySide6.QtMultimediaWidgets import QVideoWidget  # noqa: F401
-        return True
-    except Exception:  # noqa: BLE001
+        import importlib.util
+        return (importlib.util.find_spec("PySide6.QtMultimedia") is not None
+                and importlib.util.find_spec("PySide6.QtMultimediaWidgets") is not None)
+    except (ImportError, ValueError):
         return False
 
 

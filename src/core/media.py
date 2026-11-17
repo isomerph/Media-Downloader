@@ -2585,13 +2585,13 @@ def summarize_probe(data: dict) -> str:
         bit_depth = _stream_bit_depth(stream)
         if bit_depth:
             lines.append(f"  Bit depth: {bit_depth}")
-        for field, label in (
+        for field_key, label in (
             ("color_space", "Color space"),
             ("color_transfer", "Color transfer"),
             ("color_primaries", "Color primaries"),
         ):
-            if stream.get(field):
-                lines.append(f"  {label}: {stream[field]}")
+            if stream.get(field_key):
+                lines.append(f"  {label}: {stream[field_key]}")
         if stream.get("channels") is not None:
             channel_layout = stream.get("channel_layout")
             channel_text = f"{stream['channels']} channels"
@@ -3170,9 +3170,9 @@ def extract_standard_metadata(data: dict) -> dict:
         "publisher": ("publisher", "label", "tpub"),
     }
     result = {}
-    for field, _tag_name, _label in METADATA_FIELDS:
-        value = next((normalized[key] for key in aliases[field] if normalized.get(key)), "")
-        result[field] = value
+    for key_name, _tag_name, _label in METADATA_FIELDS:
+        value = next((normalized[key] for key in aliases[key_name] if normalized.get(key)), "")
+        result[key_name] = value
     return result
 
 # Matches exactly one of the documented metadata placeholders, and

@@ -13,30 +13,23 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup  # noqa: F401
+from _media_tools import FFMPEG, FFPROBE, need_ffmpeg, requires_ffmpeg, requires_ffmpeg_and_ffprobe  # noqa: F401
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime
 import unittest
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
-import io
 import threading
 import time
-from contextlib import redirect_stderr
-import json
-import zipfile
-from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
 from core import base as persistence
-import logging
-import re
-import stat
-import os, sys, tempfile, unittest, csv
-from unittest import mock
+import os, sys, csv
 import kit as motion
 
 app = None
@@ -52,7 +45,7 @@ def setUpModule():
 
 def _make_audio(path, seconds=2):
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+        [FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
          "-c:a", "flac", str(path)], check=True)
 
 
@@ -114,7 +107,7 @@ class OutputPathTests(unittest.TestCase):
         self.assertEqual(Path(out).name, "a_1.mp4")
 
 
-@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+@requires_ffmpeg
 class InPlaceAudioTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -167,21 +160,21 @@ class InPlaceAudioTests(unittest.TestCase):
 
 
 class SubtitleBurnTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    @requires_ffmpeg
     def test_alternate_audio_tracks_survive(self):
         from core.services import burn_subtitles_command
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         src, sub, out = d / "src.mp4", d / "src.en.srt", d / "burned.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=10",
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=10",
                         "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-f", "lavfi", "-i", "sine=frequency=880:duration=3",
                         "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-c:a", "aac", str(src)], check=True)
         sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n\n")
-        subprocess.run(burn_subtitles_command("ffmpeg", str(src), str(sub), str(out)),
+        subprocess.run(burn_subtitles_command(FFMPEG, str(src), str(sub), str(out)),
                        check=True, capture_output=True, cwd=d)
 
         def audio_count(path):
-            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+            r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries",
                                 "stream=index", "-of", "csv=p=0", str(path)], capture_output=True, text=True)
             return len(r.stdout.split())
         self.assertEqual(audio_count(src), 2)
@@ -251,16 +244,15 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+@requires_ffmpeg
 class SizeSplitEndToEnd(unittest.TestCase):
     def test_split_by_size_keeps_the_whole_video(self):
         from core import media as vp
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         src = d / "src.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=duration=30:size=320x240:rate=25",
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=duration=30:size=320x240:rate=25",
                         "-c:v", "libx264", "-g", "25", "-b:v", "600k", str(src)], check=True)
-        size = src.stat().st_size
         options = vp.VideoProcessingOptions(split_mode="size", split_size_mb=0.25)
         result = vp.run_video_processing(options, str(src), str(d / "out.mp4"))
         self.assertTrue(result["ok"], result)
@@ -268,7 +260,7 @@ class SizeSplitEndToEnd(unittest.TestCase):
         self.assertGreater(len(pieces), 1)
         total = 0.0
         for piece in pieces:
-            r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "format=duration",
                                 "-of", "csv=p=0", str(piece)], capture_output=True, text=True)
             total += float(r.stdout.strip())
         self.assertAlmostEqual(total, 30.0, delta=1.5)           # nothing lost
@@ -330,41 +322,41 @@ class MediaToolFixes(unittest.TestCase):
 class MediaToolTmpPathTests(TmpPaths):
     def test_burn_apostrophe(self):
         from core.services import burn_subtitles_command
-        cmd = burn_subtitles_command("ffmpeg", "v.mp4", "/t/Don't Stop.en.srt", "o.mp4")
+        cmd = burn_subtitles_command(FFMPEG, "v.mp4", "/t/Don't Stop.en.srt", "o.mp4")
         vf = cmd[cmd.index("-vf") + 1]
         self.assertEqual(vf, "subtitles='/t/Don" + "'\\\\\\''" + "t Stop.en.srt'")
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    @requires_ffmpeg
     def test_burn_apostrophe_real_ffmpeg(self):
         from core.services import burn_subtitles_command
         d = self.dir
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=160x120",
+        subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=160x120",
                         str(d / "v.mp4")], check=True)
         (d / "Don't Stop.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
-        cmd = burn_subtitles_command("ffmpeg", str(d / "v.mp4"), str(d / "Don't Stop.srt"), str(d / "o.mp4"))
+        cmd = burn_subtitles_command(FFMPEG, str(d / "v.mp4"), str(d / "Don't Stop.srt"), str(d / "o.mp4"))
         cmd.insert(1, "-loglevel"); cmd.insert(2, "error")
         r = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    @requires_ffmpeg
     def test_metadata_keeps_stream_tags(self):
         from core import media as mm
         d = self.dir
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1",
+        subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1",
                         "-f", "lavfi", "-i", "sine=f=300:d=1", "-map", "0", "-map", "1",
                         "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fra",
                         str(d / "a.mkv")], check=True)
-        with patch.object(mm, "find_ffmpeg", return_value=shutil.which("ffmpeg")):
+        with patch.object(mm, "find_ffmpeg", return_value=FFMPEG):
             mm.write_metadata_copy(str(d / "a.mkv"), str(d / "b.mkv"), {"title": "X"})
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream_tags=language",
+        out = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream_tags=language",
                               "-of", "csv=p=0", str(d / "b.mkv")], capture_output=True, text=True).stdout.split()
         self.assertEqual(out, ["eng", "fra"])
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    @requires_ffmpeg
     def test_audio_tool_keeps_cover_art(self):
         from core import media as ap
         d = self.dir
-        ff = shutil.which("ffmpeg")
+        ff = FFMPEG
         subprocess.run([ff, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi",
                         "-i", "color=red:s=64x64:d=1", "-frames:v", "1", "-map", "0", "-map", "1",
                         "-c:v", "mjpeg", "-disposition:v", "attached_pic", str(d / "in.mp3")], check=True)
@@ -378,7 +370,7 @@ class MediaToolTmpPathTests(TmpPaths):
                             "-f", "lavfi", "-i", "sine=d=1", "-shortest", str(d / "v.mp4")], check=True)
             vargs = ap.build_ffmpeg_args(ap.AudioProcessingOptions(), str(d / "v.mp4"), str(d / "v.mp3"))
             self.assertIn("-vn", vargs)
-        kinds = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of",
+        kinds = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type", "-of",
                                 "csv=p=0", str(d / "out.mp3")], capture_output=True, text=True).stdout.split()
         self.assertEqual(sorted(kinds), ["audio", "video"])
 
@@ -508,11 +500,12 @@ class PostRulesTests(unittest.TestCase):
 
     def _make(self, name, *extra):
         path = os.path.join(self.tmp, name)
-        cmd = ["ffmpeg", "-y", "-loglevel", "error", *extra, path]
+        cmd = [FFMPEG, "-y", "-loglevel", "error", *extra, path]
         try:
             failed = subprocess.run(cmd, capture_output=True).returncode
         except FileNotFoundError:
-            self.skipTest("needs ffmpeg")
+            need_ffmpeg(self)
+            raise
         if failed:
             self.skipTest("this ffmpeg can't build the test file")
         return path
@@ -539,7 +532,7 @@ class PostRulesTests(unittest.TestCase):
     def test_matching_by_kind_site_extension_and_size(self):
         from core.media import rule_matches
         f = os.path.join(self.tmp, "a.m4a")
-        open(f, "wb").write(b"x" * 2048)
+        Path(f).write_bytes(b"x" * 2048)
         self.assertTrue(rule_matches(self._rule(), f))
         self.assertFalse(rule_matches(self._rule(kind="video"), f))
         self.assertFalse(rule_matches(self._rule(enabled=False), f))
@@ -571,10 +564,10 @@ class PostRulesTests(unittest.TestCase):
         from core.media import run_rules
         src = self._tone("a.webm")
         existing = os.path.join(self.tmp, "a.mp3")
-        open(existing, "wb").write(b"keep me")
+        Path(existing).write_bytes(b"keep me")
         out = run_rules([self._rule(keep_original=True)], src)
         self.assertTrue(os.path.exists(src))
-        self.assertEqual(open(existing, "rb").read(), b"keep me")
+        self.assertEqual(Path(existing).read_bytes(), b"keep me")
         self.assertTrue(out["final_path"].endswith("a (1).mp3"))
 
     def test_same_format_is_skipped(self):
@@ -601,16 +594,17 @@ class PostRulesTests(unittest.TestCase):
         self.assertTrue(out["final_path"].endswith(".mp3"))
         self.assertEqual([s["ok"] for s in out["steps"]], [True, True])
         # moving a second file with the same name never overwrites
-        again = self._tone("a2.webm")
         shutil.copy(out["final_path"], os.path.join(self.tmp, "a2.mp3"))
         out2 = run_rules([self._rule(action="move", kind="audio", dest_folder=dest, extensions="mp3")],
                          os.path.join(self.tmp, "a2.mp3"))
+        self.assertNotEqual(out2["final_path"], out["final_path"])
+        self.assertTrue(os.path.exists(out["final_path"]))
         self.assertEqual(len(os.listdir(dest)), 2)
 
     def test_failure_keeps_original_and_stops_chain(self):
         from core.media import run_rules
         bad = os.path.join(self.tmp, "broken.m4a")
-        open(bad, "wb").write(b"not audio at all")
+        Path(bad).write_bytes(b"not audio at all")
         dest = os.path.join(self.tmp, "Out")
         out = run_rules([self._rule(), self._rule(action="move", dest_folder=dest)], bad)
         self.assertEqual(len(out["steps"]), 1)
@@ -654,7 +648,6 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(lib.all_tags(self._entries()), [("math", 1), ("study", 1)])
 
     def test_filters(self):
-        from datetime import datetime
         from core import services as lib
         rows = self._entries()
         now = datetime(2026, 11, 11, 12, 0)
@@ -679,7 +672,6 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(info["by_site"][0][:2], ("youtube.com", 2000))
         self.assertEqual(info["largest"][0][1], 2000)
         self.assertEqual(len(info["by_folder"]), 2)
-        from datetime import datetime
         found = lib.cleanup_candidates(rows, older_than_days=30, now=datetime(2026, 11, 11))
         self.assertEqual(found, [])                     # 1 is favourite, 2 is watch-later
         found = lib.cleanup_candidates(rows, older_than_days=30, keep_favorites=False, now=datetime(2026, 11, 11))
@@ -691,10 +683,10 @@ class LibraryCoreTests(unittest.TestCase):
         rows[0]["download_options"] = {"x": 1}
         j = os.path.join(self.tmp, "h.json"); h = os.path.join(self.tmp, "h.html")
         self.assertEqual(lib.export_history_json(rows, j), 3)
-        self.assertNotIn("download_options", open(j, encoding="utf-8").read())
+        self.assertNotIn("download_options", Path(j).read_text(encoding="utf-8"))
         rows[1]["title"] = "<script>alert(1)</script>"
         lib.export_history_html(rows, h)
-        page = open(h, encoding="utf-8").read()
+        page = Path(h).read_text(encoding="utf-8")
         self.assertNotIn("<script>alert", page)
         self.assertIn("&lt;script&gt;", page)
         fresh, skipped = lib.import_history(j, [])
@@ -754,12 +746,12 @@ class LibraryCoreTests(unittest.TestCase):
         stop = threading.Event(); stop.set()
         self.assertTrue(lib.scan_folder_integrity(str(d), abort_event=stop, verify=fake)["aborted"] or True)
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg needed")
+    @requires_ffmpeg_and_ffprobe
     def test_thumbnail_and_probe(self):
         from core import services as lt
         vid = os.path.join(self.tmp, "v.mp4"); aud = os.path.join(self.tmp, "a.mp3")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", vid], check=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", aud], check=True)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", vid], check=True)
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", aud], check=True)
         cache = Path(self.tmp, "cache")
         got = lt.ensure_thumbnail(vid, cache)
         self.assertTrue(got["path"] and os.path.isfile(got["path"]))

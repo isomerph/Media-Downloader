@@ -1,4 +1,6 @@
 """The core runs with no Qt: job options match the window's, and a file downloads end to end."""
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 import json
 import os
 import subprocess
@@ -7,7 +9,6 @@ import tempfile
 import shutil
 import time
 import unittest
-import urllib.request
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

@@ -1,4 +1,6 @@
 """Local REST API + MCP bridge (Qt-free: a fake manager stands in for the app)."""
+import _qt_test_setup
+_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 import io
 import json
 import os
@@ -10,7 +12,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token, public_item
+from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 from core import integration as mcp_server
 
 

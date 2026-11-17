@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 from datetime import datetime
 from dialogs import (
-    AdvancedOptionsDialog,
     BandwidthScheduleDialog,
     format_summary_text,
     FormatDialog,
@@ -2210,7 +2209,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
         # (c) the link reports a live stream, which finalises only
         # after the stream ends.
         warnings: list = []
-        from core.utils import find_ffmpeg, _is_http_url  # noqa: F401 - _is_http_url re-exported by utils
+        from core.utils import find_ffmpeg
         if find_ffmpeg() is None and self._selection_needs_ffmpeg():
             warnings.append(tr("Missing FFmpeg — merge / embed steps will fail", "MainWindow"))
         live_status = str((tab.check_result.get("info") or {}).get("live_status") or "").lower()

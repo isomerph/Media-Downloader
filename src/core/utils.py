@@ -4467,10 +4467,10 @@ def preview_filename(template: str, info: Optional[dict] = None) -> Tuple[Option
             "No %(ext)s in the template, so files will be saved without an extension."
         )
     known = {k for k in data}
-    for field in re.findall(r"%\(([A-Za-z_][\w]*)", template):
-        if field not in known:
+    for field_name in re.findall(r"%\(([A-Za-z_][\w]*)", template):
+        if field_name not in known:
             warnings.append(
-                f"%({field})s isn't a field this preview knows; it may be empty (NA) "
+                f"%({field_name})s isn't a field this preview knows; it may be empty (NA) "
                 "for some videos."
             )
     if "/" in name or "\\" in name:

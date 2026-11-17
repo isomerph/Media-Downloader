@@ -6,7 +6,7 @@ from __future__ import annotations
 import colorsys
 import functools
 import json
-from contextlib import closing
+from contextlib import contextmanager
 import sqlite3
 import logging
 import math
@@ -1571,9 +1571,9 @@ def normalize_hex(value, default: Optional[str] = DEFAULT_SEED) -> Optional[str]
 
 def available() -> bool:
     try:
-        import materialyoucolor  # noqa: F401
-        return True
-    except ImportError:
+        import importlib.util
+        return importlib.util.find_spec("materialyoucolor") is not None
+    except (ImportError, ValueError):
         return False
 
 
@@ -2228,12 +2228,10 @@ def _db_path() -> Path:
     return HISTORY_PATH.with_name("mdu.sqlite3")
 
 
-def open_db() -> "sqlite3.Connection":
-    """A short-lived connection: WAL, a busy timeout, and the schema ensured. Callers close it (use ``with closing``)."""
-    path = _db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10.0)
-    conn.execute("PRAGMA journal_mode=WAL")
+def _init_connection(conn: "sqlite3.Connection", write: bool) -> None:
+    # Switching the journal mode needs an exclusive lock and SQLite does not always wait for it, so only switch when needed.
+    if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.executescript(
         "CREATE TABLE IF NOT EXISTS history ("
@@ -2242,11 +2240,56 @@ def open_db() -> "sqlite3.Connection":
         "CREATE INDEX IF NOT EXISTS history_status ON history(status);"
         "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
     )
-    return conn
+    if write:
+        conn.execute("BEGIN IMMEDIATE")
+
+
+def open_db(write: bool = False) -> "sqlite3.Connection":
+    """A short-lived connection in autocommit mode: WAL, a busy timeout, the schema ensured.
+
+    ``write=True`` takes the write lock up front (BEGIN IMMEDIATE) so concurrent writers queue behind the busy
+    timeout instead of failing halfway through a read-then-write upgrade. Callers use ``db_session``.
+    Another thread or process opening the same fresh file at the same moment can make setup report "locked";
+    that is retried briefly rather than surfacing as a lost write.
+    """
+    path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    last: Optional[Exception] = None
+    for attempt in range(60):
+        conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
+        try:
+            _init_connection(conn, write)
+            return conn
+        except sqlite3.OperationalError as exc:
+            conn.close()
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                raise
+            last = exc
+            time.sleep(0.02 + 0.01 * attempt)
+        except BaseException:
+            conn.close()                      # an unreadable file must not leak the handle
+            raise
+    raise last if last else sqlite3.OperationalError("could not open the database")
+
+
+@contextmanager
+def db_session(write: bool = False):
+    """``with db_session(True) as conn``: commit on success, roll back on error, always close."""
+    conn = open_db(write)
+    try:
+        yield conn
+        if write:
+            conn.execute("COMMIT")
+    except BaseException:
+        if write and conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
 
 
 def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
-    """First run after the upgrade: read the old JSON file once, keep it as ``.migrated`` and return its content."""
+    """First run after the upgrade (inside a write session): read the old JSON file once, keep it as ``.migrated``."""
     if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():
         return None
     try:
@@ -2263,18 +2306,29 @@ def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
     return data
 
 
+def _flag_set(key: str) -> bool:
+    with db_session() as conn:
+        return conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone() is not None
+
+
 def _history_row(entry: dict) -> tuple:
     return (str(entry.get("id") or ""), str(entry.get("date") or ""), str(entry.get("status") or ""),
             str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
 
 
+def _import_history_legacy(conn) -> None:
+    legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
+    if isinstance(legacy, list):
+        conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
+                         [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+
+
 def load_history() -> list:
     try:
-        with closing(open_db()) as conn, conn:
-            legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
-            if isinstance(legacy, list):
-                conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
-                                 [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+        if not _flag_set("history_imported"):
+            with db_session(True) as conn:
+                _import_history_legacy(conn)
+        with db_session() as conn:
             rows = conn.execute("SELECT data FROM history ORDER BY seq").fetchall()
     except sqlite3.Error:
         LOG.exception("history database unreadable")
@@ -2294,7 +2348,7 @@ def save_history(history: list) -> bool:
     """Replace the stored history with ``history`` (newest ``HISTORY_LIMIT_ROWS`` kept) in one transaction."""
     rows = [_history_row(e) for e in history[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)]
     try:
-        with closing(open_db()) as conn, conn:
+        with db_session(True) as conn:
             conn.execute("DELETE FROM history")
             conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", rows)
             conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('history_imported', '1')")
@@ -2307,11 +2361,8 @@ def save_history(history: list) -> bool:
 def append_history(entry: dict) -> bool:
     """Add one finished download without rewriting the rest (used by the headless server)."""
     try:
-        with closing(open_db()) as conn, conn:
-            legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
-            if isinstance(legacy, list):
-                conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
-                                 [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+        with db_session(True) as conn:
+            _import_history_legacy(conn)
             conn.execute("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", _history_row(entry))
             conn.execute("DELETE FROM history WHERE seq <= (SELECT MAX(seq) FROM history) - ?", (HISTORY_LIMIT_ROWS,))
         return True
@@ -2611,7 +2662,7 @@ def migrate_queue_state(state: dict) -> dict:
 
 def _store_queue_state(state: dict) -> bool:
     try:
-        with closing(open_db()) as conn, conn:
+        with db_session(True) as conn:
             conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(state, ensure_ascii=False, default=str),))
             conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state_imported', '1')")
         return True
@@ -2622,10 +2673,12 @@ def _store_queue_state(state: dict) -> bool:
 
 def load_queue_state() -> Optional[dict]:
     try:
-        with closing(open_db()) as conn, conn:
-            legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported")
-            if isinstance(legacy, dict):
-                conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),))
+        if not _flag_set("queue_state_imported"):
+            with db_session(True) as conn:
+                legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported")
+                if isinstance(legacy, dict):
+                    conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),))
+        with db_session() as conn:
             row = conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()
         state = json.loads(row[0]) if row else None
         if not isinstance(state, dict) or "items" not in state:
@@ -2637,7 +2690,7 @@ def load_queue_state() -> Optional[dict]:
 
 def clear_queue_state() -> None:
     try:
-        with closing(open_db()) as conn, conn:
+        with db_session(True) as conn:
             conn.execute("DELETE FROM kv WHERE key='queue_state'")
     except sqlite3.Error:
         pass

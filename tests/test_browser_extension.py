@@ -1,7 +1,9 @@
 """The real extension in a real Chromium: video button, native-messaging host, local API, queue.
 
-Linux only (Chromium reads host manifests from the profile folder there; Windows uses the registry).
-Skipped when Playwright or its Chromium is missing.
+Where Chromium looks for the native-messaging host differs by platform: the profile's NativeMessagingHosts folder
+on Linux and macOS, the current user's registry (HKCU\\Software\\Chromium\\NativeMessagingHosts) on Windows. The test
+registers the host the right way for the platform and removes the registry key afterwards.
+Needs Playwright's Chromium (`python -m playwright install chromium`); without it the tests skip and say so.
 """
 import json
 import os
@@ -11,7 +13,8 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from _quiet_server import QuietThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -74,7 +77,7 @@ class FakeBackend(integ.ApiBackend):
         return ids
 
 
-@unittest.skipUnless(sync_playwright and sys.platform.startswith("linux"), "needs Playwright on Linux")
+@unittest.skipUnless(sync_playwright, "needs Playwright: pip install playwright && python -m playwright install chromium")
 class RealExtension(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,22 +86,30 @@ class RealExtension(unittest.TestCase):
         cls.backend = FakeBackend()
         cls.api = integ.ApiServer(integ.ApiService(cls.backend, cls.token), 0)
         port = cls.api.start()
-        cls.web = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        cls.web = QuietThreadingHTTPServer(("127.0.0.1", 0), Page)
         threading.Thread(target=cls.web.serve_forever, daemon=True).start()
         cls.page_url = f"http://127.0.0.1:{cls.web.server_address[1]}/watch"
 
         profile = cls.tmp / "profile"
-        hosts = profile / "NativeMessagingHosts"
-        hosts.mkdir(parents=True)
-        launcher = cls.tmp / "host.sh"
-        main_py = ROOT / "src" / "ui" / "main.py"
-        launcher.write_text(
-            "#!/bin/sh\n"
-            f"export MDU_API_URL=http://127.0.0.1:{port} MDU_API_TOKEN={cls.token}\n"
-            f"exec '{sys.executable}' '{main_py}' --native-host\n")
-        launcher.chmod(0o755)
-        (hosts / f"{integ.HOST_NAME}.json").write_text(
-            json.dumps(integ.host_manifest(launcher, True, integ.chromium_extension_id())))
+        profile.mkdir()
+        # The browser starts the host with this process's environment, so the host finds our test API.
+        cls._saved_env = {k: os.environ.get(k) for k in ("MDU_API_URL", "MDU_API_TOKEN")}
+        os.environ["MDU_API_URL"] = f"http://127.0.0.1:{port}"
+        os.environ["MDU_API_TOKEN"] = cls.token
+        launcher = integ.write_launcher(cls.tmp / "host")
+        manifest = integ.host_manifest(launcher, True, integ.chromium_extension_id())
+        cls._registry_key = None
+        if sys.platform == "win32":
+            import winreg
+            manifest_path = cls.tmp / f"{integ.HOST_NAME}.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            cls._registry_key = "Software\\Chromium\\NativeMessagingHosts\\" + integ.HOST_NAME
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cls._registry_key) as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+        else:
+            hosts = profile / "NativeMessagingHosts"
+            hosts.mkdir()
+            (hosts / f"{integ.HOST_NAME}.json").write_text(json.dumps(manifest), encoding="utf-8")
         cls.pw = sync_playwright().start()
         try:
             cls.ctx = cls.pw.chromium.launch_persistent_context(
@@ -107,7 +118,7 @@ class RealExtension(unittest.TestCase):
                       f"--load-extension={ROOT / 'extension'}", "--no-sandbox"])
         except Exception as exc:  # noqa: BLE001
             cls.pw.stop()
-            raise unittest.SkipTest(f"Chromium could not start: {exc}")
+            raise unittest.SkipTest(f"Chromium could not start ({exc}); install it with: python -m playwright install chromium")
 
     @classmethod
     def tearDownClass(cls):
@@ -116,6 +127,17 @@ class RealExtension(unittest.TestCase):
                 fn()
             except Exception:  # noqa: BLE001
                 pass
+        if cls._registry_key:
+            import winreg
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, cls._registry_key)
+            except OSError:
+                pass
+        for name, value in cls._saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         shutil.rmtree(cls.tmp, True)
 
     def worker(self):

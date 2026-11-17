@@ -95,13 +95,12 @@ from core.media import (
     write_metadata_copies,
     write_metadata_copy,
 )
-from core.queue_manager import DownloadJob, QueueManager
+from core.queue_manager import QueueManager
 from core.services import (
     auto_series,
     by_format,
     by_website,
     by_website_bytes,
-    DIRECT_KIND,
     entries_in_range,
     format_bytes_short,
     format_duration_short,
@@ -110,7 +109,6 @@ from core.services import (
     kpis,
     website_stats,
 )
-from core.queue_manager import build_direct_job, build_download_job
 
 
 # ============================================================================
@@ -4162,7 +4160,7 @@ class WindowBackend(ApiBackend):
         return self.w._core_queue_manager
 
     def add_urls(self, urls: List[str], folder: Optional[str]) -> List[str]:
-        from tools import build_download_job
+        from core.queue_manager import build_download_job
         panel = self.w.options_panel
         target = Path(folder or panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
                       or Path.home() / "Downloads").expanduser()
@@ -4222,7 +4220,8 @@ class ApiController:
 # i18n_qt - Installs a Qt-backed translator into core.base. Call from ui.main
 # ============================================================================
 
-def install() -> None:
+def install_qt_translator() -> None:
+    """Route core's tr() through Qt's translator; call once QApplication exists."""
     _core_i18n.set_translator(
         lambda text, context="App": QCoreApplication.translate(context, text)
     )

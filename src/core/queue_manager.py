@@ -2367,7 +2367,6 @@ class QueueManager :
             self._maybe_run_post_download_command(item)
             return
         from core.media import run_rules
-        title = item.get("title", "")
         run_in_background(
             run_rules, rules, file_path, item.get("website", ""), self._rules_abort,
             on_done=lambda result: self._on_post_rules_done(item_id, item, result),

@@ -32,6 +32,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Fix pass: launch, tests, pyflakes
+
+- **Fixed: `python src/ui/main.py` failed with `ImportError: cannot import name 'i18n_qt' from 'ui'`.** The file merge rewrote `import X` and `from X import`, but left one `from ui import i18n_qt`. Startup now calls `tools.install_qt_translator()` and a launch test (`tests/test_app_launch.py`) starts the real entry point.
+- **Fixed: SQLite storage** now writes inside `BEGIN IMMEDIATE` sessions, retries setup on "locked", and always closes connections (no `unclosed database` warnings). Added concurrency and no-ResourceWarning tests.
+- **Fixed: `stream.get(field)` in the media info dump** used the dataclass `field` function instead of the loop key, so colour fields were never listed.
+- **Tests:** FFmpeg/FFprobe come from the app's own discovery (`tests/_media_tools.py`); the Qt font warning is handled by `_qt_test_setup`; the direct-download server no longer prints WinError 10053 tracebacks; the timezone test is platform independent; the extension test registers the native host per platform.
+- **Pyflakes:** `src` and `tests` report no findings.
+
 ### 🌟 Highlights
 
 | | |

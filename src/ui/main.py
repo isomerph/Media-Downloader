@@ -14,7 +14,7 @@ import sys
 # different sys.path root -
 #   * `import theme` / `from options_panel import ...`  -> needs src/ui/
 #   * `from core.utils import ...` / `from core import *` -> needs src/
-#   * `from tools import ...` / `from ui import i18n_qt` -> needs src/
+#   * `from tools import ...` -> needs src/ui/
 #
 # When this file is run as `python src/ui/main.py`, Python puts
 # `src/ui/` on sys.path[0] but NOT `src/`, so `import core` fails with
@@ -4424,8 +4424,8 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    from ui import i18n_qt
-    i18n_qt.install()
+    from tools import install_qt_translator
+    install_qt_translator()
     # Material-style hover / press / focus layers and a click ripple on every
     # button, with no change to any button's size, style rules or behaviour.
     from kit import ButtonEffects
