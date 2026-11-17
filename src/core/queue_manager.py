@@ -4065,6 +4065,9 @@ def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str =
         "direct_headers": headers,
         "direct_sha256": "",
     }
+    proxy = panel.proxy() if hasattr(panel, "proxy") else ""
+    if proxy:
+        options["proxy"] = proxy          # NetworkPolicy.from_options reads this, so plain files honour the proxy setting
     return DownloadJob(url=url, options=options, title=direct_filename(url), folder=str(folder),
                        website=website, retry_policy=retry_policy)
 

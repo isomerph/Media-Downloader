@@ -28,7 +28,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | 🟡 | Stage 1 done: `core/direct_download.py` (work stealing, crash-safe resume, 429/503 backoff, speed limit, checksum, 16 tests). Stage 2 done: queue job kind (`core/direct_worker.py`), link routing, history, verification flag. Stage 3 done: per-host cap shared across files (`HostLimiter`), proxy via `NetworkPolicy`. Left: UI add-link routing, API response field for the job kind |
 | 6 | Queue windows (weekday schedules, named queues) | P1 | M | 🟡 | Sleep/shut down when the queue finishes already exists (`_execute_completion_action`). Left: weekday windows, named queues |
 | 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | 🟡 | Direct engine done (shared cap halves on 429/503, recovers over time); yt-dlp jobs not yet covered |
-| 8 | Checksum/size verification for direct files | P1 | S-M | ⬜ | Reuses `media_verify`; after item 4 |
+| 8 | Checksum/size verification for direct files | P1 | S-M | 🟡 | Size and SHA-256 (when supplied) done in the engine; still needs a checksum field in the window, CLI and API, and sidecar lookup |
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ⬜ | Extends post-download rules |
@@ -40,6 +40,13 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 17 | Per-site mirror and proxy profiles | P2 | S | ⬜ | |
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
+| 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ⬜ | Direct jobs drop Cookie/Authorization today; keep secrets out of the queue file |
+| 24 | Mirrors, checksum lookup, Metalink | P1 | M | ⬜ | After item 8 |
+| 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
+| 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | ⬜ | Native host starts `serve` on demand |
+| 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ⬜ | Proxy is shared already |
+| 28 | Database integrity check and rebuild in diagnostics | P2 | S | ⬜ | |
+| 29 | Docker image and web console | P2 | M-L | ⬜ | Headless core done |
 | 20 | macOS / Linux builds | P3 | L | ⬜ | |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |

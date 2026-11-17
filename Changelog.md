@@ -60,6 +60,12 @@ loosely: practical releases use date-based versions in the pattern
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
+### 🔎 Re-audit and a proxy fix
+
+- 📝 The audit doc has a new section 13 (17 November 2026): the other managers as documented now, what we have, 20 gaps with verdicts, and a build order. Roadmap items 23 to 29 added from it; item 8 corrected to partly done.
+- 🐛 The proxy setting now reaches plain-file jobs (the job builder did not copy it, so the direct engine ignored it). Test added.
+- 🧹 Removed a stray `err.txt` that a smoke test had left in the repository.
+
 ### 🌐 Browser extension tested in a real browser
 
 - 🧪 `tests/test_browser_extension.py` loads the unpacked extension into a real Chromium (Playwright, persistent profile) with the native-messaging host registered, and checks: the extension id matches the pinned key; a status request travels extension -> native host -> local API; the video button queues the page; browser-download takeover is off by default, then works when switched on; a wrong API token is reported and nothing is queued. Linux only for now (Windows uses the registry); skipped when Playwright or Chromium is missing.

@@ -62,5 +62,14 @@ class NetworkPolicyTests(unittest.TestCase):
         self.assertIsInstance(op, urllib.request.OpenerDirector)
 
 
+class DirectJobProxyTests(unittest.TestCase):
+    def test_proxy_setting_reaches_direct_jobs(self):
+        from core.queue_manager import SettingsPanel, build_direct_job
+        panel = SettingsPanel({"proxy": "http://127.0.0.1:3128"})
+        job = build_direct_job(panel, "/f", {}, "https://x.test/a.zip")
+        self.assertEqual(NetworkPolicy.from_options(job.options).proxy, "http://127.0.0.1:3128")
+        self.assertNotIn("proxy", build_direct_job(SettingsPanel({}), "/f", {}, "https://x.test/a.zip").options)
+
+
 if __name__ == "__main__":
     unittest.main()
