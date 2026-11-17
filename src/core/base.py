@@ -2288,6 +2288,73 @@ def db_session(write: bool = False):
         conn.close()
 
 
+def check_database() -> dict:
+    """Integrity check of the history/queue database: ``{"ok", "detail", "exists", "history_rows"}``.
+
+    Read-only; a missing file is fine (it is created on first use).
+    """
+    path = _db_path()
+    if not path.exists():
+        return {"ok": True, "detail": "No database yet (created on first use)", "exists": False, "history_rows": 0}
+    try:
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
+        try:
+            problems = [row[0] for row in conn.execute("PRAGMA integrity_check")]
+            rows = conn.execute("SELECT COUNT(*) FROM history").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {"ok": False, "detail": f"Cannot read the database: {exc}", "exists": True, "history_rows": 0}
+    if problems == ["ok"]:
+        return {"ok": True, "detail": f"Database is healthy ({rows} history row(s))", "exists": True, "history_rows": rows}
+    return {"ok": False, "detail": "; ".join(problems[:3]), "exists": True, "history_rows": rows}
+
+
+def rebuild_database() -> dict:
+    """Move a damaged database aside and build a new one from every row that can still be read.
+
+    The old file is kept as ``mdu.sqlite3.corrupt-<time>`` (with its -wal/-shm files). Returns
+    ``{"ok", "kept_history", "kept_settings", "backup", "detail"}``.
+    """
+    path = _db_path()
+    if not path.exists():
+        return {"ok": True, "kept_history": 0, "kept_settings": 0, "backup": "", "detail": "Nothing to rebuild"}
+    history_rows, kv_rows = [], []
+    try:
+        old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
+        try:
+            for table, bucket, query in (("history", history_rows, "SELECT id, date, status, url, title, data FROM history ORDER BY seq"),
+                                         ("kv", kv_rows, "SELECT key, value FROM kv")):
+                try:
+                    cursor = old.execute(query)
+                    while True:
+                        try:
+                            row = cursor.fetchone()
+                        except sqlite3.DatabaseError:
+                            break                    # the rest of this table is unreadable; keep what we have
+                        if row is None:
+                            break
+                        bucket.append(row)
+                except sqlite3.DatabaseError:
+                    continue
+        finally:
+            old.close()
+    except sqlite3.Error:
+        pass                                          # unreadable from the first byte: start fresh
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = path.with_name(f"{path.name}.corrupt-{stamp}")
+    path.replace(backup)
+    for suffix in ("-wal", "-shm"):
+        side = path.with_name(path.name + suffix)
+        if side.exists():
+            side.replace(backup.with_name(backup.name + suffix))
+    with db_session(True) as conn:
+        conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?, ?, ?, ?, ?, ?)", history_rows)
+        conn.executemany("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", kv_rows)
+    return {"ok": True, "kept_history": len(history_rows), "kept_settings": len(kv_rows), "backup": str(backup),
+            "detail": f"Rebuilt: kept {len(history_rows)} history row(s); damaged file saved as {backup.name}"}
+
+
 def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
     """First run after the upgrade (inside a write session): read the old JSON file once, keep it as ``.migrated``."""
     if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():

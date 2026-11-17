@@ -132,3 +132,37 @@ class Storage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DatabaseRepairTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        patcher = patch.object(base, "HISTORY_PATH", self.tmp / "history.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_healthy_database_passes_and_missing_one_is_fine(self):
+        self.assertTrue(base.check_database()["ok"])
+        base.append_history({"id": "a", "date": "2026-01-01", "status": "done", "url": "u", "title": "t"})
+        report = base.check_database()
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["history_rows"], 1)
+
+    def test_damaged_database_is_reported_and_rebuilt_keeping_readable_rows(self):
+        for i in range(300):
+            base.append_history({"id": str(i), "date": "2026-01-01", "status": "done", "url": f"u{i}", "title": "t" * 200})
+        path = base._db_path()
+        data = bytearray(path.read_bytes())
+        data[len(data) // 2: len(data) // 2 + 4096] = b"\x00" * 4096        # wreck the middle of the file
+        path.write_bytes(bytes(data))
+        for side in ("-wal", "-shm"):
+            Path(str(path) + side).unlink(missing_ok=True)
+        self.assertFalse(base.check_database()["ok"])
+        result = base.rebuild_database()
+        self.assertTrue(result["ok"])
+        self.assertTrue(Path(result["backup"]).exists())
+        self.assertTrue(base.check_database()["ok"])
+        self.assertEqual(len(base.load_history()), result["kept_history"])
+        self.assertGreater(result["kept_history"], 0)

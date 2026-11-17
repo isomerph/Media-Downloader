@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Database integrity check and rebuild
+
+- **Diagnostics has a new "Database integrity" check** for the history and queue database (`check_database`). If the file is damaged, `rebuild_database` moves it aside as `mdu.sqlite3.corrupt-<time>` and builds a new one from every row that can still be read. Covered by tests in `tests/test_sqlite_storage.py`. A Rebuild button and CLI switch are not added yet.
+
 ### Fixed: app ran with no window
 
 - **`python src/ui/main.py` printed Qt "does not support setting window opacity" lines, showed no window and never exited.** A developer-only `QT_QPA_PLATFORM=offscreen` line from the screenshot tool was left at import level after the file merge, so the real app ran on Qt's invisible platform. It now applies only inside the `screenshot` and `gallery --shots` commands. `tests/test_app_launch.py` imports every UI module with the variable unset and fails if it appears.

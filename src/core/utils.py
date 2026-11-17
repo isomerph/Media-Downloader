@@ -2601,6 +2601,12 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: Option
     deno_binary = find_bundled_deno()
     add("Deno test", lambda: _check_binary_version(deno_binary, ["--version"], "Deno"), required=False)
     add("Download folder", lambda: check_folder_writable(folder_path))
+
+    def database_check():
+        from core.base import check_database
+        report = check_database()
+        return report["ok"], report["detail"] + ("" if report["ok"] else " - run `cli db-rebuild` or use Rebuild to repair")
+    add("Database integrity", database_check)
     return results
 
 

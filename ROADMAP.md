@@ -61,3 +61,4 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 - Link routing: the window paste box sends file links to the direct engine (check_direct_link) and media links to yt-dlp. Next: apply the network policy to yt-dlp jobs.
 - Network policy: yt-dlp jobs share the per-host cap and 429/503 back-off with direct files. Proxy, headers and rate limit already reached yt-dlp through its options. Next: logged-in direct downloads (cookies), named queues.
 - Logged-in direct downloads: cookie source reaches file jobs; cookies stay out of the queue file and off cross-host redirects. Next: named queues.
+- Item 28: integrity check in Diagnostics and a rebuild function done; button and CLI switch left. Items 7, 23 and 27 are done (shared cap for yt-dlp, cookies for direct files).
