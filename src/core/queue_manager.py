@@ -4064,6 +4064,10 @@ def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str =
         "direct_headers": headers,
         "direct_sha256": "",
     }
+    cookie_source = panel.cookie_ydl_options() if hasattr(panel, "cookie_ydl_options") else {}
+    if cookie_source:
+        # Only the source (a file path or a browser name) is stored; the cookies are read when the download starts.
+        options["direct_cookies"] = {k: list(v) if isinstance(v, tuple) else v for k, v in cookie_source.items()}
     proxy = panel.proxy() if hasattr(panel, "proxy") else ""
     if proxy:
         options["proxy"] = proxy          # NetworkPolicy.from_options reads this, so plain files honour the proxy setting

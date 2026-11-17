@@ -4852,6 +4852,49 @@ class HostLimiter:
 HOST_LIMITER = HostLimiter()
 
 
+def _make_redirect_handler():
+    import urllib.request
+
+    class SameHostCredentialsRedirect(urllib.request.HTTPRedirectHandler):
+        """Follows redirects but never sends Cookie or Authorization to a different server."""
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if new is not None and urlparse(newurl).netloc.lower() != urlparse(req.full_url).netloc.lower():
+                for name in list(new.headers):
+                    if name.lower() in ("cookie", "authorization"):
+                        del new.headers[name]
+                for name in list(new.unredirected_hdrs):
+                    if name.lower() in ("cookie", "authorization"):
+                        del new.unredirected_hdrs[name]
+            return new
+
+    return SameHostCredentialsRedirect
+
+
+_SameHostCredentialsRedirect = _make_redirect_handler()
+
+
+def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
+    """The ``Cookie`` header the user's chosen cookie source holds for this URL ("" when none).
+
+    ``cookie_opts`` has the same shape the window passes to yt-dlp (``cookiefile`` or
+    ``cookiesfrombrowser``). Cookies are read when a download starts and are never written to the
+    queue file or history.
+    """
+    if not cookie_opts:
+        return ""
+    try:
+        import yt_dlp
+        opts = dict(cookie_opts)
+        if opts.get("cookiesfrombrowser"):
+            opts["cookiesfrombrowser"] = tuple(opts["cookiesfrombrowser"])
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": QuietLogger(), **opts}) as ydl:
+            return ydl.cookiejar.get_cookie_header(url) or ""
+    except Exception:  # noqa: BLE001 - unreadable cookie source: download without being logged in
+        return ""
+
+
 @dataclass(frozen=True)
 class NetworkPolicy:
     """Proxy, extra headers, speed limit and per-host cap for one job, read once from its options.
@@ -4880,7 +4923,7 @@ class NetworkPolicy:
     def opener(self):
         """urllib opener that honours the proxy; used by the direct-file engine."""
         import urllib.request
-        handlers = []
+        handlers = [_SameHostCredentialsRedirect()]
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
         return urllib.request.build_opener(*handlers)

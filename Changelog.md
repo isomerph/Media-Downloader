@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Logged-in file downloads
+
+- **Direct file downloads now use the cookie source you picked** (cookies file, browser, or saved cookie profile), so links that need a login work. Only the source is stored in the queue; cookies are read when the download starts and never saved to the queue file or history.
+- **Cookies and Authorization headers are never sent to a different server** after a redirect, in both the redirect handler and the engine's later requests.
+
 ### Shared per-host cap for video jobs
 
 - **yt-dlp jobs now count against the same per-server connection cap as direct files.** A running job holds one slot on its host (never refused), and an HTTP 429/503 error halves that host's cap, recovering one connection every 30 s. Direct files and video jobs to the same server now back off together.

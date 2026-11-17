@@ -113,3 +113,80 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
         self._run(boom)
         self.assertEqual(self.limiter.cap("media.example.com"), self.limiter.default_cap // 2)
         self.assertEqual(self.limiter.in_use("media.example.com"), 0)
+
+
+class LoggedInDirectDownloadTests(unittest.TestCase):
+    """A file link downloads with the cookies the user picked, and never leaks them to another server."""
+
+    def setUp(self):
+        import tempfile
+        import threading
+        from http.server import BaseHTTPRequestHandler
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _quiet_server import QuietThreadingHTTPServer
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.seen = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.seen.append((self.server.server_address[1], self.path, self.headers.get("Cookie")))
+                if self.path == "/hop":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{outer.other.server_address[1]}/final.bin")
+                    self.end_headers()
+                    return
+                if "session=abc" not in (self.headers.get("Cookie") or "") and self.server is outer.main:
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                body = b"x" * 2048
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.main = QuietThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.other = QuietThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        for server in (self.main, self.other):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        self.cookies = self.tmp / "cookies.txt"
+        self.cookies.write_text("# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tsession\tabc\n")
+
+    def _run(self, path):
+        import threading
+        from core.services import DirectWorker
+        url = f"http://127.0.0.1:{self.main.server_address[1]}{path}"
+        out = self.tmp / "out"
+        out.mkdir(exist_ok=True)
+        events = []
+        worker = DirectWorker("1", url, {"_job_kind": "direct", "direct_folder": str(out),
+                                         "direct_cookies": {"cookiefile": str(self.cookies)}},
+                              threading.Event(), lambda: False)
+        worker.signals.finished.connect(lambda *a: events.append(a))
+        worker.run()
+        return events
+
+    def test_cookie_header_for_reads_the_cookie_file(self):
+        from core.utils import cookie_header_for
+        self.assertEqual(cookie_header_for("http://127.0.0.1:1/x", {"cookiefile": str(self.cookies)}), "session=abc")
+        self.assertEqual(cookie_header_for("http://127.0.0.1:1/x", {"cookiefile": str(self.tmp / "missing.txt")}), "")
+        self.assertEqual(cookie_header_for("http://127.0.0.1:1/x", {}), "")
+
+    def test_download_that_needs_a_login_works_with_the_cookie_source(self):
+        events = self._run("/private.bin")
+        self.assertTrue(events and events[0][1], events)
+        self.assertTrue(all(c and "session=abc" in c for port, path, c in self.seen if path == "/private.bin"))
+
+    def test_cookie_is_not_sent_to_a_different_server_after_a_redirect(self):
+        events = self._run("/hop")
+        self.assertTrue(events and events[0][1], events)
+        other_port = self.other.server_address[1]
+        self.assertTrue([c for port, path, c in self.seen if port == other_port])
+        self.assertTrue(all(c is None for port, path, c in self.seen if port == other_port), self.seen)

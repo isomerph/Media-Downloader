@@ -51,6 +51,7 @@ from core.utils import (
     HOST_LIMITER,
     HostLimiter,
     NetworkPolicy,
+    cookie_header_for,
     parse_custom_headers,
     PauseException,
     QuietLogger,
@@ -807,6 +808,7 @@ class DirectDownloader:
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
+        self._origin = urlparse(url).netloc.lower()       # where the user's cookies are allowed to go
         self.policy = policy or NetworkPolicy()
         self.host_limiter = host_limiter or HOST_LIMITER
         self.host = (urlparse(url).hostname or "").lower()
@@ -832,7 +834,10 @@ class DirectDownloader:
 
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
-        req = urllib.request.Request(self.url, headers={**self.headers, **(extra or {})}, method=method)
+        headers = {**self.headers, **(extra or {})}
+        if urlparse(self.url).netloc.lower() != self._origin:     # after a redirect to another server
+            headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
+        req = urllib.request.Request(self.url, headers=headers, method=method)
         return self._opener.open(req, timeout=self.timeout)
 
     def probe(self) -> Probe:
@@ -1232,11 +1237,15 @@ class DirectWorker:
         threading.Thread(target=self._watch, daemon=True).start()
         opts = self.options
         policy = NetworkPolicy.from_options(opts)
+        headers = policy.header_dict()
+        cookie = cookie_header_for(self.url, opts.get("direct_cookies"))
+        if cookie:
+            headers["Cookie"] = cookie
         try:
             result = DirectDownloader(
                 self.url, opts.get("direct_folder") or ".",
                 connections=int(opts.get("direct_connections") or 8),
-                headers=policy.header_dict() or None,
+                headers=headers or None,
                 speed_limit=policy.rate_limit, policy=policy,
                 progress=self._on_progress, cancel=self._stop,
                 expected_sha256=opts.get("direct_sha256") or "",
