@@ -652,6 +652,9 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
+    p.add_argument("--db-rebuild", action="store_true",
+                   help="Rebuild a damaged history/queue database from its readable rows and exit")
     p.add_argument("--cli", action="store_true",
                    help="Run headless (implied by --url / --urls-file)")
     p.add_argument("--url", action="append", default=[],
@@ -699,6 +702,15 @@ def urls_from_args(args) -> list:
 def cli_main(argv: list) -> int:
     """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
     args = build_parser().parse_args(argv)
+    if args.db_check or args.db_rebuild:
+        from core.base import check_database, rebuild_database
+        if args.db_rebuild:
+            result = rebuild_database()
+            print(result["detail"])
+            return 0 if result["ok"] else 1
+        report = check_database()
+        print(report["detail"])
+        return 0 if report["ok"] else 1
     urls = urls_from_args(args)
     if not urls:
         print("mdu: no URLs given (use --url or --urls-file)", file=sys.stderr)

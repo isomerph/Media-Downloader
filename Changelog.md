@@ -34,7 +34,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ### Database integrity check and rebuild
 
-- **Diagnostics has a new "Database integrity" check** for the history and queue database (`check_database`). If the file is damaged, `rebuild_database` moves it aside as `mdu.sqlite3.corrupt-<time>` and builds a new one from every row that can still be read. Covered by tests in `tests/test_sqlite_storage.py`. A Rebuild button and CLI switch are not added yet.
+- **Diagnostics has a new "Database integrity" check** for the history and queue database (`check_database`). If the file is damaged, `rebuild_database` moves it aside as `mdu.sqlite3.corrupt-<time>` and builds a new one from every row that can still be read. Covered by tests in `tests/test_sqlite_storage.py`. `python main.py --db-check` and `--db-rebuild` do the same from the command line.
 
 ### Fixed: app ran with no window
 

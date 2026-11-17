@@ -45,7 +45,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
 | 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | ⬜ | Native host starts `serve` on demand |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ⬜ | Proxy is shared already |
-| 28 | Database integrity check and rebuild in diagnostics | P2 | S | ⬜ | |
+| 28 | Database integrity check and rebuild in diagnostics | P2 | S | ✅ | Diagnostics check, `--db-check` and `--db-rebuild` |
 | 29 | Docker image and web console | P2 | M-L | ⬜ | Headless core done |
 | 20 | macOS / Linux builds | P3 | L | ⬜ | |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |

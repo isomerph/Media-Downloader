@@ -52,7 +52,7 @@ from core import media as raw_options
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
 # afterwards has no effect.
-if __name__ == "__main__" and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run")):
+if __name__ == "__main__" and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild")):
     # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
     from core.integration import cli_main
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))

@@ -2605,7 +2605,7 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: Option
     def database_check():
         from core.base import check_database
         report = check_database()
-        return report["ok"], report["detail"] + ("" if report["ok"] else " - run `cli db-rebuild` or use Rebuild to repair")
+        return report["ok"], report["detail"] + ("" if report["ok"] else " - run `python main.py --db-rebuild` to repair")
     add("Database integrity", database_check)
     return results
 

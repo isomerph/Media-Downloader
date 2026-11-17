@@ -166,3 +166,20 @@ class DatabaseRepairTests(unittest.TestCase):
         self.assertTrue(base.check_database()["ok"])
         self.assertEqual(len(base.load_history()), result["kept_history"])
         self.assertGreater(result["kept_history"], 0)
+
+
+class DatabaseCliTests(unittest.TestCase):
+    def test_db_check_and_rebuild_switches(self):
+        import io
+        from contextlib import redirect_stdout
+        from core.integration import cli_main
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with patch.object(base, "HISTORY_PATH", tmp / "history.json"):
+            base.append_history({"id": "a", "date": "d", "status": "done", "url": "u", "title": "t"})
+            for flag in ("--db-check", "--db-rebuild"):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(cli_main([flag]), 0)
+                self.assertTrue(out.getvalue().strip())
+            self.assertEqual(len(base.load_history()), 1)
