@@ -547,6 +547,10 @@ persisted file mean "no override" rather than "unlimited".
 
 ## 🛠️ Fixed
 
+### 🪟 X-button choice is saved at once
+
+- ✅ The "When the X button is clicked" setting was written only on a clean exit, so if the app was killed or closed from a terminal (common with tray mode) it reverted to "Always minimize to tray". It is now saved the moment you change it. Test: `CloseBehaviorPersistenceTests`.
+
 - **Subtitle burning with an apostrophe in the file name** (for example `Don't Stop.srt`) no longer breaks the ffmpeg
   filter.
 - **Leaked temporary files on HTTP errors:** `HTTPError` responses (such as the expected 404 for a missing checksum

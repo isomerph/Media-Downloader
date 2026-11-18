@@ -1235,6 +1235,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
         # (including a downgrade to an older app version) sees a
         # consistent answer.
         self.settings["minimize_to_tray"] = value != "quit"
+        # Settings are otherwise written only on a clean exit. With "minimize to tray" the app often never
+        # exits normally (killed, crashed, closed from a terminal), so the choice would silently revert.
+        self._save_settings_now()
 
     def _on_completion_action_changed(self, _index: int) -> None:
         action = self.completion_action_combo.currentData() or "none"

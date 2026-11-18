@@ -852,5 +852,21 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             chk.assert_called_once_with(sub["id"])
 
 
+class CloseBehaviorPersistenceTests(MainWindowBaseFolderTests):
+    """The X-button choice is written as soon as it changes, not only on a clean exit."""
+
+    def test_choice_is_saved_immediately(self):
+        import main
+        saved = []
+        combo = self.win.close_behavior_combo
+        before = combo.currentIndex()
+        self.addCleanup(combo.setCurrentIndex, before)
+        with patch.object(main, "save_settings", side_effect=lambda d: saved.append(dict(d)) or True):
+            combo.setCurrentIndex(combo.findData("quit"))
+        self.assertTrue(saved, "nothing was written when the choice changed")
+        self.assertEqual(saved[-1]["close_behavior"], "quit")
+        self.assertFalse(saved[-1]["minimize_to_tray"])
+
+
 if __name__ == "__main__":
     unittest.main()
