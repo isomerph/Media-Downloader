@@ -43,7 +43,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ✅ | Cookie source reaches direct jobs; only the source is stored, cookies are read at start and never sent to another server after a redirect. Browser-cookie path untested here |
 | 24 | Mirrors, checksum lookup, Metalink | P1 | M | 🟡 | Checksum lookup (item 8) and mirrors (item 17) done. Left: Metalink files (a list of mirrors plus hashes) |
 | 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
-| 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | ⬜ | Native host starts `serve` on demand |
+| 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | 🟡 | Capture while closed done: with the opt-in setting the native host starts a window-less service (`--serve`) and queues the link (tested end to end here on Linux). Store listing text, permission justifications and a manifest check done ([docs/STORE_LISTING.md](docs/STORE_LISTING.md)). Firefox manifest and host registration were already in place, still untested in a real Firefox. Left: owner's store accounts and submission, screenshots, Firefox signing, a real-Firefox test, stopping the background service when the window opens |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ✅ | yt-dlp jobs hold a slot on the shared per-host cap; 429/503 halves it |
 | 28 | Database integrity check and rebuild in diagnostics | P2 | S | ✅ | Diagnostics check, `--db-check` and `--db-rebuild` |
 | 29 | Docker image and web console | P2 | M-L | ⬜ | Headless core done |
@@ -91,3 +91,4 @@ first (Dependabot also proposes the real latest versions).
 - 2026-11-18: sidecar checksum lookup for file links (CLI `--find-checksum`, API `find_checksum`); a hash is only used when its line names the file.
 - 2026-11-18: mirrors for file links (CLI `--mirror`, API `mirrors`): the next address is tried on failure or a checksum mismatch; cookies never go to a mirror's different host.
 - 2026-11-18: accessibility pass started: automatic accessible names for every control (`kit.audit_accessibility`, installed for the whole app), tested on the main window and Queues dialog.
+- 2026-11-18: item 26: the browser host can start the headless service when the app is closed (opt-in); store listing text and a manifest check added.

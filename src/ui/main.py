@@ -40,6 +40,11 @@ if "--native-host" in sys.argv[1:]:
     from core.integration import native_host_main as _native_host_main
     sys.exit(_native_host_main())
 
+if "--serve" in sys.argv[1:]:
+    # Started by the native host when the app is closed: the headless service (API + queue), no window, no Qt.
+    from core.integration import serve_main as _serve_main
+    sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
+
 import time
 from pathlib import Path
 from typing import Dict, Optional
@@ -2475,6 +2480,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         api_row.addWidget(self.api_token_btn)
         v.addLayout(api_row)
 
+        self.start_for_browser_check = QCheckBox(tr("Start Media Downloader in the background when the browser extension sends a link and the app is closed", "MainWindow"))
+        self.start_for_browser_check.setToolTip(tr("Starts a window-less copy that queues and downloads the link. Close that copy from Task Manager before opening the app window.", "MainWindow"))
+        v.addWidget(self.start_for_browser_check)
+
         browser_row = QHBoxLayout()
         browser_row.addWidget(QLabel(tr("Browser extension (Chrome, Edge, Brave, Firefox):", "MainWindow")), 1)
         self.browser_install_btn = QPushButton(tr("Set up browser integration", "MainWindow"))
@@ -3731,6 +3740,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         self.queue_widget.notify_all_done_check.setChecked(s.get("notify_only_when_all_done", False))
         self.clipboard_monitor_check.setChecked(s.get("clipboard_monitor", False))
         self.api_check.setChecked(bool(s.get("api_enabled", False)))
+        self.start_for_browser_check.setChecked(bool(s.get("start_app_for_browser", False)))
         self.private_mode_check.setChecked(s.get("private_mode", False))
         self.watch_folder_edit.setText(s.get("watch_folder_path", ""))
         self.watch_folder_check.setChecked(s.get("watch_folder_enabled", False))
@@ -4005,6 +4015,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         d["last_app_update_check"] = self.settings.get("last_app_update_check", "")
         d["clipboard_monitor"] = self.clipboard_monitor_check.isChecked()
         d["api_enabled"] = self.api_check.isChecked()
+        d["start_app_for_browser"] = self.start_for_browser_check.isChecked()
         d["api_port"] = int(self.settings.get("api_port", 8765) or 8765)
         d["private_mode"] = self.private_mode_check.isChecked()
         d["minimize_to_tray"] = bool(self.settings.get("minimize_to_tray", True))

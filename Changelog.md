@@ -121,6 +121,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🌐 Browser extension: capture while the app is closed, store listing
+
+- ✅ New setting "Start Media Downloader in the background when the browser extension sends a link and the app is closed" (off by default). The browser host then starts a window-less service (`--serve`), waits up to 20 seconds for it, and queues the link. A fresh service's new API token is picked up automatically. Tests in `tests/test_start_on_demand.py`.
+- ✅ `docs/STORE_LISTING.md` (descriptions, permission justifications, privacy answers) and `tests/test_extension_package.py` (manifest, icons, referenced files, every permission explained).
+- ⚠️ Close the background copy from Task Manager before opening the app window; the two are not yet coordinated.
+
 ### ♿ Accessibility names
 
 - ✅ Every interactive control now has a name a screen reader can announce: buttons use their text or tooltip, inputs their label, placeholder or group title, tables and lists their window title, cells their row and column. Applied automatically the first time each window opens (`kit.audit_accessibility`). `tests/test_accessibility.py` checks the main window and the Queues dialog have no unnamed control.

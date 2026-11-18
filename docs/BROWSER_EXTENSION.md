@@ -31,5 +31,9 @@ The extension never sees the API token; the host reads it from the app's data fo
 extension's id (`chrome-extension://<id>/`, pinned by the `key` in `extension/manifest.json`) or the Firefox add-on id.
 Nothing is sent anywhere except to the app on your computer.
 
+**App closed?** Turn on *Start Media Downloader in the background when the browser extension sends a link* in Settings.
+The browser then starts a window-less copy that queues and downloads the link. Close that copy (Task Manager, process
+`MediaDownloaderUltra.exe`) before opening the app window.
+
 Not yet supported: passing the browser's cookies for logged-in sites (use the app's cookie settings), and store
 listings (load unpacked for now).

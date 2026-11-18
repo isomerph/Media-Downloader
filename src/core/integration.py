@@ -465,24 +465,93 @@ def write_message(stream: BinaryIO, message: dict) -> None:
     stream.flush()
 
 
+def _read_token() -> str:
+    token = os.environ.get("MDU_API_TOKEN", "")
+    if not token:
+        from core.base import API_TOKEN_PATH
+        try:
+            token = Path(API_TOKEN_PATH).read_text(encoding="utf-8").strip()
+        except OSError:
+            token = ""
+    return token
+
+
 def _client(base: Optional[str] = None, token: Optional[str] = None):
     from core.integration import ApiClient
     if token is None:
-        token = os.environ.get("MDU_API_TOKEN", "")
-        if not token:
-            from core.base import API_TOKEN_PATH
-            try:
-                token = Path(API_TOKEN_PATH).read_text(encoding="utf-8").strip()
-            except OSError:
-                token = ""
+        token = _read_token()
     if base is None:
         base = os.environ.get("MDU_API_URL") or f"http://127.0.0.1:{os.environ.get('MDU_API_PORT', '8765')}"
     return ApiClient(base, token, timeout=15.0)
 
 
+def start_command() -> List[str]:
+    """How to start the app's headless service (no window) from the native host."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--serve"]
+    return [sys.executable, str(Path(__file__).resolve()), "serve"]
+
+
+def start_on_demand_enabled() -> bool:
+    """The opt-in setting; read straight from the settings file because the host loads no Qt or app code."""
+    try:
+        from core.base import CONFIG_PATH
+        return bool(json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8")).get("start_app_for_browser", False))
+    except (OSError, ValueError, ImportError, AttributeError):
+        return False
+
+
+def start_service(command: Optional[List[str]] = None) -> bool:
+    """Start the headless service detached from the browser; True if the process started."""
+    import subprocess
+    flags = 0
+    if sys.platform == "win32":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    try:
+        subprocess.Popen(command or start_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True,
+                         **({} if sys.platform == "win32" else {"start_new_session": True}))
+        return True
+    except OSError:
+        return False
+
+
+def ensure_running(api, wait: float = 20.0, starter: Optional[Callable[[], bool]] = None,
+                   enabled: Optional[bool] = None, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """True when the app answers; with the opt-in on, starts the service when it does not and waits for it."""
+    try:
+        api.request("GET", "/status")
+        return True
+    except RuntimeError as exc:
+        if "not reachable" not in str(exc):
+            return True            # it answered with an error (bad token, etc.): not our case to fix
+    if not (start_on_demand_enabled() if enabled is None else enabled):
+        return False
+    if not (starter or start_service)():
+        return False
+    waited = 0.0
+    while waited < wait:
+        sleep(0.5)
+        waited += 0.5
+        try:
+            api.request("GET", "/status")
+            return True
+        except RuntimeError as exc:
+            if "401" in str(exc) or "token" in str(exc).lower():
+                # A service that has just started creates the token file; a host started before that has none.
+                fresh = _read_token()
+                if fresh and fresh != getattr(api, "token", fresh):
+                    api.token = fresh
+            continue
+    return False
+
+
 def handle(message: Dict[str, Any], api) -> Dict[str, Any]:
     kind = message.get("type")
     try:
+        if kind == "add" and not ensure_running(api):
+            return {"ok": False, "error": "Media Downloader is not running. Open the app, or turn on "
+                                          "\"Start Media Downloader for the browser extension\" in Settings."}
         if kind == "status":
             return {"ok": True, "status": api.request("GET", "/status")}
         if kind == "queue":
