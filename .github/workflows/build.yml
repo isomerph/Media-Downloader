@@ -68,14 +68,50 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         shell: pwsh
 
+      # Signing runs only when the repository has a certificate stored as secrets (CODE_SIGN_PFX_BASE64 is the
+      # .pfx file in base64, CODE_SIGN_PASSWORD its password). Without them the build is simply unsigned.
+      - name: Sign the executables (only when a certificate is configured)
+        env:
+          PFX_BASE64: ${{ secrets.CODE_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.CODE_SIGN_PASSWORD }}
+        run: |
+          if (-not $env:PFX_BASE64) { Write-Host "No signing certificate configured; leaving the build unsigned."; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
+          foreach ($exe in Get-ChildItem packaging/dist/MediaDownloaderUltra -Filter *.exe) {
+              & $signtool sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe.FullName
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Remove-Item $pfx
+        shell: pwsh
+
       - name: Zip the build
         run: Compress-Archive -Path packaging/dist/MediaDownloaderUltra -DestinationPath MediaDownloaderUltra-windows.zip
+        shell: pwsh
+
+      # A portable copy is the same folder plus portable.flag: settings, history and logs then live in data/
+      # next to the program instead of the user profile. The check proves that really happens.
+      - name: Make and check the portable build
+        run: |
+          New-Item -ItemType Directory -Force portable | Out-Null
+          Copy-Item -Recurse packaging/dist/MediaDownloaderUltra portable/MediaDownloaderUltra-portable
+          New-Item -ItemType File portable/MediaDownloaderUltra-portable/portable.flag | Out-Null
+          & "portable/MediaDownloaderUltra-portable/mdu-cli.exe" --db-rebuild
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "portable/MediaDownloaderUltra-portable/mdu-cli.exe" --db-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "portable/MediaDownloaderUltra-portable/data")) { throw "Portable mode did not create data/ next to the program." }
+          Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data
+          Compress-Archive -Path portable/MediaDownloaderUltra-portable -DestinationPath MediaDownloaderUltra-windows-portable.zip
         shell: pwsh
 
       - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
           name: MediaDownloaderUltra-windows
-          path: MediaDownloaderUltra-windows.zip
+          path: |
+            MediaDownloaderUltra-windows.zip
+            MediaDownloaderUltra-windows-portable.zip
           if-no-files-found: error
           retention-days: 14

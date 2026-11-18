@@ -101,6 +101,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/downloads", {"urls": ["https://a.test"] * 201})[0], 400)
         self.assertEqual(self.s.handle("POST", "/v1/downloads", GOOD, b"not json")[0], 400)
 
+    def test_public_item_says_whether_it_is_a_file_or_a_media_download(self):
+        from core.integration import public_item
+        self.assertEqual(public_item("1", {"status": "Queued", "options": {"_job_kind": "direct"}})["kind"], "file")
+        self.assertEqual(public_item("2", {"status": "Queued", "options": {}})["kind"], "media")
+        self.assertNotIn("options", public_item("3", {"options": {"proxy": "http://secret"}}))
+
     def test_add_accepts_a_sha256_for_one_link_only(self):
         digest = "ab" * 32
         code, _ = self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": digest.upper()})

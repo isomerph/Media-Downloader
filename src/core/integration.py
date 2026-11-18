@@ -59,6 +59,8 @@ def public_item(item_id: str, item: dict) -> Dict[str, Any]:
     for key in _PUBLIC_ITEM_KEYS:
         if key in item and isinstance(item[key], (str, int, float, bool, type(None))):
             out[key] = item[key]
+    options = item.get("options")
+    out["kind"] = "file" if isinstance(options, dict) and options.get("_job_kind") == "direct" else "media"
     return out
 
 

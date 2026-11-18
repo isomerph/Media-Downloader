@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Release hygiene and API
+
+- **Build workflow:** also makes a portable zip (the same folder plus `portable.flag`, checked by running the CLI and confirming `data/` appears next to the program) and signs the executables when the repository has `CODE_SIGN_PFX_BASE64` and `CODE_SIGN_PASSWORD` secrets. The release workflow attaches both zips.
+- **API:** every download item reports `kind` (`file` or `media`).
+
 ### GitHub automation and documentation
 
 - **Workflows:** `tests.yml` (Windows blocking, Linux informational, FFmpeg check, fails on unexpected skipped tests, exit code checked explicitly, least-privilege permissions, cancels superseded runs), `code-quality.yml` (Ruff), `security.yml` (CodeQL, pip-audit, weekly), `coverage.yml` (coverage and JUnit artifacts), `build.yml` (PyInstaller build checked by starting `mdu-cli.exe`), `release.yml` (tag `v*`), `pr.yml` (labels and title check). Also `dependabot.yml`, `labeler.yml` and a pull request template.
