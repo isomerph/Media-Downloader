@@ -1,6 +1,17 @@
 ﻿+-- .github
+|   +-- scripts
+|   |   +-- check_test_log.py
 |   +-- workflows
-|       +-- tests.yml
+|   |   +-- build.yml
+|   |   +-- code-quality.yml
+|   |   +-- coverage.yml
+|   |   +-- pr.yml
+|   |   +-- release.yml
+|   |   +-- security.yml
+|   |   +-- tests.yml
+|   +-- dependabot.yml
+|   +-- labeler.yml
+|   +-- pull_request_template.md
 +-- .vscode
 |   +-- launch.json
 |   +-- settings.json
@@ -30,8 +41,6 @@
 |   +-- build.spec
 |   +-- installer.iss
 +-- src
-|   +-- application
-|   +-- bridge
 |   +-- core
 |   |   +-- base.py
 |   |   +-- integration.py
@@ -40,34 +49,43 @@
 |   |   +-- services.py
 |   |   +-- utils.py
 |   +-- ui
-|       +-- dialogs.py
-|       +-- kit.py
-|       +-- lists.py
-|       +-- main.py
-|       +-- main_parts.py
-|       +-- panels.py
-|       +-- tools.py
+|   |   +-- dialogs.py
+|   |   +-- kit.py
+|   |   +-- lists.py
+|   |   +-- main.py
+|   |   +-- main_parts.py
+|   |   +-- panels.py
+|   |   +-- tools.py
 +-- tests
-|   +-- _dl_tmp
+|   +-- _media_tools.py
 |   +-- _qt_test_setup.py
+|   +-- _quiet_server.py
 |   +-- test_api_and_mcp.py
+|   +-- test_app_launch.py
+|   +-- test_browser_extension.py
 |   +-- test_browser_integration.py
 |   +-- test_cli_and_raw_options.py
 |   +-- test_core_persistence_and_stats.py
 |   +-- test_core_queue_and_timers.py
 |   +-- test_direct_download.py
 |   +-- test_direct_queue.py
+|   +-- test_headless.py
 |   +-- test_main_window.py
 |   +-- test_media_processing.py
+|   +-- test_named_queues.py
 |   +-- test_navigation_and_dialogs.py
+|   +-- test_network_policy.py
 |   +-- test_playlist_and_format_selection.py
 |   +-- test_queue_history_and_tool_dialogs.py
+|   +-- test_sqlite_storage.py
 |   +-- test_status_widgets_and_dynamic_colour.py
 |   +-- test_ui_kit_components.py
+|   +-- test_window_link_routing.py
 +-- .gitignore
 +-- Changelog.md
 +-- LICENSE
 +-- project_structure.txt
++-- pyproject.toml
 +-- README.md
 +-- requirements.txt
 +-- ROADMAP.md

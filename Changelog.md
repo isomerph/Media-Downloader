@@ -32,6 +32,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### GitHub automation and documentation
+
+- **Workflows:** `tests.yml` (Windows blocking, Linux informational, FFmpeg check, fails on unexpected skipped tests, exit code checked explicitly, least-privilege permissions, cancels superseded runs), `code-quality.yml` (Ruff), `security.yml` (CodeQL, pip-audit, weekly), `coverage.yml` (coverage and JUnit artifacts), `build.yml` (PyInstaller build checked by starting `mdu-cli.exe`), `release.yml` (tag `v*`), `pr.yml` (labels and title check). Also `dependabot.yml`, `labeler.yml` and a pull request template.
+- **`pyproject.toml`** holds the Ruff (pyflakes rules) and coverage settings.
+- **Docs:** README (features, CLI options, testing, automated checks, project structure, roadmap, contributing), `docs/API.md` (`/v1/queues`, `queue` and `sha256` fields), `project_structure.txt` regenerated, ROADMAP automation table. The README's changelog link now matches the file name `Changelog.md`.
+
 ### Named queues (core, API, CLI)
 
 - **Downloads can belong to named queues**, each with its own parallel-download limit, a pause switch and a weekly time window (days plus start and end time; a window that ends after midnight belongs to the day it started). Items in a paused, closed or full queue wait while other queues keep running. The queue name is saved with the item and restored after a restart; settings are stored in the database.

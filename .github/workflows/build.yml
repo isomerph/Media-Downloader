@@ -1,0 +1,81 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "src/**"
+      - "packaging/**"
+      - "assets/**"
+      - "extension/**"
+      - "requirements.txt"
+      - ".github/workflows/build.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-build:
+    name: Build the Windows app (PyInstaller)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build
+        working-directory: packaging
+        run: python -m PyInstaller build.spec --noconfirm --clean
+        shell: pwsh
+
+      - name: Check that the expected files are in the build
+        run: |
+          $dist = "packaging/dist/MediaDownloaderUltra"
+          foreach ($path in @("MediaDownloaderUltra.exe", "mdu-cli.exe")) {
+              if (-not (Test-Path "$dist/$path")) { throw "Missing from the build: $path" }
+          }
+          $bundled = Get-ChildItem -Recurse $dist -Include ICON.ico, manifest.json
+          if ($bundled.Count -lt 2) { throw "The icon or the browser extension was not bundled." }
+        shell: pwsh
+
+      # mdu-cli.exe has a console and imports the same code, so a clean --help proves the bundle can start,
+      # find its modules and read its settings.
+      - name: Start the packaged program
+        run: |
+          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --db-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        shell: pwsh
+
+      - name: Zip the build
+        run: Compress-Archive -Path packaging/dist/MediaDownloaderUltra -DestinationPath MediaDownloaderUltra-windows.zip
+        shell: pwsh
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaDownloaderUltra-windows
+          path: MediaDownloaderUltra-windows.zip
+          if-no-files-found: error
+          retention-days: 14

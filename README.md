@@ -58,6 +58,9 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 - **Download profiles**, with a default profile per website.
 - **Filename template builder** with a live preview, so you see the resulting name before downloading.
 - **Free-space check:** warns before a batch that would not fit on the disk.
+- **Plain file links** (zip, pdf, iso, exe and similar) skip the video check and download on a built-in multi-connection
+  engine with resume. Use your browser cookies for links that need a login, and paste `link SHA256` on one line to
+  verify the finished file.
 
 ### 📚 Playlists, channels and batches
 
@@ -74,7 +77,10 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 - **After-download rules** — when a download finishes, automatically:
   - convert audio to MP3 / M4A / Opus / FLAC,
   - remux to MP4 / MKV,
-  - move the file to another folder.
+  - move the file to another folder,
+  - extract zip and tar archives (unsafe archives are refused),
+  - rename by template (`{name}`, `{ext}`, `{site}`, `{date}`),
+  - run your own command with the file as an argument (no shell, five-minute limit).
 
   Limit each rule by audio/video, website or minimum size. Files are never overwritten, and the original is only
   removed after the new file succeeds (unless you keep it).
@@ -93,7 +99,11 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 - **Retry with a fix:** failed items offer targeted fixes (use cookies, lower quality, different format).
 - Concurrent downloads, speed limits, time-of-day bandwidth schedules, per-site limits.
 - Request pacing, retry policies, aria2c, custom headers, Referer, IPv4/IPv6 and source address.
-- Persistent queue and crash recovery with a recovery report.
+- **Named queues**, each with its own parallel limit, pause switch and weekly time window (for example "Night downloads",
+  weekends 22:00–06:00). Move waiting items between queues from the right-click menu.
+- One shared per-site connection cap for video and file downloads; a "too many requests" answer lowers it and it
+  recovers on its own.
+- Persistent queue and crash recovery with a recovery report; history and queue live in a local SQLite database.
 
 ### 🎞️ Built-in media processing
 
@@ -117,6 +127,7 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 
 - Diagnostics Center for internet, DNS, proxy, cookies and extractors, with repair hints.
 - One-click **redacted diagnostic bundle** for bug reports.
+- Database integrity check in Diagnostics; `--db-rebuild` rescues every readable row from a damaged database.
 - File verification, re-verification and reports.
 - Private session mode with **Wipe this session**.
 
@@ -236,7 +247,11 @@ python main.py --cli --url URL --dry-run
 | `--urls-file FILE` | One URL per line; `#` comments allowed |
 | `--folder PATH` | Output folder |
 | `--profile NAME` / `--profile-id ID` | Apply a download profile |
+| `--queue NAME` | Join a named queue (its limit, pause switch and time window apply) |
+| `--sha256 HASH` | Expected SHA-256 of a single file link; the download fails on a mismatch |
 | `--dry-run` | Print what would be queued |
+| `--db-check` | Check the history and queue database, then exit |
+| `--db-rebuild` | Rebuild a damaged database from its readable rows, then exit |
 | `--quiet` | Reduce output |
 | `--timeout SECONDS` | Stop waiting after this long |
 
@@ -247,28 +262,54 @@ python main.py --cli --url URL --dry-run
 ## 🧪 Testing
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v      # the whole suite
+python -m pyflakes src tests                  # or: ruff check src tests
 ```
 
-Real-FFmpeg tests run automatically when FFmpeg is installed. Pay particular attention to: queue and concurrency,
-playlist selection, settings and profiles, duplicate handling and history, verification, FFmpeg processing and
-cancellation, after-download rules, subscriptions, and dependency detection.
+Install the dependencies first (`pip install -r requirements.txt`) and, for the browser-extension test,
+`python -m playwright install chromium`. FFmpeg and FFprobe are found the same way the app finds them (the `bin/`
+folder, the project root, your Downloads folder, `PATH`), so a test that needs them runs wherever the app can run them.
+Tests never open a window: they set up Qt through `tests/_qt_test_setup.py`.
+
+Every test is expected to run. The only skip on Windows is the POSIX file-permissions test; CI fails on any other skip.
+
+### Automated checks (GitHub Actions)
+
+| Workflow | What it does |
+|---|---|
+| `tests.yml` | Whole suite on Windows (blocking) and Linux (informational), FFmpeg check, skipped-test check, log upload |
+| `code-quality.yml` | Ruff (pyflakes rules and syntax errors) and a compile check |
+| `security.yml` | CodeQL for Python and `pip-audit` on `requirements.txt`; also runs weekly |
+| `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |
+| `build.yml` | PyInstaller build of the Windows app, file check, starts `mdu-cli.exe`, uploads a zip |
+| `release.yml` | Push a tag such as `v1.0.0`: tests, build, then a GitHub release with the zip |
+| `pr.yml` | Labels pull requests by the files they change and checks the title |
+| `dependabot.yml` | Weekly update pull requests for Python packages and for the actions themselves |
 
 ## 🗂️ Project structure
 
 ```text
 Media-Downloader/
-├── .github/            # Templates and workflows
-├── assets/             # Icons and images
-├── docs/               # Documentation
+├── .github/
+│   ├── workflows/      # tests, code-quality, security, coverage, build, release, pr
+│   ├── scripts/        # check_test_log.py (fails CI on unexpected skipped tests)
+│   ├── dependabot.yml
+│   ├── labeler.yml
+│   └── pull_request_template.md
+├── assets/             # Icon and fonts
+├── docs/               # API.md, BROWSER_EXTENSION.md
+├── extension/          # Browser extension (Chromium)
 ├── packaging/          # PyInstaller spec and Inno Setup script
 ├── src/
 │   ├── core/           # Qt-free logic (6 modules, see below)
 │   └── ui/             # PySide6 interface (8 modules, see below)
-├── tests/              # Automated tests
-├── CHANGELOG.md
+├── tests/              # Automated tests (one file per area, plus small helpers starting with _)
+├── Changelog.md
 ├── LICENSE
+├── project_structure.txt
+├── pyproject.toml      # Ruff and coverage settings
 ├── requirements.txt
+├── ROADMAP.md
 └── README.md
 ```
 
@@ -278,11 +319,11 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 
 | Module | Holds |
 | --- | --- |
-| `core/base.py` | constants, settings and queue persistence, i18n, schedules, timers, subscriptions, site profiles |
+| `core/base.py` | constants, settings, the SQLite store for history and queue (with integrity check and rebuild), i18n, schedules, timers, subscriptions, site profiles, named-queue settings |
 | `core/utils.py` | URL, file and network helpers, yt-dlp option building, error text, command search, link routing |
 | `core/media.py` | audio and video processing, probing, verification, metadata, duplicates, post-download rules, format and playlist selection |
-| `core/queue_manager.py` | the download queue, job files and group tracking |
-| `core/services.py` | yt-dlp worker, direct-file engine, history library, statistics, exports, diagnostics |
+| `core/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
+| `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
 | `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
 | `ui/main.py`, `ui/main_parts.py` | the main window and its mixin (queue, clipboard, watch folder, webhooks, update checks) |
 | `ui/kit.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
@@ -293,20 +334,22 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 
 ## 🗺️ Roadmap
 
-**Recently implemented:** audio and video processing · HDR→SDR · frame interpolation · size-targeted encoding ·
-recurring schedules · headless CLI · **after-download rules** · **channel subscriptions** · filename preview ·
-free-space check · command palette and settings search.
+**Recently implemented:** direct file downloads with resume, cookies, SHA-256 check and a shared per-site cap ·
+named queues with weekly windows · after-download extract, rename and run-a-command rules · SQLite history and queue
+with integrity check and rebuild · headless core, local API and MCP server · browser extension · automated checks on
+GitHub (tests, Ruff, CodeQL, pip-audit, coverage, build, release).
 
 **Planned:**
 
-- Operating-system registration for the `mdu://` URL scheme.
-- Packaged installers and release automation.
+- Mirror hosts (try another server when one fails), a queue picker when adding links, `.sha256` sidecar files.
+- Translations, accessibility pass and further interface polish.
+- Docker image with a web console; a plugin interface; FTP / SFTP.
+- Code-signed installers, a portable build and operating-system registration for the `mdu://` URL scheme.
 - RSS / non-video feed subscriptions.
-- Further accessibility and interface polish.
 
 The full plan and progress are in [ROADMAP.md](ROADMAP.md). The local API and MCP server are documented in [docs/API.md](docs/API.md).
 
-See the [CHANGELOG](CHANGELOG.md) for version history.
+See the [changelog](Changelog.md) for version history.
 
 ## 🤝 Contributing
 
@@ -316,8 +359,11 @@ Bug reports, suggestions and pull requests are welcome at
 When reporting a bug, include: what happened, steps to reproduce, expected vs actual behaviour, error text or a
 **redacted diagnostic bundle** (*File → Export diagnostic bundle*), and your OS and app version.
 
-Before a pull request: run the relevant tests, keep changes focused, and never commit credentials, cookies,
-private configuration or bundled third-party binaries.
+Before a pull request: run the whole suite and `ruff check src tests`, keep changes focused, update `Changelog.md`
+and `ROADMAP.md`, and never commit credentials, cookies, private configuration or bundled third-party binaries.
+Pull requests run the test, code-quality, security, coverage and build workflows; the repository owner should require
+the test, code-quality and security checks on `main` (Settings → Branches → branch protection) so a failing change
+cannot be merged.
 
 ## 📄 License
 

@@ -11,9 +11,9 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 |---|---|---|
 | 1. Automation foundation | 1, 3, 5 | 🟡 items 1 and 3 done, 5 partial |
 | 2. Capture | 2, 12 | ✅ done (cookies and store listing still open) |
-| 3. Direct-file engine | 4, 8 | 🟡 queue integration done (stage 2); shared per-host cap and proxy done; UI entry and size checks next |
+| 3. Direct-file engine | 4, 8 | ✅ engine, queue, window paste box, cookies, checksum (CLI, API, window) and shared cap done; sidecar `.sha256` files left |
 | 0. Architecture | - | ✅ 13-file layout, headless core, shared network policy, SQLite storage done |
-| 4. Parity work | 6, 7, 9, 10, 11 | ⬜ |
+| 4. Parity work | 6, 7, 9, 10, 11 | 🟡 6 (named queues), 7 and 11 done; 9 and 10 open |
 | 5. Breadth | 13-19 | ⬜ |
 | 6. Later | 20-22 | ⬜ |
 
@@ -51,6 +51,29 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |
 
+## Automation (GitHub Actions)
+
+Workflows live in `.github/workflows/`; each does one job. Nothing here has run on GitHub yet, so every row is
+"written, waiting for its first run" until a green run is seen.
+
+| Bot | Workflow | Status | Notes |
+|---|---|---|---|
+| Tests | `tests.yml` | 🟡 | Windows (blocking) and Linux (informational); FFmpeg check; fails on unexpected skips; log upload |
+| Code quality | `code-quality.yml`, `pyproject.toml` | 🟡 | Ruff with pyflakes rules only; passes locally. Formatting check waits for a one-time format commit |
+| Security | `security.yml` | 🟡 | CodeQL and `pip-audit` (no known issues locally); weekly schedule |
+| Dependency updates | `dependabot.yml` | 🟡 | Weekly, grouped: Python packages and the actions |
+| Coverage | `coverage.yml` | 🟡 | Coverage and JUnit uploaded as an artifact; no minimum yet (about 14% in a single-file run, measure the full suite first) |
+| Build | `build.yml` | 🟡 | PyInstaller, file check, starts `mdu-cli.exe --help` and `--db-check`, uploads a zip |
+| Release | `release.yml` | 🟡 | Tag `v*`: tests, build, GitHub release with generated notes |
+| Pull requests | `pr.yml`, `labeler.yml`, template | 🟡 | Labels by changed files, title check; uses `pull_request_target` and never runs pull request code |
+| Branch protection | repository settings | ⬜ | Owner must set it: require pull requests, the test, code-quality and security checks, no force push or deletion on `main` |
+| Warnings as errors | `-W error` | ⬜ | After the existing warnings (including third-party ones) are fixed |
+| `requirements-dev.txt` | | ⬜ | Split test and tooling packages (playwright, pyflakes, ruff, coverage) from the runtime list |
+
+Unchecked assumption: the workflows use `actions/checkout@v7` and `actions/setup-python@v7` as recommended in the
+review notes; those versions could not be confirmed from the sandbox. If a run fails at "Set up job", check the tag
+first (Dependabot also proposes the real latest versions).
+
 ## Log
 
 - 2026-11-15: item 4 stage 2: direct files run as queue items; the link router and job builder send plain-file links to the engine. Item 6 corrected: shutdown/sleep on finish already existed.
@@ -63,3 +86,5 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 - Logged-in direct downloads: cookie source reaches file jobs; cookies stay out of the queue file and off cross-host redirects. Next: named queues.
 - Item 28: integrity check in Diagnostics and a rebuild function done; button and CLI switch left. Items 7, 23 and 27 are done (shared cap for yt-dlp, cookies for direct files).
 - Item 8 (checksum): CLI `--sha256` and API `sha256` done for single file links.
+- 2026-11-18: named queues (core, API, CLI, window), after-download extract, rename and command rules, window `link HASH` checksum. Item 6 done, 11 done, 8 mostly done.
+- 2026-11-18: GitHub automation written: tests (Windows and Linux, skip check), Ruff, CodeQL and pip-audit, coverage and JUnit, PyInstaller build, release on tag, PR labels and title check, Dependabot, PR template. README, project structure and API docs brought up to date.

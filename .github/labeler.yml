@@ -1,0 +1,25 @@
+# Labels added to a pull request from the files it changes (see workflows/pr.yml).
+core:
+  - changed-files:
+      - any-glob-to-any-file: "src/core/**"
+ui:
+  - changed-files:
+      - any-glob-to-any-file: "src/ui/**"
+tests:
+  - changed-files:
+      - any-glob-to-any-file: "tests/**"
+extension:
+  - changed-files:
+      - any-glob-to-any-file: "extension/**"
+packaging:
+  - changed-files:
+      - any-glob-to-any-file: ["packaging/**", ".github/workflows/build.yml", ".github/workflows/release.yml"]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: [".github/**", "pyproject.toml"]
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["README.md", "ROADMAP.md", "Changelog.md", "docs/**", "project_structure.txt"]
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: "requirements.txt"

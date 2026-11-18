@@ -1,0 +1,40 @@
+name: Release
+
+# Publish a release by pushing a tag such as v1.0.0.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Run the tests first
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Build
+    needs: tests
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    name: Publish the GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@v5
+        with:
+          name: MediaDownloaderUltra-windows
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" MediaDownloaderUltra-windows.zip --generate-notes --title "Media Downloader Ultra $TAG"
