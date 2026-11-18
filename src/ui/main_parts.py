@@ -61,6 +61,7 @@ from core.utils import (
     categorize_error,
     check_folder_writable,
     check_direct_link,
+    checksums_from_text,
     check_link_status,
     classify_url,
     DIRECT,
@@ -1920,6 +1921,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
 
     def _scan_urls(self) -> None:
         raw = self.url_text.toPlainText()
+        self._expected_sha256 = checksums_from_text(raw)      # "link HASH" lines: checked after the file downloads
         candidates = self._extract_url_candidates(raw)
         urls = [url for url in candidates if self._url_allowed(url)]
         rejected = len(candidates) - len(urls)
@@ -4262,6 +4264,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
                     file_folder = self._effective_base_folder(is_private)
                     job = build_direct_job(self.options_panel, file_folder, self.options_panel.retry_policy(),
                                            url, result.get("website", "Direct"))
+                expected = getattr(self, "_expected_sha256", {}).get(url, "")
+                if expected:
+                    job.options["direct_sha256"] = expected
                 job.enqueue_with(self.queue_manager)
                 added += 1
                 continue

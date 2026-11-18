@@ -1118,7 +1118,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
 
         self.url_text = UrlDropTextEdit()
         self.url_text.setFixedHeight(90)
-        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line...", "MainWindow"))
+        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line. For a file link you can add its SHA-256 after it to verify the download.", "MainWindow"))
         self.url_text.textChanged.connect(self._schedule_scan)
         self.url_text.setContextMenuPolicy(Qt.CustomContextMenu)
         self.url_text.customContextMenuRequested.connect(self._show_url_context_menu)

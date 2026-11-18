@@ -94,6 +94,34 @@ class WindowLinkRoutingTests(unittest.TestCase):
         self.win.url_text.setPlainText("")
         self.win._scan_urls()
 
+    def test_a_sha256_after_the_link_is_passed_to_the_direct_job(self):
+        digest = "cd" * 32
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.win.folder_edit.setText(str(folder))
+        url = self.base + "/with-hash.zip"
+        self.win.url_text.setPlainText(f"{url} sha256:{digest.upper()}")
+        self.win._scan_urls()
+        self._wait_for_check(url)
+        queued = []
+        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+            self.win._add_all_to_queue()
+        self.assertEqual(queued[0].options["direct_sha256"], digest)
+        self.win.url_text.setPlainText("")
+        self.win._scan_urls()
+
+
+class ChecksumTextTests(unittest.TestCase):
+    def test_only_unambiguous_lines_get_a_hash(self):
+        from core.utils import checksums_from_text
+        h = "ab" * 32
+        text = (f"https://a.test/x.iso sha256:{h.upper()}\n"
+                f"https://a.test/two {h} {h}\n"
+                f"https://a.test/1 https://a.test/2 {h}\n"
+                "https://a.test/plain\n"
+                f"https://a.test/short {h[:63]}")
+        self.assertEqual(checksums_from_text(text), {"https://a.test/x.iso": h})
+
 
 class ClassifyTests(unittest.TestCase):
     def test_media_pages_and_files(self):

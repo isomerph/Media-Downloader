@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Checksum in the window
+
+- **Paste `link HASH` (or `link sha256:HASH`) on one line** and the file download is verified against that SHA-256 when it finishes; a mismatch fails the job. Lines with several links or several hashes are ignored, so a hash can never attach to the wrong file. The paste box placeholder mentions it.
+
 ### After-download rules: rename and run a command
 
 - **"Rename (template)"** renames a finished file from a template with `{name}`, `{ext}`, `{site}` and `{date}`; the extension is kept, characters Windows forbids become `_`, an unknown tag leaves the name alone, and an existing file is never overwritten.

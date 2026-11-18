@@ -1076,6 +1076,23 @@ def extract_urls_from_text(text: str) -> list:
     return urls
 
 
+_SHA256_IN_LINE_RE = re.compile(r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{64})(?![0-9A-Fa-f])")
+
+
+def checksums_from_text(text: str) -> dict:
+    """``{link: sha256}`` for lines that hold one link and a 64-digit SHA-256 (``URL sha256:HASH``, ``URL HASH``).
+
+    Lines with several links or several hashes are ignored, so a hash can never be attached to the wrong file.
+    """
+    found = {}
+    for line in (text or "").splitlines():
+        links = extract_urls_from_text(line)
+        hashes = _SHA256_IN_LINE_RE.findall(line)
+        if len(links) == 1 and len(hashes) == 1:
+            found[links[0]] = hashes[0].lower()
+    return found
+
+
 def normalize_host_rule(value: str) -> Optional[str]:
     raw = (value or "").strip().lower()
     if not raw:
