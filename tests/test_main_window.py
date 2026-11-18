@@ -530,10 +530,6 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         self.assertEqual(persistence.validate_settings({"raw_ydl_options": 5})["raw_ydl_options"], "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MainWindowEverydayUxTests(MainWindowBatch8Tests):
     """Window memory and drop-anywhere."""
 
@@ -854,3 +850,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             win._sub_check_running = False
             win._check_due_subscriptions()
             chk.assert_called_once_with(sub["id"])
+
+
+if __name__ == "__main__":
+    unittest.main()
