@@ -52,6 +52,7 @@ from core.utils import (
     HostLimiter,
     NetworkPolicy,
     cookie_header_for,
+    find_sidecar_checksum,
     parse_custom_headers,
     PauseException,
     QuietLogger,
@@ -1241,6 +1242,9 @@ class DirectWorker:
         cookie = cookie_header_for(self.url, opts.get("direct_cookies"))
         if cookie:
             headers["Cookie"] = cookie
+        expected = opts.get("direct_sha256") or ""
+        if not expected and opts.get("direct_find_checksum"):
+            expected = find_sidecar_checksum(self.url, policy, {k: v for k, v in headers.items() if k.lower() != "cookie"})
         try:
             result = DirectDownloader(
                 self.url, opts.get("direct_folder") or ".",
@@ -1248,7 +1252,7 @@ class DirectWorker:
                 headers=headers or None,
                 speed_limit=policy.rate_limit, policy=policy,
                 progress=self._on_progress, cancel=self._stop,
-                expected_sha256=opts.get("direct_sha256") or "",
+                expected_sha256=expected,
                 retries=int(opts.get("direct_retries", 5)),
                 backoff=float(opts.get("direct_backoff", 1.0)),
             ).run()
@@ -1262,7 +1266,7 @@ class DirectWorker:
         except Exception as exc:  # noqa: BLE001 - never leave the queue slot held
             self.signals.finished.emit(self.item_id, False, f"{type(exc).__name__}: {exc}", False, time.time() - wall)
         else:
-            checked = bool(opts.get("direct_sha256"))
+            checked = bool(expected)
             self.signals.metrics.emit(self.item_id, {
                 "file_sha256": result.sha256,
                 # Tells QueueManager the file was already checked by the engine (size always, hash when given).

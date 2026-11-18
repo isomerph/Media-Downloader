@@ -4780,6 +4780,56 @@ def normalize_sha256(text) -> str:
     return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
 
 
+def parse_checksum_text(text: str, filename: str) -> str:
+    """The SHA-256 for ``filename`` from the text of a checksum file, or "" when it holds none we can trust.
+
+    Understands ``HASH  name`` and ``HASH *name`` (sha256sum), ``SHA256 (name) = HASH`` (BSD) and a file that is
+    just one hash. With several lines it needs an exact name match, so a hash can never be taken for another file.
+    """
+    entries = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        bsd = re.match(r"(?i)^SHA256 \((.+)\) = ([0-9a-f]{64})$", line)
+        if bsd:
+            entries.append((bsd.group(1), bsd.group(2).lower()))
+            continue
+        gnu = re.match(r"^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$", line)
+        if gnu:
+            entries.append((gnu.group(2) or "", gnu.group(1).lower()))
+    for name, digest in entries:
+        if name and Path(name.replace("\\", "/")).name == filename:
+            return digest
+    if len(entries) == 1 and not entries[0][0]:
+        return entries[0][1]
+    return ""
+
+
+def find_sidecar_checksum(url: str, policy=None, headers: Optional[dict] = None, timeout: float = 8.0) -> str:
+    """Look for ``<url>.sha256`` or ``<url>.sha256sum`` beside a file link; returns its SHA-256 or "".
+
+    Two small requests at most (4 KB read limit each). Any failure just means "no checksum found".
+    """
+    import urllib.request
+    parts = urlparse(url)
+    filename = direct_filename(url)
+    opener = (policy or NetworkPolicy()).opener()
+    for suffix in (".sha256", ".sha256sum"):
+        candidate = parts._replace(path=parts.path + suffix, query="", fragment="").geturl()
+        try:
+            request = urllib.request.Request(candidate, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
+            with opener.open(request, timeout=timeout) as response:
+                if response.status != 200:
+                    continue
+                found = parse_checksum_text(response.read(4096).decode("utf-8", "replace"), filename)
+        except Exception:  # noqa: BLE001 - no sidecar, a 404, a timeout: all mean "nothing to check against"
+            continue
+        if found:
+            return found
+    return ""
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 

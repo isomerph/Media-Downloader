@@ -84,7 +84,8 @@ class ApiBackend:
     def manager(self):  # QueueManager
         raise NotImplementedError
 
-    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "") -> List[str]:
+    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
+                 find_checksum: bool = False) -> List[str]:
         """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
         ``queue`` names the queue they join."""
         raise NotImplementedError
@@ -225,6 +226,8 @@ class ApiService:
             if not isinstance(data["queue"], str):
                 raise ApiError(400, '"queue" must be text')
             extra["queue"] = data["queue"]
+        if data.get("find_checksum") is True:
+            extra["find_checksum"] = True
         ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
@@ -674,6 +677,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--find-checksum", action="store_true",
+                   help="For file links, look for a NAME.sha256 or NAME.sha256sum file beside the link and verify against it")
     p.add_argument("--queue", metavar="NAME", default="",
                    help="Named queue to join (its limit, pause switch and time window apply)")
     p.add_argument("--sha256", metavar="HASH", default="",
@@ -799,6 +804,8 @@ def cli_main(argv: list) -> int:
             job = build_download_job(panel, folder, base, retry, url, "CLI")
             if args.queue:
                 job.queue = args.queue
+            if args.find_checksum and job.options.get("_job_kind") == DIRECT_KIND:
+                job.options["direct_find_checksum"] = True
             if expected and job.options.get("_job_kind") == DIRECT_KIND:
                 job.options["direct_sha256"] = expected
             job.enqueue_with(core.manager, auto_start=True)
@@ -835,8 +842,8 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder, sha256="", queue=""):
-            return core.add_urls(urls, folder, sha256=sha256, queue=queue)
+        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False):
+            return core.add_urls(urls, folder, sha256=sha256, queue=queue, find_checksum=find_checksum)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]

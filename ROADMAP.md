@@ -11,7 +11,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 |---|---|---|
 | 1. Automation foundation | 1, 3, 5 | 🟡 items 1 and 3 done, 5 partial |
 | 2. Capture | 2, 12 | ✅ done (cookies and store listing still open) |
-| 3. Direct-file engine | 4, 8 | ✅ engine, queue, window paste box, cookies, checksum (CLI, API, window) and shared cap done; sidecar `.sha256` files left |
+| 3. Direct-file engine | 4, 8 | ✅ engine, queue, window paste box, cookies, checksum (CLI, API, window) and shared cap done; sidecar lookup done |
 | 0. Architecture | - | ✅ 13-file layout, headless core, shared network policy, SQLite storage done |
 | 4. Parity work | 6, 7, 9, 10, 11 | 🟡 6 (named queues), 7 and 11 done; 9 and 10 open |
 | 5. Breadth | 13-19 | ⬜ |
@@ -28,7 +28,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 4 | Direct-file engine (segmented, rebalancing, resume, per-host cap) | P0 | XL | ✅ | Stage 1 done: `core/direct_download.py` (work stealing, crash-safe resume, 429/503 backoff, speed limit, checksum, 16 tests). Stage 2 done: queue job kind (`core/direct_worker.py`), link routing, history, verification flag. Stage 3 done: per-host cap shared across files (`HostLimiter`), proxy via `NetworkPolicy`. Window paste box routes file links to the engine; the API reports each item's `kind`. Stage 3 complete |
 | 6 | Queue windows (weekday schedules, named queues) | P1 | M | ✅ | Core, API and CLI done: named queues with their own parallel limit, pause switch and weekly window (crossing midnight works), saved and restored with the queue. The window has a Queues dialog and a Move-to-queue menu. Left: a queue picker when adding links, a queue column in the list |
 | 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | ✅ | Shared cap halves on 429/503 and recovers; direct files and yt-dlp jobs use the same limiter |
-| 8 | Checksum/size verification for direct files | P1 | S-M | 🟡 | Size and SHA-256 (when supplied) done in the engine; CLI `--sha256`, API `sha256` and `link HASH` lines in the window done. Left: sidecar lookup (.sha256 files) |
+| 8 | Checksum/size verification for direct files | P1 | S-M | ✅ | Size and SHA-256 in the engine; CLI `--sha256`, API `sha256`, `link HASH` lines in the window; sidecar lookup (`NAME.sha256`, `NAME.sha256sum`) via CLI `--find-checksum` and API `find_checksum`. Left: a window option for the lookup |
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ✅ | Extract archive, move, rename by template, run a command (no shell, 5-minute limit) |
@@ -41,7 +41,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
 | 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ✅ | Cookie source reaches direct jobs; only the source is stored, cookies are read at start and never sent to another server after a redirect. Browser-cookie path untested here |
-| 24 | Mirrors, checksum lookup, Metalink | P1 | M | ⬜ | After item 8 |
+| 24 | Mirrors, checksum lookup, Metalink | P1 | M | 🟡 | Checksum lookup done (item 8). Left: mirrors, Metalink |
 | 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
 | 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | ⬜ | Native host starts `serve` on demand |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ✅ | yt-dlp jobs hold a slot on the shared per-host cap; 429/503 halves it |
@@ -88,3 +88,4 @@ first (Dependabot also proposes the real latest versions).
 - Item 8 (checksum): CLI `--sha256` and API `sha256` done for single file links.
 - 2026-11-18: named queues (core, API, CLI, window), after-download extract, rename and command rules, window `link HASH` checksum. Item 6 done, 11 done, 8 mostly done.
 - 2026-11-18: GitHub automation written: tests (Windows and Linux, skip check), Ruff, CodeQL and pip-audit, coverage and JUnit, PyInstaller build, release on tag, PR labels and title check, Dependabot, PR template. README, project structure and API docs brought up to date.
+- 2026-11-18: sidecar checksum lookup for file links (CLI `--find-checksum`, API `find_checksum`); a hash is only used when its line names the file.
