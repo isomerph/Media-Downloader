@@ -130,10 +130,6 @@ class Storage(unittest.TestCase):
         self.assertIsNone(base.load_queue_state())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DatabaseRepairTests(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -183,3 +179,7 @@ class DatabaseCliTests(unittest.TestCase):
                     self.assertEqual(cli_main([flag]), 0)
                 self.assertTrue(out.getvalue().strip())
             self.assertEqual(len(base.load_history()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

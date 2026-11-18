@@ -583,10 +583,6 @@ class ThemeIntegrationTests(unittest.TestCase):
     def test_elevated_card_rule_in_stylesheet(self):
         self.assertIn('[elevated="true"]', ui.kit.build_stylesheet("light"))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
 class TeardownRobustnessTests(unittest.TestCase):
     def test_overlay_filter_survives_missing_button(self):
         from PySide6.QtCore import QEvent
@@ -606,3 +602,7 @@ class TeardownRobustnessTests(unittest.TestCase):
         tween._anim.valueChanged.emit(0.5)
         self.assertAlmostEqual(tween.value, 0.5)
         del tween, owner
+
+
+if __name__ == "__main__":
+    unittest.main()

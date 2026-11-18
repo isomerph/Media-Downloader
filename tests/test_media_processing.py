@@ -580,10 +580,6 @@ class MediaProcessingFixTests(unittest.TestCase):
         self.assertTrue(find_duplicate_files(str(self.dir), True, ev).get("aborted"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FilenamePreviewTests(unittest.TestCase):
     def test_preview_matches_ytdlp_naming(self):
         from core.utils import preview_filename, token_text
@@ -898,3 +894,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertIsNone(plain["path"])            # no cover art: caller shows a placeholder
         self.assertEqual(lt.thumb_path_for(vid, cache), lt.thumb_path_for(vid, cache))
         self.assertIsNone(lt.thumb_path_for(os.path.join(self.tmp, "missing.mp4"), cache))
+
+
+if __name__ == "__main__":
+    unittest.main()

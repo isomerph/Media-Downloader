@@ -293,10 +293,6 @@ class PersistenceFixTests(unittest.TestCase):
         self.assertEqual(out, {"quality": "1080p"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SubscriptionTests(unittest.TestCase):
     def _feed(self, *ids, **extra):
         return {"title": "Chan", "entries": [
@@ -394,3 +390,7 @@ class SubscriptionTests(unittest.TestCase):
                 {"entries": [{"id": "v1"}, {"id": "v2", "ie_key": "Youtube"}]},
                 "junk", {"id": "v3"}]
         self.assertEqual([e["id"] for e in _flatten(feed)], ["v1", "v2", "v3"])
+
+
+if __name__ == "__main__":
+    unittest.main()

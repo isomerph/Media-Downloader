@@ -464,10 +464,6 @@ class QueueHistoryDialogTests(unittest.TestCase):
         w.manager.remove_item.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PostRulesDialogAndHistoryTests(unittest.TestCase):
     def test_dialog_edits_reorders_and_returns_clean_rules(self):
         from dialogs import PostRulesDialog
@@ -680,3 +676,7 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertEqual(d.result_table.rowCount(), 2)
         self.assertIn("1 fine", d.status_label.text())
         self.assertEqual(len(got), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

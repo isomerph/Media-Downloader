@@ -653,10 +653,6 @@ class PlaylistAnchorTests(unittest.TestCase):
         self.assertEqual(sorted(model.checked_rows()), [1, 4])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SelectNewOnlyTests(unittest.TestCase):
     ENTRIES = [
         {"id": "a1", "title": "One"},
@@ -688,3 +684,7 @@ class SelectNewOnlyTests(unittest.TestCase):
         p = PlaylistPicker("L", 4, "", self.ENTRIES, None)
         self.addCleanup(p.deleteLater)
         self.assertFalse(p.new_only_button.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

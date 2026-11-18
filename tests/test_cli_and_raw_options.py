@@ -297,10 +297,6 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(d.text(), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PostRulesSettingsTests(unittest.TestCase):
     def test_settings_validation_cleans_rules(self):
         from core.base import validate_settings
@@ -310,3 +306,7 @@ class PostRulesSettingsTests(unittest.TestCase):
         self.assertEqual(validate_settings({"post_download_rules": "no"}, {})["post_download_rules"], [])
         base = {"post_download_rules": [{"name": "kept"}]}
         self.assertEqual(validate_settings({}, base)["post_download_rules"][0]["name"], "kept")
+
+
+if __name__ == "__main__":
+    unittest.main()

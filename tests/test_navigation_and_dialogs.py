@@ -648,10 +648,6 @@ class ReducedMotionTests(unittest.TestCase):
         host.close()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FirstRunWizardTests(unittest.TestCase):
     def test_setup_check_rows(self):
         import tempfile
@@ -674,3 +670,7 @@ class FirstRunWizardTests(unittest.TestCase):
         self.assertEqual(w.next_btn.text(), "Finish")
         self.assertIn("FFmpeg", w.setup_check_label.text())
         self.assertIn("folder", w.result_settings())
+
+
+if __name__ == "__main__":
+    unittest.main()

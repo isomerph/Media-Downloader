@@ -161,10 +161,6 @@ class TimerAndJobTests(unittest.TestCase):
         self.assertEqual(g.summary("g")["tag"], "failed")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RetryWithTests(unittest.TestCase):
     def test_fix_actions_by_category(self):
         from core.utils import fix_actions_for
@@ -254,3 +250,7 @@ class PostRulesQueueTests(unittest.TestCase):
         m.set_post_download_rules_provider(lambda: "garbage")      # a bad provider value is ignored
         m._run_post_download_actions("x", {"title": "U", "file_path": "/nope.mp3"})
         self.assertEqual(calls, ["T", "U"])
+
+
+if __name__ == "__main__":
+    unittest.main()

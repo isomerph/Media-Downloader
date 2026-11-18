@@ -71,10 +71,6 @@ class DirectJobProxyTests(unittest.TestCase):
         self.assertNotIn("proxy", build_direct_job(SettingsPanel({}), "/f", {}, "https://x.test/a.zip").options)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class YtDlpJobsShareTheCapTests(unittest.TestCase):
     def setUp(self):
         from core.utils import HOST_LIMITER
@@ -215,3 +211,7 @@ class PerSiteProxyTests(unittest.TestCase):
         self.assertEqual(hit["settings"]["proxy"], "http://proxy.local:3128")
         job = build_direct_job(SettingsPanel(hit["settings"]), str(tmp), None, "https://files.example.com/a.zip", "Direct")
         self.assertEqual(job.options["proxy"], "http://proxy.local:3128")
+
+
+if __name__ == "__main__":
+    unittest.main()
