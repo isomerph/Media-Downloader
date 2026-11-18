@@ -126,6 +126,23 @@ class EngineTests(unittest.TestCase):
         ident = seed.add(str(out), str(self.tmp))
         self.assertTrue(next(t for t in seed.torrents() if t["id"] == ident)["private"])
 
+    def test_hybrid_torrent_hides_padding_files_and_maps_priorities_to_real_files(self):
+        out = self.tmp / "hybrid.torrent"
+        (self.src / "c.bin").write_bytes(os.urandom(70_001))          # sizes that do not fill a piece force padding
+        T.create_torrent(str(self.src), str(out), version="hybrid")
+        e = self.engine("h")
+        ident = e.add(str(out), str(self.tmp / "dl"), paused=True, file_priorities=[4, 0, 7])
+        files = e.detail(ident)["files"]
+        self.assertEqual([f["path"].split("/")[-1].split("\\")[-1] for f in files], ["a.bin", "b.bin", "c.bin"])
+        self.assertEqual([f["priority_name"] for f in files], ["normal", "skip", "max"])
+        with self.assertRaises(T.TorrentError):
+            T.create_torrent(str(self.src), str(self.tmp / "x.torrent"), version="v3")
+
+    def test_v1_torrents_have_no_padding(self):
+        e = self.engine("v1")
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
+        self.assertEqual(len(e.detail(ident)["files"]), 2)
+
     # -- a real transfer ------------------------------------------------------------
 
     def test_download_from_a_seeder_over_loopback(self):

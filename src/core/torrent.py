@@ -493,7 +493,7 @@ class TorrentEngine:
                 if url not in params.trackers:
                     params.trackers.append(url)
             if file_priorities and params.ti is not None:
-                params.file_priorities = [max(0, min(7, int(p))) for p in file_priorities]
+                params.file_priorities = self._expand_priorities(params.ti, file_priorities)
             handle = self.session.add_torrent(params)
             ident = info_hash_of(handle)
             self._handles[ident] = handle
@@ -507,6 +507,22 @@ class TorrentEngine:
                 self._store_torrent_file(ident, params.ti, self._raw_torrent)
             self._save_meta()
             return ident
+
+    @staticmethod
+    def _is_pad(storage, index: int) -> bool:
+        return bool(storage.file_flags(index) & lt.file_storage.flag_pad_file)
+
+    def _expand_priorities(self, info, visible: List[int]) -> List[int]:
+        """Priorities for the files a person sees (padding files are hidden) -> the full list libtorrent wants."""
+        storage = info.layout()
+        out, pos = [], 0
+        for index in range(storage.num_files()):
+            if self._is_pad(storage, index):
+                out.append(0)
+            else:
+                out.append(max(0, min(7, int(visible[pos]))) if pos < len(visible) else 4)
+                pos += 1
+        return out
 
     def _params_from(self, source: Any):
         self._raw_torrent = None
@@ -655,6 +671,8 @@ class TorrentEngine:
                 priorities = handle.get_file_priorities()
                 storage = info.layout()
                 for index in range(storage.num_files()):
+                    if self._is_pad(storage, index):
+                        continue                      # alignment padding in v2 / hybrid torrents is not a real file
                     size = storage.file_size(index)
                     files.append({
                         "index": index, "path": storage.file_path(index), "size": int(size),
@@ -1151,8 +1169,8 @@ class TorrentEngine:
 # ---------------------------------------------------------------------------
 
 def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), piece_size_kib: int = 0,
-                   private: bool = False, comment: str = "", web_seeds: Iterable[str] = (), source: str = "",
-                   progress: Optional[Callable[[int, int], None]] = None) -> dict:
+                   private: bool = False, comment: str = "", web_seeds: Iterable[str] = (),
+                   version: str = "v1", progress: Optional[Callable[[int, int], None]] = None) -> dict:
     """Build a .torrent for a file or folder. ``piece_size_kib`` 0 lets libtorrent choose. Returns a summary."""
     if lt is None:
         raise TorrentError("BitTorrent support needs the 'libtorrent' package (pip install libtorrent).")
@@ -1164,7 +1182,10 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
         raise TorrentError("There is nothing to share in that folder.")
     if piece_size_kib and (piece_size_kib & (piece_size_kib - 1) or piece_size_kib < 16):
         raise TorrentError("The piece size must be a power of two, 16 KiB or more.")
-    creator = lt.create_torrent(entries, piece_size_kib * KIB if piece_size_kib else 0)
+    if version not in ("v1", "v2", "hybrid"):
+        raise TorrentError("The torrent version must be v1, v2 or hybrid.")
+    flags = {"v1": lt.create_torrent.v1_only, "v2": lt.create_torrent.v2_only, "hybrid": 0}[version]
+    creator = lt.create_torrent(entries, piece_size_kib * KIB if piece_size_kib else 0, flags)
     for tier, url in enumerate(u.strip() for u in trackers if u and u.strip()):
         creator.add_tracker(url, tier)
     for url in (u.strip() for u in web_seeds if u and u.strip()):
@@ -1174,8 +1195,6 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
     if private:
         creator.set_priv(True)
     creator.set_creator("Media Downloader Ultra")
-    if source:
-        pass                                    # a source tag changes the info-hash; add it only when a tracker needs it
     total = creator.num_pieces()
     lt.set_piece_hashes(creator, str(src.parent), (lambda i: progress(i + 1, total)) if progress else (lambda i: None))
     data = lt.bencode(creator.generate())
@@ -1184,3 +1203,162 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
     return {"file": str(out_file), "info_hash": str(info.info_hashes().v1), "pieces": total,
             "piece_length": int(info.piece_length()), "size": int(info.total_size()),
             "magnet": lt.make_magnet_uri(info)}
+
+
+# ---------------------------------------------------------------------------
+# Shared engine: one per process, with its own once-a-second ticker thread
+# ---------------------------------------------------------------------------
+
+def is_torrent_link(text: str) -> bool:
+    """A magnet link, or a web address whose path ends in .torrent."""
+    text = (text or "").strip()
+    if is_magnet(text):
+        return True
+    if re.match(r"https?://", text, re.I):
+        return urllib.parse.urlparse(text).path.lower().endswith(".torrent")
+    return False
+
+
+def load_saved_settings() -> dict:
+    try:
+        from core.base import db_session
+        with db_session() as conn:
+            row = conn.execute("SELECT value FROM kv WHERE key='torrent_settings'").fetchone()
+        return normalize_settings(json.loads(row[0])) if row else normalize_settings({})
+    except Exception:  # noqa: BLE001 - no database yet, or damaged: start from the defaults
+        return normalize_settings({})
+
+
+def save_settings_to_db(settings: dict) -> bool:
+    try:
+        from core.base import db_session
+        with db_session(True) as conn:
+            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('torrent_settings', ?)",
+                         (json.dumps(normalize_settings(settings)),))
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class TorrentHub:
+    """Creates the engine on first use, keeps its settings in the database and ticks it from a background thread."""
+
+    def __init__(self, data_dir: Optional[Path] = None, settings: Optional[dict] = None):
+        self._dir = Path(data_dir) if data_dir else None
+        self._initial = settings
+        self._engine: Optional[TorrentEngine] = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def engine(self) -> TorrentEngine:
+        with self._lock:
+            if self._engine is None:
+                if self._dir is None:
+                    from core.base import APP_DATA_DIR
+                    self._dir = Path(APP_DATA_DIR) / "torrents"
+                settings = self._initial if self._initial is not None else load_saved_settings()
+                if not settings.get("save_path"):
+                    from core.base import load_settings
+                    settings = {**settings, "save_path": (load_settings() or {}).get("folder") or str(Path.home() / "Downloads")}
+                self._engine = TorrentEngine(self._dir, settings)
+                self._stop.clear()
+                self._thread = threading.Thread(target=self._loop, name="mdu-torrents", daemon=True)
+                self._thread.start()
+            return self._engine
+
+    def running(self) -> bool:
+        return self._engine is not None
+
+    def _loop(self) -> None:
+        while not self._stop.wait(1.0):
+            try:
+                if self._engine is not None:
+                    self._engine.tick()
+            except Exception:  # noqa: BLE001 - one bad tick must not end the ticker
+                pass
+
+    def update_settings(self, settings: dict) -> dict:
+        normalized = normalize_settings(settings)
+        save_settings_to_db(normalized)
+        self._initial = normalized
+        return self.engine().apply_settings(normalized) if self._engine is not None else normalized
+
+    def settings(self) -> dict:
+        return dict(self._engine.settings) if self._engine is not None else (
+            normalize_settings(self._initial) if self._initial is not None else load_saved_settings())
+
+    def shutdown(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+        with self._lock:
+            engine, self._engine = self._engine, None
+        if engine is not None:
+            engine.shutdown()
+
+
+_HUB: Optional[TorrentHub] = None
+
+
+def hub() -> TorrentHub:
+    global _HUB
+    if _HUB is None:
+        _HUB = TorrentHub()
+    return _HUB
+
+
+def public_torrent(row: dict) -> dict:
+    """The fields the API shows for a torrent in a list."""
+    keys = ("id", "name", "state", "progress", "size", "done", "down_rate", "up_rate", "uploaded", "downloaded", "ratio",
+            "peers", "seeds", "eta", "queue_position", "save_path", "label", "added_on", "completed_on", "paused",
+            "sequential", "super_seeding", "private", "error", "has_metadata")
+    out = {k: row.get(k) for k in keys}
+    out["kind"] = "torrent"
+    out["status"] = row.get("state")
+    return out
+
+
+def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[dict] = None) -> Any:
+    """One entry point for every per-torrent control, shared by the API and the window."""
+    data = data or {}
+    simple = {"pause": engine.pause, "resume": engine.resume, "force-start": engine.force_start,
+              "recheck": engine.recheck, "reannounce": engine.reannounce}
+    if action in simple:
+        simple[action](ident)
+    elif action == "sequential":
+        engine.set_sequential(ident, bool(data.get("on", True)))
+    elif action == "super-seeding":
+        engine.set_super_seeding(ident, bool(data.get("on", True)))
+    elif action == "label":
+        engine.set_label(ident, str(data.get("label", "")))
+    elif action == "limits":
+        engine.set_limits(ident, **{k: data[k] for k in ("download_kib", "upload_kib", "max_connections", "max_uploads")
+                                    if isinstance(data.get(k), int) and not isinstance(data.get(k), bool)})
+    elif action == "seeding":
+        engine.set_seeding_rules(ident, ratio=data.get("ratio"), minutes=data.get("minutes"))
+    elif action == "files":
+        priorities = data.get("priorities")
+        if not isinstance(priorities, dict) or not priorities:
+            raise TorrentError('"priorities" must be an object like {"0": "skip", "1": "high"}')
+        engine.set_file_priorities(ident, {int(k): v for k, v in priorities.items()})
+    elif action == "trackers":
+        mode = data.get("mode", "add")
+        urls = data.get("urls")
+        if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
+            raise TorrentError('"urls" must be a list of tracker addresses')
+        {"add": engine.add_trackers, "remove": engine.remove_trackers, "replace": engine.set_trackers}.get(
+            mode, lambda *_: (_ for _ in ()).throw(TorrentError("mode must be add, remove or replace")))(ident, urls)
+    elif action == "peer":
+        engine.add_peer(ident, str(data.get("host", "")), int(data.get("port", 0) or 0))
+    elif action == "web-seed":
+        engine.add_web_seed(ident, str(data.get("url", "")))
+    elif action == "move":
+        engine.move_storage(ident, str(data.get("path", "")))
+    elif action == "queue":
+        engine.queue_move(ident, str(data.get("where", "")))
+    elif action == "magnet":
+        return {"magnet": engine.magnet_uri(ident)}
+    else:
+        raise TorrentError(f"Unknown torrent action: {action}")
+    return None

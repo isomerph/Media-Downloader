@@ -121,6 +121,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🧲 Torrents in the API and CLI (stage 2 of 3)
+
+- ✅ `/v1/torrents` routes (list, add, detail with files, trackers, peers and piece map, remove, 14 per-torrent controls, settings) documented in `docs/API.md`. Magnet and `.torrent` links sent to `/v1/downloads` go to the torrent engine.
+- ✅ CLI: `--url magnet:...` or a `.torrent` path downloads and exits; `--seed-minutes N` / `--seed-ratio R` keep seeding first; exit code 3 on `--timeout`.
+- ✅ Torrent creation defaults to v1 (no padding files); `version="hybrid"` and `"v2"` available. Padding files in downloaded hybrid torrents are hidden from file lists.
+- ✅ `tests/test_torrent_api.py` (12 tests) and 2 more engine tests.
+
 ### 🧲 BitTorrent engine (stage 1 of 3)
 
 - ✅ `src/core/torrent.py`: a torrent client on libtorrent 2.1 with no Qt. Magnet links, .torrent files and links to them; per-file priorities (skip, low, normal, high, max); sequential download; trackers (add, remove, replace), peers (list, add, ban), web seeds; per-torrent speed, connection and upload-slot limits; seeding ratio and time limits (global or per torrent) with pause or remove on reaching them; queue limits (downloads, seeds, total, checking) and queue order; force start; recheck and re-announce; move data; labels; export .torrent and magnet; torrent creation (piece size, private flag, trackers, web seeds, comment); fast-resume so a restart carries on.

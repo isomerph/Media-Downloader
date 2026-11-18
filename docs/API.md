@@ -21,6 +21,15 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 | `GET /v1/queues` | Named queues: settings, waiting and running counts, whether each may start now |
 | `PUT /v1/queues` | `{"queues": {"Night": {"max_concurrent": 2, "paused": false, "days": "weekend", "start": "22:00", "end": "06:00"}}}` replaces the queue rules |
 | `GET /v1/history?q=text&limit=50` | Search finished downloads |
+| `GET /v1/torrents` | Every torrent (state, progress, speeds, ratio, peers, queue position) plus global status |
+| `POST /v1/torrents` | `{"sources": ["magnet:?...", "https://x.test/a.torrent", "C:/files/b.torrent"], "folder": "...", "paused": false, "sequential": false, "label": "", "trackers": [], "file_priorities": [4, 0, 7], "force_start": false}` (`file_priorities` works with one source: one 0-7 value per file, 0 = skip) |
+| `GET /v1/torrents/{id}` | Detail: files with priorities, trackers, peers, piece map, info (comment, piece size, magnet link) |
+| `DELETE /v1/torrents/{id}?files=1` | Remove (add `files=1` to delete the data too) |
+| `POST /v1/torrents/{id}/{action}` | `pause` `resume` `force-start` `recheck` `reannounce` `magnet`; with a body: `sequential` `{"on": true}`, `super-seeding`, `label` `{"label": "x"}`, `limits` `{"download_kib": 100, "upload_kib": 20, "max_connections": 50}`, `seeding` `{"ratio": 2.0, "minutes": 60}` (-2 global, -1 none), `files` `{"priorities": {"1": "skip"}}`, `trackers` `{"mode": "add\|remove\|replace", "urls": []}`, `peer` `{"host": "1.2.3.4", "port": 6881}`, `web-seed`, `move` `{"path": "..."}`, `queue` `{"where": "top\|up\|down\|bottom"}` |
+| `GET /v1/torrents/settings` · `PUT /v1/torrents/settings` | All torrent settings (limits, ports, proxy, encryption, queue limits, seeding rules, IP filter...); `PUT {"settings": {...}}` changes only what you send |
+
+Magnet links and links ending in `.torrent` sent to `POST /v1/downloads` go to the torrent engine automatically (the item
+shows `"kind": "torrent"`). Torrents need the `libtorrent` package; without it these routes answer 501 with a clear message.
 
 Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host or origin), 404, 413 or 500.
 

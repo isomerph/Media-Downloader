@@ -93,6 +93,11 @@ class ApiBackend:
     def history(self, query: str, limit: int) -> List[dict]:
         return []
 
+    def torrents(self):
+        """The torrent hub (``core.torrent.TorrentHub``); tests replace it."""
+        from core import torrent
+        return torrent.hub()
+
 
 ITEM_ACTIONS = {"pause": "pause_item", "resume": "resume_item", "cancel": "cancel_item"}
 QUEUE_ACTIONS = {"pause": "pause_all", "resume": "resume_all", "cancel": "cancel_all", "retry-failed": "retry_all_failed"}
@@ -196,7 +201,82 @@ class ApiService:
             except ValueError:
                 raise ApiError(400, "limit must be a number")
             return {"entries": self.backend.history(query.get("q", ""), limit)}
+        if route.startswith("/torrents"):
+            return self._torrents(method, route, query, data)
         raise ApiError(404 if route != "/" else 400, "Unknown route or method")
+
+    # ---- torrents ---------------------------------------------------------------------------------
+    def _torrent_engine(self):
+        from core import torrent
+        try:
+            return self.backend.torrents().engine()
+        except torrent.TorrentError as exc:
+            raise ApiError(501, str(exc))
+
+    def _torrents(self, method: str, route: str, query: dict, data: dict) -> Any:
+        from core import torrent
+        hub = self.backend.torrents()
+        try:
+            if route == "/torrents/settings":
+                if method == "GET":
+                    return {"settings": hub.settings()}
+                if method == "PUT":
+                    if not isinstance(data.get("settings"), dict):
+                        raise ApiError(400, '"settings" must be an object')
+                    return {"settings": hub.update_settings({**hub.settings(), **data["settings"]})}
+            if route == "/torrents" and method == "GET":
+                engine = self._torrent_engine()
+                return {"torrents": [torrent.public_torrent(t) for t in engine.torrents()], "status": engine.global_status()}
+            if route == "/torrents" and method == "POST":
+                return {"items": self._add_torrents(data)}
+            m = re.fullmatch(r"/torrents/([0-9a-f]{40}|[0-9a-f]{64})(?:/([a-z\-]+))?", route)
+            if m:
+                engine = self._torrent_engine()
+                ident, action = m.groups()
+                if action is None and method == "GET":
+                    return engine.detail(ident)
+                if action is None and method == "DELETE":
+                    engine.remove(ident, delete_files=query.get("files") in ("1", "true", "yes"))
+                    return {"removed": ident}
+                if action and method == "POST":
+                    extra = torrent.apply_action(engine, ident, action, data)
+                    row = next((t for t in engine.torrents() if t["id"] == ident), {})
+                    return {**torrent.public_torrent(row), **(extra or {})}
+        except torrent.TorrentError as exc:
+            raise ApiError(400, str(exc))
+        raise ApiError(404, "Unknown route or method")
+
+    def _add_torrents(self, data: dict, sources: Optional[list] = None) -> List[dict]:
+        from core import torrent
+        sources = sources if sources is not None else data.get("sources") if "sources" in data else (
+            [data["source"]] if "source" in data else None)
+        if not isinstance(sources, list) or not sources or not all(isinstance(s, str) for s in sources):
+            raise ApiError(400, '"sources" must be a non-empty list of magnet links, .torrent links or file paths')
+        if len(sources) > MAX_URLS:
+            raise ApiError(400, f"At most {MAX_URLS} torrents per request")
+        folder = data.get("folder")
+        if folder is not None and not isinstance(folder, str):
+            raise ApiError(400, '"folder" must be text')
+        trackers = data.get("trackers") or []
+        if not isinstance(trackers, list) or not all(isinstance(t, str) for t in trackers):
+            raise ApiError(400, '"trackers" must be a list of addresses')
+        priorities = data.get("file_priorities")
+        if priorities is not None and (len(sources) != 1 or not isinstance(priorities, list)
+                                       or not all(isinstance(p, int) and 0 <= p <= 7 for p in priorities)):
+            raise ApiError(400, '"file_priorities" is a list of 0-7 and works with exactly one source')
+        engine = self._torrent_engine()
+        out = []
+        for source in sources:
+            try:
+                ident = engine.add(source.strip(), folder or "", paused=data.get("paused") if isinstance(data.get("paused"), bool) else None,
+                                   sequential=data.get("sequential") if isinstance(data.get("sequential"), bool) else None,
+                                   label=str(data.get("label") or ""), file_priorities=priorities, trackers=trackers,
+                                   force_start=bool(data.get("force_start")))
+                row = next((t for t in engine.torrents() if t["id"] == ident), {"id": ident})
+                out.append(torrent.public_torrent({**row, "url": source}) | {"url": source})
+            except torrent.TorrentError as exc:
+                out.append({"url": source, "kind": "torrent", "status": "Rejected", "error": str(exc)})
+        return out
 
     def _add(self, mgr, data: dict) -> List[dict]:
         urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
@@ -204,6 +284,14 @@ class ApiService:
             raise ApiError(400, '"urls" must be a non-empty list of links')
         if len(urls) > MAX_URLS:
             raise ApiError(400, f"At most {MAX_URLS} links per request")
+        from core import torrent
+        torrent_links = [u.strip() for u in urls if torrent.is_torrent_link(u)]
+        torrent_items: List[dict] = []
+        if torrent_links:
+            urls = [u for u in urls if not torrent.is_torrent_link(u)]
+            torrent_items = self._add_torrents(data, torrent_links)
+            if not urls:
+                return torrent_items
         from core.utils import validate_url
         good, rejected = [], []
         for u in urls:
@@ -238,7 +326,7 @@ class ApiService:
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
             out.append({"url": u, "status": "Rejected", "error": "Not a valid http(s) link"})
-        return out
+        return out + torrent_items
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -752,6 +840,10 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--seed-minutes", type=int, default=0, metavar="N",
+                   help="For torrents: keep seeding for N minutes after the download finishes (default: stop at once)")
+    p.add_argument("--seed-ratio", type=float, default=0.0, metavar="R",
+                   help="For torrents: keep seeding until the share ratio reaches R (combine with --seed-minutes as a cap)")
     p.add_argument("--mirror", action="append", default=[], metavar="URL",
                    help="Alternate address for a single file link; tried in order if the first fails (repeatable)")
     p.add_argument("--find-checksum", action="store_true",
@@ -807,6 +899,65 @@ def urls_from_args(args) -> list:
 # headless - batch CLI and the API server without Qt
 # ============================================================================
 
+def _is_torrent_arg(text: str) -> bool:
+    from core import torrent
+    return torrent.is_torrent_link(text) or (text.lower().endswith(".torrent") and Path(text).is_file())
+
+
+def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
+    """Download magnet links / .torrent files and wait. 0 = all finished, 1 = a failure, 3 = timeout."""
+    from core import torrent
+    hub = hub or torrent.hub()
+    try:
+        engine = hub.engine()
+    except torrent.TorrentError as exc:
+        print(f"mdu: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    ids, failed = [], False
+    for source in sources:
+        try:
+            ids.append(engine.add(source, folder or ""))
+        except torrent.TorrentError as exc:
+            print(f"mdu: {source[:60]}: {exc}", file=sys.stderr)
+            failed = True
+    seed_for = max(0, args.seed_minutes) * 60
+    seed_until_ratio = max(0.0, args.seed_ratio)
+    started = time.monotonic()
+    finished_at: Dict[str, float] = {}
+    done_states = {"Seeding", "Completed"}
+    code = EXIT_FAILED if failed else EXIT_OK
+    try:
+        while ids:
+            rows = {t["id"]: t for t in engine.torrents()}
+            for ident in list(ids):
+                row = rows.get(ident)
+                if row is None or row["state"] == "Error":
+                    print(f"mdu: torrent failed: {(row or {}).get('error') or ident}", file=sys.stderr)
+                    code = EXIT_FAILED
+                    ids.remove(ident)
+                elif row["state"] in done_states or row["progress"] >= 100:
+                    finished_at.setdefault(ident, time.monotonic())
+                    holding = (seed_for and time.monotonic() - finished_at[ident] < seed_for) or \
+                        (seed_until_ratio and row["ratio"] < seed_until_ratio and not seed_for) or \
+                        (seed_until_ratio and seed_for and row["ratio"] < seed_until_ratio and time.monotonic() - finished_at[ident] < seed_for)
+                    if not holding:
+                        if not args.quiet:
+                            print(f"mdu: finished {row['name']}", file=sys.stderr)
+                        engine.remove(ident, delete_files=False)
+                        ids.remove(ident)
+                elif not args.quiet:
+                    print(f"mdu: {row['name'][:40]} {row['progress']:.1f}% {row['down_rate'] // 1024} KiB/s "
+                          f"{row['peers']} peers", file=sys.stderr)
+            if args.timeout and time.monotonic() - started > args.timeout:
+                print("mdu: timeout reached, stopping torrents", file=sys.stderr)
+                return EXIT_TIMEOUT
+            if ids:
+                time.sleep(1.0)
+    finally:
+        hub.shutdown()
+    return code
+
+
 def cli_main(argv: list) -> int:
     """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
     args = build_parser().parse_args(argv)
@@ -823,6 +974,20 @@ def cli_main(argv: list) -> int:
     if not urls:
         print("mdu: no URLs given (use --url or --urls-file)", file=sys.stderr)
         return 2
+    torrent_args = [u for u in urls if _is_torrent_arg(u)]
+    if torrent_args:
+        urls = [u for u in urls if u not in torrent_args]
+        if args.dry_run:
+            for t in torrent_args:
+                print(f"torrent: {t}")
+        else:
+            torrent_code = run_torrents_cli(torrent_args, args.folder, args)
+            if not urls:
+                return torrent_code
+            if torrent_code not in (EXIT_OK,):
+                print("mdu: continuing with the other links", file=sys.stderr)
+        if not urls:
+            return EXIT_OK
     from core.utils import validate_url
     accepted = []
     for url in urls:
