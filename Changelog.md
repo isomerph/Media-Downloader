@@ -121,6 +121,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🧲 BitTorrent engine (stage 1 of 3)
+
+- ✅ `src/core/torrent.py`: a torrent client on libtorrent 2.1 with no Qt. Magnet links, .torrent files and links to them; per-file priorities (skip, low, normal, high, max); sequential download; trackers (add, remove, replace), peers (list, add, ban), web seeds; per-torrent speed, connection and upload-slot limits; seeding ratio and time limits (global or per torrent) with pause or remove on reaching them; queue limits (downloads, seeds, total, checking) and queue order; force start; recheck and re-announce; move data; labels; export .torrent and magnet; torrent creation (piece size, private flag, trackers, web seeds, comment); fast-resume so a restart carries on.
+- ✅ About 75 settings in one table (download, connection, speed, BitTorrent, advanced) for the coming settings dialog: ports, UPnP/NAT-PMP, listen interface binding, proxy types, DHT/PEX/LSD, encryption, anonymous mode, TCP/uTP, alternative speed limits with a weekly window, IP filter file and ban list, disk and hashing threads, timeouts and more.
+- ✅ `tests/test_torrent_engine.py`: 19 tests, including a real transfer between two engines on this computer with a checksum comparison.
+- ⚠️ Needs the `libtorrent` package (added to `requirements.txt`, build spec updated). The app still starts without it. Not yet connected to the queue, API or window, and not yet run on Windows.
+
 ### 🌐 Browser extension: capture while the app is closed, store listing
 
 - ✅ New setting "Start Media Downloader in the background when the browser extension sends a link and the app is closed" (off by default). The browser host then starts a window-less service (`--serve`), waits up to 20 seconds for it, and queues the link. A fresh service's new API token is picked up automatically. Tests in `tests/test_start_on_demand.py`.

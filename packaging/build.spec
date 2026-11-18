@@ -70,6 +70,8 @@ if BIN_DIR.is_dir():
 # see it. Without the plyer entry, desktop notifications silently fail
 # in the built exe.
 hiddenimports = [
+    "libtorrent",          # BitTorrent engine (core/torrent.py imports it inside a try, so it is not found by analysis)
+    "core.torrent",
     "mutagen",
     "mutagen.mp4",
     "mutagen.id3",

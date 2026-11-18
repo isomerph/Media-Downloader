@@ -36,7 +36,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
-| 16 | BitTorrent via a library | P2 | XL | ⬜ | Only if users ask |
+| 16 | BitTorrent via a library | P1 | XL | 🟡 | Requested by the owner. Stage 1 done: engine on libtorrent (`core/torrent.py`): magnet, .torrent and web links, file priorities, trackers, peers, per-torrent and global limits, alternative speed with a weekly window, seeding ratio/time rules, queue limits, IP filter and bans, proxy and interface binding, encryption, torrent creation, fast-resume; 19 tests incl. a real loopback transfer. Left: queue/API/CLI/link routing (stage 2), the Torrents tab and torrent settings dialog (stage 3), RSS auto-download, a Windows run |
 | 17 | Per-site mirror and proxy profiles | P2 | S | ✅ | Proxy per site works through site profiles. Mirrors: a file link can carry alternate addresses (CLI `--mirror`, API `mirrors`) tried in order when one fails or serves the wrong bytes. Left: a window field, saved per-site mirror lists |
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
@@ -92,3 +92,4 @@ first (Dependabot also proposes the real latest versions).
 - 2026-11-18: mirrors for file links (CLI `--mirror`, API `mirrors`): the next address is tried on failure or a checksum mismatch; cookies never go to a mirror's different host.
 - 2026-11-18: accessibility pass started: automatic accessible names for every control (`kit.audit_accessibility`, installed for the whole app), tested on the main window and Queues dialog.
 - 2026-11-18: item 26: the browser host can start the headless service when the app is closed (opt-in); store listing text and a manifest check added.
+- 2026-11-18: item 16 stage 1: BitTorrent engine (libtorrent 2.1) with detailed controls, tested over loopback. Next: API/CLI/link routing, then the window.
