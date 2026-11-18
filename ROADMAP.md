@@ -37,7 +37,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
 | 16 | BitTorrent via a library | P2 | XL | ⬜ | Only if users ask |
-| 17 | Per-site mirror and proxy profiles | P2 | S | ⬜ | |
+| 17 | Per-site mirror and proxy profiles | P2 | S | 🟡 | Proxy per site works through site profiles (tested for direct jobs). Left: mirror hosts (try an alternate host when one fails) |
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
 | 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ✅ | Cookie source reaches direct jobs; only the source is stored, cookies are read at start and never sent to another server after a redirect. Browser-cookie path untested here |

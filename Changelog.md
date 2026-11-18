@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Per-site proxy verified
+
+- A site profile that holds a proxy applies it to that site's file downloads and no others; covered by a new test in `tests/test_network_policy.py`. No code change was needed: profiles already carry the full settings.
+
 ### Checksum for file downloads
 
 - **`--sha256 HASH` on the command line and `"sha256"` in the API** check a single file download when it finishes; a mismatch fails the job. Both reject a value that is not 64 hex digits or is given with more than one link.

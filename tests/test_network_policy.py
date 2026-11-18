@@ -190,3 +190,28 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
         other_port = self.other.server_address[1]
         self.assertTrue([c for port, path, c in self.seen if port == other_port])
         self.assertTrue(all(c is None for port, path, c in self.seen if port == other_port), self.seen)
+
+
+class PerSiteProxyTests(unittest.TestCase):
+    """A site profile that carries a proxy applies it to that site's links only."""
+
+    def test_site_profile_proxy_reaches_a_direct_job_for_that_host_only(self):
+        import json
+        import shutil
+        import tempfile
+        from unittest.mock import patch
+        from core import base
+        from core.queue_manager import SettingsPanel, build_direct_job
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "profiles.json").write_text(json.dumps([
+            {"id": "via-proxy", "name": "Via proxy", "settings": {"proxy": "http://proxy.local:3128"}}]))
+        (tmp / "sites.json").write_text(json.dumps({"files.example.com": "via-proxy"}))
+        with patch.object(base, "DOWNLOAD_PROFILES_PATH", tmp / "profiles.json"), \
+                patch.object(base, "SITE_PROFILES_PATH", tmp / "sites.json"):
+            hit = base.site_profile_for_url("https://files.example.com/a.zip")
+            miss = base.site_profile_for_url("https://other.example.org/a.zip")
+        self.assertIsNone(miss)
+        self.assertEqual(hit["settings"]["proxy"], "http://proxy.local:3128")
+        job = build_direct_job(SettingsPanel(hit["settings"]), str(tmp), None, "https://files.example.com/a.zip", "Direct")
+        self.assertEqual(job.options["proxy"], "http://proxy.local:3128")
