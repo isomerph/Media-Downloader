@@ -82,8 +82,8 @@ class ApiBackend:
     def manager(self):  # QueueManager
         raise NotImplementedError
 
-    def add_urls(self, urls: List[str], folder: Optional[str]) -> List[str]:
-        """Queue the links; return the new item ids."""
+    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "") -> List[str]:
+        """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download."""
         raise NotImplementedError
 
     def history(self, query: str, limit: int) -> List[dict]:
@@ -203,7 +203,15 @@ class ApiService:
         folder = data.get("folder")
         if folder is not None and not isinstance(folder, str):
             raise ApiError(400, '"folder" must be text')
-        ids = self.backend.add_urls(good, folder or None)
+        extra = {}
+        if data.get("sha256") not in (None, ""):
+            from core.utils import normalize_sha256
+            if len(good) != 1:
+                raise ApiError(400, '"sha256" works with exactly one link')
+            extra["sha256"] = normalize_sha256(data["sha256"])
+            if not extra["sha256"]:
+                raise ApiError(400, '"sha256" must be 64 hexadecimal digits')
+        ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
             out.append({"url": u, "status": "Rejected", "error": "Not a valid http(s) link"})
@@ -652,6 +660,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--sha256", metavar="HASH", default="",
+                   help="Expected SHA-256 of a single file link; the download fails if it does not match")
     p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
     p.add_argument("--db-rebuild", action="store_true",
                    help="Rebuild a damaged history/queue database from its readable rows and exit")
@@ -725,9 +735,17 @@ def cli_main(argv: list) -> int:
             print(f"mdu: skipping invalid URL {url!r}: {checked}", file=sys.stderr)
     if not accepted:
         return 2
+    expected = ""
+    if args.sha256:
+        from core.utils import normalize_sha256
+        expected = normalize_sha256(args.sha256)
+        if not expected or len(accepted) != 1:
+            print("mdu: --sha256 needs 64 hexadecimal digits and exactly one URL", file=sys.stderr)
+            return 2
 
     from core.base import (BUILTIN_DOWNLOAD_PROFILES, configure_logging, load_download_profiles)
     from core.queue_manager import HeadlessCore, build_download_job
+    from core.services import DIRECT_KIND
     configure_logging()
     core = HeadlessCore()
     panel = core.panel
@@ -762,7 +780,10 @@ def cli_main(argv: list) -> int:
 
     def queue_all():
         for url in accepted:
-            build_download_job(panel, folder, base, retry, url, "CLI").enqueue_with(core.manager, auto_start=True)
+            job = build_download_job(panel, folder, base, retry, url, "CLI")
+            if expected and job.options.get("_job_kind") == DIRECT_KIND:
+                job.options["direct_sha256"] = expected
+            job.enqueue_with(core.manager, auto_start=True)
             if not args.quiet:
                 print(f"queued: {url}", file=sys.stderr)
     core.scheduler.call(queue_all)
@@ -796,8 +817,8 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder):
-            return core.add_urls(urls, folder)
+        def add_urls(self, urls, folder, sha256=""):
+            return core.add_urls(urls, folder, sha256=sha256)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]

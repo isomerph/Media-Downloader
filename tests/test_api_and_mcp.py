@@ -45,8 +45,8 @@ class FakeBackend(ApiBackend):
 
     def manager(self): return self.mgr
 
-    def add_urls(self, urls, folder):
-        self.added.append((urls, folder))
+    def add_urls(self, urls, folder, sha256=""):
+        self.added.append((urls, folder, sha256) if sha256 else (urls, folder))
         ids = []
         for u in urls:
             iid = f"item{len(self.mgr.queue_items) + 1}"
@@ -100,6 +100,14 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/downloads", {"urls": []})[0], 400)
         self.assertEqual(self.call("POST", "/v1/downloads", {"urls": ["https://a.test"] * 201})[0], 400)
         self.assertEqual(self.s.handle("POST", "/v1/downloads", GOOD, b"not json")[0], 400)
+
+    def test_add_accepts_a_sha256_for_one_link_only(self):
+        digest = "ab" * 32
+        code, _ = self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": digest.upper()})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.b.added[-1], (["https://example.com/f.bin"], None, digest))
+        self.assertEqual(self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": "xyz"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/downloads", {"urls": ["https://a.test/1", "https://a.test/2"], "sha256": digest})[0], 400)
 
     def test_item_and_queue_actions(self):
         self.assertEqual(self.call("POST", "/v1/downloads/item1/pause")[1]["status"], "Paused")

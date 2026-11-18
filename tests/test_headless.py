@@ -67,6 +67,34 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(len(files), 1, files)
         self.assertEqual(files[0].read_bytes(), DATA)
 
+    def _download_with_hash(self, expected):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        srv = Server()
+        self.addCleanup(srv.stop)
+        core = HeadlessCore({"folder": str(tmp)})
+        self.addCleanup(core.shutdown)
+        done = []
+        core.manager.history_entry.connect(lambda e: done.append(e))
+        core.add_urls([srv.url + ".bin"], sha256=expected)
+        end = time.monotonic() + 30
+        while not done and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertTrue(done)
+        return done[0]
+
+    def test_matching_sha256_completes_and_wrong_one_fails(self):
+        import hashlib
+        good = hashlib.sha256(DATA).hexdigest()
+        self.assertEqual(self._download_with_hash(good)["status"], "Completed")
+        self.assertEqual(self._download_with_hash("0" * 64)["status"], "Failed")
+
+    def test_cli_rejects_a_bad_sha256(self):
+        from core.integration import cli_main
+        self.assertEqual(cli_main(["--url", "https://x.test/a.bin", "--sha256", "nothex", "--dry-run"]), 2)
+        self.assertEqual(cli_main(["--url", "https://x.test/a.bin", "--url", "https://x.test/b.bin",
+                                   "--sha256", "0" * 64, "--dry-run"]), 2)
+
     def test_importing_the_core_never_loads_qt(self):
         code = ("import sys; sys.path[:0]=[%r, %r]; import core.queue_manager, core.integration;"
                 "print('PySide6' in sys.modules)") % (str(HERE.parent / "src"), str(HERE.parent / "src" / "ui"))

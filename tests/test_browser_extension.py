@@ -122,7 +122,7 @@ class RealExtension(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        for fn in (lambda: cls.ctx.close(), lambda: cls.pw.stop(), cls.api.stop, cls.web.shutdown):
+        for fn in (lambda: cls.ctx.close(), lambda: cls.pw.stop(), cls.api.stop, cls.web.shutdown, cls.web.server_close):
             try:
                 fn()
             except Exception:  # noqa: BLE001

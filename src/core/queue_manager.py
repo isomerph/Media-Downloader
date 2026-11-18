@@ -4333,7 +4333,7 @@ class HeadlessCore:
     def default_folder(self) -> Path:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
 
-    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API") -> List[str]:
+    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "") -> List[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
         base, retry = self.panel.current_outtmpl(), self.panel.retry_policy()
@@ -4341,7 +4341,10 @@ class HeadlessCore:
 
         def add():
             for url in urls:
-                item_id = build_download_job(self.panel, target, base, retry, url, website).enqueue_with(self.manager, auto_start=True)
+                job = build_download_job(self.panel, target, base, retry, url, website)
+                if sha256 and job.options.get("_job_kind") == DIRECT_KIND:
+                    job.options["direct_sha256"] = sha256         # checked by the engine when the file is complete
+                item_id = job.enqueue_with(self.manager, auto_start=True)
                 if item_id:
                     ids.append(item_id)
         self.scheduler.call(add)

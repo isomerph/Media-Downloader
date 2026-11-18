@@ -4755,6 +4755,14 @@ def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None
     return MEDIA if (is_media_site or _yt_dlp_site)(url) else DIRECT
 
 
+def normalize_sha256(text) -> str:
+    """A SHA-256 as 64 lowercase hex digits (an optional ``sha256:`` prefix is allowed), or "" when it is not one."""
+    value = str(text or "").strip().lower()
+    if value.startswith("sha256:"):
+        value = value[7:].strip()
+    return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 
