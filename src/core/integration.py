@@ -85,7 +85,7 @@ class ApiBackend:
         raise NotImplementedError
 
     def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
-                 find_checksum: bool = False) -> List[str]:
+                 find_checksum: bool = False, mirrors: Optional[List[str]] = None) -> List[str]:
         """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
         ``queue`` names the queue they join."""
         raise NotImplementedError
@@ -228,6 +228,12 @@ class ApiService:
             extra["queue"] = data["queue"]
         if data.get("find_checksum") is True:
             extra["find_checksum"] = True
+        mirrors = data.get("mirrors")
+        if mirrors is not None:
+            if (not isinstance(mirrors, list) or len(mirrors) > 8 or len(good) != 1
+                    or not all(isinstance(m, str) and m.startswith(("http://", "https://")) for m in mirrors)):
+                raise ApiError(400, '"mirrors" must be a list of up to 8 http(s) links and works with exactly one url')
+            extra["mirrors"] = mirrors
         ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
@@ -677,6 +683,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--mirror", action="append", default=[], metavar="URL",
+                   help="Alternate address for a single file link; tried in order if the first fails (repeatable)")
     p.add_argument("--find-checksum", action="store_true",
                    help="For file links, look for a NAME.sha256 or NAME.sha256sum file beside the link and verify against it")
     p.add_argument("--queue", metavar="NAME", default="",
@@ -804,6 +812,8 @@ def cli_main(argv: list) -> int:
             job = build_download_job(panel, folder, base, retry, url, "CLI")
             if args.queue:
                 job.queue = args.queue
+            if args.mirror and job.options.get("_job_kind") == DIRECT_KIND:
+                job.options["direct_mirrors"] = list(args.mirror)
             if args.find_checksum and job.options.get("_job_kind") == DIRECT_KIND:
                 job.options["direct_find_checksum"] = True
             if expected and job.options.get("_job_kind") == DIRECT_KIND:
@@ -842,8 +852,8 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False):
-            return core.add_urls(urls, folder, sha256=sha256, queue=queue, find_checksum=find_checksum)
+        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None):
+            return core.add_urls(urls, folder, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]

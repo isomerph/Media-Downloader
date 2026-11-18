@@ -1245,17 +1245,31 @@ class DirectWorker:
         expected = opts.get("direct_sha256") or ""
         if not expected and opts.get("direct_find_checksum"):
             expected = find_sidecar_checksum(self.url, policy, {k: v for k, v in headers.items() if k.lower() != "cookie"})
+        candidates = [self.url] + [m for m in (opts.get("direct_mirrors") or []) if m and m != self.url]
         try:
-            result = DirectDownloader(
-                self.url, opts.get("direct_folder") or ".",
-                connections=int(opts.get("direct_connections") or 8),
-                headers=headers or None,
-                speed_limit=policy.rate_limit, policy=policy,
-                progress=self._on_progress, cancel=self._stop,
-                expected_sha256=expected,
-                retries=int(opts.get("direct_retries", 5)),
-                backoff=float(opts.get("direct_backoff", 1.0)),
-            ).run()
+            for position, candidate in enumerate(candidates):
+                attempt_headers = dict(headers)
+                if position:
+                    # A mirror is a different server: never send the first host's cookie, look up its own.
+                    attempt_headers.pop("Cookie", None)
+                    mirror_cookie = cookie_header_for(candidate, opts.get("direct_cookies"))
+                    if mirror_cookie:
+                        attempt_headers["Cookie"] = mirror_cookie
+                try:
+                    result = DirectDownloader(
+                        candidate, opts.get("direct_folder") or ".",
+                        connections=int(opts.get("direct_connections") or 8),
+                        headers=attempt_headers or None,
+                        speed_limit=policy.rate_limit, policy=policy,
+                        progress=self._on_progress, cancel=self._stop,
+                        expected_sha256=expected,
+                        retries=int(opts.get("direct_retries", 5)),
+                        backoff=float(opts.get("direct_backoff", 1.0)),
+                    ).run()
+                    break
+                except (DownloadError, OSError, ValueError):
+                    if position == len(candidates) - 1:
+                        raise  # every address failed: report the last error
         except Cancelled:
             if self.pause_flag_getter() and not self.cancel_event.is_set():
                 self.signals.paused.emit(self.item_id)

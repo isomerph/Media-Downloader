@@ -45,8 +45,9 @@ class FakeBackend(ApiBackend):
 
     def manager(self): return self.mgr
 
-    def add_urls(self, urls, folder, sha256=""):
+    def add_urls(self, urls, folder, sha256="", mirrors=None):
         self.added.append((urls, folder, sha256) if sha256 else (urls, folder))
+        self.mirrors = mirrors
         ids = []
         for u in urls:
             iid = f"item{len(self.mgr.queue_items) + 1}"
@@ -114,6 +115,15 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.b.added[-1], (["https://example.com/f.bin"], None, digest))
         self.assertEqual(self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": "xyz"})[0], 400)
         self.assertEqual(self.call("POST", "/v1/downloads", {"urls": ["https://a.test/1", "https://a.test/2"], "sha256": digest})[0], 400)
+
+    def test_add_accepts_mirrors_for_one_link_only(self):
+        url = "https://example.com/f.bin"
+        code, _ = self.call("POST", "/v1/downloads", {"url": url, "mirrors": ["https://m.test/f.bin"]})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.b.mirrors, ["https://m.test/f.bin"])
+        self.assertEqual(self.call("POST", "/v1/downloads", {"url": url, "mirrors": ["ftp://x"]})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/downloads", {"url": url, "mirrors": "https://m.test"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/downloads", {"urls": [url, url + "2"], "mirrors": ["https://m.test/f"]})[0], 400)
 
     def test_item_and_queue_actions(self):
         self.assertEqual(self.call("POST", "/v1/downloads/item1/pause")[1]["status"], "Paused")

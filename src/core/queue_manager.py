@@ -4431,7 +4431,7 @@ class HeadlessCore:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
 
     def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "",
-                 queue: str = "", find_checksum: bool = False) -> List[str]:
+                 queue: str = "", find_checksum: bool = False, mirrors: Optional[List[str]] = None) -> List[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
         base, retry = self.panel.current_outtmpl(), self.panel.retry_policy()
@@ -4442,6 +4442,8 @@ class HeadlessCore:
                 job = build_download_job(self.panel, target, base, retry, url, website)
                 if queue:
                     job.queue = queue
+                if mirrors and job.options.get("_job_kind") == DIRECT_KIND:
+                    job.options["direct_mirrors"] = list(mirrors)
                 if find_checksum and job.options.get("_job_kind") == DIRECT_KIND:
                     job.options["direct_find_checksum"] = True
                 if sha256 and job.options.get("_job_kind") == DIRECT_KIND:

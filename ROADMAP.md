@@ -37,11 +37,11 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | ⬜ | |
 | 16 | BitTorrent via a library | P2 | XL | ⬜ | Only if users ask |
-| 17 | Per-site mirror and proxy profiles | P2 | S | 🟡 | Proxy per site works through site profiles (tested for direct jobs). Left: mirror hosts (try an alternate host when one fails) |
+| 17 | Per-site mirror and proxy profiles | P2 | S | ✅ | Proxy per site works through site profiles. Mirrors: a file link can carry alternate addresses (CLI `--mirror`, API `mirrors`) tried in order when one fails or serves the wrong bytes. Left: a window field, saved per-site mirror lists |
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
 | 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ✅ | Cookie source reaches direct jobs; only the source is stored, cookies are read at start and never sent to another server after a redirect. Browser-cookie path untested here |
-| 24 | Mirrors, checksum lookup, Metalink | P1 | M | 🟡 | Checksum lookup done (item 8). Left: mirrors, Metalink |
+| 24 | Mirrors, checksum lookup, Metalink | P1 | M | 🟡 | Checksum lookup (item 8) and mirrors (item 17) done. Left: Metalink files (a list of mirrors plus hashes) |
 | 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
 | 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | ⬜ | Native host starts `serve` on demand |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ✅ | yt-dlp jobs hold a slot on the shared per-host cap; 429/503 halves it |
@@ -89,3 +89,4 @@ first (Dependabot also proposes the real latest versions).
 - 2026-11-18: named queues (core, API, CLI, window), after-download extract, rename and command rules, window `link HASH` checksum. Item 6 done, 11 done, 8 mostly done.
 - 2026-11-18: GitHub automation written: tests (Windows and Linux, skip check), Ruff, CodeQL and pip-audit, coverage and JUnit, PyInstaller build, release on tag, PR labels and title check, Dependabot, PR template. README, project structure and API docs brought up to date.
 - 2026-11-18: sidecar checksum lookup for file links (CLI `--find-checksum`, API `find_checksum`); a hash is only used when its line names the file.
+- 2026-11-18: mirrors for file links (CLI `--mirror`, API `mirrors`): the next address is tried on failure or a checksum mismatch; cookies never go to a mirror's different host.

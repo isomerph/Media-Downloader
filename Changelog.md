@@ -121,6 +121,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🪞 Mirrors for file links
+
+- ✅ A file link can carry alternate addresses (CLI `--mirror URL`, repeatable; API `"mirrors": [...]`, up to 8, one link per request). They are tried in order when the first fails, or serves bytes that fail the SHA-256 check. Each mirror gets only its own cookie. Tests in `tests/test_mirrors.py`.
+
 ### 🔎 Sidecar checksum lookup
 
 - ✅ File links can look for `NAME.sha256` or `NAME.sha256sum` beside the link and verify the download against it (CLI `--find-checksum`, API `"find_checksum": true`). A hash is used only when its line names the file (or the file holds one lone hash). Tests in `tests/test_sidecar_checksum.py`.
