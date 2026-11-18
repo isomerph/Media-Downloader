@@ -3571,7 +3571,7 @@ def _suggest_keeper(group: dict) -> Optional[str]:
 # post_rules - Post-download rules: "when a finished file matches X, do Y".
 # ============================================================================
 
-ACTIONS = ("convert_audio", "remux", "move", "extract")
+ACTIONS = ("convert_audio", "remux", "move", "extract", "rename", "command")
 KINDS = ("any", "audio", "video", "archive")
 MAX_RULES = 20
 
@@ -3599,6 +3599,7 @@ def default_rule() -> dict:
         "action": "convert_audio",
         "audio_format": "mp3", "bitrate_kbps": 192,
         "container": "mp4", "dest_folder": "", "keep_original": False,
+        "name_template": "{name}", "command": "",
     }
 
 
@@ -3635,6 +3636,8 @@ def normalize_rule(raw) -> Optional[dict]:
     rule["container"] = container if container in POST_RULE_CONTAINERS else base["container"]
     rule["dest_folder"] = _text(raw.get("dest_folder"), 500)
     rule["keep_original"] = bool(raw.get("keep_original", False))
+    rule["name_template"] = _text(raw.get("name_template"), 200) or base["name_template"]
+    rule["command"] = _text(raw.get("command"), 500)
     return rule
 
 
@@ -3765,6 +3768,82 @@ def _safe_extract(archive: Path, target: Path) -> int:
     return count
 
 
+_BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def rename_target(template: str, path: str, website: str = "", today: Optional[str] = None) -> str:
+    """The new file name for ``path`` from a template with {name}, {ext}, {site} and {date}; the extension is
+    always kept. Characters Windows forbids in file names are replaced, and the result is never empty."""
+    src = Path(path)
+    values = {"name": src.stem, "ext": src.suffix.lstrip("."), "site": website or "unknown",
+              "date": today or time.strftime("%Y-%m-%d")}
+    try:
+        stem = template.format(**values)
+    except (KeyError, IndexError, ValueError):
+        stem = src.stem                    # a template with an unknown {tag}: leave the name alone
+    stem = _BAD_NAME_CHARS.sub("_", stem).strip(" .")[:150] or src.stem
+    return stem + src.suffix
+
+
+def _rename_file(rule: dict, path: str, website: str) -> dict:
+    src = Path(path)
+    new_name = rename_target(rule.get("name_template", "{name}"), path, website)
+    if new_name == src.name:
+        return {"ok": True, "skipped": True, "output_path": path}
+    final = unique_path(src.with_name(new_name))
+    try:
+        os.replace(str(src), str(final))
+    except OSError as error:
+        return {"ok": False, "error": str(error), "output_path": path}
+    return {"ok": True, "output_path": str(final)}
+
+
+def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
+    """Run the user's own command with the file as an argument. ``{file}``, ``{folder}``, ``{name}`` and
+    ``{site}`` in the command are replaced by single arguments; no shell is involved, so a file name can never
+    inject extra commands. Runs for at most five minutes."""
+    import shlex
+    import subprocess
+    command = (rule.get("command") or "").strip()
+    if not command:
+        return {"ok": False, "error": "No command set.", "output_path": path}
+    src = Path(path)
+    values = {"file": str(src), "folder": str(src.parent), "name": src.name, "site": website or ""}
+    try:
+        parts = shlex.split(command, posix=os.name != "nt")
+    except ValueError as error:
+        return {"ok": False, "error": f"Cannot read the command: {error}", "output_path": path}
+    if not parts:
+        return {"ok": False, "error": "No command set.", "output_path": path}
+    args = []
+    for part in parts:
+        part = part.strip('"') if os.name == "nt" else part
+        for key, value in values.items():
+            part = part.replace("{" + key + "}", value)
+        args.append(part)
+    try:
+        proc = subprocess.Popen(args, cwd=str(src.parent), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace")
+    except (OSError, ValueError) as error:
+        return {"ok": False, "error": f"Could not start the command: {error}", "output_path": path}
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            output, _ = proc.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if (abort_event is not None and abort_event.is_set()) or time.monotonic() > deadline:
+                proc.kill()
+                proc.communicate()
+                return {"ok": False, "error": "Canceled." if abort_event is not None and abort_event.is_set()
+                        else "The command ran longer than five minutes.", "output_path": path}
+    if proc.returncode != 0:
+        tail = (output or "").strip().splitlines()[-1:] or [""]
+        return {"ok": False, "error": f"The command exited with code {proc.returncode}. {tail[0]}".strip(),
+                "output_path": path}
+    return {"ok": True, "output_path": path}
+
+
 def _extract_archive(rule: dict, path: str) -> dict:
     src = Path(path)
     parent = Path(rule["dest_folder"]) if rule.get("dest_folder") else src.parent
@@ -3834,7 +3913,7 @@ def _finish_output(temp: Path, final: Path, src: Path, keep_original: bool) -> O
     return None
 
 
-def _apply_one(rule: dict, path: str, abort_event) -> dict:
+def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
     """Run one matching rule. Returns {ok, skipped, error, output_path}."""
     src = Path(path)
     action = rule["action"]
@@ -3854,6 +3933,10 @@ def _apply_one(rule: dict, path: str, abort_event) -> dict:
 
     if action == "extract":
         return _extract_archive(rule, path)
+    if action == "rename":
+        return _rename_file(rule, path, website)
+    if action == "command":
+        return _run_command(rule, path, website, abort_event)
 
     from core.utils import find_ffmpeg
     ffmpeg = find_ffmpeg()
@@ -3906,7 +3989,7 @@ def run_rules(rules: List[dict], path: str, website: str = "",
             break
         if not rule_matches(rule, current, website, actual_kind=detect_kind(current)):
             continue
-        outcome = _apply_one(rule, current, abort_event)
+        outcome = _apply_one(rule, current, abort_event, website)
         step = {"rule": rule["name"], "action": rule["action"],
                 "ok": bool(outcome.get("ok")), "error": outcome.get("error"),
                 "skipped": bool(outcome.get("skipped")),

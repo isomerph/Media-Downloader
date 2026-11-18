@@ -474,6 +474,66 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.assertFalse(rule_matches(self._rule(kind="archive"), os.path.join(self.tmp, "a.mp3")))
 
 
+class RenameAndCommandRuleTests(unittest.TestCase):
+    """The "Rename (template)" and "Run a command" after-download actions (no FFmpeg needed)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.file = os.path.join(self.tmp, "clip.mp4")
+        Path(self.file).write_bytes(b"data")
+
+    def _rule(self, **kw):
+        from core.media import normalize_rule
+        rule = {"name": "r", "kind": "video", "action": "rename"}
+        rule.update(kw)
+        return normalize_rule(rule)
+
+    def test_rename_template_keeps_the_extension_and_cleans_bad_characters(self):
+        from core.media import rename_target
+        self.assertEqual(rename_target("{date} - {name}", self.file, "Site", today="2026-11-18"), "2026-11-18 - clip.mp4")
+        self.assertEqual(rename_target('{site}: "{name}"?', self.file, "a/b"), "a_b_ _clip__.mp4")
+        self.assertEqual(rename_target("{nope}", self.file), "clip.mp4")          # unknown tag: unchanged
+        self.assertEqual(rename_target("...", self.file), "clip.mp4")             # empty after cleaning
+
+    def test_rename_rule_renames_and_never_overwrites(self):
+        from core.media import run_rules
+        Path(self.tmp, "[Vimeo] clip.mp4").write_bytes(b"other")
+        out = run_rules([self._rule(name_template="[{site}] {name}")], self.file, "Vimeo")
+        self.assertEqual(os.path.basename(out["final_path"]), "[Vimeo] clip (1).mp4")
+        self.assertEqual(Path(self.tmp, "[Vimeo] clip.mp4").read_bytes(), b"other")
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_command_runs_with_the_file_as_one_argument(self):
+        from core.media import run_rules
+        marker = os.path.join(self.tmp, "seen name.txt")
+        script = os.path.join(self.tmp, "w.py")
+        Path(script).write_text("import sys; open(sys.argv[1], 'w').write(sys.argv[2])")
+        spaced = os.path.join(self.tmp, "my clip; echo hi.mp4")
+        shutil.move(self.file, spaced)
+        command = f'"{sys.executable}" "{script}" "{marker}" {{file}}'
+        out = run_rules([self._rule(action="command", command=command)], spaced)
+        self.assertTrue(out["steps"][0]["ok"], out)
+        self.assertEqual(Path(marker).read_text(), spaced)        # one argument, no shell splitting
+        self.assertEqual(out["final_path"], spaced)
+
+    def test_command_failure_stops_the_chain_and_reports_the_exit_code(self):
+        from core.media import run_rules
+        command = f'"{sys.executable}" -c "import sys; sys.exit(3)"'
+        out = run_rules([self._rule(action="command", command=command),
+                         self._rule(name="later", action="rename", name_template="x")], self.file)
+        self.assertEqual(len(out["steps"]), 1)
+        self.assertFalse(out["steps"][0]["ok"])
+        self.assertIn("code 3", out["steps"][0]["error"])
+        self.assertTrue(os.path.exists(self.file))
+
+    def test_missing_program_and_empty_command_fail_cleanly(self):
+        from core.media import run_rules
+        for command in ("definitely-not-a-program-xyz {file}", ""):
+            out = run_rules([self._rule(action="command", command=command)], self.file)
+            self.assertFalse(out["steps"][0]["ok"], command)
+
+
 class MediaProcessingFixTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

@@ -4172,6 +4172,8 @@ _ACTION_LABELS = (
     ("remux", "Change container (no re-encode)"),
     ("move", "Move to folder"),
     ("extract", "Extract archive"),
+    ("rename", "Rename (template)"),
+    ("command", "Run a command"),
 )
 
 
@@ -4267,6 +4269,14 @@ class PostRulesDialog(QDialog):
         dest_lay.addWidget(self.dest_edit, 1)
         dest_lay.addWidget(self.dest_browse)
         form.addRow(tr("Folder", "Dialogs"), self.dest_row)
+        self.template_edit = QLineEdit()
+        self.template_edit.setPlaceholderText("{date} - {name}")
+        self.template_edit.setToolTip(tr("Tags: {name}, {ext}, {site}, {date}. The file extension is kept.", "Dialogs"))
+        form.addRow(tr("New name", "Dialogs"), self.template_edit)
+        self.command_edit = QLineEdit()
+        self.command_edit.setPlaceholderText('"C:\\Tools\\scan.exe" {file}')
+        self.command_edit.setToolTip(tr("Tags: {file}, {folder}, {name}, {site}. No shell is used; it stops after five minutes.", "Dialogs"))
+        form.addRow(tr("Command", "Dialogs"), self.command_edit)
         self.keep_check = QCheckBox(tr("Keep the original file", "Dialogs"))
         form.addRow("", self.keep_check)
         self._form_rows = {
@@ -4274,13 +4284,16 @@ class PostRulesDialog(QDialog):
             "container": (self.container_combo, form.labelForField(self.container_combo)),
             "dest": (self.dest_row, form.labelForField(self.dest_row)),
             "keep": (self.keep_check, None),
+            "template": (self.template_edit, form.labelForField(self.template_edit)),
+            "command": (self.command_edit, form.labelForField(self.command_edit)),
         }
         body.addWidget(self.form_widget, 3)
         outer.addLayout(body, 1)
 
         for signal in (
             self.name_edit.textChanged, self.sites_edit.textChanged, self.ext_edit.textChanged,
-            self.dest_edit.textChanged, self.kind_combo.currentIndexChanged,
+            self.dest_edit.textChanged, self.template_edit.textChanged, self.command_edit.textChanged,
+            self.kind_combo.currentIndexChanged,
             self.action_combo.currentIndexChanged, self.format_combo.currentIndexChanged,
             self.container_combo.currentIndexChanged, self.min_mb_spin.valueChanged,
             self.bitrate_spin.valueChanged, self.keep_check.toggled,
@@ -4373,13 +4386,16 @@ class PostRulesDialog(QDialog):
         self.container_combo.setCurrentIndex(max(0, self.container_combo.findData(rule["container"])))
         self.dest_edit.setText(rule["dest_folder"])
         self.keep_check.setChecked(rule["keep_original"])
+        self.template_edit.setText(rule["name_template"])
+        self.command_edit.setText(rule["command"])
         self._loading = False
         self._show_action_fields()
 
     def _show_action_fields(self) -> None:
         action = self.action_combo.currentData()
         visible = {"audio": action == "convert_audio", "container": action == "remux",
-                   "dest": action in ("move", "extract"), "keep": action != "move"}
+                   "dest": action in ("move", "extract"), "keep": action in ("convert_audio", "remux", "extract"),
+                   "template": action == "rename", "command": action == "command"}
         for key, (widget, label) in self._form_rows.items():
             widget.setVisible(visible[key])
             if label is not None:
@@ -4402,6 +4418,7 @@ class PostRulesDialog(QDialog):
             "bitrate_kbps": self.bitrate_spin.value(),
             "container": self.container_combo.currentData(),
             "dest_folder": self.dest_edit.text(), "keep_original": self.keep_check.isChecked(),
+            "name_template": self.template_edit.text(), "command": self.command_edit.text(),
         })
         self._rules[row] = normalize_rule(rule) or self._rules[row]
         item = self.list_widget.item(row)
