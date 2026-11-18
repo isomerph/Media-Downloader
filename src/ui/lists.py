@@ -707,6 +707,10 @@ class QueueWidget(QWidget):
         schedule_row.addWidget(self.scheduled_start_edit)
         schedule_row.addWidget(_muted(tr("HH:MM (optional) - leave blank to start immediately", "QueueWidget")))
         schedule_row.addStretch(1)
+        self.queues_btn = QPushButton(tr("Queues...", "QueueWidget"))
+        self.queues_btn.setToolTip(tr("Named queues with their own limit, pause switch and time window.", "QueueWidget"))
+        self.queues_btn.clicked.connect(self._edit_queues)
+        schedule_row.addWidget(self.queues_btn)
         layout.addWidget(self.schedule_settings_widget)
 
         # -- Notification settings -----------------------------------------
@@ -2003,6 +2007,20 @@ class QueueWidget(QWidget):
         title_matches = bool(query) and query in group.get("title", "").lower()
         header.setVisible(children_visible or title_matches)
 
+    def _edit_queues(self) -> None:
+        from dialogs import QueuesDialog
+        dialog = QueuesDialog(self.manager.queue_settings, self.manager.queue_names(), self)
+        if dialog.exec() == QDialog.Accepted:
+            self.manager.set_queue_settings(dialog.settings())
+
+    def _add_queue_menu(self, menu, item_id: str, item: dict) -> None:
+        """"Move to queue" submenu for a waiting or paused item."""
+        queue_menu = menu.addMenu(tr("Move to queue", "QueueWidget"))
+        current = item.get("queue", "Default")
+        for name in self.manager.queue_names():
+            label = f"\u2713 {name}" if name == current else name
+            queue_menu.addAction(label, lambda n=name: self.manager.set_item_queue(item_id, n))
+
     # ------------------------------------------------------------------
     # Context menus
     # ------------------------------------------------------------------
@@ -2142,6 +2160,7 @@ class QueueWidget(QWidget):
             for level in PRIORITY_LEVELS:
                 label = f"\u2713 {_priority_display(level)}" if level == current else _priority_display(level)
                 priority_menu.addAction(label, lambda l=level: self.manager.set_item_priority(item_id, l))
+            self._add_queue_menu(menu, item_id, item)
         elif status in ("Downloading", "Verifying"):
             menu.addAction(tr("Pause", "QueueWidget"), lambda: self.manager.pause_item(item_id))
             menu.addAction(tr("Cancel Download", "QueueWidget"), lambda: self.manager.cancel_item(item_id))

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import _qt_test_setup
 _qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+from PySide6.QtWidgets import QApplication, QDialog, QMenu
 from core import base
 from core.base import SynchronousScheduler
 from core.queue_manager import QueueManager, queue_window_open
@@ -20,7 +21,7 @@ def at(day_name_index, hhmm):
     return datetime(2026, 11, 16 + day_name_index, hour, minute)
 
 
-class WindowTests(unittest.TestCase):
+class QueueWindowTimeTests(unittest.TestCase):
     def test_no_window_is_always_open(self):
         self.assertTrue(queue_window_open({}, at(2, "03:00")))
         self.assertTrue(queue_window_open({"days": "mon"}, at(3, "03:00")))
@@ -169,6 +170,59 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(data["items"][0]["queue"], "Night")
                 self.assertEqual(added, ["Night"])
                 self.assertEqual(call("GET", "/v1/queues")[1]["queues"][1]["settings"]["max_concurrent"], 2)
+
+
+class WindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_dialog_edits_and_returns_clean_settings(self):
+        from dialogs import QueuesDialog
+        dialog = QueuesDialog({"Night": {"max_concurrent": 2, "paused": True, "days": "weekend", "start": "22:00", "end": "06:00"}})
+        self.assertEqual(dialog.table.rowCount(), 2)                       # Default + Night
+        self.assertEqual(dialog.table.item(0, 0).text(), "Default")
+        dialog._add_row("Slow", {})
+        dialog.table.item(2, 3).setText("garbage")                       # bad days fall back to daily
+        dialog.table.cellWidget(2, 1).setValue(1)
+        got = dialog.settings()
+        self.assertEqual(got["Night"], {"max_concurrent": 2, "paused": True, "days": "weekend", "start": "22:00", "end": "06:00"})
+        self.assertEqual(got["Slow"]["days"], "daily")
+        self.assertEqual(got["Slow"]["max_concurrent"], 1)
+        dialog.table.selectRow(1)
+        dialog._remove_selected()
+        self.assertNotIn("Night", dialog.settings())
+        dialog.table.selectRow(0)
+        dialog._remove_selected()
+        self.assertEqual(dialog.table.item(0, 0).text(), "Default")       # the default queue cannot be removed
+
+    def test_queues_button_saves_the_dialog_result(self):
+        from lists import QueueWidget
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        widget = QueueWidget(manager, lambda: False)
+        with patch("dialogs.QueuesDialog.exec", return_value=QDialog.Accepted), \
+                patch("dialogs.QueuesDialog.settings", return_value={"Later": {"paused": True}}), \
+                patch("core.queue_manager.save_queue_settings", return_value=True):
+            widget.queues_btn.click()
+        self.assertTrue(manager.queue_settings["Later"]["paused"])
+
+    def test_move_to_queue_menu_lists_queues_and_moves_the_item(self):
+        from lists import QueueWidget
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with patch.object(base, "HISTORY_PATH", tmp / "history.json"):
+            manager = QueueManager(scheduler=SynchronousScheduler())
+            manager.queue_settings = {"Later": {"paused": True}}
+            with patch.object(manager, "_start_worker", lambda item_id: None):
+                item_id = manager.enqueue("https://example.com/a", {}, "a", str(tmp), queue="Later")
+                widget = QueueWidget(manager, lambda: False)
+                menu = QMenu()
+                widget._add_queue_menu(menu, item_id, manager.queue_items[item_id])
+                submenu = menu.actions()[0].menu()
+                labels = [a.text() for a in submenu.actions()]
+                self.assertEqual(labels, ["Default", "\u2713 Later"])
+                submenu.actions()[0].trigger()
+                self.assertEqual(manager.queue_items[item_id]["queue"], "Default")
 
 
 if __name__ == "__main__":

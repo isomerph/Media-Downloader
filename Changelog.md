@@ -36,7 +36,7 @@ loosely: practical releases use date-based versions in the pattern
 
 - **Downloads can belong to named queues**, each with its own parallel-download limit, a pause switch and a weekly time window (days plus start and end time; a window that ends after midnight belongs to the day it started). Items in a paused, closed or full queue wait while other queues keep running. The queue name is saved with the item and restored after a restart; settings are stored in the database.
 - **API:** `GET /v1/queues` lists queues with their waiting and running counts and whether each may start now; `PUT /v1/queues` replaces the rules; `POST /v1/downloads` accepts `"queue"`. **CLI:** `--queue NAME`.
-- Tests in `tests/test_named_queues.py`. The window's Queues dialog comes next.
+- **Window:** a "Queues..." button on the queue page opens a table to add queues and set each one's limit, pause switch, days and time window; waiting items get a "Move to queue" right-click menu. Tests in `tests/test_named_queues.py`.
 
 ### Checksum in the window
 
