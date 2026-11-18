@@ -13,7 +13,7 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 | `GET /v1/health` | `{"ok": true}` (no token needed) |
 | `GET /v1/status` | App version, queue counts, paused flag |
 | `GET /v1/downloads?status=Queued,Failed` | List downloads (optional status filter) |
-| `POST /v1/downloads` | `{"urls": [...], "folder": "optional", "queue": "optional name", "sha256": "optional, one file link only"}` queues links with your saved options; a file download fails if its SHA-256 does not match |
+| `POST /v1/downloads` | `{"urls": [...], "folder": "optional", "queue": "optional name", "sha256": "optional, one file link only", "find_checksum": false}` queues links with your saved options; a file download fails if its SHA-256 does not match; `find_checksum: true` looks for `NAME.sha256` or `NAME.sha256sum` beside the link |
 | `GET /v1/downloads/{id}` | One download; `kind` is `file` for a plain-file download and `media` for a yt-dlp one |
 | `POST /v1/downloads/{id}/pause` · `resume` · `cancel` · `retry` | Act on one download |
 | `DELETE /v1/downloads/{id}` | Remove from the queue |
