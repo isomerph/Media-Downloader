@@ -31,7 +31,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 8 | Checksum/size verification for direct files | P1 | S-M | 🟡 | Size and SHA-256 (when supplied) done in the engine; CLI `--sha256` and API `sha256` done. Left: a field in the window, sidecar lookup |
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | ⬜ | |
-| 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ⬜ | Extends post-download rules |
+| 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | 🟡 | Extract archive (zip, tar) done; move exists. Left: run a script, rename by template |
 | 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_browser_extension.py` |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |

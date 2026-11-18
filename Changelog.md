@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### After-download rule: extract archives
+
+- **New "Extract archive" action and "Archives (zip, tar)" file kind in the after-download rules.** A matching zip or tar is unpacked into a folder named after it (or into the rule's destination folder) and the archive is removed unless "keep original" is set. Archives with paths that would land outside the folder, or with links or device entries, are refused and nothing is left behind. A rule for "Audio or video" never touches archives. Tests in `tests/test_media_processing.py`.
+
 ### Per-site proxy verified
 
 - A site profile that holds a proxy applies it to that site's file downloads and no others; covered by a new test in `tests/test_network_policy.py`. No code change was needed: profiles already carry the full settings.

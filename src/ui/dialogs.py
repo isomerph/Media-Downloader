@@ -4166,11 +4166,12 @@ class SubscriptionsDialog(QDialog):
 # post_rules_dialog - Editor for post-download rules (see core.media).
 # ============================================================================
 
-_KIND_LABELS = (("audio", "Audio files"), ("video", "Video files"), ("any", "Audio or video"))
+_KIND_LABELS = (("audio", "Audio files"), ("video", "Video files"), ("any", "Audio or video"), ("archive", "Archives (zip, tar)"))
 _ACTION_LABELS = (
     ("convert_audio", "Convert audio"),
     ("remux", "Change container (no re-encode)"),
     ("move", "Move to folder"),
+    ("extract", "Extract archive"),
 )
 
 
@@ -4378,7 +4379,7 @@ class PostRulesDialog(QDialog):
     def _show_action_fields(self) -> None:
         action = self.action_combo.currentData()
         visible = {"audio": action == "convert_audio", "container": action == "remux",
-                   "dest": action == "move", "keep": action != "move"}
+                   "dest": action in ("move", "extract"), "keep": action != "move"}
         for key, (widget, label) in self._form_rows.items():
             widget.setVisible(visible[key])
             if label is not None:

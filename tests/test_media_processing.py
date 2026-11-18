@@ -398,6 +398,82 @@ class MediaToolTmpPathTests(TmpPaths):
         self.assertEqual(md._suggest_keeper({"kind": "content", "files": [str(cp), str(orig)]}), str(orig))
 
 
+class ExtractArchiveRuleTests(unittest.TestCase):
+    """The "Extract archive" after-download action (no FFmpeg needed)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _rule(self, **kw):
+        from core.media import normalize_rule
+        rule = {"name": "unpack", "kind": "archive", "action": "extract"}
+        rule.update(kw)
+        return normalize_rule(rule)
+
+    def _zip(self, name, members):
+        import zipfile
+        path = os.path.join(self.tmp, name)
+        with zipfile.ZipFile(path, "w") as zf:
+            for member, data in members.items():
+                zf.writestr(member, data)
+        return path
+
+    def test_zip_is_extracted_next_to_itself_and_removed(self):
+        from core.media import run_rules
+        src = self._zip("pack.zip", {"a.txt": "one", "sub/b.txt": "two"})
+        out = run_rules([self._rule()], src)
+        folder = os.path.join(self.tmp, "pack")
+        self.assertEqual(out["final_path"], folder, out)
+        self.assertEqual(Path(folder, "sub", "b.txt").read_text(), "two")
+        self.assertFalse(os.path.exists(src))
+
+    def test_keep_original_and_destination_folder(self):
+        from core.media import run_rules
+        src = self._zip("pack.zip", {"a.txt": "one"})
+        dest = os.path.join(self.tmp, "Unpacked")
+        out = run_rules([self._rule(keep_original=True, dest_folder=dest)], src)
+        self.assertTrue(os.path.exists(src))
+        self.assertEqual(Path(dest, "pack", "a.txt").read_text(), "one")
+        self.assertTrue(out["steps"][0]["ok"])
+
+    def test_tar_gz_uses_the_name_without_both_suffixes(self):
+        import tarfile
+        from core.media import run_rules
+        path = os.path.join(self.tmp, "data.tar.gz")
+        payload = os.path.join(self.tmp, "x.txt")
+        Path(payload).write_text("hi")
+        with tarfile.open(path, "w:gz") as tf:
+            tf.add(payload, arcname="x.txt")
+        out = run_rules([self._rule()], path)
+        self.assertEqual(out["final_path"], os.path.join(self.tmp, "data"))
+        self.assertEqual(Path(self.tmp, "data", "x.txt").read_text(), "hi")
+
+    def test_archive_that_escapes_its_folder_is_refused_and_leaves_nothing(self):
+        from core.media import run_rules
+        src = self._zip("evil.zip", {"../escaped.txt": "boo"})
+        out = run_rules([self._rule()], src)
+        self.assertFalse(out["steps"][0]["ok"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "escaped.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+        self.assertTrue(os.path.exists(src))
+
+    def test_broken_archive_fails_without_deleting_it(self):
+        from core.media import run_rules
+        bad = os.path.join(self.tmp, "bad.zip")
+        Path(bad).write_bytes(b"not a zip")
+        out = run_rules([self._rule()], bad)
+        self.assertFalse(out["steps"][0]["ok"])
+        self.assertTrue(os.path.exists(bad))
+
+    def test_any_rule_never_touches_archives_and_kind_archive_matches_them(self):
+        from core.media import rule_matches
+        zip_path = os.path.join(self.tmp, "a.zip")
+        self.assertFalse(rule_matches(self._rule(kind="any"), zip_path))
+        self.assertTrue(rule_matches(self._rule(kind="archive"), zip_path))
+        self.assertFalse(rule_matches(self._rule(kind="archive"), os.path.join(self.tmp, "a.mp3")))
+
+
 class MediaProcessingFixTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

@@ -3571,8 +3571,8 @@ def _suggest_keeper(group: dict) -> Optional[str]:
 # post_rules - Post-download rules: "when a finished file matches X, do Y".
 # ============================================================================
 
-ACTIONS = ("convert_audio", "remux", "move")
-KINDS = ("any", "audio", "video")
+ACTIONS = ("convert_audio", "remux", "move", "extract")
+KINDS = ("any", "audio", "video", "archive")
 MAX_RULES = 20
 
 # format key -> (ffmpeg audio codec, extension, takes a bitrate)
@@ -3588,6 +3588,7 @@ AUDIO_EXTS = frozenset({".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac"
 VIDEO_EXTS = frozenset({
     ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp",
 })
+ARCHIVE_EXTS = frozenset({".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz"})
 _COVER_CONTAINERS = frozenset({".mp3", ".m4a", ".flac"})
 
 
@@ -3656,6 +3657,8 @@ def file_kind(path: str) -> str:
         return "audio"
     if ext in VIDEO_EXTS:
         return "video"
+    if ext in ARCHIVE_EXTS:
+        return "archive"
     return "other"
 
 
@@ -3693,8 +3696,8 @@ def rule_matches(rule: dict, path: str, website: str = "", size_bytes: Optional[
     actual = actual_kind or file_kind(path)
     if kind != "any" and actual != kind:
         return False
-    if kind == "any" and actual == "other":
-        return False  # never touch files we can't classify
+    if kind == "any" and actual in ("other", "archive"):
+        return False  # "any" means audio or video; archives are matched only by a rule that asks for them
     sites = _split(rule.get("sites", ""))
     if sites:
         site = (website or "").lower()
@@ -3725,6 +3728,67 @@ def unique_path(path: Path) -> Path:
         if not candidate.exists():
             return candidate
     return path.with_name(f"{path.stem} ({os.getpid()}){path.suffix}")
+
+
+def _safe_extract(archive: Path, target: Path) -> int:
+    """Unpack a zip or tar into ``target``; returns the number of files. Refuses any member that would land
+    outside ``target`` (absolute paths, ``..``, links pointing out), so a hostile archive cannot overwrite files."""
+    import tarfile
+    import zipfile
+    root = target.resolve()
+
+    def inside(name: str) -> bool:
+        return (root / name).resolve().is_relative_to(root)
+
+    count = 0
+    if zipfile.is_zipfile(archive):
+        with zipfile.ZipFile(archive) as zf:
+            members = zf.infolist()
+            for info in members:
+                if not inside(info.filename):
+                    raise ValueError(f"Unsafe path in archive: {info.filename}")
+            zf.extractall(target)
+            count = sum(1 for info in members if not info.is_dir())
+    elif tarfile.is_tarfile(archive):
+        with tarfile.open(archive) as tf:
+            members = tf.getmembers()
+            for member in members:
+                if not inside(member.name) or member.issym() or member.islnk() or member.isdev():
+                    raise ValueError(f"Unsafe entry in archive: {member.name}")
+            if hasattr(tarfile, "data_filter"):        # Python 3.12+ (and security releases of 3.8-3.11)
+                tf.extractall(target, members=members, filter="data")
+            else:
+                tf.extractall(target, members=members)  # every member was checked above
+            count = sum(1 for member in members if member.isfile())
+    else:
+        raise ValueError("Not a zip or tar archive")
+    return count
+
+
+def _extract_archive(rule: dict, path: str) -> dict:
+    src = Path(path)
+    parent = Path(rule["dest_folder"]) if rule.get("dest_folder") else src.parent
+    stem = src.name
+    for suffix in (".tar.gz", ".tar.bz2", ".tar.xz"):
+        if stem.lower().endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    else:
+        stem = src.stem
+    target = unique_path(parent / stem)
+    try:
+        target.mkdir(parents=True, exist_ok=False)
+        _safe_extract(src, target)
+    except Exception as error:  # noqa: BLE001 - zip and tar raise many different error types
+        shutil.rmtree(target, ignore_errors=True)
+        return {"ok": False, "error": f"Could not extract: {error}", "output_path": path}
+    if not rule.get("keep_original"):
+        try:
+            src.unlink()
+        except OSError:
+            pass                        # extracted fine; a leftover archive is harmless
+        return {"ok": True, "output_path": str(target)}
+    return {"ok": True, "output_path": path}
 
 
 def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict,
@@ -3787,6 +3851,9 @@ def _apply_one(rule: dict, path: str, abort_event) -> dict:
         except OSError as error:
             return {"ok": False, "error": str(error), "output_path": path}
         return {"ok": True, "output_path": str(final)}
+
+    if action == "extract":
+        return _extract_archive(rule, path)
 
     from core.utils import find_ffmpeg
     ffmpeg = find_ffmpeg()
