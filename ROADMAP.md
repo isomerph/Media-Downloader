@@ -30,7 +30,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 7 | Adaptive politeness (429/503 backoff, per-host limits) | P1 | S | ✅ | Shared cap halves on 429/503 and recovers; direct files and yt-dlp jobs use the same limiter |
 | 8 | Checksum/size verification for direct files | P1 | S-M | ✅ | Size and SHA-256 in the engine; CLI `--sha256`, API `sha256`, `link HASH` lines in the window; sidecar lookup (`NAME.sha256`, `NAME.sha256sum`) via CLI `--find-checksum` and API `find_checksum`. Left: a window option for the lookup |
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
-| 10 | Accessibility pass | P1 | M | ⬜ | |
+| 10 | Accessibility pass | P1 | M | 🟡 | Every window gets accessible names on first show (button text or tooltip, buddy or form-layout label, placeholder, group title, table cell column and row); a test proves the main window and the Queues dialog have no unnamed control. Left: keyboard tab-order review, contrast check, testing with a real screen reader (NVDA) on Windows, more dialogs in the audit |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ✅ | Extract archive, move, rename by template, run a command (no shell, 5-minute limit) |
 | 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_browser_extension.py` |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
@@ -90,3 +90,4 @@ first (Dependabot also proposes the real latest versions).
 - 2026-11-18: GitHub automation written: tests (Windows and Linux, skip check), Ruff, CodeQL and pip-audit, coverage and JUnit, PyInstaller build, release on tag, PR labels and title check, Dependabot, PR template. README, project structure and API docs brought up to date.
 - 2026-11-18: sidecar checksum lookup for file links (CLI `--find-checksum`, API `find_checksum`); a hash is only used when its line names the file.
 - 2026-11-18: mirrors for file links (CLI `--mirror`, API `mirrors`): the next address is tried on failure or a checksum mismatch; cookies never go to a mirror's different host.
+- 2026-11-18: accessibility pass started: automatic accessible names for every control (`kit.audit_accessibility`, installed for the whole app), tested on the main window and Queues dialog.

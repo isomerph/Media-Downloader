@@ -4429,8 +4429,9 @@ def main() -> None:
     install_qt_translator()
     # Material-style hover / press / focus layers and a click ripple on every
     # button, with no change to any button's size, style rules or behaviour.
-    from kit import ButtonEffects
+    from kit import ButtonEffects, install_accessibility_namer
     ButtonEffects.install(app)
+    install_accessibility_namer(app)
     install_menu_style(app)
 
     install_menu_style(app)

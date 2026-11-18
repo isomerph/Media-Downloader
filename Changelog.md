@@ -121,6 +121,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### ♿ Accessibility names
+
+- ✅ Every interactive control now has a name a screen reader can announce: buttons use their text or tooltip, inputs their label, placeholder or group title, tables and lists their window title, cells their row and column. Applied automatically the first time each window opens (`kit.audit_accessibility`). `tests/test_accessibility.py` checks the main window and the Queues dialog have no unnamed control.
+
 ### 🪞 Mirrors for file links
 
 - ✅ A file link can carry alternate addresses (CLI `--mirror URL`, repeatable; API `"mirrors": [...]`, up to 8, one link per request). They are tried in order when the first fails, or serves bytes that fail the SHA-256 check. Each mirror gets only its own cookie. Tests in `tests/test_mirrors.py`.

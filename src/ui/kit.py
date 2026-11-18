@@ -45,11 +45,18 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractItemView,
+    QAbstractSlider,
+    QAbstractSpinBox,
     QApplication,
+    QComboBox,
     QDialog,
+    QFormLayout,
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
+    QGroupBox,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -57,12 +64,15 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QScrollBar,
     QSizePolicy,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QTabBar,
+    QTableWidget,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -2260,6 +2270,129 @@ def icon_button(icon_name: str, tooltip: str, on_click: Optional[Callable] = Non
     if on_click is not None:
         button.clicked.connect(lambda _checked=False: on_click())
     return button
+
+
+# ---------------------------------------------------------------------------
+# Accessibility: every control a screen reader can land on gets a name
+# ---------------------------------------------------------------------------
+
+def _form_layout_label(widget) -> str:
+    """The label a QFormLayout shows beside this control, looking through nested layouts and wrapper rows."""
+    node = widget
+    while node is not None:
+        parent = node.parentWidget()
+        layout = parent.layout() if parent is not None else None
+        stack = [layout] if layout is not None else []
+        while stack:
+            lay = stack.pop()
+            if isinstance(lay, QFormLayout):
+                label = lay.labelForField(node)
+                if isinstance(label, QLabel) and label.text().strip():
+                    return re.sub(r"<[^>]+>", "", label.text()).replace("&", "").strip(" :")
+            for i in range(lay.count()):
+                child = lay.itemAt(i).layout()
+                if child is not None:
+                    stack.append(child)
+        node = parent
+        if node is not None and node.isWindow():
+            break
+    return ""
+
+
+def _accessible_label_for(widget) -> str:
+    """Best available name for a control: its buddy label, placeholder, tooltip or status tip, in that order."""
+    parent = widget.window() if widget.window() is not None else widget.parentWidget()
+    if parent is not None:
+        for label in parent.findChildren(QLabel):
+            if label.buddy() is widget and label.text().strip():
+                return re.sub(r"<[^>]+>", "", label.text()).replace("&", "").strip(" :")
+    form_label = _form_layout_label(widget)
+    if form_label:
+        return form_label
+    for getter in ("placeholderText", "toolTip", "statusTip"):
+        value = getattr(widget, getter, lambda: "")()
+        if value and value.strip():
+            return re.sub(r"<[^>]+>", "", value).strip().splitlines()[0][:80]
+    group = widget.parentWidget()
+    while group is not None and not isinstance(group, QGroupBox):
+        group = group.parentWidget()
+    if isinstance(group, QGroupBox) and group.title().strip():
+        return group.title().replace("&", "").strip()
+    if widget.objectName() and not widget.objectName().startswith("qt_"):
+        return re.sub(r"(?<!^)(?=[A-Z])", " ", widget.objectName().replace("_", " ")).strip().capitalize()
+    return ""
+
+
+def _cell_or_view_name(widget) -> str:
+    """A list or table is named after its window; a widget inside a table cell after its column and row."""
+    if isinstance(widget, QAbstractItemView):
+        title = widget.window().windowTitle().strip() if widget.window() is not None else ""
+        return f"{title} list" if title else "List"
+    view = widget.parentWidget()
+    while view is not None and not isinstance(view, QAbstractItemView):
+        view = view.parentWidget()
+    if isinstance(view, QTableWidget):
+        index = view.indexAt(view.viewport().mapFromGlobal(widget.mapToGlobal(widget.rect().center())))
+        if index.isValid():
+            column = view.horizontalHeaderItem(index.column())
+            first = view.item(index.row(), 0)
+            parts = [first.text() if first and index.column() else "", column.text() if column else ""]
+            return " - ".join(p for p in (parts[0], parts[1]) if p) or f"Row {index.row() + 1}, column {index.column() + 1}"
+    return ""
+
+
+def audit_accessibility(root, fix: bool = True) -> list:
+    """Give every unnamed interactive widget under ``root`` an accessible name.
+
+    Buttons use their text or tooltip; inputs use their buddy label, placeholder or tooltip; lists and tables
+    use their tooltip. Returns the widgets that still have no name, so a test (or a developer) can see what is left.
+    """
+    interactive = (QAbstractButton, QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox,
+                   QAbstractSlider, QAbstractItemView)
+    unnamed = []
+    for widget in [root, *root.findChildren(QWidget)]:
+        if not isinstance(widget, interactive) or widget.accessibleName():
+            continue
+        # Line edits inside combo boxes and spin boxes are part of their parent, not separate controls.
+        if isinstance(widget, QLineEdit) and isinstance(widget.parentWidget(), (QComboBox, QAbstractSpinBox)):
+            continue
+        if (isinstance(widget, (QScrollBar, QHeaderView)) or widget.objectName().startswith("qt_")
+                or isinstance(widget, QAbstractButton) and isinstance(widget.parentWidget(), QAbstractItemView)):
+            continue  # Qt's own parts of a list or table: the view carries the name
+        name = ""
+        if isinstance(widget, QAbstractButton):
+            name = re.sub(r"\s+", " ", widget.text().replace("&", "")).strip()
+        if not name and isinstance(widget, QAbstractButton) and isinstance(widget.parentWidget(), QLineEdit):
+            # The clear / action button a QLineEdit draws inside itself.
+            field = widget.parentWidget()
+            owner = field.accessibleName() or _accessible_label_for(field)
+            name = f"Clear {owner}" if owner and widget.toolTip() == "" else (widget.toolTip() or "Clear")
+        name = name or _accessible_label_for(widget) or _cell_or_view_name(widget)
+        if name and fix:
+            widget.setAccessibleName(name)
+        elif not name:
+            unnamed.append(widget)
+    return unnamed
+
+
+class _AccessibilityNamer(QObject):
+    """Application-wide filter: names the controls of every window the first time it is shown."""
+
+    def eventFilter(self, obj, event):  # noqa: N802 - Qt API
+        if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and not obj.property("_a11y_done"):
+            obj.setProperty("_a11y_done", True)
+            try:
+                audit_accessibility(obj)
+            except Exception:  # noqa: BLE001 - naming controls must never stop a window from opening
+                pass
+        return False
+
+
+def install_accessibility_namer(app) -> None:
+    """Install the filter once per application."""
+    if getattr(app, "_a11y_namer", None) is None:
+        app._a11y_namer = _AccessibilityNamer(app)
+        app.installEventFilter(app._a11y_namer)
 
 
 # ---------------------------------------------------------------------------

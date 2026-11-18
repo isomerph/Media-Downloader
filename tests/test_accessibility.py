@@ -1,0 +1,104 @@
+"""Every interactive control in the main window and the main dialogs has a name a screen reader can announce."""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _qt_test_setup  # noqa: E402
+_qt_test_setup.install_quiet_qt_handler()
+
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget  # noqa: E402
+import kit  # noqa: E402
+
+app = None
+
+
+def setUpModule():
+    global app
+    app = QApplication.instance() or QApplication([])
+    app.setStyleSheet(kit.build_stylesheet("light"))
+    kit.set_theme("light")
+
+
+def describe(widget):
+    return f"{type(widget).__name__}(object={widget.objectName()!r}, tip={widget.toolTip()!r}, parent={type(widget.parentWidget()).__name__})"
+
+
+class NamingRulesTests(unittest.TestCase):
+    def test_button_text_buddy_placeholder_and_tooltip_become_names(self):
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        button = QPushButton("&Save")
+        icon_only = QPushButton("")
+        icon_only.setToolTip("Open folder")
+        label, field = QLabel("Folder:"), QLineEdit()
+        label.setBuddy(field)
+        hint = QLineEdit()
+        hint.setPlaceholderText("Paste links here")
+        silent = QLineEdit()
+        for w in (button, icon_only, label, field, hint, silent):
+            layout.addWidget(w)
+        left = kit.audit_accessibility(host)
+        self.assertEqual(button.accessibleName(), "Save")
+        self.assertEqual(icon_only.accessibleName(), "Open folder")
+        self.assertEqual(field.accessibleName(), "Folder")
+        self.assertEqual(hint.accessibleName(), "Paste links here")
+        self.assertEqual(left, [silent])
+
+    def test_existing_names_are_kept_and_the_namer_runs_once_per_window(self):
+        host = QWidget()
+        button = QPushButton("Go", host)
+        button.setAccessibleName("Start now")
+        kit.audit_accessibility(host)
+        self.assertEqual(button.accessibleName(), "Start now")
+        kit.install_accessibility_namer(app)
+        kit.install_accessibility_namer(app)
+        late = QWidget()
+        QPushButton("Later", late)
+        late.show()
+        self.assertTrue(late.property("_a11y_done"))
+        late.close()
+
+
+class MainWindowAccessibilityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QMessageBox
+        import main
+        kit.ButtonEffects.install(app)
+        kit.install_menu_style(app)
+        cls.patchers = [
+            patch("lists.save_history", return_value=True),
+            patch("main.load_settings", return_value={}),
+            patch("main.save_settings", return_value=True),
+            patch("main.backup_config", return_value=None),
+            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._force_exit = True
+        for p in cls.patchers:
+            p.stop()
+        cls.win.close()
+
+    maxDiff = None
+
+    def test_every_control_in_the_main_window_has_a_name(self):
+        left = kit.audit_accessibility(self.win)
+        self.assertEqual([describe(w) for w in left], [])
+
+    def test_queues_dialog_controls_have_names(self):
+        import dialogs
+        dlg = dialogs.QueuesDialog({"Default": {}}, self.win) if "parent" not in dialogs.QueuesDialog.__init__.__code__.co_varnames else dialogs.QueuesDialog({"Default": {}}, parent=self.win)
+        left = kit.audit_accessibility(dlg)
+        self.assertEqual([describe(w) for w in left], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
