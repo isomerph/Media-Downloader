@@ -438,6 +438,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         # QueueManager.restore_schedule_target for why both are needed.
         self.queue_widget.load_scheduled_start(self.settings.get("scheduled_start", ""))
         self.queue_manager.restore_schedule_target(self.settings.get("scheduled_start_at", ""))
+        self.queue_manager.load_queue_settings()
         self.queue_widget.notify_on_complete_check.setChecked(self.settings.get("notify_on_complete", True))
         self.queue_widget.notify_all_done_check.setChecked(self.settings.get("notify_only_when_all_done", False))
 

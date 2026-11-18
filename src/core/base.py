@@ -2378,6 +2378,65 @@ def _flag_set(key: str) -> bool:
         return conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone() is not None
 
 
+DEFAULT_QUEUE = "Default"
+MAX_QUEUES = 12
+
+
+def normalize_queue_name(name) -> str:
+    """A queue name as stored: trimmed, at most 40 characters, "Default" when empty."""
+    text = " ".join(str(name or "").split())[:40]
+    return text or DEFAULT_QUEUE
+
+
+def normalize_queue_settings(raw) -> dict:
+    """``{name: {"max_concurrent", "paused", "days", "start", "end"}}`` with every field valid.
+
+    ``max_concurrent`` 0 means no limit beyond the global one; ``days`` is the same syntax as the scheduled
+    start ("daily", "weekdays", "weekend", "mon,wed"); ``start`` and ``end`` are "HH:MM" (both empty: always open).
+    """
+    clean: dict = {}
+    if not isinstance(raw, dict):
+        return clean
+    for name, spec in raw.items():
+        if len(clean) >= MAX_QUEUES or not isinstance(spec, dict):
+            continue
+        key = normalize_queue_name(name)
+        entry = {"max_concurrent": 0, "paused": bool(spec.get("paused", False)), "days": "daily", "start": "", "end": ""}
+        try:
+            entry["max_concurrent"] = max(0, min(int(spec.get("max_concurrent", 0) or 0), MAX_CONCURRENT_DOWNLOADS_CAP))
+        except (TypeError, ValueError):
+            pass
+        for field_name in ("start", "end"):
+            value = str(spec.get(field_name) or "").strip()
+            if re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+                entry[field_name] = value
+        days = str(spec.get("days") or "daily").strip().lower().replace(" ", "")
+        names = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+        if days in ("daily", "all", "weekdays", "weekend") or (days and set(days.split(",")) <= names):
+            entry["days"] = days
+        clean[key] = entry
+    return clean
+
+
+def load_queue_settings() -> dict:
+    try:
+        with db_session() as conn:
+            row = conn.execute("SELECT value FROM kv WHERE key='queue_settings'").fetchone()
+        return normalize_queue_settings(json.loads(row[0])) if row else {}
+    except (sqlite3.Error, ValueError):
+        return {}
+
+
+def save_queue_settings(settings: dict) -> bool:
+    try:
+        with db_session(True) as conn:
+            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_settings', ?)",
+                         (json.dumps(normalize_queue_settings(settings)),))
+        return True
+    except sqlite3.Error:
+        return False
+
+
 def _history_row(entry: dict) -> tuple:
     return (str(entry.get("id") or ""), str(entry.get("date") or ""), str(entry.get("status") or ""),
             str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
@@ -2638,6 +2697,7 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
                 "group_id": item.get("group_id"),
                 "group_title": item.get("group_title") or "",
                 "priority": item.get("priority", "Normal"),
+                "queue": item.get("queue", DEFAULT_QUEUE),
                 "video_id": item.get("video_id"),
                 # R2: scrub credentials from the nested panel dict too.
                 # See _scrub_download_settings' docstring for why the
@@ -2706,6 +2766,7 @@ def migrate_queue_state(state: dict) -> dict:
             "group_id": item.get("group_id"),
             "group_title": item.get("group_title") if isinstance(item.get("group_title"), str) else "",
             "priority": item.get("priority", "Normal"),
+            "queue": normalize_queue_name(item.get("queue")),
             "video_id": item.get("video_id") if isinstance(item.get("video_id"), str) else None,
             "download_settings": _scrub_download_settings(item.get("download_settings")),
             "retry_policy": item.get("retry_policy") if isinstance(item.get("retry_policy"), dict) else {},

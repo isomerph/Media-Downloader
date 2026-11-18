@@ -32,6 +32,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Named queues (core, API, CLI)
+
+- **Downloads can belong to named queues**, each with its own parallel-download limit, a pause switch and a weekly time window (days plus start and end time; a window that ends after midnight belongs to the day it started). Items in a paused, closed or full queue wait while other queues keep running. The queue name is saved with the item and restored after a restart; settings are stored in the database.
+- **API:** `GET /v1/queues` lists queues with their waiting and running counts and whether each may start now; `PUT /v1/queues` replaces the rules; `POST /v1/downloads` accepts `"queue"`. **CLI:** `--queue NAME`.
+- Tests in `tests/test_named_queues.py`. The window's Queues dialog comes next.
+
 ### Checksum in the window
 
 - **Paste `link HASH` (or `link sha256:HASH`) on one line** and the file download is verified against that SHA-256 when it finishes; a mismatch fails the job. Lines with several links or several hashes are ignored, so a hash can never attach to the wrong file. The paste box placeholder mentions it.

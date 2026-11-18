@@ -34,7 +34,7 @@ DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
 _PUBLIC_ITEM_KEYS = ("status", "title", "url", "folder", "website", "progress", "speed", "eta", "size",
-                     "error", "priority", "file_path", "group_id")
+                     "error", "priority", "queue", "file_path", "group_id")
 
 
 def load_or_create_token(path: Path) -> str:
@@ -82,8 +82,9 @@ class ApiBackend:
     def manager(self):  # QueueManager
         raise NotImplementedError
 
-    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "") -> List[str]:
-        """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download."""
+    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "") -> List[str]:
+        """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
+        ``queue`` names the queue they join."""
         raise NotImplementedError
 
     def history(self, query: str, limit: int) -> List[dict]:
@@ -158,6 +159,13 @@ class ApiService:
             return {"items": items}
         if route == "/downloads" and method == "POST":
             return {"items": self._add(mgr, data)}
+        if route == "/queues" and method == "GET":
+            return {"queues": mgr.queue_summary()}
+        if route == "/queues" and method == "PUT":
+            if not isinstance(data.get("queues"), dict):
+                raise ApiError(400, '"queues" must be an object of {name: {max_concurrent, paused, days, start, end}}')
+            mgr.set_queue_settings(data["queues"])
+            return {"queues": mgr.queue_summary()}
         m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry))?", route)
         if m:
             item_id, action = m.groups()
@@ -211,6 +219,10 @@ class ApiService:
             extra["sha256"] = normalize_sha256(data["sha256"])
             if not extra["sha256"]:
                 raise ApiError(400, '"sha256" must be 64 hexadecimal digits')
+        if data.get("queue") not in (None, ""):
+            if not isinstance(data["queue"], str):
+                raise ApiError(400, '"queue" must be text')
+            extra["queue"] = data["queue"]
         ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
@@ -660,6 +672,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
+    p.add_argument("--queue", metavar="NAME", default="",
+                   help="Named queue to join (its limit, pause switch and time window apply)")
     p.add_argument("--sha256", metavar="HASH", default="",
                    help="Expected SHA-256 of a single file link; the download fails if it does not match")
     p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
@@ -781,6 +795,8 @@ def cli_main(argv: list) -> int:
     def queue_all():
         for url in accepted:
             job = build_download_job(panel, folder, base, retry, url, "CLI")
+            if args.queue:
+                job.queue = args.queue
             if expected and job.options.get("_job_kind") == DIRECT_KIND:
                 job.options["direct_sha256"] = expected
             job.enqueue_with(core.manager, auto_start=True)
@@ -817,8 +833,8 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder, sha256=""):
-            return core.add_urls(urls, folder, sha256=sha256)
+        def add_urls(self, urls, folder, sha256="", queue=""):
+            return core.add_urls(urls, folder, sha256=sha256, queue=queue)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]

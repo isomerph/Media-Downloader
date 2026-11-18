@@ -27,7 +27,12 @@ from core.base import (
     clear_queue_state,
     ERROR_CATEGORIES,
     Event,
+    DEFAULT_QUEUE,
+    load_queue_settings,
     load_queue_state,
+    normalize_queue_name,
+    normalize_queue_settings,
+    save_queue_settings,
     MAX_CONCURRENT_DOWNLOADS_CAP,
     MIN_FREE_DISK_BYTES,
     OneShotTimer,
@@ -69,6 +74,36 @@ _SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _WEEKDAY_NAMES = {
     "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
 }
+
+
+def queue_window_open(spec: dict, now: Optional[datetime] = None) -> bool:
+    """Is this named queue allowed to start downloads at ``now``? (Paused is checked by the caller.)
+
+    With no start or end the queue is always open. A start after the end means the window crosses midnight;
+    the listed days are the days the window *starts* on.
+    """
+    start, end = spec.get("start") or "", spec.get("end") or ""
+    if not start and not end:
+        return True
+    now = now or datetime.now()
+    minutes = now.hour * 60 + now.minute
+    begin = int(start[:2]) * 60 + int(start[3:]) if start else 0
+    finish = int(end[:2]) * 60 + int(end[3:]) if end else 24 * 60
+    days_spec = spec.get("days") or "daily"
+    if days_spec in ("daily", "all"):
+        days = set(range(7))
+    elif days_spec == "weekdays":
+        days = {0, 1, 2, 3, 4}
+    elif days_spec == "weekend":
+        days = {5, 6}
+    else:
+        days = {_WEEKDAY_NAMES[d] for d in days_spec.split(",") if d in _WEEKDAY_NAMES}
+    today, yesterday = now.weekday(), (now.weekday() - 1) % 7
+    if begin < finish:
+        return today in days and begin <= minutes < finish
+    if begin == finish:
+        return today in days                    # a window as long as the day
+    return (today in days and minutes >= begin) or (yesterday in days and minutes < finish)
 
 
 def _parse_schedule(raw: str) -> "Tuple[Optional[Tuple[int, int]], Optional[Set[int]], str]":
@@ -296,6 +331,7 @@ class QueueManager :
 
         self.max_concurrent = 2
         self.max_concurrent_per_domain = 2
+        self.queue_settings: Dict[str, dict] = {}     # named queues: limit, pause switch and weekly window
         self.scheduled_start = ""  # "HH:MM" or ""
         # Absolute datetime at which the schedule should fire, or None
         # when no schedule is armed. Computed by set_scheduled_start()
@@ -433,6 +469,53 @@ class QueueManager :
     def set_max_concurrent(self, value: int) -> None:
         self.max_concurrent = max(1, min(MAX_CONCURRENT_DOWNLOADS_CAP, value))
         self._try_start_next()
+
+    # --- named queues ---------------------------------------------------------------------------
+    def queue_names(self) -> List[str]:
+        names = {DEFAULT_QUEUE, *self.queue_settings}
+        names.update(item.get("queue", DEFAULT_QUEUE) for item in self.queue_items.values())
+        return sorted(names, key=lambda n: (n != DEFAULT_QUEUE, n.lower()))
+
+    def load_queue_settings(self) -> None:
+        self.queue_settings = load_queue_settings()
+
+    def set_queue_settings(self, settings: dict) -> None:
+        """Replace every named queue's rules (limit, pause switch, weekly window) and save them."""
+        self.queue_settings = normalize_queue_settings(settings)
+        save_queue_settings(self.queue_settings)
+        self._try_start_next()
+
+    def set_item_queue(self, item_id: str, name: str) -> bool:
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] not in ("Queued", "Paused"):
+            return False
+        item["queue"] = normalize_queue_name(name)
+        self.item_changed.emit(item_id)
+        self._try_start_next()
+        return True
+
+    def queue_summary(self) -> List[dict]:
+        """One row per queue: name, settings, how many items are waiting and downloading, and whether it may start now."""
+        rows = []
+        for name in self.queue_names():
+            spec = self.queue_settings.get(name, {})
+            items = [i for i in self.queue_items.values() if i.get("queue", DEFAULT_QUEUE) == name]
+            rows.append({
+                "name": name, "settings": dict(spec),
+                "queued": sum(1 for i in items if i["status"] == "Queued"),
+                "downloading": sum(1 for i in items if i["status"] == "Downloading"),
+                "open": self._queue_may_start(name, {}),
+            })
+        return rows
+
+    def _queue_may_start(self, name: str, running: Dict[str, int]) -> bool:
+        spec = self.queue_settings.get(name)
+        if not spec:
+            return True
+        if spec.get("paused") or not queue_window_open(spec):
+            return False
+        limit = int(spec.get("max_concurrent") or 0)
+        return not limit or running.get(name, 0) < limit
 
     def set_max_concurrent_per_domain(self, value: int) -> None:
         self.max_concurrent_per_domain = max(1, value)
@@ -1061,7 +1144,7 @@ class QueueManager :
                 website: Optional[str] = None, reserved_folder: Optional[str] = None,
                 reserved_title: Optional[str] = None, priority: Optional[str] = None,
                 retry_count: int = 0, group_title: Optional[str] = None,
-                group_total_hint: Optional[int] = None, private: bool = False,
+                group_total_hint: Optional[int] = None, private: bool = False, queue: Optional[str] = None,
                 auto_start: bool = True, video_id: Optional[str] = None,
                 download_settings: Optional[dict] = None,
                 retry_policy: Optional[dict] = None,
@@ -1080,6 +1163,7 @@ class QueueManager :
             "url": url, "options": options, "title": title or url,
             "status": "Queued", "error": None, "folder": folder,
             "priority": priority if priority in PRIORITY_RANK else "Normal",
+            "queue": normalize_queue_name(queue),
             "retry_count": retry_count,
             "percentage": 0, "speed": None, "eta": None,
             "group_id": group_id, "group_title": resolved_group_title,
@@ -1445,8 +1529,15 @@ class QueueManager :
                 order[i],
             ))
 
+            running_by_queue: Dict[str, int] = {}
+            for other in self.queue_items.values():
+                if other.get("status") == "Downloading":
+                    running_by_queue[other.get("queue", DEFAULT_QUEUE)] = running_by_queue.get(other.get("queue", DEFAULT_QUEUE), 0) + 1
             for item_id in waiting:
                 item = self.queue_items[item_id]
+                if not self._queue_may_start(item.get("queue", DEFAULT_QUEUE), running_by_queue):
+                    any_deferred = True            # its queue is paused, closed or full; try again on the next tick
+                    continue
                 domain = item.get("domain", "")
                 if self.active_by_domain.get(domain, 0) >= self.max_concurrent_per_domain:
                     # Deferred: leave it in pending_ids. See the M7
@@ -3245,6 +3336,7 @@ class QueueManager :
             download_settings=old.get("download_settings"),
             retry_policy=retry_policy,
             estimated_size_bytes=old.get("estimated_size_bytes"),
+            queue=old.get("queue"),
             auto_start=False,
         )
         self.scheduler.post(self._try_start_next)
@@ -3269,6 +3361,7 @@ class QueueManager :
             video_id=old.get("video_id"), download_settings=old.get("download_settings"),
             retry_policy=old.get("retry_policy"),
             estimated_size_bytes=old.get("estimated_size_bytes"),
+            queue=old.get("queue"),
         )
 
     # ==================================================================
@@ -3676,6 +3769,7 @@ class QueueManager :
                         reserved_folder=saved_reserved_folder,
                         reserved_title=saved_reserved_title,
                         estimated_size_bytes=saved.get("estimated_size_bytes"),
+                        queue=saved.get("queue"),
                         auto_start=False,
                     )
                     if saved_reserved_folder and saved_reserved_title:
@@ -3906,6 +4000,7 @@ class DownloadJob:
     download_settings: Optional[dict] = None
     retry_policy: Optional[dict] = None
     estimated_size_bytes: Optional[int] = None
+    queue: str = DEFAULT_QUEUE
 
     def enqueue_with(self, queue_manager, auto_start: bool = True):
         """Hands this job to QueueManager.enqueue() using its existing
@@ -3926,6 +4021,7 @@ class DownloadJob:
             download_settings=self.download_settings,
             retry_policy=self.retry_policy,
             estimated_size_bytes=self.estimated_size_bytes,
+            queue=self.queue,
             auto_start=auto_start,
         )
         if self.group_id:
@@ -4327,13 +4423,15 @@ class HeadlessCore:
         from core.base import load_settings
         self.scheduler = ThreadScheduler()
         self.manager = QueueManager(scheduler=self.scheduler)
+        self.manager.load_queue_settings()
         self.panel = SettingsPanel(load_settings() if settings is None else settings)
         self.manager.set_retry_policy(self.panel.retry_policy())
 
     def default_folder(self) -> Path:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
 
-    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "") -> List[str]:
+    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "",
+                 queue: str = "") -> List[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
         base, retry = self.panel.current_outtmpl(), self.panel.retry_policy()
@@ -4342,6 +4440,8 @@ class HeadlessCore:
         def add():
             for url in urls:
                 job = build_download_job(self.panel, target, base, retry, url, website)
+                if queue:
+                    job.queue = queue
                 if sha256 and job.options.get("_job_kind") == DIRECT_KIND:
                     job.options["direct_sha256"] = sha256         # checked by the engine when the file is complete
                 item_id = job.enqueue_with(self.manager, auto_start=True)
