@@ -1059,20 +1059,79 @@ def normalize_url(url: str) -> str:
         return url
 
 
+# Numbered batches: http://h/img[001-100].jpg, [a-e], [1-99:2] (step), [jpg,png] (a list).
+PATTERN_LIMIT = 2000
+_PATTERN_RE = re.compile(r"\[([^\[\]\s]+)\]")
+_RANGE_RE = re.compile(r"^(\d+)-(\d+)(?::(\d+))?$")
+_LETTER_RE = re.compile(r"^([A-Za-z])-([A-Za-z])(?::(\d+))?$")
+
+
+def _pattern_values(body: str) -> Optional[list]:
+    """The values one ``[...]`` group stands for, or None when it is not a pattern (an IPv6 host, say)."""
+    match = _RANGE_RE.match(body)
+    if match:
+        first, last = match.group(1), match.group(2)
+        step = max(1, int(match.group(3) or 1))
+        low, high = int(first), int(last)
+        width = len(first) if first.startswith("0") and len(first) > 1 else 0
+        numbers = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
+        if len(numbers) > PATTERN_LIMIT:
+            return None
+        return [str(n).zfill(width) for n in numbers]
+    match = _LETTER_RE.match(body)
+    if match:
+        low, high = ord(match.group(1)), ord(match.group(2))
+        step = max(1, int(match.group(3) or 1))
+        letters = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
+        return [chr(c) for c in letters]
+    if "," in body and not any(ch in body for ch in ":/@"):
+        return [part for part in body.split(",") if part]
+    return None
+
+
+def has_url_pattern(text: str) -> bool:
+    return any(_pattern_values(m.group(1)) is not None for m in _PATTERN_RE.finditer(text or ""))
+
+
+def expand_url_pattern(url: str, limit: int = PATTERN_LIMIT) -> list:
+    """``http://h/p[01-03].jpg`` -> the three links. A link with no pattern comes back as it is.
+
+    Several groups multiply (``[1-2]/[a-b]`` gives four). The result is cut at ``limit`` so one typo cannot add a million links.
+    """
+    results = [""]
+    position = 0
+    found = False
+    for match in _PATTERN_RE.finditer(url):
+        values = _pattern_values(match.group(1))
+        if values is None:
+            continue
+        found = True
+        head = url[position:match.start()]
+        results = [r + head + v for r in results for v in values][:limit]
+        position = match.end()
+    if not found:
+        return [url]
+    tail = url[position:]
+    return [r + tail for r in results][:limit]
+
+
 def extract_urls_from_text(text: str) -> list:
     urls = []
     seen = set()
     for match in _URL_IN_TEXT_RE.findall(text or ""):
-        candidate = match.rstrip(".,;:!?")
+        base = match.rstrip(".,;:!?")
         for closing, opening in ((")", "("), ("]", "["), ("}", "{")):
-            while candidate.endswith(closing) and candidate.count(closing) > candidate.count(opening):
-                candidate = candidate[:-1]
-        if candidate.lower().startswith("www."):
-            candidate = "https://" + candidate
-        key = normalize_url(candidate)
-        if key and key not in seen:
-            seen.add(key)
-            urls.append(candidate)
+            while base.endswith(closing) and base.count(closing) > base.count(opening):
+                base = base[:-1]
+        for candidate in expand_url_pattern(base):
+            if len(urls) >= PATTERN_LIMIT * 5:
+                return urls
+            if candidate.lower().startswith("www."):
+                candidate = "https://" + candidate
+            key = normalize_url(candidate)
+            if key and key not in seen:
+                seen.add(key)
+                urls.append(candidate)
     return urls
 
 
@@ -4346,6 +4405,8 @@ def extract_url_candidates(text: str) -> List[str]:
     dedupe on the normalized form."""
     candidates = extract_urls_from_text(text)
     for line in (text or "").splitlines():
+        if has_url_pattern(line):
+            continue                  # a numbered batch: extract_urls_from_text already expanded it
         raw = line.strip().strip("{}[]()<>\"'")
         valid, checked = validate_url(raw)
         if valid:
@@ -4861,6 +4922,20 @@ def find_sidecar_checksum(url: str, policy=None, headers: Optional[dict] = None,
     return ""
 
 
+def _direct_result(url: str, name: str, size, kind: Optional[str] = None) -> dict:
+    host = urlparse(url).netloc or "Unknown"
+    kind = kind or link_file_kind(name)
+    return {
+        "valid": True, "direct": True, "file_kind": kind, "is_playlist": False, "url_type": "file",
+        "playlist_count": None, "playlist_id": None, "selected_video_id": None,
+        "selected_video_entry": None, "total_duration": None, "first_titles": [], "entries": None,
+        "website": host, "video_id": None, "like_count": None, "upload_date": None,
+        "resolutions": [], "formats": [], "audio_formats": [], "subtitle_langs": [],
+        "size_bytes": size,
+        "info": {"title": name, "uploader": host, "duration": None, "filesize": size, "file_kind": kind},
+    }
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 
@@ -4877,18 +4952,90 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
             size = int(length) if length and length.isdigit() else None
     except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
         size = None
-    name = direct_filename(url)
-    host = urlparse(url).netloc or "Unknown"
+    return _direct_result(url, direct_filename(url), size)
+
+
+# What a server's Content-Type says about a file when the link has no useful extension.
+_CONTENT_TYPE_KINDS = {
+    "application/zip": "archive", "application/x-zip-compressed": "archive", "application/x-7z-compressed": "archive",
+    "application/vnd.rar": "archive", "application/x-rar-compressed": "archive", "application/gzip": "archive",
+    "application/x-gzip": "archive", "application/x-tar": "archive", "application/x-bzip2": "archive",
+    "application/x-xz": "archive", "application/zstd": "archive",
+    "application/x-iso9660-image": "disc", "application/x-cd-image": "disc", "application/x-apple-diskimage": "disc",
+    "application/x-msdownload": "installer", "application/vnd.microsoft.portable-executable": "installer",
+    "application/x-msi": "installer", "application/vnd.android.package-archive": "installer",
+    "application/x-debian-package": "installer", "application/x-rpm": "installer",
+    "application/pdf": "document", "application/epub+zip": "document", "application/msword": "document",
+    "application/vnd.ms-excel": "document", "application/vnd.ms-powerpoint": "document",
+    "application/x-bittorrent": "torrent",
+}
+
+
+def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Optional[dict]:
+    """A ``check_direct_link``-style result when ``url`` serves a plain file even though its address says nothing
+    (``/download?id=3``, a redirect to a CDN), or None when it is a web page or media for yt-dlp.
+
+    One HEAD request (a one-byte GET when the server refuses HEAD). A file is recognised by an attachment
+    Content-Disposition or by a binary Content-Type; web pages, text, JSON, audio and video are left to yt-dlp.
+    """
+    import urllib.request
+    from email.message import Message
+    if urlparse(url.strip()).scheme not in ("http", "https"):
+        return None
+    headers = None
+    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+        try:
+            request = urllib.request.Request(url, method=method, headers={"User-Agent": "Mozilla/5.0", **extra})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                headers = response.headers
+                final_url = response.geturl()
+                if method == "GET":
+                    response.read(1)
+            break
+        except Exception:  # noqa: BLE001 - this server won't tell us: leave the link to yt-dlp
+            continue
+    if headers is None:
+        return None
+    content_type = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    disposition = headers.get("Content-Disposition") or ""
+    name = ""
+    if disposition:
+        msg = Message()
+        msg["content-disposition"] = disposition
+        name = msg.get_filename() or ""
+        match = re.search(r"filename\*\s*=\s*([^']*)'[^']*'([^;]+)", disposition, re.I)
+        if match:
+            try:
+                name = unquote(match.group(2), encoding=match.group(1) or "utf-8")
+            except LookupError:
+                name = unquote(match.group(2))
+    is_attachment = disposition.lower().lstrip().startswith("attachment") or bool(name)
+    mediaish = content_type.startswith(("text/", "audio/", "video/", "image/")) or content_type in (
+        "application/json", "application/xhtml+xml", "application/xml", "application/vnd.apple.mpegurl",
+        "application/x-mpegurl", "application/dash+xml")
+    known_kind = _CONTENT_TYPE_KINDS.get(content_type)
+    binary = content_type == "application/octet-stream" or known_kind is not None
+    if not (known_kind or (is_attachment and content_type != "text/html") or (binary and not mediaish)):
+        return None
+    name = name or direct_filename(final_url or url)
+    length = headers.get("Content-Length")
+    size = int(length) if length and length.isdigit() else None
+    range_total = re.search(r"/(\d+)$", headers.get("Content-Range") or "")
+    if range_total:
+        size = int(range_total.group(1))
     kind = link_file_kind(name)
-    return {
-        "valid": True, "direct": True, "file_kind": kind, "is_playlist": False, "url_type": "file",
-        "playlist_count": None, "playlist_id": None, "selected_video_id": None,
-        "selected_video_entry": None, "total_duration": None, "first_titles": [], "entries": None,
-        "website": host, "video_id": None, "like_count": None, "upload_date": None,
-        "resolutions": [], "formats": [], "audio_formats": [], "subtitle_langs": [],
-        "size_bytes": size,
-        "info": {"title": name, "uploader": host, "duration": None, "filesize": size, "file_kind": kind},
-    }
+    if kind == "other" and known_kind:
+        kind = known_kind
+    return _direct_result(url, name, size, kind)
+
+
+def check_link_smart(url: str, cookie_opts=None) -> dict:
+    """What the window runs for a link: yt-dlp first; when yt-dlp has no extractor for it, look at what the server
+    actually sends, so a file behind an address with no extension still gets file treatment."""
+    result = check_link_status(url, cookie_opts)
+    if result.get("valid") or categorize_error(result.get("error", "")).get("category") != "unsupported":
+        return result
+    return probe_file_link(url, cookie_opts) or result
 
 
 def direct_filename(url: str) -> str:

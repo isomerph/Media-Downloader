@@ -86,6 +86,7 @@
 |   +-- test_sqlite_storage.py
 |   +-- test_start_on_demand.py
 |   +-- test_file_kind_ui.py
+|   +-- test_link_patterns_and_probe.py
 |   +-- test_status_widgets_and_dynamic_colour.py
 |   +-- test_torrent_api.py
 |   +-- test_torrent_engine.py

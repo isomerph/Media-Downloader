@@ -121,6 +121,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+- **Numbered batch links.** Write `https://host/img[001-100].jpg` in the link box and the app adds all 100 links. Supports zero padding (`[001-100]`), letters (`[a-e]`), steps (`[1-99:2]`), lists (`[zip,rar]`) and several groups in one link. IPv6 addresses such as `http://[::1]/` are left alone. A pattern is capped at 2,000 links.
+- **Files behind addresses with no extension.** When yt-dlp has no extractor for a link, the app asks the server what it sends (Content-Disposition and Content-Type). A `download?id=7` link that serves a zip now gets the file treatment (type icon, no video options). Pages, JSON, audio and video are left to yt-dlp. The API and command line still decide by extension.
+
 - **Plain files get their own look.** A link to a zip, ISO, installer or document is recognised by type. When every link is a plain file the window hides the video and audio choices (Download as, profile, quality picker, Quick preset, and the Format, Audio, Subtitles, Metadata and Processing tabs) and says "Saved as it is: Disc image · 4.7 GB". Adding a video link brings them back. The link card and the queue card show a type icon (a disc for ISO images, a zipped folder for archives, and stock icons for programs, documents, torrents and the rest) where a video would have a thumbnail. Tests now prove that audio and video rules and media verification never run on a plain file.
 
 ### 🧲 Torrents page and settings (stage 3 of 3)

@@ -62,7 +62,7 @@ from core.utils import (
     check_folder_writable,
     check_direct_link,
     checksums_from_text,
-    check_link_status,
+    check_link_smart,
     classify_url,
     DIRECT,
     estimate_playlist_total_size,
@@ -1989,7 +1989,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
         else:
             cookie_opts = self.options_panel.cookie_ydl_options()
             run_in_background(
-                check_direct_link if classify_url(url) == DIRECT else check_link_status, url, cookie_opts,
+                check_direct_link if classify_url(url) == DIRECT else check_link_smart, url, cookie_opts,
                 on_done=lambda result, u=url, t=tab: self._on_tab_check_complete(u, result, t),
                 on_error=lambda err, u=url, t=tab: self._on_tab_check_complete(u, {"valid": False, "error": err}, t),
             )
