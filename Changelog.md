@@ -584,6 +584,10 @@ persisted file mean "no override" rather than "unlimited".
 
 ## 🛠️ Fixed
 
+### 🧲 Torrent General tab
+
+- ✅ The General tab was a flat list with a blank piece map, empty rows for fields a torrent doesn't have, and "Unknown" shown for 0 bytes downloaded or uploaded. It now has a progress bar and a drawn piece map on top, then two columns (Transfer, Torrent). Comment, Completed and Error rows appear only when they have a value, 0 bytes reads "0 B", and with nothing selected it says so.
+
 ### 🪟 X-button choice is saved at once
 
 - ✅ The "When the X button is clicked" setting was written only on a clean exit, so if the app was killed or closed from a terminal (common with tray mode) it reverted to "Always minimize to tray". It is now saved the moment you change it. Test: `CloseBehaviorPersistenceTests`.

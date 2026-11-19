@@ -67,6 +67,56 @@ def when_text(stamp: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp)) if stamp else ""
 
 
+def bytes_text(value) -> str:
+    """Like format_size, but 0 is "0 B" (format_size says "Unknown" for it, which is wrong for a transfer count)."""
+    return "0 B" if not value else format_size(value)
+
+
+class PieceMap(QWidget):
+    """A strip showing which parts of the torrent have been downloaded: darker is more complete."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._buckets: List[float] = []
+        self.setMinimumHeight(18)
+        self.setMaximumHeight(18)
+        self.setAccessibleName(tr("Piece map", "Torrents"))
+
+    def set_buckets(self, buckets: List[float]) -> None:
+        self._buckets = [max(0.0, min(1.0, float(v))) for v in buckets or []]
+        done = sum(self._buckets) / len(self._buckets) if self._buckets else 0.0
+        self.setAccessibleDescription(f"{done * 100:.0f}%")
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        pal = ui_kit.palette()
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            rect = QRect(0, 0, self.width(), self.height())
+            track = QColor(pal.get("border", "#888"))
+            track.setAlpha(70)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(track)
+            painter.drawRoundedRect(rect, 4, 4)
+            count = len(self._buckets)
+            if not count:
+                return
+            accent = QColor(pal.get("accent", "#6a5af9"))
+            painter.setClipRect(rect)
+            width = rect.width() / count
+            for index, value in enumerate(self._buckets):
+                if value <= 0:
+                    continue
+                shade = QColor(accent)
+                shade.setAlpha(int(70 + 185 * value))
+                left = int(index * width)
+                painter.setBrush(shade)
+                painter.drawRect(QRect(left, 0, max(1, int(width + 1)), rect.height()))
+        finally:
+            painter.end()
+
+
 # ---------------------------------------------------------------------------
 # Settings dialog. Labels, tabs and units for every key in core.torrent.SETTINGS_TABLE.
 # (tab, label, tooltip, suffix). A key missing here would not appear: a test keeps both tables in step.
@@ -707,22 +757,71 @@ class TorrentsPage(QWidget):
             b[key].setEnabled(not self._unavailable or key == "settings")
 
     def _build_general(self) -> None:
+        """Progress and piece map on top, then two columns: how the transfer is going, and what the torrent is."""
         page = QWidget()
-        form = QFormLayout(page)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(8, 8, 8, 8)
+        self.general_hint = QLabel(tr("Select a torrent to see its details.", "Torrents"))
+        self.general_hint.setProperty("role", "muted")
+        outer.addWidget(self.general_hint)
+        self.general_body = QWidget()
+        body = QVBoxLayout(self.general_body)
+        body.setContentsMargins(0, 0, 0, 0)
+        self.general_progress = QProgressBar()
+        self.general_progress.setRange(0, 1000)
+        self.general_progress.setTextVisible(False)
+        self.general_progress.setAccessibleName(tr("Progress", "Torrents"))
+        body.addWidget(self.general_progress)
+        self.piece_bar = PieceMap()
+        body.addWidget(self.piece_bar)
+        columns = QHBoxLayout()
+        columns.setSpacing(32)
         self.general: Dict[str, QLabel] = {}
-        for key, label in (("name", "Name"), ("save_path", "Saved in"), ("size", "Size"), ("done", "Downloaded"),
-                           ("uploaded", "Uploaded"), ("ratio", "Share ratio"), ("availability", "Availability"),
-                           ("state", "Status"), ("time", "Time active"), ("added", "Added"), ("completed", "Completed"),
-                           ("pieces", "Pieces"), ("hash", "Info hash"), ("comment", "Comment"), ("error", "Error")):
-            value = QLabel("")
-            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            value.setWordWrap(True)
-            self.general[key] = value
-            form.addRow(tr(label, "Torrents"), value)
-        self.piece_bar = QLabel("")
-        self.piece_bar.setMinimumHeight(18)
-        form.addRow(tr("Piece map", "Torrents"), self.piece_bar)
+        self._general_rows: Dict[str, tuple] = {}
+        groups = (
+            (tr("Transfer", "Torrents"), (("state", "Status"), ("done", "Downloaded"), ("uploaded", "Uploaded"),
+                                          ("ratio", "Share ratio"), ("availability", "Availability"),
+                                          ("time", "Time active"), ("error", "Error"))),
+            (tr("Torrent", "Torrents"), (("name", "Name"), ("save_path", "Saved in"), ("size", "Size"),
+                                         ("pieces", "Pieces"), ("added", "Added"), ("completed", "Completed"),
+                                         ("hash", "Info hash"), ("comment", "Comment"))),
+        )
+        for title, rows in groups:
+            column = QVBoxLayout()
+            column.setSpacing(6)
+            heading = QLabel(title)
+            heading.setProperty("role", "section")
+            heading.setStyleSheet("font-weight: 600;")
+            column.addWidget(heading)
+            form = QFormLayout()
+            form.setLabelAlignment(Qt.AlignRight | Qt.AlignTop)
+            form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+            form.setHorizontalSpacing(14)
+            form.setVerticalSpacing(6)
+            for key, label in rows:
+                value = QLabel("")
+                value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                value.setWordWrap(True)
+                caption = QLabel(tr(label, "Torrents"))
+                caption.setProperty("role", "muted")
+                caption.setBuddy(value)
+                self.general[key] = value
+                self._general_rows[key] = (caption, value)
+                form.addRow(caption, value)
+            column.addLayout(form)
+            column.addStretch(1)
+            columns.addLayout(column, 1)
+        body.addLayout(columns, 1)
+        outer.addWidget(self.general_body, 1)
+        self.general_body.setVisible(False)
         self.tabs.addTab(page, tr("General", "Torrents"))
+
+    def _set_general(self, key: str, text: str, hide_empty: bool = False) -> None:
+        caption, value = self._general_rows[key]
+        value.setText(text)
+        visible = bool(text) or not hide_empty
+        caption.setVisible(visible)
+        value.setVisible(visible)
 
     def _build_trackers(self) -> None:
         page = QWidget()
@@ -1077,6 +1176,8 @@ class TorrentsPage(QWidget):
             if not ids:
                 for label in self.general.values():
                     label.setText("")
+                self.general_body.setVisible(False)
+                self.general_hint.setVisible(True)
                 for table in (self.trackers_table, self.peers_table):
                     table.setRowCount(0)
                 self.files_tree.clear()
@@ -1092,24 +1193,27 @@ class TorrentsPage(QWidget):
         except T.TorrentError:
             return
         info = d.get("info", {})
-        g = self.general
-        g["name"].setText(d["name"])
-        g["save_path"].setText(d["save_path"])
-        g["size"].setText(format_size(d["size"]) if d["size"] else "")
-        g["done"].setText(f"{format_size(d['done'])} ({d['progress']:.1f}%)")
-        g["uploaded"].setText(format_size(d["uploaded"]))
-        g["ratio"].setText(f"{d['ratio']:.2f}")
-        g["availability"].setText(f"{d['availability']:.2f}")
-        g["state"].setText(d["state"])
-        g["time"].setText(f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})")
-        g["added"].setText(when_text(d["added_on"]))
-        g["completed"].setText(when_text(d["completed_on"]))
-        g["pieces"].setText(f"{d['pieces']['have']} / {d['pieces']['total']}" + (
+        self.general_hint.setVisible(False)
+        self.general_body.setVisible(True)
+        put = self._set_general
+        put("name", d["name"])
+        put("save_path", d["save_path"])
+        put("size", bytes_text(d["size"]) if d["size"] else "")
+        put("done", f"{bytes_text(d['done'])} ({d['progress']:.1f}%)")
+        put("uploaded", bytes_text(d["uploaded"]))
+        put("ratio", f"{d['ratio']:.2f}")
+        put("availability", f"{d['availability']:.2f}")
+        put("state", d["state"])
+        put("time", f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})")
+        put("added", when_text(d["added_on"]), hide_empty=True)
+        put("completed", when_text(d["completed_on"]), hide_empty=True)
+        put("pieces", f"{d['pieces']['have']} / {d['pieces']['total']}" + (
             f" × {format_size(info['piece_length'])}" if info.get("piece_length") else ""))
-        g["hash"].setText(info.get("info_hash", d["id"]))
-        g["comment"].setText(info.get("comment", ""))
-        g["error"].setText(d["error"])
-        self.piece_bar.setText(self._piece_text(d["pieces"]["map"]))
+        put("hash", info.get("info_hash", d["id"]))
+        put("comment", info.get("comment", ""), hide_empty=True)
+        put("error", d["error"], hide_empty=True)
+        self.general_progress.setValue(int(round(max(0.0, min(100.0, float(d["progress"]))) * 10)))
+        self.piece_bar.set_buckets(d["pieces"]["map"])
         self._fill_trackers(d["trackers"])
         self._fill_peers(d["peer_list"])
         self._fill_files(d["files"])
@@ -1123,11 +1227,6 @@ class TorrentsPage(QWidget):
             self.opt_label.setText(d["label"])
             self.opt_seq.setChecked(d["sequential"])
             self.opt_super.setChecked(d["super_seeding"])
-
-    @staticmethod
-    def _piece_text(buckets: List[float]) -> str:
-        shades = " ▁▂▃▄▅▆▇█"
-        return "".join(shades[int(round(v * 8))] if v < 1 else "█" for v in buckets[:120])
 
     def _fill_trackers(self, trackers: List[dict]) -> None:
         t = self.trackers_table

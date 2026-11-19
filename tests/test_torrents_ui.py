@@ -126,6 +126,27 @@ class PageTests(unittest.TestCase):
         self.assertTrue(row()["force_start"])
         self.page.buttons["recheck"].click()
 
+    def test_general_tab_reads_cleanly(self):
+        self.assertFalse(self.page.general_hint.isHidden())          # nothing selected yet
+        self.assertTrue(self.page.general_body.isHidden())
+        self.add()
+        self.select()
+        self.page._refresh_detail(force=True)
+        self.assertTrue(self.page.general_hint.isHidden())
+        g = self.page.general
+        self.assertEqual(g["done"].text(), "0 B (0.0%)")            # not "Unknown"
+        self.assertEqual(g["uploaded"].text(), "0 B")
+        for key in ("comment", "error", "completed"):             # empty rows are hidden, not blank gaps
+            caption, value = self.page._general_rows[key]
+            self.assertTrue(caption.isHidden() and value.isHidden(), key)
+        self.assertFalse(self.page._general_rows["added"][1].isHidden())
+        self.assertEqual(self.page.general_progress.value(), 0)
+        self.page.piece_bar.set_buckets([1.0, 0.5, 0.0])
+        self.assertTrue(self.page.piece_bar.grab().toImage().pixelColor(2, 9).alpha() > 0)
+        self.page.table.clearSelection()
+        self.page._refresh_detail(force=True)
+        self.assertTrue(self.page.general_body.isHidden())
+
     def test_details_fill_in_and_content_priorities_apply(self):
         ident = self.add()
         self.select()
