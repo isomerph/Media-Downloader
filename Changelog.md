@@ -121,6 +121,16 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+### 🧲 Torrents page and settings (stage 3 of 3)
+
+- ✅ New **Torrents** page in the window (Ctrl+3; History, Tools and Settings move down one): sortable list with progress bars, state filter and search, status line (rates, torrents, DHT nodes, port), right-click menu (resume, pause, force start, recheck, announce, open folder, copy magnet, export .torrent, set location, queue order, label, remove with or without files).
+- ✅ Detail tabs: General (hashes, sizes, ratio, availability, times, piece map), Trackers (add, remove, announce), Peers (address, client, progress, speeds, flags; add and ban), Content (per-file priority) and Options (limits, seeding rules, label, in-order, super seeding).
+- ✅ Add dialog (magnet links, .torrent links and files, folder, label, paused, in-order, force start, per-file choice for one .torrent) and Create dialog (piece size, trackers, web seeds, private flag, v1 / hybrid / v2, optional seeding).
+- ✅ **Torrent settings** dialog with all ~75 options in five tabs, restore defaults, saved in the database.
+- ✅ Magnet links pasted in the link box are offered to the Torrents page and never become video cards. Torrents are saved on exit and resumed on the next start.
+- ✅ `tests/test_torrents_ui.py` (19 tests). Fixed on the way: engine paused-on-add no longer shows as Queued.
+- ⚠️ Needs `pip install libtorrent`; without it the page explains this. Run only on Linux here: please test on Windows.
+
 ### 🧲 Torrents in the API and CLI (stage 2 of 3)
 
 - ✅ `/v1/torrents` routes (list, add, detail with files, trackers, peers and piece map, remove, 14 per-torrent controls, settings) documented in `docs/API.md`. Magnet and `.torrent` links sent to `/v1/downloads` go to the torrent engine.

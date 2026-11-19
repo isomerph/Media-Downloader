@@ -476,6 +476,7 @@ class TorrentEngine:
             flags &= ~lt.torrent_flags.duplicate_is_error
             if paused if paused is not None else self.settings["add_paused"]:
                 flags |= lt.torrent_flags.paused
+                flags &= ~lt.torrent_flags.auto_managed          # paused by choice, so the queue must not start it
             else:
                 flags &= ~lt.torrent_flags.paused
             if sequential if sequential is not None else self.settings["sequential_by_default"]:
@@ -1205,6 +1206,39 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
             "magnet": lt.make_magnet_uri(info)}
 
 
+def read_torrent_files(source: Any) -> dict:
+    """Name, size and file list of a .torrent (path or bytes) without adding it, for a "choose files" dialog.
+
+    Padding files (v2 / hybrid torrents) are left out, so the list matches ``add(file_priorities=...)``.
+    """
+    if lt is None:
+        raise TorrentError("BitTorrent support needs the 'libtorrent' package (pip install libtorrent).")
+    try:
+        data = bytes(source) if isinstance(source, (bytes, bytearray)) else Path(str(source)).read_bytes()
+        if len(data) > MAX_TORRENT_FILE:
+            raise TorrentError("That file is too large to be a .torrent file.")
+        info = lt.torrent_info(lt.bdecode(data))
+    except (RuntimeError, ValueError, TypeError, OSError) as exc:
+        raise TorrentError(f"That is not a valid .torrent file: {exc}")
+    storage = info.layout()
+    files = [{"path": storage.file_path(i), "size": int(storage.file_size(i))} for i in range(storage.num_files())
+             if not storage.file_flags(i) & lt.file_storage.flag_pad_file]
+    return {"name": info.name(), "total": int(info.total_size()), "files": files, "private": bool(info.priv()),
+            "comment": _decode(info.comment()), "info_hash": str(info.info_hashes().v1 if info.info_hashes().has_v1()
+                                                                 else info.info_hashes().v2)}
+
+
+def has_saved_torrents(data_dir: Optional[Path] = None) -> bool:
+    """True when a previous run left torrents behind (so the engine should start with the app)."""
+    try:
+        if data_dir is None:
+            from core.base import APP_DATA_DIR
+            data_dir = Path(APP_DATA_DIR) / "torrents"
+        return any(Path(data_dir).glob("*.fastresume"))
+    except OSError:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Shared engine: one per process, with its own once-a-second ticker thread
 # ---------------------------------------------------------------------------
@@ -1217,6 +1251,22 @@ def is_torrent_link(text: str) -> bool:
     if re.match(r"https?://", text, re.I):
         return urllib.parse.urlparse(text).path.lower().endswith(".torrent")
     return False
+
+
+_MAGNET_IN_TEXT = re.compile(r"magnet:\?[^\s\"'<>]+", re.I)
+
+
+def torrent_links_from_text(text: str) -> List[str]:
+    """Magnet links and links to .torrent files found in pasted text, in order, without duplicates."""
+    found: List[str] = []
+    for match in _MAGNET_IN_TEXT.findall(text or ""):
+        if match not in found:
+            found.append(match.rstrip(".,;)"))
+    for match in re.findall(r"https?://[^\s\"'<>]+", text or "", re.I):
+        match = match.rstrip(".,;)")
+        if is_torrent_link(match) and match not in found:
+            found.append(match)
+    return found
 
 
 def load_saved_settings() -> dict:

@@ -105,6 +105,19 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
   recovers on its own.
 - Persistent queue and crash recovery with a recovery report; history and queue live in a local SQLite database.
 
+### 🧲 Torrents (needs `pip install libtorrent`)
+
+- A **Torrents** page with a client's full controls: magnet links, .torrent files and links, a list you can sort and
+  filter, and tabs for General, Trackers, Peers, Content (per-file priority: skip, low, normal, high, max) and Options.
+- Per torrent: speed and connection limits, share-ratio and seeding-time limits, in-order download, super seeding,
+  labels, trackers (add, remove, announce), peers (add, ban), web seeds, move data, force start, recheck, queue order,
+  magnet copy and .torrent export. Create your own .torrent (piece size, private flag, v1 / hybrid / v2).
+- About 75 settings in tabs: port, UPnP / NAT-PMP, bind to one network adapter (for a VPN), proxies, DHT / PEX / LSD,
+  encryption, anonymous mode, TCP / uTP, queue limits, alternative speed limits with a weekly schedule, block list and
+  banned addresses, disk and timeout tuning.
+- Paste a magnet link anywhere in the link box and it is offered to the Torrents page; the API (`/v1/torrents`) and
+  command line (`--url magnet:...`, `--seed-minutes`) handle torrents too. Progress is saved and resumes after a restart.
+
 ### 🎞️ Built-in media processing
 
 | Audio | Video |
@@ -330,6 +343,8 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `ui/lists.py` | queue and history lists and cards |
 | `ui/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
 | `ui/panels.py` | options panel, playlist page, video tab, command palette |
+| `core/torrent.py` | BitTorrent engine on libtorrent (no Qt): torrents, settings table, torrent creation, fast-resume |
+| `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
 | `ui/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
 
 ## 🗺️ Roadmap

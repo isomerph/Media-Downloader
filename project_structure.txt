@@ -47,6 +47,7 @@
 |   |   +-- media.py
 |   |   +-- queue_manager.py
 |   |   +-- services.py
+|   |   +-- torrent.py
 |   |   +-- utils.py
 |   +-- ui
 |   |   +-- dialogs.py
@@ -56,10 +57,12 @@
 |   |   +-- main_parts.py
 |   |   +-- panels.py
 |   |   +-- tools.py
+|   |   +-- torrents.py
 +-- tests
 |   +-- _media_tools.py
 |   +-- _qt_test_setup.py
 |   +-- _quiet_server.py
+|   +-- test_accessibility.py
 |   +-- test_api_and_mcp.py
 |   +-- test_app_launch.py
 |   +-- test_browser_extension.py
@@ -69,16 +72,23 @@
 |   +-- test_core_queue_and_timers.py
 |   +-- test_direct_download.py
 |   +-- test_direct_queue.py
+|   +-- test_extension_package.py
 |   +-- test_headless.py
 |   +-- test_main_window.py
 |   +-- test_media_processing.py
+|   +-- test_mirrors.py
 |   +-- test_named_queues.py
 |   +-- test_navigation_and_dialogs.py
 |   +-- test_network_policy.py
 |   +-- test_playlist_and_format_selection.py
 |   +-- test_queue_history_and_tool_dialogs.py
+|   +-- test_sidecar_checksum.py
 |   +-- test_sqlite_storage.py
+|   +-- test_start_on_demand.py
 |   +-- test_status_widgets_and_dynamic_colour.py
+|   +-- test_torrent_api.py
+|   +-- test_torrent_engine.py
+|   +-- test_torrents_ui.py
 |   +-- test_ui_kit_components.py
 |   +-- test_window_link_routing.py
 +-- .gitignore

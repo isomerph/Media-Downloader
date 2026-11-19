@@ -1,0 +1,1336 @@
+"""Torrents page, add / create dialogs and the torrent settings dialog (Qt side of ``core/torrent.py``)."""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QPainter
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+import kit as ui_kit
+from core import torrent as T
+from core.base import tr
+from core.utils import format_eta, format_size, open_folder
+
+SORT_ROLE = Qt.UserRole + 5
+ID_ROLE = Qt.UserRole + 6
+
+STATE_FILTERS = ("All", "Downloading", "Seeding", "Completed", "Paused", "Queued", "Checking", "Error")
+PRIORITY_CHOICES = ("skip", "low", "normal", "high", "max")
+
+
+def rate_text(value: float) -> str:
+    return "" if value <= 0 else format_size(value) + "/s"
+
+
+def clock_text(seconds: int) -> str:
+    if seconds is None or seconds < 0:
+        return "∞"
+    return format_eta(seconds)
+
+
+def when_text(stamp: int) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp)) if stamp else ""
+
+
+# ---------------------------------------------------------------------------
+# Settings dialog. Labels, tabs and units for every key in core.torrent.SETTINGS_TABLE.
+# (tab, label, tooltip, suffix). A key missing here would not appear: a test keeps both tables in step.
+# ---------------------------------------------------------------------------
+
+SETTING_UI: Dict[str, tuple] = {
+    "save_path": ("Downloads", "Default save folder", "Where new torrents are saved unless you pick another folder.", ""),
+    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Not used yet by the engine; kept so the choice is not lost.", ""),
+    "add_paused": ("Downloads", "Add new torrents paused", "", ""),
+    "preallocate": ("Downloads", "Allocate full file sizes up front", "Reserves the disk space at the start instead of growing files as data arrives.", ""),
+    "append_part_suffix": ("Downloads", "Add a suffix to unfinished files", "Not applied by this engine.", ""),
+    "sequential_by_default": ("Downloads", "Download in order by default", "Gets pieces from the start of the file first. Good for watching while it downloads; slower for the swarm.", ""),
+    "super_seeding_by_default": ("Downloads", "Super-seed new torrents when seeding", "Helps a first seeder share a rare torrent efficiently. Do not use it on torrents that already have many seeds.", ""),
+    "extra_trackers_enabled": ("Downloads", "Add these trackers to every new torrent", "", ""),
+    "extra_trackers": ("Downloads", "Extra trackers (one per line)", "", ""),
+    "listen_port": ("Connection", "Port for incoming connections", "0 picks a random port. Forward this port on your router for the best speeds.", ""),
+    "network_interface": ("Connection", "Network interface (name or address)", "Bind to one adapter, for example a VPN. Empty uses all of them. Nothing is sent if the adapter is down.", ""),
+    "use_ipv6": ("Connection", "Also listen on IPv6", "", ""),
+    "upnp": ("Connection", "Open the port with UPnP", "", ""),
+    "natpmp": ("Connection", "Open the port with NAT-PMP", "", ""),
+    "max_connections": ("Connection", "Connections, all torrents", "0 means no limit.", ""),
+    "max_connections_per_torrent": ("Connection", "Connections per torrent", "0 means no limit.", ""),
+    "max_uploads": ("Connection", "Upload slots, all torrents", "How many peers you upload to at once. 0 means no limit.", ""),
+    "max_uploads_per_torrent": ("Connection", "Upload slots per torrent", "0 means no limit.", ""),
+    "outgoing_port_start": ("Connection", "Outgoing ports from", "0 lets the system choose.", ""),
+    "outgoing_port_end": ("Connection", "Outgoing ports to", "", ""),
+    "proxy_type": ("Connection", "Proxy type", "", ""),
+    "proxy_host": ("Connection", "Proxy host", "", ""),
+    "proxy_port": ("Connection", "Proxy port", "", ""),
+    "proxy_username": ("Connection", "Proxy user name", "", ""),
+    "proxy_password": ("Connection", "Proxy password", "", ""),
+    "proxy_peers": ("Connection", "Use the proxy for peer connections", "", ""),
+    "proxy_trackers": ("Connection", "Use the proxy for trackers", "", ""),
+    "proxy_hostnames": ("Connection", "Let the proxy look up host names", "", ""),
+    "proxy_only_for_torrents": ("Connection", "Proxy only for torrents", "The engine's proxy always applies to torrent traffic only.", ""),
+    "announce_ip": ("Connection", "Address to tell trackers", "Only if the address trackers see is wrong (for example behind some VPNs). Empty is normal.", ""),
+    "download_limit": ("Speed", "Download limit", "0 means no limit.", " KiB/s"),
+    "upload_limit": ("Speed", "Upload limit", "0 means no limit. A limit a little under your line's upload speed keeps downloads fast.", " KiB/s"),
+    "alt_download_limit": ("Speed", "Alternative download limit", "", " KiB/s"),
+    "alt_upload_limit": ("Speed", "Alternative upload limit", "", " KiB/s"),
+    "alt_speed_enabled": ("Speed", "Use the alternative limits now", "", ""),
+    "alt_speed_schedule": ("Speed", "Use the alternative limits on a schedule", "", ""),
+    "alt_speed_days": ("Speed", "Schedule days", "daily, weekdays, weekend, or a list such as mon,wed,fri", ""),
+    "alt_speed_start": ("Speed", "Schedule from (HH:MM)", "", ""),
+    "alt_speed_end": ("Speed", "Schedule until (HH:MM)", "A window that ends after midnight belongs to the day it starts.", ""),
+    "limit_utp": ("Speed", "Apply limits to uTP connections", "", ""),
+    "limit_overhead": ("Speed", "Count protocol overhead in the limits", "", ""),
+    "limit_lan_peers": ("Speed", "Apply limits to peers on your local network", "Off means local peers are not limited.", ""),
+    "dht": ("BitTorrent", "Find peers with DHT", "Turn off for private torrents only if you never use public ones.", ""),
+    "pex": ("BitTorrent", "Exchange peers with other peers (PEX)", "Always off for private torrents.", ""),
+    "lsd": ("BitTorrent", "Find peers on the local network", "", ""),
+    "encryption": ("BitTorrent", "Encryption", "prefer: use it when the other side can; require: refuse plain connections; disable: never.", ""),
+    "anonymous_mode": ("BitTorrent", "Anonymous mode", "Hides the client name and version and stops port mapping and local discovery. Use with a proxy.", ""),
+    "enable_tcp": ("BitTorrent", "Allow TCP connections", "", ""),
+    "enable_utp": ("BitTorrent", "Allow uTP connections", "", ""),
+    "utp_tcp_mixed": ("BitTorrent", "When mixing uTP and TCP", "", ""),
+    "max_active_downloads": ("BitTorrent", "Active downloads at once", "0 means no limit.", ""),
+    "max_active_seeds": ("BitTorrent", "Active seeds at once", "0 means no limit.", ""),
+    "max_active_total": ("BitTorrent", "Active torrents at once", "0 means no limit.", ""),
+    "max_active_checking": ("BitTorrent", "Torrents being checked at once", "", ""),
+    "skip_slow_torrents": ("BitTorrent", "Slow torrents do not count towards these limits", "", ""),
+    "slow_download_rate": ("BitTorrent", "A download slower than this is slow", "", " KiB/s"),
+    "slow_upload_rate": ("BitTorrent", "An upload slower than this is slow", "", " KiB/s"),
+    "ratio_limit_enabled": ("BitTorrent", "Stop seeding at a share ratio", "", ""),
+    "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by the torrent's size.", ""),
+    "seed_time_limit_enabled": ("BitTorrent", "Stop seeding after a time", "", ""),
+    "seed_time_limit": ("BitTorrent", "Seeding time", "", " min"),
+    "limit_action": ("BitTorrent", "When a seeding limit is reached", "", ""),
+    "announce_to_all_trackers": ("BitTorrent", "Announce to all trackers in a tier", "", ""),
+    "announce_to_all_tiers": ("BitTorrent", "Announce to all tiers", "", ""),
+    "disk_threads": ("Advanced", "Disk threads", "", ""),
+    "hashing_threads": ("Advanced", "Hashing threads", "Used when checking files.", ""),
+    "file_pool_size": ("Advanced", "Open files kept at once", "", ""),
+    "disk_queue_mb": ("Advanced", "Write queue", "Data waiting to be written to disk before downloads slow down.", " MiB"),
+    "recheck_memory_mb": ("Advanced", "Memory for checking files", "", " MiB"),
+    "send_buffer_kib": ("Advanced", "Send buffer", "", " KiB"),
+    "peer_turnover_percent": ("Advanced", "Peers replaced per round", "Share of peers swapped out to find faster ones.", " %"),
+    "request_timeout": ("Advanced", "Piece request timeout", "", " s"),
+    "peer_timeout": ("Advanced", "Peer timeout", "", " s"),
+    "tracker_timeout": ("Advanced", "Tracker timeout", "", " s"),
+    "max_peer_list": ("Advanced", "Known peers per torrent", "", ""),
+    "allow_multiple_per_ip": ("Advanced", "Allow several connections from one address", "", ""),
+    "strict_super_seeding": ("Advanced", "Strict super seeding", "Not applied by this engine.", ""),
+    "validate_https_trackers": ("Advanced", "Check HTTPS tracker certificates", "", ""),
+    "ssrf_mitigation": ("Advanced", "Refuse trackers that point at your own network", "", ""),
+    "peer_dscp": ("Advanced", "Traffic class (DSCP) for peer traffic", "", ""),
+    "user_agent": ("Advanced", "Client name sent to trackers", "Empty uses the default.", ""),
+    "ip_filter_path": ("Advanced", "Block list file", "A file of address ranges to refuse (eMule .dat, PeerGuardian or plain ranges).", ""),
+    "banned_ips": ("Advanced", "Banned addresses (one per line)", "Addresses or ranges such as 1.2.3.4-1.2.3.9 or 10.0.0.0/24.", ""),
+    "resume_save_seconds": ("Advanced", "Save progress every", "Progress is also saved when you close the app.", " s"),
+}
+TAB_ORDER = ("Downloads", "Connection", "Speed", "BitTorrent", "Advanced")
+PATH_KEYS = {"save_path", "incomplete_path", "ip_filter_path"}
+MULTILINE_KEYS = {"extra_trackers", "banned_ips"}
+ZERO_MEANS_OFF = {"max_connections", "max_connections_per_torrent", "max_uploads", "max_uploads_per_torrent",
+                  "download_limit", "upload_limit", "alt_download_limit", "alt_upload_limit",
+                  "max_active_downloads", "max_active_seeds", "max_active_total", "outgoing_port_start", "outgoing_port_end"}
+
+
+class TorrentSettingsDialog(QDialog):
+    """Every torrent setting in tabs. ``values()`` returns a settings dict; the caller applies and saves it."""
+
+    def __init__(self, settings: dict, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Torrent settings", "Torrents"))
+        self.resize(720, 640)
+        self._widgets: Dict[str, QWidget] = {}
+        self._initial = T.normalize_settings(settings)
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs, 1)
+        forms: Dict[str, QFormLayout] = {}
+        for name in TAB_ORDER:
+            page = QWidget()
+            form = QFormLayout(page)
+            form.setLabelAlignment(Qt.AlignRight)
+            forms[name] = form
+            self.tabs.addTab(page, tr(name, "Torrents"))
+        for key, default, kind, low, high in T.SETTINGS_TABLE:
+            tab, label, tip, suffix = SETTING_UI[key]
+            widget = self._make(key, kind, low, high, suffix)
+            widget.setToolTip(tr(tip, "Torrents") if tip else "")
+            widget.setAccessibleName(tr(label, "Torrents"))
+            self._widgets[key] = widget
+            self._set(key, self._initial[key])
+            caption = QLabel(tr(label, "Torrents"))
+            caption.setBuddy(widget)
+            caption.setToolTip(widget.toolTip())
+            forms[tab].addRow(caption, widget)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel | QDialogButtonBox.RestoreDefaults)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self._restore_defaults)
+        outer.addWidget(buttons)
+
+    def _make(self, key: str, kind: str, low, high, suffix: str) -> QWidget:
+        if kind == "bool":
+            return QCheckBox()
+        if kind == "int":
+            box = QSpinBox()
+            box.setRange(int(low), int(high))
+            if suffix:
+                box.setSuffix(suffix)
+            if key in ZERO_MEANS_OFF:
+                box.setSpecialValueText(tr("Unlimited" if "limit" in key or "max" in key else "Automatic", "Torrents"))
+            return box
+        if kind == "float":
+            box = QDoubleSpinBox()
+            box.setRange(float(low), float(high))
+            box.setDecimals(2)
+            return box
+        if kind == "choice":
+            combo = QComboBox()
+            for choice in high:
+                combo.addItem(choice.replace("_", " "), choice)
+            return combo
+        if key in MULTILINE_KEYS:
+            edit = QPlainTextEdit()
+            edit.setFixedHeight(90)
+            return edit
+        if key in PATH_KEYS:
+            holder = QWidget()
+            row = QHBoxLayout(holder)
+            row.setContentsMargins(0, 0, 0, 0)
+            line = QLineEdit()
+            browse = QPushButton(tr("Browse...", "Torrents"))
+            browse.clicked.connect(lambda _=False, k=key, ln=line: self._browse(k, ln))
+            row.addWidget(line, 1)
+            row.addWidget(browse)
+            holder.line = line                                      # type: ignore[attr-defined]
+            return holder
+        line = QLineEdit()
+        if key == "proxy_password":
+            line.setEchoMode(QLineEdit.Password)
+        return line
+
+    def _browse(self, key: str, line: QLineEdit) -> None:
+        if key == "ip_filter_path":
+            path, _ = QFileDialog.getOpenFileName(self, tr("Block list file", "Torrents"), line.text())
+        else:
+            path = QFileDialog.getExistingDirectory(self, tr("Choose a folder", "Torrents"), line.text())
+        if path:
+            line.setText(path)
+
+    def _set(self, key: str, value) -> None:
+        widget = self._widgets[key]
+        if isinstance(widget, QCheckBox):
+            widget.setChecked(bool(value))
+        elif isinstance(widget, QSpinBox):
+            widget.setValue(int(value))
+        elif isinstance(widget, QDoubleSpinBox):
+            widget.setValue(float(value))
+        elif isinstance(widget, QComboBox):
+            widget.setCurrentIndex(max(0, widget.findData(value)))
+        elif isinstance(widget, QPlainTextEdit):
+            widget.setPlainText(str(value))
+        elif hasattr(widget, "line"):
+            widget.line.setText(str(value))
+        else:
+            widget.setText(str(value))
+
+    def _get(self, key: str):
+        widget = self._widgets[key]
+        if isinstance(widget, QCheckBox):
+            return widget.isChecked()
+        if isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+            return widget.value()
+        if isinstance(widget, QComboBox):
+            return widget.currentData()
+        if isinstance(widget, QPlainTextEdit):
+            return widget.toPlainText().strip()
+        if hasattr(widget, "line"):
+            return widget.line.text().strip()
+        return widget.text().strip()
+
+    def _restore_defaults(self) -> None:
+        for key, value in T.DEFAULTS.items():
+            if key != "save_path":                                   # the save folder is a choice, not a default
+                self._set(key, value)
+
+    def values(self) -> dict:
+        return T.normalize_settings({key: self._get(key) for key in self._widgets})
+
+
+# ---------------------------------------------------------------------------
+# Add and create dialogs
+# ---------------------------------------------------------------------------
+
+class AddTorrentDialog(QDialog):
+    """Magnet links, links to .torrent files and local .torrent files; for one .torrent file, choose its files."""
+
+    def __init__(self, default_folder: str, parent: Optional[QWidget] = None, sources: Optional[List[str]] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Add torrents", "Torrents"))
+        self.resize(640, 520)
+        outer = QVBoxLayout(self)
+        outer.addWidget(QLabel(tr("Paste magnet links or links to .torrent files, one per line.", "Torrents")))
+        self.sources_edit = QPlainTextEdit()
+        self.sources_edit.setPlaceholderText("magnet:?xt=urn:btih:...")
+        self.sources_edit.setAccessibleName(tr("Magnet links and torrent addresses", "Torrents"))
+        self.sources_edit.setFixedHeight(110)
+        if sources:
+            self.sources_edit.setPlainText("\n".join(sources))
+        outer.addWidget(self.sources_edit)
+        files_row = QHBoxLayout()
+        self.files_btn = QPushButton(tr("Add .torrent files...", "Torrents"))
+        self.files_btn.clicked.connect(self._pick_files)
+        files_row.addWidget(self.files_btn)
+        files_row.addStretch(1)
+        outer.addLayout(files_row)
+        form = QFormLayout()
+        folder_row = QHBoxLayout()
+        self.folder_edit = QLineEdit(default_folder)
+        self.folder_edit.setAccessibleName(tr("Save folder", "Torrents"))
+        browse = QPushButton(tr("Browse...", "Torrents"))
+        browse.clicked.connect(self._pick_folder)
+        folder_row.addWidget(self.folder_edit, 1)
+        folder_row.addWidget(browse)
+        form.addRow(tr("Save in", "Torrents"), folder_row)
+        self.label_edit = QLineEdit()
+        self.label_edit.setAccessibleName(tr("Label", "Torrents"))
+        form.addRow(tr("Label", "Torrents"), self.label_edit)
+        outer.addLayout(form)
+        flags = QHBoxLayout()
+        self.paused_check = QCheckBox(tr("Add paused", "Torrents"))
+        self.sequential_check = QCheckBox(tr("Download in order", "Torrents"))
+        self.force_check = QCheckBox(tr("Start now (ignore queue limits)", "Torrents"))
+        for box in (self.paused_check, self.sequential_check, self.force_check):
+            flags.addWidget(box)
+        outer.addLayout(flags)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels([tr("File", "Torrents"), tr("Size", "Torrents")])
+        self.tree.setAccessibleName(tr("Files in the torrent", "Torrents"))
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree.setVisible(False)
+        outer.addWidget(self.tree, 1)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        outer.addWidget(self.note)
+        self.sources_edit.textChanged.connect(self._refresh_files)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        outer.addWidget(buttons)
+        self._refresh_files()
+
+    def _pick_files(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Choose .torrent files", "Torrents"), "", "Torrent files (*.torrent)")
+        if paths:
+            existing = self.sources_edit.toPlainText().strip()
+            self.sources_edit.setPlainText((existing + "\n" if existing else "") + "\n".join(paths))
+
+    def _pick_folder(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, tr("Choose a folder", "Torrents"), self.folder_edit.text())
+        if path:
+            self.folder_edit.setText(path)
+
+    def sources(self) -> List[str]:
+        seen, out = set(), []
+        for line in self.sources_edit.toPlainText().splitlines():
+            line = line.strip().strip('"')
+            if line and line not in seen:
+                seen.add(line)
+                out.append(line)
+        return out
+
+    def _refresh_files(self) -> None:
+        """With exactly one local .torrent file, list its files so some can be left out."""
+        self.tree.clear()
+        self.tree.setVisible(False)
+        self.note.setText("")
+        sources = self.sources()
+        if len(sources) != 1 or T.is_magnet(sources[0]) or not Path(sources[0]).is_file():
+            return
+        try:
+            info = T.read_torrent_files(sources[0])
+        except T.TorrentError as exc:
+            self.note.setText(str(exc))
+            return
+        self.tree.setVisible(True)
+        for index, entry in enumerate(info["files"]):
+            item = QTreeWidgetItem([entry["path"], format_size(entry["size"])])
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(0, Qt.Checked)
+            item.setData(0, Qt.UserRole, index)
+            self.tree.addTopLevelItem(item)
+        self.note.setText(f"{info['name']}: {len(info['files'])} files, {format_size(info['total'])}"
+                          + (" (private torrent)" if info["private"] else ""))
+
+    def file_priorities(self) -> Optional[List[int]]:
+        """One value per visible file (0 = skip), or None when every file is wanted or the list is not shown."""
+        if self.tree.isHidden() or self.tree.topLevelItemCount() == 0:
+            return None
+        values = [4 if self.tree.topLevelItem(i).checkState(0) == Qt.Checked else 0
+                  for i in range(self.tree.topLevelItemCount())]
+        return None if all(values) else values
+
+    def options(self) -> dict:
+        return {"folder": self.folder_edit.text().strip(), "label": self.label_edit.text().strip(),
+                "paused": self.paused_check.isChecked() or None, "sequential": self.sequential_check.isChecked() or None,
+                "force_start": self.force_check.isChecked(), "file_priorities": self.file_priorities()}
+
+
+class _CreateWorker(QObject):
+    progress = Signal(int, int)
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, path: str, out: str, options: dict):
+        super().__init__()
+        self.path, self.out, self.options = path, out, options
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True, name="mdu-make-torrent").start()
+
+    def _run(self) -> None:
+        try:
+            self.done.emit(T.create_torrent(self.path, self.out, progress=lambda i, n: self.progress.emit(i, n), **self.options))
+        except T.TorrentError as exc:
+            self.failed.emit(str(exc))
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(f"Could not create the torrent: {exc}")
+
+
+class CreateTorrentDialog(QDialog):
+    """Make a .torrent for a file or folder; optionally start seeding it."""
+
+    created = Signal(dict, bool)        # summary, start seeding
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Create a torrent", "Torrents"))
+        self.resize(560, 520)
+        outer = QVBoxLayout(self)
+        form = QFormLayout()
+        path_row = QHBoxLayout()
+        self.path_edit = QLineEdit()
+        self.path_edit.setAccessibleName(tr("File or folder to share", "Torrents"))
+        file_btn, folder_btn = QPushButton(tr("File...", "Torrents")), QPushButton(tr("Folder...", "Torrents"))
+        file_btn.clicked.connect(lambda: self._pick(False))
+        folder_btn.clicked.connect(lambda: self._pick(True))
+        for w in (self.path_edit, file_btn, folder_btn):
+            path_row.addWidget(w, 1 if w is self.path_edit else 0)
+        form.addRow(tr("Share", "Torrents"), path_row)
+        self.trackers_edit = QPlainTextEdit()
+        self.trackers_edit.setFixedHeight(70)
+        self.trackers_edit.setAccessibleName(tr("Trackers, one per line", "Torrents"))
+        form.addRow(tr("Trackers (one per line)", "Torrents"), self.trackers_edit)
+        self.web_edit = QPlainTextEdit()
+        self.web_edit.setFixedHeight(50)
+        self.web_edit.setAccessibleName(tr("Web seeds, one per line", "Torrents"))
+        form.addRow(tr("Web seeds (one per line)", "Torrents"), self.web_edit)
+        self.piece_combo = QComboBox()
+        self.piece_combo.addItem(tr("Automatic", "Torrents"), 0)
+        for kib in (16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384):
+            self.piece_combo.addItem(format_size(kib * 1024), kib)
+        self.piece_combo.setAccessibleName(tr("Piece size", "Torrents"))
+        form.addRow(tr("Piece size", "Torrents"), self.piece_combo)
+        self.version_combo = QComboBox()
+        for label, value in (("v1 (most compatible)", "v1"), ("Hybrid (v1 + v2)", "hybrid"), ("v2", "v2")):
+            self.version_combo.addItem(label, value)
+        self.version_combo.setAccessibleName(tr("Torrent version", "Torrents"))
+        form.addRow(tr("Version", "Torrents"), self.version_combo)
+        self.comment_edit = QLineEdit()
+        self.comment_edit.setAccessibleName(tr("Comment", "Torrents"))
+        form.addRow(tr("Comment", "Torrents"), self.comment_edit)
+        outer.addLayout(form)
+        self.private_check = QCheckBox(tr("Private torrent (no DHT or peer exchange)", "Torrents"))
+        self.seed_check = QCheckBox(tr("Start seeding when it is created", "Torrents"))
+        self.seed_check.setChecked(True)
+        outer.addWidget(self.private_check)
+        outer.addWidget(self.seed_check)
+        self.bar = QProgressBar()
+        self.bar.setVisible(False)
+        outer.addWidget(self.bar)
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        outer.addWidget(self.status)
+        outer.addStretch(1)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        self.create_btn = self.buttons.addButton(tr("Create...", "Torrents"), QDialogButtonBox.AcceptRole)
+        self.create_btn.clicked.connect(self._create)
+        self.buttons.rejected.connect(self.reject)
+        outer.addWidget(self.buttons)
+        self._worker: Optional[_CreateWorker] = None
+
+    def _pick(self, folder: bool) -> None:
+        if folder:
+            path = QFileDialog.getExistingDirectory(self, tr("Folder to share", "Torrents"))
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, tr("File to share", "Torrents"))
+        if path:
+            self.path_edit.setText(path)
+
+    def _create(self) -> None:
+        path = self.path_edit.text().strip().strip('"')
+        if not path or not os.path.exists(path):
+            self.status.setText(tr("Choose an existing file or folder to share.", "Torrents"))
+            return
+        default = str(Path(path).parent / (Path(path).name + ".torrent"))
+        out, _ = QFileDialog.getSaveFileName(self, tr("Save the .torrent file", "Torrents"), default, "Torrent files (*.torrent)")
+        if not out:
+            return
+        options = {
+            "trackers": self.trackers_edit.toPlainText().splitlines(), "web_seeds": self.web_edit.toPlainText().splitlines(),
+            "piece_size_kib": self.piece_combo.currentData(), "version": self.version_combo.currentData(),
+            "comment": self.comment_edit.text().strip(), "private": self.private_check.isChecked(),
+        }
+        self.create_btn.setEnabled(False)
+        self.bar.setVisible(True)
+        self.bar.setRange(0, 0)
+        self.status.setText(tr("Hashing the data...", "Torrents"))
+        self._worker = _CreateWorker(path, out, options)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.done.connect(self._on_done)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.start()
+
+    def _on_progress(self, i: int, n: int) -> None:
+        self.bar.setRange(0, n)
+        self.bar.setValue(i)
+
+    def _on_done(self, info: dict) -> None:
+        self.create_btn.setEnabled(True)
+        self.bar.setVisible(False)
+        self.status.setText(tr("Created {file}", "Torrents").format(file=info["file"]))
+        self.created.emit({**info, "source_path": self.path_edit.text().strip().strip('"')}, self.seed_check.isChecked())
+        self.accept()
+
+    def _on_failed(self, message: str) -> None:
+        self.create_btn.setEnabled(True)
+        self.bar.setVisible(False)
+        self.status.setText(message)
+
+
+# ---------------------------------------------------------------------------
+# The page
+# ---------------------------------------------------------------------------
+
+class ProgressDelegate(QStyledItemDelegate):
+    """Draws a thin bar behind the percentage text."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        value = index.data(SORT_ROLE)
+        if not isinstance(value, (int, float)):
+            return super().paint(painter, option, index)
+        palette = ui_kit.palette()
+        painter.save()
+        try:
+            rect = option.rect.adjusted(4, 5, -4, -5)
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(palette["border"]))
+            painter.drawRoundedRect(rect, 4, 4)
+            fill = QRect(rect.left(), rect.top(), int(rect.width() * max(0.0, min(100.0, value)) / 100.0), rect.height())
+            painter.setBrush(QColor(palette["accent"]))
+            painter.drawRoundedRect(fill, 4, 4)
+            painter.setPen(QColor(palette["fg"]))
+            painter.drawText(rect, Qt.AlignCenter, f"{value:.1f}%")
+        finally:
+            painter.restore()
+
+    def sizeHint(self, option, index) -> QSize:
+        return QSize(120, 26)
+
+
+class _SortItem(QTableWidgetItem):
+    def __lt__(self, other) -> bool:                              # numbers sort as numbers, text as text
+        a, b = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+            return a < b
+        return str(a if a is not None else self.text()).lower() < str(b if b is not None else other.text()).lower()
+
+
+COLUMNS = (("#", "queue_position", 40), ("Name", "name", 280), ("Size", "size", 80), ("Progress", "progress", 130),
+           ("Status", "state", 90), ("Seeds", "seeds", 60), ("Peers", "peers", 60), ("Down", "down_rate", 85),
+           ("Up", "up_rate", 85), ("ETA", "eta", 70), ("Ratio", "ratio", 60), ("Label", "label", 90),
+           ("Added", "added_on", 125))
+
+
+class TorrentsPage(QWidget):
+    """Torrent list on top, details below, and the controls a torrent client has."""
+
+    message = Signal(str)                    # something short to show in the status bar
+    torrent_finished = Signal(str)           # name, for a notification
+
+    def __init__(self, hub, default_folder=lambda: "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.hub = hub
+        self._default_folder = default_folder
+        self._rows: Dict[str, int] = {}
+        self._last_detail = 0.0
+        self._unavailable = not T.available()
+        self._build()
+        self.timer = QTimer(self)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self.refresh)
+        if not self._unavailable:
+            self.timer.start()
+
+    # -- building --------------------------------------------------------------
+
+    def _build(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 8)
+        self.setObjectName("torrentsPage")
+        title = QLabel(tr("Torrents", "Torrents"))
+        title.setProperty("role", "title")
+        outer.addWidget(title)
+        self.missing = QLabel(tr(
+            "BitTorrent needs the libtorrent package. Install it with:  pip install libtorrent  and restart the app.", "Torrents"))
+        self.missing.setWordWrap(True)
+        self.missing.setVisible(self._unavailable)
+        self.missing.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        outer.addWidget(self.missing)
+
+        bar = QHBoxLayout()
+        self.buttons: Dict[str, QPushButton] = {}
+        for key, text, tip in (
+                ("add", "Add...", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
+                ("resume", "Resume", "Start the selected torrents"), ("pause", "Pause", "Pause the selected torrents"),
+                ("force", "Force start", "Start now, ignoring the queue limits"), ("remove", "Remove...", "Remove the selected torrents"),
+                ("recheck", "Recheck", "Check the files on disk again"), ("alt", "Alt speed", "Switch the alternative speed limits"),
+                ("settings", "Settings...", "All torrent settings")):
+            btn = QPushButton(tr(text, "Torrents"))
+            btn.setToolTip(tr(tip, "Torrents"))
+            btn.setAccessibleName(tr(text.rstrip("."), "Torrents"))
+            if key == "alt":
+                btn.setCheckable(True)
+            self.buttons[key] = btn
+            bar.addWidget(btn)
+        bar.addStretch(1)
+        self.filter_combo = QComboBox()
+        for name in STATE_FILTERS:
+            self.filter_combo.addItem(tr(name, "Torrents"), name)
+        self.filter_combo.setAccessibleName(tr("Show torrents that are", "Torrents"))
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(tr("Search torrents", "Torrents"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setFixedWidth(200)
+        bar.addWidget(self.filter_combo)
+        bar.addWidget(self.search_edit)
+        outer.addLayout(bar)
+
+        split = QSplitter(Qt.Vertical)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels([tr(c[0], "Torrents") for c in COLUMNS])
+        self.table.setAccessibleName(tr("Torrents", "Torrents"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.setItemDelegateForColumn(3, ProgressDelegate(self.table))
+        header = self.table.horizontalHeader()
+        header.setSectionsMovable(True)
+        for i, (_n, _k, width) in enumerate(COLUMNS):
+            self.table.setColumnWidth(i, width)
+        header.setStretchLastSection(True)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(0, Qt.AscendingOrder)
+        split.addWidget(self.table)
+
+        self.tabs = QTabWidget()
+        self.tabs.setAccessibleName(tr("Details of the selected torrent", "Torrents"))
+        self._build_general()
+        self._build_trackers()
+        self._build_peers()
+        self._build_content()
+        self._build_options()
+        split.addWidget(self.tabs)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        outer.addWidget(split, 1)
+
+        self.status_label = QLabel("")
+        self.status_label.setProperty("role", "muted")
+        outer.addWidget(self.status_label)
+
+        b = self.buttons
+        b["add"].clicked.connect(self.add_dialog)
+        b["create"].clicked.connect(self.create_dialog)
+        b["resume"].clicked.connect(lambda: self._each("resume"))
+        b["pause"].clicked.connect(lambda: self._each("pause"))
+        b["force"].clicked.connect(lambda: self._each("force-start"))
+        b["recheck"].clicked.connect(lambda: self._each("recheck"))
+        b["remove"].clicked.connect(self.remove_selected)
+        b["alt"].clicked.connect(self._toggle_alt)
+        b["settings"].clicked.connect(self.settings_dialog)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.customContextMenuRequested.connect(self._context_menu)
+        self.filter_combo.currentIndexChanged.connect(self._apply_filter)
+        self.search_edit.textChanged.connect(self._apply_filter)
+        self.tabs.currentChanged.connect(lambda _i: self._refresh_detail(force=True))
+        for key in ("resume", "pause", "force", "remove", "recheck", "add", "create", "alt", "settings"):
+            b[key].setEnabled(not self._unavailable or key == "settings")
+
+    def _build_general(self) -> None:
+        page = QWidget()
+        form = QFormLayout(page)
+        self.general: Dict[str, QLabel] = {}
+        for key, label in (("name", "Name"), ("save_path", "Saved in"), ("size", "Size"), ("done", "Downloaded"),
+                           ("uploaded", "Uploaded"), ("ratio", "Share ratio"), ("availability", "Availability"),
+                           ("state", "Status"), ("time", "Time active"), ("added", "Added"), ("completed", "Completed"),
+                           ("pieces", "Pieces"), ("hash", "Info hash"), ("comment", "Comment"), ("error", "Error")):
+            value = QLabel("")
+            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            value.setWordWrap(True)
+            self.general[key] = value
+            form.addRow(tr(label, "Torrents"), value)
+        self.piece_bar = QLabel("")
+        self.piece_bar.setMinimumHeight(18)
+        form.addRow(tr("Piece map", "Torrents"), self.piece_bar)
+        self.tabs.addTab(page, tr("General", "Torrents"))
+
+    def _build_trackers(self) -> None:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        self.trackers_table = QTableWidget(0, 6)
+        self.trackers_table.setHorizontalHeaderLabels([tr(c, "Torrents") for c in ("Tracker", "Tier", "Status", "Seeds", "Peers", "Message")])
+        self.trackers_table.setAccessibleName(tr("Trackers", "Torrents"))
+        self.trackers_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.trackers_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.trackers_table.verticalHeader().setVisible(False)
+        self.trackers_table.horizontalHeader().setStretchLastSection(True)
+        self.trackers_table.setColumnWidth(0, 300)
+        v.addWidget(self.trackers_table, 1)
+        row = QHBoxLayout()
+        self.tracker_add = QPushButton(tr("Add trackers...", "Torrents"))
+        self.tracker_remove = QPushButton(tr("Remove selected", "Torrents"))
+        self.tracker_announce = QPushButton(tr("Announce now", "Torrents"))
+        for btn in (self.tracker_add, self.tracker_remove, self.tracker_announce):
+            row.addWidget(btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.tracker_add.clicked.connect(self._add_trackers)
+        self.tracker_remove.clicked.connect(self._remove_trackers)
+        self.tracker_announce.clicked.connect(lambda: self._each("reannounce"))
+        self.tabs.addTab(page, tr("Trackers", "Torrents"))
+
+    def _build_peers(self) -> None:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        self.peers_table = QTableWidget(0, 8)
+        self.peers_table.setHorizontalHeaderLabels([tr(c, "Torrents") for c in (
+            "Address", "Client", "Progress", "Down", "Up", "Connection", "Flags", "Country")])
+        self.peers_table.setAccessibleName(tr("Peers", "Torrents"))
+        self.peers_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.peers_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.peers_table.verticalHeader().setVisible(False)
+        self.peers_table.horizontalHeader().setStretchLastSection(True)
+        v.addWidget(self.peers_table, 1)
+        row = QHBoxLayout()
+        self.peer_add = QPushButton(tr("Add peer...", "Torrents"))
+        self.peer_ban = QPushButton(tr("Ban selected peer", "Torrents"))
+        row.addWidget(self.peer_add)
+        row.addWidget(self.peer_ban)
+        row.addStretch(1)
+        v.addLayout(row)
+        self.peer_add.clicked.connect(self._add_peer)
+        self.peer_ban.clicked.connect(self._ban_peer)
+        self.tabs.addTab(page, tr("Peers", "Torrents"))
+
+    def _build_content(self) -> None:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        self.files_tree = QTreeWidget()
+        self.files_tree.setHeaderLabels([tr(c, "Torrents") for c in ("File", "Size", "Done", "Priority")])
+        self.files_tree.setAccessibleName(tr("Files", "Torrents"))
+        self.files_tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.files_tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        v.addWidget(self.files_tree, 1)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(tr("Priority of selected files:", "Torrents")))
+        self.priority_combo = QComboBox()
+        self.priority_combo.setAccessibleName(tr("Priority of selected files", "Torrents"))
+        for name in PRIORITY_CHOICES:
+            self.priority_combo.addItem(tr(name.capitalize() if name != "skip" else "Do not download", "Torrents"), name)
+        self.priority_combo.setCurrentIndex(PRIORITY_CHOICES.index("normal"))
+        apply_btn = QPushButton(tr("Apply", "Torrents"))
+        row.addWidget(self.priority_combo)
+        row.addWidget(apply_btn)
+        row.addStretch(1)
+        v.addLayout(row)
+        apply_btn.clicked.connect(self._apply_priority)
+        self.tabs.addTab(page, tr("Content", "Torrents"))
+
+    def _build_options(self) -> None:
+        page = QWidget()
+        form = QFormLayout(page)
+        self.opt_down = QSpinBox()
+        self.opt_up = QSpinBox()
+        for box, name in ((self.opt_down, "Download limit"), (self.opt_up, "Upload limit")):
+            box.setRange(0, 10_000_000)
+            box.setSuffix(" KiB/s")
+            box.setSpecialValueText(tr("Unlimited", "Torrents"))
+            box.setAccessibleName(tr(name, "Torrents"))
+        self.opt_ratio = QDoubleSpinBox()
+        self.opt_ratio.setRange(-2.0, 10000.0)
+        self.opt_ratio.setSpecialValueText(tr("Use the general setting", "Torrents"))
+        self.opt_ratio.setAccessibleName(tr("Share ratio limit", "Torrents"))
+        self.opt_minutes = QSpinBox()
+        self.opt_minutes.setRange(-2, 5_256_000)
+        self.opt_minutes.setSpecialValueText(tr("Use the general setting", "Torrents"))
+        self.opt_minutes.setSuffix(" min")
+        self.opt_minutes.setAccessibleName(tr("Seeding time limit", "Torrents"))
+        self.opt_conn = QSpinBox()
+        self.opt_conn.setRange(0, 100000)
+        self.opt_conn.setSpecialValueText(tr("Unlimited", "Torrents"))
+        self.opt_conn.setAccessibleName(tr("Connections for this torrent", "Torrents"))
+        self.opt_label = QLineEdit()
+        self.opt_label.setAccessibleName(tr("Label", "Torrents"))
+        self.opt_seq = QCheckBox(tr("Download in order", "Torrents"))
+        self.opt_super = QCheckBox(tr("Super seeding", "Torrents"))
+        form.addRow(tr("Download limit", "Torrents"), self.opt_down)
+        form.addRow(tr("Upload limit", "Torrents"), self.opt_up)
+        form.addRow(tr("Connections", "Torrents"), self.opt_conn)
+        form.addRow(tr("Stop seeding at ratio", "Torrents"), self.opt_ratio)
+        form.addRow(tr("Stop seeding after", "Torrents"), self.opt_minutes)
+        form.addRow(tr("Label", "Torrents"), self.opt_label)
+        form.addRow("", self.opt_seq)
+        form.addRow("", self.opt_super)
+        row = QHBoxLayout()
+        apply_btn = QPushButton(tr("Apply to this torrent", "Torrents"))
+        row.addWidget(apply_btn)
+        row.addStretch(1)
+        form.addRow("", row)
+        note = QLabel(tr("For the ratio and time limits, -1 means no limit and the lowest value means use the general setting.", "Torrents"))
+        note.setWordWrap(True)
+        form.addRow("", note)
+        apply_btn.clicked.connect(self._apply_options)
+        self._options_loaded_for = ""
+        self.tabs.addTab(page, tr("Options", "Torrents"))
+
+    # -- the engine ---------------------------------------------------------------
+
+    def engine(self):
+        try:
+            return self.hub.engine()
+        except T.TorrentError as exc:
+            self.missing.setText(str(exc))
+            self.missing.setVisible(True)
+            self._unavailable = True
+            return None
+
+    def selected_ids(self) -> List[str]:
+        ids = []
+        for index in self.table.selectionModel().selectedRows():
+            ident = self.table.item(index.row(), 1).data(ID_ROLE)
+            if ident:
+                ids.append(ident)
+        return ids
+
+    def _warn(self, message: str) -> None:
+        self.message.emit(message)
+        QMessageBox.warning(self, tr("Torrents", "Torrents"), message)
+
+    def _each(self, action: str, data: Optional[dict] = None) -> None:
+        engine = self.engine()
+        if engine is None:
+            return
+        errors = []
+        for ident in self.selected_ids():
+            try:
+                T.apply_action(engine, ident, action, data)
+            except T.TorrentError as exc:
+                errors.append(str(exc))
+        if errors:
+            self._warn(errors[0])
+        self.refresh()
+
+    # -- adding / removing ------------------------------------------------------------
+
+    def add_sources(self, sources: List[str], **options) -> List[str]:
+        """Add links or files; returns the ids that were added. Errors are shown once, together."""
+        engine = self.engine()
+        if engine is None or not sources:
+            return []
+        ids, errors = [], []
+        folder = options.pop("folder", "") or self._default_folder()
+        priorities = options.pop("file_priorities", None)
+        for source in sources:
+            try:
+                ids.append(engine.add(source, folder, file_priorities=priorities if len(sources) == 1 else None, **options))
+            except T.TorrentError as exc:
+                errors.append(f"{source[:70]}: {exc}")
+        if errors:
+            self._warn("\n".join(errors))
+        if ids:
+            self.message.emit(tr("Added {n} torrent(s)", "Torrents").format(n=len(ids)))
+        self.refresh()
+        return ids
+
+    def add_dialog(self, sources: Optional[List[str]] = None) -> bool:
+        """Show the Add dialog; True when the person pressed OK with something to add."""
+        if self.engine() is None:
+            return False
+        dlg = AddTorrentDialog(self._default_folder() or self.hub.settings().get("save_path", ""), self, sources if isinstance(sources, list) else None)
+        try:
+            if dlg.exec() == QDialog.Accepted and dlg.sources():
+                return bool(self.add_sources(dlg.sources(), **dlg.options()))
+            return False
+        finally:
+            dlg.deleteLater()
+
+    def create_dialog(self) -> None:
+        dlg = CreateTorrentDialog(self)
+        dlg.created.connect(self._on_created)
+        dlg.exec()
+        dlg.deleteLater()
+
+    def _on_created(self, info: dict, seed: bool) -> None:
+        self.message.emit(tr("Created {file}", "Torrents").format(file=info["file"]))
+        if seed:
+            path = Path(info["source_path"])
+            self.add_sources([info["file"]], folder=str(path.parent))
+
+    def remove_selected(self) -> None:
+        ids = self.selected_ids()
+        engine = self.engine()
+        if not ids or engine is None:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("Remove torrents", "Torrents"))
+        box.setText(tr("Remove {n} torrent(s)?", "Torrents").format(n=len(ids)))
+        files = QCheckBox(tr("Also delete the downloaded files", "Torrents"))
+        box.setCheckBox(files)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        if box.exec() != QMessageBox.Yes:
+            return
+        for ident in ids:
+            try:
+                engine.remove(ident, delete_files=files.isChecked())
+            except T.TorrentError as exc:
+                self._warn(str(exc))
+        self.refresh()
+
+    # -- settings ----------------------------------------------------------------
+
+    def settings_dialog(self) -> None:
+        dlg = TorrentSettingsDialog(self.hub.settings(), self)
+        if dlg.exec() == QDialog.Accepted:
+            self.hub.update_settings(dlg.values())
+            self.message.emit(tr("Torrent settings saved", "Torrents"))
+            self.refresh()
+        dlg.deleteLater()
+
+    def _toggle_alt(self) -> None:
+        settings = self.hub.settings()
+        settings["alt_speed_enabled"] = self.buttons["alt"].isChecked()
+        self.hub.update_settings(settings)
+        self.refresh()
+
+    # -- refreshing ------------------------------------------------------------
+
+    def refresh(self) -> None:
+        if self._unavailable:
+            return
+        if not self.hub.running() and not self.isVisible():
+            return                      # do not start the engine just because a timer fired on a page nobody opened
+        engine = self.engine()
+        if engine is None:
+            return
+        rows = engine.torrents()
+        self.table.setSortingEnabled(False)
+        known = set()
+        for t in rows:
+            known.add(t["id"])
+            row = self._row_for(t["id"])
+            for col, (_name, key, _w) in enumerate(COLUMNS):
+                self._put(row, col, t, key)
+        for ident in [i for i in self._rows if i not in known]:
+            self._rows.pop(ident)
+        # Rows that no longer exist are removed from the bottom so earlier row numbers stay valid.
+        for row in reversed(range(self.table.rowCount())):
+            item = self.table.item(row, 1)
+            if item is None or item.data(ID_ROLE) not in known:
+                self.table.removeRow(row)
+        self._rows = {self.table.item(r, 1).data(ID_ROLE): r for r in range(self.table.rowCount())}
+        self.table.setSortingEnabled(True)
+        self._apply_filter()
+        self._refresh_status(engine)
+        for event in engine.events():
+            if event["type"] == "finished":
+                self.torrent_finished.emit(event.get("message") or "")
+            elif event["type"] in ("error", "limit_pause", "limit_remove"):
+                self.message.emit(event["message"])
+        self._refresh_detail()
+
+    def _row_for(self, ident: str) -> int:
+        row = self._rows.get(ident)
+        if row is not None and row < self.table.rowCount():
+            item = self.table.item(row, 1)
+            if item is not None and item.data(ID_ROLE) == ident:
+                return row
+        for r in range(self.table.rowCount()):
+            item = self.table.item(r, 1)
+            if item is not None and item.data(ID_ROLE) == ident:
+                self._rows[ident] = r
+                return r
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        for col in range(len(COLUMNS)):
+            self.table.setItem(row, col, _SortItem())
+        self.table.item(row, 1).setData(ID_ROLE, ident)
+        self._rows[ident] = row
+        return row
+
+    def _put(self, row: int, col: int, t: dict, key: str) -> None:
+        item = self.table.item(row, col)
+        value = t.get(key)
+        if key in ("size",):
+            text, sort = format_size(value) if value else "", value or 0
+        elif key == "progress":
+            text, sort = f"{value:.1f}%", float(value)
+        elif key in ("down_rate", "up_rate"):
+            text, sort = rate_text(value), value
+        elif key == "eta":
+            text, sort = ("" if value is None or value < 0 else clock_text(value)), value if value >= 0 else 10**12
+        elif key == "ratio":
+            text, sort = f"{value:.2f}", value
+        elif key == "added_on":
+            text, sort = when_text(value), value
+        elif key == "queue_position":
+            text, sort = ("" if value < 0 else str(value + 1)), value
+        elif key in ("seeds", "peers"):
+            total = t.get(key + "_total", 0)
+            text, sort = (f"{value} ({total})" if total else str(value)), value
+        else:
+            text, sort = str(value if value is not None else ""), str(value if value is not None else "").lower()
+        if item.text() != text:
+            item.setText(text)
+        item.setData(SORT_ROLE, sort)
+        if col == 3:
+            item.setText("")                       # the delegate draws the percentage
+        if key == "name":
+            item.setToolTip(f"{t['name']}\n{t['save_path']}")
+
+    def _apply_filter(self) -> None:
+        wanted = self.filter_combo.currentData() or "All"
+        needle = self.search_edit.text().strip().lower()
+        for row in range(self.table.rowCount()):
+            state = self.table.item(row, 4).text()
+            name = self.table.item(row, 1).text().lower()
+            show = (wanted == "All" or state == wanted) and (not needle or needle in name)
+            self.table.setRowHidden(row, not show)
+
+    def _refresh_status(self, engine) -> None:
+        g = engine.global_status()
+        alt = " · " + tr("Alternative speed limits on", "Torrents") if g["alt_speed_active"] else ""
+        self.status_label.setText(
+            f"↓ {rate_text(g['down_rate']) or '0 B/s'}   ↑ {rate_text(g['up_rate']) or '0 B/s'}   ·   "
+            f"{g['torrents']} torrents ({g['downloading']} downloading, {g['seeding']} seeding)   ·   "
+            f"DHT {g['dht_nodes']} nodes   ·   port {g['listen_port']}{alt}")
+        self.buttons["alt"].setChecked(bool(g["alt_speed_active"]))
+
+    # -- details ------------------------------------------------------------
+
+    def _selection_changed(self) -> None:
+        self._options_loaded_for = ""
+        self._refresh_detail(force=True)
+
+    def _refresh_detail(self, force: bool = False) -> None:
+        ids = self.selected_ids()
+        if len(ids) != 1:
+            if not ids:
+                for label in self.general.values():
+                    label.setText("")
+                for table in (self.trackers_table, self.peers_table):
+                    table.setRowCount(0)
+                self.files_tree.clear()
+            return
+        if not force and time.monotonic() - self._last_detail < 2.0:
+            return
+        self._last_detail = time.monotonic()
+        engine = self.engine()
+        if engine is None:
+            return
+        try:
+            d = engine.detail(ids[0], peers=self.tabs.currentIndex() == 2)
+        except T.TorrentError:
+            return
+        info = d.get("info", {})
+        g = self.general
+        g["name"].setText(d["name"])
+        g["save_path"].setText(d["save_path"])
+        g["size"].setText(format_size(d["size"]) if d["size"] else "")
+        g["done"].setText(f"{format_size(d['done'])} ({d['progress']:.1f}%)")
+        g["uploaded"].setText(format_size(d["uploaded"]))
+        g["ratio"].setText(f"{d['ratio']:.2f}")
+        g["availability"].setText(f"{d['availability']:.2f}")
+        g["state"].setText(d["state"])
+        g["time"].setText(f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})")
+        g["added"].setText(when_text(d["added_on"]))
+        g["completed"].setText(when_text(d["completed_on"]))
+        g["pieces"].setText(f"{d['pieces']['have']} / {d['pieces']['total']}" + (
+            f" × {format_size(info['piece_length'])}" if info.get("piece_length") else ""))
+        g["hash"].setText(info.get("info_hash", d["id"]))
+        g["comment"].setText(info.get("comment", ""))
+        g["error"].setText(d["error"])
+        self.piece_bar.setText(self._piece_text(d["pieces"]["map"]))
+        self._fill_trackers(d["trackers"])
+        self._fill_peers(d["peer_list"])
+        self._fill_files(d["files"])
+        if self._options_loaded_for != d["id"]:                       # fill the editors once per selection, not on every tick
+            self._options_loaded_for = d["id"]
+            self.opt_down.setValue(max(0, d["download_limit"]) // 1024)
+            self.opt_up.setValue(max(0, d["upload_limit"]) // 1024)
+            self.opt_conn.setValue(max(0, d.get("max_connections", 0)) if d.get("max_connections", 0) > 0 else 0)
+            self.opt_ratio.setValue(float(d["ratio_limit"]))
+            self.opt_minutes.setValue(int(d["seed_time_limit"]))
+            self.opt_label.setText(d["label"])
+            self.opt_seq.setChecked(d["sequential"])
+            self.opt_super.setChecked(d["super_seeding"])
+
+    @staticmethod
+    def _piece_text(buckets: List[float]) -> str:
+        shades = " ▁▂▃▄▅▆▇█"
+        return "".join(shades[int(round(v * 8))] if v < 1 else "█" for v in buckets[:120])
+
+    def _fill_trackers(self, trackers: List[dict]) -> None:
+        t = self.trackers_table
+        t.setRowCount(len(trackers))
+        for r, row in enumerate(trackers):
+            values = (row["url"], str(row["tier"]), row["status"], "" if row["seeds"] < 0 else str(row["seeds"]),
+                      "" if row["peers"] < 0 else str(row["peers"]), row["message"])
+            for c, text in enumerate(values):
+                item = t.item(r, c) or QTableWidgetItem()
+                item.setText(text)
+                t.setItem(r, c, item)
+
+    def _fill_peers(self, peers: List[dict]) -> None:
+        t = self.peers_table
+        t.setRowCount(len(peers))
+        for r, p in enumerate(peers):
+            values = (p["address"], p["client"], f"{p['progress']:.0f}%", rate_text(p["down_rate"]), rate_text(p["up_rate"]),
+                      p["connection"], p["flags"], p["country"])
+            for c, text in enumerate(values):
+                item = t.item(r, c) or QTableWidgetItem()
+                item.setText(text)
+                t.setItem(r, c, item)
+
+    def _fill_files(self, files: List[dict]) -> None:
+        tree = self.files_tree
+        selected = {tree.indexOfTopLevelItem(i) for i in tree.selectedItems()}
+        if tree.topLevelItemCount() != len(files):
+            tree.clear()
+            for f in files:
+                item = QTreeWidgetItem(["", "", "", ""])
+                item.setData(0, Qt.UserRole, f["index"])
+                tree.addTopLevelItem(item)
+        for i, f in enumerate(files):
+            item = tree.topLevelItem(i)
+            pct = (f["done"] * 100 // f["size"]) if f["size"] else 100
+            for c, text in enumerate((f["path"], format_size(f["size"]), f"{pct}%", tr(f["priority_name"], "Torrents"))):
+                item.setText(c, text)
+            item.setSelected(i in selected)
+
+    # -- detail actions ------------------------------------------------------------
+
+    def _one(self) -> Optional[str]:
+        ids = self.selected_ids()
+        if len(ids) != 1:
+            self.message.emit(tr("Select one torrent first.", "Torrents"))
+            return None
+        return ids[0]
+
+    def _apply_priority(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        indexes = {i.data(0, Qt.UserRole): self.priority_combo.currentData() for i in self.files_tree.selectedItems()}
+        if not indexes:
+            self.message.emit(tr("Select files first.", "Torrents"))
+            return
+        try:
+            engine.set_file_priorities(ident, indexes)
+        except T.TorrentError as exc:
+            self._warn(str(exc))
+        self._refresh_detail(force=True)
+
+    def _apply_options(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        try:
+            engine.set_limits(ident, download_kib=self.opt_down.value(), upload_kib=self.opt_up.value(),
+                              max_connections=self.opt_conn.value())
+            engine.set_seeding_rules(ident, ratio=self.opt_ratio.value() if self.opt_ratio.value() > -2 else T.USE_GLOBAL,
+                                     minutes=self.opt_minutes.value())
+            engine.set_label(ident, self.opt_label.text())
+            engine.set_sequential(ident, self.opt_seq.isChecked())
+            engine.set_super_seeding(ident, self.opt_super.isChecked())
+            self.message.emit(tr("Torrent options applied", "Torrents"))
+        except T.TorrentError as exc:
+            self._warn(str(exc))
+        self.refresh()
+
+    def _add_trackers(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        text, ok = QInputDialog.getMultiLineText(self, tr("Add trackers", "Torrents"), tr("One tracker address per line:", "Torrents"))
+        if ok and text.strip():
+            try:
+                engine.add_trackers(ident, text.splitlines())
+            except T.TorrentError as exc:
+                self._warn(str(exc))
+            self._refresh_detail(force=True)
+
+    def _remove_trackers(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        urls = [self.trackers_table.item(i.row(), 0).text() for i in self.trackers_table.selectionModel().selectedRows()]
+        if urls:
+            engine.remove_trackers(ident, urls)
+            self._refresh_detail(force=True)
+
+    def _add_peer(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        text, ok = QInputDialog.getText(self, tr("Add peer", "Torrents"), tr("Address and port, for example 192.168.1.5:6881", "Torrents"))
+        if not ok or not text.strip():
+            return
+        host, _sep, port = text.strip().rpartition(":")
+        try:
+            engine.add_peer(ident, host, int(port))
+        except (T.TorrentError, ValueError) as exc:
+            self._warn(str(exc) if isinstance(exc, T.TorrentError) else tr("Type it as address:port.", "Torrents"))
+
+    def _ban_peer(self) -> None:
+        engine = self.engine()
+        rows = self.peers_table.selectionModel().selectedRows()
+        if not rows or engine is None:
+            return
+        address = self.peers_table.item(rows[0].row(), 0).text().rpartition(":")[0].strip("[]")
+        try:
+            engine.ban_peer(address)
+            self.hub.update_settings(engine.settings)            # keep the ban across restarts
+            self.message.emit(tr("Banned {address}", "Torrents").format(address=address))
+        except T.TorrentError as exc:
+            self._warn(str(exc))
+
+    # -- menu ------------------------------------------------------------
+
+    def _context_menu(self, pos: QPoint) -> None:
+        ids = self.selected_ids()
+        if not ids:
+            return
+        engine = self.engine()
+        if engine is None:
+            return
+        menu = QMenu(self)
+        entries = [("Resume", lambda: self._each("resume")), ("Pause", lambda: self._each("pause")),
+                   ("Force start", lambda: self._each("force-start")), None,
+                   ("Recheck", lambda: self._each("recheck")), ("Announce to trackers", lambda: self._each("reannounce")), None,
+                   ("Open folder", self._open_folder), ("Copy magnet link", self._copy_magnet),
+                   ("Export .torrent...", self._export), ("Set location...", self._move), None]
+        for entry in entries:
+            if entry is None:
+                menu.addSeparator()
+                continue
+            act = QAction(tr(entry[0], "Torrents"), menu)
+            act.triggered.connect(entry[1])
+            menu.addAction(act)
+        queue = menu.addMenu(tr("Queue", "Torrents"))
+        for where, text in (("top", "Move to top"), ("up", "Move up"), ("down", "Move down"), ("bottom", "Move to bottom")):
+            act = QAction(tr(text, "Torrents"), queue)
+            act.triggered.connect(lambda _=False, w=where: self._each("queue", {"where": w}))
+            queue.addAction(act)
+        label = QAction(tr("Set label...", "Torrents"), menu)
+        label.triggered.connect(self._set_label)
+        menu.addAction(label)
+        menu.addSeparator()
+        remove = QAction(tr("Remove...", "Torrents"), menu)
+        remove.triggered.connect(self.remove_selected)
+        menu.addAction(remove)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _open_folder(self) -> None:
+        engine = self.engine()
+        for ident in self.selected_ids()[:1]:
+            row = next((t for t in engine.torrents() if t["id"] == ident), None)
+            if row:
+                open_folder(row["save_path"])
+
+    def _copy_magnet(self) -> None:
+        engine = self.engine()
+        links = [engine.magnet_uri(i) for i in self.selected_ids()]
+        if links:
+            QGuiApplication.clipboard().setText("\n".join(links))
+            self.message.emit(tr("Magnet link copied", "Torrents"))
+
+    def _export(self) -> None:
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export .torrent", "Torrents"), "", "Torrent files (*.torrent)")
+        if path:
+            try:
+                engine.export_torrent(ident, path)
+                self.message.emit(tr("Saved {file}", "Torrents").format(file=path))
+            except T.TorrentError as exc:
+                self._warn(str(exc))
+
+    def _move(self) -> None:
+        engine = self.engine()
+        ids = self.selected_ids()
+        if not ids or engine is None:
+            return
+        path = QFileDialog.getExistingDirectory(self, tr("Move the data to", "Torrents"))
+        if path:
+            self._each("move", {"path": path})
+
+    def _set_label(self) -> None:
+        text, ok = QInputDialog.getText(self, tr("Label", "Torrents"), tr("Label for the selected torrents:", "Torrents"))
+        if ok:
+            self._each("label", {"label": text})
+
+    def shutdown(self) -> None:
+        """Stop refreshing and save every torrent's progress (called when the app closes)."""
+        self.timer.stop()
+        self.hub.shutdown()

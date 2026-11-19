@@ -795,6 +795,7 @@ def _extract_mdu_scheme_url(text: str) -> Optional[str]:
 _NAV_ITEMS = (
     ("download", "download",    "Download"),
     ("queue",    "list-checks", "Queue"),
+    ("torrents", "share-2",     "Torrents"),
     ("history",  "history",     "History"),
     ("tools",    "wrench",      "Tools"),
     ("settings", "settings",    "Settings"),
@@ -1925,7 +1926,12 @@ class DownloaderWindowParts(UpdateCheckMixin):
     def _scan_urls(self) -> None:
         raw = self.url_text.toPlainText()
         self._expected_sha256 = checksums_from_text(raw)      # "link HASH" lines: checked after the file downloads
-        candidates = self._extract_url_candidates(raw)
+        from core import torrent as torrent_core
+        torrent_links = torrent_core.torrent_links_from_text(raw)
+        self._torrent_links_btn.setVisible(bool(torrent_links))
+        if torrent_links:
+            self._torrent_links_btn.setText(tr("Add {count} torrent link(s) to Torrents...", "MainWindow").format(count=len(torrent_links)))
+        candidates = [c for c in self._extract_url_candidates(raw) if c not in torrent_links]
         urls = [url for url in candidates if self._url_allowed(url)]
         rejected = len(candidates) - len(urls)
         self._url_status_label.setText(
@@ -4104,6 +4110,19 @@ class DownloaderWindowParts(UpdateCheckMixin):
             self.url_text.setPlainText("\n".join(kept))
         return True
 
+    def _send_torrent_links(self) -> None:
+        """Open the Add torrents dialog with the pasted magnet / .torrent links; remove them from the box once added."""
+        from core import torrent as torrent_core
+        text = self.url_text.toPlainText()
+        links = torrent_core.torrent_links_from_text(text)
+        if not links:
+            return
+        dialog_accepted = self.torrents_page.add_dialog(links)
+        if dialog_accepted:
+            kept = [line for line in text.splitlines() if not any(link in line for link in links)]
+            self.url_text.setPlainText("\n".join(kept))
+            self._show_page("torrents")
+
     def _add_all_to_queue(self) -> None:
         # Reset the per-batch "skip embed" flag BEFORE anything can
         # early-return. _check_thumbnail_embed_compatibility (called a
@@ -4124,6 +4143,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
         # silently suppress every duplicate in this new one.
         self._bulk_duplicate_choice = None
 
+        if not self.video_tabs and self._torrent_links_btn.isVisible():
+            self._send_torrent_links()               # the box holds only torrent links: send them where they belong
+            return
         if not self.video_tabs:
             QMessageBox.warning(self, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow"))
             return

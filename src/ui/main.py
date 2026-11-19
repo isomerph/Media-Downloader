@@ -774,6 +774,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         page_builders = {
             "download": self._build_download_page,
             "queue":    self._build_queue_page,
+            "torrents": self._build_torrents_page,
             "history":  self._build_history_page,
             "tools":    self._build_tools_page,
             "settings": self._build_settings_page,
@@ -1162,6 +1163,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
 
         self._url_status_label = _muted("")
         v.addWidget(self._url_status_label)
+        self._torrent_links_btn = QPushButton("")
+        self._torrent_links_btn.setVisible(False)
+        self._torrent_links_btn.clicked.connect(self._send_torrent_links)
+        v.addWidget(self._torrent_links_btn, 0, Qt.AlignLeft)
 
         return box
 
@@ -1198,6 +1203,17 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         """Thumbnail lookup for QueueWidget. Returns a QPixmap or None;
         None just means the queue card keeps its placeholder."""
         return self._thumbnail_cache.get(url)
+
+    def _build_torrents_page(self) -> QWidget:
+        from core import torrent as torrent_core
+        from torrents import TorrentsPage
+        self.torrents_page = TorrentsPage(torrent_core.hub(), lambda: self.folder_edit.text().strip())
+        self.torrents_page.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
+        self.torrents_page.torrent_finished.connect(
+            lambda name: self._toast(tr("Torrent finished: {name}", "MainWindow").format(name=name), "success"))
+        if torrent_core.available() and torrent_core.has_saved_torrents():
+            QTimer.singleShot(0, self.torrents_page.engine)          # carry on with last session's torrents
+        return self.torrents_page
 
     def _build_history_page(self) -> QWidget:
         self.history_widget = HistoryWidget()
@@ -4355,6 +4371,11 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         except Exception as e:  # noqa: BLE001
             logger.error(f"Error during shutdown: {e}")
             shutdown_saved = False
+        try:
+            if hasattr(self, "torrents_page"):
+                self.torrents_page.shutdown()              # saves every torrent's progress
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Error stopping torrents on exit: {e}")
         # Record a clean exit so the next launch skips the crash-recovery
         # dialog - but only when the save worked; after a failed save the
         # stale queue file should still trigger recovery next time.
