@@ -76,6 +76,7 @@ first (Dependabot also proposes the real latest versions).
 
 ## Log
 
+- 2026-11-19: file-type detection for plain downloads: video/audio menus hidden when every link is a file, type icons instead of thumbnails (link card and queue card). Not yet detected: files behind links with no extension (a download page that serves a zip).
 - 2026-11-15: item 4 stage 2: direct files run as queue items; the link router and job builder send plain-file links to the engine. Item 6 corrected: shutdown/sleep on finish already existed.
 - 2026-11-15: item 4 stage 1: the direct-file transfer engine is in and tested; it is not connected to the queue yet.
 - 2026-11-15: items 2 and 12 shipped (browser extension, native host, video button). Next: item 4 (direct-file engine), preceded by item 5 packaging work.

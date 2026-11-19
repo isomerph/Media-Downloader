@@ -4737,7 +4737,38 @@ DIRECT_EXTENSIONS = frozenset({
     ".iso", ".img", ".dmg", ".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl",
     ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
     ".bin", ".dat", ".torrent",
+    ".vhd", ".vhdx", ".vmdk", ".qcow2", ".cab", ".jar", ".rtf", ".odt", ".ods", ".odp",
 })
+
+# What kind of file a plain download is. The window uses this to leave out video and audio choices that mean
+# nothing for a zip, and to draw a matching icon where a video would have a thumbnail.
+FILE_KIND_LABELS = {
+    "disc": "Disc image", "archive": "Archive", "installer": "Program or installer",
+    "document": "Document", "torrent": "Torrent file", "video": "Video", "audio": "Audio",
+    "image": "Image", "other": "File",
+}
+_FILE_KIND_EXTENSIONS = {
+    "disc": {".iso", ".img", ".dmg", ".vhd", ".vhdx", ".vmdk", ".qcow2"},
+    "archive": {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab"},
+    "installer": {".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl", ".jar"},
+    "document": {".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
+                 ".rtf", ".odt", ".ods", ".odp"},
+    "torrent": {".torrent"},
+    "video": {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp"},
+    "audio": {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma"},
+    "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff"},
+}
+
+
+def link_file_kind(name_or_url: str) -> str:
+    """One of FILE_KIND_LABELS' keys for a file name or link, judged by its extension ("other" when unknown)."""
+    text = str(name_or_url or "")
+    ext = file_extension(text) if "://" in text else (
+        ("." + text.rsplit(".", 1)[-1].lower()) if "." in text.rsplit("/", 1)[-1] else "")
+    for kind, extensions in _FILE_KIND_EXTENSIONS.items():
+        if ext in extensions:
+            return kind
+    return "other"
 
 
 def _yt_dlp_site(url: str) -> bool:
@@ -4848,14 +4879,15 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
         size = None
     name = direct_filename(url)
     host = urlparse(url).netloc or "Unknown"
+    kind = link_file_kind(name)
     return {
-        "valid": True, "direct": True, "is_playlist": False, "url_type": "file",
+        "valid": True, "direct": True, "file_kind": kind, "is_playlist": False, "url_type": "file",
         "playlist_count": None, "playlist_id": None, "selected_video_id": None,
         "selected_video_entry": None, "total_duration": None, "first_titles": [], "entries": None,
         "website": host, "video_id": None, "like_count": None, "upload_date": None,
         "resolutions": [], "formats": [], "audio_formats": [], "subtitle_langs": [],
         "size_bytes": size,
-        "info": {"title": name, "uploader": host, "duration": None, "filesize": size},
+        "info": {"title": name, "uploader": host, "duration": None, "filesize": size, "file_kind": kind},
     }
 
 

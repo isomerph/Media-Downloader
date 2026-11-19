@@ -994,7 +994,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         layout.addWidget(self._build_url_box())
 
         choice_row = QHBoxLayout()
-        choice_row.addWidget(QLabel(tr("Download as", "MainWindow")))
+        self._download_as_label = QLabel(tr("Download as", "MainWindow"))
+        choice_row.addWidget(self._download_as_label)
         self.media_type_combo = QComboBox()
         self.media_type_combo.addItem(tr("Video", "MainWindow"), "video")
         self.media_type_combo.addItem(tr("Audio only", "MainWindow"), "audio")
@@ -1078,6 +1079,13 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             manage_profiles_btn, advanced_options_btn, self._format_summary_label,
         ]
         self._simple_syncing = False
+        self._file_mode = False
+        # Everything that only makes sense for video and audio; hidden while every link is a plain file.
+        self._media_only_widgets = [
+            self._download_as_label, self.media_type_combo, self._profile_label, self.download_preset_combo,
+            save_profile_btn, manage_profiles_btn, self.set_site_default_btn, self.simple_picker,
+            self.apply_to_all_btn, advanced_options_btn,
+        ]
         self._apply_ui_level(self.settings.get("ui_level"))
         self._recent_commands = []
         raw_options.set_active(self.settings.get("raw_ydl_options", ""))

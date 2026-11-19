@@ -2202,6 +2202,70 @@ def themed_icon(name: str, role: str = "fg", size: int = 18) -> QIcon:
     return icons.icon(name, palette().get(role, role), size)
 
 
+_KIND_ICON_NAMES = {
+    "installer": "package", "document": "file-text", "torrent": "share-2",
+    "video": "film", "audio": "music", "image": "image", "other": "files",
+}
+
+
+def file_kind_pixmap(kind: str, width: int, height: int, dpr: float = 1.0) -> QPixmap:
+    """An icon tile standing in for a thumbnail when a link is a plain file rather than a video.
+
+    A disc for ISO images, a zipped folder for archives, and a stock icon for the rest.
+    The pixmap is width x height logical pixels, drawn at `dpr`.
+    """
+    pal = palette()
+    color = QColor(pal.get("accent", "#7a8cff"))
+    pm = QPixmap(max(1, int(round(width * dpr))), max(1, int(round(height * dpr))))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    painter = QPainter(pm)
+    try:
+        painter.setRenderHint(QPainter.Antialiasing)
+        tile = QColor(color)
+        tile.setAlpha(30)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(tile)
+        painter.drawRoundedRect(QRectF(0, 0, width, height), 8, 8)
+        side = min(width, height) * 0.56
+        box = QRectF((width - side) / 2, (height - side) / 2, side, side)
+        pen = QPen(color, max(2.0, side / 13))
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        if kind == "disc":
+            centre, radius = box.center(), side / 2
+            painter.drawEllipse(centre, radius, radius)
+            painter.drawEllipse(centre, radius * 0.26, radius * 0.26)
+            shine = QRectF(centre.x() - radius * 0.66, centre.y() - radius * 0.66, radius * 1.32, radius * 1.32)
+            painter.drawArc(shine, 95 * 16, 55 * 16)
+        elif kind == "archive":
+            x, w = box.x(), side
+            top, bottom = box.y() + side * 0.12, box.bottom() - side * 0.06
+            h = bottom - top
+            path = QPainterPath()
+            path.moveTo(x, bottom)
+            path.lineTo(x, top)
+            path.lineTo(x + w * 0.38, top)
+            path.lineTo(x + w * 0.48, top + h * 0.17)
+            path.lineTo(x + w, top + h * 0.17)
+            path.lineTo(x + w, bottom)
+            path.closeSubpath()
+            painter.drawPath(path)
+            cx = x + w / 2
+            for i in range(4):          # the zipper: alternating teeth down the middle
+                y = top + h * (0.34 + i * 0.15)
+                dx = w * 0.07
+                painter.drawLine(QPointF(cx - dx if i % 2 == 0 else cx, y), QPointF(cx if i % 2 == 0 else cx + dx, y))
+        else:
+            glyph = pixmap(_KIND_ICON_NAMES.get(kind, "files"), color.name(), max(8, int(side)))
+            painter.drawPixmap(box.toRect(), glyph)
+    finally:
+        painter.end()
+    return pm
+
+
 def repolish(widget: QWidget) -> None:
     widget.style().unpolish(widget)
     widget.style().polish(widget)

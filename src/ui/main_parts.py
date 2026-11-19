@@ -2022,6 +2022,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
         self._dismiss_banner(f"size_cap_unavailable_{url}")
         self._dismiss_banner(f"size_cap_partial_{url}")
         self._forget_failed_check(url)
+        self._sync_file_mode()
         self._update_add_all_button()
 
     def _forget_failed_check(self, url: str) -> None:
@@ -2081,6 +2082,51 @@ class DownloaderWindowParts(UpdateCheckMixin):
         # the empty state.
         if hasattr(self, "set_site_default_btn"):
             self.set_site_default_btn.setVisible(self._selected_url is not None)
+        self._enforce_file_mode_visibility()
+
+    # ------------------------------------------------------------------
+    # File mode: every link is a plain file (zip, iso, installer...)
+    # ------------------------------------------------------------------
+
+    def _links_are_all_files(self) -> Optional[bool]:
+        """True when every checked link is a plain file, False when any is media (or there are none),
+        None while a check is still running (so the window keeps whatever mode it is in)."""
+        tabs = list(self.video_tabs.values())
+        if not tabs:
+            return False
+        if any(tab.check_result is None for tab in tabs):
+            return None
+        valid = [tab.check_result for tab in tabs if tab.check_result.get("valid")]
+        return bool(valid) and all(result.get("direct") for result in valid)
+
+    def _sync_file_mode(self) -> None:
+        wanted = self._links_are_all_files()
+        if wanted is None or wanted == getattr(self, "_file_mode", False):
+            self._enforce_file_mode_visibility()
+            return
+        self._file_mode = wanted
+        self.options_panel.set_file_only(wanted)
+        if not wanted:
+            for widget in (self._download_as_label, self.media_type_combo):
+                widget.setVisible(True)
+            self._apply_ui_level(self.settings.get("ui_level"))
+            self._on_selection_changed()
+        else:
+            self._enforce_file_mode_visibility()
+        self._refresh_format_summary()
+
+    def _enforce_file_mode_visibility(self) -> None:
+        if not getattr(self, "_file_mode", False):
+            return
+        for widget in getattr(self, "_media_only_widgets", []):
+            widget.setVisible(False)
+        self._format_summary_label.setVisible(True)
+
+    def _file_summary(self, result: dict) -> str:
+        from core.utils import FILE_KIND_LABELS
+        label = tr(FILE_KIND_LABELS.get(str(result.get("file_kind") or "other"), "File"), "MainWindow")
+        size = result.get("size_bytes")
+        return f"{label} · {format_size(size)}" if size else label
 
     # ------------------------------------------------------------------
     # Thumbnails (Phase 3)
@@ -2213,6 +2259,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
             if hint and raw_error:
                 result_for_card["error"] = f"{raw_error}\n\n{hint}"
             card.set_result(result_for_card)
+            return
+        if tab.check_result.get("direct"):
+            card.set_result(tab.check_result, self._file_summary(tab.check_result))
             return
         summary = format_summary_text(tab, self.options_panel)
         # PART 2: pre-download warnings surfaced on the card so a user
@@ -2363,6 +2412,11 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 tr("Add a link to choose its format", "MainWindow")
             )
             return
+        result = tab.check_result or {}
+        if result.get("valid") and result.get("direct"):
+            self._format_summary_label.setText(
+                tr("Saved as it is: {summary}", "MainWindow").format(summary=self._file_summary(result)))
+            return
         self._format_summary_label.setText(
             tr("Selected: {summary}", "MainWindow").format(
                 summary=format_summary_text(tab, self.options_panel),
@@ -2461,6 +2515,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
         self.simple_picker.setVisible(simple)
         if hasattr(self, "level_switch"):
             self.level_switch.setValue(level, emit=False)
+        self._enforce_file_mode_visibility()
 
     def _on_ui_level_changed(self, level) -> None:
         self._apply_ui_level(level)
@@ -2524,6 +2579,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
             self._url_cache[url] = (time.time(), result)
             self._forget_failed_check(url)
         tab.set_result(result)
+        self._sync_file_mode()
 
         if not result.get("valid"):
             self.log(f"Check failed: {url} - {result.get('error', '')}")

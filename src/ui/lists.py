@@ -449,6 +449,13 @@ class QueueItemCard(QFrame):
             "retry": "rotate-ccw", "remove": "x",
         }.get(action, "play")
 
+    def set_kind_icon(self, kind: str) -> None:
+        """A file-type icon in the thumbnail slot, for downloads that are plain files."""
+        self.thumbnail.setPixmap(
+            ui_kit.file_kind_pixmap(kind, self.THUMB_W, self.THUMB_H, self._device_pixel_ratio())
+        )
+        self._has_thumbnail = True
+
     def _render_placeholder(self) -> None:
         dpr = self._device_pixel_ratio()
         physical_w = int(round(self.THUMB_W * dpr))
@@ -1265,6 +1272,12 @@ class QueueWidget(QWidget):
     def _apply_thumbnail_to_card(self, item_id: str) -> None:
         card = self._cards.get(item_id)
         item = self.manager.get_item(item_id)
+        if card is not None and item is not None and not card.has_thumbnail \
+                and (item.get("options") or {}).get("_job_kind") == "direct":
+            # A plain file never has a thumbnail: give it its type icon instead of a grey box.
+            from core.utils import link_file_kind
+            card.set_kind_icon(link_file_kind(item.get("url", "")))
+            return
         if card is None or item is None or self.thumbnail_provider is None:
             return
         if card.has_thumbnail:
@@ -4295,8 +4308,12 @@ class LinkCard(QFrame):
 
         self.format_label.setText(format_summary or "")
         self.format_label.setVisible(bool(format_summary))
-        self.change_btn.setVisible(True)
+        # A plain file has no format to change: show its type icon, not a thumbnail.
+        is_file = bool(result.get("direct"))
+        self.change_btn.setVisible(not is_file)
         self.more_info_btn.setVisible(True)
+        if is_file:
+            self.set_kind_icon(str(result.get("file_kind") or "other"))
 
     def set_thumbnail(self, pixmap: QPixmap) -> None:
         """Renders pixmap into the fixed-size thumbnail slot at the
@@ -4372,6 +4389,12 @@ class LinkCard(QFrame):
         painter.drawPixmap(x, y, scaled)
         painter.end()
         self.thumbnail.setPixmap(canvas)
+
+    def set_kind_icon(self, kind: str) -> None:
+        """Shows a file-type icon (disc, zipped folder...) where a video's thumbnail would go."""
+        self.thumbnail.setPixmap(
+            ui_kit.file_kind_pixmap(kind, self.THUMB_WIDTH, self.THUMB_HEIGHT, self._device_pixel_ratio())
+        )
 
     def _render_placeholder(self) -> None:
         # Same DPR-aware construction as set_thumbnail, minus the

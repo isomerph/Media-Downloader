@@ -210,12 +210,19 @@ class OptionsPanel(QGroupBox):
         basic_row.addWidget(self.video_radio)
         basic_row.addWidget(self.audio_radio)
         basic_row.addSpacing(16)
-        basic_row.addWidget(QLabel(tr("Quick preset:", "OptionsPanel")))
+        self.quick_preset_label = QLabel(tr("Quick preset:", "OptionsPanel"))
+        basic_row.addWidget(self.quick_preset_label)
         self.quality_preset_combo = QComboBox()
         self.quality_preset_combo.addItem("")  # no preset selected
         self.quality_preset_combo.addItems(QUALITY_PRESETS)
         self.quality_preset_combo.currentTextChanged.connect(self._on_quality_preset_selected)
         basic_row.addWidget(self.quality_preset_combo, 1)
+        self.file_only_note = QLabel(tr(
+            "These links are plain files, so they are saved exactly as they are. "
+            "Video, audio, subtitle and metadata options don't apply.", "OptionsPanel"))
+        self.file_only_note.setWordWrap(True)
+        self.file_only_note.setVisible(False)
+        basic_row.addWidget(self.file_only_note, 1)
         outer.addLayout(basic_row)
 
         grid_host = QTabWidget()
@@ -224,16 +231,20 @@ class OptionsPanel(QGroupBox):
 
         grid = None
         row = 0
-        def add_category(name: str) -> None:
+        self._media_only_pages = []     # tabs that mean nothing for a plain file (zip, iso...)
+
+        def add_category(name: str, media_only: bool = False) -> None:
             nonlocal grid, row
             page = QWidget()
+            if media_only:
+                self._media_only_pages.append(page)
             grid = QGridLayout(page)
             grid.setHorizontalSpacing(10)
             grid.setVerticalSpacing(6)
             grid_host.addTab(page, name)
             row = 0
 
-        add_category(tr("Format", "OptionsPanel"))
+        add_category(tr("Format", "OptionsPanel"), media_only=True)
 
         # -- Preferred quality + advanced formats -------------------------
         self.preferred_quality_label = QLabel(tr("Preferred quality:", "OptionsPanel"))
@@ -278,7 +289,7 @@ class OptionsPanel(QGroupBox):
         video_format_grid = grid
         video_format_row = row
 
-        add_category(tr("Audio", "OptionsPanel"))
+        add_category(tr("Audio", "OptionsPanel"), media_only=True)
         self.audio_format_label = QLabel(tr("Save as:", "OptionsPanel"))
         self.audio_format_combo = QComboBox()
         # Display text is translated; the stored/compared value is the
@@ -331,7 +342,7 @@ class OptionsPanel(QGroupBox):
         row += 1
 
         # -- Subtitles ------------------------------------------------------
-        add_category(tr("Subtitles", "OptionsPanel"))
+        add_category(tr("Subtitles", "OptionsPanel"), media_only=True)
         self.download_subs_check = QCheckBox(tr("Download subtitles, languages:", "OptionsPanel"))
         self.download_subs_check.toggled.connect(self._on_subs_toggled)
         grid.addWidget(self.download_subs_check, row, 0)
@@ -395,7 +406,7 @@ class OptionsPanel(QGroupBox):
         row += 1
 
         # -- Thumbnail / metadata / chapters ---------------------------------
-        add_category(tr("Metadata", "OptionsPanel"))
+        add_category(tr("Metadata", "OptionsPanel"), media_only=True)
         self.download_thumb_check = QCheckBox(tr("Download thumbnail image", "OptionsPanel"))
         grid.addWidget(self.download_thumb_check, row, 0, 1, 2)
 
@@ -903,7 +914,7 @@ class OptionsPanel(QGroupBox):
         row += 1
 
         # -- Clip / trim -------------------------------------------------------
-        add_category(tr("Processing", "OptionsPanel"))
+        add_category(tr("Processing", "OptionsPanel"), media_only=True)
         self.clip_enabled_check = QCheckBox(tr("Clip a time range only", "OptionsPanel"))
         self.clip_enabled_check.toggled.connect(self._on_clip_toggled)
         grid.addWidget(self.clip_enabled_check, row, 0)
@@ -966,6 +977,27 @@ class OptionsPanel(QGroupBox):
     # ------------------------------------------------------------------
     # Internal reactions
     # ------------------------------------------------------------------
+
+    def set_file_only(self, file_only: bool) -> None:
+        """True while every link is a plain file: hides the video/audio choices and the tabs that only apply to media."""
+        file_only = bool(file_only)
+        self._file_only = file_only
+        for widget in (self.video_radio, self.audio_radio, self.quality_preset_combo, self.quick_preset_label):
+            widget.setVisible(not file_only)
+        self.file_only_note.setVisible(file_only)
+        tabs = self._collapsed_frame
+        for page in self._media_only_pages:
+            index = tabs.indexOf(page)
+            if index >= 0:
+                tabs.setTabVisible(index, not file_only)
+        if file_only and not tabs.isTabVisible(tabs.currentIndex()):
+            for index in range(tabs.count()):
+                if tabs.isTabVisible(index):
+                    tabs.setCurrentIndex(index)
+                    break
+
+    def is_file_only(self) -> bool:
+        return bool(getattr(self, "_file_only", False))
 
     def _on_media_type_changed(self, *_args) -> None:
         is_video = self.video_radio.isChecked()
