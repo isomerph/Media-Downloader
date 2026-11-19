@@ -584,6 +584,15 @@ class OptionsPanel(QGroupBox):
         row += 1
         self._refresh_cookie_profile_combo()
 
+        grid.addWidget(QLabel(tr("Site logins:", "OptionsPanel")), row, 0)
+        self.site_logins_btn = QPushButton(tr("Manage site logins...", "OptionsPanel"))
+        self.site_logins_btn.setToolTip(tr(
+            "Usernames and passwords for sites that ask for one. Plain-file downloads use HTTP Basic sign-in; "
+            "a login is sent only to the site it is saved for.", "OptionsPanel"))
+        self.site_logins_btn.clicked.connect(self._open_site_logins)
+        grid.addWidget(self.site_logins_btn, row, 1)
+        row += 1
+
         grid.addWidget(QLabel(tr("Quick pick (for login-required content):", "OptionsPanel")), row, 0)
         self.cookie_source_combo = QComboBox()
         self.cookie_source_combo.addItems(COOKIE_SOURCE_OPTIONS)
@@ -977,6 +986,14 @@ class OptionsPanel(QGroupBox):
     # ------------------------------------------------------------------
     # Internal reactions
     # ------------------------------------------------------------------
+
+    def _open_site_logins(self) -> None:
+        from logins import SiteLoginsDialog
+        dialog = SiteLoginsDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def set_file_only(self, file_only: bool) -> None:
         """True while every link is a plain file: hides the video/audio choices and the tabs that only apply to media."""

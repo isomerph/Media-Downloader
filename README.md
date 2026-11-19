@@ -347,6 +347,8 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
 | `core/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
 | `ui/grabber.py` | Site grabber dialog |
+| `core/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |
+| `ui/logins.py` | Site logins dialog and the per-download Properties dialog |
 | `ui/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
 
 ## 🗺️ Roadmap

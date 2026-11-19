@@ -4944,15 +4944,17 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
     won't say (the download still works).
     """
     import urllib.request
+    from core.logins import auth_headers_for, strip_url_credentials
     size = None
     try:
-        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        request = urllib.request.Request(strip_url_credentials(url), method="HEAD",
+                                         headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)})
         with urllib.request.urlopen(request, timeout=10) as response:
             length = response.headers.get("Content-Length")
             size = int(length) if length and length.isdigit() else None
     except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
         size = None
-    return _direct_result(url, direct_filename(url), size)
+    return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), size)
 
 
 # What a server's Content-Type says about a file when the link has no useful extension.
@@ -4982,10 +4984,14 @@ def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Option
     from email.message import Message
     if urlparse(url.strip()).scheme not in ("http", "https"):
         return None
+    from core.logins import auth_headers_for, strip_url_credentials
+    login = auth_headers_for(url)
+    url = strip_url_credentials(url)
     headers = None
     for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
         try:
-            request = urllib.request.Request(url, method=method, headers={"User-Agent": "Mozilla/5.0", **extra})
+            request = urllib.request.Request(url, method=method,
+                                             headers={"User-Agent": "Mozilla/5.0", **login, **extra})
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 headers = response.headers
                 final_url = response.geturl()

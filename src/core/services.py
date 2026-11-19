@@ -42,6 +42,7 @@ from core.base import (
     scrub_settings_for_export,
 )
 from core.media import AMBIGUOUS_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
+from core.logins import auth_headers_for, login_for, strip_url_credentials
 from core.utils import (
     _subprocess_creation_flags,
     build_aria2c_ydl_options,
@@ -654,6 +655,9 @@ class DownloadWorker:
             # to the same server count against each other. Never refused: a media job always starts.
             host = (urlparse(self.url).hostname or "").lower()
             HOST_LIMITER.try_acquire(host, force=True)
+            saved = login_for(self.url)
+            if saved and not options.get("username"):
+                options["username"], options["password"] = saved       # for sites whose extractor logs in
             try:
                 yt_dlp.YoutubeDL(options).download([self.url])
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
@@ -1243,8 +1247,10 @@ class DirectWorker:
         if cookie:
             headers["Cookie"] = cookie
         expected = opts.get("direct_sha256") or ""
+        headers.update(auth_headers_for(self.url))       # a saved login (or user:pass@ in the address) for this host
         if not expected and opts.get("direct_find_checksum"):
-            expected = find_sidecar_checksum(self.url, policy, {k: v for k, v in headers.items() if k.lower() != "cookie"})
+            expected = find_sidecar_checksum(strip_url_credentials(self.url), policy,
+                                             {k: v for k, v in headers.items() if k.lower() != "cookie"})
         candidates = [self.url] + [m for m in (opts.get("direct_mirrors") or []) if m and m != self.url]
         try:
             for position, candidate in enumerate(candidates):
@@ -1252,12 +1258,14 @@ class DirectWorker:
                 if position:
                     # A mirror is a different server: never send the first host's cookie, look up its own.
                     attempt_headers.pop("Cookie", None)
+                    attempt_headers.pop("Authorization", None)
+                    attempt_headers.update(auth_headers_for(candidate))
                     mirror_cookie = cookie_header_for(candidate, opts.get("direct_cookies"))
                     if mirror_cookie:
                         attempt_headers["Cookie"] = mirror_cookie
                 try:
                     result = DirectDownloader(
-                        candidate, opts.get("direct_folder") or ".",
+                        strip_url_credentials(candidate), opts.get("direct_folder") or ".",
                         connections=int(opts.get("direct_connections") or 8),
                         headers=attempt_headers or None,
                         speed_limit=policy.rate_limit, policy=policy,

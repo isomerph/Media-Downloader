@@ -1149,6 +1149,8 @@ class QueueManager :
                 download_settings: Optional[dict] = None,
                 retry_policy: Optional[dict] = None,
                 estimated_size_bytes: Optional[int] = None) -> str:
+        from core.logins import adopt_url_credentials
+        url = adopt_url_credentials(url)         # user:pass@ in an address goes to the login store, not the queue file
         item_id = f"item{next(self._id_counter)}"
         # M12: resolve the group title now, at insert time, so it
         # travels with the item through save/restore. Without this the
@@ -3275,8 +3277,18 @@ class QueueManager :
         self._refresh_schedule_timer()
         return item
 
+    EDITABLE_STATUSES_EXCLUDED = ("Downloading", "Verifying", "Done")
+
+    def edit_item(self, item_id: str, url: Optional[str] = None, option_overrides: Optional[dict] = None) -> Optional[str]:
+        """Change an item's address and/or options, then start it again (a partial file is kept, so a refreshed
+        link for the same file resumes). Returns the new item id, or None when the item is running, finished or gone."""
+        item = self.queue_items.get(item_id)
+        if not item or item.get("status") in self.EDITABLE_STATUSES_EXCLUDED:
+            return None
+        return self.retry_item(item_id, option_overrides=option_overrides, new_url=url)
+
     def retry_item(self, item_id: str, is_auto: bool = False,
-                   option_overrides: Optional[dict] = None) -> Optional[str]:
+                   option_overrides: Optional[dict] = None, new_url: Optional[str] = None) -> Optional[str]:
         """Re-enqueues a fresh copy of this item, preserving every
         per-item attribute that enqueue() understands.
 
@@ -3320,6 +3332,12 @@ class QueueManager :
             from core.utils import apply_overrides
             options = apply_overrides(options, copy.deepcopy(option_overrides))
         title = old["title"]
+        url = old["url"]
+        if new_url and new_url.strip() and new_url.strip() != url:
+            from core.logins import adopt_url_credentials
+            url = adopt_url_credentials(new_url.strip())
+            if options.get("_job_kind") == DIRECT_KIND and title == direct_filename(old["url"]):
+                title = direct_filename(url)         # the name followed the address; a renamed item keeps its name
         folder = old.get("folder")
         website = old.get("website")
         priority = old.get("priority")
@@ -3329,7 +3347,7 @@ class QueueManager :
             self.add_reservation(reserved_folder, reserved_title)
         retry_count = old.get("retry_count", 0) if is_auto else 0
         new_id = self.enqueue(
-            old["url"], options, title, folder, group_id=group_id, website=website,
+            url, options, title, folder, group_id=group_id, website=website,
             reserved_folder=reserved_folder, reserved_title=reserved_title,
             priority=priority, group_title=group_title, private=private,
             retry_count=retry_count, video_id=old.get("video_id"),

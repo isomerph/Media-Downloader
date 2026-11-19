@@ -2159,6 +2159,9 @@ class QueueWidget(QWidget):
 
         menu = QMenu(self)
         status = item["status"]
+        if status not in self.manager.EDITABLE_STATUSES_EXCLUDED:
+            menu.addAction(tr("Properties...", "QueueWidget"), lambda: self._edit_properties(item_id))
+            menu.addSeparator()
         if status == "Queued":
             menu.addAction(tr("Remove from Queue", "QueueWidget"),
                            lambda: self._remove_items_with_undo([item_id], tr("Removed", "QueueWidget")))
@@ -2276,6 +2279,28 @@ class QueueWidget(QWidget):
             menu.addAction(tr("Remove Playlist Group", "QueueWidget"), lambda: self.manager.remove_group(group_id))
 
         menu.exec(global_pos)
+
+    def _edit_properties(self, item_id: str) -> None:
+        """Address, referer, speed limit, connections and login for one download; saving restarts it."""
+        from logins import DownloadPropertiesDialog
+        from core import logins as login_store
+        item = self.manager.get_item(item_id)
+        if item is None:
+            return
+        dialog = DownloadPropertiesDialog(item, self)
+        try:
+            if not dialog.exec():
+                return
+            values = dialog.values()
+            if values["login"] and values["login"][0]:
+                login_store.set_login(*values["login"])
+            new_id = self.manager.edit_item(item_id, values["url"] or None, values["overrides"])
+            if new_id is None:
+                QMessageBox.information(self, tr("Download properties", "QueueWidget"),
+                                        tr("This download is running or finished, so it can't be changed now. "
+                                           "Pause or cancel it first.", "QueueWidget"))
+        finally:
+            dialog.deleteLater()
 
     def _restart_item(self, item_id: str) -> None:
         item = self.manager.get_item(item_id)

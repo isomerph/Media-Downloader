@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 from typing import Dict, Iterable, List, Optional
 from urllib.parse import unquote, urljoin, urlparse, urldefrag
 
+from core.logins import auth_headers_for, strip_url_credentials
 from core.utils import FILE_KIND_LABELS, NetworkPolicy, link_file_kind
 
 MAX_PAGE_BYTES = 5 * 1024 * 1024
@@ -131,7 +132,9 @@ def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0) -
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise GrabError("Enter a web address that starts with http:// or https://")
     policy = NetworkPolicy.from_options(options or {})
-    request = urllib.request.Request(url.strip(), headers={"User-Agent": "Mozilla/5.0", **policy.header_dict()})
+    login = auth_headers_for(url.strip())
+    request = urllib.request.Request(strip_url_credentials(url.strip()),
+                                     headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login})
     try:
         with policy.opener().open(request, timeout=timeout) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -211,10 +214,12 @@ def probe_size(url: str, options: Optional[dict] = None, timeout: float = 8.0) -
     import urllib.request
     policy = NetworkPolicy.from_options(options or {})
     opener = policy.opener()
+    login = auth_headers_for(url)
+    url = strip_url_credentials(url)
     for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
         try:
             request = urllib.request.Request(url, method=method,
-                                             headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **extra})
+                                             headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login, **extra})
             with opener.open(request, timeout=timeout) as response:
                 total = re.search(r"/(\d+)$", response.headers.get("Content-Range") or "")
                 length = response.headers.get("Content-Length")

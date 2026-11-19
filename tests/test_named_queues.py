@@ -108,7 +108,8 @@ class ManagerTests(unittest.TestCase):
             self.m.set_queue_settings({"Night": {"start": "22:00", "end": "06:00"}})
             item = self._add(1, "Night")
             self.assertEqual(self.started, [])
-        self.m._try_start_next()
+        with patch("core.queue_manager.queue_window_open", return_value=True):     # not the real clock
+            self.m._try_start_next()
         self.assertEqual(self.started, [item])
 
     def test_move_an_item_to_another_queue_and_summary(self):

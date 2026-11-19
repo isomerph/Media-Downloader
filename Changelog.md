@@ -121,6 +121,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+- **Site logins for plain files.** Settings > Authentication > "Manage site logins..." saves a username and password for a site (`files.example.com`, or `*.example.com` for every subdomain). Plain-file downloads, size checks, the site grabber and mirrors then sign in with HTTP Basic, and only for the site the login is saved for (never after a redirect to another host). A link written as `https://user:pass@host/file.zip` works too: the app moves the login into the store and strips it from the address, so it never lands in the queue, history or settings backups. Passwords are encrypted for your Windows account (the Windows Data Protection API); on other systems they are only obscured and the file is readable by its owner alone. yt-dlp jobs also get the saved username and password for sites whose extractor logs in. Digest and NTLM sign-in are not supported and show as a 401 error.
+- **Download properties.** Right-click a queued, paused, failed or cancelled download > "Properties..." to change its address (paste a fresh link when the old one expired: what was already downloaded is kept when the new address serves the same file), referer, user agent, speed limit, number of connections, and the site login. Saving restarts the download. Running and finished downloads can't be edited; pause or cancel first.
+
 - **Site grabber.** URL tools > "Grab links from a page..." reads a web page and lists every file it links to (name, type icon, size, address). Filter by type (disc image, archive, installer, document, video, audio, image), by extension, by "must match" and "must not match" patterns, or to this site only; "Get sizes" asks each server for the file size; tick the files you want and they go into the link box like pasted links. It reads the page once and does not follow links to other pages, and pages that build their links with JavaScript may show none. It uses the proxy, user agent, referer and custom headers from Advanced options (cookies and authorization headers are not sent to the page you scan).
 
 - **Numbered batch links.** Write `https://host/img[001-100].jpg` in the link box and the app adds all 100 links. Supports zero padding (`[001-100]`), letters (`[a-e]`), steps (`[1-99:2]`), lists (`[zip,rar]`) and several groups in one link. IPv6 addresses such as `http://[::1]/` are left alone. A pattern is capped at 2,000 links.
@@ -583,6 +586,10 @@ persisted file mean "no override" rather than "unlimited".
 ---
 
 ## 🛠️ Fixed
+
+### 🧪 A test that depended on the time of day
+
+- ✅ `test_closed_window_holds_and_open_window_runs` in `test_named_queues.py` read the real clock for its queue window (22:00 to 06:00), so it failed between 06:00 and 22:00. It now fixes the window as open.
 
 ### 🧲 Torrent General tab
 

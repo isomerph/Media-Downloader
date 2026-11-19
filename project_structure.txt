@@ -45,6 +45,7 @@
 |   |   +-- base.py
 |   |   +-- grabber.py
 |   |   +-- integration.py
+|   |   +-- logins.py
 |   |   +-- media.py
 |   |   +-- queue_manager.py
 |   |   +-- services.py
@@ -55,6 +56,7 @@
 |   |   +-- grabber.py
 |   |   +-- kit.py
 |   |   +-- lists.py
+|   |   +-- logins.py
 |   |   +-- main.py
 |   |   +-- main_parts.py
 |   |   +-- panels.py
@@ -91,6 +93,8 @@
 |   +-- test_grabber.py
 |   +-- test_grabber_ui.py
 |   +-- test_link_patterns_and_probe.py
+|   +-- test_logins.py
+|   +-- test_logins_ui.py
 |   +-- test_status_widgets_and_dynamic_colour.py
 |   +-- test_torrent_api.py
 |   +-- test_torrent_engine.py
