@@ -91,6 +91,35 @@ class QueueTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.status(item_id) in ("Done", "Completed", "Finished")))
         self.assertEqual(self.manager.get_item(item_id)["verification_status"], "skipped")
 
+    def test_media_operations_never_touch_a_plain_file(self):
+        """Audio/video rules, remux, conversion and media verification must leave a zip or iso alone."""
+        from unittest.mock import patch
+        from core import media
+        rules = [
+            {"name": "any", "kind": "any", "action": "convert_audio"},
+            {"name": "audio", "kind": "audio", "action": "convert_audio"},
+            {"name": "video", "kind": "video", "action": "remux"},
+        ]
+        self.manager.set_post_download_rules_provider(lambda: rules)
+        s = self.serve()
+        with patch.object(media, "_apply_one", side_effect=AssertionError("a media rule ran on a plain file")) as applied, \
+                patch("core.queue_manager._verify_downloaded_media",
+                      side_effect=AssertionError("media verification ran on a plain file")) as verified:
+            item_id = self.add(s.url)
+            self.assertTrue(wait_for(lambda: self.status(item_id) in ("Done", "Completed", "Finished")),
+                            self.status(item_id))
+            time.sleep(0.3)
+            applied.assert_not_called()
+            verified.assert_not_called()
+        item = self.manager.get_item(item_id)
+        self.assertEqual(Path(item["file_path"]).read_bytes(), DATA)
+
+    def test_rule_kinds_never_match_archives_or_disc_images(self):
+        from core.media import rule_matches
+        for name in ("a.zip", "b.iso", "c.exe", "d.pdf"):
+            for kind in ("any", "audio", "video"):
+                self.assertFalse(rule_matches({"kind": kind}, name, actual_kind=None), (name, kind))
+
     def test_wrong_checksum_fails_the_item(self):
         s = self.serve()
         item_id = self.add(s.url, direct_sha256="0" * 64, ratelimit=0)

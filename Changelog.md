@@ -121,7 +121,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
-- **Plain files get their own look.** A link to a zip, ISO, installer or document is recognised by type. When every link is a plain file the window hides the video and audio choices (Download as, profile, quality picker, Quick preset, and the Format, Audio, Subtitles, Metadata and Processing tabs) and says "Saved as it is: Disc image · 4.7 GB". Adding a video link brings them back. The link card and the queue card show a type icon (a disc for ISO images, a zipped folder for archives, and stock icons for programs, documents, torrents and the rest) where a video would have a thumbnail.
+- **Plain files get their own look.** A link to a zip, ISO, installer or document is recognised by type. When every link is a plain file the window hides the video and audio choices (Download as, profile, quality picker, Quick preset, and the Format, Audio, Subtitles, Metadata and Processing tabs) and says "Saved as it is: Disc image · 4.7 GB". Adding a video link brings them back. The link card and the queue card show a type icon (a disc for ISO images, a zipped folder for archives, and stock icons for programs, documents, torrents and the rest) where a video would have a thumbnail. Tests now prove that audio and video rules and media verification never run on a plain file.
 
 ### 🧲 Torrents page and settings (stage 3 of 3)
 
