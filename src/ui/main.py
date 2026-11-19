@@ -1157,6 +1157,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             tr("Search sites...", "MainWindow"),
             self._open_search_sites_dialog,
         )
+        tools_menu.addAction(
+            tr("Grab links from a page...", "MainWindow"),
+            self._open_site_grabber,
+        )
         tools_menu.addSeparator()
         tools_menu.addAction(tr("Clear all links", "MainWindow"), self._clear_urls)
         self._url_tools_btn.setMenu(tools_menu)

@@ -49,7 +49,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 29 | Docker image and web console | P2 | M-L | ⬜ | Headless core done |
 | 30 | Detect files behind addresses with no extension (headers) | P1 | S | ✅ | `probe_file_link`/`check_link_smart`: when yt-dlp has no extractor, one HEAD request (Content-Disposition, Content-Type) decides. Window only; the API and CLI still route by extension |
 | 31 | Numbered batch links (`img[001-100].jpg`, letters, steps, lists) | P1 | S | ✅ | `expand_url_pattern`, applied wherever links are read from text; capped at 2,000 per pattern |
-| 32 | Site grabber: list every file link on a page, filter, pick | P1 | M | ⬜ | IDM Site Grabber, JDownloader LinkGrabber, FDM Site Explorer. Filters by extension, size, regex; depth 1 first |
+| 32 | Site grabber: list every file link on a page, filter, pick | P1 | M | ✅ | `core/grabber.py`, `ui/grabber.py`. Depth 1 only. Not yet: following links to sub-pages, pages built by JavaScript, an API/CLI route, cookies from the browser |
 | 33 | Virus scan after download (Windows Defender, or any scanner command) | P1 | S | ⬜ | IDM does this; today only a free-form command can |
 | 34 | Per-download properties: change address, referer, cookies, login, speed limit, connections; refresh an expired link | P1 | M | ⬜ | IDM "Refresh download address", JDownloader per-link settings |
 | 35 | Site logins for plain files (HTTP basic/digest, saved per site) | P1 | S-M | ⬜ | To confirm what works today |
@@ -95,7 +95,7 @@ Skipped on request: other languages (item 9) and code signing (part of item 5).
 Ranked by value for effort (the item numbers are in the table above):
 
 1. 30 and 31, done. They make the file-type work complete and match IDM's batch downloads.
-2. 32 Site grabber: the biggest everyday gap, the way people collect many files from one page.
+2. 32 Site grabber, done: the biggest everyday gap, the way people collect many files from one page.
 3. 34 and 35 Per-download properties and site logins: expired links and password-protected servers are the common reasons a download fails in the other tools.
 4. 33 Virus scan after download.
 5. 36 Archives: multi-part and password archives.
@@ -105,7 +105,7 @@ Ranked by value for effort (the item numbers are in the table above):
 
 ## Log
 
-- 2026-11-19: items 30 and 31 shipped; gap analysis added above.
+- 2026-11-19: item 32 (site grabber) shipped; items 30 and 31 shipped; gap analysis added above.
 - 2026-11-19: file-type detection for plain downloads: video/audio menus hidden when every link is a file, type icons instead of thumbnails (link card and queue card). Not yet detected: files behind links with no extension (a download page that serves a zip).
 - 2026-11-15: item 4 stage 2: direct files run as queue items; the link router and job builder send plain-file links to the engine. Item 6 corrected: shutdown/sleep on finish already existed.
 - 2026-11-15: item 4 stage 1: the direct-file transfer engine is in and tested; it is not connected to the queue yet.

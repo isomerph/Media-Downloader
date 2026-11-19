@@ -121,6 +121,8 @@ loosely: practical releases use date-based versions in the pattern
 
 ## ✨ Added
 
+- **Site grabber.** URL tools > "Grab links from a page..." reads a web page and lists every file it links to (name, type icon, size, address). Filter by type (disc image, archive, installer, document, video, audio, image), by extension, by "must match" and "must not match" patterns, or to this site only; "Get sizes" asks each server for the file size; tick the files you want and they go into the link box like pasted links. It reads the page once and does not follow links to other pages, and pages that build their links with JavaScript may show none. It uses the proxy, user agent, referer and custom headers from Advanced options (cookies and authorization headers are not sent to the page you scan).
+
 - **Numbered batch links.** Write `https://host/img[001-100].jpg` in the link box and the app adds all 100 links. Supports zero padding (`[001-100]`), letters (`[a-e]`), steps (`[1-99:2]`), lists (`[zip,rar]`) and several groups in one link. IPv6 addresses such as `http://[::1]/` are left alone. A pattern is capped at 2,000 links.
 - **Files behind addresses with no extension.** When yt-dlp has no extractor for a link, the app asks the server what it sends (Content-Disposition and Content-Type). A `download?id=7` link that serves a zip now gets the file treatment (type icon, no video options). Pages, JSON, audio and video are left to yt-dlp. The API and command line still decide by extension.
 

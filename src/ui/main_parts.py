@@ -4166,6 +4166,31 @@ class DownloaderWindowParts(UpdateCheckMixin):
             self.url_text.setPlainText("\n".join(kept))
         return True
 
+    def _open_site_grabber(self, start_url: str = "") -> None:
+        """List the files a web page links to; the ticked ones go into the link box like pasted links."""
+        from grabber import SiteGrabberDialog
+        from core.utils import parse_custom_headers
+        panel = self.options_panel
+        headers = {}
+        if panel.user_agent():
+            headers["User-Agent"] = panel.user_agent()
+        if panel.referer():
+            headers["Referer"] = panel.referer()
+        headers.update({k: v for k, v in parse_custom_headers(panel.custom_headers()).items()
+                        if k.lower() not in ("cookie", "authorization")})
+        if not start_url:
+            existing = self._extract_url_candidates(self.url_text.toPlainText())
+            start_url = existing[0] if len(existing) == 1 else ""
+        dialog = SiteGrabberDialog(start_url, {"proxy": panel.proxy(), "http_headers": headers}, self)
+        try:
+            if dialog.exec() and dialog.selected_urls():
+                current = self.url_text.toPlainText().rstrip()
+                added = "\n".join(dialog.selected_urls())
+                self.url_text.setPlainText((current + "\n" if current else "") + added)
+                self.log(f"Site grabber: added {len(dialog.selected_urls())} link(s) from {dialog.url_edit.text()}")
+        finally:
+            dialog.deleteLater()
+
     def _send_torrent_links(self) -> None:
         """Open the Add torrents dialog with the pasted magnet / .torrent links; remove them from the box once added."""
         from core import torrent as torrent_core

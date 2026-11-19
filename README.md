@@ -345,6 +345,8 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `ui/panels.py` | options panel, playlist page, video tab, command palette |
 | `core/torrent.py` | BitTorrent engine on libtorrent (no Qt): torrents, settings table, torrent creation, fast-resume |
 | `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
+| `core/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
+| `ui/grabber.py` | Site grabber dialog |
 | `ui/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
 
 ## 🗺️ Roadmap

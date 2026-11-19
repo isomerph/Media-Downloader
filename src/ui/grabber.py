@@ -1,0 +1,328 @@
+"""Site grabber dialog: scan a web page, filter its links, tick the files, send them to the link box."""
+from __future__ import annotations
+
+import threading
+from typing import Dict, List, Optional
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
+)
+
+import kit as ui_kit
+from core import grabber as G
+from core.base import tr
+from core.utils import FILE_KIND_LABELS, format_size
+
+SORT_ROLE = Qt.UserRole + 5
+
+
+class _SortItem(QTableWidgetItem):
+    """Sorts by its SORT_ROLE value (a size in bytes, say) instead of by its text."""
+
+    def __lt__(self, other) -> bool:
+        mine, theirs = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if mine is not None and theirs is not None:
+            return mine < theirs
+        return super().__lt__(other)
+
+
+class SiteGrabberDialog(QDialog):
+    scanned = Signal(object, str)           # (links or None, error text)
+    size_found = Signal(str, object)        # (address, size)
+
+    def __init__(self, start_url: str = "", options: Optional[dict] = None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Grab links from a page", "SiteGrabber"))
+        self.resize(980, 640)
+        self._options = dict(options or {})
+        self._links: List[G.GrabbedLink] = []
+        self._shown: List[G.GrabbedLink] = []
+        self._checked: set = set()
+        self._kind_boxes: Dict[str, QCheckBox] = {}
+        self._stop = threading.Event()
+        self._scanning = False
+        self._rebuilding = False
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(tr(
+            "Enter a web page. The files it links to are listed below; tick the ones you want. "
+            "Links to other pages are not followed, and pages that build their links with JavaScript may show none.",
+            "SiteGrabber")))
+        top = QHBoxLayout()
+        self.url_edit = QLineEdit(start_url)
+        self.url_edit.setPlaceholderText("https://example.com/downloads/")
+        self.url_edit.setAccessibleName(tr("Page address", "SiteGrabber"))
+        self.url_edit.returnPressed.connect(self.scan)
+        top.addWidget(self.url_edit, 1)
+        self.scan_btn = QPushButton(tr("Scan page", "SiteGrabber"))
+        self.scan_btn.setProperty("variant", "tonal")
+        self.scan_btn.clicked.connect(self.scan)
+        top.addWidget(self.scan_btn)
+        layout.addLayout(top)
+
+        self.kinds_row = QHBoxLayout()
+        self.kinds_row.addWidget(QLabel(tr("Show:", "SiteGrabber")))
+        self.kinds_row.addStretch(1)
+        layout.addLayout(self.kinds_row)
+
+        filters = QHBoxLayout()
+        self.ext_edit = QLineEdit()
+        self.ext_edit.setPlaceholderText(tr("Extensions, e.g. zip, pdf", "SiteGrabber"))
+        self.ext_edit.setAccessibleName(tr("File extensions to show", "SiteGrabber"))
+        self.include_edit = QLineEdit()
+        self.include_edit.setPlaceholderText(tr("Must match (regular expression)", "SiteGrabber"))
+        self.include_edit.setAccessibleName(tr("Address or text must match", "SiteGrabber"))
+        self.exclude_edit = QLineEdit()
+        self.exclude_edit.setPlaceholderText(tr("Must not match", "SiteGrabber"))
+        self.exclude_edit.setAccessibleName(tr("Address or text must not match", "SiteGrabber"))
+        self.same_host_check = QCheckBox(tr("This site only", "SiteGrabber"))
+        self.pages_check = QCheckBox(tr("Include links to pages", "SiteGrabber"))
+        for widget in (self.ext_edit, self.include_edit, self.exclude_edit):
+            widget.textChanged.connect(self._schedule_refresh)
+            filters.addWidget(widget, 1)
+        for box in (self.same_host_check, self.pages_check):
+            box.toggled.connect(self._schedule_refresh)
+            filters.addWidget(box)
+        layout.addLayout(filters)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([
+            tr("File", "SiteGrabber"), tr("Type", "SiteGrabber"), tr("Size", "SiteGrabber"),
+            tr("Address", "SiteGrabber")])
+        self.table.setAccessibleName(tr("Links found on the page", "SiteGrabber"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSortingEnabled(True)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.table, 1)
+
+        bottom = QHBoxLayout()
+        self.all_btn = QPushButton(tr("Tick all shown", "SiteGrabber"))
+        self.all_btn.clicked.connect(lambda: self._tick_shown(True))
+        self.none_btn = QPushButton(tr("Untick all", "SiteGrabber"))
+        self.none_btn.clicked.connect(self._untick_all)
+        self.sizes_btn = QPushButton(tr("Get sizes", "SiteGrabber"))
+        self.sizes_btn.setToolTip(tr("Ask each server how big its file is (up to 300 files).", "SiteGrabber"))
+        self.sizes_btn.clicked.connect(self.fetch_sizes)
+        for button in (self.all_btn, self.none_btn, self.sizes_btn):
+            button.setProperty("variant", "text")
+            bottom.addWidget(button)
+        self.status_label = QLabel("")
+        self.status_label.setProperty("role", "muted")
+        bottom.addWidget(self.status_label, 1)
+        self.add_btn = QPushButton(tr("Add ticked links", "SiteGrabber"))
+        self.add_btn.setProperty("variant", "primary")
+        self.add_btn.setEnabled(False)
+        self.add_btn.clicked.connect(self.accept)
+        cancel = QPushButton(tr("Cancel", "SiteGrabber"))
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        bottom.addWidget(self.add_btn)
+        layout.addLayout(bottom)
+
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(150)
+        self._refresh_timer.timeout.connect(self._refresh)
+        self.scanned.connect(self._on_scanned)
+        self.size_found.connect(self._on_size)
+        self._set_status(tr("Enter an address and press Scan.", "SiteGrabber"))
+
+    # ----- scanning ------------------------------------------------------
+
+    def scan(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url or self._scanning:
+            return
+        if "://" not in url:
+            url = "https://" + url
+            self.url_edit.setText(url)
+        self._scanning = True
+        self.scan_btn.setEnabled(False)
+        self._set_status(tr("Reading the page...", "SiteGrabber"))
+        options = dict(self._options)
+
+        def work():
+            try:
+                links = G.grab_page(url, options)
+                if not self._stop.is_set():
+                    self.scanned.emit(links, "")
+            except G.GrabError as exc:
+                if not self._stop.is_set():
+                    self.scanned.emit(None, str(exc))
+            except Exception as exc:  # noqa: BLE001
+                if not self._stop.is_set():
+                    self.scanned.emit(None, str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_scanned(self, links, error: str) -> None:
+        self._scanning = False
+        self.scan_btn.setEnabled(True)
+        if links is None:
+            self._links = []
+            self._checked.clear()
+            self._rebuild_kind_boxes()
+            self._refresh()
+            self._set_status(error or tr("Nothing was found.", "SiteGrabber"))
+            return
+        self._links = links
+        self._checked.clear()
+        self._rebuild_kind_boxes()
+        self._refresh()
+        if not links:
+            self._set_status(tr("The page has no links. If it builds its links with JavaScript, they can't be read here.",
+                                "SiteGrabber"))
+
+    def _rebuild_kind_boxes(self) -> None:
+        while self.kinds_row.count() > 2:
+            item = self.kinds_row.takeAt(1)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._kind_boxes.clear()
+        counts = G.kind_counts(self._links)
+        for kind, count in counts.items():
+            if kind == "page":
+                continue
+            label = tr(FILE_KIND_LABELS.get(kind, kind), "SiteGrabber")
+            box = QCheckBox(f"{label} ({count})")
+            box.setChecked(True)
+            box.toggled.connect(self._schedule_refresh)
+            self._kind_boxes[kind] = box
+            self.kinds_row.insertWidget(self.kinds_row.count() - 1, box)
+
+    # ----- filtering and the table ----------------------------------------
+
+    def _schedule_refresh(self, *_args) -> None:
+        self._refresh_timer.start()
+
+    def _current_kinds(self) -> List[str]:
+        kinds = [kind for kind, box in self._kind_boxes.items() if box.isChecked()]
+        if self.pages_check.isChecked():
+            kinds.append("page")
+        return kinds
+
+    def _refresh(self) -> None:
+        try:
+            shown = G.filter_links(
+                self._links, kinds=self._current_kinds() or ["__none__"], extensions=self.ext_edit.text(),
+                include=self.include_edit.text(), exclude=self.exclude_edit.text(),
+                same_host_only=self.same_host_check.isChecked(), files_only=not self.pages_check.isChecked())
+        except G.GrabError as exc:
+            self._set_status(str(exc))
+            return
+        self._shown = shown
+        self._rebuilding = True
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(shown))
+        dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        for row, link in enumerate(shown):
+            name = _SortItem(link.name)
+            name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            name.setCheckState(Qt.Checked if link.url in self._checked else Qt.Unchecked)
+            name.setData(Qt.UserRole, link.url)
+            name.setData(SORT_ROLE, link.name.lower())
+            name.setToolTip(link.text or link.name)
+            icon_kind = link.kind if link.kind != "page" else "other"
+            name.setIcon(QIcon(ui_kit.file_kind_pixmap(icon_kind, 28, 20, dpr)))
+            self.table.setItem(row, 0, name)
+            kind_text = tr("Page", "SiteGrabber") if link.kind == "page" else tr(FILE_KIND_LABELS.get(link.kind, "File"), "SiteGrabber")
+            self.table.setItem(row, 1, _SortItem(kind_text))
+            size = _SortItem(format_size(link.size) if link.size else "")
+            size.setData(SORT_ROLE, link.size if link.size else -1)
+            size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(row, 2, size)
+            self.table.setItem(row, 3, _SortItem(link.url))
+        self.table.setIconSize(QSize(28, 20))
+        self.table.setSortingEnabled(True)
+        self._rebuilding = False
+        self._update_status()
+
+    def _row_for(self, url: str) -> int:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.data(Qt.UserRole) == url:
+                return row
+        return -1
+
+    def _on_item_changed(self, item) -> None:
+        if self._rebuilding or item.column() != 0:
+            return
+        url = item.data(Qt.UserRole)
+        if item.checkState() == Qt.Checked:
+            self._checked.add(url)
+        else:
+            self._checked.discard(url)
+        self._update_status()
+
+    def _tick_shown(self, on: bool) -> None:
+        self._rebuilding = True
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            item.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            (self._checked.add if on else self._checked.discard)(item.data(Qt.UserRole))
+        self._rebuilding = False
+        self._update_status()
+
+    def _untick_all(self) -> None:
+        self._checked.clear()
+        self._tick_shown(False)
+
+    def selected_urls(self) -> List[str]:
+        """The ticked addresses in page order (including ones hidden by a filter since they were ticked)."""
+        return [link.url for link in self._links if link.url in self._checked]
+
+    def _update_status(self) -> None:
+        ticked = len(self.selected_urls())
+        self.add_btn.setEnabled(ticked > 0)
+        self.add_btn.setText(tr("Add {count} link(s)", "SiteGrabber").format(count=ticked) if ticked
+                             else tr("Add ticked links", "SiteGrabber"))
+        if self._links:
+            self._set_status(tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
+                shown=len(self._shown), total=len(self._links), ticked=ticked))
+
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+
+    # ----- sizes ---------------------------------------------------------
+
+    def fetch_sizes(self) -> None:
+        targets = [l for l in self._shown if l.kind != "page" and l.size is None]
+        if not targets:
+            return
+        self.sizes_btn.setEnabled(False)
+        options = dict(self._options)
+        stop = self._stop
+
+        def work():
+            G.probe_sizes(targets, options, on_each=lambda l: stop.is_set() or self.size_found.emit(l.url, l.size),
+                          should_stop=stop.is_set)
+            if not stop.is_set():
+                self.size_found.emit("", None)          # all done
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_size(self, url: str, size) -> None:
+        if not url:
+            self.sizes_btn.setEnabled(True)
+            return
+        row = self._row_for(url)
+        if row >= 0:
+            item = self.table.item(row, 2)
+            if item is not None and size:
+                item.setText(format_size(size))
+                item.setData(SORT_ROLE, size)
+
+    # ----- closing -------------------------------------------------------
+
+    def done(self, result: int) -> None:
+        self._stop.set()
+        super().done(result)
