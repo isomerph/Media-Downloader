@@ -180,6 +180,7 @@ SETTING_UI: Dict[str, tuple] = {
     "skip_slow_torrents": ("BitTorrent", "Slow torrents do not count towards these limits", "", ""),
     "slow_download_rate": ("BitTorrent", "A download slower than this is slow", "", " KiB/s"),
     "slow_upload_rate": ("BitTorrent", "An upload slower than this is slow", "", " KiB/s"),
+    "stop_when_complete": ("BitTorrent", "Stop as soon as a download finishes", "No seeding afterwards. Torrents that only seed (ones you created) are not affected. A torrent can override this in its Options tab.", ""),
     "ratio_limit_enabled": ("BitTorrent", "Stop seeding at a share ratio", "", ""),
     "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by the torrent's size.", ""),
     "seed_time_limit_enabled": ("BitTorrent", "Stop seeding after a time", "", ""),
@@ -922,12 +923,14 @@ class TorrentsPage(QWidget):
         self.opt_label.setAccessibleName(tr("Label", "Torrents"))
         self.opt_seq = QCheckBox(tr("Download in order", "Torrents"))
         self.opt_super = QCheckBox(tr("Super seeding", "Torrents"))
+        self.opt_stop_done = QCheckBox(tr("Stop as soon as it finishes (do not seed)", "Torrents"))
         form.addRow(tr("Download limit", "Torrents"), self.opt_down)
         form.addRow(tr("Upload limit", "Torrents"), self.opt_up)
         form.addRow(tr("Connections", "Torrents"), self.opt_conn)
         form.addRow(tr("Stop seeding at ratio", "Torrents"), self.opt_ratio)
         form.addRow(tr("Stop seeding after", "Torrents"), self.opt_minutes)
         form.addRow(tr("Label", "Torrents"), self.opt_label)
+        form.addRow("", self.opt_stop_done)
         form.addRow("", self.opt_seq)
         form.addRow("", self.opt_super)
         row = QHBoxLayout()
@@ -1223,6 +1226,7 @@ class TorrentsPage(QWidget):
             self.opt_up.setValue(max(0, d["upload_limit"]) // 1024)
             self.opt_conn.setValue(max(0, d.get("max_connections", 0)) if d.get("max_connections", 0) > 0 else 0)
             self.opt_ratio.setValue(float(d["ratio_limit"]))
+            self.opt_stop_done.setChecked(float(d["ratio_limit"]) == 0.0)
             self.opt_minutes.setValue(int(d["seed_time_limit"]))
             self.opt_label.setText(d["label"])
             self.opt_seq.setChecked(d["sequential"])
@@ -1296,7 +1300,7 @@ class TorrentsPage(QWidget):
         try:
             engine.set_limits(ident, download_kib=self.opt_down.value(), upload_kib=self.opt_up.value(),
                               max_connections=self.opt_conn.value())
-            engine.set_seeding_rules(ident, ratio=self.opt_ratio.value() if self.opt_ratio.value() > -2 else T.USE_GLOBAL,
+            engine.set_seeding_rules(ident, ratio=0.0 if self.opt_stop_done.isChecked() else (self.opt_ratio.value() if self.opt_ratio.value() > 0 or self.opt_ratio.value() == -1 else T.USE_GLOBAL),
                                      minutes=self.opt_minutes.value())
             engine.set_label(ident, self.opt_label.text())
             engine.set_sequential(ident, self.opt_seq.isChecked())

@@ -259,6 +259,31 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(row["state"], "Paused")
         self.assertTrue(any(ev["type"] == "limit_pause" for ev in e.events()))
 
+    def test_stop_when_complete_stops_downloads_but_not_pure_seeds(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech", stop_when_complete=True)
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        row = wait_for([leech, seed], ident, {"Paused"}, timeout=40.0, engine=leech)
+        self.assertEqual(row["progress"], 100.0)
+        self.assertTrue(any(ev["type"] == "limit_pause" and "Finished" in str(ev) for ev in leech.events()))
+        # a torrent that was only ever seeded is left alone
+        solo = self.engine("solo", stop_when_complete=True)
+        sid = solo.add(str(self.torrent), str(self.src.parent))
+        wait_for([solo], sid, {"Seeding", "Completed"}, engine=solo)
+        time.sleep(2.5)
+        self.assertNotEqual(next(t for t in solo.torrents() if t["id"] == sid)["state"], "Paused")
+
+    def test_a_torrent_can_override_stop_when_complete(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech", stop_when_complete=True)
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.set_seeding_rules(ident, ratio=-1)
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        time.sleep(2.5)
+        self.assertNotEqual(next(t for t in leech.torrents() if t["id"] == ident)["state"], "Paused")
+
     def test_remove_with_and_without_files(self):
         seed, sid = self.seeder()
         leech = self.engine("leech")

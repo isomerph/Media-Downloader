@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Torrents: stop when finished
+- ✨ New setting "Stop as soon as a download finishes" (BitTorrent page): finished downloads are paused (or removed, per "When a seeding limit is reached") instead of seeding. Torrents that were only ever seeded, such as ones you created, are not affected.
+- ✨ Per-torrent override on the Options tab: "Stop as soon as it finishes (do not seed)". A ratio of -1 keeps one torrent seeding when the global setting is on.
+
 ### Web console and Docker
 - ✨ The API now serves a browser console at `/`: sign in with the API token (kept in the tab only), add links of any kind, watch progress, pause, resume, cancel, retry or remove, and control the whole queue. It uses the same `/v1` API; the page holds no data and a strict Content-Security-Policy allows only its own script and style.
 - ✨ `serve` options for running beyond one computer: `--host` / `MDU_HOST`, `--allowed-host` / `MDU_ALLOWED_HOSTS` (the names you open it by, `*` for any), `--download-dir` / `MDU_DOWNLOAD_DIR`, `MDU_API_TOKEN` (16+ characters). Default stays 127.0.0.1 only; the Host check and token still apply, and same-origin browser requests are accepted while other origins are not.

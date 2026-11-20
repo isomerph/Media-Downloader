@@ -105,6 +105,8 @@ Ranked by value for effort (the item numbers are in the table above):
 
 ## Log
 
+- 2026-11-20: torrents can stop as soon as they finish (global setting and per-torrent option); item 36 archives, items 24/25 FTP and Metalink, items 15/29 web console and Docker files shipped.
+
 - 2026-11-19: items 34 and 35 shipped; item 32 (site grabber) shipped; items 30 and 31 shipped; gap analysis added above.
 - 2026-11-19: file-type detection for plain downloads: video/audio menus hidden when every link is a file, type icons instead of thumbnails (link card and queue card). Not yet detected: files behind links with no extension (a download page that serves a zip).
 - 2026-11-15: item 4 stage 2: direct files run as queue items; the link router and job builder send plain-file links to the engine. Item 6 corrected: shutdown/sleep on finish already existed.

@@ -112,6 +112,7 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("skip_slow_torrents", False, "bool", None, None),      # slow torrents do not count towards the active limits
     ("slow_download_rate", 2, "int", 0, 10_000_000),
     ("slow_upload_rate", 2, "int", 0, 10_000_000),
+    ("stop_when_complete", False, "bool", None, None),       # stop seeding as soon as a download finishes
     ("ratio_limit_enabled", False, "bool", None, None),
     ("ratio_limit", 2.0, "float", 0.0, 10000.0),
     ("seed_time_limit_enabled", False, "bool", None, None),
@@ -1081,13 +1082,15 @@ class TorrentEngine:
             ratio_limit = meta.get("ratio_limit", USE_GLOBAL)
             if ratio_limit == USE_GLOBAL:
                 ratio_limit = s["ratio_limit"] if s["ratio_limit_enabled"] else UNLIMITED
+                if s["stop_when_complete"] and st.all_time_download > 0:   # not for a torrent that was only ever seeded
+                    ratio_limit = 0.0
             time_limit = meta.get("seed_time_limit", USE_GLOBAL)
             if time_limit == USE_GLOBAL:
                 time_limit = s["seed_time_limit"] if s["seed_time_limit_enabled"] else UNLIMITED
             ratio = (st.all_time_upload / st.total_wanted) if st.total_wanted else 0.0
             reason = ""
             if ratio_limit >= 0 and ratio >= ratio_limit:
-                reason = f"Reached the share ratio limit ({ratio_limit:g})"
+                reason = "Finished downloading" if ratio_limit == 0 else f"Reached the share ratio limit ({ratio_limit:g})"
             elif time_limit >= 0 and _secs(st.seeding_duration) >= time_limit * 60:
                 reason = f"Reached the seeding time limit ({time_limit} min)"
             if reason:
