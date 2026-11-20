@@ -1,0 +1,12 @@
+services:
+  mdu:
+    build: .
+    ports:
+      - "127.0.0.1:8765:8765"        # change to "8765:8765" only behind HTTPS or on a trusted network
+    environment:
+      MDU_API_TOKEN: "change-me-to-a-long-random-value"
+      MDU_ALLOWED_HOSTS: "localhost,127.0.0.1"   # add the name or IP you open it by, for example nas.lan
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    restart: unless-stopped

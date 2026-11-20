@@ -107,18 +107,20 @@ class ApiService:
     """Pure request -> (status, payload) logic, so it can be tested without sockets."""
 
     def __init__(self, backend: ApiBackend, token: str, invoke: Optional[Callable] = None,
-                 allowed_origins: Iterable[str] = ()):
+                 allowed_origins: Iterable[str] = (), allowed_hosts: Iterable[str] = ()):
         self.backend, self.token = backend, token
+        self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
         self.invoke = invoke or (lambda fn: fn())
         self.allowed_origins = set(allowed_origins)
 
     # ---- security ------------------------------------------------------------------------------------
     def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> None:
         host = _host_only(headers.get("host") or "")
-        if host not in LOOPBACK_HOSTS:
+        if host not in LOOPBACK_HOSTS and host not in self.allowed_hosts and "*" not in self.allowed_hosts:
             raise ApiError(403, "Host not allowed")
         origin = headers.get("origin")
-        if origin and origin not in self.allowed_origins:
+        same_origin = bool(origin) and urlparse(origin).netloc.lower() == (headers.get("host") or "").strip().lower()
+        if origin and origin not in self.allowed_origins and not same_origin:
             raise ApiError(403, "Origin not allowed")
         if needs_auth:
             sent = headers.get("authorization") or ""
@@ -354,14 +356,35 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self): self._run("GET")        # noqa: E704,N802
+    def do_GET(self):                         # noqa: N802
+        if self.path.split("?", 1)[0] in ("/", "/console"):
+            return self._console()
+        self._run("GET")
+
+    def _console(self) -> None:
+        """The browser console page: static, holds no data, checked against the same Host rules as the API."""
+        from core.webconsole import CSP, PAGE
+        try:
+            self.service.check_headers({k.lower(): v for k, v in self.headers.items()}, needs_auth=False)
+        except ApiError as exc:
+            return self._send(exc.status, {"error": exc.message})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(PAGE)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(PAGE)
+
     def do_POST(self): self._run("POST")      # noqa: E704,N802
     def do_DELETE(self): self._run("DELETE")  # noqa: E704,N802
 
 
 class ApiServer:
-    def __init__(self, service: ApiService, port: int = DEFAULT_PORT):
-        self.service, self.port = service, port
+    def __init__(self, service: ApiService, port: int = DEFAULT_PORT, host: str = "127.0.0.1"):
+        self.service, self.port, self.host = service, port, host
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -374,12 +397,12 @@ class ApiServer:
         if self._httpd:
             return self.port
         handler = type("Handler", (_Handler,), {"service": self.service})
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", self.port), handler)
+        self._httpd = ThreadingHTTPServer((self.host, self.port), handler)
         self._httpd.daemon_threads = True
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="mdu-api", daemon=True)
         self._thread.start()
-        LOG.info("Local API listening on 127.0.0.1:%s", self.port)
+        LOG.info("API listening on %s:%s", self.host, self.port)
         return self.port
 
     def stop(self) -> None:
@@ -1085,7 +1108,15 @@ def serve_main(argv: list) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="mdu serve", description="Media Downloader Ultra - headless API server")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--host", default=os.environ.get("MDU_HOST", "127.0.0.1"),
+                    help="address to listen on (default 127.0.0.1; 0.0.0.0 for Docker or a LAN)")
+    ap.add_argument("--allowed-host", action="append", default=[],
+                    help="a Host name the API accepts besides localhost (repeatable; env MDU_ALLOWED_HOSTS, "
+                         "comma separated; * accepts any)")
+    ap.add_argument("--download-dir", default=os.environ.get("MDU_DOWNLOAD_DIR", ""),
+                    help="default save folder for added links (env MDU_DOWNLOAD_DIR)")
     args = ap.parse_args(argv)
+    allowed_hosts = list(args.allowed_host) + [h for h in os.environ.get("MDU_ALLOWED_HOSTS", "").split(",") if h.strip()]
     from core.base import append_history, configure_logging, load_history
     from core.queue_manager import HeadlessCore
     from core import services as library
@@ -1099,16 +1130,24 @@ def serve_main(argv: list) -> int:
             return core.manager
 
         def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None):
-            return core.add_urls(urls, folder, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors)
+            return core.add_urls(urls, folder or args.download_dir or None, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]
             return [{k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")} for e in rows]
 
-    token = load_or_create_token(default_token_path())
-    server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call), args.port)
+    token = os.environ.get("MDU_API_TOKEN", "").strip()
+    if token and len(token) < 16:
+        print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
+        return 2
+    token = token or load_or_create_token(default_token_path())
+    server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call, allowed_hosts=allowed_hosts),
+                       args.port, args.host)
     port = server.start()
-    print(f"mdu: API on http://127.0.0.1:{port}  token file: {default_token_path()}", file=sys.stderr)
+    print(f"mdu: API and web console on http://{args.host}:{port}/  token file: {default_token_path()}", file=sys.stderr)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("mdu: listening beyond this computer over plain HTTP. Put it behind HTTPS (a reverse proxy) "
+              "before exposing it to the internet.", file=sys.stderr)
     try:
         while True:
             time.sleep(3600)

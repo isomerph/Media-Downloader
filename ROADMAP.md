@@ -35,7 +35,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_browser_extension.py` |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
-| 15 | Web UI on the API | P2 | L | ⬜ | |
+| 15 | Web UI on the API | P2 | L | 🟡 | Console done (add, list, progress, pause/resume/cancel/retry/remove, queue controls). Left: history, torrent details, settings pages, HTTPS |
 | 16 | BitTorrent via a library | P1 | XL | 🟡 | Requested by the owner. Stages 1-3 done: engine on libtorrent (`core/torrent.py`): magnet, .torrent and web links, file priorities, trackers, peers, per-torrent and global limits, alternative speed with a weekly window, seeding ratio/time rules, queue limits, IP filter and bans, proxy and interface binding, encryption, torrent creation, fast-resume; 19 tests incl. a real loopback transfer. API routes (list, add, detail, 14 controls, settings), magnet and .torrent link routing from `/downloads`, and CLI (`--url magnet:...`, `--seed-minutes`, `--seed-ratio`) done, 33 tests. Torrents page (sortable list, filter, 5 detail tabs, add and create dialogs, context menu) and a settings dialog with every option, paste-box routing and save on exit done; 19 UI tests. Left: browser-extension routing of magnet links, RSS auto-download, MCP tools, per-torrent file selection for magnets after metadata, a Windows run and a real-network test |
 | 17 | Per-site mirror and proxy profiles | P2 | S | ✅ | Proxy per site works through site profiles. Mirrors: a file link can carry alternate addresses (CLI `--mirror`, API `mirrors`) tried in order when one fails or serves the wrong bytes. Left: a window field, saved per-site mirror lists |
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
@@ -46,7 +46,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | 🟡 | Capture while closed done: with the opt-in setting the native host starts a window-less service (`--serve`) and queues the link (tested end to end here on Linux). Store listing text, permission justifications and a manifest check done ([docs/STORE_LISTING.md](docs/STORE_LISTING.md)). Firefox manifest and host registration were already in place, still untested in a real Firefox. Left: owner's store accounts and submission, screenshots, Firefox signing, a real-Firefox test, stopping the background service when the window opens |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ✅ | yt-dlp jobs hold a slot on the shared per-host cap; 429/503 halves it |
 | 28 | Database integrity check and rebuild in diagnostics | P2 | S | ✅ | Diagnostics check, `--db-check` and `--db-rebuild` |
-| 29 | Docker image and web console | P2 | M-L | ⬜ | Headless core done |
+| 29 | Docker image and web console | P2 | M-L | 🟡 | Dockerfile and compose written; image never built (no Docker daemon here). Console done |
 | 30 | Detect files behind addresses with no extension (headers) | P1 | S | ✅ | `probe_file_link`/`check_link_smart`: when yt-dlp has no extractor, one HEAD request (Content-Disposition, Content-Type) decides. Window only; the API and CLI still route by extension |
 | 31 | Numbered batch links (`img[001-100].jpg`, letters, steps, lists) | P1 | S | ✅ | `expand_url_pattern`, applied wherever links are read from text; capped at 2,000 per pattern |
 | 32 | Site grabber: list every file link on a page, filter, pick | P1 | M | ✅ | `core/grabber.py`, `ui/grabber.py`. Depth 1 only. Not yet: following links to sub-pages, pages built by JavaScript, an API/CLI route, cookies from the browser |
@@ -100,7 +100,7 @@ Ranked by value for effort (the item numbers are in the table above):
 4. 33 Virus scan after download, done.
 5. 36 Archives: multi-part and password archives, done.
 6. 25 FTP/FTPS and 24 Metalink, done (SFTP left).
-7. 15 / 29 Web UI and Docker: remote control, which aria2 front ends and JDownloader (my.jdownloader.org) offer.
+7. 15 / 29 Web UI and Docker: first version done, Docker build unverified.
 8. 37-42: schedule, drop zone, connection view, packages, proxy rotation, torrent RSS.
 
 ## Log

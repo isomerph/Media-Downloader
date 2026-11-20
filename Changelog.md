@@ -32,6 +32,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Web console and Docker
+- ✨ The API now serves a browser console at `/`: sign in with the API token (kept in the tab only), add links of any kind, watch progress, pause, resume, cancel, retry or remove, and control the whole queue. It uses the same `/v1` API; the page holds no data and a strict Content-Security-Policy allows only its own script and style.
+- ✨ `serve` options for running beyond one computer: `--host` / `MDU_HOST`, `--allowed-host` / `MDU_ALLOWED_HOSTS` (the names you open it by, `*` for any), `--download-dir` / `MDU_DOWNLOAD_DIR`, `MDU_API_TOKEN` (16+ characters). Default stays 127.0.0.1 only; the Host check and token still apply, and same-origin browser requests are accepted while other origins are not.
+- ✨ `Dockerfile`, `docker-compose.yml`, `.dockerignore` and `requirements-server.txt` (Python 3.13, ffmpeg, 7-Zip, no Qt; config in `/config`, files in `/downloads`).
+- 🛠️ Removed accidentally committed `.whl` files (they stay in git history).
+
 ### FTP/FTPS and Metalink
 - ✨ `ftp://` and `ftps://` (explicit TLS) file links download through the direct engine (`core/ftp.py`): anonymous or login from the address or Site logins, resume, speed limit, checksum, cancel. FTP folder addresses and SFTP are not supported. FTP cannot use a proxy, so a download with a proxy set fails with a clear message instead of bypassing it.
 - ✨ Metalink (`.meta4` and `.metalink` 3.0): a link expands into one download per file, with the best mirror first, the others as automatic fallbacks, the SHA-256 verified and the listed file name used. Works from the window, the API and the CLI. Other hash types (SHA-1, MD5) are not verified.

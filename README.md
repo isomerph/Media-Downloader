@@ -347,6 +347,7 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
 | `core/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
 | `ui/grabber.py` | Site grabber dialog |
+| `core/webconsole.py` | Browser console served by the API |
 | `core/ftp.py` | FTP and FTPS downloads |
 | `core/metalink.py` | Metalink parsing (mirrors and checksums) |
 | `core/archives.py` | Multi-part, 7z/RAR and password archive extraction |
@@ -410,3 +411,11 @@ attached to the content you download. Compatibility with any particular site or 
 If you find the project useful, consider giving it a ⭐ on [GitHub](https://github.com/isomerph/Media-Downloader).
 
 </div>
+
+## Run headless with the web console or Docker
+
+```
+python src/core/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
+```
+
+Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: edit the token in `docker-compose.yml`, then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker files have not been built or run yet.

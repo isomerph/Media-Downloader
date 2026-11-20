@@ -1,0 +1,11 @@
+.git
+tests
+docs
+assets
+extension
+packaging
+*.whl
+__pycache__
+*.pyc
+config
+downloads

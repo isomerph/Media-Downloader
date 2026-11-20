@@ -1,0 +1,5 @@
+# Headless server (Docker): no Qt. libtorrent has wheels up to Python 3.13; yt-dlp needs 3.11 or newer.
+yt-dlp[default]
+libtorrent==2.1.1
+py7zr
+psutil
