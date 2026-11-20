@@ -3588,7 +3588,7 @@ AUDIO_EXTS = frozenset({".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac"
 VIDEO_EXTS = frozenset({
     ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp",
 })
-ARCHIVE_EXTS = frozenset({".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz"})
+ARCHIVE_EXTS = frozenset({".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".7z", ".rar", ".001", ".z01"})
 _COVER_CONTAINERS = frozenset({".mp3", ".m4a", ".flac"})
 
 
@@ -3599,12 +3599,17 @@ def default_rule() -> dict:
         "action": "convert_audio",
         "audio_format": "mp3", "bitrate_kbps": 192,
         "container": "mp4", "dest_folder": "", "keep_original": False,
-        "name_template": "{name}", "command": "",
+        "name_template": "{name}", "command": "", "passwords": "",
     }
 
 
 def _text(value, limit: int) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _clean_pw(value) -> List[str]:
+    from core.archives import clean_passwords
+    return clean_passwords(value if isinstance(value, (str, list, tuple)) else "")
 
 
 def normalize_rule(raw) -> Optional[dict]:
@@ -3638,6 +3643,8 @@ def normalize_rule(raw) -> Optional[dict]:
     rule["keep_original"] = bool(raw.get("keep_original", False))
     rule["name_template"] = _text(raw.get("name_template"), 200) or base["name_template"]
     rule["command"] = _text(raw.get("command"), 500)
+    raw_pw = raw.get("passwords")
+    rule["passwords"] = "\n".join(_clean_pw(raw_pw))
     return rule
 
 
@@ -3660,7 +3667,7 @@ def file_kind(path: str) -> str:
         return "audio"
     if ext in VIDEO_EXTS:
         return "video"
-    if ext in ARCHIVE_EXTS:
+    if ext in ARCHIVE_EXTS or re.fullmatch(r"\.[rz]\d{2}", ext):
         return "archive"
     return "other"
 
@@ -3844,28 +3851,28 @@ def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
     return {"ok": True, "output_path": path}
 
 
-def _extract_archive(rule: dict, path: str) -> dict:
+def _extract_archive(rule: dict, path: str, abort_event=None) -> dict:
+    from core import archives
     src = Path(path)
     parent = Path(rule["dest_folder"]) if rule.get("dest_folder") else src.parent
-    stem = src.name
-    for suffix in (".tar.gz", ".tar.bz2", ".tar.xz"):
-        if stem.lower().endswith(suffix):
-            stem = stem[: -len(suffix)]
-            break
-    else:
-        stem = src.stem
-    target = unique_path(parent / stem)
+    aset = archives.archive_set(src)
+    if not aset.complete:                       # a multi-part set whose other parts are still downloading
+        return {"ok": True, "skipped": True, "output_path": path,
+                "note": f"Waiting for {aset.missing} of the archive."}
+    if aset.multipart and src != aset.first:
+        src = aset.first
+    target = unique_path(parent / archives.archive_stem(src))
     try:
         target.mkdir(parents=True, exist_ok=False)
-        _safe_extract(src, target)
-    except Exception as error:  # noqa: BLE001 - zip and tar raise many different error types
+        archives.extract_set(src, target, rule.get("passwords", ""), abort_event)
+    except archives.MissingParts as error:
+        shutil.rmtree(target, ignore_errors=True)
+        return {"ok": True, "skipped": True, "output_path": path, "note": str(error)}
+    except Exception as error:  # noqa: BLE001 - zip, tar and the tools raise many different error types
         shutil.rmtree(target, ignore_errors=True)
         return {"ok": False, "error": f"Could not extract: {error}", "output_path": path}
     if not rule.get("keep_original"):
-        try:
-            src.unlink()
-        except OSError:
-            pass                        # extracted fine; a leftover archive is harmless
+        archives.delete_set(src)                # every part of a multi-part set; a leftover is harmless
         return {"ok": True, "output_path": str(target)}
     return {"ok": True, "output_path": path}
 
@@ -3932,7 +3939,7 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
         return {"ok": True, "output_path": str(final)}
 
     if action == "extract":
-        return _extract_archive(rule, path)
+        return _extract_archive(rule, path, abort_event)
     if action == "rename":
         return _rename_file(rule, path, website)
     if action == "command":

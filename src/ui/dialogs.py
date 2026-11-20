@@ -4279,11 +4279,19 @@ class PostRulesDialog(QDialog):
         form.addRow(tr("Command", "Dialogs"), self.command_edit)
         self.keep_check = QCheckBox(tr("Keep the original file", "Dialogs"))
         form.addRow("", self.keep_check)
+        self.passwords_edit = QPlainTextEdit()
+        self.passwords_edit.setFixedHeight(64)
+        self.passwords_edit.setPlaceholderText(tr("One per line. Tried in order for password-protected archives.", "Dialogs"))
+        self.passwords_edit.setAccessibleName(tr("Archive passwords", "Dialogs"))
+        self.passwords_label = QLabel(tr("Archive passwords:", "Dialogs"))
+        self.passwords_label.setBuddy(self.passwords_edit)
+        form.addRow(self.passwords_label, self.passwords_edit)
         self._form_rows = {
             "audio": (self.audio_row, form.labelForField(self.audio_row)),
             "container": (self.container_combo, form.labelForField(self.container_combo)),
             "dest": (self.dest_row, form.labelForField(self.dest_row)),
             "keep": (self.keep_check, None),
+            "passwords": (self.passwords_edit, self.passwords_label),
             "template": (self.template_edit, form.labelForField(self.template_edit)),
             "command": (self.command_edit, form.labelForField(self.command_edit)),
         }
@@ -4296,7 +4304,7 @@ class PostRulesDialog(QDialog):
             self.kind_combo.currentIndexChanged,
             self.action_combo.currentIndexChanged, self.format_combo.currentIndexChanged,
             self.container_combo.currentIndexChanged, self.min_mb_spin.valueChanged,
-            self.bitrate_spin.valueChanged, self.keep_check.toggled,
+            self.bitrate_spin.valueChanged, self.keep_check.toggled, self.passwords_edit.textChanged,
         ):
             signal.connect(self._on_edited)
 
@@ -4386,6 +4394,7 @@ class PostRulesDialog(QDialog):
         self.container_combo.setCurrentIndex(max(0, self.container_combo.findData(rule["container"])))
         self.dest_edit.setText(rule["dest_folder"])
         self.keep_check.setChecked(rule["keep_original"])
+        self.passwords_edit.setPlainText(rule.get("passwords", ""))
         self.template_edit.setText(rule["name_template"])
         self.command_edit.setText(rule["command"])
         self._loading = False
@@ -4395,7 +4404,7 @@ class PostRulesDialog(QDialog):
         action = self.action_combo.currentData()
         visible = {"audio": action == "convert_audio", "container": action == "remux",
                    "dest": action in ("move", "extract"), "keep": action in ("convert_audio", "remux", "extract"),
-                   "template": action == "rename", "command": action == "command"}
+                   "template": action == "rename", "passwords": action == "extract", "command": action == "command"}
         for key, (widget, label) in self._form_rows.items():
             widget.setVisible(visible[key])
             if label is not None:
@@ -4417,7 +4426,7 @@ class PostRulesDialog(QDialog):
             "audio_format": self.format_combo.currentData(),
             "bitrate_kbps": self.bitrate_spin.value(),
             "container": self.container_combo.currentData(),
-            "dest_folder": self.dest_edit.text(), "keep_original": self.keep_check.isChecked(),
+            "dest_folder": self.dest_edit.text(), "keep_original": self.keep_check.isChecked(), "passwords": self.passwords_edit.toPlainText(),
             "name_template": self.template_edit.text(), "command": self.command_edit.text(),
         })
         self._rules[row] = normalize_rule(rule) or self._rules[row]

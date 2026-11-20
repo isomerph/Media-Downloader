@@ -53,7 +53,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 33 | Virus scan after download (Windows Defender, or any scanner command) | P1 | S | ✅ | Defender with ClamAV fallback, scan gate before completion, Risky files by default; Windows output format unverified |
 | 34 | Per-download properties: change address, referer, cookies, login, speed limit, connections; refresh an expired link | P1 | M | ✅ | Queue menu > Properties. Not yet: cookies per download, a "refresh from the browser" button that asks the extension for a new link |
 | 35 | Site logins for plain files (HTTP basic/digest, saved per site) | P1 | S-M | ✅ | `core/logins.py`. Basic only; Digest/NTLM not supported. Windows encryption (DPAPI) is written but untested here (Linux) |
-| 36 | Archive handling: multi-part, 7z/RAR, passwords, delete after extract | P1 | M | ⬜ | JDownloader's extractor; item 11 covers the basics |
+| 36 | Archive handling: multi-part, 7z/RAR, passwords, delete after extract | P1 | M | ✅ | `core/archives.py`; RAR needs 7-Zip or unrar installed; Windows and real RAR untested |
 | 37 | Time-of-day bandwidth schedule for all downloads | P2 | S-M | ⬜ | Torrents have an alternative-speed schedule; HTTP downloads do not |
 | 38 | Drop zone / mini window for quick adds | P2 | M | ⬜ | IDM's drop target |
 | 39 | Per-connection / segment view and speed graph | P2 | M | ⬜ | IDM and aria2 front ends show each connection |
@@ -98,7 +98,7 @@ Ranked by value for effort (the item numbers are in the table above):
 2. 32 Site grabber, done: the biggest everyday gap, the way people collect many files from one page.
 3. 34 and 35, done. Per-download properties and site logins: expired links and password-protected servers are the common reasons a download fails in the other tools.
 4. 33 Virus scan after download, done.
-5. 36 Archives: multi-part and password archives.
+5. 36 Archives: multi-part and password archives, done.
 6. 25 FTP/SFTP and 24 Metalink: protocols the others all speak.
 7. 15 / 29 Web UI and Docker: remote control, which aria2 front ends and JDownloader (my.jdownloader.org) offer.
 8. 37-42: schedule, drop zone, connection view, packages, proxy rotation, torrent RSS.

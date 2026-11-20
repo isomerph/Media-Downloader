@@ -32,6 +32,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Archives: multi-part, 7z/RAR, passwords
+- ✨ The "extract" after-download rule now handles multi-part sets (`.part1.rar`, `.rar`+`.r00`, `.7z.001`, `.zip`+`.z01`). It starts from the first volume, waits (skips, no failure) until every part is there, and deletes all parts afterwards unless "Keep the original" is set.
+- ✨ 7z and RAR: 7-Zip (`7z`, `7zz`, `7za`, or `C:\Program Files\7-Zip`) or `unrar`/WinRAR when found; 7z also works with the optional `py7zr` package. Without any of them the error says to install 7-Zip.
+- ✨ Passwords: a list on the rule (one per line, up to 20), tried in order after no password. Stored in the rule settings as plain text.
+- ✨ Extracted links and anything resolving outside the target folder are removed.
+- 🛠️ `.r00`, `.z01`, `.001`, `.7z` and `.rar` now count as archives for rule matching.
+
 ### Virus scan after download
 - ✨ Downloads are scanned before they count as finished: Windows Defender (`MpCmdRun.exe`) first, ClamAV as a fallback. Extras tab setting: Off, Risky files (default: archives, installers, documents, disc images) or All files. Optional "delete infected files".
 - ✨ An infected file is marked Failed (category "virus") and skips the after-download rules.
