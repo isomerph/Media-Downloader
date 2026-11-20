@@ -32,7 +32,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 9 | Internationalisation (catalogs, RTL) | P1 | L | ⬜ | `tr()` hook exists, no catalogs yet |
 | 10 | Accessibility pass | P1 | M | 🟡 | Every window gets accessible names on first show (button text or tooltip, buddy or form-layout label, placeholder, group title, table cell column and row); a test proves the main window and the Queues dialog have no unnamed control. Left: keyboard tab-order review, contrast check, testing with a real screen reader (NVDA) on Windows, more dialogs in the audit |
 | 11 | Post-download actions (extract archives, move/rename, script) | P1 | S | ✅ | Extract archive, move, rename by template, run a command (no shell, 5-minute limit) |
-| 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_browser_extension.py` |
+| 12 | In-page video button | P1 | M | ✅ | Shipped inside the extension (`content.js`); verified in a real Chromium by `tests/test_integration.py` |
 | 13 | Plugin interface (Python) | P2 | L | ⬜ | |
 | 14 | Headless mode + Docker image | P2 | M | 🟡 | Headless core, `serve` and `cli` commands done (no Qt). Left: Docker image, service/systemd docs |
 | 15 | Web UI on the API | P2 | L | 🟡 | Console done (add, list, progress, pause/resume/cancel/retry/remove, queue controls). Left: history, torrent details, settings pages, HTTPS |

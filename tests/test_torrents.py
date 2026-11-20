@@ -1,0 +1,872 @@
+"""Torrents tests (merged from: test_torrent_engine, test_torrent_api, test_torrents_ui).
+
+- BitTorrent engine: settings, block lists, torrent creation, a real loopback transfer, controls and fast-resume.
+- Torrents through the local API: add, list, detail, controls, settings, link routing, and errors.
+- Torrents page, dialogs and main-window wiring (offscreen).
+"""
+
+
+import hashlib
+
+
+import os
+
+
+import shutil
+
+
+import sys
+
+
+import tempfile
+
+
+import time
+
+
+import unittest
+
+
+from datetime import datetime
+
+
+from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+
+from core import torrent as T  # noqa: E402
+
+
+LOCAL = dict(dht=False, lsd=False, upnp=False, natpmp=False, use_ipv6=False, network_interface="127.0.0.1",
+             listen_port=0, resume_save_seconds=10)
+
+
+def wait_for(engine_list, ident, states, timeout=30.0, engine=None):
+    deadline = time.time() + timeout
+    row = {}
+    while time.time() < deadline:
+        for e in engine_list:
+            e.tick()
+        row = next((t for t in (engine or engine_list[0]).torrents() if t["id"] == ident), {})
+        if row.get("state") in states:
+            return row
+        time.sleep(0.1)
+    raise AssertionError(f"timed out; last row: {row}")
+
+
+class SettingsTests(unittest.TestCase):
+    def test_defaults_and_clamping(self):
+        s = T.normalize_settings({"listen_port": 99999, "download_limit": -5, "encryption": "nonsense",
+                                  "ratio_limit": "abc", "dht": "off", "alt_speed_start": "25:99", "unknown": 1})
+        self.assertEqual(s["listen_port"], 65535)
+        self.assertEqual(s["download_limit"], 0)
+        self.assertEqual(s["encryption"], "prefer")
+        self.assertEqual(s["ratio_limit"], 2.0)
+        self.assertIs(s["dht"], False)
+        self.assertEqual(s["alt_speed_start"], "")
+        self.assertNotIn("unknown", s)
+        self.assertEqual(T.normalize_settings(None), T.DEFAULTS)
+        self.assertEqual(T.normalize_settings(s), s)            # idempotent
+
+    def test_mapping_to_libtorrent_units(self):
+        pack = T.to_libtorrent({"download_limit": 100, "upload_limit": 20, "encryption": "require",
+                                "proxy_type": "socks5", "listen_port": 7000, "use_ipv6": False,
+                                "max_connections": 0, "network_interface": ""})
+        self.assertEqual(pack["download_rate_limit"], 100 * 1024)
+        self.assertEqual(pack["upload_rate_limit"], 20 * 1024)
+        self.assertEqual(pack["out_enc_policy"], 0)             # forced
+        self.assertEqual(pack["proxy_type"], 2)
+        self.assertEqual(pack["listen_interfaces"], "0.0.0.0:7000")
+        self.assertGreater(pack["connections_limit"], 1000)     # 0 means unlimited
+
+    def test_alternative_speed_uses_the_alt_limits_and_the_schedule(self):
+        pack = T.to_libtorrent({"download_limit": 100, "alt_download_limit": 7, "alt_speed_enabled": True})
+        self.assertEqual(pack["download_rate_limit"], 7 * 1024)
+        sched = {"alt_speed_schedule": True, "alt_speed_days": "weekdays", "alt_speed_start": "08:00", "alt_speed_end": "17:00"}
+        self.assertTrue(T.effective_alt_speed(sched, datetime(2026, 11, 18, 9, 0)))      # a Wednesday
+        self.assertFalse(T.effective_alt_speed(sched, datetime(2026, 11, 18, 18, 0)))
+        self.assertFalse(T.effective_alt_speed(sched, datetime(2026, 11, 21, 9, 0)))     # a Saturday
+
+
+class IpFilterTests(unittest.TestCase):
+    def test_formats(self):
+        text = "# comment\n1.2.3.4-1.2.3.9\n001.002.003.000 - 001.002.003.255 , 000 , Name\nSome Name:5.5.5.0-5.5.5.255\n10.0.0.0/24\n9.9.9.9\nnot an address\n"
+        self.assertEqual(T.parse_ip_filter(text), [
+            ("1.2.3.4", "1.2.3.9"), ("1.2.3.0", "1.2.3.255"), ("5.5.5.0", "5.5.5.255"),
+            ("10.0.0.0", "10.0.0.255"), ("9.9.9.9", "9.9.9.9")])
+
+    def test_reversed_range_is_dropped(self):
+        self.assertEqual(T.parse_ip_filter("9.9.9.9-1.1.1.1"), [])
+
+
+class MagnetTests(unittest.TestCase):
+    def test_info_hash_extraction(self):
+        h = "ab" * 20
+        self.assertEqual(T.magnet_info_hash(f"magnet:?xt=urn:btih:{h.upper()}&dn=x"), h)
+        self.assertEqual(T.magnet_info_hash("magnet:?dn=x"), "")
+        self.assertTrue(T.is_magnet(" MAGNET:?xt=urn:btih:" + h))
+        self.assertFalse(T.is_magnet("https://example.com/a.torrent"))
+
+
+@unittest.skipUnless(T.available(), "libtorrent is not installed")
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.engines = []
+        self.src = self.tmp / "share"
+        self.src.mkdir()
+        self.payload = os.urandom(2 * 1024 * 1024)
+        (self.src / "a.bin").write_bytes(self.payload)
+        (self.src / "b.bin").write_bytes(os.urandom(512 * 1024))
+        self.torrent = self.tmp / "share.torrent"
+        self.info = T.create_torrent(str(self.src), str(self.torrent), comment="test", trackers=["http://127.0.0.1:9/announce"])
+
+    def engine(self, name, **extra):
+        e = T.TorrentEngine(self.tmp / name, {**LOCAL, **extra})
+        self.engines.append(e)
+        self.addCleanup(e.shutdown, 3.0)
+        return e
+
+    def seeder(self):
+        seed = self.engine("seed")
+        sid = seed.add(str(self.torrent), str(self.tmp))
+        wait_for([seed], sid, {"Seeding", "Completed"})
+        return seed, sid
+
+    # -- creating --------------------------------------------------------------
+
+    def test_created_torrent_has_the_requested_details(self):
+        self.assertEqual(self.info["size"], 2 * 1024 * 1024 + 512 * 1024)
+        self.assertTrue(self.info["magnet"].startswith("magnet:?xt=urn:btih:"))
+        with self.assertRaises(T.TorrentError):
+            T.create_torrent(str(self.src), str(self.tmp / "x.torrent"), piece_size_kib=100)
+        with self.assertRaises(T.TorrentError):
+            T.create_torrent(str(self.tmp / "missing"), str(self.tmp / "x.torrent"))
+
+    def test_private_flag(self):
+        out = self.tmp / "p.torrent"
+        T.create_torrent(str(self.src), str(out), private=True)
+        seed = self.engine("p")
+        ident = seed.add(str(out), str(self.tmp))
+        self.assertTrue(next(t for t in seed.torrents() if t["id"] == ident)["private"])
+
+    def test_hybrid_torrent_hides_padding_files_and_maps_priorities_to_real_files(self):
+        out = self.tmp / "hybrid.torrent"
+        (self.src / "c.bin").write_bytes(os.urandom(70_001))          # sizes that do not fill a piece force padding
+        T.create_torrent(str(self.src), str(out), version="hybrid")
+        e = self.engine("h")
+        ident = e.add(str(out), str(self.tmp / "dl"), paused=True, file_priorities=[4, 0, 7])
+        files = e.detail(ident)["files"]
+        self.assertEqual([f["path"].split("/")[-1].split("\\")[-1] for f in files], ["a.bin", "b.bin", "c.bin"])
+        self.assertEqual([f["priority_name"] for f in files], ["normal", "skip", "max"])
+        with self.assertRaises(T.TorrentError):
+            T.create_torrent(str(self.src), str(self.tmp / "x.torrent"), version="v3")
+
+    def test_v1_torrents_have_no_padding(self):
+        e = self.engine("v1")
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
+        self.assertEqual(len(e.detail(ident)["files"]), 2)
+
+    # -- a real transfer ------------------------------------------------------------
+
+    def test_download_from_a_seeder_over_loopback(self):
+        seed, _sid = self.seeder()
+        leech = self.engine("leech")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        row = wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        self.assertEqual(row["progress"], 100.0)
+        got = (self.tmp / "dl" / "share" / "a.bin").read_bytes()
+        self.assertEqual(hashlib.sha256(got).hexdigest(), hashlib.sha256(self.payload).hexdigest())
+        self.assertTrue(any(e["type"] == "finished" for e in leech.events()))
+
+    def test_skipped_file_is_not_downloaded(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"), file_priorities=[4, 0])
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        files = {f["path"].replace("\\", "/"): f for f in leech.detail(ident)["files"]}
+        self.assertEqual(files["share/b.bin"]["priority_name"], "skip")
+        self.assertEqual(files["share/b.bin"]["done"], 0)
+        self.assertEqual(files["share/a.bin"]["done"], files["share/a.bin"]["size"])
+        leech.set_file_priorities(ident, {1: "high"})
+        self.assertEqual(leech.detail(ident)["files"][1]["priority_name"], "high")
+        with self.assertRaises(T.TorrentError):
+            leech.set_file_priorities(ident, {9: "high"})
+        with self.assertRaises(T.TorrentError):
+            leech.set_file_priorities(ident, {0: "urgent"})
+
+    # -- controls ------------------------------------------------------------
+
+    def test_pause_resume_force_label_sequential_limits(self):
+        e = self.engine("c")
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True, label="linux isos")
+        row = lambda: next(t for t in e.torrents() if t["id"] == ident)  # noqa: E731
+        self.assertEqual(row()["label"], "linux isos")
+        self.assertTrue(row()["paused"])
+        e.resume(ident)
+        self.assertFalse(row()["paused"])
+        e.pause(ident)
+        self.assertTrue(row()["paused"])
+        e.force_start(ident)
+        self.assertTrue(row()["force_start"])
+        e.set_sequential(ident, True)
+        self.assertTrue(row()["sequential"])
+        e.set_limits(ident, download_kib=50, upload_kib=10, max_connections=20)
+        self.assertEqual((row()["download_limit"], row()["upload_limit"]), (50 * 1024, 10 * 1024))
+        e.set_limits(ident, download_kib=0)
+        self.assertLessEqual(row()["download_limit"], 0)
+        e.set_label(ident, "other")
+        self.assertEqual(row()["label"], "other")
+        e.set_seeding_rules(ident, ratio=1.5, minutes=30)
+        self.assertEqual((row()["ratio_limit"], row()["seed_time_limit"]), (1.5, 30))
+        e.recheck(ident)
+        e.reannounce(ident)
+        self.assertEqual(e.add(str(self.torrent), str(self.tmp / "dl")), ident)        # duplicate: same id, no second copy
+        self.assertEqual(len(e.torrents()), 1)
+
+    def test_tracker_editing_and_peer_validation(self):
+        e = self.engine("t")
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
+        e.add_trackers(ident, ["udp://127.0.0.1:9/announce", "http://127.0.0.1:9/announce"])
+        urls = [t["url"] for t in e.detail(ident)["trackers"]]
+        self.assertIn("udp://127.0.0.1:9/announce", urls)
+        self.assertEqual(urls.count("http://127.0.0.1:9/announce"), 1)       # already there: not added twice
+        e.remove_trackers(ident, ["udp://127.0.0.1:9/announce"])
+        self.assertNotIn("udp://127.0.0.1:9/announce", [t["url"] for t in e.detail(ident)["trackers"]])
+        with self.assertRaises(T.TorrentError):
+            e.add_trackers(ident, ["ftp://nope"])
+        with self.assertRaises(T.TorrentError):
+            e.add_peer(ident, "not-an-ip", 6881)
+        with self.assertRaises(T.TorrentError):
+            e.add_peer(ident, "127.0.0.1", 0)
+        with self.assertRaises(T.TorrentError):
+            e.add_web_seed(ident, "ftp://x")
+        e.ban_peer("10.1.2.3")
+        self.assertIn("10.1.2.3", e.settings["banned_ips"])
+
+    def test_bad_sources_give_clear_errors(self):
+        e = self.engine("bad")
+        for source in ("", "magnet:?dn=nothing", str(self.tmp / "missing.torrent"), b"not bencoded"):
+            with self.assertRaises(T.TorrentError, msg=repr(source)):
+                e.add(source, str(self.tmp / "dl"))
+        junk = self.tmp / "junk.torrent"
+        junk.write_bytes(b"d4:spam4:eggse")
+        with self.assertRaises(T.TorrentError):
+            e.add(str(junk), str(self.tmp / "dl"))
+
+    def test_magnet_link_is_added_and_waits_for_metadata(self):
+        e = self.engine("m")
+        ident = e.add(self.info["magnet"], str(self.tmp / "dl"))
+        self.assertEqual(ident, self.info["info_hash"])
+        self.assertIn(next(t for t in e.torrents() if t["id"] == ident)["state"], ("Getting info", "Stalled", "Queued", "Checking"))
+        self.assertFalse(next(t for t in e.torrents() if t["id"] == ident)["has_metadata"])
+        self.assertIn(ident, e.magnet_uri(ident))
+        with self.assertRaises(T.TorrentError):
+            e.export_torrent(ident, str(self.tmp / "out.torrent"))
+
+    def test_magnet_gets_metadata_from_a_peer_and_can_be_exported(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech")
+        ident = leech.add(self.info["magnet"], str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        out = leech.export_torrent(ident, str(self.tmp / "exported.torrent"))
+        self.assertTrue(Path(out).stat().st_size > 100)
+        self.assertTrue(any(e["type"] == "metadata" for e in leech.events()))
+
+    def test_seeding_limit_pauses_a_finished_torrent(self):
+        e = self.engine("lim", ratio_limit_enabled=True, ratio_limit=0.0)
+        ident = e.add(str(self.torrent), str(self.src.parent))
+        row = wait_for([e], ident, {"Paused"}, timeout=30.0, engine=e)
+        self.assertEqual(row["state"], "Paused")
+        self.assertTrue(any(ev["type"] == "limit_pause" for ev in e.events()))
+
+    def test_stop_when_complete_stops_downloads_but_not_pure_seeds(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech", stop_when_complete=True)
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        row = wait_for([leech, seed], ident, {"Paused"}, timeout=40.0, engine=leech)
+        self.assertEqual(row["progress"], 100.0)
+        self.assertTrue(any(ev["type"] == "limit_pause" and "Finished" in str(ev) for ev in leech.events()))
+        # a torrent that was only ever seeded is left alone
+        solo = self.engine("solo", stop_when_complete=True)
+        sid = solo.add(str(self.torrent), str(self.src.parent))
+        wait_for([solo], sid, {"Seeding", "Completed"}, engine=solo)
+        time.sleep(2.5)
+        self.assertNotEqual(next(t for t in solo.torrents() if t["id"] == sid)["state"], "Paused")
+
+    def test_stop_seeding_pauses_a_finished_torrent_and_refuses_a_downloading_one(self):
+        e = self.engine("seedstop")
+        ident = e.add(str(self.torrent), str(self.src.parent))
+        wait_for([e], ident, {"Seeding", "Completed"}, engine=e)
+        T.apply_action(e, ident, "stop-seeding")
+        self.assertEqual(next(t for t in e.torrents() if t["id"] == ident)["state"], "Paused")
+        incomplete = self.engine("incomplete")
+        other = incomplete.add(str(self.torrent), str(self.tmp / "empty"))
+        with self.assertRaises(T.TorrentError):
+            incomplete.stop_seeding(other)
+
+    def test_a_torrent_can_override_stop_when_complete(self):
+        seed, _ = self.seeder()
+        leech = self.engine("leech", stop_when_complete=True)
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.set_seeding_rules(ident, ratio=-1)
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        time.sleep(2.5)
+        self.assertNotEqual(next(t for t in leech.torrents() if t["id"] == ident)["state"], "Paused")
+
+    def test_remove_with_and_without_files(self):
+        seed, sid = self.seeder()
+        leech = self.engine("leech")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        leech.remove(ident, delete_files=False)
+        self.assertEqual(leech.torrents(), [])
+        self.assertTrue((self.tmp / "dl" / "share" / "a.bin").exists())
+        with self.assertRaises(T.TorrentError):
+            leech.pause(ident)
+
+    def test_settings_apply_to_the_running_session(self):
+        e = self.engine("s")
+        e.apply_settings({**LOCAL, "download_limit": 123, "max_active_downloads": 7})
+        values = e.session.get_settings()
+        self.assertEqual(values["download_rate_limit"], 123 * 1024)
+        self.assertEqual(values["active_downloads"], 7)
+        e.apply_settings({**LOCAL, "alt_speed_enabled": True, "alt_download_limit": 9})
+        self.assertEqual(e.session.get_settings()["download_rate_limit"], 9 * 1024)
+
+    # -- restarting ------------------------------------------------------------
+
+    def test_progress_and_choices_survive_a_restart(self):
+        first = T.TorrentEngine(self.tmp / "persist", LOCAL)
+        ident = first.add(str(self.torrent), str(self.src.parent), label="keep me")
+        wait_for([first], ident, {"Seeding", "Completed"}, engine=first)
+        first.set_seeding_rules(ident, ratio=3.0)
+        first.shutdown(5.0)
+        second = self.engine("persist")
+        rows = second.torrents()
+        self.assertEqual([r["id"] for r in rows], [ident])
+        self.assertEqual(rows[0]["label"], "keep me")
+        self.assertEqual(rows[0]["ratio_limit"], 3.0)
+        row = wait_for([second], ident, {"Seeding", "Completed"}, engine=second)
+        self.assertEqual(row["progress"], 100.0)
+
+
+import json
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+from core.integration import ApiBackend, ApiService  # noqa: E402
+
+
+TOKEN = "t" * 32
+
+
+HEADERS = {"host": "127.0.0.1:8765", "authorization": f"Bearer {TOKEN}"}
+
+
+LOCAL_torrent_api = dict(dht=False, lsd=False, upnp=False, natpmp=False, use_ipv6=False, network_interface="127.0.0.1", listen_port=0)
+
+
+class Manager:
+    queue_items = {}
+    queue_paused = False
+
+    def summary_counts(self):
+        return {}
+
+    def get_item(self, _i):
+        return None
+
+
+class Backend(ApiBackend):
+    def __init__(self, hub):
+        self._hub = hub
+        self.added = []
+
+    def manager(self):
+        return Manager()
+
+    def add_urls(self, urls, folder, **kw):
+        self.added.append(urls)
+        return []
+
+    def torrents(self):
+        return self._hub
+
+
+@unittest.skipUnless(T.available(), "libtorrent is not installed")
+class TorrentApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        src = self.tmp / "share"
+        src.mkdir()
+        (src / "one.bin").write_bytes(os.urandom(300_000))
+        (src / "two.bin").write_bytes(os.urandom(100_000))
+        self.torrent = self.tmp / "t.torrent"
+        self.info = T.create_torrent(str(src), str(self.torrent))
+        self.hub = T.TorrentHub(self.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(self.tmp / "dl")})
+        self.addCleanup(self.hub.shutdown)
+        self.backend = Backend(self.hub)
+        self.svc = ApiService(self.backend, TOKEN)
+
+    def call(self, method, path, body=None):
+        code, data = self.svc.handle(method, "/v1" + path, HEADERS, json.dumps(body).encode() if body is not None else b"")
+        return code, data
+
+    def test_add_list_detail_and_remove(self):
+        code, data = self.call("POST", "/torrents", {"sources": [str(self.torrent)], "paused": True, "label": "docs",
+                                                       "file_priorities": [4, 0]})
+        self.assertEqual(code, 200, data)
+        item = data["items"][0]
+        self.assertEqual((item["kind"], item["label"], item["id"]), ("torrent", "docs", self.info["info_hash"]))
+        code, data = self.call("GET", "/torrents")
+        self.assertEqual([t["id"] for t in data["torrents"]], [self.info["info_hash"]])
+        self.assertIn("down_rate", data["status"])
+        code, detail = self.call("GET", "/torrents/" + self.info["info_hash"])
+        self.assertEqual([f["priority_name"] for f in detail["files"]], ["normal", "skip"])
+        self.assertEqual(detail["info"]["pieces"], self.info["pieces"])
+        code, data = self.call("DELETE", "/torrents/" + self.info["info_hash"])
+        self.assertEqual((code, data["removed"]), (200, self.info["info_hash"]))
+        self.assertEqual(self.call("GET", "/torrents")[1]["torrents"], [])
+
+    def test_controls(self):
+        ident = self.call("POST", "/torrents", {"source": str(self.torrent), "paused": True})[1]["items"][0]["id"]
+        base = f"/torrents/{ident}/"
+        self.assertTrue(self.call("POST", base + "resume")[1]["paused"] is False)
+        self.assertTrue(self.call("POST", base + "pause")[1]["paused"])
+        self.assertTrue(self.call("POST", base + "sequential", {"on": True})[1]["sequential"])
+        self.assertEqual(self.call("POST", base + "label", {"label": "x"})[1]["label"], "x")
+        self.assertEqual(self.call("POST", base + "limits", {"download_kib": 100, "upload_kib": 5})[0], 200)
+        self.assertEqual(self.call("POST", base + "seeding", {"ratio": 2.0, "minutes": 60})[0], 200)
+        self.assertEqual(self.call("POST", base + "files", {"priorities": {"1": "max"}})[0], 200)
+        self.assertEqual(self.call("POST", base + "trackers", {"mode": "add", "urls": ["http://127.0.0.1:9/a"]})[0], 200)
+        self.assertEqual(self.call("POST", base + "queue", {"where": "top"})[0], 200)
+        self.assertIn(ident, self.call("POST", base + "magnet")[1]["magnet"])
+        self.assertEqual(self.call("POST", base + "recheck")[0], 200)
+
+    def test_bad_requests_are_clear_errors(self):
+        ident = self.call("POST", "/torrents", {"source": str(self.torrent), "paused": True})[1]["items"][0]["id"]
+        self.assertEqual(self.call("POST", "/torrents", {"sources": []})[0], 400)
+        self.assertEqual(self.call("POST", "/torrents", {"sources": [1]})[0], 400)
+        self.assertEqual(self.call("POST", "/torrents", {"sources": [str(self.torrent)] * 2, "file_priorities": [4, 4]})[0], 400)
+        code, data = self.call("POST", "/torrents", {"sources": ["magnet:?dn=bad"]})
+        self.assertEqual(data["items"][0]["status"], "Rejected")
+        self.assertEqual(self.call("POST", f"/torrents/{ident}/explode")[0], 400)
+        self.assertEqual(self.call("POST", f"/torrents/{ident}/files", {"priorities": {"9": "skip"}})[0], 400)
+        self.assertEqual(self.call("POST", f"/torrents/{ident}/trackers", {"mode": "add", "urls": ["ftp://x"]})[0], 400)
+        self.assertEqual(self.call("GET", "/torrents/" + "0" * 40)[0], 400)           # not in the list
+        self.assertEqual(self.call("GET", "/torrents/nonsense")[0], 404)
+
+    def test_magnet_and_torrent_links_sent_to_downloads_are_routed_here(self):
+        code, data = self.call("POST", "/downloads", {"urls": [self.info["magnet"]]})
+        self.assertEqual(code, 200, data)
+        self.assertEqual(data["items"][0]["kind"], "torrent")
+        self.assertEqual(self.backend.added, [])                                      # nothing went to yt-dlp
+        code, data = self.call("POST", "/downloads", {"urls": [self.info["magnet"], "https://example.com/video"]})
+        self.assertEqual(code, 200, data)
+        self.assertEqual(self.backend.added, [["https://example.com/video"]])
+        self.assertIn("torrent", {i.get("kind") for i in data["items"]})
+
+    def test_settings_round_trip_and_apply(self):
+        self.call("POST", "/torrents", {"source": str(self.torrent), "paused": True})
+        code, data = self.call("PUT", "/torrents/settings", {"settings": {"download_limit": 321, "listen_port": 70000}})
+        self.assertEqual(code, 200)
+        self.assertEqual(data["settings"]["download_limit"], 321)
+        self.assertEqual(data["settings"]["listen_port"], 65535)                      # clamped
+        self.assertEqual(self.hub.engine().session.get_settings()["download_rate_limit"], 321 * 1024)
+        self.assertEqual(self.call("PUT", "/torrents/settings", {"settings": 5})[0], 400)
+        self.assertEqual(self.call("GET", "/torrents/settings")[1]["settings"]["download_limit"], 321)
+
+    def test_link_helper(self):
+        self.assertTrue(T.is_torrent_link("magnet:?xt=urn:btih:" + "a" * 40))
+        self.assertTrue(T.is_torrent_link("https://example.com/dir/file.torrent?x=1"))
+        self.assertFalse(T.is_torrent_link("https://example.com/video.mp4"))
+
+    def test_needs_the_api_token(self):
+        code, _ = self.svc.handle("GET", "/v1/torrents", {"host": "127.0.0.1:8765"}, b"")
+        self.assertEqual(code, 401)
+
+
+@unittest.skipUnless(T.available(), "libtorrent is not installed")
+class TorrentCliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        src = self.tmp / "share"
+        src.mkdir()
+        (src / "f.bin").write_bytes(os.urandom(200_000))
+        self.torrent = self.tmp / "t.torrent"
+        self.info = T.create_torrent(str(src), str(self.torrent))
+
+    def run_cli(self, args_list, source):
+        from core import integration
+        args = integration.build_parser().parse_args(args_list)
+        hub = T.TorrentHub(self.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(self.tmp / "dl")})
+        return integration.run_torrents_cli([source], str(self.tmp / "share_out"), args, hub=hub)
+
+    def test_a_torrent_with_data_already_in_place_finishes_and_exits_zero(self):
+        # The "download" folder already holds the files, so the torrent checks them and completes at once.
+        (self.tmp / "share_out").mkdir()
+        shutil.copytree(self.tmp / "share", self.tmp / "share_out" / "share")
+        code = self.run_cli(["--quiet", "--timeout", "30"], str(self.torrent))
+        self.assertEqual(code, 0)
+
+    def test_a_torrent_that_cannot_finish_times_out_with_code_three(self):
+        code = self.run_cli(["--quiet", "--timeout", "2"], str(self.torrent))
+        self.assertEqual(code, 3)
+
+    def test_a_bad_source_fails_with_code_one(self):
+        self.assertEqual(self.run_cli(["--quiet"], "magnet:?dn=bad"), 1)
+
+    def test_arguments_are_recognised(self):
+        from core import integration
+        self.assertTrue(integration._is_torrent_arg("magnet:?xt=urn:btih:" + "a" * 40))
+        self.assertTrue(integration._is_torrent_arg(str(self.torrent)))
+        self.assertFalse(integration._is_torrent_arg("https://example.com/video"))
+        self.assertFalse(integration._is_torrent_arg(str(self.tmp / "missing.torrent")))
+        parsed = integration.build_parser().parse_args(["--seed-minutes", "5", "--seed-ratio", "1.5"])
+        self.assertEqual((parsed.seed_minutes, parsed.seed_ratio), (5, 1.5))
+
+
+class WithoutLibtorrentTests(unittest.TestCase):
+    def test_clear_message_when_the_package_is_missing(self):
+        saved = T.lt
+        T.lt = None
+        try:
+            self.assertFalse(T.available())
+            with self.assertRaises(T.TorrentError):
+                T.TorrentEngine(Path(tempfile.mkdtemp()))
+            hub = T.TorrentHub(Path(tempfile.mkdtemp()), {})
+            svc = ApiService(Backend(hub), TOKEN)
+            code, data = svc.handle("GET", "/v1/torrents", HEADERS, b"")
+            self.assertEqual(code, 501)
+            self.assertIn("libtorrent", data["error"])
+        finally:
+            T.lt = saved
+
+
+from unittest.mock import patch
+
+
+import _qt_test_setup  # noqa: E402
+
+
+_qt_test_setup.install_quiet_qt_handler()
+
+
+from PySide6.QtCore import Qt  # noqa: E402
+
+
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+
+import kit  # noqa: E402
+
+
+import torrents as ui  # noqa: E402
+
+
+def dispose(test, widget):
+    """Close and delete a top-level widget when the test ends, so none are left for interpreter shutdown to destroy."""
+    def _go():
+        widget.close()
+        widget.deleteLater()
+        QApplication.sendPostedEvents(None, 0)
+        QApplication.processEvents()
+    test.addCleanup(_go)
+    return widget
+
+
+def _setup_torrents_ui():
+    app = QApplication.instance() or QApplication([])
+    app.setStyleSheet(kit.build_stylesheet("light"))
+    kit.set_theme("light")
+
+
+class SettingsDialogTests(unittest.TestCase):
+    def test_every_setting_has_a_label_and_a_tab(self):
+        keys = {row[0] for row in T.SETTINGS_TABLE}
+        self.assertEqual(keys, set(ui.SETTING_UI), "settings table and dialog labels are out of step")
+        for key, (tab, label, _tip, _suffix) in ui.SETTING_UI.items():
+            self.assertIn(tab, ui.TAB_ORDER, key)
+            self.assertTrue(label, key)
+
+    def test_unchanged_dialog_returns_the_same_settings(self):
+        initial = T.normalize_settings({"save_path": "C:/dl", "download_limit": 250, "encryption": "require",
+                                        "extra_trackers": "udp://a/announce\nudp://b/announce", "proxy_type": "socks5",
+                                        "ratio_limit": 1.5, "alt_speed_days": "weekdays", "alt_speed_start": "08:00"})
+        dlg = dispose(self, ui.TorrentSettingsDialog(initial))
+        self.assertEqual(dlg.values(), initial)
+
+    def test_edits_come_back_clamped_and_restore_defaults_keeps_the_save_folder(self):
+        dlg = dispose(self, ui.TorrentSettingsDialog({"save_path": "D:/keep"}))
+        dlg._widgets["listen_port"].setValue(7000)
+        dlg._widgets["dht"].setChecked(False)
+        dlg._widgets["encryption"].setCurrentIndex(dlg._widgets["encryption"].findData("disable"))
+        values = dlg.values()
+        self.assertEqual((values["listen_port"], values["dht"], values["encryption"]), (7000, False, "disable"))
+        dlg._restore_defaults()
+        values = dlg.values()
+        self.assertEqual((values["listen_port"], values["dht"], values["save_path"]), (6881, True, "D:/keep"))
+
+    def test_every_control_has_an_accessible_name(self):
+        dlg = dispose(self, ui.TorrentSettingsDialog({}))
+        self.assertEqual([k for k, w in dlg._widgets.items() if not w.accessibleName()], [])
+
+
+@unittest.skipUnless(T.available(), "libtorrent is not installed")
+class PageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        src = self.tmp / "share"
+        src.mkdir()
+        (src / "one.bin").write_bytes(os.urandom(300_000))
+        (src / "two.bin").write_bytes(os.urandom(100_000))
+        self.torrent = self.tmp / "t.torrent"
+        self.info = T.create_torrent(str(src), str(self.torrent))
+        self.hub = T.TorrentHub(self.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(self.tmp / "dl")})
+        self.page = ui.TorrentsPage(self.hub, lambda: str(self.tmp / "dl"))
+        self.page.show()
+        self.addCleanup(self.hub.shutdown)
+        self.addCleanup(self.page.timer.stop)
+        dispose(self, self.page)
+        warn = patch.object(QMessageBox, "warning", return_value=QMessageBox.Ok)
+        warn.start()
+        self.addCleanup(warn.stop)
+
+    def add(self, **kw):
+        ids = self.page.add_sources([str(self.torrent)], paused=True, **kw)
+        self.assertEqual(ids, [self.info["info_hash"]])
+        return ids[0]
+
+    def select(self, row=0):
+        self.page.table.selectRow(row)
+        QApplication.processEvents()
+
+    def test_added_torrent_shows_in_the_list_and_filters(self):
+        self.add(label="docs")
+        self.assertEqual(self.page.table.rowCount(), 1)
+        self.assertEqual(self.page.table.item(0, 11).text(), "docs")
+        self.assertEqual(self.page.table.item(0, 4).text(), "Paused")
+        self.page.filter_combo.setCurrentIndex(self.page.filter_combo.findData("Seeding"))
+        self.assertTrue(self.page.table.isRowHidden(0))
+        self.page.filter_combo.setCurrentIndex(self.page.filter_combo.findData("Paused"))
+        self.assertFalse(self.page.table.isRowHidden(0))
+        self.page.search_edit.setText("nomatch")
+        self.assertTrue(self.page.table.isRowHidden(0))
+        self.page.search_edit.setText("")
+        self.assertFalse(self.page.table.isRowHidden(0))
+
+    def test_buttons_act_on_the_selected_torrent(self):
+        ident = self.add()
+        self.select()
+        engine = self.hub.engine()
+        row = lambda: next(t for t in engine.torrents() if t["id"] == ident)  # noqa: E731
+        self.page.buttons["resume"].click()
+        self.assertFalse(row()["paused"])
+        self.page.buttons["pause"].click()
+        self.assertTrue(row()["paused"])
+        self.page.buttons["force"].click()
+        self.assertTrue(row()["force_start"])
+        self.page.buttons["recheck"].click()
+
+    def test_general_tab_reads_cleanly(self):
+        self.assertFalse(self.page.general_hint.isHidden())          # nothing selected yet
+        self.assertTrue(self.page.general_body.isHidden())
+        self.add()
+        self.select()
+        self.page._refresh_detail(force=True)
+        self.assertTrue(self.page.general_hint.isHidden())
+        g = self.page.general
+        self.assertEqual(g["done"].text(), "0 B (0.0%)")            # not "Unknown"
+        self.assertEqual(g["uploaded"].text(), "0 B")
+        for key in ("comment", "error", "completed"):             # empty rows are hidden, not blank gaps
+            caption, value = self.page._general_rows[key]
+            self.assertTrue(caption.isHidden() and value.isHidden(), key)
+        self.assertFalse(self.page._general_rows["added"][1].isHidden())
+        self.assertEqual(self.page.general_progress.value(), 0)
+        self.page.piece_bar.set_buckets([1.0, 0.5, 0.0])
+        self.assertTrue(self.page.piece_bar.grab().toImage().pixelColor(2, 9).alpha() > 0)
+        self.page.table.clearSelection()
+        self.page._refresh_detail(force=True)
+        self.assertTrue(self.page.general_body.isHidden())
+
+    def test_details_fill_in_and_content_priorities_apply(self):
+        ident = self.add()
+        self.select()
+        self.page._refresh_detail(force=True)
+        self.assertEqual(self.page.general["hash"].text(), ident)
+        self.assertEqual(self.page.files_tree.topLevelItemCount(), 2)
+        self.page.files_tree.topLevelItem(1).setSelected(True)
+        self.page.priority_combo.setCurrentIndex(self.page.priority_combo.findData("skip"))
+        self.page._apply_priority()
+        self.assertEqual(self.page.files_tree.topLevelItem(1).text(3), "skip")
+        self.assertEqual(self.page.files_tree.topLevelItem(0).text(3), "normal")
+
+    def test_options_tab_applies_limits_and_label(self):
+        ident = self.add()
+        self.select()
+        self.page._refresh_detail(force=True)
+        self.page.opt_down.setValue(120)
+        self.page.opt_up.setValue(30)
+        self.page.opt_label.setText("linux")
+        self.page.opt_seq.setChecked(True)
+        self.page.opt_ratio.setValue(2.0)
+        self.page._apply_options()
+        row = next(t for t in self.hub.engine().torrents() if t["id"] == ident)
+        self.assertEqual((row["download_limit"], row["upload_limit"], row["label"], row["sequential"], row["ratio_limit"]),
+                         (120 * 1024, 30 * 1024, "linux", True, 2.0))
+
+    def test_remove_asks_and_removes(self):
+        self.add()
+        self.select()
+        with patch.object(QMessageBox, "exec", return_value=QMessageBox.Yes):
+            self.page.remove_selected()
+        self.assertEqual(self.page.table.rowCount(), 0)
+        self.assertEqual(self.hub.engine().torrents(), [])
+
+    def test_bad_source_is_reported_once_not_raised(self):
+        self.assertEqual(self.page.add_sources(["magnet:?dn=bad", "nothing.torrent"]), [])
+
+    def test_alt_speed_button_changes_the_limits(self):
+        self.add()
+        self.page.buttons["alt"].setChecked(True)
+        self.page.buttons["alt"].click()                      # click toggles checked back to False, then handler reads it
+        self.page.buttons["alt"].setChecked(True)
+        self.page._toggle_alt()
+        self.assertTrue(self.hub.settings()["alt_speed_enabled"])
+        self.assertTrue(self.hub.engine()._alt_active)
+
+    def test_sorting_orders_numbers_as_numbers(self):
+        a = ui._SortItem("10")
+        b = ui._SortItem("9")
+        a.setData(ui.SORT_ROLE, 10)
+        b.setData(ui.SORT_ROLE, 9)
+        self.assertTrue(b < a)
+
+    def test_status_line_and_finish_signal(self):
+        self.add()
+        self.page.refresh()
+        self.assertIn("DHT", self.page.status_label.text())
+
+    def test_add_dialog_lists_files_and_returns_priorities(self):
+        dlg = dispose(self, ui.AddTorrentDialog(str(self.tmp / "dl"), sources=[str(self.torrent)]))
+        self.assertEqual(dlg.tree.topLevelItemCount(), 2)
+        self.assertIsNone(dlg.file_priorities())               # everything wanted -> no list
+        dlg.tree.topLevelItem(1).setCheckState(0, Qt.Unchecked)
+        self.assertEqual(dlg.file_priorities(), [4, 0])
+        dlg.sources_edit.setPlainText(str(self.torrent) + "\nmagnet:?xt=urn:btih:" + "a" * 40)
+        self.assertTrue(dlg.tree.isHidden())                    # several sources: no per-file choice
+        self.assertEqual(len(dlg.sources()), 2)
+        dlg.sources_edit.setPlainText(str(self.torrent) + "\n" + str(self.torrent))
+        self.assertEqual(len(dlg.sources()), 1)                  # duplicates dropped
+
+    def test_create_dialog_builds_a_torrent_and_can_seed_it(self):
+        dlg = dispose(self, ui.CreateTorrentDialog())
+        out = self.tmp / "made.torrent"
+        got = []
+        dlg.created.connect(lambda info, seed: got.append((info, seed)))
+        dlg.path_edit.setText(str(self.tmp / "share"))
+        dlg.version_combo.setCurrentIndex(dlg.version_combo.findData("v1"))
+        with patch("torrents.QFileDialog.getSaveFileName", return_value=(str(out), "")):
+            dlg._create()
+            deadline = time.time() + 20
+            while not got and time.time() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.05)
+        self.assertTrue(got, dlg.status.text())
+        self.assertTrue(out.exists())
+        self.page._on_created(got[0][0], True)
+        self.assertEqual(len(self.hub.engine().torrents()), 1)
+
+
+@unittest.skipUnless(T.available(), "libtorrent is not installed")
+class MainWindowWiringTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import main
+        kit.ButtonEffects.install(QApplication.instance())
+        kit.install_menu_style(QApplication.instance())
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.hub = T.TorrentHub(cls.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(cls.tmp / "dl")})
+        cls.patchers = [
+            patch("lists.save_history", return_value=True), patch("main.load_settings", return_value={}),
+            patch("main.save_settings", return_value=True), patch("main.backup_config", return_value=None),
+            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.torrent.hub", return_value=cls.hub),
+            patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._force_exit = True
+        for p in cls.patchers:
+            p.stop()
+        cls.win.close()
+        cls.hub.shutdown()
+        shutil.rmtree(cls.tmp, True)
+
+    def test_torrents_has_its_own_page_in_the_rail(self):
+        self.assertIn("torrents", self.win._nav_rows)
+        self.win._show_page("torrents")
+        self.assertIs(self.win.pages.currentWidget(), self.win.torrents_page)
+        self.win._show_page("download")
+
+    def test_pasted_magnet_links_offer_the_torrents_page_and_make_no_video_card(self):
+        magnet = "magnet:?xt=urn:btih:" + "ab" * 20 + "&dn=Example"
+        link = "https://x.test/files/a.torrent"
+        self.win.url_text.setPlainText(magnet + "\n" + link)
+        self.win._scan_urls()                                   # no video link here, so nothing is fetched from the network
+        self.assertFalse(self.win._torrent_links_btn.isHidden())
+        self.assertIn("2", self.win._torrent_links_btn.text())
+        self.assertNotIn(magnet, self.win.video_tabs)
+        self.assertNotIn(link, self.win.video_tabs)              # a .torrent link is not a file-download card
+        self.win.url_text.setPlainText("")
+        self.win._scan_urls()
+        self.assertTrue(self.win._torrent_links_btn.isHidden())
+
+    def test_sending_links_adds_them_and_clears_them_from_the_box(self):
+        magnet = "magnet:?xt=urn:btih:" + "cd" * 20 + "&dn=Other"
+        self.win.url_text.setPlainText(magnet)
+        self.win._scan_urls()
+        with patch.object(self.win.torrents_page, "add_dialog", side_effect=lambda links: bool(
+                self.win.torrents_page.add_sources(links, paused=True))):
+            self.win._send_torrent_links()
+        self.assertEqual(self.win.url_text.toPlainText().strip(), "")
+        self.assertEqual([t["id"] for t in self.hub.engine().torrents()], ["cd" * 20])
+
+
+class LinkExtractionTests(unittest.TestCase):
+    def test_links_in_pasted_text(self):
+        text = ("see magnet:?xt=urn:btih:" + "a" * 40 + "&dn=x, and https://x.test/a.torrent?z=1.\n"
+                "also https://x.test/video.mp4 and (https://y.test/b.torrent)")
+        links = T.torrent_links_from_text(text)
+        self.assertEqual(len(links), 3)
+        self.assertTrue(links[0].startswith("magnet:?xt=urn:btih:"))
+        self.assertIn("https://x.test/a.torrent?z=1", links)
+        self.assertIn("https://y.test/b.torrent", links)
+        self.assertEqual(T.torrent_links_from_text("nothing here"), [])
+
+
+def setUpModule():
+    _setup_torrents_ui()
+
+
+if __name__ == "__main__":
+    unittest.main()

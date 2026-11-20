@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Stop seeding, fewer test files
+- ✨ Torrents: "Stop seeding" button and menu entry (API action `stop-seeding`) pauses a finished torrent; one still downloading is refused with a message to use Pause.
+- 🧪 43 test files became 18: 30 small ones were merged into `test_direct_files.py`, `test_site_tools.py`, `test_torrents.py`, `test_integration.py` and `test_queue_and_storage.py`. The same 373 tests run; helpers shared between old files (servers, fake managers, tokens) were renamed where they differed.
+
 ### Torrents: stop when finished
 - ✨ New setting "Stop as soon as a download finishes" (BitTorrent page): finished downloads are paused (or removed, per "When a seeding limit is reached") instead of seeding. Torrents that were only ever seeded, such as ones you created, are not affected.
 - ✨ Per-torrent override on the Options tab: "Stop as soon as it finishes (do not seed)". A ratio of -1 keeps one torrent seeding when the global setting is on.

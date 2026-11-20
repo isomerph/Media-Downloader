@@ -805,6 +805,15 @@ class TorrentEngine:
             self._meta.setdefault(ident, {})["force_start"] = False
             self._save_meta()
 
+    def stop_seeding(self, ident: str) -> None:
+        """Stop a finished torrent (it stays in the list, paused). A torrent still downloading is not touched."""
+        with self._lock:
+            handle = self._handle(ident)
+            if not handle.status().is_finished:
+                raise TorrentError("This torrent is still downloading. Use Pause instead.")
+        self.pause(ident)
+        self._event("limit_pause", ident, "Stopped seeding")
+
     def resume(self, ident: str) -> None:
         """Start it, but let the queue limits decide when."""
         with self._lock:
@@ -1383,7 +1392,7 @@ def public_torrent(row: dict) -> dict:
 def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[dict] = None) -> Any:
     """One entry point for every per-torrent control, shared by the API and the window."""
     data = data or {}
-    simple = {"pause": engine.pause, "resume": engine.resume, "force-start": engine.force_start,
+    simple = {"pause": engine.pause, "stop-seeding": engine.stop_seeding, "resume": engine.resume, "force-start": engine.force_start,
               "recheck": engine.recheck, "reannounce": engine.reannounce}
     if action in simple:
         simple[action](ident)

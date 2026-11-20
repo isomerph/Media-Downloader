@@ -679,6 +679,7 @@ class TorrentsPage(QWidget):
         for key, text, tip in (
                 ("add", "Add...", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
                 ("resume", "Resume", "Start the selected torrents"), ("pause", "Pause", "Pause the selected torrents"),
+                ("stopseed", "Stop seeding", "Stop the selected finished torrents from seeding"),
                 ("force", "Force start", "Start now, ignoring the queue limits"), ("remove", "Remove...", "Remove the selected torrents"),
                 ("recheck", "Recheck", "Check the files on disk again"), ("alt", "Alt speed", "Switch the alternative speed limits"),
                 ("settings", "Settings...", "All torrent settings")):
@@ -744,6 +745,7 @@ class TorrentsPage(QWidget):
         b["create"].clicked.connect(self.create_dialog)
         b["resume"].clicked.connect(lambda: self._each("resume"))
         b["pause"].clicked.connect(lambda: self._each("pause"))
+        b["stopseed"].clicked.connect(lambda: self._each("stop-seeding"))
         b["force"].clicked.connect(lambda: self._each("force-start"))
         b["recheck"].clicked.connect(lambda: self._each("recheck"))
         b["remove"].clicked.connect(self.remove_selected)
@@ -754,7 +756,7 @@ class TorrentsPage(QWidget):
         self.filter_combo.currentIndexChanged.connect(self._apply_filter)
         self.search_edit.textChanged.connect(self._apply_filter)
         self.tabs.currentChanged.connect(lambda _i: self._refresh_detail(force=True))
-        for key in ("resume", "pause", "force", "remove", "recheck", "add", "create", "alt", "settings"):
+        for key in ("resume", "pause", "stopseed", "force", "remove", "recheck", "add", "create", "alt", "settings"):
             b[key].setEnabled(not self._unavailable or key == "settings")
 
     def _build_general(self) -> None:
@@ -1368,6 +1370,7 @@ class TorrentsPage(QWidget):
             return
         menu = QMenu(self)
         entries = [("Resume", lambda: self._each("resume")), ("Pause", lambda: self._each("pause")),
+                   ("Stop seeding", lambda: self._each("stop-seeding")),
                    ("Force start", lambda: self._each("force-start")), None,
                    ("Recheck", lambda: self._each("recheck")), ("Announce to trackers", lambda: self._each("reannounce")), None,
                    ("Open folder", self._open_folder), ("Copy magnet link", self._copy_magnet),
