@@ -45,6 +45,7 @@
 |   |   +-- base.py
 |   |   +-- grabber.py
 |   |   +-- integration.py
+|   |   +-- scanner.py
 |   |   +-- logins.py
 |   |   +-- media.py
 |   |   +-- queue_manager.py
@@ -93,6 +94,7 @@
 |   +-- test_grabber.py
 |   +-- test_grabber_ui.py
 |   +-- test_link_patterns_and_probe.py
+|   +-- test_virus_scan.py
 |   +-- test_logins.py
 |   +-- test_logins_ui.py
 |   +-- test_status_widgets_and_dynamic_colour.py

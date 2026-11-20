@@ -170,6 +170,23 @@ class WindowFileModeTests(unittest.TestCase):
         self.assertFalse(w._file_mode)          # nothing left: normal menus
         self.assertFalse(w.media_type_combo.isHidden())
 
+    def test_settings_providers_reach_the_core_queue(self):
+        """The window's verification and scan settings must be read by the queue that finishes downloads."""
+        core = self.win._core_queue_manager
+        self.assertIsNotNone(core.verification_rules_provider)
+        self.assertEqual(core.scan_rules_provider()["mode"], "Risky files")
+        panel = self.win.options_panel
+        panel.virus_scan_combo.setCurrentIndex(panel.virus_scan_combo.findData("Off"))
+        panel.virus_scan_delete_check.setChecked(True)
+        self.assertEqual(core._current_scan_rules(), {"mode": "Off", "delete": True})
+        saved = panel.current_settings_dict()
+        self.assertEqual((saved["virus_scan"], saved["virus_scan_delete"]), ("Off", True))
+        panel.virus_scan_combo.setCurrentIndex(0)
+        panel.virus_scan_delete_check.setChecked(False)
+        panel.auto_verify_check.setChecked(False)
+        self.assertFalse(core._current_verification_rules()["enabled"])
+        panel.auto_verify_check.setChecked(True)
+
     def test_media_only_never_enters_file_mode(self):
         self._add("https://y/watch?v=2", MEDIA_RESULT)
         self.assertFalse(self.win._file_mode)

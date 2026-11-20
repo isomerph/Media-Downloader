@@ -322,7 +322,9 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         self._qt_scheduler = init_scheduler(self)
         self._core_queue_manager = QueueManager(scheduler=self._qt_scheduler)
         self.queue_manager = QueueManagerAdapter(self._core_queue_manager, self)
-        self.queue_manager.verification_rules_provider = self._verification_rules
+        # Set on the core manager: the adapter only forwards reads, so a provider assigned to it never reached the queue.
+        self._core_queue_manager.verification_rules_provider = self._verification_rules
+        self._core_queue_manager.scan_rules_provider = self._scan_rules
         self.queue_manager.set_post_download_command_provider(
             lambda: self.settings.get("post_download_command", "")
         )
@@ -3955,6 +3957,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow"))
         else:
             QMessageBox.critical(self, tr("Restore Settings", "MainWindow"), tr("Could not restore settings from backup.", "MainWindow"))
+
+    def _scan_rules(self) -> dict:
+        settings = self.options_panel.current_settings_dict()
+        return {"mode": settings.get("virus_scan", "Risky files"), "delete": bool(settings.get("virus_scan_delete", False))}
 
     def _verification_rules(self) -> dict:
         from core.media import verification_rules_from_settings

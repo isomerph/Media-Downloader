@@ -669,7 +669,13 @@ class TorrentEngine:
             files: List[dict] = []
             if info is not None:
                 progress = handle.file_progress()
-                priorities = handle.get_file_priorities()
+                priorities = list(handle.get_file_priorities())
+                pending = self.__dict__.get("_pending_prio", {}).get(ident)
+                if pending:
+                    if priorities == pending[0] or time.time() - pending[1] > 5 or len(pending[0]) != len(priorities):
+                        self.__dict__["_pending_prio"].pop(ident, None)
+                    else:
+                        priorities = pending[0]
                 storage = info.layout()
                 for index in range(storage.num_files()):
                     if self._is_pad(storage, index):
@@ -894,6 +900,8 @@ class TorrentEngine:
                     raise TorrentError(f"Unknown priority: {value}")
                 current[index] = level
             handle.prioritize_files(current)
+            # libtorrent applies this asynchronously; remember it so detail() does not show stale values
+            self.__dict__.setdefault("_pending_prio", {})[ident] = (list(current), time.time())
 
     def set_trackers(self, ident: str, urls: Iterable[str]) -> None:
         """Replace the tracker list. Each line may be ``url`` (new tier per line)."""

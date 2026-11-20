@@ -812,6 +812,25 @@ class OptionsPanel(QGroupBox):
 
         # -- aria2c external downloader ---------------------------------
         add_category(tr("Extras", "OptionsPanel"))
+        # -- Virus scan of finished downloads (works for every kind of file) -------------------
+        from core.scanner import find_scanner
+        grid.addWidget(QLabel(tr("Virus scan after download:", "OptionsPanel")), row, 0)
+        self.virus_scan_combo = QComboBox()
+        for mode, label in (("Risky files", "Programs, archives, disc images and documents"),
+                            ("All files", "Every file"), ("Off", "Off")):
+            self.virus_scan_combo.addItem(tr(label, "OptionsPanel"), mode)
+        self.virus_scan_combo.setAccessibleName(tr("Virus scan after download", "OptionsPanel"))
+        scanner = find_scanner()
+        self.virus_scan_combo.setToolTip(
+            tr("Scans each finished file with {scanner} (nothing is uploaded). A flagged file is marked failed and "
+               "is not opened by after-download rules.", "OptionsPanel").format(scanner=scanner.label) if scanner else
+            tr("No virus scanner was found. Windows has Microsoft Defender built in; on other systems install ClamAV.",
+               "OptionsPanel"))
+        grid.addWidget(self.virus_scan_combo, row, 1, 1, 2)
+        row += 1
+        self.virus_scan_delete_check = QCheckBox(tr("Delete a file the scan flags", "OptionsPanel"))
+        grid.addWidget(self.virus_scan_delete_check, row, 0, 1, 3)
+        row += 1
         self.aria2c_enabled_check = QCheckBox(tr("Use aria2c for faster downloads (direct files only)", "OptionsPanel"))
         self._aria2c_available = find_aria2c() is not None
         self.aria2c_enabled_check.setEnabled(self._aria2c_available)
@@ -1523,6 +1542,9 @@ class OptionsPanel(QGroupBox):
         self.embed_metadata_check.setChecked(s.get("embed_metadata", False))
         self.embed_chapters_check.setChecked(s.get("embed_chapters", False))
         self.embed_thumb_in_file_check.setChecked(s.get("embed_thumb_in_file", False))
+        scan_index = self.virus_scan_combo.findData(s.get("virus_scan", "Risky files"))
+        self.virus_scan_combo.setCurrentIndex(scan_index if scan_index >= 0 else 0)
+        self.virus_scan_delete_check.setChecked(bool(s.get("virus_scan_delete", False)))
         self.auto_verify_check.setChecked(s.get("auto_verify_enabled", True))
         scope_index = self.auto_verify_scope_combo.findData(s.get("auto_verify_scope", VERIFY_SCOPE_OPTIONS[0]))
         self.auto_verify_scope_combo.setCurrentIndex(scope_index if scope_index >= 0 else 0)
@@ -1651,6 +1673,8 @@ class OptionsPanel(QGroupBox):
             "custom_filename_template": self.custom_filename_template(),
             "advanced_formats": self.advanced_formats(),
             "avoid_overwrite": self.avoid_overwrite(),
+            "virus_scan": self.virus_scan_combo.currentData() or "Risky files",
+            "virus_scan_delete": self.virus_scan_delete_check.isChecked(),
             "auto_verify_enabled": self.auto_verify_check.isChecked(),
             "auto_verify_scope": self.auto_verify_scope_combo.currentData() or VERIFY_SCOPE_OPTIONS[0],
             "auto_verify_max_size_mb": self.auto_verify_max_size_spin.value(),

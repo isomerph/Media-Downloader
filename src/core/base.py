@@ -663,6 +663,7 @@ FOLDER_STRUCTURE_OPTIONS = ["Flat (all in one folder)", "By type (Videos/Audio)"
 
 # Which finished downloads automatic verification applies to.
 VERIFY_SCOPE_OPTIONS = ["All media", "Video only", "Audio only"]
+VIRUS_SCAN_OPTIONS = ["Risky files", "All files", "Off"]      # keep in step with core/scanner.py
 
 # Item 51: auto-categorisation. The category names are also the
 # subfolder names when `categorize_enabled` is on. "other" is the
@@ -799,6 +800,12 @@ LANGUAGE_NAMES = {
 }
 
 ERROR_CATEGORIES = {
+    "virus": {
+        "patterns": ["virus scan ("],
+        "icon": "\U0001f6e1", "title": "Virus Found",
+        "suggestion": "The file was flagged by your antivirus. Don't open it. Delete it, or download it from another source.",
+        "retryable": False,
+    },
     "unsupported": {
         "patterns": ["unsupported url", "unsupported site", "no extractor", "not supported"],
         "icon": "\u274c", "title": "Unsupported URL",
@@ -3488,6 +3495,8 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["stall_timeout_seconds"] = _int_field(
         raw, base, "stall_timeout_seconds", 90, min_val=30, max_val=600,
     )
+    validated["virus_scan"] = _enum_field(raw, base, "virus_scan", VIRUS_SCAN_OPTIONS, VIRUS_SCAN_OPTIONS[0])
+    validated["virus_scan_delete"] = _bool_field(raw, base, "virus_scan_delete", False)
     validated["auto_verify_enabled"] = _bool_field(raw, base, "auto_verify_enabled", True)
     validated["auto_verify_max_size_mb"] = _int_field(
         raw, base, "auto_verify_max_size_mb", 0, min_val=0, max_val=1_000_000,

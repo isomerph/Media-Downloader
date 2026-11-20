@@ -392,6 +392,9 @@ class QueueManager :
         # the fallback (and what headless/test use gets).
         self.verification_rules = {"enabled": True, "max_size_mb": 0, "scope": "All media"}
         self.verification_rules_provider = None
+        # Virus scan of finished downloads (core/scanner.py). Same pattern: a provider reads the live settings.
+        self.scan_rules = {"mode": "Risky files", "delete": False}
+        self.scan_rules_provider = None
         # M27.2: optional zero-arg callable returning the user's
         # configured post-download shell command (or ""). Consulted
         # after each successful download so a config-file edit takes
@@ -2111,6 +2114,77 @@ class QueueManager :
             )
             self._complete_download(item_id, True, "", False, duration)
 
+    def _current_scan_rules(self) -> dict:
+        if self.scan_rules_provider is not None:
+            try:
+                return self.scan_rules_provider()
+            except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
+                pass
+        return self.scan_rules
+
+    def _start_virus_scan(self, item_id: str, item: dict, error_message: str, canceled: bool, duration: float) -> bool:
+        """Scan the finished file in the background. True when a scan was started (completion resumes in
+        _on_scanned); False when no scan applies and the caller should finish the download as usual."""
+        from core.scanner import find_scanner, scan_file, should_scan
+        path = item.get("file_path")
+        if not path or not should_scan(self._current_scan_rules(), path):
+            return False
+        scanner = find_scanner()
+        item["_scan_done"] = True
+        if scanner is None:
+            item["scan_status"] = "unavailable"
+            return False
+        abort_event = threading.Event()
+        self._verification_aborts[item_id] = abort_event
+        item["status"] = "Verifying"
+        item["scan_status"] = "running"
+        self.item_changed.emit(item_id)
+        self.log.emit(f"Scanning with {scanner.label}: {_log_safe(item, path)}")
+        run_in_background(
+            scan_file, path, abort_event,
+            on_done=lambda result, iid=item_id: self._on_scanned(iid, error_message, canceled, duration, result),
+            on_error=lambda message, iid=item_id: self._on_scanned(
+                iid, error_message, canceled, duration, {"status": "error", "scanner": scanner.label, "detail": message}),
+            pool=heavy_pool,
+            scheduler=self.scheduler,
+        )
+        self._try_start_next()
+        return True
+
+    def _on_scanned(self, item_id: str, error_message: str, canceled: bool, duration: float, result: dict) -> None:
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return
+        self._verification_aborts.pop(item_id, None)
+        if item.pop("_pending_removal", False):
+            self._remove_item_impl(item_id)
+            self.summary_changed.emit()
+            self._try_start_next()
+            return
+        status = result.get("status", "error")
+        item["scan_status"] = status
+        item["scan_detail"] = result.get("detail", "")
+        item["scanner"] = result.get("scanner", "")
+        if status in ("infected", "removed"):
+            message = tr("Virus scan ({scanner}): {detail}", "QueueManager").format(
+                scanner=result.get("scanner") or "scanner", detail=result.get("detail") or status)
+            path = item.get("file_path")
+            if status == "infected" and self._current_scan_rules().get("delete") and path:
+                try:
+                    os.remove(path)
+                    item["scan_detail"] += " " + tr("The file was deleted.", "QueueManager")
+                    message += " " + tr("The file was deleted.", "QueueManager")
+                except OSError:
+                    pass
+            self.log.emit(f"{_log_safe(item, item.get('title', ''))}: {message}")
+            self.notify.emit(tr("Virus found", "QueueManager"), f"{item.get('title', '')[:45]}: {message[:140]}", True)
+            self._complete_download(item_id, False, message, False, duration, category_override="virus")
+            return
+        if status == "error":
+            self.log.emit(f"Virus scan could not finish for {_log_safe(item, item.get('title', ''))}: "
+                          f"{result.get('detail', '')}")
+        self._complete_download(item_id, True, error_message, canceled, duration)
+
     def _current_verification_rules(self) -> dict:
         if self.verification_rules_provider is not None:
             try:
@@ -2144,6 +2218,9 @@ class QueueManager :
         item = self.queue_items.get(item_id)
         if item is None:
             self._try_start_next()
+            return
+
+        if success and not item.get("_scan_done") and self._start_virus_scan(item_id, item, error_message, canceled, duration):
             return
 
         from core.base import update_stats
@@ -2209,6 +2286,8 @@ class QueueManager :
                         "url": item["url"], "video_id": item.get("video_id"),
                         "file_sha256": item.get("file_sha256"),
                         "verification_status": item.get("verification_status", "unavailable"),
+                        "scan_status": item.get("scan_status"),
+                        "scan_detail": item.get("scan_detail", ""),
                         "verification_error": item.get("verification_error"),
                         "download_settings": _scrub_download_settings(
                             item.get("download_settings")
@@ -2280,6 +2359,8 @@ class QueueManager :
                         "file_path": item.get("file_path"),
                         "file_sha256": item.get("file_sha256"),
                         "verification_status": item.get("verification_status"),
+                        "scan_status": item.get("scan_status"),
+                        "scan_detail": item.get("scan_detail", ""),
                         "url": item["url"],
                         "video_id": item.get("video_id"),
                         "download_settings": _scrub_download_settings(
@@ -2390,6 +2471,8 @@ class QueueManager :
                             "file_path": item.get("file_path"),
                             "file_sha256": item.get("file_sha256"),
                             "verification_status": item.get("verification_status"),
+                            "scan_status": item.get("scan_status"),
+                            "scan_detail": item.get("scan_detail", ""),
                             "url": item["url"],
                             "video_id": item.get("video_id"),
                             "download_settings": _scrub_download_settings(

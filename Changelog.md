@@ -32,6 +32,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Virus scan after download
+- ✨ Downloads are scanned before they count as finished: Windows Defender (`MpCmdRun.exe`) first, ClamAV as a fallback. Extras tab setting: Off, Risky files (default: archives, installers, documents, disc images) or All files. Optional "delete infected files".
+- ✨ An infected file is marked Failed (category "virus") and skips the after-download rules.
+- 🛠️ The verification rules provider never reached the core queue (adapter assignment bug), so the verification settings are now actually applied. This is a behaviour change.
+- 🛠️ Torrent Content tab: a priority change showed the old value for a moment (libtorrent applies it asynchronously); the engine now reports the pending value. Fixes an occasional UI test failure.
+
 ### Release hygiene and API
 
 - **Build workflow:** also makes a portable zip (the same folder plus `portable.flag`, checked by running the CLI and confirming `data/` appears next to the program) and signs the executables when the repository has `CODE_SIGN_PFX_BASE64` and `CODE_SIGN_PASSWORD` secrets. The release workflow attaches both zips.
