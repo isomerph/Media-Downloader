@@ -10,7 +10,7 @@ convert files automatically, follow channels for new uploads, and script it all 
 
 <br>
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11%20to%203.13-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/PySide6-Qt-41CD52?style=for-the-badge&logo=qt&logoColor=white)
 ![yt-dlp](https://img.shields.io/badge/Powered%20by-yt--dlp-red?style=for-the-badge)
 ![FFmpeg](https://img.shields.io/badge/Media%20Processing-FFmpeg-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)
@@ -172,7 +172,7 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 ## 🧰 Requirements
 
 - Windows 10 / 11 (primary); Linux in progress.
-- Python 3.10 or newer to run from source.
+- Python 3.11, 3.12 or 3.13 to run from source. 3.11 is the minimum because current yt-dlp needs it; 3.13 is the maximum because libtorrent (the torrent engine) has no wheels for newer versions yet.
 - FFmpeg and FFprobe on your `PATH` (or configured in the app).
 - Packages from `requirements.txt`. aria2 and Deno are optional.
 
@@ -347,6 +347,8 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
 | `core/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
 | `ui/grabber.py` | Site grabber dialog |
+| `core/ftp.py` | FTP and FTPS downloads |
+| `core/metalink.py` | Metalink parsing (mirrors and checksums) |
 | `core/archives.py` | Multi-part, 7z/RAR and password archive extraction |
 | `core/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |
 | `core/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |

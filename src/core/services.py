@@ -1248,7 +1248,7 @@ class DirectWorker:
             headers["Cookie"] = cookie
         expected = opts.get("direct_sha256") or ""
         headers.update(auth_headers_for(self.url))       # a saved login (or user:pass@ in the address) for this host
-        if not expected and opts.get("direct_find_checksum"):
+        if not expected and opts.get("direct_find_checksum") and urlparse(self.url).scheme.lower() in ("http", "https"):
             expected = find_sidecar_checksum(strip_url_credentials(self.url), policy,
                                              {k: v for k, v in headers.items() if k.lower() != "cookie"})
         candidates = [self.url] + [m for m in (opts.get("direct_mirrors") or []) if m and m != self.url]
@@ -1264,8 +1264,11 @@ class DirectWorker:
                     if mirror_cookie:
                         attempt_headers["Cookie"] = mirror_cookie
                 try:
-                    result = DirectDownloader(
-                        strip_url_credentials(candidate), opts.get("direct_folder") or ".",
+                    from core.ftp import FtpDownloader, is_ftp_url
+                    engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
+                    result = engine(
+                        strip_url_credentials(candidate) if not is_ftp_url(candidate) else candidate,
+                        opts.get("direct_folder") or ".", filename=opts.get("direct_filename") or None,
                         connections=int(opts.get("direct_connections") or 8),
                         headers=attempt_headers or None,
                         speed_limit=policy.rate_limit, policy=policy,

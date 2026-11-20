@@ -45,6 +45,8 @@
 |   |   +-- base.py
 |   |   +-- grabber.py
 |   |   +-- integration.py
+|   |   +-- ftp.py
+|   |   +-- metalink.py
 |   |   +-- archives.py
 |   |   +-- scanner.py
 |   |   +-- logins.py
@@ -95,6 +97,7 @@
 |   +-- test_grabber.py
 |   +-- test_grabber_ui.py
 |   +-- test_link_patterns_and_probe.py
+|   +-- test_ftp_metalink.py
 |   +-- test_archives.py
 |   +-- test_virus_scan.py
 |   +-- test_logins.py

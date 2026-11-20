@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### FTP/FTPS and Metalink
+- ✨ `ftp://` and `ftps://` (explicit TLS) file links download through the direct engine (`core/ftp.py`): anonymous or login from the address or Site logins, resume, speed limit, checksum, cancel. FTP folder addresses and SFTP are not supported. FTP cannot use a proxy, so a download with a proxy set fails with a clear message instead of bypassing it.
+- ✨ Metalink (`.meta4` and `.metalink` 3.0): a link expands into one download per file, with the best mirror first, the others as automatic fallbacks, the SHA-256 verified and the listed file name used. Works from the window, the API and the CLI. Other hash types (SHA-1, MD5) are not verified.
+- 📚 README: Python 3.11 to 3.13 (3.11 for yt-dlp, 3.13 for libtorrent).
+
 ### Archives: multi-part, 7z/RAR, passwords
 - ✨ The "extract" after-download rule now handles multi-part sets (`.part1.rar`, `.rar`+`.r00`, `.7z.001`, `.zip`+`.z01`). It starts from the first volume, waits (skips, no failure) until every part is there, and deletes all parts afterwards unless "Keep the original" is set.
 - ✨ 7z and RAR: 7-Zip (`7z`, `7zz`, `7za`, or `C:\Program Files\7-Zip`) or `unrar`/WinRAR when found; 7z also works with the optional `py7zr` package. Without any of them the error says to install 7-Zip.

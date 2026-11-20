@@ -4272,6 +4272,23 @@ def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str =
                        website=website, retry_policy=retry_policy)
 
 
+def build_metalink_jobs(panel, folder, retry_policy: dict, url: str, website: str = "CLI") -> list:
+    """One direct job per file in the Metalink at ``url`` (best mirror first, the rest as mirrors, checksum set).
+    Returns [] when ``url`` is not a Metalink; raises MetalinkError when it is one that cannot be read."""
+    from core.metalink import apply_to_job, fetch_metalink, is_metalink_url
+    from core.utils import NetworkPolicy
+    if not is_metalink_url(url):
+        return []
+    proxy = panel.proxy() if hasattr(panel, "proxy") else ""
+    entries = fetch_metalink(url, NetworkPolicy(proxy=proxy or ""))
+    jobs = []
+    for entry in entries:
+        job = build_direct_job(panel, folder, retry_policy, entry.urls[0], website)
+        apply_to_job(job, entry)
+        jobs.append(job)
+    return jobs
+
+
 def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url: str, website: str = "CLI"):
     if classify_url(url) == DIRECT:
         return build_direct_job(panel, folder, retry_policy, url, website)
@@ -4517,6 +4534,11 @@ class ThreadScheduler(Scheduler):
         self._q.put(None)
 
 
+from core.metalink import MetalinkError, is_metalink_url  # noqa: E402
+import logging as _logging  # noqa: E402
+LOG_ML = _logging.getLogger("MediaDownloader")
+
+
 class HeadlessCore:
     """The whole download core without Qt: a queue manager, a dispatcher thread and the saved settings."""
 
@@ -4540,6 +4562,17 @@ class HeadlessCore:
 
         def add():
             for url in urls:
+                if is_metalink_url(url):
+                    try:
+                        for job in build_metalink_jobs(self.panel, target, retry, url, website):
+                            if queue:
+                                job.queue = queue
+                            item_id = job.enqueue_with(self.manager, auto_start=True)
+                            if item_id:
+                                ids.append(item_id)
+                    except MetalinkError as exc:
+                        LOG_ML.warning("Metalink %s: %s", url, exc)
+                    continue
                 job = build_download_job(self.panel, target, base, retry, url, website)
                 if queue:
                     job.queue = queue

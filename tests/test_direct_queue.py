@@ -42,8 +42,10 @@ class RouterTests(unittest.TestCase):
     def test_a_site_with_its_own_extractor_wins(self):
         self.assertEqual(classify_url("https://example.com/a.zip", self.always), MEDIA)
 
-    def test_non_http_is_never_direct(self):
-        self.assertEqual(classify_url("ftp://example.com/a.zip", self.never), MEDIA)
+    def test_only_http_and_ftp_are_direct(self):
+        self.assertEqual(classify_url("file:///etc/a.zip", self.never), MEDIA)
+        self.assertEqual(classify_url("ftp://example.com/a.zip", self.never), DIRECT)
+        self.assertEqual(classify_url("ftp://example.com/dir/", self.never), MEDIA)
 
     def test_helpers(self):
         self.assertEqual(file_extension("https://h/p/My%20File.TAR.GZ"), ".gz")

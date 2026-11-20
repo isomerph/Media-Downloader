@@ -41,7 +41,7 @@ from core.base import (
 # ============================================================================
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-_URL_IN_TEXT_RE = re.compile(r"(?:https?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
+_URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
 # Matched against the whole error message before categorization, so a
@@ -4797,7 +4797,7 @@ DIRECT_EXTENSIONS = frozenset({
     ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst",
     ".iso", ".img", ".dmg", ".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl",
     ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
-    ".bin", ".dat", ".torrent",
+    ".bin", ".dat", ".torrent", ".metalink", ".meta4",
     ".vhd", ".vhdx", ".vmdk", ".qcow2", ".cab", ".jar", ".rtf", ".odt", ".ods", ".odp",
 })
 
@@ -4812,7 +4812,7 @@ _FILE_KIND_EXTENSIONS = {
     "disc": {".iso", ".img", ".dmg", ".vhd", ".vhdx", ".vmdk", ".qcow2"},
     "archive": {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab"},
     "installer": {".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl", ".jar"},
-    "document": {".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
+    "document": {".metalink", ".meta4", ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
                  ".rtf", ".odt", ".ods", ".odp"},
     "torrent": {".torrent"},
     "video": {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp"},
@@ -4857,6 +4857,9 @@ def file_extension(url: str) -> str:
 
 def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None) -> str:
     parsed = urlparse(url.strip())
+    if parsed.scheme.lower() in ("ftp", "ftps"):
+        # yt-dlp has no FTP support: any file address goes to the direct engine (a folder address does not)
+        return DIRECT if parsed.hostname and parsed.path and not parsed.path.endswith("/") else MEDIA
     if parsed.scheme not in ("http", "https"):
         return MEDIA
     if file_extension(url) not in DIRECT_EXTENSIONS:
@@ -4936,6 +4939,20 @@ def _direct_result(url: str, name: str, size, kind: Optional[str] = None) -> dic
     }
 
 
+def _ftp_size(url: str, timeout: float = 8.0):
+    """The size an FTP server reports for a file, or None (the download still works without it)."""
+    try:
+        from core.ftp import FtpDownloader
+        downloader = FtpDownloader(url, ".", timeout=timeout, retries=0)
+        ftp = downloader._connect()
+        try:
+            return ftp.size(downloader.info["path"])
+        finally:
+            downloader._close(ftp)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 
@@ -4946,6 +4963,8 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
     import urllib.request
     from core.logins import auth_headers_for, strip_url_credentials
     size = None
+    if urlparse(url.strip()).scheme.lower() in ("ftp", "ftps"):
+        return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), _ftp_size(url))
     try:
         request = urllib.request.Request(strip_url_credentials(url), method="HEAD",
                                          headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)})

@@ -41,8 +41,8 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 18 | IDM-style CLI switches | P2 | S | ⬜ | |
 | 19 | Reproducible benchmarks | P2 | M | ⬜ | |
 | 23 | Logged-in direct downloads (cookie profiles in the direct engine, browser proxy handoff) | P0 | M | ✅ | Cookie source reaches direct jobs; only the source is stored, cookies are read at start and never sent to another server after a redirect. Browser-cookie path untested here |
-| 24 | Mirrors, checksum lookup, Metalink | P1 | M | 🟡 | Checksum lookup (item 8) and mirrors (item 17) done. Left: Metalink files (a list of mirrors plus hashes) |
-| 25 | FTP (then SFTP) in the direct engine | P2 | M | ⬜ | Same queue and network policy |
+| 24 | Mirrors, checksum lookup, Metalink | P1 | M | ✅ | Metalink 3.0/4 expand into mirrored, SHA-256-verified downloads (`core/metalink.py`); SHA-1/MD5 not verified |
+| 25 | FTP (then SFTP) in the direct engine | P2 | M | 🟡 | FTP and FTPS done (`core/ftp.py`, tested against a local server); SFTP left (needs an SSH library); no proxy support |
 | 26 | Browser store listings, Firefox support, capture while the app is closed | P1 | M | 🟡 | Capture while closed done: with the opt-in setting the native host starts a window-less service (`--serve`) and queues the link (tested end to end here on Linux). Store listing text, permission justifications and a manifest check done ([docs/STORE_LISTING.md](docs/STORE_LISTING.md)). Firefox manifest and host registration were already in place, still untested in a real Firefox. Left: owner's store accounts and submission, screenshots, Firefox signing, a real-Firefox test, stopping the background service when the window opens |
 | 27 | Network policy for yt-dlp jobs (per-server cap) | P1 | S | ✅ | yt-dlp jobs hold a slot on the shared per-host cap; 429/503 halves it |
 | 28 | Database integrity check and rebuild in diagnostics | P2 | S | ✅ | Diagnostics check, `--db-check` and `--db-rebuild` |
@@ -99,7 +99,7 @@ Ranked by value for effort (the item numbers are in the table above):
 3. 34 and 35, done. Per-download properties and site logins: expired links and password-protected servers are the common reasons a download fails in the other tools.
 4. 33 Virus scan after download, done.
 5. 36 Archives: multi-part and password archives, done.
-6. 25 FTP/SFTP and 24 Metalink: protocols the others all speak.
+6. 25 FTP/FTPS and 24 Metalink, done (SFTP left).
 7. 15 / 29 Web UI and Docker: remote control, which aria2 front ends and JDownloader (my.jdownloader.org) offer.
 8. 37-42: schedule, drop zone, connection view, packages, proxy rotation, torrent RSS.
 

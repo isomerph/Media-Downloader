@@ -55,7 +55,8 @@ from core.base import (
     WATCH_FOLDER_POLL_MS,
     WATCH_FOLDER_URL_RE,
 )
-from core.queue_manager import DownloadJob, build_direct_job
+from core.metalink import MetalinkError, is_metalink_url
+from core.queue_manager import DownloadJob, build_direct_job, build_metalink_jobs
 from core.utils import (
     app_update_repo_configured,
     categorize_error,
@@ -4362,6 +4363,22 @@ class DownloaderWindowParts(UpdateCheckMixin):
             result = tab.check_result
             if not result or not result.get("valid"):
                 skipped_invalid += 1
+                continue
+
+            if result.get("direct") and is_metalink_url(url):
+                # A Metalink expands into one download per file it lists, each with its mirrors and checksum.
+                try:
+                    with self._site_profile_applied(url, tab):
+                        file_folder = self._effective_base_folder(is_private)
+                        jobs = build_metalink_jobs(self.options_panel, file_folder,
+                                                   self.options_panel.retry_policy(), url,
+                                                   result.get("website", "Direct"))
+                except MetalinkError:
+                    skipped_invalid += 1
+                    continue
+                for job in jobs:
+                    job.enqueue_with(self.queue_manager)
+                    added += 1
                 continue
 
             if result.get("direct"):

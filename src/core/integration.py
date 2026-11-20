@@ -1007,7 +1007,8 @@ def cli_main(argv: list) -> int:
             return 2
 
     from core.base import (BUILTIN_DOWNLOAD_PROFILES, configure_logging, load_download_profiles)
-    from core.queue_manager import HeadlessCore, build_download_job
+    from core.metalink import MetalinkError, is_metalink_url
+    from core.queue_manager import HeadlessCore, build_download_job, build_metalink_jobs
     from core.services import DIRECT_KIND
     configure_logging()
     core = HeadlessCore()
@@ -1043,6 +1044,17 @@ def cli_main(argv: list) -> int:
 
     def queue_all():
         for url in accepted:
+            if is_metalink_url(url):
+                try:
+                    for job in build_metalink_jobs(panel, folder, retry, url, "CLI"):
+                        if args.queue:
+                            job.queue = args.queue
+                        job.enqueue_with(core.manager, auto_start=True)
+                        if not args.quiet:
+                            print(f"queued: {job.url}", file=sys.stderr)
+                except MetalinkError as exc:
+                    print(f"error: {url}: {exc}", file=sys.stderr)
+                continue
             job = build_download_job(panel, folder, base, retry, url, "CLI")
             if args.queue:
                 job.queue = args.queue
