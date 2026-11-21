@@ -1,0 +1,199 @@
+"""Glass surfaces: translucent, bordered, highlighted layers for floating UI.
+
+Qt cannot blur what is behind a widget, so "glass" here is a painted look: a
+tinted vertical gradient, a hairline border that is brighter at the top, and an
+inner top highlight. The real blur comes from the window material (Mica or
+Acrylic) that AppearanceManager already sets. Put glass on floating or
+top-level layers (rail, top bar, dialogs, toasts, menus) and keep content on
+solid tonal surfaces so lists stay readable.
+
+"Reduce transparency" swaps every glass surface for a solid tonal fill.
+"""
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+from PySide6.QtCore import QRectF, Qt, Signal, QObject
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QWidget
+
+import kit
+
+# Strength levels. "bold" is the default: the translucency is plainly visible.
+STRENGTHS: Dict[str, Dict[str, float]] = {
+    "subtle": {"tint_top": 0.80, "tint_bottom": 0.72, "border": 0.10, "highlight": 0.06, "shadow": 0.18},
+    "balanced": {"tint_top": 0.66, "tint_bottom": 0.54, "border": 0.16, "highlight": 0.10, "shadow": 0.26},
+    "bold": {"tint_top": 0.52, "tint_bottom": 0.38, "border": 0.24, "highlight": 0.16, "shadow": 0.34},
+}
+DEFAULT_STRENGTH = "bold"
+
+
+class _Options(QObject):
+    changed = Signal()
+
+
+_options: Optional[_Options] = None
+_strength = DEFAULT_STRENGTH
+_reduced = False
+
+
+def _opts() -> _Options:
+    global _options
+    if _options is None:
+        _options = _Options()
+    return _options
+
+
+def options_changed() -> Signal:
+    return _opts().changed
+
+
+def set_strength(name: str) -> None:
+    global _strength
+    if name in STRENGTHS and name != _strength:
+        _strength = name
+        _opts().changed.emit()
+
+
+def strength() -> str:
+    return _strength
+
+
+def set_reduce_transparency(value: bool) -> None:
+    global _reduced
+    if bool(value) != _reduced:
+        _reduced = bool(value)
+        _opts().changed.emit()
+
+
+def reduce_transparency() -> bool:
+    """True when the user turned transparency off, or the system is in high contrast."""
+    return _reduced or kit.high_contrast_enabled()
+
+
+def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[str, object]:
+    """Glass colours for a palette: tint, border, highlight and shadow, with alpha applied."""
+    p = palette or kit.pal()
+    s = STRENGTHS[name or _strength]
+    dark = QColor(p["bg"]).lightness() < 128
+    base_top = QColor(p["surface_container_high"])
+    base_bottom = QColor(p["surface_container_low"])
+    light = QColor("#FFFFFF") if dark else QColor(p["fg"])
+    tint_top, tint_bottom = QColor(base_top), QColor(base_bottom)
+    tint_top.setAlphaF(s["tint_top"])
+    tint_bottom.setAlphaF(s["tint_bottom"])
+    border_hi = QColor("#FFFFFF" if dark else "#FFFFFF")
+    border_hi.setAlphaF(min(1.0, s["border"] * (1.6 if dark else 3.0)))
+    border_lo = QColor(light)
+    border_lo.setAlphaF(s["border"] * (0.35 if dark else 0.30))
+    highlight = QColor("#FFFFFF")
+    highlight.setAlphaF(s["highlight"] * (1.0 if dark else 3.0))
+    shadow = QColor(p["shadow"])
+    shadow.setAlphaF(s["shadow"])
+    return {"tint_top": tint_top, "tint_bottom": tint_bottom, "border_hi": border_hi, "border_lo": border_lo,
+            "highlight": highlight, "shadow": shadow, "solid": QColor(p["surface_container_high"]),
+            "solid_border": QColor(p["outline_variant"])}
+
+
+def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: Optional[dict] = None,
+                solid: Optional[bool] = None) -> None:
+    """Draw one glass panel into ``rect``. ``solid`` forces the reduced-transparency look."""
+    t = tokens(palette)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    inner = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+    path = QPainterPath()
+    path.addRoundedRect(inner, radius, radius)
+    if solid if solid is not None else reduce_transparency():
+        painter.fillPath(path, t["solid"])
+        painter.setPen(QPen(t["solid_border"], 1))
+        painter.drawPath(path)
+        painter.restore()
+        return
+    fill = QLinearGradient(inner.topLeft(), inner.bottomLeft())
+    fill.setColorAt(0.0, t["tint_top"])
+    fill.setColorAt(1.0, t["tint_bottom"])
+    painter.fillPath(path, fill)
+    # Inner highlight: a soft light band along the top edge, clipped to the shape.
+    painter.save()
+    painter.setClipPath(path)
+    band = QLinearGradient(inner.topLeft(), QRectF(inner).translated(0, inner.height() * 0.45).topLeft())
+    top = QColor(t["highlight"])
+    clear = QColor(top)
+    clear.setAlpha(0)
+    band.setColorAt(0.0, top)
+    band.setColorAt(1.0, clear)
+    painter.fillRect(QRectF(inner.left(), inner.top(), inner.width(), inner.height() * 0.45), band)
+    painter.restore()
+    # Hairline border, brighter at the top-left like light catching an edge.
+    edge = QLinearGradient(inner.topLeft(), inner.bottomRight())
+    edge.setColorAt(0.0, t["border_hi"])
+    edge.setColorAt(0.5, t["border_lo"])
+    edge.setColorAt(1.0, t["border_lo"])
+    painter.setPen(QPen(edge, 1))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
+    painter.restore()
+
+
+class GlassFrame(QFrame):
+    """A frame that paints itself as glass. Children are normal widgets; leave their backgrounds transparent."""
+
+    def __init__(self, parent: Optional[QWidget] = None, radius: float = 20.0, shadow: bool = False) -> None:
+        super().__init__(parent)
+        self._radius = float(radius)
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        self._shadow: Optional[QGraphicsDropShadowEffect] = None
+        if shadow:
+            self.set_shadow(True)
+        kit.theme_changed().connect(lambda *_: self._refresh())
+        options_changed().connect(self._refresh)
+
+    def radius(self) -> float:
+        return self._radius
+
+    def set_radius(self, radius: float) -> None:
+        self._radius = float(radius)
+        self.update()
+
+    def set_shadow(self, enabled: bool) -> None:
+        if enabled and self._shadow is None:
+            self._shadow = QGraphicsDropShadowEffect(self)
+            self._shadow.setBlurRadius(32)
+            self._shadow.setOffset(0, 8)
+            self.setGraphicsEffect(self._shadow)
+            self._refresh()
+        elif not enabled and self._shadow is not None:
+            self.setGraphicsEffect(None)
+            self._shadow = None
+
+    def _refresh(self) -> None:
+        if self._shadow is not None:
+            self._shadow.setColor(tokens()["shadow"])
+            self._shadow.setEnabled(not reduce_transparency())
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        paint_glass(painter, QRectF(self.rect()), self._radius)
+
+
+def glass_qss(palette: dict, material_on: bool) -> str:
+    """Stylesheet to append after the app stylesheet: translucent rail and top bar.
+
+    Without a window material (Windows 10, Linux) the backdrop is the plain
+    window colour, so the glass falls back to a lightly tinted solid.
+    """
+    from core.base import with_alpha
+    if reduce_transparency():
+        return f"#sidebar, #topBar {{ background: {palette['surface_container_high']}; }}"
+    s = STRENGTHS[_strength]
+    alpha = s["tint_top"] if material_on else max(s["tint_top"], 0.9)
+    edge = with_alpha("#FFFFFF" if QColor(palette["bg"]).lightness() < 128 else palette["fg"], s["border"] * 0.8)
+    return f"""
+    /* ---- glass layers ---- */
+    #sidebar, #topBar {{ background: {with_alpha(palette['surface_container_high'], alpha)}; }}
+    #sidebar {{ border-right: 1px solid {edge}; }}
+    #topBar {{ border-bottom: 1px solid {edge}; }}
+    """
