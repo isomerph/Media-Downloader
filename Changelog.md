@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 6: dialogs, sheets, menus, toasts
+- ✨ Dialogs and bottom sheets are glass with a high opacity floor (readable first), menus are lightly translucent, and toasts are glass with a coloured edge per level (icon and text still carry the level). All fall back to solid with Reduce transparency.
+- 🧪 Two existing tests that expected flat palette colours now allow for the glass gradient.
+
 ### Redesign part 5: torrents page
 - ✨ The torrent state filter is a row of chips (All, Downloading, Seeding, ...) instead of a dropdown, and the details panel (General, Trackers, Peers, Content, Options) sits in a rounded glass panel (solid with Reduce transparency). The old dropdown still exists, hidden, and stays in step with the chips.
 - Not changed: the Tools page and the table styling beyond the earlier card colours.

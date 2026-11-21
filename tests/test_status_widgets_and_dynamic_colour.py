@@ -774,3 +774,29 @@ class GlassAddBoxStyleTests(unittest.TestCase):
             glass.set_reduce_transparency(False)
         css = ui_kit.build_stylesheet("dark")
         self.assertIn(THEMES["dark"]["surface_container"], css)
+
+
+class GlassFloorAndOverlayStyleTests(unittest.TestCase):
+    def test_floor_keeps_dialog_glass_opaque_enough(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QImage, QPainter
+        import glass
+        from core import presets
+        pal = presets.PRESETS["expressive"]["palette"]
+        glass.set_strength("bold")
+        def alpha_over_black(floor):
+            img = QImage(80, 60, QImage.Format_ARGB32)
+            img.fill(0x00000000)
+            p = QPainter(img)
+            glass.paint_glass(p, QRectF(2, 2, 76, 56), 10, pal, solid=False, floor=floor)
+            p.end()
+            return img.pixelColor(40, 40).alpha()
+        self.assertGreater(alpha_over_black(0.9), alpha_over_black(0.0) + 40)
+
+    def test_toasts_and_menus_get_glass_styles(self):
+        import glass
+        from core import presets
+        css = glass.glass_qss(presets.PRESETS["obsidian"]["palette"], True)
+        self.assertIn('QFrame[toast="true"]', css)
+        self.assertIn("QMenu", css)
+        self.assertIn('[level="error"]', css)

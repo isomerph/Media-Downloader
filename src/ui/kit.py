@@ -4073,9 +4073,9 @@ class _Surface(QFrame):
         path.addRoundedRect(rect, self._radius, self._radius)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(path, QColor(palette.get("surface_container_high", palette["surface_high"])))
-        painter.setPen(QColor(palette.get("outline_variant", palette["border"])))
-        painter.drawPath(path)
+        import glass
+        # Dialogs get glass with a high opacity floor: readable first, translucent second.
+        glass.paint_glass_path(painter, path, rect, palette, floor=0.88)
         painter.end()
 
 
@@ -4272,7 +4272,8 @@ class _SheetPanel(QFrame):
         path.closeSubpath()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(path, QColor(palette.get("surface_container_low", palette["surface"])))
+        import glass
+        glass.paint_glass_path(painter, path, rect, palette, floor=0.9)
         painter.setPen(Qt.NoPen)
         painter.setBrush(color(palette.get("outline", palette["muted"]), 0.45))
         painter.drawRoundedRect(QRectF(rect.center().x() - 16, rect.top() + 9, 32, 4), 2, 2)

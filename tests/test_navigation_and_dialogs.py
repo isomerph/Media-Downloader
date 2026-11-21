@@ -102,6 +102,13 @@ def tearDownModule():
 # Navigation rail
 # ---------------------------------------------------------------------------
 
+def _colour_distance(pixel, hex_value: str) -> int:
+    """Largest per-channel gap between a painted pixel and a palette colour."""
+    from PySide6.QtGui import QColor
+    want = QColor(hex_value)
+    return max(abs(pixel.red() - want.red()), abs(pixel.green() - want.green()), abs(pixel.blue() - want.blue()))
+
+
 class NavRailTests(unittest.TestCase):
     def setUp(self):
         _reduced()
@@ -407,10 +414,7 @@ class ExpressiveDialogTests(unittest.TestCase):
             app.processEvents()
             image = dialog.surface.grab().toImage()
             centre = image.pixelColor(image.width() // 2, image.height() // 2)
-            self.assertEqual(
-                centre.name().upper(),
-                ui_kit.palette()["surface_container_high"].upper(),
-            )
+            self.assertLessEqual(_colour_distance(centre, ui_kit.palette()["surface_container_high"]), 24)   # glass gradient
             dialog.close()
         ui_kit.set_theme("light")
 
@@ -582,10 +586,7 @@ class BottomSheetTests(unittest.TestCase):
         plain.resize(800, 600)
         self.assertLess(scrim.lightness(), 250)
         panel_pixel = image.pixelColor(400, 590)
-        self.assertEqual(
-            panel_pixel.name().upper(),
-            ui_kit.palette()["surface_container_low"].upper(),
-        )
+        self.assertLessEqual(_colour_distance(panel_pixel, ui_kit.palette()["surface_container_low"]), 24)   # glass gradient
 
 
 # ---------------------------------------------------------------------------

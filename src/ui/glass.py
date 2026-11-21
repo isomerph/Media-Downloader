@@ -96,14 +96,26 @@ def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[s
 
 
 def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: Optional[dict] = None,
-                solid: Optional[bool] = None) -> None:
-    """Draw one glass panel into ``rect``. ``solid`` forces the reduced-transparency look."""
-    t = tokens(palette)
-    painter.save()
-    painter.setRenderHint(QPainter.Antialiasing, True)
+                solid: Optional[bool] = None, floor: float = 0.0) -> None:
+    """Draw one glass panel into ``rect``. ``solid`` forces the reduced-transparency look.
+
+    ``floor`` is the least opacity the tint may have: dialogs pass about 0.85 so
+    form text stays readable over whatever is behind them."""
     inner = rect.adjusted(0.5, 0.5, -0.5, -0.5)
     path = QPainterPath()
     path.addRoundedRect(inner, radius, radius)
+    paint_glass_path(painter, path, inner, palette, solid, floor)
+
+
+def paint_glass_path(painter: QPainter, path: QPainterPath, inner: QRectF, palette: Optional[dict] = None,
+                     solid: Optional[bool] = None, floor: float = 0.0) -> None:
+    """Glass fill, top highlight and hairline border for any closed ``path`` inside ``inner``."""
+    t = tokens(palette)
+    for key in ("tint_top", "tint_bottom"):
+        if t[key].alphaF() < floor:
+            t[key].setAlphaF(floor)
+    painter.save()
+    painter.setRenderHint(QPainter.Antialiasing, True)
     if solid if solid is not None else reduce_transparency():
         painter.fillPath(path, t["solid"])
         painter.setPen(QPen(t["solid_border"], 1))
@@ -204,6 +216,16 @@ def glass_qss(palette: dict, material_on: bool) -> str:
         margin-top: 14px;
         padding-top: 10px;
     }}
+    QMenu {{ background: {with_alpha(palette['surface_container'], max(alpha, 0.9))}; border: 1px solid {edge}; }}
+    QFrame[toast="true"] {{
+        background: {with_alpha(palette['surface_container_highest'], max(alpha, 0.9))};
+        border: 1px solid {edge};
+        border-radius: 20px;
+    }}
+    QFrame[toast="true"][level="success"] {{ border-left: 3px solid {palette['success']}; }}
+    QFrame[toast="true"][level="warning"] {{ border-left: 3px solid {palette['warning']}; }}
+    QFrame[toast="true"][level="error"] {{ border-left: 3px solid {palette['danger']}; }}
+    QFrame[toast="true"][level="info"] {{ border-left: 3px solid {palette['accent']}; }}
     QTabWidget#torrentTabs::pane {{
         background: {with_alpha(palette['surface_container_high'], alpha)};
         border: 1px solid {edge};
