@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 1 and 2: colour presets and glass
+- ✨ Six colour presets (Obsidian + Indigo, Graphite + Teal, Midnight + Cyan, Warm Stone, Material 3 Expressive, Porcelain light) in `core/presets.py`; choose one under Appearance > Colour > Preset. A preset replaces the dark or light theme it was made for.
+- ✨ Glass surfaces (`ui/glass.py`): translucent rail and top bar with a hairline highlight border; strength Subtle / Balanced / Bold (Bold by default) and a "Reduce transparency" switch, which also turns on in Windows high contrast. The real blur still comes from the Mica/Acrylic window material, so it only shows on Windows 11.
+- 🧪 Tests for presets, the new settings and glass painting. Not yet seen on Windows.
+
 ### Duplicates, site rules, disk guard and scan badge (all download types)
 - ✨ Duplicate detection (`core/guards.py`): a link already in the queue, in history, or whose file exists is skipped. Window setting "When a link is already known" (skip and tell me / skip silently / download again). API: a repeat is rejected unless `allow_duplicates: true`; CLI: `--allow-duplicates`. Torrents are matched by info hash and reported as already added.
 - ⚠️ Behaviour change: the CLI and headless service now skip repeats by default.

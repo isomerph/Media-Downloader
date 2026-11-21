@@ -683,3 +683,47 @@ class DynamicColourWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PresetAndGlassTests(unittest.TestCase):
+    def test_every_preset_has_every_theme_key_and_readable_text(self):
+        from core import presets
+        from core.base import THEMES
+        for ident, info in presets.PRESETS.items():
+            palette = info["palette"]
+            self.assertEqual(set(palette), set(THEMES[info["mode"]]), ident)
+            self.assertGreaterEqual(presets.contrast(palette["fg"], palette["bg"]), 7, ident)
+            self.assertGreaterEqual(presets.contrast(palette["accent_fg"], palette["accent"]), 3.9, ident)
+
+    def test_apply_preset_only_changes_its_own_mode_and_ignores_unknown_ids(self):
+        from core import presets
+        from core.base import THEMES
+        out = presets.apply_preset(THEMES, "obsidian")
+        self.assertEqual(out["dark"]["bg"], "#0F1117")
+        self.assertEqual(out["light"], THEMES["light"])
+        self.assertEqual(presets.apply_preset(THEMES, "nope"), THEMES)
+
+    def test_settings_accept_presets_and_reject_junk(self):
+        from core.base import validate_settings
+        good = validate_settings({"accent_source": "preset", "theme_preset": "stone", "glass_strength": "subtle",
+                                  "reduce_transparency": True})
+        self.assertEqual((good["theme_preset"], good["glass_strength"], good["reduce_transparency"]), ("stone", "subtle", True))
+        bad = validate_settings({"theme_preset": "x", "glass_strength": "x"})
+        self.assertEqual((bad["theme_preset"], bad["glass_strength"]), ("expressive", "bold"))
+
+    def test_glass_paints_and_reduced_transparency_is_solid(self):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QImage, QPainter
+        import glass
+        from core import presets
+        pal = presets.PRESETS["expressive"]["palette"]
+        def draw(solid):
+            img = QImage(100, 60, QImage.Format_ARGB32)
+            img.fill(0xFF00FF00)
+            p = QPainter(img)
+            glass.paint_glass(p, QRectF(5, 5, 90, 50), 12, pal, solid=solid)
+            p.end()
+            return img.pixelColor(50, 30)
+        self.assertEqual(draw(True).alpha(), 255)
+        self.assertNotEqual(draw(True).rgb(), draw(False).rgb())
+        self.assertIn("#sidebar", glass.glass_qss(pal, True))

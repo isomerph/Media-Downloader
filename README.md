@@ -339,6 +339,7 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
 | `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
 | `ui/main.py`, `ui/main_parts.py` | the main window and its mixin (queue, clipboard, watch folder, webhooks, update checks) |
+| `ui/glass.py` | glass surfaces and the reduce-transparency switch |
 | `ui/kit.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
 | `ui/lists.py` | queue and history lists and cards |
 | `ui/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
@@ -351,6 +352,7 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `core/ftp.py` | FTP and FTPS downloads |
 | `core/metalink.py` | Metalink parsing (mirrors and checksums) |
 | `core/archives.py` | Multi-part, 7z/RAR and password archive extraction |
+| `core/presets.py` | colour presets (full palettes) for the Appearance dialog |
 | `core/guards.py` | duplicate detection and the free-disk check, used by every download type |
 | `core/siterules.py` | per-site rules (folder, queue, priority, speed limit, scan) |
 | `core/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |

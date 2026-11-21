@@ -44,6 +44,7 @@
 |   +-- core
 |   |   +-- base.py
 |   |   +-- grabber.py
+|   |   +-- glass.py
 |   |   +-- integration.py
 |   |   +-- webconsole.py
 |   |   +-- ftp.py
@@ -51,6 +52,7 @@
 |   |   +-- archives.py
 |   |   +-- scanner.py
 |   |   +-- guards.py
+|   |   +-- presets.py
 |   |   +-- siterules.py
 |   |   +-- logins.py
 |   |   +-- media.py

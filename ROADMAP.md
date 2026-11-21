@@ -64,6 +64,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 44 | Duplicate detection for every download type | P1 | M | ✅ | `core/guards.py`: queue, history, existing file, same list. Window: setting "When a link is already known"; API `allow_duplicates`; CLI `--allow-duplicates` (headless skips by default); torrents match by info hash and cannot be added twice. Not yet: an "add anyway" prompt in the window (it skips and tells you) |
 | 45 | Per-site rules (folder, queue, priority, speed limit, scan) | P1 | M | ✅ | `core/siterules.py`, File > Site rules. Applies to yt-dlp, plain files, FTP, Metalink and torrent links |
 | 46 | Free-disk-space guard, size-aware | P1 | S | ✅ | Setting "Keep this much disk free" (default 500 MB, 0 = off); queue holds items that will not fit; torrents refuse a too-large .torrent and pause/resume as space changes. Unverified on Windows |
+| 47 | UI redesign: liquid glass with Material 3 Expressive | P1 | L | 🔶 | Parts 1-2 done: presets, glass layer, Appearance controls. Next: title bar and glass rail with pill indicator, add bar, cards, torrents, dialogs, settings, motion, Windows pass |
 | 20 | macOS / Linux builds | P3 | L | ⬜ | |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |
@@ -133,3 +134,4 @@ Ranked by value for effort (the item numbers are in the table above):
 - 2026-11-18: item 16 stage 2: torrents in the API and CLI; magnet and .torrent links route to the engine.
 - 2026-11-19: item 16 stage 3: Torrents page and torrent settings dialog in the window; magnet links in the paste box go to the Torrents page.
 - 2026-11-21: items 43-46: scan badge and torrent scanning, duplicate detection, per-site rules and a free-disk guard across yt-dlp, direct, FTP, Metalink and torrents.
+- 2026-11-21: redesign parts 1-2: colour presets, glass layer and Appearance controls.

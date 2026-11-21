@@ -3194,7 +3194,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     # Part 6: free-text yt-dlp flags added to every download (parsed by core.media).
     validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
     # Part 8: dynamic colour and window effects (see ui/appearance.py).
-    validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper"), "default")
+    validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper", "preset"), "default")
+    from core.presets import DEFAULT_PRESET, preset_ids
+    validated["theme_preset"] = _enum_field(raw, base, "theme_preset", tuple(preset_ids()), DEFAULT_PRESET)
+    validated["glass_strength"] = _enum_field(raw, base, "glass_strength", ("subtle", "balanced", "bold"), "bold")
+    validated["reduce_transparency"] = _bool_field(raw, base, "reduce_transparency", False)
     _accent = _str_field(raw, base, "accent_color", "#6750A4")
     validated["accent_color"] = _accent if re.fullmatch(r"#[0-9A-Fa-f]{6}", _accent or "") else "#6750A4"
     validated["accent_variant"] = _enum_field(

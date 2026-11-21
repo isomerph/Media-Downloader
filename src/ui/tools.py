@@ -8,6 +8,8 @@ import kit as ui_kit
 import kit as icons
 import kit as theme
 import kit as motion
+import glass
+from core import presets
 import math
 import os
 import sys
@@ -3461,13 +3463,15 @@ def gallery_main(argv) -> int:
 # appearance - Appearance and window effects (Part 8).
 # ============================================================================
 
-SOURCES = (("default", "Default"), ("color", "Colour"), ("system", "Windows"), ("wallpaper", "Wallpaper"))
+SOURCES = (("default", "Default"), ("preset", "Preset"), ("color", "Colour"), ("system", "Windows"), ("wallpaper", "Wallpaper"))
+GLASS_STRENGTHS = (("subtle", "Subtle"), ("balanced", "Balanced"), ("bold", "Bold"))
 MATERIALS = (("none", "None"), ("mica", "Mica"), ("mica_alt", "Mica Alt"), ("acrylic", "Acrylic"))
 
 DEFAULTS = {
     "accent_source": "default", "accent_color": dc.DEFAULT_SEED, "accent_variant": "tonal_spot",
     "accent_contrast": 0.0, "window_material": "none", "fx_titlebar": True,
     "fx_theme_fade": True, "fx_window_fade": True,
+    "theme_preset": presets.DEFAULT_PRESET, "glass_strength": "bold", "reduce_transparency": False,
 }
 SETTING_KEYS = tuple(DEFAULTS)
 
@@ -3673,6 +3677,10 @@ class AppearanceManager(QObject):
             return value if value in dict(SOURCES) else default
         if key == "window_material":
             return value if value in dict(MATERIALS) else default
+        if key == "theme_preset":
+            return value if value in presets.PRESETS else default
+        if key == "glass_strength":
+            return value if value in dict(GLASS_STRENGTHS) else default
         if key == "accent_variant":
             return value if value in dict(dc.VARIANTS) else default
         if key == "accent_color":
@@ -3706,7 +3714,7 @@ class AppearanceManager(QObject):
 
     def current_seed(self) -> Optional[str]:
         source = self.get("accent_source")
-        if source == "default":
+        if source in ("default", "preset"):
             return None
         if source == "system":
             return dc.windows_accent() or self.get("accent_color")
@@ -3738,6 +3746,8 @@ class AppearanceManager(QObject):
         self.unavailable_reason = ""
         seed = self.current_seed()
         target = copy.deepcopy(_BASE_THEMES)
+        if self.get("accent_source") == "preset":
+            target = presets.apply_preset(target, self.get("theme_preset"))
         if seed:
             try:
                 target = dc.overlay(target, seed, self.get("accent_variant"), self.get("accent_contrast"))
@@ -3768,9 +3778,13 @@ class AppearanceManager(QObject):
 
     def decorate(self, stylesheet: str) -> str:
         material = self.material()
-        if material == "none":
-            return stylesheet
-        return stylesheet + mica_overlay(THEMES[self.theme_name()], material)
+        glass.set_strength(self.get("glass_strength"))
+        glass.set_reduce_transparency(self.get("reduce_transparency"))
+        palette = THEMES[self.theme_name()]
+        out = stylesheet
+        if material != "none":
+            out += mica_overlay(palette, material)
+        return out + glass.glass_qss(palette, material != "none")
 
     def apply_window(self, theme_name: str) -> Dict[str, bool]:
         """Push material, title-bar colours and corners to the native window."""
@@ -3867,6 +3881,12 @@ class AppearanceDialog(ExpressiveDialog):
             self.presets.setValue(m.get("accent_color"))
         self.presets.valueChanged.connect(self._on_preset)
         body.addWidget(self.presets)
+        self.theme_presets = ChipGroup(exclusive=True)
+        for ident, info in presets.PRESETS.items():
+            self.theme_presets.addChip(ident, _tr(info["label"]))
+        self.theme_presets.setValue(m.get("theme_preset"))
+        self.theme_presets.valueChanged.connect(self._on_theme_preset)
+        body.addWidget(self.theme_presets)
         self.hex_field = TextField(_tr("Custom colour (hex)"), text=m.get("accent_color"), icon="palette")
         self.hex_field.textChanged.connect(self._on_hex)
         body.addWidget(self.hex_field)
@@ -3894,9 +3914,15 @@ class AppearanceDialog(ExpressiveDialog):
         self.material_note.setProperty("role", "muted")
         body.addWidget(self.material_note)
 
+        body.addWidget(self._title(_tr("Glass")))
+        self.glass = Segmented([(k, _tr(v)) for k, v in GLASS_STRENGTHS], m.get("glass_strength"))
+        self.glass.valueChanged.connect(lambda v: self._set("glass_strength", v))
+        body.addWidget(self.glass, 0, Qt.AlignLeft)
+
         body.addWidget(self._title(_tr("Effects")))
         self.switches: Dict[str, Switch] = {}
-        for key, label in (("fx_titlebar", "Colour the title bar to match"),
+        for key, label in (
+                           ("reduce_transparency", "Reduce transparency (solid surfaces)"),("fx_titlebar", "Colour the title bar to match"),
                            ("fx_theme_fade", "Fade between light and dark"),
                            ("fx_window_fade", "Fade the window in when it opens")):
             row = QWidget()
@@ -3943,6 +3969,16 @@ class AppearanceDialog(ExpressiveDialog):
             self.manager.set("accent_source", "color")
         self._preview()
 
+    def _on_theme_preset(self, ident) -> None:
+        if self._busy:
+            return
+        self.manager.set("theme_preset", str(ident))
+        self.manager.set("accent_source", "preset")
+        self._busy = True
+        self.source.setValue("preset", emit=False)
+        self._busy = False
+        self._preview()
+
     def _on_hex(self, text: str) -> None:
         if self._busy:
             return
@@ -3979,7 +4015,8 @@ class AppearanceDialog(ExpressiveDialog):
     def _refresh_notes(self) -> None:
         m = self.manager
         source = m.get("accent_source")
-        usable = source != "default"
+        usable = source not in ("default", "preset")
+        self.theme_presets.setEnabled(source == "preset")
         self.presets.setEnabled(usable)
         self.hex_field.setEnabled(source == "color")
         self.variant.setEnabled(usable)
@@ -3991,7 +4028,11 @@ class AppearanceDialog(ExpressiveDialog):
             notes.append(_tr("The Windows accent colour is not available here; the chosen colour is used."))
         if source == "wallpaper" and m.wallpaper_seed() is None:
             notes.append(_tr("Could not read the wallpaper; the chosen colour is used."))
-        if source != "default":
+        if source == "preset":
+            info = presets.get_preset(m.get("theme_preset"))
+            if info and info["mode"] != m.theme_name():
+                notes.append(tr("This preset is a {mode} theme; switch to {mode} mode to see it.", "MainWindow").format(mode=info["mode"]))
+        if source not in ("default", "preset"):
             notes.append(tr("Seed colour: {c}", "MainWindow").format(c=m.current_seed()))
         self.colour_note.setText("  ".join(notes))
         supported = WindowEffects.material_supported()
@@ -4012,6 +4053,8 @@ class AppearanceDialog(ExpressiveDialog):
         self.contrast.setValue(0.0, emit=False)
         self.material.setValue("none", emit=False)
         self.hex_field.setText(DEFAULTS["accent_color"])
+        self.theme_presets.setValue(DEFAULTS["theme_preset"])
+        self.glass.setValue(DEFAULTS["glass_strength"], emit=False)
         for key, switch in self.switches.items():
             switch.setChecked(DEFAULTS[key])
         self._busy = False
