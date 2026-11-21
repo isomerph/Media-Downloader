@@ -870,3 +870,41 @@ class CloseBehaviorPersistenceTests(MainWindowBaseFolderTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SafetySettingsMirrorTests(unittest.TestCase):
+    """The Settings page's disk and duplicate controls stay in step with the options panel."""
+
+    @classmethod
+    def setUpClass(cls):
+        import main
+        from PySide6.QtWidgets import QMessageBox
+        cls.patchers = [
+            patch("lists.save_history", return_value=True),
+            patch("main.load_settings", return_value={}),
+            patch("main.save_settings", return_value=True),
+            patch("main.backup_config", return_value=None),
+            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win.close()
+        for p in cls.patchers:
+            p.stop()
+
+    def test_disk_reserve_and_duplicate_action_mirror_in_both_directions(self):
+        win = self.win
+        win.settings_min_free_spin.setValue(1234)
+        self.assertEqual(win.options_panel.current_settings_dict()["min_free_space_mb"], 1234)
+        win.options_panel.min_free_space_spin.setValue(0)
+        self.assertEqual(win.settings_min_free_spin.value(), 0)
+        win.settings_duplicate_combo.setCurrentIndex(win.settings_duplicate_combo.findData("Allow"))
+        self.assertEqual(win.options_panel.current_settings_dict()["duplicate_action"], "Allow")
+        win.options_panel.duplicate_action_combo.setCurrentIndex(win.options_panel.duplicate_action_combo.findData("Skip"))
+        self.assertEqual(win.settings_duplicate_combo.currentData(), "Skip")
+        self.assertEqual(win._guard_settings(), {"min_free_space_mb": 0, "duplicate_action": "Skip"})

@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 7: settings
+- ✨ Settings > Downloads has a "Duplicates, disk space and sites" group: the free-disk reserve, what to do with a link already known, and buttons for Site rules and Site profiles. The controls mirror the ones in the options panel, so changing either updates both.
+- ✨ Settings groups are rounded tonal cards (search and tabs unchanged).
+
 ### Redesign part 6: dialogs, sheets, menus, toasts
 - ✨ Dialogs and bottom sheets are glass with a high opacity floor (readable first), menus are lightly translucent, and toasts are glass with a coloured edge per level (icon and text still carry the level). All fall back to solid with Reduce transparency.
 - 🧪 Two existing tests that expected flat palette colours now allow for the glass gradient.

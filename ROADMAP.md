@@ -64,7 +64,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 44 | Duplicate detection for every download type | P1 | M | ✅ | `core/guards.py`: queue, history, existing file, same list. Window: setting "When a link is already known"; API `allow_duplicates`; CLI `--allow-duplicates` (headless skips by default); torrents match by info hash and cannot be added twice. Not yet: an "add anyway" prompt in the window (it skips and tells you) |
 | 45 | Per-site rules (folder, queue, priority, speed limit, scan) | P1 | M | ✅ | `core/siterules.py`, File > Site rules. Applies to yt-dlp, plain files, FTP, Metalink and torrent links |
 | 46 | Free-disk-space guard, size-aware | P1 | S | ✅ | Setting "Keep this much disk free" (default 500 MB, 0 = off); queue holds items that will not fit; torrents refuse a too-large .torrent and pause/resume as space changes. Unverified on Windows |
-| 47 | UI redesign: liquid glass with Material 3 Expressive | P1 | L | 🔶 | Parts 1-6 done (6: glass dialogs, menus, toasts; 5: torrent chips and glass details): presets, glass layer, Appearance controls, glass rail pill, add box and cards. Next: cards, torrents, dialogs, settings, motion, Windows pass |
+| 47 | UI redesign: liquid glass with Material 3 Expressive | P1 | L | 🔶 | Parts 1-7 done (7: settings groups and safety options; 6: glass dialogs, menus, toasts; 5: torrent chips and glass details): presets, glass layer, Appearance controls, glass rail pill, add box and cards. Next: cards, torrents, dialogs, settings, motion, Windows pass |
 | 20 | macOS / Linux builds | P3 | L | ⬜ | |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |

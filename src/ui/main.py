@@ -75,6 +75,7 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QLineEdit,
     QFileDialog,
+    QGridLayout,
     QGroupBox,
     QTabWidget,
     QMessageBox,
@@ -2005,6 +2006,44 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         layout.addStretch(1)
         return scroll
 
+    def _build_safety_settings_group(self) -> QGroupBox:
+        """Free-disk reserve, repeat handling and site rules. The controls mirror
+        the ones in the options panel, which stays the single source of truth."""
+        panel = self.options_panel
+        group = QGroupBox(tr("Duplicates, disk space and sites", "MainWindow"))
+        grid = QGridLayout(group)
+        grid.addWidget(QLabel(tr("Keep this much disk free (MB)", "MainWindow")), 0, 0)
+        spin = QSpinBox()
+        spin.setRange(0, 10_000_000)
+        spin.setSingleStep(100)
+        spin.setSpecialValueText(tr("Off", "MainWindow"))
+        spin.setValue(panel.min_free_space_spin.value())
+        spin.setToolTip(panel.min_free_space_spin.toolTip())
+        spin.setAccessibleName(tr("Disk space to keep free in MB", "MainWindow"))
+        spin.valueChanged.connect(panel.min_free_space_spin.setValue)
+        panel.min_free_space_spin.valueChanged.connect(spin.setValue)
+        grid.addWidget(spin, 0, 1)
+        grid.addWidget(QLabel(tr("When a link is already known", "MainWindow")), 1, 0)
+        combo = QComboBox()
+        for index in range(panel.duplicate_action_combo.count()):
+            combo.addItem(panel.duplicate_action_combo.itemText(index), panel.duplicate_action_combo.itemData(index))
+        combo.setCurrentIndex(panel.duplicate_action_combo.currentIndex())
+        combo.setAccessibleName(tr("What to do with a link already in the queue or history", "MainWindow"))
+        combo.currentIndexChanged.connect(panel.duplicate_action_combo.setCurrentIndex)
+        panel.duplicate_action_combo.currentIndexChanged.connect(combo.setCurrentIndex)
+        grid.addWidget(combo, 1, 1)
+        rules = QPushButton(tr("Site rules...", "MainWindow"))
+        rules.setToolTip(tr("A folder, queue, priority, speed limit and scan choice per site", "MainWindow"))
+        rules.clicked.connect(self._open_site_rules_dialog)
+        grid.addWidget(rules, 2, 0)
+        profiles = QPushButton(tr("Site profiles...", "MainWindow"))
+        profiles.clicked.connect(self._open_site_profiles_dialog)
+        grid.addWidget(profiles, 2, 1)
+        grid.setColumnStretch(1, 1)
+        self.settings_min_free_spin = spin
+        self.settings_duplicate_combo = combo
+        return group
+
     def _build_download_settings(self) -> QWidget:
         scroll, layout = self._settings_page(tr("Downloads", "SettingsNavigation"))
         destination = QGroupBox(tr("Default destination", "MainWindow"))
@@ -2017,6 +2056,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         browse.clicked.connect(self._browse_settings_folder)
         destination_row.addWidget(browse)
         layout.addWidget(destination)
+        layout.addWidget(self._build_safety_settings_group())
 
         # Phase 5 item 7: folder names for the "By type" organization
         # mode. Only takes effect when "Organize downloads" is set to
