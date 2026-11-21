@@ -676,7 +676,7 @@ class TorrentsPage(QWidget):
         self.missing.setTextInteractionFlags(Qt.TextSelectableByMouse)
         outer.addWidget(self.missing)
 
-        bar = QHBoxLayout()
+        bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)       # wraps instead of squeezing the labels
         self.buttons: Dict[str, QPushButton] = {}
         for key, text, tip in (
                 ("add", "Add...", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
@@ -692,7 +692,6 @@ class TorrentsPage(QWidget):
                 btn.setCheckable(True)
             self.buttons[key] = btn
             bar.addWidget(btn)
-        bar.addStretch(1)
         self.filter_combo = QComboBox()
         for name in STATE_FILTERS:
             self.filter_combo.addItem(tr(name, "Torrents"), name)

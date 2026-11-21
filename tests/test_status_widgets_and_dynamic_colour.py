@@ -800,3 +800,101 @@ class GlassFloorAndOverlayStyleTests(unittest.TestCase):
         self.assertIn('QFrame[toast="true"]', css)
         self.assertIn("QMenu", css)
         self.assertIn('[level="error"]', css)
+
+
+class FlowLayoutTests(unittest.TestCase):
+    def _host(self, width, count=6, item_width=100):
+        from PySide6.QtWidgets import QPushButton, QWidget
+        host = QWidget()
+        flow = ui_kit.FlowLayout(host, h_spacing=10, v_spacing=6)
+        flow.setContentsMargins(0, 0, 0, 0)
+        buttons = []
+        for i in range(count):
+            b = QPushButton(f"b{i}")
+            b.setFixedSize(item_width, 30)
+            flow.addWidget(b)
+            buttons.append(b)
+        host.resize(width, 300)
+        host.show()
+        QApplication.processEvents()
+        return host, flow, buttons
+
+    def test_items_wrap_when_the_width_runs_out_and_never_overlap_or_clip(self):
+        host, flow, buttons = self._host(350)           # three 100px buttons per row
+        try:
+            rows = {b.y() for b in buttons}
+            self.assertEqual(len(rows), 2)
+            for b in buttons:
+                self.assertLessEqual(b.x() + b.width(), 350)
+                self.assertEqual(b.width(), 100)
+            self.assertEqual(flow.heightForWidth(350), 30 + 6 + 30)
+        finally:
+            host.close()
+
+    def test_wide_host_keeps_one_row_and_hidden_items_take_no_room(self):
+        host, flow, buttons = self._host(900)
+        try:
+            self.assertEqual(len({b.y() for b in buttons}), 1)
+            buttons[1].hide()
+            flow.invalidate()
+            QApplication.processEvents()
+            self.assertEqual(buttons[2].x(), 110)
+        finally:
+            host.close()
+
+    def test_wrapped_text_gets_its_full_height(self):
+        from PySide6.QtWidgets import QLabel, QWidget
+        host = QWidget()
+        flow = ui_kit.FlowLayout(host)
+        label = QLabel("word " * 60)
+        label.setWordWrap(True)
+        label.setMaximumWidth(200)
+        flow.addWidget(label)
+        host.resize(400, 400)
+        host.show()
+        QApplication.processEvents()
+        try:
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+        finally:
+            host.close()
+
+
+class PageTransitionTests(unittest.TestCase):
+    """Switching pages must not leave the old page showing through the new one."""
+    def _stack(self):
+        from PySide6.QtWidgets import QLabel, QWidget
+        stack = ui_kit.FadeStack()
+        for name in ("old page", "new page"):
+            page = QWidget()
+            label = QLabel(name, page)
+            label.move(20, 20)
+            stack.addWidget(page)
+        stack.resize(300, 200)
+        stack.show()
+        QApplication.processEvents()
+        return stack
+
+    def test_snapshot_of_the_old_page_is_transparent_not_the_default_light_window_colour(self):
+        stack = self._stack()
+        try:
+            image = ui_kit.FadeStack._snapshot_of(stack.currentWidget()).toImage()
+            self.assertEqual(image.pixelColor(image.width() - 3, image.height() - 3).alpha(), 0)
+        finally:
+            stack.close()
+
+    def test_veil_covers_the_new_page_then_lifts_and_never_stays(self):
+        stack = self._stack()
+        try:
+            stack.setCurrentIndex(1)
+            veil = stack._veil
+            if veil is None:                       # reduced motion: the switch is instant, nothing to check
+                self.assertEqual(stack.currentIndex(), 1)
+                return
+            veil.set_progress(0.1)
+            early = stack.grab().toImage().pixelColor(150, 150)
+            veil.set_progress(1.0)
+            self.assertEqual(early.rgb() & 0xFFFFFF, __import__("PySide6.QtGui", fromlist=["QColor"]).QColor(ui_kit.palette()["bg"]).rgb() & 0xFFFFFF)   # opaque cover, no pale ghost
+            stack._expire(veil)
+            self.assertFalse(stack.transitioning)
+        finally:
+            stack.close()

@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import functools
+
 import os
 import shutil
 from pathlib import Path
@@ -18,6 +20,7 @@ DEFAULT_RESERVE_MB = 500
 _TRACKING = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src")
 
 
+@functools.lru_cache(maxsize=16384)
 def normalize_url(url: str) -> str:
     """A form of the address that is the same for links that differ only in tracking noise."""
     url = (url or "").strip()

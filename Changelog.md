@@ -32,6 +32,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### UI bug fixes and speed
+- 🐛 Switching pages no longer shows the old page written over the new one. The old page's snapshot was taken on a pale default background, so each switch flashed a light ghost page; it is now transparent, the old page fades out first and the new one fades in after, and a safety timer clears the fade if it ever stalls.
+- 🐛 Torrent toolbar buttons were squeezed and their labels cut off ("p seedi", "orce sta"); the toolbar and search box now wrap onto more rows when the window is narrow.
+- 🐛 Tools page: a long row of cards forced a horizontal scrollbar and ran off the edge; cards now wrap, wrapped descriptions get their full height, and the empty gap under each section title is gone.
+- 🐛 The queue's "Start at" box was too narrow to show "HH:MM".
+- ⚡ Adding many links at once was slow: the duplicate check read the whole history database and re-normalised every queued address on every add. History is now read at most every 5 seconds and addresses are cached, and the cards list only moves cards that are out of place. 1,000 adds went from about 18 s to about 10 s in my test; the rest is the card list itself.
+- 🧪 New tests for the flow layout, the page transition, and the history cache.
+
 ### Redesign part 7: settings
 - ✨ Settings > Downloads has a "Duplicates, disk space and sites" group: the free-disk reserve, what to do with a link already known, and buttons for Site rules and Site profiles. The controls mirror the ones in the options panel, so changing either updates both.
 - ✨ Settings groups are rounded tonal cards (search and tabs unchanged).

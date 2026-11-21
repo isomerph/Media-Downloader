@@ -399,6 +399,8 @@ class QueueManager :
         # Guards shared by every kind of download.
         self.min_free_bytes = MIN_FREE_DISK_BYTES      # reserve; 0 turns the disk check off
         self.duplicate_policy = "allow"                # "skip" refuses a repeat (the window asks the user instead)
+        self.history_cache_seconds = 5.0               # how long the duplicate check reuses one read of the history
+        self._history_cache = None
         self.history_provider = None                   # () -> list of history entries, for the duplicate check
         self.guard_settings_provider = None            # () -> {"min_free_space_mb", "duplicate_action"}; the window supplies live settings
         self.site_rules_provider = None                # () -> list of site rules; None reads the saved file
@@ -1326,13 +1328,26 @@ class QueueManager :
         except Exception:  # noqa: BLE001 - a bad rules file must never stop a download being added
             return None
 
-    def _duplicate_reason(self, url: str, folder: Optional[str], options: dict) -> str:
-        from core import guards
+    def _history_snapshot(self) -> list:
+        """History for the duplicate check, reloaded at most every ``history_cache_seconds``:
+        adding a thousand links must not read the database a thousand times."""
+        provider = self.history_provider
+        if provider is None:
+            return []
+        now = time.monotonic()
+        cached = self._history_cache
+        if cached is not None and cached[0] is provider and now - cached[1] < self.history_cache_seconds:
+            return cached[2]
         try:
-            history = self.history_provider() if self.history_provider else []
+            history = list(provider())
         except Exception:  # noqa: BLE001
             history = []
-        return guards.find_duplicate(url, "", "", self.queue_items, history)
+        self._history_cache = (provider, now, history)
+        return history
+
+    def _duplicate_reason(self, url: str, folder: Optional[str], options: dict) -> str:
+        from core import guards
+        return guards.find_duplicate(url, "", "", self.queue_items, self._history_snapshot())
 
     def _free_disk_bytes(self, folder: str) -> Optional[int]:
         path = Path(folder)

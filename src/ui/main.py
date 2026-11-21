@@ -1366,18 +1366,17 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         header.setProperty("role", "title")
         section_layout.addWidget(header)
 
-        cards_row = QHBoxLayout()
-        cards_row.setSpacing(12)
+        cards_row = ui_kit.FlowLayout(h_spacing=12, v_spacing=12)     # wraps, so a long row never forces a horizontal scrollbar
         for icon_name, translated_title, translated_description, callback in items:
             cards_row.addWidget(self._build_tool_card(
                 icon_name, translated_title, translated_description, callback,
             ))
-        cards_row.addStretch(1)
         section_layout.addLayout(cards_row)
         return section
 
     def _build_tool_card(self, icon_name: str, title: str, description: str, on_click) -> QGroupBox:
         box = QGroupBox()
+        box.setObjectName("toolCard")       # no title, so no title gap above the content
         v = QVBoxLayout(box)
 
         header = QHBoxLayout()

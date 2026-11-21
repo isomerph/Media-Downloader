@@ -21,6 +21,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QObject,
+    QPoint,
     QPointF,
     QPropertyAnimation,
     QRect,
@@ -41,6 +42,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QRegion,
     QTextCursor,
 )
 from PySide6.QtSvg import QSvgRenderer
@@ -66,6 +68,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollBar,
+    QLayout,
     QSizePolicy,
     QStackedWidget,
     QStyle,
@@ -374,6 +377,7 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         padding: 16px 14px 14px 14px;
         font-weight: 600;
     }}
+    QGroupBox#toolCard {{ margin-top: 0; padding-top: 14px; }}
     QGroupBox::title {{
         subcontrol-origin: margin;
         subcontrol-position: top left;
@@ -3995,10 +3999,21 @@ class _Veil(QWidget):
         self.progress = value
         self.update()
 
+    OUT = 0.35   # share of the transition in which the old page fades; the new page appears after it
+
     def paintEvent(self, _event) -> None:  # noqa: N802
+        """Old page fades out over an opaque cover, then the cover lifts. The two pages are never
+        drawn through each other, so their text cannot overlap (the old snapshot has transparent gaps)."""
         painter = QPainter(self)
-        painter.setOpacity(max(0.0, 1.0 - self.progress))
-        painter.drawPixmap(QPointF(0, -self.RISE * self.progress), self._snapshot)
+        p = max(0.0, min(1.0, self.progress))
+        cover = 1.0 if p < self.OUT else max(0.0, 1.0 - (p - self.OUT) / (1.0 - self.OUT))
+        if cover > 0.0:
+            painter.setOpacity(cover)
+            painter.fillRect(self.rect(), QColor(pal()["bg"]))
+        old = max(0.0, 1.0 - p / self.OUT)
+        if old > 0.0:
+            painter.setOpacity(old)
+            painter.drawPixmap(QPointF(0, -self.RISE * p), self._snapshot)
         painter.end()
 
 
@@ -4033,10 +4048,27 @@ class FadeStack(QStackedWidget):
             QStackedWidget.setCurrentIndex(self, index)
             return
         self._finish()
-        snapshot = old.grab()
+        snapshot = self._snapshot_of(old)
         QStackedWidget.setCurrentIndex(self, index)
         self._veil = _Veil(self, snapshot)
         self._anim = _animate(self, 0.0, 1.0, "standard", self._veil.set_progress, self._finish)
+        # Safety net: if the animation never reports finished (hidden window, stalled timer) the cover must not stay.
+        QTimer.singleShot(motion.duration("standard") + 250, lambda veil=self._veil: self._expire(veil))
+
+    @staticmethod
+    def _snapshot_of(page: QWidget):
+        """The page's content on a transparent background. ``grab()`` fills with the default window
+        colour (light), which showed as a pale ghost page on every switch in the dark themes."""
+        ratio = page.devicePixelRatioF()
+        pixmap = QPixmap(page.size() * ratio)
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.transparent)
+        page.render(pixmap, QPoint(), QRegion(), QWidget.DrawChildren)
+        return pixmap
+
+    def _expire(self, veil) -> None:
+        if self._veil is veil:
+            self._finish()
 
     def _finish(self) -> None:
         if self._anim is not None:
@@ -5072,3 +5104,70 @@ if __name__ == "__main__":
     if not args.regenerate or not args.source:
         parser.error("use: python icons.py --regenerate --source <svg-400 folder>")
     sys.exit(regenerate(args.source, args.style, args.extra.split(",")))
+
+class FlowLayout(QLayout):
+    """Lays widgets out left to right and wraps to a new row when the width runs out.
+
+    Used where a fixed row used to force a horizontal scrollbar or clip button
+    labels (tool cards, the torrent toolbar)."""
+
+    def __init__(self, parent=None, h_spacing: int = 8, v_spacing: int = 8) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._h = h_spacing
+        self._v = v_spacing
+
+    def addItem(self, item) -> None:  # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):  # noqa: N802
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int):  # noqa: N802
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._layout(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        self._layout(rect, apply=True)
+
+    def sizeHint(self):  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self):  # noqa: N802
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+
+    def _layout(self, rect: QRect, apply: bool) -> int:
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, row_height = area.x(), area.y(), 0
+        for item in self._items:
+            if item.widget() is not None and item.widget().isHidden():
+                continue
+            hint = item.sizeHint()
+            if item.hasHeightForWidth():          # word-wrapped text needs more height at this width
+                hint.setHeight(max(hint.height(), item.heightForWidth(hint.width())))
+            if x + hint.width() > area.right() + 1 and row_height > 0:
+                x = area.x()
+                y += row_height + self._v
+                row_height = 0
+            if apply:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x += hint.width() + self._h
+            row_height = max(row_height, hint.height())
+        return y + row_height - rect.y() + m.bottom()

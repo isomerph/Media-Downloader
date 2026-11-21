@@ -1090,6 +1090,26 @@ class GuardsAndSiteRulesTests(unittest.TestCase):
         self.addCleanup(starter.stop)
         self.m.min_free_bytes = 0
 
+    def test_adding_many_links_reads_history_once_and_normalizes_once_per_address(self):
+        reads = []
+        self.m.duplicate_policy = "skip"
+        self.m.history_provider = lambda: reads.append(1) or []
+        self.guards.normalize_url.cache_clear()
+        for i in range(60):
+            self.m.enqueue(f"https://bulk.test/f{i}.bin", {}, f"f{i}", str(self.tmp))
+        self.assertEqual(len(reads), 1)
+        info = self.guards.normalize_url.cache_info()
+        self.assertLess(info.misses, 130)       # about one per address, not one per address per add
+
+    def test_history_cache_expires_and_a_new_provider_is_read_at_once(self):
+        calls = []
+        self.m.duplicate_policy = "skip"
+        self.m.history_cache_seconds = 0
+        self.m.history_provider = lambda: calls.append(1) or []
+        self.m.enqueue("https://one.test/a.bin", {}, "a", str(self.tmp))
+        self.m.enqueue("https://one.test/b.bin", {}, "b", str(self.tmp))
+        self.assertEqual(len(calls), 2)
+
     def test_normalize_ignores_tracking_scheme_and_www(self):
         n = self.guards.normalize_url
         self.assertEqual(n("https://www.Example.com/a/b/?utm_source=x&id=3&fbclid=9#frag"), n("http://example.com/a/b?id=3"))

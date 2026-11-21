@@ -699,7 +699,7 @@ class QueueWidget(QWidget):
         schedule_row.setContentsMargins(0, 0, 0, 0)
         schedule_row.addWidget(QLabel(tr("Start at:", "QueueWidget")))
         self.scheduled_start_edit = QLineEdit()
-        self.scheduled_start_edit.setFixedWidth(60)
+        self.scheduled_start_edit.setFixedWidth(88)
         self.scheduled_start_edit.setPlaceholderText(tr("HH:MM", "QueueWidget"))
         self.scheduled_start_edit.setToolTip(tr(
             "HH:MM (optional) - leave blank to start immediately.\n"
@@ -1259,6 +1259,9 @@ class QueueWidget(QWidget):
                 ordered_widgets.append(card)
 
         for i, widget in enumerate(ordered_widgets):
+            current = self._cards_layout.itemAt(i)
+            if current is not None and current.widget() is widget:
+                continue                      # already in place: re-inserting a thousand cards per add made adding quadratic
             self._cards_layout.insertWidget(i, widget)
 
     # ------------------------------------------------------------------
