@@ -112,6 +112,7 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("skip_slow_torrents", False, "bool", None, None),      # slow torrents do not count towards the active limits
     ("slow_download_rate", 2, "int", 0, 10_000_000),
     ("slow_upload_rate", 2, "int", 0, 10_000_000),
+    ("min_free_space_mb", 500, "int", 0, 10_000_000),         # pause downloads when the drive has less free (0 = off)
     ("stop_when_complete", False, "bool", None, None),       # stop seeding as soon as a download finishes
     ("ratio_limit_enabled", False, "bool", None, None),
     ("ratio_limit", 2.0, "float", 0.0, 10000.0),
@@ -383,6 +384,9 @@ class TorrentEngine:
         self._events: List[dict] = []
         self._handles: Dict[str, Any] = {}
         self._last_resume = time.monotonic()
+        self._last_disk_check = 0.0
+        self.scan_rules_provider = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
+        self.last_add_was_duplicate = False
         self._alt_active = False
         self._closed = False
         self._raw_torrent: Optional[bytes] = None
@@ -460,15 +464,31 @@ class TorrentEngine:
         Returns the torrent's id. Adding one that is already in the session returns its id without changes.
         """
         with self._lock:
+            self.last_add_was_duplicate = False
             params, existing_id = self._params_from(source)
             if existing_id and existing_id in self._handles:
+                self.last_add_was_duplicate = True
                 return existing_id
+            rule = None
+            if isinstance(source, str) and source.lower().startswith(("http://", "https://")):
+                from core import siterules                  # a .torrent link follows the rule for its site
+                try:
+                    rule = siterules.rule_for(source)
+                except Exception:  # noqa: BLE001
+                    rule = None
+            if rule and rule.get("folder") and not save_path:
+                save_path = rule["folder"]
             save = Path(save_path or self.settings["save_path"] or Path.home() / "Downloads")
             try:
                 save.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 raise TorrentError(f"Cannot use the save folder {save}: {exc}")
             params.save_path = str(save)
+            if params.ti is not None:            # a .torrent file: the size is known before anything is stored
+                from core import guards
+                problem = guards.space_problem(save, int(params.ti.total_size()), guards.reserve_bytes(self.settings["min_free_space_mb"]))
+                if problem:
+                    raise TorrentError(problem)
             if self.settings["incomplete_path"]:
                 Path(self.settings["incomplete_path"]).mkdir(parents=True, exist_ok=True)
             params.storage_mode = (lt.storage_mode_t.storage_mode_allocate if self.settings["preallocate"]
@@ -498,6 +518,11 @@ class TorrentEngine:
                 params.file_priorities = self._expand_priorities(params.ti, file_priorities)
             handle = self.session.add_torrent(params)
             ident = info_hash_of(handle)
+            if rule:
+                if rule.get("limit_kbps"):
+                    handle.set_download_limit(int(rule["limit_kbps"]) * KIB)
+                if rule.get("scan"):
+                    self._meta.setdefault(ident, {})["scan"] = rule["scan"]
             self._handles[ident] = handle
             self._apply_defaults(handle)
             self._meta.setdefault(ident, {}).update({
@@ -645,6 +670,8 @@ class TorrentEngine:
             "has_metadata": bool(st.has_metadata), "is_seeding": bool(st.is_seeding),
             "is_finished": bool(st.is_finished), "paused": bool(st.flags & lt.torrent_flags.paused),
             "force_start": bool(meta.get("force_start")),
+            "scan_status": meta.get("scan_status", ""), "scan_detail": meta.get("scan_detail", ""),
+            "waiting_for_disk": bool(meta.get("disk_paused")),
             "sequential": bool(st.flags & lt.torrent_flags.sequential_download),
             "super_seeding": bool(st.flags & lt.torrent_flags.super_seeding),
             "private": bool(handle.torrent_file().priv()) if st.has_metadata and handle.torrent_file() else False,
@@ -1031,6 +1058,7 @@ class TorrentEngine:
                 return
             self._process_alerts()
             self._enforce_seeding_limits()
+            self._guard_disk()
             self._follow_alt_speed(now)
             if time.monotonic() - self._last_resume >= self.settings["resume_save_seconds"]:
                 self.save_resume_all()
@@ -1064,6 +1092,7 @@ class TorrentEngine:
                 if ident:
                     self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
                     handle.save_resume_data(lt.torrent_handle.save_info_dict)
+                    self._start_scan(ident, handle)
             elif kind == "metadata_received_alert" and ident:
                 self._store_torrent_file(ident, handle.torrent_file())
                 if self.settings["extra_trackers_enabled"]:
@@ -1078,6 +1107,108 @@ class TorrentEngine:
                 self._event("error", ident, alert.message())
             elif kind == "tracker_error_alert":
                 self._event("tracker_error", ident, alert.message())
+
+    # -- disk space ------------------------------------------------------------------------
+
+    def _guard_disk(self) -> None:
+        """Pause downloads that no longer fit (or when the drive is nearly full); resume them when space returns."""
+        if time.monotonic() - self._last_disk_check < 10.0:
+            return
+        self._last_disk_check = time.monotonic()
+        from core import guards
+        reserve = guards.reserve_bytes(self.settings["min_free_space_mb"])
+        for ident, handle in list(self._handles.items()):
+            if not handle.is_valid():
+                continue
+            st = handle.status()
+            meta = self._meta.setdefault(ident, {})
+            if not reserve:
+                if meta.pop("disk_paused", None):
+                    self._resume_after_space(handle)
+                continue
+            if st.is_finished or not st.has_metadata:
+                continue
+            remaining = max(0, int(st.total_wanted - st.total_wanted_done))
+            problem = guards.space_problem(st.save_path, remaining, reserve)
+            paused = bool(st.flags & lt.torrent_flags.paused)
+            if problem and not paused:
+                handle.unset_flags(lt.torrent_flags.auto_managed)
+                handle.pause()
+                meta["disk_paused"] = True
+                self._event("low_disk", ident, problem)
+            elif not problem and meta.get("disk_paused"):
+                meta.pop("disk_paused", None)
+                self._resume_after_space(handle)
+                self._event("disk_resumed", ident, "Free space is back; resumed")
+
+    @staticmethod
+    def _resume_after_space(handle) -> None:
+        handle.set_flags(lt.torrent_flags.auto_managed)
+        handle.resume()
+
+    # -- virus scan ------------------------------------------------------------------------
+
+    def _file_paths(self, handle) -> List[str]:
+        info = handle.torrent_file()
+        if info is None:
+            return []
+        root = handle.status().save_path
+        files = info.files()
+        return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())]
+
+    def _start_scan(self, ident: str, handle) -> None:
+        provider = self.scan_rules_provider
+        if provider is None:
+            return
+        try:
+            rules = dict(provider() or {})
+            paths = self._file_paths(handle)
+        except Exception:  # noqa: BLE001
+            return
+        meta = self._meta.setdefault(ident, {})
+        override = meta.get("scan")
+        if override == "never":
+            return
+        if override == "always" and rules.get("mode", "Off") == "Off":
+            rules["mode"] = "All files"
+        from core.scanner import should_scan
+        targets = [p for p in paths if should_scan(rules, p)]
+        if not targets:
+            return
+        meta["scan_status"] = "running"
+        threading.Thread(target=self._scan_files, args=(ident, targets, bool(rules.get("delete"))),
+                         name="mdu-torrent-scan", daemon=True).start()
+
+    def _scan_files(self, ident: str, targets: List[str], delete: bool) -> None:
+        from core.scanner import find_scanner, scan_file
+        scanner = find_scanner()
+        if scanner is None:
+            result = {"status": "unavailable", "detail": "No virus scanner was found."}
+        else:
+            result = {"status": "clean", "detail": f"{len(targets)} file(s) scanned by {scanner.label}"}
+            for path in targets:
+                if self._closed:
+                    return
+                one = scan_file(path, scanner=scanner)
+                if one["status"] == "infected":
+                    result = {"status": "infected", "detail": f"{Path(path).name}: {one.get('detail', '')}"}
+                    if delete:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                    break
+                if one["status"] in ("error", "removed") and result["status"] == "clean":
+                    result = {"status": one["status"], "detail": one.get("detail", "")}
+        with self._lock:
+            meta = self._meta.setdefault(ident, {})
+            meta["scan_status"], meta["scan_detail"] = result["status"], result["detail"]
+            handle = self._handles.get(ident)
+            if result["status"] == "infected":
+                if handle is not None and handle.is_valid():
+                    handle.unset_flags(lt.torrent_flags.auto_managed)
+                    handle.pause()
+                self._event("virus", ident, result["detail"])
 
     def _enforce_seeding_limits(self) -> None:
         s = self.settings
@@ -1316,6 +1447,7 @@ class TorrentHub:
     def __init__(self, data_dir: Optional[Path] = None, settings: Optional[dict] = None):
         self._dir = Path(data_dir) if data_dir else None
         self._initial = settings
+        self.scan_rules_provider = None             # set by the app; copied to the engine when it starts
         self._engine: Optional[TorrentEngine] = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -1332,6 +1464,7 @@ class TorrentHub:
                     from core.base import load_settings
                     settings = {**settings, "save_path": (load_settings() or {}).get("folder") or str(Path.home() / "Downloads")}
                 self._engine = TorrentEngine(self._dir, settings)
+                self._engine.scan_rules_provider = lambda: self.scan_rules_provider() if self.scan_rules_provider else {}
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, name="mdu-torrents", daemon=True)
                 self._thread.start()
@@ -1382,7 +1515,8 @@ def public_torrent(row: dict) -> dict:
     """The fields the API shows for a torrent in a list."""
     keys = ("id", "name", "state", "progress", "size", "done", "down_rate", "up_rate", "uploaded", "downloaded", "ratio",
             "peers", "seeds", "eta", "queue_position", "save_path", "label", "added_on", "completed_on", "paused",
-            "sequential", "super_seeding", "private", "error", "has_metadata")
+            "sequential", "super_seeding", "private", "error", "has_metadata", "scan_status", "scan_detail",
+            "waiting_for_disk")
     out = {k: row.get(k) for k in keys}
     out["kind"] = "torrent"
     out["status"] = row.get("state")

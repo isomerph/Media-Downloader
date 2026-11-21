@@ -180,6 +180,7 @@ SETTING_UI: Dict[str, tuple] = {
     "skip_slow_torrents": ("BitTorrent", "Slow torrents do not count towards these limits", "", ""),
     "slow_download_rate": ("BitTorrent", "A download slower than this is slow", "", " KiB/s"),
     "slow_upload_rate": ("BitTorrent", "An upload slower than this is slow", "", " KiB/s"),
+    "min_free_space_mb": ("BitTorrent", "Keep this much disk free (MB)", "Torrents pause when the drive falls below this, and a .torrent that cannot fit is refused. 0 turns it off.", " MB"),
     "stop_when_complete": ("BitTorrent", "Stop as soon as a download finishes", "No seeding afterwards. Torrents that only seed (ones you created) are not affected. A torrent can override this in its Options tab.", ""),
     "ratio_limit_enabled": ("BitTorrent", "Stop seeding at a share ratio", "", ""),
     "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by the torrent's size.", ""),
@@ -994,15 +995,19 @@ class TorrentsPage(QWidget):
         ids, errors = [], []
         folder = options.pop("folder", "") or self._default_folder()
         priorities = options.pop("file_priorities", None)
+        repeats = 0
         for source in sources:
             try:
                 ids.append(engine.add(source, folder, file_priorities=priorities if len(sources) == 1 else None, **options))
+                repeats += 1 if getattr(engine, "last_add_was_duplicate", False) else 0
             except T.TorrentError as exc:
                 errors.append(f"{source[:70]}: {exc}")
         if errors:
             self._warn("\n".join(errors))
         if ids:
-            self.message.emit(tr("Added {n} torrent(s)", "Torrents").format(n=len(ids)))
+            self.message.emit(tr("Added {n} torrent(s)", "Torrents").format(n=len(ids) - repeats))
+        if repeats:
+            self.message.emit(tr("{n} torrent(s) were already in the list", "Torrents").format(n=repeats))
         self.refresh()
         return ids
 
@@ -1098,7 +1103,7 @@ class TorrentsPage(QWidget):
         for event in engine.events():
             if event["type"] == "finished":
                 self.torrent_finished.emit(event.get("message") or "")
-            elif event["type"] in ("error", "limit_pause", "limit_remove"):
+            elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
         self._refresh_detail()
 
@@ -1208,7 +1213,11 @@ class TorrentsPage(QWidget):
         put("uploaded", bytes_text(d["uploaded"]))
         put("ratio", f"{d['ratio']:.2f}")
         put("availability", f"{d['availability']:.2f}")
-        put("state", d["state"])
+        scan_text = {"clean": tr("scanned, clean", "Torrents"), "infected": tr("scan flagged a file", "Torrents"),
+                     "running": tr("scanning...", "Torrents")}.get(d.get("scan_status", ""), "")
+        if d.get("waiting_for_disk"):
+            scan_text = tr("paused: low disk space", "Torrents")
+        put("state", d["state"] + (f" ({scan_text})" if scan_text else ""))
         put("time", f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})")
         put("added", when_text(d["added_on"]), hide_empty=True)
         put("completed", when_text(d["completed_on"]), hide_empty=True)

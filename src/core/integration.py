@@ -85,10 +85,15 @@ class ApiBackend:
         raise NotImplementedError
 
     def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
-                 find_checksum: bool = False, mirrors: Optional[List[str]] = None) -> List[str]:
+                 find_checksum: bool = False, mirrors: Optional[List[str]] = None,
+                 allow_duplicates: bool = False) -> List[str]:
         """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
         ``queue`` names the queue they join."""
         raise NotImplementedError
+
+    def last_duplicates(self) -> List[tuple]:
+        """(url, reason) for the links the last ``add_urls`` refused as repeats."""
+        return []
 
     def history(self, query: str, limit: int) -> List[dict]:
         return []
@@ -275,7 +280,11 @@ class ApiService:
                                    label=str(data.get("label") or ""), file_priorities=priorities, trackers=trackers,
                                    force_start=bool(data.get("force_start")))
                 row = next((t for t in engine.torrents() if t["id"] == ident), {"id": ident})
-                out.append(torrent.public_torrent({**row, "url": source}) | {"url": source})
+                item = torrent.public_torrent({**row, "url": source}) | {"url": source}
+                if getattr(engine, "last_add_was_duplicate", False):
+                    item["duplicate"] = True            # already in the list: nothing was added
+                    item["note"] = "Already in the torrent list"
+                out.append(item)
             except torrent.TorrentError as exc:
                 out.append({"url": source, "kind": "torrent", "status": "Rejected", "error": str(exc)})
         return out
@@ -318,6 +327,8 @@ class ApiService:
             extra["queue"] = data["queue"]
         if data.get("find_checksum") is True:
             extra["find_checksum"] = True
+        if data.get("allow_duplicates") is True:
+            extra["allow_duplicates"] = True
         mirrors = data.get("mirrors")
         if mirrors is not None:
             if (not isinstance(mirrors, list) or len(mirrors) > 8 or len(good) != 1
@@ -328,6 +339,8 @@ class ApiService:
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
             out.append({"url": u, "status": "Rejected", "error": "Not a valid http(s) link"})
+        for u, reason in self.backend.last_duplicates():
+            out.append({"url": u, "status": "Rejected", "error": f"Duplicate: {reason}. Send allow_duplicates: true to add it anyway."})
         return out + torrent_items
 
 
@@ -871,6 +884,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Alternate address for a single file link; tried in order if the first fails (repeatable)")
     p.add_argument("--find-checksum", action="store_true",
                    help="For file links, look for a NAME.sha256 or NAME.sha256sum file beside the link and verify against it")
+    p.add_argument("--allow-duplicates", action="store_true",
+                   help="add links that are already in the queue or were already downloaded")
     p.add_argument("--queue", metavar="NAME", default="",
                    help="Named queue to join (its limit, pause switch and time window apply)")
     p.add_argument("--sha256", metavar="HASH", default="",
@@ -1065,6 +1080,13 @@ def cli_main(argv: list) -> int:
     core.manager.set_retry_policy(retry)
     base = panel.current_outtmpl()
 
+    queued_ids: list = []
+
+    def on_dup(url, reason):
+        print(f"skipped (duplicate: {reason}): {url}   use --allow-duplicates to add it anyway", file=sys.stderr)
+
+    core.manager.duplicate_skipped.connect(on_dup)
+
     def queue_all():
         for url in accepted:
             if is_metalink_url(url):
@@ -1072,13 +1094,18 @@ def cli_main(argv: list) -> int:
                     for job in build_metalink_jobs(panel, folder, retry, url, "CLI"):
                         if args.queue:
                             job.queue = args.queue
-                        job.enqueue_with(core.manager, auto_start=True)
-                        if not args.quiet:
-                            print(f"queued: {job.url}", file=sys.stderr)
+                        if args.allow_duplicates:
+                            job.options["_allow_duplicate"] = True
+                        if job.enqueue_with(core.manager, auto_start=True):
+                            queued_ids.append(1)
+                            if not args.quiet:
+                                print(f"queued: {job.url}", file=sys.stderr)
                 except MetalinkError as exc:
                     print(f"error: {url}: {exc}", file=sys.stderr)
                 continue
-            job = build_download_job(panel, folder, base, retry, url, "CLI")
+            job = build_download_job(panel, folder, base, retry, url, "CLI", use_site_folder=not args.folder)
+            if args.allow_duplicates:
+                job.options["_allow_duplicate"] = True
             if args.queue:
                 job.queue = args.queue
             if args.mirror and job.options.get("_job_kind") == DIRECT_KIND:
@@ -1087,10 +1114,14 @@ def cli_main(argv: list) -> int:
                 job.options["direct_find_checksum"] = True
             if expected and job.options.get("_job_kind") == DIRECT_KIND:
                 job.options["direct_sha256"] = expected
-            job.enqueue_with(core.manager, auto_start=True)
-            if not args.quiet:
-                print(f"queued: {url}", file=sys.stderr)
+            if job.enqueue_with(core.manager, auto_start=True):
+                queued_ids.append(1)
+                if not args.quiet:
+                    print(f"queued: {url}", file=sys.stderr)
     core.scheduler.call(queue_all)
+    if not queued_ids:
+        core.shutdown()
+        return 0
 
     finished = core.run_until_done(float(args.timeout))
     timed_out = []
@@ -1129,8 +1160,11 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None):
-            return core.add_urls(urls, folder or args.download_dir or None, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors)
+        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None, allow_duplicates=False):
+            return core.add_urls(urls, folder or args.download_dir or None, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors, allow_duplicates=allow_duplicates)
+
+        def last_duplicates(self):
+            return list(core.last_duplicates)
 
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]

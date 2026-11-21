@@ -310,6 +310,7 @@ class QueueManager :
         self.queue_complete = Event()
         self.webhook_event = Event()
         self.storage_warning = Event()
+        self.duplicate_skipped = Event()      # (url, reason): enqueue refused a repeat under the "skip" policy
         self.history_entry = Event()
         # (old_path, new_path): a post-download rule moved or converted a
         # finished file, so history entries pointing at the old path should follow.
@@ -395,6 +396,12 @@ class QueueManager :
         # Virus scan of finished downloads (core/scanner.py). Same pattern: a provider reads the live settings.
         self.scan_rules = {"mode": "Risky files", "delete": False}
         self.scan_rules_provider = None
+        # Guards shared by every kind of download.
+        self.min_free_bytes = MIN_FREE_DISK_BYTES      # reserve; 0 turns the disk check off
+        self.duplicate_policy = "allow"                # "skip" refuses a repeat (the window asks the user instead)
+        self.history_provider = None                   # () -> list of history entries, for the duplicate check
+        self.guard_settings_provider = None            # () -> {"min_free_space_mb", "duplicate_action"}; the window supplies live settings
+        self.site_rules_provider = None                # () -> list of site rules; None reads the saved file
         # M27.2: optional zero-arg callable returning the user's
         # configured post-download shell command (or ""). Consulted
         # after each successful download so a config-file edit takes
@@ -1154,6 +1161,26 @@ class QueueManager :
                 estimated_size_bytes: Optional[int] = None) -> str:
         from core.logins import adopt_url_credentials
         url = adopt_url_credentials(url)         # user:pass@ in an address goes to the login store, not the queue file
+        options = dict(options or {})
+        rule = self._site_rule(url)
+        if rule:
+            if rule.get("queue") and not queue:
+                queue = rule["queue"]
+            if rule.get("priority") and priority in (None, "Normal"):
+                priority = rule["priority"]
+            if rule.get("limit_kbps") and not options.get("ratelimit"):
+                options["ratelimit"] = int(rule["limit_kbps"]) * 1024
+            if rule.get("scan"):
+                options["_scan"] = rule["scan"]
+        self._refresh_guard_settings()
+        if self.duplicate_policy == "skip" and not options.get("_allow_duplicate"):
+            reason = self._duplicate_reason(url, folder, options)
+            if reason:
+                self.log.emit(f"Skipped a repeat ({reason}): {url}")
+                self.duplicate_skipped.emit(url, reason)
+                return ""
+        if not estimated_size_bytes and options.get("_expected_bytes"):
+            estimated_size_bytes = int(options["_expected_bytes"])
         item_id = f"item{next(self._id_counter)}"
         # M12: resolve the group title now, at insert time, so it
         # travels with the item through save/restore. Without this the
@@ -1278,6 +1305,35 @@ class QueueManager :
             "comma-separated day list (e.g. \"22:00 daily\")."
         )
 
+    def _refresh_guard_settings(self) -> None:
+        if not self.guard_settings_provider:
+            return
+        try:
+            values = self.guard_settings_provider() or {}
+        except Exception:  # noqa: BLE001
+            return
+        if "min_free_space_mb" in values:
+            from core import guards
+            self.min_free_bytes = guards.reserve_bytes(values["min_free_space_mb"]) if values["min_free_space_mb"] else 0
+        if "duplicate_action" in values:
+            self.duplicate_policy = "allow" if values["duplicate_action"] == "Allow" else "skip"
+
+    def _site_rule(self, url: str) -> Optional[dict]:
+        from core import siterules
+        try:
+            rules = self.site_rules_provider() if self.site_rules_provider else None
+            return siterules.rule_for(url, rules)
+        except Exception:  # noqa: BLE001 - a bad rules file must never stop a download being added
+            return None
+
+    def _duplicate_reason(self, url: str, folder: Optional[str], options: dict) -> str:
+        from core import guards
+        try:
+            history = self.history_provider() if self.history_provider else []
+        except Exception:  # noqa: BLE001
+            history = []
+        return guards.find_duplicate(url, "", "", self.queue_items, history)
+
     def _free_disk_bytes(self, folder: str) -> Optional[int]:
         path = Path(folder)
         while not path.exists():
@@ -1309,7 +1365,7 @@ class QueueManager :
         free_text = f"{free / (1024 ** 3):.1f} GB free"
         self.log.emit(
             f"Low disk space on {folder}: {free_text} - "
-            f"queue starts paused until at least {MIN_FREE_DISK_BYTES / (1024 ** 3):.1f} GB is available."
+            f"queue starts paused until at least {self.min_free_bytes / (1024 ** 3):.1f} GB is available."
         )
         self.notify.emit(
             tr("Storage Warning", "QueueManager"),
@@ -1452,6 +1508,7 @@ class QueueManager :
         # work, all slots busy). Putting this at the top rather than at
         # the end covers every early-return path in one place.
         self._refresh_schedule_timer()
+        self._refresh_guard_settings()
         # Item 42: re-arm the recurring pin *before* checking the
         # paused / metered gates, so a drained recurring fire moves to
         # the next occurrence even while the queue is held. The re-arm
@@ -1552,10 +1609,15 @@ class QueueManager :
 
                 folder = item.get("folder") or str(Path.home())
                 free = self._free_disk_bytes(folder)
-                if free is not None and free < MIN_FREE_DISK_BYTES:
-                    self._warn_low_disk(folder, free)
-                    any_deferred = True
-                    continue
+                if self.min_free_bytes and free is not None:
+                    needed = int(item.get("estimated_size_bytes") or 0)
+                    if free < self.min_free_bytes or (needed and free - self.min_free_bytes < needed):
+                        self._warn_low_disk(folder, free)
+                        item["error"] = None
+                        item["waiting_for"] = "disk space"
+                        any_deferred = True
+                        continue
+                item.pop("waiting_for", None)
 
                 # This one can start. Pop it *now*, and only now.
                 try:
@@ -2127,7 +2189,13 @@ class QueueManager :
         _on_scanned); False when no scan applies and the caller should finish the download as usual."""
         from core.scanner import find_scanner, scan_file, should_scan
         path = item.get("file_path")
-        if not path or not should_scan(self._current_scan_rules(), path):
+        rules = dict(self._current_scan_rules())
+        override = (item.get("options") or {}).get("_scan")
+        if override == "never":
+            return False
+        if override == "always" and rules.get("mode", "Off") == "Off":
+            rules["mode"] = "All files"
+        if not path or not should_scan(rules, path):
             return False
         scanner = find_scanner()
         item["_scan_done"] = True
@@ -4240,6 +4308,16 @@ def unique_output_path(folder, source_name: str, used: MutableSet[str]) -> Path:
 # headless - job building and a Qt-free runner (no widgets, no event loop)
 # ============================================================================
 
+def site_folder(url: str, folder, use_rules: bool = True):
+    """The folder a site rule sends ``url`` to, else ``folder``."""
+    if use_rules:
+        from core import siterules
+        rule = siterules.rule_for(url)
+        if rule and rule.get("folder"):
+            return Path(rule["folder"]).expanduser()
+    return folder
+
+
 def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str = "CLI"):
     """A plain-file job for the direct engine. Only headers that are safe to keep in the queue file."""
     from core.utils import parse_custom_headers
@@ -4280,6 +4358,7 @@ def build_metalink_jobs(panel, folder, retry_policy: dict, url: str, website: st
     if not is_metalink_url(url):
         return []
     proxy = panel.proxy() if hasattr(panel, "proxy") else ""
+    folder = site_folder(url, folder)
     entries = fetch_metalink(url, NetworkPolicy(proxy=proxy or ""))
     jobs = []
     for entry in entries:
@@ -4289,7 +4368,9 @@ def build_metalink_jobs(panel, folder, retry_policy: dict, url: str, website: st
     return jobs
 
 
-def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url: str, website: str = "CLI"):
+def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url: str, website: str = "CLI",
+                       use_site_folder: bool = True):
+    folder = site_folder(url, folder, use_site_folder)
     if classify_url(url) == DIRECT:
         return build_direct_job(panel, folder, retry_policy, url, website)
     from core.utils import (
@@ -4549,14 +4630,32 @@ class HeadlessCore:
         self.manager.load_queue_settings()
         self.panel = SettingsPanel(load_settings() if settings is None else settings)
         self.manager.set_retry_policy(self.panel.retry_policy())
+        from core import guards
+        from core.base import load_history
+        settings = self.panel.current_settings_dict()
+        self.manager.min_free_bytes = guards.reserve_bytes(settings.get("min_free_space_mb", guards.DEFAULT_RESERVE_MB))
+        self.manager.duplicate_policy = "skip" if settings.get("duplicate_action", "Ask") != "Allow" else "allow"
+        self.manager.history_provider = load_history
+        try:
+            from core import torrent as _torrent
+            _torrent.hub().scan_rules_provider = lambda: {
+                "mode": self.panel.current_settings_dict().get("virus_scan", "Risky files"),
+                "delete": bool(self.panel.current_settings_dict().get("virus_scan_delete", False))}
+        except ImportError:               # libtorrent is not installed: no torrents, nothing to scan
+            pass
+        self.last_duplicates: List[tuple] = []
+        self.manager.duplicate_skipped.connect(lambda url, reason: self.last_duplicates.append((url, reason)))
 
     def default_folder(self) -> Path:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
 
     def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "",
-                 queue: str = "", find_checksum: bool = False, mirrors: Optional[List[str]] = None) -> List[str]:
+                 queue: str = "", find_checksum: bool = False, mirrors: Optional[List[str]] = None,
+                 allow_duplicates: bool = False) -> List[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
+        explicit_folder = bool(folder)
+        self.last_duplicates = []
         base, retry = self.panel.current_outtmpl(), self.panel.retry_policy()
         ids = []
 
@@ -4565,6 +4664,8 @@ class HeadlessCore:
                 if is_metalink_url(url):
                     try:
                         for job in build_metalink_jobs(self.panel, target, retry, url, website):
+                            if allow_duplicates:
+                                job.options["_allow_duplicate"] = True
                             if queue:
                                 job.queue = queue
                             item_id = job.enqueue_with(self.manager, auto_start=True)
@@ -4573,7 +4674,10 @@ class HeadlessCore:
                     except MetalinkError as exc:
                         LOG_ML.warning("Metalink %s: %s", url, exc)
                     continue
-                job = build_download_job(self.panel, target, base, retry, url, website)
+                job = build_download_job(self.panel, target, base, retry, url, website,
+                                         use_site_folder=not explicit_folder)
+                if allow_duplicates:
+                    job.options["_allow_duplicate"] = True
                 if queue:
                     job.queue = queue
                 if mirrors and job.options.get("_job_kind") == DIRECT_KIND:

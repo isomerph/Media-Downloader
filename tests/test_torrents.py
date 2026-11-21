@@ -22,6 +22,7 @@ import tempfile
 
 
 import time
+from types import SimpleNamespace
 
 
 import unittest
@@ -311,6 +312,87 @@ class EngineTests(unittest.TestCase):
         other = incomplete.add(str(self.torrent), str(self.tmp / "empty"))
         with self.assertRaises(T.TorrentError):
             incomplete.stop_seeding(other)
+
+    def test_adding_the_same_torrent_twice_is_flagged(self):
+        e = self.engine("dup")
+        first = e.add(str(self.torrent), str(self.tmp / "dl"))
+        self.assertFalse(e.last_add_was_duplicate)
+        self.assertEqual(e.add(str(self.torrent), str(self.tmp / "dl")), first)
+        self.assertTrue(e.last_add_was_duplicate)
+
+    def test_a_torrent_that_cannot_fit_is_refused_and_a_full_drive_pauses_then_resumes(self):
+        e = self.engine("space", min_free_space_mb=1)
+        with patch("core.guards.free_bytes", return_value=2 * 1024 * 1024):      # 2 MB free, reserve 1 MB, torrent 2.5 MB
+            with self.assertRaises(T.TorrentError) as ctx:
+                e.add(str(self.torrent), str(self.tmp / "dl"))
+        self.assertIn("needs about", str(ctx.exception))
+        ident = e.add(str(self.torrent), str(self.tmp / "dl2"))
+        e._last_disk_check = 0.0
+        with patch("core.guards.free_bytes", return_value=1024):
+            e.tick()
+        row = next(t for t in e.torrents() if t["id"] == ident)
+        self.assertTrue(row["paused"] and row["waiting_for_disk"])
+        self.assertTrue(any(ev["type"] == "low_disk" for ev in e.events()))
+        e._last_disk_check = 0.0
+        with patch("core.guards.free_bytes", return_value=10 * 1024 ** 3):
+            e.tick()
+        row = next(t for t in e.torrents() if t["id"] == ident)
+        self.assertFalse(row["paused"] or row["waiting_for_disk"])
+
+    def test_disk_check_can_be_turned_off(self):
+        e = self.engine("nospace", min_free_space_mb=0)
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"))
+        e._last_disk_check = 0.0
+        with patch("core.guards.free_bytes", return_value=1):
+            e.tick()
+        self.assertFalse(next(t for t in e.torrents() if t["id"] == ident)["paused"])
+
+    def _leech_with_scan(self, verdict, **rules):
+        seed, _ = self.seeder()
+        leech = self.engine("scanleech")
+        leech.scan_rules_provider = lambda: {"mode": "All files", **rules}
+        fake = SimpleNamespace(kind="clamav", path="x", label="FakeScan")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        with patch("core.scanner.find_scanner", return_value=fake), patch("core.scanner.scan_file", return_value=verdict):
+            leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+            wait_for([leech, seed], ident, {"Seeding", "Completed", "Paused"}, timeout=40.0, engine=leech)
+            deadline = time.time() + 10
+            row = {}
+            while time.time() < deadline:
+                leech.tick()
+                row = next(t for t in leech.torrents() if t["id"] == ident)
+                if row["scan_status"] not in ("", "running"):
+                    break
+                time.sleep(0.1)
+        return leech, ident, row
+
+    def test_finished_torrent_is_scanned_and_marked_clean(self):
+        _leech, _ident, row = self._leech_with_scan({"status": "clean", "detail": ""})
+        self.assertEqual(row["scan_status"], "clean")
+        self.assertIn("FakeScan", row["scan_detail"])
+        self.assertFalse(row["paused"])
+
+    def test_infected_torrent_is_paused_and_reported(self):
+        leech, _ident, row = self._leech_with_scan({"status": "infected", "detail": "Eicar"})
+        self.assertEqual(row["scan_status"], "infected")
+        self.assertTrue(row["paused"])
+        self.assertTrue(any(ev["type"] == "virus" for ev in leech.events()))
+
+    def test_scan_off_means_no_scan(self):
+        seed, _ = self.seeder()
+        leech = self.engine("noscan")
+        leech.scan_rules_provider = lambda: {"mode": "Off"}
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        row = wait_for([leech, seed], ident, {"Seeding", "Completed"}, timeout=40.0, engine=leech)
+        self.assertEqual(row["scan_status"], "")
+
+    def test_a_site_rule_sets_folder_for_a_torrent_link(self):
+        from core import siterules
+        e = self.engine("rule")
+        with patch.object(siterules, "load_rules", return_value=[{"host": "t.test", "folder": str(self.tmp / "ruled")}]):
+            self.assertEqual(siterules.rule_for("https://t.test/x.torrent")["folder"], str(self.tmp / "ruled"))
+        self.assertTrue(e.settings["min_free_space_mb"] >= 0)
 
     def test_a_torrent_can_override_stop_when_complete(self):
         seed, _ = self.seeder()

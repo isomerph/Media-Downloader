@@ -351,6 +351,8 @@ Each module is a few thousand lines on purpose: fewer files to open, with every 
 | `core/ftp.py` | FTP and FTPS downloads |
 | `core/metalink.py` | Metalink parsing (mirrors and checksums) |
 | `core/archives.py` | Multi-part, 7z/RAR and password archive extraction |
+| `core/guards.py` | duplicate detection and the free-disk check, used by every download type |
+| `core/siterules.py` | per-site rules (folder, queue, priority, speed limit, scan) |
 | `core/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |
 | `core/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |
 | `ui/logins.py` | Site logins dialog and the per-download Properties dialog |

@@ -344,10 +344,17 @@ class QueueItemCard(QFrame):
                 meta_parts.append(tr("ETA {eta}", "QueueWidget").format(eta=format_eta(eta)))
             pct = item.get("percentage", 0) or 0
             meta_parts.append(f"{pct:.0f}%")
+        elif status == "Queued" and item.get("waiting_for") == "disk space":
+            meta_parts.append(tr("Waiting for disk space", "QueueWidget"))
         elif status == "Done":
             size = item.get("file_size_bytes")
             if size:
                 meta_parts.append(format_size(size))
+            scan = item.get("scan_status")
+            if scan == "clean":
+                meta_parts.append("\u2713 " + tr("Scanned, clean", "QueueWidget"))
+            elif scan == "infected":
+                meta_parts.append("\u26a0 " + tr("Scan flagged this file", "QueueWidget"))
         elif status in ("Failed", "Canceled"):
             err = item.get("error_title") or item.get("error") or ""
             if err:

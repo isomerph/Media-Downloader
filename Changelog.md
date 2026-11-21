@@ -32,6 +32,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Duplicates, site rules, disk guard and scan badge (all download types)
+- ✨ Duplicate detection (`core/guards.py`): a link already in the queue, in history, or whose file exists is skipped. Window setting "When a link is already known" (skip and tell me / skip silently / download again). API: a repeat is rejected unless `allow_duplicates: true`; CLI: `--allow-duplicates`. Torrents are matched by info hash and reported as already added.
+- ⚠️ Behaviour change: the CLI and headless service now skip repeats by default.
+- ✨ Site rules (File > Site rules, `core/siterules.py`): per site a folder, queue, priority, speed limit and scan override, applied to yt-dlp, plain files, FTP, Metalink and torrent links. A folder given on the command line wins.
+- ✨ Free-disk guard: setting "Keep this much disk free" (500 MB by default, 0 turns it off). Queue items wait when they will not fit; torrents refuse a .torrent that cannot fit and pause or resume as space changes.
+- ✨ Finished torrents are virus-scanned like other downloads; the queue shows "Scanned, clean" and the torrent General tab shows the scan state.
+- 🧪 New tests for guards, site rules, duplicate API handling and the torrent behaviours.
+
 ### Stop seeding, fewer test files
 - ✨ Torrents: "Stop seeding" button and menu entry (API action `stop-seeding`) pauses a finished torrent; one still downloading is refused with a message to use Pause.
 - 🧪 43 test files became 18: 30 small ones were merged into `test_direct_files.py`, `test_site_tools.py`, `test_torrents.py`, `test_integration.py` and `test_queue_and_storage.py`. The same 373 tests run; helpers shared between old files (servers, fake managers, tokens) were renamed where they differed.

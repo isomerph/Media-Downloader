@@ -3497,6 +3497,8 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     )
     validated["virus_scan"] = _enum_field(raw, base, "virus_scan", VIRUS_SCAN_OPTIONS, VIRUS_SCAN_OPTIONS[0])
     validated["virus_scan_delete"] = _bool_field(raw, base, "virus_scan_delete", False)
+    validated["min_free_space_mb"] = _int_field(raw, base, "min_free_space_mb", 500, min_val=0, max_val=10_000_000)
+    validated["duplicate_action"] = _enum_field(raw, base, "duplicate_action", ("Ask", "Skip", "Allow"), "Ask")
     validated["auto_verify_enabled"] = _bool_field(raw, base, "auto_verify_enabled", True)
     validated["auto_verify_max_size_mb"] = _int_field(
         raw, base, "auto_verify_max_size_mb", 0, min_val=0, max_val=1_000_000,

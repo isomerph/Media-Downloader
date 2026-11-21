@@ -208,3 +208,72 @@ class DownloadPropertiesDialog(QDialog):
         if self.user_edit.text():
             login = (self._host(), self.user_edit.text(), self.password_edit.text())
         return {"url": self.url_edit.text().strip(), "overrides": overrides, "login": login}
+
+
+class SiteRulesDialog(QDialog):
+    """Per-site rules: where files go, which queue, priority, a speed cap, and whether to virus-scan."""
+
+    COLUMNS = ("host", "folder", "queue", "priority", "limit_kbps", "scan")
+
+    def __init__(self, parent=None, path=None):
+        super().__init__(parent)
+        from core import siterules
+        self._siterules = siterules
+        self._path = path
+        self.setWindowTitle(tr("Site rules", "SiteRules"))
+        self.resize(820, 440)
+        layout = QVBoxLayout(self)
+        note = QLabel(tr(
+            "A rule applies to every download from that site: plain files, videos, FTP and torrent links. "
+            "Use *.example.com for every subdomain. Leave a cell empty to change nothing. "
+            "Priority: Low, Normal or High. Scan: always or never. Speed limit is in KiB/s. "
+            "A folder you pick yourself for a download wins over the rule.", "SiteRules"))
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels([tr(h, "SiteRules") for h in
+                                              ("Site", "Folder", "Queue", "Priority", "Limit KiB/s", "Scan")])
+        self.table.setAccessibleName(tr("Site rules", "SiteRules"))
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.verticalHeader().setVisible(False)
+        layout.addWidget(self.table, 1)
+        for rule in siterules.load_rules(path):
+            self._add_row(rule)
+        buttons = QHBoxLayout()
+        add = QPushButton(tr("Add rule", "SiteRules"))
+        add.clicked.connect(lambda: self._add_row({}))
+        remove = QPushButton(tr("Remove selected", "SiteRules"))
+        remove.clicked.connect(self._remove)
+        buttons.addWidget(add)
+        buttons.addWidget(remove)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        box = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        box.accepted.connect(self._save)
+        box.rejected.connect(self.reject)
+        layout.addWidget(box)
+
+    def _add_row(self, rule: dict) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        for col, key in enumerate(self.COLUMNS):
+            value = rule.get(key, "")
+            self.table.setItem(row, col, QTableWidgetItem("" if value in (None, 0) else str(value)))
+
+    def _remove(self) -> None:
+        for row in sorted({i.row() for i in self.table.selectedItems()}, reverse=True):
+            self.table.removeRow(row)
+
+    def rules(self) -> list:
+        out = []
+        for row in range(self.table.rowCount()):
+            raw = {key: (self.table.item(row, col).text().strip() if self.table.item(row, col) else "")
+                   for col, key in enumerate(self.COLUMNS)}
+            rule = self._siterules.clean_rule(raw)
+            if rule:
+                out.append(rule)
+        return out
+
+    def _save(self) -> None:
+        if self._siterules.save_rules(self.rules(), self._path):
+            self.accept()

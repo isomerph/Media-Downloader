@@ -80,7 +80,8 @@ class FakeBackend(ApiBackend):
 
     def manager(self): return self.mgr
 
-    def add_urls(self, urls, folder, sha256="", mirrors=None):
+    def add_urls(self, urls, folder, sha256="", mirrors=None, allow_duplicates=False):
+        self.allow_duplicates = allow_duplicates
         self.added.append((urls, folder, sha256) if sha256 else (urls, folder))
         self.mirrors = mirrors
         ids = []
@@ -91,6 +92,10 @@ class FakeBackend(ApiBackend):
         return ids
 
     def history(self, query, limit): return [{"title": f"hit {query}", "limit": limit}]
+
+    dups = []
+
+    def last_duplicates(self): return list(self.dups)
 
 
 TOKEN = "t" * 32
@@ -1307,6 +1312,40 @@ class NoHiddenHeadlessModeTests(unittest.TestCase):
 
 def setUpModule():
     _setup_cli_and_raw_options()
+
+
+class DuplicateApiTests(unittest.TestCase):
+    def test_api_reports_repeats_and_allow_duplicates_is_passed_on(self):
+        b = FakeBackend()
+        b.dups = [("https://example.com/v", "Already downloaded")]
+        s = ApiService(b, TOKEN)
+        code, d = s.handle("POST", "/v1/downloads", GOOD, json.dumps({"urls": ["https://example.com/v"]}).encode())
+        self.assertEqual(code, 200)
+        self.assertEqual(d["items"][-1]["status"], "Rejected")
+        self.assertIn("Already downloaded", d["items"][-1]["error"])
+        self.assertIn("allow_duplicates", d["items"][-1]["error"])
+        s.handle("POST", "/v1/downloads", GOOD, json.dumps({"urls": ["https://example.com/v"], "allow_duplicates": True}).encode())
+        self.assertTrue(b.allow_duplicates)
+
+    def test_headless_core_skips_repeats_unless_allowed(self):
+        import shutil as _sh
+        import tempfile as _tf
+        from unittest.mock import patch as _patch
+        from core.queue_manager import HeadlessCore
+        folder = _tf.mkdtemp()
+        self.addCleanup(_sh.rmtree, folder, True)
+        with _patch("core.base.load_history", return_value=[]):
+            core = HeadlessCore(settings={})
+        self.addCleanup(core.shutdown)
+        core.manager.history_provider = lambda: []
+        with _patch.object(core.manager, "_start_worker", lambda item_id: None):
+            self.assertEqual(len(core.add_urls(["https://h.test/a.zip"], folder)), 1)
+            self.assertEqual(core.add_urls(["https://h.test/a.zip?utm_source=x"], folder), [])
+            self.assertEqual(core.last_duplicates[0][1], "Already in the queue")
+            self.assertEqual(len(core.add_urls(["https://h.test/a.zip"], folder, allow_duplicates=True)), 1)
+            self.assertEqual(core.add_urls(["https://h.test/a.zip"], folder), [])
+
+
 
 
 if __name__ == "__main__":

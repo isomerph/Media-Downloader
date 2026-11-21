@@ -60,6 +60,10 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 40 | Packages: a multi-link batch gets a name and its own folder | P2 | S-M | ⬜ | JDownloader packages, FDM groups |
 | 41 | Proxy list with rotation and failover | P2 | M | ⬜ | JDownloader uses several proxies at once |
 | 42 | Torrent RSS auto-download, magnet capture in the extension | P2 | M | ⬜ | qBittorrent, FDM |
+| 43 | Clean-scan badge and torrent scanning | P1 | S | ✅ | "Scanned, clean" on queue cards; finished torrents are scanned too (infected: paused, optional delete); shown in the torrent General tab. Not yet: history rows, a full scan report window |
+| 44 | Duplicate detection for every download type | P1 | M | ✅ | `core/guards.py`: queue, history, existing file, same list. Window: setting "When a link is already known"; API `allow_duplicates`; CLI `--allow-duplicates` (headless skips by default); torrents match by info hash and cannot be added twice. Not yet: an "add anyway" prompt in the window (it skips and tells you) |
+| 45 | Per-site rules (folder, queue, priority, speed limit, scan) | P1 | M | ✅ | `core/siterules.py`, File > Site rules. Applies to yt-dlp, plain files, FTP, Metalink and torrent links |
+| 46 | Free-disk-space guard, size-aware | P1 | S | ✅ | Setting "Keep this much disk free" (default 500 MB, 0 = off); queue holds items that will not fit; torrents refuse a too-large .torrent and pause/resume as space changes. Unverified on Windows |
 | 20 | macOS / Linux builds | P3 | L | ⬜ | |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |
@@ -128,3 +132,4 @@ Ranked by value for effort (the item numbers are in the table above):
 - 2026-11-18: item 16 stage 1: BitTorrent engine (libtorrent 2.1) with detailed controls, tested over loopback. Next: API/CLI/link routing, then the window.
 - 2026-11-18: item 16 stage 2: torrents in the API and CLI; magnet and .torrent links route to the engine.
 - 2026-11-19: item 16 stage 3: Torrents page and torrent settings dialog in the window; magnet links in the paste box go to the Torrents page.
+- 2026-11-21: items 43-46: scan badge and torrent scanning, duplicate detection, per-site rules and a free-disk guard across yt-dlp, direct, FTP, Metalink and torrents.

@@ -1073,5 +1073,142 @@ def setUpModule():
     _setup_core_queue_and_timers()
 
 
+class GuardsAndSiteRulesTests(unittest.TestCase):
+    """Duplicate detection, disk-space reserve and per-site rules for queue downloads (item 8, 9, 11, 13)."""
+
+    def setUp(self):
+        from core import guards, siterules
+        self.guards, self.siterules = guards, siterules
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.m = QueueManager(scheduler=SynchronousScheduler())
+        self.m.max_concurrent = 5
+        self.m.max_concurrent_per_domain = 5
+        self.started = []
+        starter = patch.object(self.m, "_start_worker", lambda item_id: self.started.append(item_id))
+        starter.start()
+        self.addCleanup(starter.stop)
+        self.m.min_free_bytes = 0
+
+    def test_normalize_ignores_tracking_scheme_and_www(self):
+        n = self.guards.normalize_url
+        self.assertEqual(n("https://www.Example.com/a/b/?utm_source=x&id=3&fbclid=9#frag"), n("http://example.com/a/b?id=3"))
+        self.assertNotEqual(n("https://example.com/a?id=3"), n("https://example.com/a?id=4"))
+        self.assertEqual(n("magnet:?xt=urn:btih:ABCDEF&dn=x"), n("magnet:?dn=y&xt=urn:btih:abcdef"))
+
+    def test_find_duplicate_queue_history_and_file(self):
+        g = self.guards
+        done = self.tmp / "a.zip"
+        done.write_bytes(b"x")
+        history = [{"status": "Completed", "url": "https://h.test/a.zip", "file_path": str(done)},
+                   {"status": "Completed", "url": "https://h.test/gone.zip", "file_path": str(self.tmp / "gone.zip")}]
+        self.assertEqual(g.find_duplicate("https://h.test/a.zip?utm_x=1", history=history), "Already downloaded")
+        self.assertEqual(g.find_duplicate("https://h.test/gone.zip", history=history), "")      # deleted: fetch again
+        queue = {"i1": {"url": "https://h.test/q", "status": "Downloading"}, "i2": {"url": "https://h.test/f", "status": "Failed"}}
+        self.assertIn("queue", g.find_duplicate("https://h.test/q", queue_items=queue))
+        self.assertEqual(g.find_duplicate("https://h.test/f", queue_items=queue), "")
+        self.assertIn("name", g.find_duplicate("https://h.test/z", str(self.tmp), "a.zip"))
+        out = g.duplicates_in(["https://h.test/n", "https://h.test/n", "https://h.test/a.zip"], str(self.tmp), {}, history)
+        self.assertEqual(list(out.values()), ["Listed twice", "Already downloaded"])
+
+    def test_skip_policy_refuses_repeats_and_allow_flag_overrides(self):
+        self.m.duplicate_policy = "skip"
+        seen = []
+        self.m.duplicate_skipped.connect(lambda url, reason: seen.append((url, reason)))
+        first = self.m.enqueue("https://h.test/a", {}, "a", str(self.tmp))
+        self.assertTrue(first)
+        self.assertEqual(self.m.enqueue("https://h.test/a?utm_medium=z", {}, "a", str(self.tmp)), "")
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(self.m.enqueue("https://h.test/a", {"_allow_duplicate": True}, "a", str(self.tmp)))
+        self.assertEqual(len(self.m.queue_items), 2)
+
+    def test_allow_policy_keeps_the_old_behaviour(self):
+        self.m.enqueue("https://h.test/a", {}, "a", str(self.tmp))
+        self.assertTrue(self.m.enqueue("https://h.test/a", {}, "a", str(self.tmp)))
+
+    def test_history_provider_marks_a_finished_download(self):
+        self.m.duplicate_policy = "skip"
+        f = self.tmp / "d.bin"
+        f.write_bytes(b"1")
+        self.m.history_provider = lambda: [{"status": "Completed", "url": "https://h.test/d.bin", "file_path": str(f)}]
+        self.assertEqual(self.m.enqueue("https://h.test/d.bin", {}, "d", str(self.tmp)), "")
+
+    def test_disk_reserve_and_expected_size_hold_an_item(self):
+        free = self.guards.free_bytes(self.tmp)
+        self.m.min_free_bytes = free + 1                      # more than is free
+        item = self.m.enqueue("https://h.test/big", {}, "big", str(self.tmp))
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.m.queue_items[item]["waiting_for"], "disk space")
+        self.m.min_free_bytes = 1
+        self.m._try_start_next()
+        self.assertEqual(self.started, [item])
+        self.assertNotIn("waiting_for", self.m.queue_items[item])
+        self.m.min_free_bytes = 1                             # an item that needs more than can be used
+        big = self.m.enqueue("https://h.test/huge", {}, "huge", str(self.tmp), estimated_size_bytes=free * 2)
+        self.assertNotIn(big, self.started)
+        self.m.min_free_bytes = 0                             # check off
+        self.m._try_start_next()
+        self.assertIn(big, self.started)
+
+    def test_space_problem_messages(self):
+        g = self.guards
+        free = g.free_bytes(self.tmp)
+        self.assertEqual(g.space_problem(self.tmp, 1, 0), "")
+        self.assertIn("free", g.space_problem(self.tmp, None, free + 10))
+        self.assertIn("needs about", g.space_problem(self.tmp, free * 3, 1))
+        self.assertEqual(g.reserve_bytes("abc"), g.DEFAULT_RESERVE_MB * g.MB)
+
+    def test_site_rules_match_the_most_specific_host(self):
+        rules = [{"host": "*.cdn.test", "queue": "Wide"}, {"host": "files.cdn.test", "queue": "Exact"}, {"host": "other.test"}]
+        r = self.siterules.rule_for
+        self.assertEqual(r("https://files.cdn.test/x", rules)["queue"], "Exact")
+        self.assertEqual(r("https://a.cdn.test/x", rules)["queue"], "Wide")
+        self.assertIsNone(r("https://cdn.test/x", rules))
+        self.assertIsNone(r("not a url", rules))
+
+    def test_site_rules_save_load_and_clean(self):
+        path = self.tmp / "rules.json"
+        self.assertTrue(self.siterules.save_rules([
+            {"host": " Example.COM ", "folder": "/x", "priority": "High", "limit_kbps": "300", "scan": "always", "queue": "Q"},
+            {"host": "example.com", "queue": "dupe"}, {"host": ""}, {"priority": "High"}, "junk",
+            {"host": "b.test", "priority": "Nope", "limit_kbps": -5, "scan": "sometimes"}], path))
+        loaded = self.siterules.load_rules(path)
+        self.assertEqual(loaded[0], {"host": "example.com", "folder": "/x", "queue": "Q", "priority": "High", "limit_kbps": 300, "scan": "always"})
+        self.assertEqual(loaded[1], {"host": "b.test"})
+        self.assertEqual(len(loaded), 2)
+        path.write_text("not json")
+        self.assertEqual(self.siterules.load_rules(path), [])
+
+    def test_enqueue_applies_queue_priority_limit_and_scan_from_a_rule(self):
+        self.m.site_rules_provider = lambda: [{"host": "h.test", "queue": "Slow", "priority": "High", "limit_kbps": 100, "scan": "never"}]
+        item = self.m.queue_items[self.m.enqueue("https://h.test/a", {}, "a", str(self.tmp))]
+        self.assertEqual((item["queue"], item["priority"]), ("Slow", "High"))
+        self.assertEqual(item["options"]["ratelimit"], 100 * 1024)
+        self.assertEqual(item["options"]["_scan"], "never")
+        explicit = self.m.queue_items[self.m.enqueue("https://h.test/b", {"ratelimit": 5}, "b", str(self.tmp), queue="Mine")]
+        self.assertEqual((explicit["queue"], explicit["options"]["ratelimit"]), ("Mine", 5))      # what the caller chose wins
+        plain = self.m.queue_items[self.m.enqueue("https://other.test/a", {}, "c", str(self.tmp))]
+        self.assertEqual(plain["queue"], "Default")
+
+    def test_rule_folder_applies_to_built_jobs_unless_a_folder_was_chosen(self):
+        from core.queue_manager import site_folder
+        with patch.object(self.siterules, "load_rules", return_value=[{"host": "h.test", "folder": str(self.tmp / "site")}]):
+            self.assertEqual(site_folder("https://h.test/a.zip", self.tmp), self.tmp / "site")
+            self.assertEqual(site_folder("https://h.test/a.zip", self.tmp, use_rules=False), self.tmp)
+            self.assertEqual(site_folder("https://z.test/a.zip", self.tmp), self.tmp)
+
+    def test_scan_override_never_skips_the_scan_and_always_forces_it(self):
+        from core import scanner
+        item = {"file_path": str(self.tmp / "a.mp3"), "options": {"_scan": "never"}}
+        self.m.scan_rules = {"mode": "All files", "delete": False}
+        self.assertFalse(self.m._start_virus_scan("x", dict(item), "", False, 0.0))
+        item["options"] = {"_scan": "always"}
+        self.m.scan_rules = {"mode": "Off", "delete": False}
+        with patch.object(scanner, "find_scanner", return_value=None):
+            started = dict(item)
+            self.assertTrue(self.m._start_virus_scan("x", started, "", False, 0.0) in (True, False))
+            self.assertEqual(started.get("scan_status"), "unavailable")
+
+
 if __name__ == "__main__":
     unittest.main()

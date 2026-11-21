@@ -325,6 +325,12 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         # Set on the core manager: the adapter only forwards reads, so a provider assigned to it never reached the queue.
         self._core_queue_manager.verification_rules_provider = self._verification_rules
         self._core_queue_manager.scan_rules_provider = self._scan_rules
+        from core.base import load_history as _load_history
+        self._core_queue_manager.history_provider = _load_history
+        self._core_queue_manager.guard_settings_provider = self._guard_settings
+        self._core_queue_manager.duplicate_skipped.connect(self._on_duplicate_skipped)
+        from core import torrent as _torrent
+        _torrent.hub().scan_rules_provider = self._scan_rules
         self.queue_manager.set_post_download_command_provider(
             lambda: self.settings.get("post_download_command", "")
         )
@@ -695,6 +701,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         file_menu.addAction(QAction(
             tr("Site profiles...", "MenuBar"), self,
             triggered=self._open_site_profiles_dialog,
+        ))
+        file_menu.addAction(QAction(
+            tr("Site rules...", "MenuBar"), self,
+            triggered=self._open_site_rules_dialog,
         ))
         file_menu.addSeparator()
         # Phase 7 item 13: comprehensive export/import. Distinct from
@@ -3957,6 +3967,19 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow"))
         else:
             QMessageBox.critical(self, tr("Restore Settings", "MainWindow"), tr("Could not restore settings from backup.", "MainWindow"))
+
+    def _guard_settings(self) -> dict:
+        settings = self.options_panel.current_settings_dict()
+        return {"min_free_space_mb": settings.get("min_free_space_mb", 500),
+                "duplicate_action": settings.get("duplicate_action", "Ask")}
+
+    def _on_duplicate_skipped(self, url: str, reason: str) -> None:
+        if self._guard_settings()["duplicate_action"] == "Skip":
+            return
+        self._show_notification(
+            tr("Already have this", "MainWindow"),
+            f"{reason}: {url[:90]}. " + tr("Change 'When a link is already known' in Options to download it again.", "MainWindow"),
+            False)
 
     def _scan_rules(self) -> dict:
         settings = self.options_panel.current_settings_dict()

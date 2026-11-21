@@ -56,7 +56,7 @@ from core.base import (
     WATCH_FOLDER_URL_RE,
 )
 from core.metalink import MetalinkError, is_metalink_url
-from core.queue_manager import DownloadJob, build_direct_job, build_metalink_jobs
+from core.queue_manager import DownloadJob, build_direct_job, build_metalink_jobs, site_folder
 from core.utils import (
     app_update_repo_configured,
     categorize_error,
@@ -3411,6 +3411,10 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 tr("Could not save the site profile.", "MainWindow"),
             )
 
+    def _open_site_rules_dialog(self) -> None:
+        from logins import SiteRulesDialog
+        SiteRulesDialog(parent=self).exec()
+
     def _open_site_profiles_dialog(self) -> None:
         from dialogs import SiteProfilesDialog
         SiteProfilesDialog(parent=self).exec()
@@ -4438,7 +4442,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 # Read folder_edit inside the with-block: the site
                 # profile may have overridden the destination, and
                 # base_folder (the pre-loop snapshot) is stale.
-                effective_base = self._effective_base_folder(is_private)
+                effective_base = site_folder(url, self._effective_base_folder(is_private))
                 folder = self._resolve_standalone_folder(
                     effective_base, result.get("website", ""),
                     category_folder=category_folder,

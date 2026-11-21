@@ -831,6 +831,22 @@ class OptionsPanel(QGroupBox):
         self.virus_scan_delete_check = QCheckBox(tr("Delete a file the scan flags", "OptionsPanel"))
         grid.addWidget(self.virus_scan_delete_check, row, 0, 1, 3)
         row += 1
+        grid.addWidget(QLabel(tr("Keep this much disk free (MB)", "OptionsPanel")), row, 0)
+        self.min_free_space_spin = QSpinBox()
+        self.min_free_space_spin.setRange(0, 10_000_000)
+        self.min_free_space_spin.setSingleStep(100)
+        self.min_free_space_spin.setSpecialValueText(tr("Off", "OptionsPanel"))
+        self.min_free_space_spin.setAccessibleName(tr("Disk space to keep free in MB", "OptionsPanel"))
+        self.min_free_space_spin.setToolTip(tr("Downloads and torrents are held or refused when they would leave less than this free. 0 turns the check off.", "OptionsPanel"))
+        grid.addWidget(self.min_free_space_spin, row, 1, 1, 2)
+        row += 1
+        grid.addWidget(QLabel(tr("When a link is already known", "OptionsPanel")), row, 0)
+        self.duplicate_action_combo = QComboBox()
+        for label, value in (("Skip it and tell me", "Ask"), ("Skip it silently", "Skip"), ("Download it again", "Allow")):
+            self.duplicate_action_combo.addItem(tr(label, "OptionsPanel"), value)
+        self.duplicate_action_combo.setAccessibleName(tr("What to do with a link already in the queue or history", "OptionsPanel"))
+        grid.addWidget(self.duplicate_action_combo, row, 1, 1, 2)
+        row += 1
         self.aria2c_enabled_check = QCheckBox(tr("Use aria2c for faster downloads (direct files only)", "OptionsPanel"))
         self._aria2c_available = find_aria2c() is not None
         self.aria2c_enabled_check.setEnabled(self._aria2c_available)
@@ -1545,6 +1561,9 @@ class OptionsPanel(QGroupBox):
         scan_index = self.virus_scan_combo.findData(s.get("virus_scan", "Risky files"))
         self.virus_scan_combo.setCurrentIndex(scan_index if scan_index >= 0 else 0)
         self.virus_scan_delete_check.setChecked(bool(s.get("virus_scan_delete", False)))
+        self.min_free_space_spin.setValue(int(s.get("min_free_space_mb", 500) or 0))
+        dup_index = self.duplicate_action_combo.findData(s.get("duplicate_action", "Ask"))
+        self.duplicate_action_combo.setCurrentIndex(dup_index if dup_index >= 0 else 0)
         self.auto_verify_check.setChecked(s.get("auto_verify_enabled", True))
         scope_index = self.auto_verify_scope_combo.findData(s.get("auto_verify_scope", VERIFY_SCOPE_OPTIONS[0]))
         self.auto_verify_scope_combo.setCurrentIndex(scope_index if scope_index >= 0 else 0)
@@ -1675,6 +1694,8 @@ class OptionsPanel(QGroupBox):
             "avoid_overwrite": self.avoid_overwrite(),
             "virus_scan": self.virus_scan_combo.currentData() or "Risky files",
             "virus_scan_delete": self.virus_scan_delete_check.isChecked(),
+            "min_free_space_mb": self.min_free_space_spin.value(),
+            "duplicate_action": self.duplicate_action_combo.currentData() or "Ask",
             "auto_verify_enabled": self.auto_verify_check.isChecked(),
             "auto_verify_scope": self.auto_verify_scope_combo.currentData() or VERIFY_SCOPE_OPTIONS[0],
             "auto_verify_max_size_mb": self.auto_verify_max_size_spin.value(),
