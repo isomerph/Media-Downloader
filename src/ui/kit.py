@@ -36,6 +36,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QIcon,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -4887,6 +4888,40 @@ class NavRailList(QListWidget):
         centre = first.top() + first.height() / 2.0 + position * step
         return QRectF(first.left() + 2, centre - height / 2.0, first.width() - 4, height)
 
+    @staticmethod
+    def _paint_pill(painter: QPainter, path: QPainterPath, rect: QRectF, palette: dict) -> None:
+        """Glass pill: tinted gradient, a light band on top and an accent hairline.
+        Solid container colour when transparency is reduced."""
+        import glass
+        if glass.reduce_transparency():
+            painter.fillPath(path, QColor(palette["container"]))
+            return
+        strength = glass.STRENGTHS[glass.strength()]
+        top = QColor(palette["container"])
+        bottom = QColor(palette["container"])
+        top.setAlphaF(min(1.0, strength["tint_top"] + 0.30))
+        bottom.setAlphaF(min(1.0, strength["tint_bottom"] + 0.25))
+        fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        fill.setColorAt(0.0, top)
+        fill.setColorAt(1.0, bottom)
+        painter.fillPath(path, fill)
+        painter.save()
+        painter.setClipPath(path)
+        band = QLinearGradient(rect.topLeft(), rect.center())
+        light = QColor("#FFFFFF")
+        light.setAlphaF(strength["highlight"] * 1.4)
+        clear = QColor(light)
+        clear.setAlpha(0)
+        band.setColorAt(0.0, light)
+        band.setColorAt(1.0, clear)
+        painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), rect.height() * 0.55), band)
+        painter.restore()
+        edge = QColor(palette["accent"])
+        edge.setAlphaF(0.55)
+        painter.setPen(QPen(edge, 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         rect = self._pill_rect()
         if rect is not None:
@@ -4895,7 +4930,7 @@ class NavRailList(QListWidget):
             painter.setRenderHint(QPainter.Antialiasing, True)
             path = QPainterPath()
             path.addRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
-            painter.fillPath(path, QColor(palette["container"]))
+            self._paint_pill(painter, path, rect, palette)
             if self._keyboard_focus and self.hasFocus():
                 painter.setPen(QColor(palette["accent"]))
                 painter.setBrush(Qt.NoBrush)

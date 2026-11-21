@@ -852,7 +852,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                 QIcon.Normal, QIcon.Off,
             )
             icon.addPixmap(
-                icons.pixmap(icon_name, palette["on_container"], 18, 2),
+                icons.pixmap(icon_name, palette["on_container"], 18, 2, filled=True),
                 QIcon.Selected, QIcon.Off,
             )
             item.setIcon(icon)

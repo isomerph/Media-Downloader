@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 3: glass navigation rail
+- ✨ The selected navigation item is now a glass pill (tinted gradient, light band on top, accent hairline) that still slides between rows; selected icons are filled. With "Reduce transparency" it is the solid container colour as before.
+- Not changed: the window keeps the native title bar. A custom frameless bar would lose Windows snap layouts and the Mica title bar already coloured to match.
+
 ### Redesign part 1 and 2: colour presets and glass
 - ✨ Six colour presets (Obsidian + Indigo, Graphite + Teal, Midnight + Cyan, Warm Stone, Material 3 Expressive, Porcelain light) in `core/presets.py`; choose one under Appearance > Colour > Preset. A preset replaces the dark or light theme it was made for.
 - ✨ Glass surfaces (`ui/glass.py`): translucent rail and top bar with a hairline highlight border; strength Subtle / Balanced / Bold (Bold by default) and a "Reduce transparency" switch, which also turns on in Windows high contrast. The real blur still comes from the Mica/Acrylic window material, so it only shows on Windows 11.

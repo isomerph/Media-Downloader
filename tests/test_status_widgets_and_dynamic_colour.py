@@ -727,3 +727,32 @@ class PresetAndGlassTests(unittest.TestCase):
         self.assertEqual(draw(True).alpha(), 255)
         self.assertNotEqual(draw(True).rgb(), draw(False).rgb())
         self.assertIn("#sidebar", glass.glass_qss(pal, True))
+
+
+class GlassNavPillTests(unittest.TestCase):
+    def test_pill_is_translucent_with_glass_and_solid_without(self):
+        from PySide6.QtWidgets import QListWidgetItem
+        import glass
+        rail = ui_kit.NavRailList()
+        rail.setItemDelegate(ui_kit.NavRailDelegate(rail))
+        rail.setFrameShape(rail.Shape.NoFrame)
+        for name in ("One", "Two", "Three"):
+            rail.addItem(QListWidgetItem(name))
+        rail.resize(200, 150)
+        rail.setCurrentRow(1)
+        rail.show()
+        QApplication.processEvents()
+        try:
+            def pill_pixel():
+                rail.viewport().update()
+                image = rail.grab().toImage()
+                rect = rail._pill_rect()
+                return image.pixelColor(int(rect.left()) + 3, int(rect.center().y())).rgb()
+            glass.set_reduce_transparency(False)
+            with_glass = pill_pixel()
+            glass.set_reduce_transparency(True)
+            solid = pill_pixel()
+            self.assertNotEqual(with_glass, solid)
+        finally:
+            glass.set_reduce_transparency(False)
+            rail.close()
