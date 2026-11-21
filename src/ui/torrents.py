@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 import kit as ui_kit
+from kit import ChipGroup
 from core import torrent as T
 from core.base import tr
 from core.utils import format_eta, format_size, open_folder
@@ -700,9 +701,16 @@ class TorrentsPage(QWidget):
         self.search_edit.setPlaceholderText(tr("Search torrents", "Torrents"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setFixedWidth(200)
-        bar.addWidget(self.filter_combo)
+        self.filter_combo.setVisible(False)          # the chips below drive it, so existing code keeps one source of truth
         bar.addWidget(self.search_edit)
         outer.addLayout(bar)
+        self.filter_chips = ChipGroup(exclusive=True)
+        for name in STATE_FILTERS:
+            self.filter_chips.addChip(name, tr(name, "Torrents"))
+        self.filter_chips.setValue("All")
+        self.filter_chips.valueChanged.connect(self._on_filter_chip)
+        self.filter_combo.currentIndexChanged.connect(self._sync_filter_chip)
+        outer.addWidget(self.filter_chips)
 
         split = QSplitter(Qt.Vertical)
         self.table = QTableWidget(0, len(COLUMNS))
@@ -726,6 +734,7 @@ class TorrentsPage(QWidget):
         split.addWidget(self.table)
 
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("torrentTabs")
         self.tabs.setAccessibleName(tr("Details of the selected torrent", "Torrents"))
         self._build_general()
         self._build_trackers()
@@ -1106,6 +1115,16 @@ class TorrentsPage(QWidget):
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
         self._refresh_detail()
+
+    def _on_filter_chip(self, value) -> None:
+        index = self.filter_combo.findData(value)
+        if index >= 0 and index != self.filter_combo.currentIndex():
+            self.filter_combo.setCurrentIndex(index)
+
+    def _sync_filter_chip(self, _index: int = 0) -> None:
+        value = self.filter_combo.currentData() or "All"
+        if self.filter_chips.value() != value:
+            self.filter_chips.setValue(value)
 
     def _row_for(self, ident: str) -> int:
         row = self._rows.get(ident)

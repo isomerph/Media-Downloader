@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 5: torrents page
+- ✨ The torrent state filter is a row of chips (All, Downloading, Seeding, ...) instead of a dropdown, and the details panel (General, Trackers, Peers, Content, Options) sits in a rounded glass panel (solid with Reduce transparency). The old dropdown still exists, hidden, and stays in step with the chips.
+- Not changed: the Tools page and the table styling beyond the earlier card colours.
+
 ### Redesign part 4: add box and cards
 - ✨ The "Add links" box is a rounded glass panel (solid with Reduce transparency). Queue and history cards use the tonal surface colours with larger corners and a lighter hover fill; the coloured status edge stays so state is never colour-only.
 

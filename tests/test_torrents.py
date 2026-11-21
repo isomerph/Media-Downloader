@@ -738,6 +738,15 @@ class PageTests(unittest.TestCase):
         self.page.table.selectRow(row)
         QApplication.processEvents()
 
+    def test_filter_chips_drive_the_filter_and_follow_it(self):
+        self.add(label="docs")
+        self.page.filter_chips.setValue("Seeding")
+        self.assertEqual(self.page.filter_combo.currentData(), "Seeding")
+        self.assertTrue(self.page.table.isRowHidden(0))
+        self.page.filter_combo.setCurrentIndex(self.page.filter_combo.findData("Paused"))
+        self.assertEqual(self.page.filter_chips.value(), "Paused")
+        self.assertFalse(self.page.table.isRowHidden(0))
+
     def test_added_torrent_shows_in_the_list_and_filters(self):
         self.add(label="docs")
         self.assertEqual(self.page.table.rowCount(), 1)

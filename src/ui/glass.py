@@ -188,7 +188,7 @@ def glass_qss(palette: dict, material_on: bool) -> str:
     from core.base import with_alpha
     if reduce_transparency():
         return (f"#sidebar, #topBar {{ background: {palette['surface_container_high']}; }}\n"
-                f"QGroupBox#addBox {{ background: {palette['surface_container_high']}; }}")
+                f"QGroupBox#addBox, QTabWidget#torrentTabs::pane {{ background: {palette['surface_container_high']}; }}")
     s = STRENGTHS[_strength]
     alpha = s["tint_top"] if material_on else max(s["tint_top"], 0.9)
     edge = with_alpha("#FFFFFF" if QColor(palette["bg"]).lightness() < 128 else palette["fg"], s["border"] * 0.8)
@@ -203,6 +203,12 @@ def glass_qss(palette: dict, material_on: bool) -> str:
         border-radius: 24px;
         margin-top: 14px;
         padding-top: 10px;
+    }}
+    QTabWidget#torrentTabs::pane {{
+        background: {with_alpha(palette['surface_container_high'], alpha)};
+        border: 1px solid {edge};
+        border-radius: 20px;
+        top: 8px;
     }}
     QGroupBox#addBox::title {{ subcontrol-origin: margin; left: 18px; padding: 0 8px; }}
     """
