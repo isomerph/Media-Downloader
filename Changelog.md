@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Redesign part 4: add box and cards
+- ✨ The "Add links" box is a rounded glass panel (solid with Reduce transparency). Queue and history cards use the tonal surface colours with larger corners and a lighter hover fill; the coloured status edge stays so state is never colour-only.
+
 ### Redesign part 3: glass navigation rail
 - ✨ The selected navigation item is now a glass pill (tinted gradient, light band on top, accent hairline) that still slides between rows; selected icons are filled. With "Reduce transparency" it is the solid container colour as before.
 - Not changed: the window keeps the native title bar. A custom frameless bar would lose Windows snap layouts and the Mica title bar already coloured to match.

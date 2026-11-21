@@ -894,12 +894,13 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
     }}
     QFrame[queueCard="true"] {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t['surface_container']};
+        border: 1px solid {soft};
         border-left: 3px solid {t['muted']};
-        border-radius: {rm}px;
+        border-radius: {rl}px;
     }}
     QFrame[queueCard="true"]:hover {{
+        background: {t['surface_container_high']};
         border: 1px solid {t['accent']};
         border-left: 3px solid {t['accent']};
     }}
@@ -969,11 +970,12 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
     }}
     QFrame[historyCard="true"] {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
-        border-radius: {rm}px;
+        background: {t['surface_container']};
+        border: 1px solid {soft};
+        border-radius: {rl}px;
     }}
     QFrame[historyCard="true"]:hover {{
+        background: {t['surface_container_high']};
         border: 1px solid {t['accent']};
     }}
     QFrame[historyCard="true"][selected="true"] {{

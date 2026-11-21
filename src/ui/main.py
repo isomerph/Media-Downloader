@@ -1141,6 +1141,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
 
     def _build_url_box(self) -> QGroupBox:
         box = QGroupBox(tr("Add links", "MainWindow"))
+        box.setObjectName("addBox")
         v = QVBoxLayout(box)
 
         self.url_text = UrlDropTextEdit()

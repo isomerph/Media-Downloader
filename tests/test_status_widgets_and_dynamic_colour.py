@@ -756,3 +756,21 @@ class GlassNavPillTests(unittest.TestCase):
         finally:
             glass.set_reduce_transparency(False)
             rail.close()
+
+
+class GlassAddBoxStyleTests(unittest.TestCase):
+    def test_add_box_is_glass_or_solid_and_cards_use_tonal_surfaces(self):
+        import glass
+        from core import presets
+        pal = presets.PRESETS["obsidian"]["palette"]
+        try:
+            glass.set_reduce_transparency(False)
+            self.assertIn("border-radius: 24px", glass.glass_qss(pal, True))
+            glass.set_reduce_transparency(True)
+            solid = glass.glass_qss(pal, True)
+            self.assertIn("QGroupBox#addBox", solid)
+            self.assertNotIn("rgba", solid)
+        finally:
+            glass.set_reduce_transparency(False)
+        css = ui_kit.build_stylesheet("dark")
+        self.assertIn(THEMES["dark"]["surface_container"], css)
