@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _qt_test_setup  # noqa: E402
-_qt_test_setup.install_quiet_qt_handler()
+import _testkit  # noqa: E402
+_testkit.install_quiet_qt_handler()
 
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget  # noqa: E402
 import kit  # noqa: E402

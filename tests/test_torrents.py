@@ -6,7 +6,9 @@
 """
 
 
+import contextlib
 import hashlib
+import io
 
 
 import os
@@ -111,7 +113,6 @@ class MagnetTests(unittest.TestCase):
         self.assertFalse(T.is_magnet("https://example.com/a.torrent"))
 
 
-@unittest.skipUnless(T.available(), "libtorrent is not installed")
 class EngineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -487,7 +488,6 @@ class Backend(ApiBackend):
         return self._hub
 
 
-@unittest.skipUnless(T.available(), "libtorrent is not installed")
 class TorrentApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -581,7 +581,6 @@ class TorrentApiTests(unittest.TestCase):
         self.assertEqual(code, 401)
 
 
-@unittest.skipUnless(T.available(), "libtorrent is not installed")
 class TorrentCliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -596,7 +595,11 @@ class TorrentCliTests(unittest.TestCase):
         from core import integration
         args = integration.build_parser().parse_args(args_list)
         hub = T.TorrentHub(self.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(self.tmp / "dl")})
-        return integration.run_torrents_cli([source], str(self.tmp / "share_out"), args, hub=hub)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):               # the command-line messages are expected output
+            code = integration.run_torrents_cli([source], str(self.tmp / "share_out"), args, hub=hub)
+        self.cli_stderr = err.getvalue()
+        return code
 
     def test_a_torrent_with_data_already_in_place_finishes_and_exits_zero(self):
         # The "download" folder already holds the files, so the torrent checks them and completes at once.
@@ -608,9 +611,11 @@ class TorrentCliTests(unittest.TestCase):
     def test_a_torrent_that_cannot_finish_times_out_with_code_three(self):
         code = self.run_cli(["--quiet", "--timeout", "2"], str(self.torrent))
         self.assertEqual(code, 3)
+        self.assertIn("timeout reached", self.cli_stderr)
 
     def test_a_bad_source_fails_with_code_one(self):
         self.assertEqual(self.run_cli(["--quiet"], "magnet:?dn=bad"), 1)
+        self.assertIn("not valid", self.cli_stderr)
 
     def test_arguments_are_recognised(self):
         from core import integration
@@ -642,10 +647,10 @@ class WithoutLibtorrentTests(unittest.TestCase):
 from unittest.mock import patch
 
 
-import _qt_test_setup  # noqa: E402
+import _testkit  # noqa: E402
 
 
-_qt_test_setup.install_quiet_qt_handler()
+_testkit.install_quiet_qt_handler()
 
 
 from PySide6.QtCore import Qt  # noqa: E402
@@ -708,7 +713,6 @@ class SettingsDialogTests(unittest.TestCase):
         self.assertEqual([k for k, w in dlg._widgets.items() if not w.accessibleName()], [])
 
 
-@unittest.skipUnless(T.available(), "libtorrent is not installed")
 class PageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -884,7 +888,6 @@ class PageTests(unittest.TestCase):
         self.assertEqual(len(self.hub.engine().torrents()), 1)
 
 
-@unittest.skipUnless(T.available(), "libtorrent is not installed")
 class MainWindowWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

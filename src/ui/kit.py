@@ -395,6 +395,7 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border: 1px solid {soft};
         border-radius: {rb}px;
         padding: 8px 16px;
+        min-height: 18px;       /* Qt draws square corners when the radius exceeds half the height */
         font-weight: 600;
     }}
     QPushButton:hover, QToolButton:hover {{
@@ -3022,7 +3023,8 @@ def _focus_ring(painter: QPainter, rect: QRectF, radius: float) -> None:
     pen = QPen(color(pal()["accent"]), 2)
     painter.setPen(pen)
     painter.setBrush(Qt.NoBrush)
-    painter.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), radius + 1, radius + 1)
+    # The 2px stroke must sit fully inside the widget: centred on the edge it was clipped on the sides.
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), max(0.0, radius - 0.5), max(0.0, radius - 0.5))
 
 
 def _keyboard_focus(widget: QWidget) -> bool:

@@ -103,6 +103,17 @@ def reset_scanner_cache() -> None:
         _cached = None
 
 
+def _kill_tree(proc) -> None:
+    """Stop the scanner and anything it started (a .cmd wrapper leaves its child holding the output pipe)."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    proc.kill()
+
+
 def _run(command, abort_event, timeout):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
@@ -114,7 +125,7 @@ def _run(command, abort_event, timeout):
             return proc.returncode, out or ""
         except subprocess.TimeoutExpired:
             if (abort_event is not None and abort_event.is_set()) or time.monotonic() > deadline:
-                proc.kill()
+                _kill_tree(proc)
                 out, _ = proc.communicate()
                 return None, out or ""
 
@@ -135,7 +146,7 @@ def _judge_defender(code, output: str) -> dict:
 
 
 def _judge_clamav(code, output: str) -> dict:
-    infected = re.findall(r":\s*(.+?)\s+FOUND\s*$", output, re.MULTILINE)
+    infected = re.findall(r"^.*:\s+(\S.*?)\s+FOUND\s*$", output, re.MULTILINE)
     if infected or code == 1:
         return {"status": "infected", "detail": ", ".join(dict.fromkeys(infected)) or "a threat was found"}
     if code == 0:

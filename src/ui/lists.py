@@ -2620,7 +2620,8 @@ class HistoryWidget(QWidget):
 
         self.count_label = QLabel(tr("0 items", "HistoryWidget"))
         self.count_label.setProperty("role", "chip")
-        toolbar.addWidget(self.count_label)
+        self.count_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)   # natural height, so the pill is not stretched
+        toolbar.addWidget(self.count_label, 0, Qt.AlignVCenter)
         toolbar.addStretch(1)
 
         # Cards / Table toggle.
@@ -2660,7 +2661,6 @@ class HistoryWidget(QWidget):
 
         actions_row = QHBoxLayout()
         download_btn = QPushButton(tr("Download again", "HistoryWidget"))
-        download_btn.setProperty("variant", "tonal")
         download_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
         download_btn.clicked.connect(self._redownload_selected)
         actions_row.addWidget(download_btn)

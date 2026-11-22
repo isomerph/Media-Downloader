@@ -632,9 +632,12 @@ def start_service(command: Optional[List[str]] = None) -> bool:
     if sys.platform == "win32":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
     try:
-        subprocess.Popen(command or start_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True,
-                         **({} if sys.platform == "win32" else {"start_new_session": True}))
+        process = subprocess.Popen(command or start_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True,
+                                   **({} if sys.platform == "win32" else {"start_new_session": True}))
+        # Reap the child when it ends (no zombie, no "still running" warning); it stays detached and keeps
+        # running if this process exits first.
+        threading.Thread(target=process.wait, daemon=True).start()
         return True
     except OSError:
         return False

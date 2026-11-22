@@ -40,7 +40,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler
 
 
-from _quiet_server import QuietThreadingHTTPServer
+from _testkit import QuietThreadingHTTPServer
 
 
 from pathlib import Path
@@ -570,7 +570,7 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
         import threading
         from http.server import BaseHTTPRequestHandler
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from _quiet_server import QuietThreadingHTTPServer
+        from _testkit import QuietThreadingHTTPServer
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
         self.seen = []
@@ -822,12 +822,9 @@ from core.services import Cancelled, DownloadError  # noqa: E402
 from core.utils import check_direct_link, extract_urls_from_text  # noqa: E402
 
 
-try:
-    from pyftpdlib.authorizers import DummyAuthorizer
-    from pyftpdlib.handlers import FTPHandler
-    from pyftpdlib.servers import ThreadedFTPServer
-except ImportError:                       # pragma: no cover
-    DummyAuthorizer = None
+from pyftpdlib.authorizers import DummyAuthorizer
+from pyftpdlib.handlers import FTPHandler
+from pyftpdlib.servers import ThreadedFTPServer
 
 
 DATA_ftp_metalink = os.urandom(1024 * 1024 + 77)
@@ -855,7 +852,6 @@ class FtpServer:
         self.server.close_all()
 
 
-@unittest.skipIf(DummyAuthorizer is None, "pyftpdlib not installed")
 class FtpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -1155,10 +1151,10 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(check_link_smart("http://y/watch?v=1"), ok)
 
 
-import _qt_test_setup
+import _testkit
 
 
-_qt_test_setup.install_quiet_qt_handler()
+_testkit.install_quiet_qt_handler()
 
 
 from PySide6.QtWidgets import QApplication, QMessageBox

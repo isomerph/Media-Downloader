@@ -15,8 +15,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["MD_REDUCED_MOTION"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _qt_test_setup
-_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+import _testkit
+_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QMouseEvent
@@ -602,6 +602,44 @@ class TeardownRobustnessTests(unittest.TestCase):
         tween._anim.valueChanged.emit(0.5)
         self.assertAlmostEqual(tween.value, 0.5)
         del tween, owner
+
+
+class ShapeConsistencyTests(unittest.TestCase):
+    """Compact density, the focus ring and the translucent window all produced uneven shapes."""
+
+    def test_buttons_stay_tall_enough_for_pill_corners_in_compact_density(self):
+        # Qt draws square corners when the radius is more than half the height.
+        app = QApplication.instance()
+        old = app.styleSheet()
+        try:
+            app.setStyleSheet(ui.kit.apply_density(ui.kit.build_stylesheet("dark"), "compact"))
+            for kind in (QPushButton, QToolButton):
+                button = kind()
+                button.setText("Download again")
+                button.ensurePolished()
+                self.assertGreaterEqual(button.sizeHint().height(), 2 * core.base.QSS_PILL["button"])
+        finally:
+            app.setStyleSheet(old)
+
+    def test_focus_ring_is_drawn_fully_inside_the_widget(self):
+        from PySide6.QtGui import QColor
+        seg = Segmented([("a", "Standard"), ("b", "Medium"), ("c", "High")], value="a")
+        seg.show()
+        seg.setFocus(Qt.TabFocusReason)
+        QApplication.processEvents()
+        image = seg.grab().toImage()
+        accent = QColor(ui.kit.pal()["accent"])
+        mid = image.height() // 2
+        ratio = image.devicePixelRatio()
+        # The ring is two logical pixels wide: both of the outermost columns carry the accent colour.
+        for x in (0, int(ratio), image.width() - 1, image.width() - int(ratio) - 1):
+            got = QColor(image.pixel(x, mid))
+            self.assertLess(abs(got.red() - accent.red()) + abs(got.green() - accent.green()) + abs(got.blue() - accent.blue()), 90, x)
+        seg.close()
+
+    def test_translucent_main_window_clears_what_it_painted_before(self):
+        import main as main_module
+        self.assertIn("CompositionMode_Source", __import__("inspect").getsource(main_module.DownloaderWindow.paintEvent))
 
 
 if __name__ == "__main__":

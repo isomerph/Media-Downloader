@@ -32,7 +32,7 @@ for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
         sys.path.insert(0, str(p))
 
 
-from _quiet_server import QuietThreadingHTTPServer
+from _testkit import QuietThreadingHTTPServer, make_launcher
 
 
 from core import grabber
@@ -216,10 +216,10 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
         sys.path.insert(0, str(_p))
 
 
-import _qt_test_setup
+import _testkit
 
 
-_qt_test_setup.install_quiet_qt_handler()
+_testkit.install_quiet_qt_handler()
 
 
 from unittest.mock import patch
@@ -828,7 +828,6 @@ class QueueEntryTests(Base):
         self.assertEqual(L.load_logins(self.path), [])
 
 
-import stat
 
 
 import zipfile
@@ -934,10 +933,7 @@ class ExtractTests_archives(unittest.TestCase):
         self.assertFalse((self.dir / "evil.txt").exists())
 
     def test_7z_with_py7zr_and_passwords(self):
-        try:
-            import py7zr
-        except ImportError:
-            self.skipTest("py7zr not installed")
+        import py7zr
         src = self.dir / "f.txt"
         src.write_text("secret")
         arc = self.dir / "s.7z"
@@ -960,15 +956,21 @@ class ExtractTests_archives(unittest.TestCase):
                 archives.extract_set(rar, self.out)
         self.assertIn("7-Zip", str(ctx.exception))
 
-    @unittest.skipIf(os.name == "nt", "uses a shell script as a stand-in for 7-Zip")
     def test_external_tool_password_loop_and_traversal_cleanup(self):
-        tool = self.dir / "fake7z"
-        tool.write_text(
-            "#!/bin/sh\n"
-            "for a in \"$@\"; do case \"$a\" in -o*) out=\"${a#-o}\";; -p*) pw=\"${a#-p}\";; esac; done\n"
-            "if [ \"$pw\" != \"good\" ]; then echo 'ERROR: Wrong password'; exit 2; fi\n"
-            "echo data > \"$out/a.txt\"; ln -s /etc/passwd \"$out/link\"; exit 0\n")
-        tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+        tool = make_launcher(self.dir, "fake7z", (
+            "import os, sys\n"
+            "out = pw = None\n"
+            "for a in sys.argv[1:]:\n"
+            "    if a.startswith('-o'): out = a[2:]\n"
+            "    elif a.startswith('-p'): pw = a[2:]\n"
+            "if pw != 'good':\n"
+            "    print('ERROR: Wrong password'); sys.exit(2)\n"
+            "open(os.path.join(out, 'a.txt'), 'w').write('data')\n"
+            "try:\n"
+            "    os.symlink(os.path.abspath(sys.argv[0]), os.path.join(out, 'link'))\n"
+            "except (OSError, NotImplementedError):\n"
+            "    pass                                    # symlinks need a privilege on Windows\n"
+            "sys.exit(0)\n"))
         rar = self.dir / "r.rar"
         rar.write_bytes(b"Rar!")
         with mock.patch.object(archives, "find_seven_zip", return_value=str(tool)):
@@ -976,13 +978,11 @@ class ExtractTests_archives(unittest.TestCase):
                 archives.extract_set(rar, self.out, ["bad"])
             self.assertEqual(archives.extract_set(rar, self.out, ["bad", "good"]), 1)
         self.assertTrue((self.out / "a.txt").exists())
-        self.assertFalse((self.out / "link").exists() or (self.out / "link").is_symlink())
+        if os.name != "nt":                      # a link the tool leaves behind must be removed
+            self.assertFalse((self.out / "link").exists() or (self.out / "link").is_symlink())
 
-    @unittest.skipIf(os.name == "nt", "uses a shell script as a stand-in for 7-Zip")
     def test_missing_volume_message_is_classified(self):
-        tool = self.dir / "fake7z"
-        tool.write_text("#!/bin/sh\necho 'Unexpected end of archive'; exit 2\n")
-        tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+        tool = make_launcher(self.dir, "fake7z", "print('Unexpected end of archive')\nraise SystemExit(2)\n")
         rar = self.dir / "r.rar"
         rar.write_bytes(b"Rar!")
         with mock.patch.object(archives, "find_seven_zip", return_value=str(tool)):
@@ -1022,10 +1022,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["m.part1.rar", "m.part3.rar"])
 
     def test_wrong_password_is_a_failure_and_leaves_files(self):
-        try:
-            import py7zr
-        except ImportError:
-            self.skipTest("py7zr not installed")
+        import py7zr
         f = self.dir / "f.txt"
         f.write_text("x")
         arc = self.dir / "s.7z"
@@ -1059,8 +1056,7 @@ from core import scanner as S
 MARKER = b"EICAR-FAKE-TEST-MARKER"
 
 
-FAKE = '''#!{python}
-import os, sys
+FAKE = '''import os, sys
 args = sys.argv[1:]
 with open(os.path.join(os.path.dirname(__file__), "calls.log"), "a") as log:
     log.write(" ".join(args) + "\\n")
@@ -1079,13 +1075,9 @@ print("Scanning %s found no threats." % path if defender else "%s: OK" % path)
 
 
 def make_fake(directory, slow=False):
-    script = Path(directory) / "fakescan"
-    script.write_text(FAKE.format(python=sys.executable, marker=MARKER, slow=slow))
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    return script
+    return make_launcher(directory, "fakescan", FAKE.format(marker=MARKER, slow=slow))
 
 
-@unittest.skipIf(os.name == "nt", "the fake scanners are shell-style scripts")
 class ScannerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -1159,7 +1151,6 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(S._judge_clamav(2, "ERROR: Can't open file")["status"], "error")
 
 
-@unittest.skipIf(os.name == "nt", "the fake scanners are shell-style scripts")
 class QueueHookTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

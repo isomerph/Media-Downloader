@@ -1153,7 +1153,7 @@ class TorrentEngine:
         if info is None:
             return []
         root = handle.status().save_path
-        files = info.files()
+        files = info.layout()
         return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())]
 
     def _start_scan(self, ident: str, handle) -> None:

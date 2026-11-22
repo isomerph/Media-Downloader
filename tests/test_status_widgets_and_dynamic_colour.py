@@ -13,8 +13,8 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-import _qt_test_setup
-_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+import _testkit
+_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import unittest
 from PySide6.QtTest import QTest
@@ -811,7 +811,7 @@ class FlowLayoutTests(unittest.TestCase):
         buttons = []
         for i in range(count):
             b = QPushButton(f"b{i}")
-            b.setFixedSize(item_width, 30)
+            b.setFixedSize(item_width, 40)
             flow.addWidget(b)
             buttons.append(b)
         host.resize(width, 300)
@@ -827,7 +827,7 @@ class FlowLayoutTests(unittest.TestCase):
             for b in buttons:
                 self.assertLessEqual(b.x() + b.width(), 350)
                 self.assertEqual(b.width(), 100)
-            self.assertEqual(flow.heightForWidth(350), 30 + 6 + 30)
+            self.assertEqual(flow.heightForWidth(350), 2 * buttons[0].height() + 6)   # buttons keep the style's own minimum height
         finally:
             host.close()
 

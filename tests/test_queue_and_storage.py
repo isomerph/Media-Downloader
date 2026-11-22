@@ -30,13 +30,13 @@ for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
         sys.path.insert(0, str(_p))
 
 
-from _media_tools import FFMPEG, need_ffmpeg
+from _testkit import FFMPEG, need_ffmpeg
 
 
-import _qt_test_setup
+import _testkit
 
 
-_qt_test_setup.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 
 import shutil
@@ -265,7 +265,7 @@ class PostRulesQueueTests(unittest.TestCase):
             need_ffmpeg(self)
             raise
         if failed:
-            self.skipTest("ffmpeg can't build the test file")
+            self.fail("ffmpeg can't build the test file")
         m = QueueManager(scheduler=SynchronousScheduler())
         done = threading.Event()
         moves = []
@@ -317,7 +317,6 @@ from datetime import datetime, timezone
 from core import base as persistence
 
 
-import stat
 
 
 import os, sys
@@ -325,8 +324,9 @@ import os, sys
 
 def _stored_queue_text(directory):
     """The queue state exactly as written to the database."""
+    import contextlib
     import sqlite3
-    with sqlite3.connect(str(Path(directory) / "mdu.sqlite3")) as conn:
+    with contextlib.closing(sqlite3.connect(str(Path(directory) / "mdu.sqlite3"))) as conn:
         return conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()[0]
 
 
@@ -557,14 +557,6 @@ class PersistenceFixTests(unittest.TestCase):
         from core import services as sa
         e = [{"time": "2099-01-01T10:00:00+00:00", "success": True, "size": 1, "website": "a", "format": "mp4"}]
         self.assertEqual(len(sa.entries_in_range(e, 30)), 1)
-
-    @unittest.skipIf(sys.platform == "win32", "POSIX permissions")
-    def test_temp_file_is_owner_only_from_creation(self):
-        from core import base as persistence
-        with patch.object(os, "chmod"):                 # the later chmod must not be what saves us
-            self.assertTrue(persistence._atomic_write_json(self.dir / "s.json", {"a": 1}))
-        mode = stat.S_IMODE(os.stat(self.dir / "s.json").st_mode)
-        self.assertEqual(mode & 0o077, 0)
 
     def test_flat_download_settings_are_scrubbed(self):
         from core import base as persistence

@@ -217,6 +217,17 @@ MIN_WINDOW_SIZE = (1024, 680)
 
 
 class DownloaderWindow(QMainWindow, DownloaderWindowParts):
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """With a window material the window is translucent and its children are transparent, so nothing
+        cleared the pixels of whatever was drawn before (doubled menu text, old pages showing through).
+        Clearing the dirty area first leaves the backdrop and fresh children only."""
+        if self.testAttribute(Qt.WA_TranslucentBackground):
+            painter = QPainter(self)
+            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.fillRect(event.rect(), Qt.transparent)
+            painter.end()
+        super().paintEvent(event)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
