@@ -4202,8 +4202,10 @@ class WindowBackend(ApiBackend):
     def manager(self):
         return self.w._core_queue_manager
 
-    def add_urls(self, urls: List[str], folder: Optional[str]) -> List[str]:
-        from core.queue_manager import build_download_job
+    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
+                 find_checksum: bool = False, mirrors: Optional[List[str]] = None,
+                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
+        from core.queue_manager import apply_api_extras, build_download_job
         panel = self.w.options_panel
         target = Path(folder or panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
                       or Path.home() / "Downloads").expanduser()
@@ -4212,6 +4214,8 @@ class WindowBackend(ApiBackend):
         ids = []
         for url in urls:
             job = build_download_job(panel, target, base, retry, url, "API")
+            apply_api_extras(job, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors,
+                             allow_duplicates=allow_duplicates, headers=headers)
             item_id = job.enqueue_with(self.manager(), auto_start=True)
             if item_id:
                 ids.append(item_id)

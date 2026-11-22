@@ -14,7 +14,12 @@
   <div id="status">Checking the app…</div>
   <button id="send">Download this page</button>
   <label><input type="checkbox" id="capture"> Take over browser downloads</label>
+  <label><input type="checkbox" id="site"> Not from <b id="host">this site</b></label>
+  <label>Leave files smaller than <input type="number" id="minmb" min="0" max="1024" style="width:52px"> MB to the browser</label>
+  <label><input type="checkbox" id="logins"> Pass my logins to the app for these downloads</label>
+  <small id="loginsNote">Sends this browser's cookies for the download's site to the app on this computer, so files behind a login work. Off by default.</small>
   <label><input type="checkbox" id="button"> Show a button on videos</label>
   <small>If the app is closed, the browser downloads as usual.</small>
+  <script src="rules.js"></script>
   <script src="popup.js"></script>
 </body></html>

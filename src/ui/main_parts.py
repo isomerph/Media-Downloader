@@ -16,11 +16,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QMessageBox,
+    QPushButton,
     QRadioButton,
     QVBoxLayout,
+    QWidget,
 )
 from datetime import datetime
 from dialogs import (
@@ -976,6 +979,67 @@ class DownloaderWindowParts(UpdateCheckMixin):
                "Chrome / Edge / Brave: open the extensions page, switch on Developer mode, choose \"Load unpacked\" and "
                "pick that folder.\nFirefox: open about:debugging, choose \"This Firefox\" > \"Load Temporary Add-on\" and "
                "pick manifest.json in that folder.", "MainWindow").replace("{folder}", str(folder)))
+
+    def _build_associations_row(self) -> QWidget:
+        """Which links and files open in this app, with the two buttons that change it (Windows only)."""
+        from core import associations
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        title = QLabel(tr("Open magnet links, .torrent files and mdu:// links with this app:", "MainWindow"))
+        title.setWordWrap(True)
+        head.addWidget(title, 1)
+        self.assoc_register_btn = QPushButton(tr("Register", "MainWindow"))
+        self.assoc_register_btn.setToolTip(tr("Adds this app to Windows' Default apps list and claims every type nobody has chosen yet. Needs no administrator rights.", "MainWindow"))
+        self.assoc_register_btn.clicked.connect(self._register_associations)
+        head.addWidget(self.assoc_register_btn)
+        self.assoc_default_btn = QPushButton(tr("Open Default apps", "MainWindow"))
+        self.assoc_default_btn.setToolTip(tr("Windows keeps the last choice you made for each type. Open the page where you can pick this app.", "MainWindow"))
+        self.assoc_default_btn.clicked.connect(self._open_default_apps)
+        head.addWidget(self.assoc_default_btn)
+        col.addLayout(head)
+        self.assoc_status_label = QLabel()
+        self.assoc_status_label.setWordWrap(True)
+        self.assoc_status_label.setProperty("role", "caption")
+        col.addWidget(self.assoc_status_label)
+        supported = associations.supported()
+        self.assoc_register_btn.setEnabled(supported)
+        self.assoc_default_btn.setEnabled(supported)
+        self._refresh_associations()
+        return box
+
+    def _refresh_associations(self) -> None:
+        from core import associations
+        if not associations.supported():
+            self.assoc_status_label.setText(tr("Available on Windows.", "MainWindow"))
+            return
+        current = associations.status()
+        parts = []
+        for key, label in associations.labels():
+            parts.append(("\u2713 " if current.get(key) else "\u2717 ") + tr(label, "MainWindow"))
+        text = "    ".join(parts)
+        if not all(current.values()):
+            text += "\n" + tr("A cross means another program is set for that type. Use Open Default apps and pick this app.", "MainWindow")
+        self.assoc_status_label.setText(text)
+
+    def _register_associations(self) -> None:
+        from core import associations
+        try:
+            current = associations.register()
+        except OSError as exc:
+            QMessageBox.warning(self, tr("Links and files", "MainWindow"), str(exc))
+            return
+        self._refresh_associations()
+        if all(current.values()):
+            self._toast(tr("Magnet links, .torrent files and mdu:// links now open in this app.", "MainWindow"), "success")
+        else:
+            self._toast(tr("Registered. Windows still uses another program for some types: open Default apps to switch.", "MainWindow"), "warning")
+
+    def _open_default_apps(self) -> None:
+        from core import associations
+        if not associations.open_default_apps():
+            self._toast(tr("Could not open Windows Settings.", "MainWindow"), "error")
 
     def _copy_api_token(self) -> None:
         QApplication.clipboard().setText(self._api_controller().token)

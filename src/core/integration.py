@@ -71,6 +71,28 @@ def _host_only(value: str) -> str:
     return value.rsplit(":", 1)[0] if ":" in value else value
 
 
+MAX_HEADER_CHARS = 8192
+
+
+def clean_request_headers(raw: Any) -> Dict[str, str]:
+    """The request details a browser may pass along with a link: ``referer``, ``user_agent``, ``cookie``.
+
+    Anything else is ignored, and a value with a line break (header injection) or that is too long is refused."""
+    if raw in (None, {}):
+        return {}
+    if not isinstance(raw, dict):
+        raise ApiError(400, '"headers" must be an object')
+    out: Dict[str, str] = {}
+    for key in ("referer", "user_agent", "cookie"):
+        value = raw.get(key)
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str) or len(value) > MAX_HEADER_CHARS or "\r" in value or "\n" in value:
+            raise ApiError(400, f'"headers.{key}" must be one line of text under {MAX_HEADER_CHARS} characters')
+        out[key] = value
+    return out
+
+
 class ApiError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -86,7 +108,7 @@ class ApiBackend:
 
     def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
                  find_checksum: bool = False, mirrors: Optional[List[str]] = None,
-                 allow_duplicates: bool = False) -> List[str]:
+                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
         """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
         ``queue`` names the queue they join."""
         raise NotImplementedError
@@ -335,6 +357,9 @@ class ApiService:
                     or not all(isinstance(m, str) and m.startswith(("http://", "https://")) for m in mirrors)):
                 raise ApiError(400, '"mirrors" must be a list of up to 8 http(s) links and works with exactly one url')
             extra["mirrors"] = mirrors
+        headers = clean_request_headers(data.get("headers"))
+        if headers:
+            extra["headers"] = headers
         ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
@@ -690,6 +715,8 @@ def handle(message: Dict[str, Any], api) -> Dict[str, Any]:
             body: Dict[str, Any] = {"urls": urls}
             if isinstance(message.get("folder"), str) and message["folder"]:
                 body["folder"] = message["folder"]
+            if isinstance(message.get("headers"), dict) and message["headers"]:
+                body["headers"] = message["headers"]
             result = api.request("POST", "/downloads", body)
             accepted = [i for i in result.get("items", []) if i.get("status") != "Rejected"]
             if not accepted:
@@ -1163,8 +1190,8 @@ def serve_main(argv: list) -> int:
         def manager(self):
             return core.manager
 
-        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None, allow_duplicates=False):
-            return core.add_urls(urls, folder or args.download_dir or None, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors, allow_duplicates=allow_duplicates)
+        def add_urls(self, urls, folder, sha256="", queue="", find_checksum=False, mirrors=None, allow_duplicates=False, headers=None):
+            return core.add_urls(urls, folder or args.download_dir or None, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors, allow_duplicates=allow_duplicates, headers=headers)
 
         def last_duplicates(self):
             return list(core.last_duplicates)

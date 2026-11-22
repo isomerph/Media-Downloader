@@ -38,6 +38,110 @@ def setUpModule():
     motion.reset_cache()
 
 
+class FakeRegistry:
+    """Stands in for HKEY_CURRENT_USER: a dict of key path -> {value name: text}."""
+
+    def __init__(self, preset=None):
+        self.keys = {k: dict(v) for k, v in (preset or {}).items()}
+
+    def set(self, path, name, value):
+        self.keys.setdefault(path, {})[name] = value
+
+    def get(self, path, name):
+        return self.keys.get(path, {}).get(name)
+
+    def delete_tree(self, path):
+        for key in [k for k in self.keys if k == path or k.startswith(path + "\\")]:
+            del self.keys[key]
+
+    def delete_value(self, path, name):
+        self.keys.get(path, {}).pop(name, None)
+
+
+class LinkAndFileHandlerTests(unittest.TestCase):
+    CMD = '"C:\\Apps\\MediaDownloaderUltra.exe" "%1"'
+
+    def test_register_claims_every_free_type_and_lists_the_app_in_default_apps(self):
+        from core import associations as a
+        reg = FakeRegistry()
+        result = a.register(reg, self.CMD)
+        self.assertEqual(result, {"magnet": True, "mdu": True, "torrent": True})
+        self.assertEqual(reg.get(r"Software\Classes\magnet\shell\open\command", ""), self.CMD)
+        self.assertEqual(reg.get(r"Software\Classes\magnet", "URL Protocol"), "")
+        self.assertEqual(reg.get(r"Software\Classes\.torrent", ""), a.PROG_TORRENT)
+        self.assertEqual(reg.get(a.CAPABILITIES + r"\UrlAssociations", "magnet"), a.PROG_URL)
+        self.assertEqual(reg.get(a.CAPABILITIES + r"\FileAssociations", ".torrent"), a.PROG_TORRENT)
+        self.assertEqual(reg.get(a.REGISTERED_APPS, a.APP_KEY), a.CAPABILITIES)
+
+    def test_another_programs_choice_is_not_overwritten(self):
+        from core import associations as a
+        reg = FakeRegistry({r"Software\Classes\magnet\shell\open\command": {"": '"C:\\Other\\client.exe" "%1"'},
+                            r"Software\Classes\.torrent": {"": "OtherClient.torrent"}})
+        result = a.register(reg, self.CMD)
+        self.assertEqual(result, {"magnet": False, "mdu": True, "torrent": False})
+        self.assertEqual(reg.get(r"Software\Classes\.torrent", ""), "OtherClient.torrent")
+        self.assertIn("client.exe", reg.get(r"Software\Classes\magnet\shell\open\command", ""))
+        # ...but the app is still offered in Default apps so the person can pick it
+        self.assertEqual(reg.get(a.CAPABILITIES + r"\UrlAssociations", "magnet"), a.PROG_URL)
+
+    def test_register_is_repeatable_and_unregister_removes_only_what_it_added(self):
+        from core import associations as a
+        reg = FakeRegistry({r"Software\Classes\magnet\shell\open\command": {"": '"C:\\Other\\client.exe" "%1"'}})
+        a.register(reg, self.CMD)
+        a.register(reg, self.CMD)
+        a.unregister(reg)
+        self.assertEqual(a.status(reg), {"magnet": False, "mdu": False, "torrent": False})
+        self.assertIn("client.exe", reg.get(r"Software\Classes\magnet\shell\open\command", ""))
+        self.assertIsNone(reg.get(a.REGISTERED_APPS, a.APP_KEY))
+        self.assertFalse([k for k in reg.keys if a.APP_KEY in k], reg.keys)
+
+    def test_the_command_quotes_paths_with_spaces(self):
+        from core import associations as a
+        command = a.open_command(Path("C:/My Apps/media downloader/src/ui/main.py"))
+        self.assertTrue(command.endswith('main.py" "%1"'), command)
+        self.assertEqual(command.count('"'), 6)            # interpreter, script, %1
+
+    def test_default_apps_link_names_the_app(self):
+        from core import associations as a
+        self.assertIn("registeredAppUser=" + a.APP_KEY, a.default_apps_uri())
+
+
+class SecondLaunchTests(unittest.TestCase):
+    def test_a_second_launch_hands_its_arguments_to_the_running_copy(self):
+        """A real second process, as when a magnet link is clicked while the app is open."""
+        import subprocess
+        import time
+        import instance
+        name = instance.socket_name(tempfile.mkdtemp())
+        server = instance.InstanceServer(name)
+        self.addCleanup(server.close)
+        self.assertTrue(server.listening)
+        got = []
+        server.received.connect(got.append)
+        src = Path(__file__).resolve().parents[1] / "src"
+        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/ui']\n"
+                "from PySide6.QtCore import QCoreApplication\n"
+                "app = QCoreApplication([])\n"
+                "import instance\n"
+                "print(instance.send_to_running(sys.argv[2], ['magnet:?xt=urn:btih:abc']))\n")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(src), name], stdout=subprocess.PIPE, text=True)
+        end = time.monotonic() + 30
+        while proc.poll() is None and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        out, _ = proc.communicate(timeout=5)
+        self.assertEqual(out.strip(), "True")
+        self.assertEqual(got, [["magnet:?xt=urn:btih:abc"]])
+
+    def test_nothing_is_listening_means_the_launch_carries_on(self):
+        import instance
+        self.assertFalse(instance.send_to_running(instance.socket_name(tempfile.mkdtemp()), ["x"], timeout_ms=200))
+
+    def test_different_data_folders_use_different_sockets(self):
+        import instance
+        self.assertNotEqual(instance.socket_name("a"), instance.socket_name("b"))
+
+
 class MainWindowBaseFolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -65,6 +169,30 @@ class MainWindowBaseFolderTests(unittest.TestCase):
         for p in cls.patchers:
             p.stop()
         cls.win.close()
+
+    def test_magnet_links_and_torrent_files_open_the_add_torrents_dialog(self):
+        torrent = Path(tempfile.mkdtemp()) / "a.torrent"
+        torrent.write_bytes(b"d4:infod4:name1:aee")
+        self.addCleanup(shutil.rmtree, torrent.parent, True)
+        with patch.object(self.win.torrents_page, "add_dialog", return_value=True) as dialog:
+            self.win._handle_cli_args(["magnet:?xt=urn:btih:" + "a" * 40, str(torrent)])
+        dialog.assert_called_once_with(["magnet:?xt=urn:btih:" + "a" * 40, str(torrent)])
+
+    def test_second_launch_raises_the_window_and_adds_what_it_brought(self):
+        with patch.object(self.win, "_handle_cli_args") as handler:
+            self.win._on_second_launch(["--raise"])
+            handler.assert_not_called()
+            self.win._on_second_launch(["https://example.com/v"])
+            handler.assert_called_once_with(["https://example.com/v"])
+
+    def test_links_and_files_row_shows_which_types_belong_to_this_app(self):
+        with patch("core.associations.supported", return_value=True), \
+                patch("core.associations.status", return_value={"magnet": True, "mdu": False, "torrent": True}):
+            self.win._refresh_associations()
+        text = self.win.assoc_status_label.text()
+        self.assertIn("\u2713 Magnet links", text)
+        self.assertIn("\u2717 mdu:// links", text)
+        self.assertIn("Open Default apps", text)
 
     def test_private_download_goes_to_hidden_folder(self):
         from core.base import PRIVATE_DOWNLOAD_DIR_NAME

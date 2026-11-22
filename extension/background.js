@@ -3,6 +3,7 @@
 // app's local API with the access token (the extension never sees the token).
 const HOST = "com.mdu.host";
 const api = typeof browser !== "undefined" ? browser : chrome;
+if (typeof mduShouldCapture === "undefined" && typeof importScripts === "function") importScripts("rules.js");   // Chrome's service worker
 
 function sendToHost(message) {
   return new Promise((resolve) => {
@@ -59,12 +60,26 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
   return false;
 });
 
-// Optional: take over browser downloads. Off by default. The browser's own download is cancelled ONLY after the
-// app has accepted the link, so if the app is closed the browser carries on as normal.
+// Take over browser downloads. The browser's own download is cancelled ONLY after the app has accepted the link, so
+// if the app is closed or says no, the browser carries on as normal. Which downloads count is decided by rules.js.
+async function requestDetails(item, rules, url) {
+  const headers = { user_agent: navigator.userAgent };
+  if (item.referrer && isHttp(item.referrer)) headers.referer = item.referrer;
+  if (rules.passLogins && api.cookies) {
+    try {
+      const cookies = await api.cookies.getAll({ url });
+      if (cookies.length) headers.cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    } catch (e) { /* permission not granted: send the link without cookies */ }
+  }
+  return headers;
+}
+
 api.downloads.onCreated.addListener(async (item) => {
-  const { captureDownloads } = await api.storage.local.get({ captureDownloads: false });
-  if (!captureDownloads || !isHttp(item.finalUrl || item.url)) return;
-  const reply = await sendToHost({ type: "add", urls: [item.finalUrl || item.url] });
+  const stored = await api.storage.local.get(Object.assign({}, MDU_DEFAULT_RULES));
+  const verdict = mduShouldCapture(item, stored);
+  if (!verdict.capture) return;
+  const url = item.finalUrl || item.url;
+  const reply = await sendToHost({ type: "add", urls: [url], headers: await requestDetails(item, stored, url) });
   if (reply && reply.ok) {
     api.downloads.cancel(item.id, () => api.downloads.erase({ id: item.id }));
     notify("Sent to Media Downloader", true);

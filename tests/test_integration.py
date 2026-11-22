@@ -34,6 +34,7 @@ import tempfile
 
 
 import unittest
+import unittest.mock
 
 
 import urllib.error
@@ -80,8 +81,9 @@ class FakeBackend(ApiBackend):
 
     def manager(self): return self.mgr
 
-    def add_urls(self, urls, folder, sha256="", mirrors=None, allow_duplicates=False):
+    def add_urls(self, urls, folder, sha256="", mirrors=None, allow_duplicates=False, headers=None):
         self.allow_duplicates = allow_duplicates
+        self.headers = headers
         self.added.append((urls, folder, sha256) if sha256 else (urls, folder))
         self.mirrors = mirrors
         ids = []
@@ -317,6 +319,76 @@ class ExtensionFilesTests(unittest.TestCase):
             text = (self.dir / name).read_text(encoding="utf-8")
             self.assertNotIn("Authorization", text, name)
             self.assertNotIn("127.0.0.1", text, name)
+
+
+class RequestHeaderTests(unittest.TestCase):
+    """The browser hands over its referrer, user agent and cookie with a link."""
+
+    def setUp(self):
+        self.b = FakeBackend()
+        self.s = ApiService(self.b, TOKEN)
+
+    def post(self, body):
+        return self.s.handle("POST", "/v1/downloads", GOOD, json.dumps(body).encode())
+
+    def test_headers_reach_the_backend_and_unknown_ones_are_dropped(self):
+        code, _ = self.post({"urls": ["https://example.com/f.zip"],
+                             "headers": {"referer": "https://example.com/page", "cookie": "a=b", "x_other": "ignored"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.b.headers, {"referer": "https://example.com/page", "cookie": "a=b"})
+
+    def test_bad_headers_are_refused(self):
+        for bad in ("text", ["a"], {"cookie": "a=b\r\nX: y"}, {"referer": 5}, {"cookie": "x" * 9000}):
+            self.assertEqual(self.post({"urls": ["https://example.com/f.zip"], "headers": bad})[0], 400, bad)
+
+    def test_native_host_forwards_headers(self):
+        sent = []
+
+        class Api:
+            def request(self, method, path, body=None):
+                sent.append(body)
+                return {"items": [{"status": "Queued"}]}
+
+            def alive(self):
+                return True
+        with unittest.mock.patch.object(bi, "ensure_running", return_value=True):
+            reply = bi.handle({"type": "add", "urls": ["https://example.com/f.zip"], "headers": {"cookie": "a=b"}}, Api())
+        self.assertTrue(reply["ok"])
+        self.assertEqual(sent[0]["headers"], {"cookie": "a=b"})
+
+    def test_apply_api_extras_keeps_the_cookie_out_of_saved_options(self):
+        from core.queue_manager import DIRECT_KIND, apply_api_extras
+
+        class Job:
+            options = {"_job_kind": DIRECT_KIND, "direct_headers": {"Accept": "*/*"}}
+            queue = ""
+        job = Job()
+        job.options = dict(Job.options)
+        apply_api_extras(job, headers={"referer": "https://r.test/", "user_agent": "UA", "cookie": "s=1"}, queue="Night")
+        self.assertEqual(job.options["direct_headers"], {"Accept": "*/*", "Referer": "https://r.test/", "User-Agent": "UA"})
+        self.assertEqual(job.options["direct_cookie_header"], "s=1")
+        self.assertEqual(job.queue, "Night")
+        from core.base import _QUEUE_SECRET_OPTION_KEYS
+        self.assertIn("direct_cookie_header", _QUEUE_SECRET_OPTION_KEYS)
+
+
+class ExtensionRulesTests(unittest.TestCase):
+    """The capture rules are plain JavaScript; node runs their own checks (extension/rules.test.js)."""
+
+    def test_extension_rule_checks_pass(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        self.assertTrue(node, "Node.js is needed to check the browser extension's capture rules (https://nodejs.org)")
+        done = subprocess.run([node, str(ROOT / "extension" / "rules.test.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_manifest_loads_the_rules_and_asks_for_cookies_only_when_the_person_does(self):
+        manifest = json.loads((ROOT / "extension" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["background"]["scripts"][0], "rules.js")
+        self.assertNotIn("cookies", manifest["permissions"])
+        self.assertIn("cookies", manifest["optional_permissions"])
+        self.assertIn("rules.js", (ROOT / "extension" / "popup.html").read_text(encoding="utf-8"))
 
 
 class HostProtocolTests(unittest.TestCase):

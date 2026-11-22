@@ -33,6 +33,8 @@
 |   |   +-- icon16.png
 |   |   +-- icon48.png
 |   +-- background.js
+|   +-- rules.js
+|   +-- rules.test.js
 |   +-- content.js
 |   +-- manifest.json
 |   +-- popup.html
@@ -46,6 +48,7 @@
 |   |   +-- grabber.py
 |   |   +-- glass.py
 |   |   +-- integration.py
+|   |   +-- associations.py
 |   |   +-- webconsole.py
 |   |   +-- ftp.py
 |   |   +-- metalink.py
@@ -64,6 +67,7 @@
 |   |   +-- dialogs.py
 |   |   +-- grabber.py
 |   |   +-- kit.py
+|   |   +-- instance.py
 |   |   +-- lists.py
 |   |   +-- logins.py
 |   |   +-- main.py
@@ -72,9 +76,7 @@
 |   |   +-- tools.py
 |   |   +-- torrents.py
 +-- tests
-|   +-- _media_tools.py
-|   +-- _qt_test_setup.py
-|   +-- _quiet_server.py
+|   +-- _testkit.py
 |   +-- test_accessibility.py
 |   +-- test_direct_files.py
 |   +-- test_integration.py

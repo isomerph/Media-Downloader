@@ -4635,6 +4635,37 @@ import logging as _logging  # noqa: E402
 LOG_ML = _logging.getLogger("MediaDownloader")
 
 
+def apply_api_extras(job, sha256: str = "", queue: str = "", find_checksum: bool = False,
+                     mirrors: Optional[List[str]] = None, allow_duplicates: bool = False,
+                     headers: Optional[dict] = None) -> None:
+    """The optional per-link settings the local API and browser extension can send, applied to one new job.
+
+    ``headers`` holds ``referer``, ``user_agent`` and ``cookie`` from the browser that started the download, so a file
+    behind a login or a referrer check downloads the same way it would in the browser. The cookie is kept in memory
+    only (``direct_cookie_header`` is on the never-saved list); the other two live with the job like any header.
+    """
+    direct = job.options.get("_job_kind") == DIRECT_KIND
+    if allow_duplicates:
+        job.options["_allow_duplicate"] = True
+    if queue:
+        job.queue = queue
+    if direct:
+        if mirrors:
+            job.options["direct_mirrors"] = list(mirrors)
+        if find_checksum:
+            job.options["direct_find_checksum"] = True
+        if sha256:
+            job.options["direct_sha256"] = sha256             # checked by the engine when the file is complete
+    if headers:
+        wanted = {"referer": "Referer", "user_agent": "User-Agent"}
+        target = job.options.setdefault("direct_headers" if direct else "http_headers", {})
+        for key, name in wanted.items():
+            if headers.get(key):
+                target[name] = headers[key]
+        if direct and headers.get("cookie"):
+            job.options["direct_cookie_header"] = headers["cookie"]
+
+
 class HeadlessCore:
     """The whole download core without Qt: a queue manager, a dispatcher thread and the saved settings."""
 
@@ -4666,7 +4697,7 @@ class HeadlessCore:
 
     def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "",
                  queue: str = "", find_checksum: bool = False, mirrors: Optional[List[str]] = None,
-                 allow_duplicates: bool = False) -> List[str]:
+                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
         explicit_folder = bool(folder)
@@ -4679,10 +4710,7 @@ class HeadlessCore:
                 if is_metalink_url(url):
                     try:
                         for job in build_metalink_jobs(self.panel, target, retry, url, website):
-                            if allow_duplicates:
-                                job.options["_allow_duplicate"] = True
-                            if queue:
-                                job.queue = queue
+                            apply_api_extras(job, queue=queue, allow_duplicates=allow_duplicates)
                             item_id = job.enqueue_with(self.manager, auto_start=True)
                             if item_id:
                                 ids.append(item_id)
@@ -4691,16 +4719,8 @@ class HeadlessCore:
                     continue
                 job = build_download_job(self.panel, target, base, retry, url, website,
                                          use_site_folder=not explicit_folder)
-                if allow_duplicates:
-                    job.options["_allow_duplicate"] = True
-                if queue:
-                    job.queue = queue
-                if mirrors and job.options.get("_job_kind") == DIRECT_KIND:
-                    job.options["direct_mirrors"] = list(mirrors)
-                if find_checksum and job.options.get("_job_kind") == DIRECT_KIND:
-                    job.options["direct_find_checksum"] = True
-                if sha256 and job.options.get("_job_kind") == DIRECT_KIND:
-                    job.options["direct_sha256"] = sha256         # checked by the engine when the file is complete
+                apply_api_extras(job, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors,
+                                 allow_duplicates=allow_duplicates, headers=headers)
                 item_id = job.enqueue_with(self.manager, auto_start=True)
                 if item_id:
                     ids.append(item_id)

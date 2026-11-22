@@ -2582,6 +2582,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         browser_row.addWidget(self.browser_install_btn)
         v.addLayout(browser_row)
 
+        v.addWidget(self._build_associations_row())
+
         watch_row = QHBoxLayout()
         self.watch_folder_check = QCheckBox(tr("Watch folder for link files (.txt/.url/.list):", "MainWindow"))
         self.watch_folder_check.toggled.connect(self._on_watch_folder_toggled)
@@ -3472,6 +3474,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         """
         from pathlib import Path as _Path
         any_input = False
+        torrent_sources: list = []
         for raw in args:
             arg = (raw or "").strip()
             if not arg:
@@ -3486,10 +3489,16 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                 self.log(f"Added from mdu:// link: {mdu_target}")
                 any_input = True
                 continue
+            if arg.lower().startswith("magnet:"):
+                torrent_sources.append(arg)
+                continue
             path = _Path(arg)
             if not path.is_file():
                 continue
             name_lower = path.name.lower()
+            if name_lower.endswith(".torrent"):
+                torrent_sources.append(str(path))
+                continue
             if name_lower.endswith((".txt", ".urls", ".list")):
                 try:
                     with open(path, "rb") as handle:
@@ -3514,9 +3523,24 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                     any_input = True
                 else:
                     self.log(f"Could not open {path.name}: {message}")
-        if any_input:
+        if torrent_sources:
+            # Magnet links and .torrent files go to the Add torrents dialog, where the folder and files are chosen.
+            self._show_page("torrents")
+            self.torrents_page.add_dialog(torrent_sources)
+        elif any_input:
             self._show_page("download")
             self.url_text.setFocus()
+
+    def _on_second_launch(self, args: list) -> None:
+        """Another launch (a clicked magnet link, a .torrent file, the shortcut again) handed its arguments over."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        real = [a for a in args if a and a != "--raise"]
+        if real:
+            self._handle_cli_args(real)
 
     def _check_saved_queue_state(self) -> None:
         state = QueueManager.load_saved_state()
@@ -4610,6 +4634,10 @@ def main() -> None:
     # still held by exactly one process at a time — just a smoother
     # post-crash recovery.
     if not instance_lock.tryLock(1000):
+        # A magnet link, .torrent file or browser hand-off started this copy: give it to the running one.
+        from instance import send_to_running, socket_name
+        if send_to_running(socket_name(str(APP_DATA_DIR)), [a for a in sys.argv[1:] if a]):
+            return
         QMessageBox.critical(
             None,
             tr("Already running", "MainWindow"),
@@ -4689,6 +4717,9 @@ def main() -> None:
     cli_args = [a for a in sys.argv[1:] if a]
     if cli_args:
         QTimer.singleShot(100, lambda: window._handle_cli_args(cli_args))
+    from instance import InstanceServer, socket_name
+    instance_server = InstanceServer(socket_name(str(APP_DATA_DIR)), window)
+    instance_server.received.connect(window._on_second_launch)
     sys.exit(app.exec())
 
 

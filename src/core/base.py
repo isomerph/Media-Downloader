@@ -1917,6 +1917,8 @@ _HISTORY_SAFE_OPTION_KEYS = frozenset({
 _QUEUE_SECRET_OPTION_KEYS = frozenset({
     "proxy", "cookiefile", "cookiesfrombrowser", "username", "password",
     "videopassword", "twofactor", "http_headers",
+    # A cookie handed over by the browser extension for one download: kept in memory, never written to disk.
+    "direct_cookie_header",
     # V1: options a raw yt-dlp flag can set that also carry credentials.
     "ap_username", "ap_password", "ap_mso",
     "client_certificate", "client_certificate_key", "client_certificate_password",

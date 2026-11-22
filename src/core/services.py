@@ -1244,6 +1244,8 @@ class DirectWorker:
         policy = NetworkPolicy.from_options(opts)
         headers = policy.header_dict()
         cookie = cookie_header_for(self.url, opts.get("direct_cookies"))
+        if opts.get("direct_cookie_header"):                    # from the browser that started the download
+            cookie = opts["direct_cookie_header"]
         if cookie:
             headers["Cookie"] = cookie
         expected = opts.get("direct_sha256") or ""

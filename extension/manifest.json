@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Media Downloader Ultra",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Send links, pages and videos to Media Downloader Ultra on this computer.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtrit0Hs9JPRwAntyuOtYP7x894c5L9UBG8YdfFUr0BFYiaNlexzKLCDiYytEAOCtssskeMOVq8+c/FcWOCkYezj3/EqL/XItwPw8xFoG1TMiUuV3OARh2c5pjReInLAfrH1gp77IVBne4p2GJ1XEjnozNm0UlR6SzyszAKrtSSIX+6FdH6jaHPCYjyWcoh32RfnQVGxT/YM7AO8yoPzwoHxASJk3oYJ/lV0JPqKVqUSnGI93MVHjNVUxnkmk5X1bkNmtoJnWErcxElEW5CjZaeq3GWtz4MdW4KQbbh9om0wsd3AQDP6HdF/dfQ1ZcJ7QHR55pQKKLOLNpFJ3+cJ9nQIDAQAB",
   "minimum_chrome_version": "110",
   "icons": {"16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png"},
   "permissions": ["nativeMessaging", "contextMenus", "downloads", "storage", "activeTab"],
-  "background": {"service_worker": "background.js", "scripts": ["background.js"]},
+  "optional_permissions": ["cookies"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "background.js", "scripts": ["rules.js", "background.js"]},
   "action": {"default_title": "Media Downloader Ultra", "default_popup": "popup.html"},
   "content_scripts": [
     {"matches": ["http://*/*", "https://*/*"], "js": ["content.js"], "run_at": "document_idle", "all_frames": false}

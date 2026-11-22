@@ -1,0 +1,27 @@
+// Run with: node extension/rules.test.js
+const assert = require("assert");
+const { mduShouldCapture, mduSiteMatches, mduHost } = require("./rules.js");
+const dl = (o) => Object.assign({ url: "https://files.example.com/a/setup.exe", fileSize: 50 * 1048576 }, o);
+
+assert.strictEqual(mduShouldCapture(dl({}), {}).capture, true);
+assert.strictEqual(mduShouldCapture(dl({}), { captureDownloads: false }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ url: "blob:https://x/1" }), {}).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ url: "data:text/plain,hi" }), {}).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ byExtensionId: "abc" }), {}).capture, false);
+// size: small files stay with the browser, unknown sizes are captured
+assert.strictEqual(mduShouldCapture(dl({ fileSize: 200 * 1024 }), { minMb: 1 }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ fileSize: -1 }), { minMb: 1 }).capture, true);
+assert.strictEqual(mduShouldCapture(dl({ fileSize: 0, totalBytes: 0 }), { minMb: 1 }).capture, true);
+assert.strictEqual(mduShouldCapture(dl({ fileSize: 10 }), { minMb: 0 }).capture, true);
+// sites: exact and sub-sites, never look-alikes; the page the download started from counts too
+assert.strictEqual(mduSiteMatches("cdn.example.com", "example.com"), true);
+assert.strictEqual(mduSiteMatches("notexample.com", "example.com"), false);
+assert.strictEqual(mduShouldCapture(dl({}), { blockedSites: ["example.com"] }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ url: "https://cdn.other.net/f.zip", referrer: "https://www.example.com/page" }), { blockedSites: ["example.com"] }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ url: "https://cdn.other.net/f.zip" }), { blockedSites: ["example.com"] }).capture, true);
+// types: from the file name, else from the address
+assert.strictEqual(mduShouldCapture(dl({ filename: "C:\\Users\\me\\Downloads\\paper.PDF" }), { skipExtensions: ["pdf"] }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({ url: "https://x.test/doc.pdf?dl=1" }), { skipExtensions: [".pdf"] }).capture, false);
+assert.strictEqual(mduShouldCapture(dl({}), { skipExtensions: ["pdf"] }).capture, true);
+assert.strictEqual(mduHost("https://WWW.Example.com/x"), "example.com");
+console.log("rules.js: all checks passed");

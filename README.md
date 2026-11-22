@@ -279,12 +279,13 @@ python -m unittest discover -s tests -v      # the whole suite
 python -m pyflakes src tests                  # or: ruff check src tests
 ```
 
-Install the dependencies first (`pip install -r requirements.txt`) and, for the browser-extension test,
-`python -m playwright install chromium`. FFmpeg and FFprobe are found the same way the app finds them (the `bin/`
-folder, the project root, your Downloads folder, `PATH`), so a test that needs them runs wherever the app can run them.
-Tests never open a window: they set up Qt through `tests/_qt_test_setup.py`.
+Install the dependencies first (`pip install -r requirements.txt -r requirements-dev.txt`) and install [Node.js](https://nodejs.org) (it checks the browser extension's capture rules). FFmpeg and FFprobe are
+found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).
+Everything the tests share lives in `tests/_testkit.py`: it makes Qt run without opening windows, quiets the cosmetic
+Qt and FTP-server output, finds FFmpeg, and builds the stand-in command-line tools the scanner and archive tests use.
 
-Every test is expected to run. The only skip on Windows is the POSIX file-permissions test; CI fails on any other skip.
+There are no skipped tests: a missing tool or package makes the test that needs it fail with a message saying what to
+install, because a skipped test proves nothing.
 
 ### Automated checks (GitHub Actions)
 

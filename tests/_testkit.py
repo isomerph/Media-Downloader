@@ -34,6 +34,7 @@ _SUPPRESSED_FRAGMENTS = (
     # Offscreen / headless platform plugins: cosmetic, printed once per window.
     "This plugin does not support propagateSizeHints()",
     "This plugin does not support setting window opacity",
+    "This plugin does not support raise()",
 )
 
 

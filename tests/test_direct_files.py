@@ -606,16 +606,18 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
         self.cookies = self.tmp / "cookies.txt"
         self.cookies.write_text("# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t4102444800\tsession\tabc\n")
 
-    def _run(self, path):
+    def _run(self, path, extra=None, cookies=True):
         import threading
         from core.services import DirectWorker
         url = f"http://127.0.0.1:{self.main.server_address[1]}{path}"
         out = self.tmp / "out"
         out.mkdir(exist_ok=True)
         events = []
-        worker = DirectWorker("1", url, {"_job_kind": "direct", "direct_folder": str(out),
-                                         "direct_cookies": {"cookiefile": str(self.cookies)}},
-                              threading.Event(), lambda: False)
+        options = {"_job_kind": "direct", "direct_folder": str(out)}
+        if cookies:
+            options["direct_cookies"] = {"cookiefile": str(self.cookies)}
+        options.update(extra or {})
+        worker = DirectWorker("1", url, options, threading.Event(), lambda: False)
         worker.signals.finished.connect(lambda *a: events.append(a))
         worker.run()
         return events
@@ -630,6 +632,19 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
         events = self._run("/private.bin")
         self.assertTrue(events and events[0][1], events)
         self.assertTrue(all(c and "session=abc" in c for port, path, c in self.seen if path == "/private.bin"))
+
+    def test_cookie_and_referer_from_the_browser_are_sent_and_not_saved(self):
+        """The extension hands over the browser's own cookie and referrer for one download."""
+        from core.base import _QUEUE_SECRET_OPTION_KEYS
+        self.assertIn("direct_cookie_header", _QUEUE_SECRET_OPTION_KEYS)       # never written to the queue file
+        events = self._run("/private.bin", {"direct_cookie_header": "session=abc", "direct_headers": {"Referer": "https://site.example/page"}},
+                           cookies=False)
+        self.assertTrue(events and events[0][1], events)
+        self.assertTrue(any(c == "session=abc" for port, path, c in self.seen if path == "/private.bin"), self.seen)
+
+    def test_without_any_cookie_a_login_only_file_is_refused(self):
+        events = self._run("/private.bin", cookies=False)
+        self.assertFalse(events and events[0][1], events)
 
     def test_cookie_is_not_sent_to_a_different_server_after_a_redirect(self):
         events = self._run("/hop")

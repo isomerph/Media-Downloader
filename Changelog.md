@@ -32,6 +32,19 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Default download manager, phase 1: take over downloads
+- 🌐 Browser extension 0.2.0: browser downloads are taken over by default (the browser still keeps them when the app is closed or declines). New rules in the popup: skip a site, leave small files (default under 1 MB) to the browser, optional "pass my logins". Rules live in `extension/rules.js` with `rules.test.js`.
+- 🔑 The extension can pass the browser's referrer, user agent and cookie with a link (`headers` in the local API). The cookie is optional (the browser asks first), stays in memory and is never written to the queue file.
+- 🧲 New **Register** button (Settings → Automation) makes the app a choice for magnet links, .torrent files and mdu:// links in Windows' Default apps and claims the types nobody owns, with a status line per type and an **Open Default apps** shortcut. No administrator rights.
+- 🪟 Opening a magnet link or .torrent file while the app is running now hands it to the open window instead of showing "already running"; it opens the Add torrents dialog.
+- 🐛 The local API crashed on the optional fields `sha256`, `queue`, `mirrors` and `allow_duplicates` when used from the running window; fixed.
+
+### Test suite clean-up
+- 🧪 `tests/_testkit.py` replaces the three helper files (`_media_tools.py`, `_qt_test_setup.py`, `_quiet_server.py`). It also sets `QT_QPA_PLATFORM=offscreen` for tests, so `test_torrents` and the other UI tests no longer flash windows on Windows.
+- 🧪 No skipped tests: the fake scanner and 7-Zip stand-ins are now Python scripts with a `.cmd` launcher on Windows, so they run there; `py7zr`, `pyftpdlib` and `libtorrent` are required instead of silently skipping; a missing FFmpeg fails with an explanation. Removed the Playwright browser-extension test (it needs a real Chromium the suite cannot install) and the POSIX-only file-permission test. New `requirements-dev.txt`.
+- 🐛 Warnings: `torrent_info.files()` (deprecated in libtorrent) replaced by `layout()`; the detached service started for the browser extension is now reaped (no "subprocess still running"); a test helper left a SQLite connection open.
+- 🧪 The FTP test server and the command-line messages the tests provoke are captured instead of printed.
+
 ### UI bug fixes and speed
 - 🐛 Switching pages no longer shows the old page written over the new one. The old page's snapshot was taken on a pale default background, so each switch flashed a light ghost page; it is now transparent, the old page fades out first and the new one fades in after, and a safety timer clears the fade if it ever stalls.
 - 🐛 Torrent toolbar buttons were squeezed and their labels cut off ("p seedi", "orce sta"); the toolbar and search box now wrap onto more rows when the window is narrow.
