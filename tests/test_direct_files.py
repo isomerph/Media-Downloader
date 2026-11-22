@@ -66,6 +66,9 @@ class Server:
         self.etag, self.slow, self.slow_first = etag, slow, slow_first
         self.requests, self.max_parallel, self._parallel = [], 0, 0
         self.lock = threading.Lock()
+        self.down_until = 0.0              # until this time (time.monotonic) every request is dropped: "offline"
+        self.valid_tokens = None           # None = no expiry; else only /t/<token>/file with a token in this set works
+        self.page_token = "new"            # the link /page offers
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -82,12 +85,33 @@ class Server:
                     self.send_header(k, v)
                 self.end_headers()
 
+            def _gate(self, head):
+                """Offline window, expired link, and the page that offers the current link. True = handled."""
+                if time.monotonic() < outer.down_until:
+                    self.close_connection = True
+                    self.connection.close()
+                    return True
+                if self.path == "/page" and not head:
+                    body = f'<html><a href="/t/{outer.page_token}/file">download</a></html>'.encode()
+                    self.send_response(200); self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    return True
+                if self.path.startswith("/t/") and outer.valid_tokens is not None \
+                        and self.path.split("/")[2] not in outer.valid_tokens:
+                    self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers()
+                    return True
+                return False
+
             def do_HEAD(self):
+                if self._gate(True):
+                    return
                 if self.path == "/redirect":
                     self.send_response(302); self.send_header("Location", "/file"); self.send_header("Content-Length", "0"); self.end_headers(); return
                 self._head_common(200, len(DATA), {"Content-Disposition": "attachment; filename*=UTF-8''my%20video.bin"})
 
             def do_GET(self):
+                if self._gate(False):
+                    return
                 if self.path == "/redirect":
                     self.send_response(302); self.send_header("Location", "/file"); self.send_header("Content-Length", "0"); self.end_headers(); return
                 rng = self.headers.get("Range")
@@ -116,6 +140,12 @@ class Server:
                     if drop:
                         body = body[:outer.drop_after]
                     for i in range(0, len(body), 16384):
+                        expired = outer.valid_tokens is not None and self.path.startswith("/t/") \
+                            and self.path.split("/")[2] not in outer.valid_tokens
+                        if expired or time.monotonic() < outer.down_until:   # a link expires or the network drops mid-transfer
+                            self.close_connection = True
+                            self.connection.close()
+                            return
                         self.wfile.write(body[i:i + 16384])
                         if outer.slow:
                             time.sleep(outer.slow)
@@ -138,6 +168,8 @@ class Server:
 
     @property
     def url(self): return f"http://127.0.0.1:{self.port}/file"
+    def token_url(self, token): return f"http://127.0.0.1:{self.port}/t/{token}/file"
+    def page_url(self): return f"http://127.0.0.1:{self.port}/page"
     def stop(self): self.httpd.shutdown(); self.httpd.server_close()
 
 
@@ -560,6 +592,139 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
         self._run(boom)
         self.assertEqual(self.limiter.cap("media.example.com"), self.limiter.default_cap // 2)
         self.assertEqual(self.limiter.in_use("media.example.com"), 0)
+
+
+class RecoveryTests(Base):
+    """A big download must outlive a lost connection and an expired link."""
+
+    def _go_offline_once(self, server, seconds, after_bytes=1024 * 1024):
+        fired = []
+
+        def progress(p):
+            if not fired and p["downloaded"] > after_bytes:
+                fired.append(True)
+                server.down_until = time.monotonic() + seconds
+        return progress, fired
+
+    def test_a_lost_connection_is_waited_out_instead_of_failing(self):
+        s = self.serve(slow=0.01)
+        progress, fired = self._go_offline_once(s, 2.0)
+        r = self.dl(s, connections=2, retries=1, patience=30, progress=progress, expected_sha256=SHA).run()
+        self.assertTrue(fired)
+        self.assertEqual(r.path.read_bytes(), DATA)
+
+    def test_without_patience_the_same_outage_still_fails(self):
+        s = self.serve(slow=0.01)
+        progress, fired = self._go_offline_once(s, 2.0)
+        with self.assertRaises(dd.DownloadError):
+            self.dl(s, connections=2, retries=1, patience=0, progress=progress).run()
+
+    def test_patience_runs_out_with_a_clear_message(self):
+        s = self.serve(slow=0.01)
+        progress, fired = self._go_offline_once(s, 60.0)
+        with self.assertRaises(dd.DownloadError) as caught:
+            self.dl(s, connections=2, retries=1, patience=1.0, progress=progress).run()
+        self.assertIn("No connection for", str(caught.exception))
+
+    def test_cancel_still_stops_a_download_that_is_waiting_for_the_network(self):
+        s = self.serve(slow=0.01)
+        cancel = threading.Event()
+        fired = []
+
+        def progress(p):
+            if not fired and p["downloaded"] > 1024 * 1024:
+                fired.append(True)
+                s.down_until = time.monotonic() + 60
+                threading.Timer(0.5, cancel.set).start()
+        started = time.monotonic()
+        with self.assertRaises(dd.Cancelled):
+            self.dl(s, connections=2, retries=1, patience=300, progress=progress, cancel=cancel).run()
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_an_expired_link_is_replaced_from_the_page_it_came_from(self):
+        s = self.serve(slow=0.01)
+        s.valid_tokens = {"old", "new"}
+        fired = []
+
+        def progress(p):
+            if not fired and p["downloaded"] > 1024 * 1024:
+                fired.append(True)
+                s.valid_tokens = {"new"}                       # the signed link the download started with expires
+        refresher = dd.page_link_refresher(s.page_url(), {})
+        d = dd.DirectDownloader(s.token_url("old"), self.tmp, connections=2, min_segment=256 * 1024, backoff=0.05,
+                                progress=progress, refresh_url=refresher, expected_sha256=SHA)
+        r = d.run()
+        self.assertTrue(fired)
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertEqual(d.url, s.token_url("new"))
+
+    def test_without_a_page_to_ask_an_expired_link_fails_as_before(self):
+        s = self.serve(slow=0.01)
+        s.valid_tokens = {"old"}
+        fired = []
+
+        def progress(p):
+            if not fired and p["downloaded"] > 1024 * 1024:
+                fired.append(True)
+                s.valid_tokens = set()
+        self.assertIsNone(dd.page_link_refresher("", {}))
+        with self.assertRaises(dd.DownloadError):
+            dd.DirectDownloader(s.token_url("old"), self.tmp, connections=2, min_segment=256 * 1024, backoff=0.05,
+                                retries=1, progress=progress).run()
+
+    def test_a_replacement_for_a_different_file_is_not_used(self):
+        s = self.serve(slow=0.01)
+        s.valid_tokens = {"old"}
+        fired = []
+
+        def progress(p):
+            if not fired and p["downloaded"] > 1024 * 1024:
+                fired.append(True)
+                s.valid_tokens = set()
+        # the "fresh" link answers with a different size, so its bytes must not be mixed into this file
+        d = dd.DirectDownloader(s.token_url("old"), self.tmp, connections=2, min_segment=256 * 1024, backoff=0.05,
+                                retries=1, progress=progress,
+                                refresh_url=lambda refused: s.url.replace("/file", "/other"))
+        with self.assertRaises(dd.DownloadError):
+            d.run()
+
+    def test_the_page_refresher_matches_by_file_name_and_sends_the_cookie_only_to_its_own_site(self):
+        seen = []
+        import core.grabber as grabber
+        real = grabber.grab_page
+
+        def fake(url, options=None, timeout=15.0, headers=None):
+            seen.append(dict(headers or {}))
+            return [grabber.GrabbedLink(url="https://cdn.example.com/dl/abc/Setup.EXE?sig=2", text="", kind="file", extension="exe",
+                                        same_host=False, source="a")]
+        grabber.grab_page = fake
+        self.addCleanup(setattr, grabber, "grab_page", real)
+        same = dd.page_link_refresher("https://site.example/page", {}, "s=1", "https://site.example/dl/abc/setup.exe?sig=1")
+        self.assertEqual(same("https://site.example/dl/abc/setup.exe?sig=1"), "https://cdn.example.com/dl/abc/Setup.EXE?sig=2")
+        self.assertEqual(seen[-1], {"Cookie": "s=1"})
+        other = dd.page_link_refresher("https://site.example/page", {}, "s=1", "https://cdn.example.com/dl/abc/setup.exe?sig=1")
+        other("https://cdn.example.com/dl/abc/setup.exe?sig=1")
+        self.assertEqual(seen[-1], {})
+
+
+class BenchmarkScriptTests(unittest.TestCase):
+    """benchmarks/benchmark_downloads.py is what the README points at: it must run and show the gain."""
+
+    def test_more_connections_finish_a_per_connection_throttled_download_faster(self):
+        import importlib.util
+        path = Path(__file__).resolve().parents[1] / "benchmarks" / "benchmark_downloads.py"
+        spec = importlib.util.spec_from_file_location("benchmark_downloads", path)
+        bench = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bench)
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        httpd = bench.start_server(os.urandom(4 * 1024 * 1024), 2 * 1024 * 1024)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)                 # runs first: stop serving, then free the port
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/file.bin"
+        one = bench.time_download(url, 1, folder)
+        four = bench.time_download(url, 4, folder)
+        self.assertGreater(one / four, 1.8, (one, four))
 
 
 class LoggedInDirectDownloadTests(unittest.TestCase):

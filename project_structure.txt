@@ -24,6 +24,8 @@
 |   |   +-- JetBrainsMono-Medium.ttf
 |   |   +-- JetBrainsMono-Regular.ttf
 |   +-- ICON.ico
++-- benchmarks
+|   +-- benchmark_downloads.py
 +-- docs
 |   +-- API.md
 |   +-- BROWSER_EXTENSION.md

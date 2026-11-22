@@ -5,12 +5,14 @@ Merged from separate modules; each section keeps its original name in the banner
 import csv
 import hashlib
 import html
+import http.client
 import json
 import logging
 import math
 import os
 import platform
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -809,7 +811,8 @@ class DirectDownloader:
                  speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None,
                  cancel: Optional[threading.Event] = None, expected_sha256: str = "",
                  min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
-                 policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None):
+                 policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None,
+                 patience: float = 0.0, refresh_url: Optional[Callable[[str], Optional[str]]] = None):
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
@@ -836,6 +839,14 @@ class DirectDownloader:
         self._error: Optional[Exception] = None
         self._no_range = False
         self._speed_marks: List = []
+        # How long a lost connection (sleep, Wi-Fi switch, router restart) is waited out before giving up.
+        # 0 keeps the old behaviour: only the retry count matters.
+        self.patience = max(0.0, float(patience))
+        # Called with the address that was refused (HTTP 401/403/404/410 in the middle of a download) to get a fresh
+        # one for the same file, e.g. when a signed link expires.
+        self.refresh_url = refresh_url
+        self._refreshes = 0
+        self._refresh_lock = threading.Lock()
 
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
@@ -931,8 +942,18 @@ class DirectDownloader:
         return None
 
     # ---- workers ---------------------------------------------------------------------------------------------
+    @staticmethod
+    def _is_network_trouble(exc: BaseException) -> bool:
+        """A lost or reset connection, as opposed to the server answering with an error."""
+        if isinstance(exc, urllib.error.HTTPError):
+            return False
+        return isinstance(exc, (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout,
+                                socket.gaierror, http.client.HTTPException))
+
     def _worker(self, part: Path) -> None:
         failures = 0
+        down_since: Optional[float] = None
+        trouble = 0
         try:
             fh = open(part, "r+b")
         except OSError as exc:
@@ -949,16 +970,28 @@ class DirectDownloader:
                 try:
                     self._fetch(seg, fh)
                     failures = 0
+                    down_since, trouble = None, 0
                 except NoRangeSupport:
                     self._no_range = True
                     self._fail(NoRangeSupport("Server ignored the Range header"))
                     return
-                except (urllib.error.URLError, OSError, ConnectionError, TimeoutError, DownloadError) as exc:
+                except (urllib.error.URLError, OSError, ConnectionError, TimeoutError, DownloadError,
+                        http.client.HTTPException) as exc:
                     with self._lock:
                         seg.active = False
                     if isinstance(exc, DownloadError) and not isinstance(exc, _Retry):
                         self._fail(exc)
                         return
+                    if self.patience > 0 and self._is_network_trouble(exc):
+                        # Offline is not a failed attempt: keep trying with a growing pause until the patience runs out.
+                        now = time.monotonic()
+                        down_since = down_since if down_since is not None else now
+                        if now - down_since > self.patience:
+                            self._fail(DownloadError(f"No connection for {int(self.patience)} seconds: {exc}"))
+                            return
+                        trouble += 1
+                        self._sleep(min(15.0, max(self.backoff, 0.01) * 2 ** min(trouble, 5)))
+                        continue
                     failures += 1
                     if isinstance(exc, _Retry) and exc.lower_cap:
                         with self._lock:
@@ -981,14 +1014,46 @@ class DirectDownloader:
             if self._error is None:
                 self._error = exc
 
+    def _refresh(self, refused: str) -> bool:
+        """Ask for a fresh address after the server refused ``refused``. One caller at a time; True when it changed."""
+        if self.refresh_url is None:
+            return False
+        with self._refresh_lock:
+            if self.url != refused:
+                return True                       # another connection already got a new address
+            if self._refreshes >= 3:
+                return False
+            self._refreshes += 1
+            try:
+                fresh = self.refresh_url(refused)
+            except Exception:  # noqa: BLE001 - a broken resolver just means "no new link"
+                LOG.debug("link refresh failed", exc_info=True)
+                return False
+            if not fresh or fresh == refused or urlparse(fresh).scheme not in ("http", "https"):
+                return False
+            old = self.url
+            self.url = fresh
+            try:
+                size = self.probe().size
+            except DownloadError:
+                size = None
+            expected = sum(x.end - x.start for x in self._segments)
+            if size is not None and expected and size != expected:
+                self.url = old                    # a different file: do not mix its bytes into this one
+                return False
+            return True
+
     def _fetch(self, seg: _Segment, fh) -> None:
         if seg.remaining <= 0:
             return
+        used = self.url
         try:
             resp = self._open({"Range": f"bytes={seg.pos}-{seg.end - 1}"})
         except urllib.error.HTTPError as exc:
             code, retry_after = exc.code, exc.headers.get("Retry-After", "")
             exc.close()
+            if code in (401, 403, 404, 410) and self._refresh(used):
+                raise _Retry("The link expired; using a fresh one")
             if code in (429, 503):
                 self.host_limiter.penalize(self.host)
                 try:
@@ -1189,8 +1254,35 @@ class _Retry(DownloadError):
 # ============================================================================
 
 DIRECT_KIND = "direct"
+DEFAULT_PATIENCE = 900.0          # seconds a lost connection is waited out before a direct download gives up
 _THROTTLE_SECONDS = 0.2
 _WATCH_INTERVAL = 0.1
+
+
+def page_link_refresher(page_url: str, options: Optional[dict] = None, cookie: str = "",
+                        download_url: str = "") -> Optional[Callable[[str], Optional[str]]]:
+    """A function that gets a fresh address for the same file from the page the link came from, or None.
+
+    Signed links often expire while a big file is still downloading. The page that offered the file (the referrer)
+    is read again and the link whose file name matches the refused one is returned. Without a referrer there is
+    nothing to ask, so the download simply fails as before.
+    """
+    if not (page_url or "").lower().startswith(("http://", "https://")):
+        return None
+
+    def refresh(refused: str) -> Optional[str]:
+        from core.grabber import grab_page
+        wanted = unquote(Path(urlparse(refused).path).name).lower()
+        if not wanted:
+            return None
+        headers = {}
+        if cookie and urlparse(page_url).netloc.lower() == urlparse(download_url or refused).netloc.lower():
+            headers["Cookie"] = cookie                         # only to the site the cookie belongs to
+        for link in grab_page(page_url, options, headers=headers):
+            if link.url != refused and unquote(Path(urlparse(link.url).path).name).lower() == wanted:
+                return link.url
+        return None
+    return refresh
 
 
 class DirectWorker:
@@ -1268,6 +1360,11 @@ class DirectWorker:
                 try:
                     from core.ftp import FtpDownloader, is_ftp_url
                     engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
+                    extra = {}
+                    if engine is DirectDownloader:
+                        extra = {"patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
+                                 "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,
+                                                                    attempt_headers.get("Cookie", ""), candidate)}
                     result = engine(
                         strip_url_credentials(candidate) if not is_ftp_url(candidate) else candidate,
                         opts.get("direct_folder") or ".", filename=opts.get("direct_filename") or None,
@@ -1278,6 +1375,7 @@ class DirectWorker:
                         expected_sha256=expected,
                         retries=int(opts.get("direct_retries", 5)),
                         backoff=float(opts.get("direct_backoff", 1.0)),
+                        **extra,
                     ).run()
                     break
                 except (DownloadError, OSError, ValueError):

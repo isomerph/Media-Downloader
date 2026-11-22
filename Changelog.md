@@ -32,6 +32,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Default download manager, phase 2: faster and more reliable
+- 📶 A direct download now waits out a lost connection (sleep, Wi-Fi switch, router restart) instead of giving up after about 30 seconds. It keeps retrying with a growing pause for up to 15 minutes (`direct_patience`, in seconds), then fails with "No connection for N seconds" and can be resumed. Server errors still use the normal retry count, and Cancel and Pause stop it at once.
+- 🔗 When a signed download link expires in the middle of a big file (HTTP 401/403/404/410), the app reads the page the link came from again, takes the link with the same file name and carries on. It only continues if the new link is the same size, and tries at most 3 times. Needs the page address, which the browser extension sends.
+- 🐛 A dropped connection that raised an HTTP library error (not a socket error) used to kill a download thread silently; it is now retried like any lost connection.
+- 📊 `benchmarks/benchmark_downloads.py` times 1 connection (what a browser uses) against several, on a local server or on your own `--url`, and writes `benchmarks/last_run.md`.
+- Already in place and unchanged: multi-connection downloads with work stealing, resume with ETag and Last-Modified checks, mirrors and checksums, time-of-day speed limits, pause on metered connections, and actions when the queue ends.
+
 ### Default download manager, phase 1: take over downloads
 - 🌐 Browser extension 0.2.0: browser downloads are taken over by default (the browser still keeps them when the app is closed or declines). New rules in the popup: skip a site, leave small files (default under 1 MB) to the browser, optional "pass my logins". Rules live in `extension/rules.js` with `rules.test.js`.
 - 🔑 The extension can pass the browser's referrer, user agent and cookie with a link (`headers` in the local API). The cookie is optional (the browser asks first), stays in memory and is never written to the queue file.

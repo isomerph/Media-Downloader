@@ -125,7 +125,8 @@ def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
     return links
 
 
-def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0) -> List[GrabbedLink]:
+def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0,
+              headers: Optional[dict] = None) -> List[GrabbedLink]:
     """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
     import urllib.request
     parts = urlparse(url.strip())
@@ -134,7 +135,7 @@ def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0) -
     policy = NetworkPolicy.from_options(options or {})
     login = auth_headers_for(url.strip())
     request = urllib.request.Request(strip_url_credentials(url.strip()),
-                                     headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login})
+                                     headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **(headers or {}), **login})
     try:
         with policy.opener().open(request, timeout=timeout) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
