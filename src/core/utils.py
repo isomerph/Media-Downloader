@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import yt_dlp
@@ -2218,6 +2219,86 @@ def apply_pending_app_update(app_dir: str) -> None:
         marker.write_text(json.dumps(still_pending), encoding="utf-8")
     else:
         marker.unlink(missing_ok=True)
+
+
+_BACKUP_NAME_RE = re.compile(r"\d{8}_\d{6}")
+
+
+def list_app_backups(app_dir: str) -> List[dict]:
+    """The copies kept by earlier updates (and earlier rollbacks), newest first.
+
+    Each is ``{"name", "when", "files"}``; ``name`` is the folder under ``<app>/backups``."""
+    root = Path(app_dir) / "backups"
+    out: List[dict] = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return out
+    for entry in entries:
+        if not (entry.is_dir() and _BACKUP_NAME_RE.fullmatch(entry.name)):
+            continue
+        count = sum(1 for f in entry.rglob("*") if f.is_file())
+        if count:
+            when = f"{entry.name[:4]}-{entry.name[4:6]}-{entry.name[6:8]} {entry.name[9:11]}:{entry.name[11:13]}"
+            out.append({"name": entry.name, "when": when, "files": count})
+    return sorted(out, key=lambda b: b["name"], reverse=True)
+
+
+def restore_app_backup(app_dir: str, name: str) -> Tuple[bool, str]:
+    """Put the files of one backup back, so the app returns to the version it had before that update.
+
+    The current copies are saved first as a new backup, so a rollback can itself be undone. A file that is in use
+    (the running program on Windows) is staged and swapped in at the next start, exactly like an update."""
+    import json
+    if not _BACKUP_NAME_RE.fullmatch(name or ""):
+        return False, "That is not a backup name."
+    app_dir_path = Path(app_dir).resolve()
+    source = app_dir_path / "backups" / name
+    if not source.is_dir():
+        return False, "That backup no longer exists."
+    files = [f for f in source.rglob("*") if f.is_file()]
+    if not files:
+        return False, "That backup is empty."
+    offset = 0
+    safety = app_dir_path / "backups" / time.strftime("%Y%m%d_%H%M%S")
+    while safety.exists():                      # two restores in the same second must not share a folder
+        offset += 1
+        safety = app_dir_path / "backups" / time.strftime("%Y%m%d_%H%M%S", time.localtime(time.time() + offset))
+    pending: list = []
+    restored = 0
+    try:
+        for backup_file in files:
+            rel = backup_file.relative_to(source)
+            dest = (app_dir_path / rel).resolve()
+            if app_dir_path not in dest.parents:
+                continue                                    # never write outside the app folder
+            if dest.exists():
+                kept = safety / rel
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, kept)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copy2(backup_file, dest)
+            except OSError:
+                staged = dest.with_name(dest.name + ".update_staged")
+                shutil.copy2(backup_file, staged)
+                try:
+                    os.chmod(staged, 0o600)
+                except OSError:
+                    pass
+                pending.append((str(dest), str(staged)))
+            restored += 1
+    except OSError as exc:
+        return False, f"Restoring stopped: {exc}. The copy of your current files is in backups/{safety.name}."
+    if pending:
+        marker = app_dir_path / _PENDING_UPDATE_FILENAME
+        try:
+            existing = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = []
+        _save_pending_update(app_dir_path, list(existing) + pending)
+    note = " Restart the app to finish." if pending else " Restart the app to use it."
+    return True, f"Restored {restored} file(s) from {name}.{note}"
 
 
 def resolve_private_folder(base_folder: Path) -> Path:

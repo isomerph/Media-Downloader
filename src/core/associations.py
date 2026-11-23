@@ -49,6 +49,14 @@ class WinRegistry:
         except OSError:
             return None
 
+    def delete_value(self, path: str, name: str) -> None:
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, name)
+        except OSError:
+            pass
+
     def delete_tree(self, path: str) -> None:
         import winreg
 
@@ -141,6 +149,44 @@ def register(reg=None, command: Optional[str] = None, claim_unowned: bool = True
                 reg.set(f"{CLASSES}\\{name}", "", PROG_TORRENT)
     _notify_shell()
     return status(reg)
+
+
+def registered(reg=None) -> bool:
+    """True when the app was added to Default apps by ``register`` (and not removed since)."""
+    if reg is None:
+        if not supported():
+            return False
+        reg = WinRegistry()
+    return bool(reg.get(REGISTERED_APPS, APP_KEY))
+
+
+def repair(reg=None, command: Optional[str] = None) -> bool:
+    """After the app was moved or reinstalled, point what ``register`` wrote at the current program.
+
+    Only touches entries that are ours; a type another program owns stays with that program. Returns True when
+    something was rewritten. Does nothing if the app was never registered."""
+    if reg is None:
+        if not supported():
+            return False
+        reg = WinRegistry()
+    if not registered(reg):
+        return False
+    command = command or open_command()
+    changed = False
+    if reg.get(f"{CLASSES}\\{PROG_URL}\\shell\\open\\command", "") != command:
+        _write_progid(reg, PROG_URL, f"URL: {APP_NAME}", command, True)
+        _write_progid(reg, PROG_TORRENT, f"{APP_NAME} torrent", command, False)
+        changed = True
+    for _key, _label, kind, name in ASSOCIATIONS:
+        if kind != "url":
+            continue
+        existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")
+        if existing and _is_ours(existing) and existing != command:
+            _write_url_protocol(reg, name, command)
+            changed = True
+    if changed:
+        _notify_shell()
+    return changed
 
 
 def _write_url_protocol(reg, scheme: str, command: str) -> None:

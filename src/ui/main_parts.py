@@ -118,6 +118,10 @@ class UpdateCheckMixin:
         )
         self._auto_app_update_action.toggled.connect(self._on_auto_app_update_toggled)
 
+        self._restore_version_action = QAction(
+            tr("Go back to the previous version...", "MenuBar"), self,
+            triggered=self._restore_previous_version,
+        )
         self._app_update_channel_group = QActionGroup(self)
         self._app_update_channel_group.setExclusive(True)
         self._app_update_channel_actions = {}
@@ -141,6 +145,7 @@ class UpdateCheckMixin:
         help_menu.addSeparator()
         help_menu.addAction(self._check_app_update_action)
         help_menu.addAction(self._auto_app_update_action)
+        help_menu.addAction(self._restore_version_action)
         channel_menu = help_menu.addMenu("Update Channel")
         for action in self._app_update_channel_actions.values():
             channel_menu.addAction(action)
@@ -706,6 +711,26 @@ class UpdateCheckMixin:
         elif install_btn is not None and clicked is install_btn:
             self._run_app_update(release["asset_url"], release.get("expected_sha256"))
 
+    def _restore_previous_version(self) -> None:
+        from core.utils import get_app_install_dir, list_app_backups, restore_app_backup
+        app_dir = get_app_install_dir()
+        backups = list_app_backups(app_dir)
+        if not backups:
+            QMessageBox.information(self, tr("Previous version", "MainWindow"),
+                                    tr("No earlier version is saved. A copy is kept each time the app updates itself.", "MainWindow"))
+            return
+        newest = backups[0]
+        reply = QMessageBox.question(
+            self, tr("Previous version", "MainWindow"),
+            tr("Go back to the version from before the update of {when}?\n\n"
+               "Your downloads and settings are not touched. The files being replaced are saved first, so you can "
+               "switch forward again the same way. The app must be restarted afterwards.", "MainWindow").format(when=newest["when"]),
+        )
+        if reply != QMessageBox.Yes:
+            return
+        ok, message = restore_app_backup(app_dir, newest["name"])
+        (QMessageBox.information if ok else QMessageBox.critical)(self, tr("Previous version", "MainWindow"), message)
+
     def _run_app_update(self, asset_url: str, expected_sha256: Optional[str] = None) -> None:
         from core.utils import download_and_apply_app_update, get_app_install_dir
         if expected_sha256:
@@ -1035,6 +1060,122 @@ class DownloaderWindowParts(UpdateCheckMixin):
             self._toast(tr("Magnet links, .torrent files and mdu:// links now open in this app.", "MainWindow"), "success")
         else:
             self._toast(tr("Registered. Windows still uses another program for some types: open Default apps to switch.", "MainWindow"), "warning")
+
+    def _open_default_setup(self) -> None:
+        from setup_dialog import DefaultSetupDialog
+        from core.base import save_settings
+        dialog = DefaultSetupDialog(self.settings, save_settings, self, on_changed=self._refresh_associations_safe)
+        dialog.exec()
+
+    def _apply_global_hotkey(self) -> str:
+        """(Re)register the hotkey from the settings. Returns "" or the reason it could not be used."""
+        from hotkey import GlobalHotkey
+        if getattr(self, "_hotkey", None) is None:
+            self._hotkey = GlobalHotkey(self._hotkey_add_clipboard)
+            QApplication.instance().aboutToQuit.connect(self._hotkey.unregister)
+        text = self.settings.get("global_hotkey", "")
+        if not text:
+            self._hotkey.unregister()
+            return ""
+        error = self._hotkey.register(text)
+        if error:
+            self.log(f"Hotkey: {error}")
+        return error
+
+    def _configure_hotkey(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+        from core.base import save_settings
+        from hotkey import DEFAULT_HOTKEY, parse_hotkey
+        current = self.settings.get("global_hotkey", "")
+        text, ok = QInputDialog.getText(
+            self, tr("Hotkey to add the copied link", "MainWindow"),
+            tr("Copy a link anywhere, press this key combination, and it is added to the queue without opening the "
+               "window. Example: {example}. Leave empty to turn it off.", "MainWindow").format(example=DEFAULT_HOTKEY),
+            text=current or DEFAULT_HOTKEY,
+        )
+        if not ok:
+            return
+        text = text.strip()
+        if text and parse_hotkey(text) is None:
+            QMessageBox.warning(self, tr("Hotkey", "MainWindow"),
+                                tr("Use Ctrl, Alt or Win plus a letter, digit or F-key.", "MainWindow"))
+            return
+        self.settings["global_hotkey"] = text
+        error = self._apply_global_hotkey()
+        if error:
+            self.settings["global_hotkey"] = current
+            self._apply_global_hotkey()
+            QMessageBox.warning(self, tr("Hotkey", "MainWindow"), error)
+            return
+        save_settings(self.settings)
+        self._toast(tr("Hotkey is on: {k}", "MainWindow").format(k=text) if text else tr("Hotkey is off.", "MainWindow"), "success")
+
+    def _hotkey_add_clipboard(self) -> list:
+        """The hotkey was pressed: queue the links on the clipboard. Never raises or focuses the window."""
+        from core.utils import extract_urls_from_text
+        from tools import WindowBackend
+        try:
+            text = QApplication.clipboard().text()
+        except Exception:  # noqa: BLE001
+            text = ""
+        urls = [u for u in extract_urls_from_text(text) if u.lower().startswith(("http://", "https://"))
+                and self._url_allowed(u)]
+        if not urls:
+            self._show_notification(APP_NAME, tr("No web link on the clipboard. Copy a link, then press the hotkey.", "MainWindow"), False)
+            return []
+        return WindowBackend(self).add_urls(urls, None)
+
+    def _make_default_after_wizard(self) -> None:
+        """The user ticked "make default" in the first-run wizard: do it, then show what is left (the extension)."""
+        from core import defaults
+        from core.base import APP_DATA_DIR, save_settings
+        errors = defaults.apply_fixes(self.settings, APP_DATA_DIR)
+        save_settings(self.settings)
+        self._refresh_associations_safe()
+        if errors:
+            self.log("Default setup: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
+        self._open_default_setup()
+
+    def _set_lan_access(self, enabled: bool) -> str:
+        """Switch network access for paired phones on or off. Returns an error text or ''."""
+        from core.base import save_settings
+        self.settings["lan_enabled"] = bool(enabled)
+        save_settings(self.settings)
+        port = int(self.settings.get("api_port", 8765) or 8765)
+        if enabled and not self.api_check.isChecked():
+            self.api_check.setChecked(True)          # toggling starts the server with the new setting
+            return ""
+        return self._api_controller().apply(self.api_check.isChecked(), port)
+
+    def _open_pairing(self) -> None:
+        from reach_dialogs import PairDialog
+        controller = self._api_controller()
+        port = int(self.settings.get("api_port", 8765) or 8765)
+        PairDialog(controller.pairing, port, bool(self.settings.get("lan_enabled", False)),
+                   self._set_lan_access, self).exec()
+
+    def _open_privacy(self) -> None:
+        from reach_dialogs import PrivacyDialog
+        from core import integration
+        from core.base import APP_DATA_DIR, load_stats
+        PrivacyDialog(integration.extension_dir() / "manifest.json", load_stats(), APP_DATA_DIR, self).exec()
+
+    def _refresh_associations_safe(self) -> None:
+        if hasattr(self, "assoc_status_label"):
+            self._refresh_associations()
+
+    def _check_default_setup(self) -> None:
+        """A quiet health check after start: repair what is ours and stale, remind at most once a day."""
+        from core import defaults
+        from core.base import APP_DATA_DIR, save_settings
+        try:
+            repaired = defaults.repair(self.settings, APP_DATA_DIR)
+            if repaired:
+                self.log("Repaired default-download-manager setup: " + ", ".join(repaired))
+            from setup_dialog import maybe_nag
+            maybe_nag(self, self.settings, save_settings)
+        except Exception as exc:  # noqa: BLE001 - a health check must never break startup
+            self.log(f"Default setup check skipped: {exc}")
 
     def _open_default_apps(self) -> None:
         from core import associations

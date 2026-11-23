@@ -696,6 +696,22 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             tr("Export URLs...", "MenuBar"), self,
             shortcut="Ctrl+S", triggered=self._export_urls,
         ))
+        file_menu.addAction(QAction(
+            tr("Make this my default download manager...", "MenuBar"), self,
+            triggered=self._open_default_setup,
+        ))
+        file_menu.addAction(QAction(
+            tr("Send from phone...", "MenuBar"), self,
+            triggered=self._open_pairing,
+        ))
+        file_menu.addAction(QAction(
+            tr("Hotkey to add the copied link...", "MenuBar"), self,
+            triggered=self._configure_hotkey,
+        ))
+        file_menu.addAction(QAction(
+            tr("Privacy and statistics...", "MenuBar"), self,
+            triggered=self._open_privacy,
+        ))
         file_menu.addSeparator()
         # Item 48: job-file export/import. Distinct from "Export URLs"
         # because it carries the full options snapshot for
@@ -4636,6 +4652,8 @@ def main() -> None:
     if not instance_lock.tryLock(1000):
         # A magnet link, .torrent file or browser hand-off started this copy: give it to the running one.
         from instance import send_to_running, socket_name
+        if "--background" in sys.argv[1:]:
+            return          # started by Windows at sign-in while a copy is already running: nothing to do
         if send_to_running(socket_name(str(APP_DATA_DIR)), [a for a in sys.argv[1:] if a]):
             return
         QMessageBox.critical(
@@ -4665,12 +4683,14 @@ def main() -> None:
         )
 
     first_run = not CONFIG_PATH.exists()
+    wizard_make_default = False
     if first_run:
         from dialogs import run_first_run_wizard
         result = run_first_run_wizard()
         if result is None:
             return
         from core.base import validate_settings as _validate_settings
+        wizard_make_default = bool(result.pop("make_default", False))
         save_settings(_validate_settings(result))
 
     # Item 5: after an *update* (not a first run) show a What's New
@@ -4699,7 +4719,17 @@ def main() -> None:
     window = DownloaderWindow()
     from core.base import mark_session_active
     mark_session_active()
-    window.show()
+    background = "--background" in sys.argv[1:]
+    if background and getattr(window, "_tray_icon", None) is not None:
+        pass                # start in the tray: no window, no focus change
+    elif background:
+        window.showMinimized()
+    else:
+        window.show()
+    QTimer.singleShot(2500, window._check_default_setup)
+    QTimer.singleShot(600, window._apply_global_hotkey)
+    if first_run and wizard_make_default:
+        QTimer.singleShot(900, window._make_default_after_wizard)
     # C4: tell the user about the migration (deferred so the toast
     # manager exists — it's built during DownloaderWindow.__init__).
     if _migrated_files:
@@ -4714,7 +4744,7 @@ def main() -> None:
     # on the next event-loop tick, once the window is up. Using a
     # singleShot rather than a direct call means a slow arg file
     # (e.g. a huge .urls file) can't block the first paint.
-    cli_args = [a for a in sys.argv[1:] if a]
+    cli_args = [a for a in sys.argv[1:] if a and a != "--background"]
     if cli_args:
         QTimer.singleShot(100, lambda: window._handle_cli_args(cli_args))
     from instance import InstanceServer, socket_name

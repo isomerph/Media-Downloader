@@ -93,6 +93,37 @@ def clean_request_headers(raw: Any) -> Dict[str, str]:
     return out
 
 
+_extension_noted = 0.0
+
+
+def _extension_seen_path() -> Path:
+    from core.base import APP_DATA_DIR
+    return Path(APP_DATA_DIR) / "extension_seen"
+
+
+def note_extension_seen(now: Optional[float] = None) -> None:
+    """Remember that the browser extension talked to the app (at most once a minute; a plain file, no Qt)."""
+    global _extension_noted
+    now = time.time() if now is None else now
+    if now - _extension_noted < 60:
+        return
+    _extension_noted = now
+    try:
+        path = _extension_seen_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(now), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def extension_last_seen() -> Optional[float]:
+    """When the extension last talked to the app (seconds since 1970), or None if it never has."""
+    try:
+        return float(_extension_seen_path().read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
 class ApiError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
@@ -134,14 +165,16 @@ class ApiService:
     """Pure request -> (status, payload) logic, so it can be tested without sockets."""
 
     def __init__(self, backend: ApiBackend, token: str, invoke: Optional[Callable] = None,
-                 allowed_origins: Iterable[str] = (), allowed_hosts: Iterable[str] = ()):
+                 allowed_origins: Iterable[str] = (), allowed_hosts: Iterable[str] = (), pairing=None):
         self.backend, self.token = backend, token
+        self.pairing = pairing          # core.pairing.PairingBook: limited tokens for phones
         self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
         self.invoke = invoke or (lambda fn: fn())
         self.allowed_origins = set(allowed_origins)
 
     # ---- security ------------------------------------------------------------------------------------
-    def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> None:
+    def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> str:
+        """Raises ApiError, or returns "full" (the API token), "device" (a pairing token) or "none" (no auth needed)."""
         host = _host_only(headers.get("host") or "")
         if host not in LOOPBACK_HOSTS and host not in self.allowed_hosts and "*" not in self.allowed_hosts:
             raise ApiError(403, "Host not allowed")
@@ -149,10 +182,14 @@ class ApiService:
         same_origin = bool(origin) and urlparse(origin).netloc.lower() == (headers.get("host") or "").strip().lower()
         if origin and origin not in self.allowed_origins and not same_origin:
             raise ApiError(403, "Origin not allowed")
-        if needs_auth:
-            sent = headers.get("authorization") or ""
-            if not sent.startswith("Bearer ") or not hmac.compare_digest(sent[7:].encode(), self.token.encode()):
-                raise ApiError(401, "Missing or wrong API token")
+        if not needs_auth:
+            return "none"
+        sent = headers.get("authorization") or ""
+        if sent.startswith("Bearer ") and hmac.compare_digest(sent[7:].encode(), self.token.encode()):
+            return "full"
+        if sent.startswith("Bearer ") and self.pairing is not None and self.pairing.valid(sent[7:]):
+            return "device"
+        raise ApiError(401, "Missing or wrong API token")
 
     # ---- routing -------------------------------------------------------------------------------------
     def handle(self, method: str, raw_path: str, headers: Dict[str, str], body: bytes = b"") -> Tuple[int, Any]:
@@ -162,9 +199,23 @@ class ApiService:
             if not path.startswith("/v1"):
                 raise ApiError(404, "Unknown route")
             route = path[3:] or "/"
-            self.check_headers(headers, needs_auth=route != "/health")
+            scope = self.check_headers(headers, needs_auth=route != "/health")
+            if headers.get("x-mdu-client") == "extension":
+                note_extension_seen()
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             data = self._json(body) if method in ("POST", "PUT", "DELETE") and body else {}
+            if scope == "device":
+                from core.pairing import device_allowed
+                if not device_allowed(method, route):
+                    raise ApiError(403, "This device may only add links, watch the queue and pause or resume")
+                if route == "/downloads" and method == "POST":
+                    data = {"urls": data.get("urls")}        # no folder, headers, mirrors or other options from a phone
+            if route == "/pair" and method in ("POST", "DELETE"):
+                if scope != "full" or self.pairing is None:
+                    raise ApiError(403, "Pairing is managed with the main API token")
+                if method == "DELETE":
+                    return 200, {"revoked": self.pairing.revoke_all()}
+                return 200, {"token": self.pairing.create()}
             return 200, self.invoke(lambda: self._dispatch(method, route, query, data))
         except ApiError as exc:
             return exc.status, {"error": exc.message}
@@ -482,13 +533,15 @@ TOOLS = [
 
 
 class ApiClient:
-    def __init__(self, base: str, token: str, timeout: float = 30.0):
+    def __init__(self, base: str, token: str, timeout: float = 30.0, client: str = ""):
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
+        self.client = client             # "extension" when the browser's native host is calling
 
     def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + "/v1" + path, data=data, method=method,
-                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+                                              **({"X-MDU-Client": self.client} if self.client else {})})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -631,7 +684,7 @@ def _client(base: Optional[str] = None, token: Optional[str] = None):
         token = _read_token()
     if base is None:
         base = os.environ.get("MDU_API_URL") or f"http://127.0.0.1:{os.environ.get('MDU_API_PORT', '8765')}"
-    return ApiClient(base, token, timeout=15.0)
+    return ApiClient(base, token, timeout=15.0, client="extension")
 
 
 def start_command() -> List[str]:
@@ -791,18 +844,47 @@ def host_command() -> List[str]:
     return [sys.executable, str(main_py), "--native-host"]
 
 
+def launcher_text(windows: Optional[bool] = None) -> str:
+    cmd = host_command()
+    if sys.platform == "win32" if windows is None else windows:
+        return "@echo off\r\n" + " ".join(f'"{c}"' for c in cmd) + "\r\n"
+    return "#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in cmd) + "\n"
+
+
 def write_launcher(directory: Path) -> Path:
     """A tiny .cmd (Windows) / shell script that starts the host; browsers need a single executable path."""
     directory.mkdir(parents=True, exist_ok=True)
-    cmd = host_command()
     if sys.platform == "win32":
         path = directory / "mdu_native_host.cmd"
-        path.write_text("@echo off\r\n" + " ".join(f'"{c}"' for c in cmd) + "\r\n", encoding="utf-8")
+        path.write_text(launcher_text(True), encoding="utf-8")
     else:
         path = directory / "mdu_native_host.sh"
-        path.write_text("#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in cmd) + "\n", encoding="utf-8")
+        path.write_text(launcher_text(False), encoding="utf-8")
         path.chmod(0o755)
     return path
+
+
+def host_status(reg=None) -> Dict[str, bool]:
+    """``{browser: True}`` for each browser whose native-host entry exists and points at a launcher that still
+    starts this copy of the app (it breaks when the app is moved or reinstalled elsewhere)."""
+    if reg is None:
+        if sys.platform != "win32":
+            return {browser: False for browser in CHROMIUM_KEYS}
+        from core.associations import WinRegistry
+        reg = WinRegistry()
+    out: Dict[str, bool] = {}
+    for browser, key in CHROMIUM_KEYS.items():
+        ok = False
+        manifest_path = reg.get(key + "\\" + HOST_NAME, "")
+        try:
+            if manifest_path and Path(manifest_path).is_file():
+                launcher = Path(json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("path", ""))
+                ok = launcher.is_file() and launcher.read_text(encoding="utf-8") == launcher_text(
+                    launcher.suffix.lower() == ".cmd")
+        except (OSError, ValueError):
+            ok = False
+        out[browser] = ok
+    return out
 
 
 def host_manifest(launcher: Path, chromium: bool, ext_id: str = "") -> Dict:

@@ -1194,8 +1194,25 @@ class NoHiddenHeadlessModeTests(unittest.TestCase):
         self.assertIn("PLATFORM=None", out.stdout, out.stderr[-2000:])
 
 
+_DATA_PATCH = None
+
+
 def setUpModule():
+    global _DATA_PATCH
     _setup_cli_and_raw_options()
+    # Requests that say they come from the extension record a sighting in the app's data folder: keep it out of the real one.
+    import shutil
+    import tempfile
+    from unittest.mock import patch
+    folder = tempfile.mkdtemp(prefix="mdu-test-data-")
+    _DATA_PATCH = patch("core.base.APP_DATA_DIR", Path(folder))
+    _DATA_PATCH.start()
+    unittest.addModuleCleanup(shutil.rmtree, folder, True)
+
+
+def tearDownModule():
+    if _DATA_PATCH:
+        _DATA_PATCH.stop()
 
 
 class DuplicateApiTests(unittest.TestCase):

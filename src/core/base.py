@@ -2204,6 +2204,17 @@ def _clip_time_field(raw: dict, base: Optional[dict], key: str, default: str) ->
         return fallback
     return value
 
+def _valid_hotkey(text: str) -> bool:
+    """Same rule as ui/hotkey.parse_hotkey (kept here because core must not import the UI): one or more of Ctrl,
+    Alt, Shift, Win, at least one of Ctrl/Alt/Win, then a letter, digit or F1-F12."""
+    parts = [p.strip().lower() for p in text.split("+") if p.strip()]
+    if len(parts) < 2 or not (set(parts[:-1]) <= {"ctrl", "control", "alt", "shift", "win"}):
+        return False
+    if not set(parts[:-1]) & {"ctrl", "control", "alt", "win"}:
+        return False
+    return bool(re.fullmatch(r"[a-z0-9]|f([1-9]|1[0-2])", parts[-1]))
+
+
 def _int_field(raw: dict, base: Optional[dict], key: str, default: int, *,
                min_val: Optional[int] = None, max_val: Optional[int] = None) -> int:
     fallback = _field_fallback(base, key, default)
@@ -3463,6 +3474,9 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     # Local REST API / MCP bridge: opt-in, loopback only (see core/integration.py).
     validated["api_enabled"] = _bool_field(raw, base, "api_enabled", False)
     validated["start_app_for_browser"] = _bool_field(raw, base, "start_app_for_browser", False)
+    hotkey = _str_field(raw, base, "global_hotkey", "", allow_empty=True).strip()
+    validated["global_hotkey"] = hotkey if _valid_hotkey(hotkey) else ""      # "" = off; e.g. "Ctrl+Alt+D"
+    validated["lan_enabled"] = _bool_field(raw, base, "lan_enabled", False)   # let paired phones reach the app (off)
     validated["api_port"] = _int_field(raw, base, "api_port", 8765, min_val=1024, max_val=65535)
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the
@@ -3470,6 +3484,10 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     # so existing users see no behaviour change on first launch after
     # upgrading.
     validated["pause_on_metered"] = _bool_field(raw, base, "pause_on_metered", False)
+    # Default-download-manager setup (core/defaults.py): what the user chose, and when we last reminded them.
+    validated["start_with_windows"] = _bool_field(raw, base, "start_with_windows", False)
+    validated["default_setup_done"] = _bool_field(raw, base, "default_setup_done", False)
+    validated["defaults_last_nag"] = _int_field(raw, base, "defaults_last_nag", 0, min_val=0)
     validated["watch_folder_path"] = _str_field(
         raw, base, "watch_folder_path", "", allow_empty=True,
     )

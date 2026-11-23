@@ -3152,11 +3152,11 @@ class FirstRunWizard(QDialog):
 
     Navigation is a QStackedWidget of three pages with a shared Back /
     Next / Finish button row. The only mandatory step is accepting the
-    terms on page 1 (Next is disabled until the checkbox is ticked);
-    pages 2 and 3 have sensible defaults, so a user who just clicks
-    through still gets a working setup."""
+    terms on page 1 (Next is disabled until the checkbox is ticked).
+    Nothing else is asked: folder, make default, done. Quality, tray and
+    the rest keep their defaults and live in Settings."""
 
-    TOTAL_STEPS = 4
+    TOTAL_STEPS = 3
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3169,9 +3169,8 @@ class FirstRunWizard(QDialog):
         layout.setSpacing(16)
 
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_welcome_page())
         self.pages.addWidget(self._build_folder_page())
-        self.pages.addWidget(self._build_preferences_page())
+        self.pages.addWidget(self._build_default_page())
         self.pages.addWidget(self._build_tour_page())
         layout.addWidget(self.pages, 1)
 
@@ -3200,7 +3199,7 @@ class FirstRunWizard(QDialog):
     # Pages
     # ------------------------------------------------------------------
 
-    def _build_welcome_page(self) -> QWidget:
+    def _build_folder_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
@@ -3209,44 +3208,8 @@ class FirstRunWizard(QDialog):
         title.setProperty("role", "header")
         layout.addWidget(title)
         layout.addWidget(_muted(tr("Version {v}", "Onboarding").format(v=__version__)))
-
-        layout.addSpacing(8)
-
-        layout.addWidget(_muted(tr(
-            "This app downloads videos and audio from the internet using yt-dlp. "
-            "Before you start, please read and accept the terms below.",
-            "Onboarding",
-        )))
-
-        terms = QLabel(tr(
-            "You are responsible for complying with the terms of service of the sites "
-            "you download from, and with copyright law in your country. Only download "
-            "content you have the rights to save.",
-            "Onboarding",
-        ))
-        terms.setWordWrap(True)
-        layout.addWidget(terms)
-
-        layout.addSpacing(8)
-        self.accept_check = QCheckBox(tr("I understand and accept these terms", "Onboarding"))
-        self.accept_check.toggled.connect(self._update_buttons)
-        layout.addWidget(self.accept_check)
-
-        layout.addStretch(1)
-        return page
-
-    def _build_folder_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(12)
-
+        layout.addSpacing(4)
         layout.addWidget(_header(tr("Where should downloads go?", "Onboarding")))
-        layout.addWidget(_muted(tr(
-            "This is where finished files will be saved. You can change it later "
-            "in Settings, and per-download from the Download page.",
-            "Onboarding",
-        )))
-
         row = QHBoxLayout()
         self.folder_edit = QLineEdit(str(Path.home() / "Downloads"))
         self.folder_edit.setPlaceholderText(tr("Choose a folder...", "Onboarding"))
@@ -3256,6 +3219,43 @@ class FirstRunWizard(QDialog):
         row.addWidget(browse)
         layout.addLayout(row)
 
+        layout.addSpacing(8)
+        terms = QLabel(tr(
+            "You are responsible for complying with the terms of service of the sites "
+            "you download from, and with copyright law in your country. Only download "
+            "content you have the rights to save.",
+            "Onboarding",
+        ))
+        terms.setWordWrap(True)
+        layout.addWidget(terms)
+        self.accept_check = QCheckBox(tr("I understand and accept these terms", "Onboarding"))
+        self.accept_check.toggled.connect(self._update_buttons)
+        layout.addWidget(self.accept_check)
+        layout.addStretch(1)
+        return page
+
+    def _build_default_page(self) -> QWidget:
+        from core import associations
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+        layout.addWidget(_header(tr("Make it your default?", "Onboarding")))
+        layout.addWidget(_muted(tr(
+            "Downloads from your browser, magnet links and .torrent files can open here, and the app can "
+            "start quietly with Windows. You can change any of this later under File.",
+            "Onboarding",
+        )))
+        self.default_check = QCheckBox(tr("Make {app} my default download manager", "Onboarding").format(app=APP_NAME))
+        self.default_check.setChecked(associations.supported())
+        self.default_check.setEnabled(associations.supported())
+        layout.addWidget(self.default_check)
+        if not associations.supported():
+            layout.addWidget(_muted(tr("Available on Windows.", "Onboarding")))
+        layout.addWidget(_muted(tr(
+            "The browser extension is installed from your browser, so it is the one step the app cannot do for you. "
+            "It is shown right after this window.",
+            "Onboarding",
+        )))
         layout.addStretch(1)
         return page
 
@@ -3264,17 +3264,7 @@ class FirstRunWizard(QDialog):
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
         layout.addWidget(_header(tr("You're ready", "Onboarding")))
-        layout.addWidget(_muted(tr("How it works:", "Onboarding")))
-        for line in (
-            tr("1.  Paste or drop one or more links on the Download page.", "Onboarding"),
-            tr("2.  Pick a quality, or leave it on the default.", "Onboarding"),
-            tr("3.  Click Download. Progress, pause and retry live on the Queue page.", "Onboarding"),
-            tr("Tip: press Ctrl+K for the command palette, or F1 for all shortcuts.", "Onboarding"),
-        ):
-            label = QLabel(line)
-            label.setWordWrap(True)
-            layout.addWidget(label)
-        layout.addSpacing(8)
+        layout.addWidget(_muted(tr("Paste or drop links on the Download page, then click Download. Press F1 for all shortcuts.", "Onboarding")))
         layout.addWidget(_header(tr("Setup check", "Onboarding")))
         self.setup_check_label = QLabel("")
         self.setup_check_label.setWordWrap(True)
@@ -3292,40 +3282,6 @@ class FirstRunWizard(QDialog):
         self.setup_check_label.setText("\n".join(
             ("\u2713  " if level == "ok" else "\u26a0  ") + text for level, text in rows
         ))
-
-    def _build_preferences_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(12)
-
-        layout.addWidget(_header(tr("How will you use it?", "Onboarding")))
-        layout.addWidget(_muted(tr(
-            "These set the defaults. Every download can still be adjusted "
-            "individually - nothing here is final.",
-            "Onboarding",
-        )))
-
-        layout.addWidget(QLabel(tr("Default download type:", "Onboarding")))
-        self.quality_combo = QComboBox()
-        self.quality_combo.addItem(tr("Video, best quality available", "Onboarding"), "video_best")
-        self.quality_combo.addItem(tr("Video, capped at 1080p", "Onboarding"), "video_1080")
-        self.quality_combo.addItem(tr("Audio only (MP3)", "Onboarding"), "audio")
-        layout.addWidget(self.quality_combo)
-
-        layout.addSpacing(12)
-        self.tray_check = QCheckBox(tr(
-            "Minimize to the system tray when I close the window", "Onboarding",
-        ))
-        self.tray_check.setChecked(True)
-        self.tray_check.setToolTip(tr(
-            "Downloads keep running in the background. Turn this off to make "
-            "the X button fully quit the app instead.",
-            "Onboarding",
-        ))
-        layout.addWidget(self.tray_check)
-
-        layout.addStretch(1)
-        return page
 
     # ------------------------------------------------------------------
     # Navigation
@@ -3376,18 +3332,11 @@ class FirstRunWizard(QDialog):
         persistence.validate_settings()."""
         result: dict = {
             "folder": self.folder_edit.text().strip() or str(Path.home() / "Downloads"),
-            "minimize_to_tray": self.tray_check.isChecked(),
+            "minimize_to_tray": True,
+            "media_type": "video",
+            "preferred_quality": "Best",
+            "make_default": self.default_check.isChecked(),    # acted on by main(); not a saved setting
         }
-        choice = self.quality_combo.currentData()
-        if choice == "audio":
-            result["media_type"] = "audio"
-            result["audio_format"] = "MP3"
-        elif choice == "video_1080":
-            result["media_type"] = "video"
-            result["preferred_quality"] = "1080p"
-        else:
-            result["media_type"] = "video"
-            result["preferred_quality"] = "Best"
         return result
 
 

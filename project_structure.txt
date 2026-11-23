@@ -44,6 +44,7 @@
 +-- packaging
 |   +-- build.spec
 |   +-- installer.iss
+|   +-- make_winget_manifest.py
 +-- src
 |   +-- core
 |   |   +-- base.py
@@ -51,6 +52,10 @@
 |   |   +-- glass.py
 |   |   +-- integration.py
 |   |   +-- associations.py
+|   |   +-- autostart.py
+|   |   +-- defaults.py
+|   |   +-- pairing.py
+|   |   +-- privacy.py
 |   |   +-- webconsole.py
 |   |   +-- ftp.py
 |   |   +-- metalink.py
@@ -70,6 +75,9 @@
 |   |   +-- grabber.py
 |   |   +-- kit.py
 |   |   +-- instance.py
+|   |   +-- hotkey.py
+|   |   +-- reach_dialogs.py
+|   |   +-- setup_dialog.py
 |   |   +-- lists.py
 |   |   +-- logins.py
 |   |   +-- main.py
@@ -80,7 +88,9 @@
 +-- tests
 |   +-- _testkit.py
 |   +-- test_accessibility.py
+|   +-- test_default_manager.py
 |   +-- test_direct_files.py
+|   +-- test_reach.py
 |   +-- test_integration.py
 |   +-- test_queue_and_storage.py
 |   +-- test_site_tools.py

@@ -57,7 +57,7 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesInstallIn64BitMode=x64compatible
-; Needed because of the .urls file association below.
+; Needed because of the file associations (.urls here, .torrent through the app's own setup).
 ChangesAssociations=yes
 
 [Languages]
@@ -66,6 +66,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; \
     GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "autostart"; Description: "Start with Windows (minimised to the tray, so browser downloads always work)"; \
+    GroupDescription: "Default download manager:"
 
 [Files]
 ; Main app bundle from PyInstaller (GUI exe, mdu-cli.exe and libraries).
@@ -98,6 +100,17 @@ Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.urls\DefaultIcon"; \
     ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"
 Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.urls\shell\open\command"; \
     ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+
+; Start with Windows: the same value the app's own "Make this my default" writes, so the two never disagree.
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
+    ValueType: string; ValueName: "MediaDownloaderUltra"; \
+    ValueData: """{app}\{#AppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: autostart
+; Everything the app's "Make this my default" adds (magnet links, .torrent files, mdu://) is removed on uninstall.
+Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.Url"; Flags: dontcreatekey uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\MediaDownloaderUltra.Torrent"; Flags: dontcreatekey uninsdeletekey
+Root: HKA; Subkey: "Software\MediaDownloaderUltra"; Flags: dontcreatekey uninsdeletekey
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueName: "MediaDownloaderUltra"; \
+    Flags: dontcreatekey uninsdeletevalue
 
 [Run]
 Filename: "{app}\{#AppExeName}"; \

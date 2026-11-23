@@ -4219,6 +4219,9 @@ class WindowBackend(ApiBackend):
             item_id = job.enqueue_with(self.manager(), auto_start=True)
             if item_id:
                 ids.append(item_id)
+        if ids and hasattr(self.w, "_show_notification"):
+            # One quiet toast per capture; it never raises the window or takes focus.
+            self.w._show_notification("Media Downloader Ultra", f"Added {len(ids)} download(s).", True)
         return ids
 
     def history(self, query: str, limit: int) -> List[dict]:
@@ -4236,17 +4239,33 @@ class ApiController:
         self.invoker = GuiInvoker(window)
         self.server: Optional[ApiServer] = None
         self.token = load_or_create_token(API_TOKEN_PATH)
+        from core.pairing import PairingBook
+        self.pairing = PairingBook()
+
+    def lan_wanted(self) -> bool:
+        return bool(self.window.settings.get("lan_enabled", False))
 
     def apply(self, enabled: bool, port: int) -> str:
-        """Start/stop to match the setting. Returns "" or an error message."""
+        """Start/stop to match the setting. Returns "" or an error message.
+
+        With ``lan_enabled`` the server listens on the network, but only for the addresses of this computer, and a
+        phone still needs a pairing code. Off by default."""
         if not enabled:
             self.stop()
             return ""
-        if self.server and self.server.running and self.server.port == port:
+        lan = self.lan_wanted()
+        host = "0.0.0.0" if lan else "127.0.0.1"
+        if self.server and self.server.running and self.server.port == port and self.server.host == host:
             return ""
         self.stop()
-        service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker)
-        server = ApiServer(service, port)
+        allowed = []
+        if lan:
+            import socket
+            from core.pairing import lan_addresses
+            allowed = lan_addresses() + [socket.gethostname().lower()]
+        service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
+                             allowed_hosts=allowed, pairing=self.pairing)
+        server = ApiServer(service, port, host)
         try:
             server.start()
         except OSError as exc:

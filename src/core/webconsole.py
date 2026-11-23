@@ -32,6 +32,7 @@ _SCRIPT = r"""
 'use strict';
 var $=function(id){return document.getElementById(id)};
 var token='';try{token=sessionStorage.getItem('mdu-token')||''}catch(e){}
+try{var pm=/[#&]t=([\w\-]+)/.exec(location.hash);if(pm){token=pm[1];sessionStorage.setItem('mdu-token',token);history.replaceState(null,'',location.pathname)}}catch(e){}
 var timer=null,filter='';
 function api(method,path,body){
   var o={method:method,headers:{'Authorization':'Bearer '+token}};
@@ -97,7 +98,7 @@ _BODY = """<main>
 <label for="tok">API token</label>
 <div class="row"><input id="tok" type="password" class="grow" autocomplete="off" required>
 <button class="primary" type="submit">Sign in</button></div>
-<p class="meta">The token is in the file named when the server started, or the MDU_API_TOKEN value. It stays in this tab only.</p>
+<p class="meta">The token is in the file named when the server started, or the MDU_API_TOKEN value. It stays in this tab only. On a phone, scan the QR code from the app instead.</p>
 <p id="loginmsg" class="err" role="alert"></p></form></section>
 <div id="app" class="hidden">
 <section class="card"><form id="addform"><label for="urls">Links (one per line: web pages, files, magnets, .torrent, Metalink, ftp)</label>

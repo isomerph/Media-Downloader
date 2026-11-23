@@ -1,0 +1,5 @@
+# Needed to run the test suite (on top of requirements.txt)
+py7zr
+pyftpdlib
+pyflakes
+segno

@@ -32,6 +32,30 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Default download manager, phase 5: finishing what was left
+- 🪄 First run is three screens: download folder (with the terms), make default, done. Download quality and tray behaviour are no longer asked; they keep their defaults and stay in Settings. If "make default" is ticked, the app does it right after the window closes and then shows what is left (the browser extension, which only you can install).
+- ⏪ **Help → Go back to the previous version…** restores the files the last update replaced. The current files are saved first as a new backup, so you can switch forward again the same way. A file that is in use is swapped at the next start.
+- ⌨️ **File → Hotkey to add the copied link…** (Windows): copy a link anywhere, press the key combination (for example Ctrl+Alt+D), and the link is queued with a small notification. The window does not open and does not take focus. Off by default; if another program owns the combination you are told instead of it silently failing.
+- Already there and unchanged: stable and beta update channels, daily update check, checksum verification and automatic rollback when an update fails halfway.
+- Not done: automatic rollback when a new version starts but misbehaves (the app cannot tell), and update signing. Unsigned installers still show SmartScreen's warning.
+
+### Default download manager, phase 4: trust and reach
+- 🔒 **File → Privacy and statistics** shows the privacy text, every browser-extension permission in plain words, and your download statistics counted on this computer. Nothing is sent anywhere. A test fails if an extension permission has no plain-words text or a broad permission becomes required.
+- 📱 **File → Send from phone**: with network access switched on, a QR code opens a page on your PC from your phone's camera. A paired phone can add links, watch the queue and pause or resume, and nothing else (no history, folders, settings or deleting). Codes last 30 days, live in memory only, and **Forget all devices** ends them at once. The code is in the link's `#` part, so it is never sent to a server.
+- 🌐 New setting `lan_enabled` (off by default): the app listens on the network only for this computer's own addresses, and every request still needs a token. Windows may ask to allow the firewall: choose private networks only. Needs the optional `segno` package for the QR code; without it the address is shown as text.
+- 🖥️ Headless server: `POST /v1/pair` (main token) makes a phone code and `DELETE /v1/pair` forgets all of them.
+- 🧪 Tests that talk to the extension no longer leave a sighting file in your real app data folder.
+- Not done: opt-in anonymous counts (there is no server to send them to, so nothing was built), and the phone page is plain HTTP, so it works on a home network and should not be exposed to the internet.
+
+### Default download manager, phase 3: effortless
+- ✅ **File → Make this my default download manager** shows a checklist (magnet links, mdu:// links, .torrent files, starts with Windows, browser connection, local connection, browser extension) and one **Make this my default** button that fixes every item the app is allowed to fix. The extension itself can only be installed by you; the dialog says so and opens its folder. It also opens automatically after the first run.
+- 🚀 **Start with Windows** (per user, no admin) starts the app minimised to the tray with `--background`: no window, no focus change. Starting at sign-in while a copy is already running does nothing.
+- 🔧 A quiet check 2.5 seconds after start repairs what is ours and stale (app moved or reinstalled: link handlers, start-with-Windows, browser connection) and reminds you at most once a day if something stopped working. It never takes back a type you gave to another program.
+- 🧩 The app now knows when the browser extension last connected, so the checklist can tell "installed" from "not seen yet".
+- 🔔 A quiet notification per download taken from the browser.
+- 📦 Installer: new "Start with Windows" task, and uninstall removes everything the app registered. `packaging/make_winget_manifest.py` writes the winget manifest files for a release (per-user, silent install).
+- Not done: a global paste-link hotkey (cannot be verified without Windows), auto-update channels with rollback, and a three-screen first run. Unsigned installers still show SmartScreen's warning.
+
 ### Default download manager, phase 2: faster and more reliable
 - 📶 A direct download now waits out a lost connection (sleep, Wi-Fi switch, router restart) instead of giving up after about 30 seconds. It keeps retrying with a growing pause for up to 15 minutes (`direct_patience`, in seconds), then fails with "No connection for N seconds" and can be resumed. Server errors still use the normal retry count, and Cancel and Pause stop it at once.
 - 🔗 When a signed download link expires in the middle of a big file (HTTP 401/403/404/410), the app reads the page the link came from again, takes the link with the same file name and carries on. It only continues if the new link is the same size, and tries at most 3 times. Needs the page address, which the browser extension sends.
