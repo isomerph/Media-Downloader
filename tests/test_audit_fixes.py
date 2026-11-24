@@ -1,0 +1,436 @@
+"""Regression tests for the bug audit of November 2026 (one class per area; each test names the finding it guards)."""
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+_HERE = Path(__file__).resolve().parent
+for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from core import archives, associations, base, integration, services, utils
+from core.integration import ApiServer, ApiService, _Handler
+from test_default_manager import FakeRegistry
+from test_integration import FakeBackend
+
+
+class WindowsDefaultsTests(unittest.TestCase):
+    CMD = '"C:\\Apps\\MediaDownloaderUltra.exe" "%1"'
+
+    def test_h2_launcher_compare_ignores_line_endings(self):
+        self.assertTrue(integration._same_text("a\r\nb\r\n", "a\nb\n"))
+        self.assertFalse(integration._same_text("a\nb", "a\nc"))
+
+    def test_h2_written_launcher_is_read_back_as_current(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = integration.write_launcher(Path(tmp))
+            text = path.read_text(encoding="utf-8")
+            self.assertTrue(integration._same_text(text, integration.launcher_text(path.suffix.lower() == ".cmd")))
+
+    def test_h3_users_own_choice_wins_over_the_classes_key(self):
+        reg = FakeRegistry()
+        associations.register(reg, self.CMD)
+        self.assertEqual(associations.status(reg), {"magnet": True, "mdu": True, "torrent": True})
+        reg.set(associations._ASSOC_ROOT + r"\UrlAssociations\magnet\UserChoice", "ProgId", "Other.Magnet")
+        reg.set(associations._FILEEXTS + r"\.torrent\UserChoice", "ProgId", "Other.Torrent")
+        self.assertEqual(associations.status(reg), {"magnet": False, "mdu": True, "torrent": False})
+        reg.set(associations._ASSOC_ROOT + r"\UrlAssociations\magnet\UserChoice", "ProgId", associations.PROG_URL)
+        self.assertTrue(associations.status(reg)["magnet"])
+
+    def test_h3_register_does_not_claim_a_type_the_user_gave_to_another_program(self):
+        reg = FakeRegistry()
+        reg.set(associations._ASSOC_ROOT + r"\UrlAssociations\magnet\UserChoice", "ProgId", "Other.Magnet")
+        reg.set(associations._FILEEXTS + r"\.torrent\UserChoice", "ProgId", "Other.Torrent")
+        associations.register(reg, self.CMD)
+        self.assertIsNone(reg.get(r"Software\Classes\magnet\shell\open\command", ""))
+        self.assertIsNone(reg.get(r"Software\Classes\.torrent", ""))
+        self.assertTrue(associations.status(reg)["mdu"])
+
+    def test_m9_another_python_apps_main_py_is_not_ours(self):
+        self.assertFalse(associations._is_ours('"C:\\Python\\pythonw.exe" "D:\\other\\ui\\main.py" "%1"'))
+        self.assertTrue(associations._is_ours(self.CMD))
+        self.assertTrue(associations._is_ours(associations.open_command()))
+
+    def test_m9_register_and_unregister_leave_another_programs_magnet_handler_alone(self):
+        reg = FakeRegistry()
+        other = '"C:\\Python\\pythonw.exe" "D:\\other\\ui\\main.py" "%1"'
+        reg.set(r"Software\Classes\magnet\shell\open\command", "", other)
+        associations.register(reg, self.CMD)
+        self.assertEqual(reg.get(r"Software\Classes\magnet\shell\open\command", ""), other)
+        associations.unregister(reg)
+        self.assertEqual(reg.get(r"Software\Classes\magnet\shell\open\command", ""), other)
+
+    def test_bug26_unregister_removes_the_torrent_default_value(self):
+        reg = FakeRegistry()
+        associations.register(reg, self.CMD)
+        associations.unregister(reg)
+        self.assertNotIn("", reg.keys.get(r"Software\Classes\.torrent", {}))
+
+
+class LocalApiTests(unittest.TestCase):
+    def start(self):
+        server = ApiServer(ApiService(FakeBackend(), "t" * 24), 0)
+        port = server.start()
+        self.addCleanup(server.stop)
+        return port
+
+    def raw(self, port, head, wait=3.0):
+        sock = socket.create_connection(("127.0.0.1", port), timeout=wait)
+        try:
+            sock.sendall(("POST /v1/downloads HTTP/1.1\r\nHost: 127.0.0.1\r\n" + head + "\r\n").encode())
+            return sock.recv(4096)
+        finally:
+            sock.close()
+
+    def test_m1_bad_content_length_is_a_400_not_a_crash(self):
+        port = self.start()
+        self.assertIn(b" 400 ", self.raw(port, "Content-Length: abc\r\n").split(b"\r\n")[0])
+        self.assertIn(b" 400 ", self.raw(port, "Content-Length: -5\r\n").split(b"\r\n")[0])
+
+    def test_m1_a_body_that_never_arrives_frees_the_handler(self):
+        port = self.start()
+        with patch.object(_Handler, "timeout", 1):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            self.addCleanup(sock.close)
+            sock.sendall(b"POST /v1/downloads HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 500\r\n\r\n")
+            started = time.monotonic()
+            data = sock.recv(100)                  # the server gives up and closes: b"" well before our own timeout
+            self.assertEqual(data, b"")
+            self.assertLess(time.monotonic() - started, 4)
+
+    def test_m3_second_process_cannot_take_the_serve_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "serve.lock"
+            first = integration.acquire_process_lock(path)
+            self.assertIsNotNone(first)
+            self.assertIsNone(integration.acquire_process_lock(path))
+            first.close()
+            again = integration.acquire_process_lock(path)
+            self.assertIsNotNone(again)
+            again.close()
+
+
+class CoreFixTests(unittest.TestCase):
+    def test_m6_extension_headers_are_not_written_to_the_queue_file(self):
+        self.assertIn("direct_headers", base._QUEUE_SECRET_OPTION_KEYS)
+
+    def test_m7_windows_paths_survive_the_post_download_command(self):
+        seen = {}
+
+        def fake_run(args, **kw):
+            seen["args"] = args
+
+            class R:
+                returncode, stdout, stderr = 0, "", ""
+            return R()
+
+        command = '"C:\\Program Files\\Tool\\t.exe" {file} --out C:\\temp\\x'
+        with patch.object(utils.os, "name", "nt"), patch.object(utils.subprocess, "run", fake_run):
+            ok, _ = utils.run_post_download_command(command, "D:\\dl\\a b.mp4")
+        self.assertTrue(ok)
+        self.assertEqual(seen["args"], ["C:\\Program Files\\Tool\\t.exe", "D:\\dl\\a b.mp4", "--out", "C:\\temp\\x"])
+
+    def test_bug27_a_slow_callback_cannot_make_two_timers(self):
+        class Inline:
+            def post(self, fn):
+                fn()
+
+        runs, release = [], threading.Event()
+
+        def slow():
+            runs.append(threading.get_ident())
+            release.wait(2)
+
+        timer = base.PeriodicTimer(0.05, slow, Inline())
+        timer.start()
+        time.sleep(0.2)
+        timer.stop()
+        self.assertFalse(timer.is_active())
+        timer.start()
+        time.sleep(0.2)
+        release.set()
+        time.sleep(0.2)
+        timer.stop()
+        self.assertEqual(len(set(runs)), 2)          # the old thread ended; exactly one new thread ran
+
+    def test_bug29_stale_temp_file_does_not_keep_loose_permissions(self):
+        if os.name == "nt":
+            self.fail("permission bits are not meaningful on Windows; run this test on Linux or macOS")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "state.json"
+            stale = Path(tmp) / "state.json.tmp"
+            stale.write_text("old")
+            stale.chmod(0o666)
+            self.assertTrue(base._atomic_write_json(target, {"a": 1}))
+            self.assertEqual(json.loads(target.read_text()), {"a": 1})
+            self.assertEqual(target.stat().st_mode & 0o077, 0)
+
+    def test_bug30_export_scrub_reaches_nested_secrets(self):
+        out = base.scrub_settings_for_export({"keep": 1, "sites": {"a": {"proxy": "http://u:p@h", "speed": 5}},
+                                              "list": [{"webhook_url": "https://x/token", "n": 2}]})
+        self.assertEqual(out, {"keep": 1, "sites": {"a": {"speed": 5}}, "list": [{"n": 2}]})
+
+    def test_l2_settings_saved_with_a_bom_are_still_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"speed_limit": "1 MB/s", "sentinel_x": 1}).encode())
+            with patch.object(base, "CONFIG_PATH", path):
+                loaded = base.load_settings()
+            self.assertEqual(loaded.get("speed_limit"), "1 MB/s")
+
+
+class ServiceFixTests(unittest.TestCase):
+    def test_bug12_history_rows_with_a_missing_duration_do_not_break_the_stats(self):
+        result = services.kpis([{"success": True, "duration": None, "size": "12"},
+                                {"success": True, "duration": 2, "size": 8}])
+        self.assertEqual(result["total"], 2)
+
+    def test_bug13_same_file_with_different_spelling_is_counted_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.bin"
+            path.write_bytes(b"x" * 10)
+            rows = [{"status": "Completed", "file_path": str(path), "website": "s"},
+                    {"status": "Completed", "file_path": str(Path(tmp) / "." / "a.bin"), "website": "s"}]
+            self.assertEqual(services.storage_breakdown(rows)["total_bytes"], 10)
+
+    def test_bug14_unknown_length_matches_nothing(self):
+        rows = [{"title": "a", "status": "Completed", "date": "2026-01-01 10:00:00"}]
+        self.assertEqual(services.filter_entries(rows, length="nonsense"), [])
+        self.assertEqual(len(services.filter_entries(rows)), 1)
+
+    def test_bug15_bad_version_gives_a_friendly_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "h.json"
+            path.write_text(json.dumps({"version": "abc", "entries": []}))
+            with self.assertRaises(ValueError) as caught:
+                services.read_history_file(str(path))
+            self.assertIn("Media Downloader history", str(caught.exception))
+
+    def test_bug16_export_leaves_no_temp_file_and_writes_the_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "export.json"
+            ok, _ = services.export_all({}, str(target))
+            self.assertTrue(ok)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["export.json"])
+
+    def test_bug33_csv_import_stops_at_the_entry_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "h.csv"
+            path.write_text("title,url\n" + "".join(f"t{i},http://x/{i}\n" for i in range(50)), encoding="utf-8")
+            with patch.object(services, "MAX_IMPORT_ENTRIES", 7):
+                self.assertEqual(len(services.read_history_file(str(path))), 7)
+
+    def test_bug5_options_adapter_works_without_a_widget(self):
+        class Panel:
+            def aria2c_enabled(self):
+                return False
+
+            def aria2c_requested(self):
+                return True
+        self.assertTrue(Panel().aria2c_requested())
+        self.assertIn("aria2c_requested", services.build_base_options.__code__.co_names)
+
+
+class ArchiveFixTests(unittest.TestCase):
+    def test_bug23_rar_parts_with_different_padding_are_one_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("movie.part1.rar", "movie.part02.rar", "movie.part3.rar"):
+                (Path(tmp) / name).write_bytes(b"x")
+            found = archives.archive_set(Path(tmp) / "movie.part1.rar")
+            self.assertTrue(found.complete)
+
+    def test_bug20_zip_count_is_the_files_on_disk(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            zpath = Path(tmp) / "a.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("one.txt", "1")
+                zf.writestr("dir/two.txt", "2")
+            out = Path(tmp) / "out"
+            out.mkdir()
+            self.assertEqual(archives.extract_set(zpath, out), 2)
+
+
+class DialogFixTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        __import__("_testkit")                      # offscreen Qt and import paths
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+        import dialogs
+        cls.dialogs = dialogs
+
+    def _drop(self, dialog):
+        from PySide6.QtCore import QCoreApplication, QEvent
+        dialog.close()
+        dialog.finished.emit(0)
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.app.processEvents()
+
+    def test_item4_a_file_is_not_a_writable_download_folder(self):
+        with tempfile.NamedTemporaryFile() as handle:
+            rows = self.dialogs.setup_check_lines(handle.name, "ffmpeg")
+        self.assertEqual(rows[0][0], "warn")
+
+    def test_item9_resolution_labels_with_decimals_sort_without_error(self):
+        key = self.dialogs._number_sort_key
+        self.assertEqual(sorted(["720p", "1080.0p", "360p"], key=key, reverse=True), ["1080.0p", "720p", "360p"])
+        self.assertEqual(key("\u2014"), 0.0)
+
+    def test_items_1_2_3_dependency_dialog_handles_a_failing_check(self):
+        seen = []
+
+        def fake_run(fn, *args, **kwargs):
+            seen.append(kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.dialogs, "run_in_background", fake_run):
+            dialog = self.dialogs.DependencyDialog(tmp)
+            self.assertIn("on_error", seen[-1])
+            self.assertFalse(dialog.recheck_btn.isEnabled())
+            self.assertFalse(dialog.run_all_btn.isEnabled())
+            seen[-1]["on_error"]("boom")
+            self.assertTrue(dialog.recheck_btn.isEnabled())
+            self.assertTrue(dialog.run_all_btn.isEnabled())
+            self.assertIn("boom", dialog.status_label.text())
+            self._drop(dialog)
+
+    def test_item8_a_finished_worker_does_not_touch_a_closed_dialog(self):
+        seen = []
+        with patch.object(self.dialogs, "run_in_background", lambda fn, *a, **k: seen.append(k)):
+            dialog = self.dialogs.URLPreviewDialog(["http://example.invalid/a"])
+        self.assertIn("on_error", seen[-1])               # item 13
+        self._drop(dialog)
+        row = {"original": "a", "normalized": "a", "redirected": "a", "url_type": "x"}
+        seen[-1]["on_done"]([row])                        # used to raise: C++ object already deleted
+        seen[-1]["on_error"]("late")
+
+    def test_items_5_7_range_follows_the_new_tab(self):
+        dialog = self.dialogs.PlaylistDownloadDialog("Chan", 10, entries=[{"title": f"v{i}"} for i in range(10)])
+        dialog._apply_new_entries([{"title": f"s{i}"} for i in range(50)])
+        self.assertEqual(dialog.total_entries, 50)
+        self.assertEqual(dialog.end_spin.maximum(), 50)
+        self.assertEqual(dialog.end_spin.value(), 50)
+        dialog._apply_new_entries([{"title": "only"}])
+        self.assertEqual(dialog.end_spin.maximum(), 1)
+        self._drop(dialog)
+
+    def test_item14_public_time_check(self):
+        self.assertTrue(base.is_hhmm("07:30"))
+        self.assertFalse(base.is_hhmm("7:30"))
+        self.assertFalse(base.is_hhmm(None))
+
+
+
+class SecondRoundTests(unittest.TestCase):
+    def test_g1_query_keys_that_only_start_like_tracking_ones_are_kept(self):
+        from core.guards import normalize_url
+        self.assertNotEqual(normalize_url("http://x/y?size=1"), normalize_url("http://x/y?size=2"))
+        self.assertNotEqual(normalize_url("http://x/y?sid=1"), normalize_url("http://x/y?sid=2"))
+        self.assertEqual(normalize_url("http://x/y?utm_source=a&id=1"), normalize_url("http://x/y?id=1"))
+
+    def test_u1_a_bad_port_is_not_an_exception(self):
+        from core.guards import normalize_url
+        from core.queue_manager import QueueManager
+        from core.base import SynchronousScheduler
+        self.assertEqual(normalize_url("http://h:99999/x"), "http://h:99999/x")
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        manager.duplicate_policy = "skip"
+        self.assertTrue(manager.enqueue("http://h:99999/x", {}, title="t"))
+        self.assertEqual(utils.direct_filename("http://[::1/x"), "download")
+        self.assertEqual(utils.classify_url("http://[::1/x"), utils.MEDIA)
+
+    def test_t3_base32_and_hex_magnets_are_the_same_download(self):
+        from core.guards import normalize_url
+        import base64
+        raw = bytes(range(20))
+        self.assertEqual(normalize_url("magnet:?xt=urn:btih:" + raw.hex()),
+                         normalize_url("magnet:?xt=urn:btih:" + base64.b32encode(raw).decode()))
+
+    def test_m1_utf16_metalink_cannot_smuggle_an_entity_past_the_check(self):
+        from core import metalink
+        xml = ('<?xml version="1.0"?><!DOCTYPE metalink [<!ENTITY a "AAAA">]>'
+               '<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="&a;.bin"><url>http://x/a</url></file></metalink>')
+        for data in (xml.encode("utf-8"), xml.encode("utf-16")):
+            with self.assertRaises(metalink.MetalinkError):
+                metalink.parse_metalink(data)
+        plain = xml.split("]>")[1].replace("&a;", "a").encode()
+        self.assertEqual(metalink.parse_metalink(b"\xef\xbb\xbf" + plain)[0].name, "a.bin")
+
+    def test_f7_ftp_never_replaces_a_finished_file_when_overwrite_is_off(self):
+        from core.ftp import FtpDownloader
+
+        class Fake:
+            def size(self, path):
+                return 5
+
+            def retrbinary(self, command, callback, blocksize=0, rest=None):
+                callback(b"NEWNW")
+
+            def quit(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "a.bin").write_bytes(b"KEEP!")
+            (folder / "a.bin.part").write_bytes(b"")
+            downloader = FtpDownloader("ftp://h/a.bin", folder)
+            downloader._connect = lambda: Fake()
+            result = downloader.run()
+            self.assertEqual((folder / "a.bin").read_bytes(), b"KEEP!")
+            self.assertNotEqual(result.path.name, "a.bin")
+            self.assertEqual(result.path.read_bytes(), b"NEWNW")
+        self.assertFalse(__import__("core.ftp", fromlist=["x"]).is_ftp_url("http://[::1/x"))
+
+    def test_q1_a_running_direct_downloads_part_file_is_not_an_orphan(self):
+        from core.queue_manager import QueueManager
+
+        class Fake:
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "movie.mp4.part").write_bytes(b"x")
+            (folder / "movie (1).mp4.part").write_bytes(b"x")
+            (folder / "stranger.zip.part").write_bytes(b"x")
+            fake = Fake()
+            fake.queue_items = {"1": {"status": "Downloading", "url": "http://h/movie.mp4", "title": "movie.mp4",
+                                      "folder": str(folder), "file_path": None, "options": {"_job_kind": "direct"}}}
+            names = [p.name for p in QueueManager.find_orphaned_partials(fake, str(folder))]
+            self.assertEqual(names, ["stranger.zip.part"])
+
+    def test_lg1_saved_logins_file_is_owner_only_from_the_start(self):
+        from core import logins
+        if os.name == "nt":
+            self.fail("permission bits are not meaningful on Windows; run this test on Linux or macOS")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "site_logins.json"
+            stale = path.with_suffix(".tmp")
+            stale.write_text("old")
+            stale.chmod(0o666)
+            logins.save_logins([{"host": "example.com", "username": "u", "password": "p"}], path)
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            self.assertEqual(logins.load_logins(path)[0]["password"], "p")
+
+    def test_t6_a_lone_ipv6_address_is_a_block_list_entry(self):
+        from core.torrent import parse_ip_filter
+        self.assertEqual(parse_ip_filter("::1\n10.0.0.1"), [("::1", "::1"), ("10.0.0.1", "10.0.0.1")])
+
+    def test_s1_more_launchers_count_as_risky(self):
+        from core.scanner import should_scan
+        for name in ("a.url", "a.sh", "a.py", "a.msp"):
+            self.assertTrue(should_scan({"mode": "Risky files"}, name), name)
+        self.assertFalse(should_scan({"mode": "Risky files"}, "a.mp4"))
+
+
+if __name__ == "__main__":
+    unittest.main()

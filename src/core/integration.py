@@ -423,15 +423,31 @@ class ApiService:
 class _Handler(BaseHTTPRequestHandler):
     service: ApiService = None  # set per server
     protocol_version = "HTTP/1.1"
+    timeout = 15          # seconds an idle connection may hold a handler (a body that never arrives, a stalled client)
 
     def log_message(self, *args):  # silence the default stderr access log
         pass
 
     def _run(self, method: str) -> None:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            return self._send(400, {"error": "Bad Content-Length"})
+        if length < 0:
+            self.close_connection = True
+            return self._send(400, {"error": "Bad Content-Length"})
         if length > MAX_BODY:
+            self.close_connection = True
             return self._send(413, {"error": "Body too large"})
-        body = self.rfile.read(length) if length else b""
+        try:
+            body = self.rfile.read(length) if length else b""
+        except OSError:                       # timed out or the client went away mid-body
+            self.close_connection = True
+            return
+        if len(body) < length:
+            self.close_connection = True
+            return self._send(400, {"error": "Incomplete body"})
         headers = {k.lower(): v for k, v in self.headers.items()}
         status, payload = self.service.handle(method, self.path, headers, body)
         self._send(status, payload)
@@ -851,12 +867,17 @@ def launcher_text(windows: Optional[bool] = None) -> str:
     return "#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in cmd) + "\n"
 
 
+def _same_text(a: str, b: str) -> bool:
+    """Equal apart from line endings (Windows turns \\n into \\r\\n on write and back on read)."""
+    return a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+
+
 def write_launcher(directory: Path) -> Path:
     """A tiny .cmd (Windows) / shell script that starts the host; browsers need a single executable path."""
     directory.mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32":
         path = directory / "mdu_native_host.cmd"
-        path.write_text(launcher_text(True), encoding="utf-8")
+        path.write_text(launcher_text(True), encoding="utf-8", newline="")
     else:
         path = directory / "mdu_native_host.sh"
         path.write_text(launcher_text(False), encoding="utf-8")
@@ -879,8 +900,8 @@ def host_status(reg=None) -> Dict[str, bool]:
         try:
             if manifest_path and Path(manifest_path).is_file():
                 launcher = Path(json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("path", ""))
-                ok = launcher.is_file() and launcher.read_text(encoding="utf-8") == launcher_text(
-                    launcher.suffix.lower() == ".cmd")
+                ok = launcher.is_file() and _same_text(
+                    launcher.read_text(encoding="utf-8"), launcher_text(launcher.suffix.lower() == ".cmd"))
         except (OSError, ValueError):
             ok = False
         out[browser] = ok
@@ -1246,6 +1267,26 @@ def cli_main(argv: list) -> int:
     return exit_code(failures, bool(timed_out))
 
 
+def acquire_process_lock(path: Path):
+    """Hold an exclusive OS lock on ``path`` for the life of the process. Returns the open file (keep it
+    referenced) or None when another process holds it. The OS drops the lock if the process dies, so a crash
+    never leaves a stale lock behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a+b")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
@@ -1287,6 +1328,12 @@ def serve_main(argv: list) -> int:
         print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
         return 2
     token = token or load_or_create_token(default_token_path())
+    from core.base import APP_DATA_DIR
+    instance_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
+    if instance_lock is None:
+        print("mdu: another headless server is already running with this data folder", file=sys.stderr)
+        core.shutdown()
+        return 3
     server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call, allowed_hosts=allowed_hosts),
                        args.port, args.host)
     port = server.start()

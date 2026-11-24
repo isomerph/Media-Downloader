@@ -3101,6 +3101,19 @@ class QueueManager :
                     except (OSError, ValueError):
                         pass
 
+            # A direct download writes "<name>.part" before it has any recorded file_path; while it is still
+            # active, that file is not an orphan, whatever number was added to the name.
+            if (item.get("options") or {}).get("_job_kind") == "direct" and item.get("status") not in (
+                    "Done", "Failed", "Canceled"):
+                name = str((item.get("options") or {}).get("direct_filename") or item.get("title") or "")
+                stem = Path(name).stem
+                where = Path(item.get("folder") or folder_path)
+                if stem:
+                    try:
+                        for match in where.glob(glob.escape(stem) + "*.part"):
+                            owned.add(str(match.resolve()))
+                    except (OSError, ValueError):
+                        pass
             # Outtmpl-based ownership: expand the pattern, match siblings.
             outtmpl = (item.get("options") or {}).get("outtmpl")
             if isinstance(outtmpl, dict):
@@ -4552,6 +4565,7 @@ class SettingsPanel:
     def max_request_interval_ms(self): return self._int("max_request_interval_ms")
     def concurrent_fragment_downloads(self): return self._int("concurrent_fragment_downloads", 1) or 1
     def aria2c_enabled(self): return self._flag("aria2c_enabled")
+    def aria2c_requested(self): return self._flag("aria2c_enabled")
     def aria2c_connections(self): return self._int("aria2c_connections", 8) or 8
     def download_archive_enabled(self): return self._flag("download_archive_enabled")
     def download_archive_path(self): return self._text("download_archive_path")

@@ -75,11 +75,10 @@ def archive_set(path) -> ArchiveSet:
     m = _PART_RAR.match(name)
     if m:
         base = m.group("base").lower()
-        width = len(m.group("n"))
         found = {}
         for p in _siblings(folder):
             pm = _PART_RAR.match(p.name)
-            if pm and pm.group("base").lower() == base and len(pm.group("n")) == width:
+            if pm and pm.group("base").lower() == base:
                 found[int(pm.group("n"))] = p
         gap = _consecutive(list(found), 1)
         first = found.get(1)
@@ -234,7 +233,7 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
             raise ArchiveError(str(error)) from error
         except zipfile.BadZipFile as error:
             raise ArchiveError(str(error)) from error
-        return sum(1 for i in zf.infolist() if not i.is_dir())
+    return _check_tree(target)
 
 
 def _extract_tar(path: Path, target: Path) -> int:
@@ -303,10 +302,8 @@ def _classify_tool_failure(out: str) -> ArchiveError:
 def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: Optional[str],
                   unrar: Optional[str]) -> int:
     if seven:
-        args = [seven, "x", "-y", "-bd", f"-o{target}", f"-p{password}" if password else "-p-", "--", str(first)]
-        # -p- is not accepted everywhere; an empty -p would prompt, so only pass it with a password
-        if not password:
-            args = [seven, "x", "-y", "-bd", f"-o{target}", "--", str(first)]
+        # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
+        args = [seven, "x", "-y", "-bd", f"-o{target}"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
     elif unrar and first.suffix.lower() == ".rar":
         args = [unrar, "x", "-y", "-idq", f"-p{password}" if password else "-p-", str(first), str(target) + os.sep]
     else:

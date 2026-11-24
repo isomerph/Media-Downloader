@@ -46,7 +46,10 @@ function signOut(msg){token='';try{sessionStorage.removeItem('mdu-token')}catch(
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 function fmtBytes(n){if(!n&&n!==0)return '';var u=['B','KB','MB','GB','TB'],i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]}
 function fmtEta(s){if(!s&&s!==0)return '';s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+(m?m+'m ':'')+(s%60)+'s'}
-function act(path,method){return function(){api(method||'POST',path).then(refresh).catch(showErr)}}
+var limited=false,LIMIT='This phone can pause, resume and retry. Cancel and remove are done on the computer.';
+function act(path,method){return function(){api(method||'POST',path).then(refresh).catch(function(e){
+  if(/device may only/i.test(e.message)){limited=true;refresh()}
+  else showErr(e)})}}
 function showErr(e){if(e.message!=='auth')$('msg').textContent=e.message}
 function render(items){
   var box=$('list');box.textContent='';
@@ -65,14 +68,16 @@ function render(items){
     if(st==='Downloading'||st==='Queued')btn('Pause','/downloads/'+id+'/pause');
     if(st==='Paused')btn('Resume','/downloads/'+id+'/resume');
     if(st==='Failed'||st==='Canceled')btn('Retry','/downloads/'+id+'/retry');
-    if(st==='Downloading'||st==='Queued'||st==='Paused')btn('Cancel','/downloads/'+id+'/cancel');
-    btn('Remove','/downloads/'+id,'DELETE');
+    if(!limited){
+      if(st==='Downloading'||st==='Queued'||st==='Paused')btn('Cancel','/downloads/'+id+'/cancel');
+      btn('Remove','/downloads/'+id,'DELETE');
+    }
     row.appendChild(acts);box.appendChild(row);
   });
 }
 function refresh(){
   return Promise.all([api('GET','/downloads'),api('GET','/status')]).then(function(r){
-    $('msg').textContent='';render(r[0].items||[]);
+    $('msg').textContent=limited?LIMIT:'';render(r[0].items||[]);
     var c=r[1].counts||{},parts=[];Object.keys(c).forEach(function(k){if(c[k])parts.push(k+' '+c[k])});
     $('status').textContent=(r[1].paused?'Queue paused. ':'')+(parts.join(' · ')||'Queue is empty');
   }).catch(showErr);

@@ -795,7 +795,11 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
     import shlex
 
     try:
-        args = shlex.split(command)
+        if os.name == "nt":
+            # POSIX splitting would eat the backslashes of C:\\paths; keep them and drop only the quotes.
+            args = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] == '"' else a for a in shlex.split(command, posix=False)]
+        else:
+            args = shlex.split(command)
     except ValueError as e:
         return False, f"Couldn't parse command: {e}"
     if not args:
@@ -4937,7 +4941,10 @@ def file_extension(url: str) -> str:
 
 
 def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None) -> str:
-    parsed = urlparse(url.strip())
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return MEDIA
     if parsed.scheme.lower() in ("ftp", "ftps"):
         # yt-dlp has no FTP support: any file address goes to the direct engine (a folder address does not)
         return DIRECT if parsed.hostname and parsed.path and not parsed.path.endswith("/") else MEDIA
@@ -5145,8 +5152,12 @@ def check_link_smart(url: str, cookie_opts=None) -> dict:
 
 
 def direct_filename(url: str) -> str:
-    name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
-    return name or urlparse(url).netloc or "download"
+    try:
+        parsed = urlparse(url)
+    except ValueError:                       # e.g. an unclosed IPv6 bracket
+        return "download"
+    name = unquote(parsed.path.rsplit("/", 1)[-1])
+    return name or parsed.netloc or "download"
 
 
 # ============================================================================

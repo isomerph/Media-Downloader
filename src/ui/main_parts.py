@@ -1064,7 +1064,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
     def _open_default_setup(self) -> None:
         from setup_dialog import DefaultSetupDialog
         from core.base import save_settings
-        dialog = DefaultSetupDialog(self.settings, save_settings, self, on_changed=self._refresh_associations_safe)
+        dialog = DefaultSetupDialog(self.settings, save_settings, self, on_changed=self._after_default_setup)
         dialog.exec()
 
     def _apply_global_hotkey(self) -> str:
@@ -1125,27 +1125,40 @@ class DownloaderWindowParts(UpdateCheckMixin):
             return []
         return WindowBackend(self).add_urls(urls, None)
 
+    def _after_default_setup(self) -> None:
+        """The setup turned the local API on in the settings; make the checkbox (and so the server) follow,
+        otherwise the next settings save would read the old checkbox and turn it off again."""
+        if self.settings.get("api_enabled") and not self.api_check.isChecked():
+            self.api_check.setChecked(True)
+        self._refresh_associations_safe()
+
     def _make_default_after_wizard(self) -> None:
         """The user ticked "make default" in the first-run wizard: do it, then show what is left (the extension)."""
         from core import defaults
         from core.base import APP_DATA_DIR, save_settings
         errors = defaults.apply_fixes(self.settings, APP_DATA_DIR)
         save_settings(self.settings)
-        self._refresh_associations_safe()
+        self._after_default_setup()
         if errors:
             self.log("Default setup: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
         self._open_default_setup()
 
     def _set_lan_access(self, enabled: bool) -> str:
-        """Switch network access for paired phones on or off. Returns an error text or ''."""
+        """Switch network access for paired phones on or off. Returns an error text or ''.
+        The setting is only kept when the server accepted it."""
         from core.base import save_settings
+        previous = bool(self.settings.get("lan_enabled", False))
         self.settings["lan_enabled"] = bool(enabled)
-        save_settings(self.settings)
         port = int(self.settings.get("api_port", 8765) or 8765)
         if enabled and not self.api_check.isChecked():
             self.api_check.setChecked(True)          # toggling starts the server with the new setting
-            return ""
-        return self._api_controller().apply(self.api_check.isChecked(), port)
+            error = "" if self.api_check.isChecked() else tr("The local API could not start.", "MainWindow")
+        else:
+            error = self._api_controller().apply(self.api_check.isChecked(), port)
+        if error:
+            self.settings["lan_enabled"] = previous
+        save_settings(self.settings)
+        return error
 
     def _open_pairing(self) -> None:
         from reach_dialogs import PairDialog

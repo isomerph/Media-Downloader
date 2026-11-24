@@ -253,6 +253,7 @@ BROWSER_LOGIN_QUICK_SITES = {
 # old single-shot COOKIE_SOURCE_OPTIONS, minus "None" (a profile is
 # always *something*; "no cookies" is expressed by not picking a profile).
 COOKIE_PROFILE_SOURCE_OPTIONS = ["Cookies file...", "Chrome", "Firefox", "Edge", "Brave", "Safari"]
+COOKIE_PROFILE_FILE_OPTION = COOKIE_PROFILE_SOURCE_OPTIONS[0]      # the one entry that means "a cookies.txt file"
 COOKIE_PROFILE_BROWSER_MAP = {
     "Chrome": "chrome", "Firefox": "firefox", "Edge": "edge", "Brave": "brave", "Safari": "safari",
 }
@@ -1141,10 +1142,12 @@ class PeriodicTimer:
         self._thread: "threading.Thread | None" = None
 
     def start(self) -> None:
-        if self._thread and self._thread.is_alive():
+        if self._thread and self._thread.is_alive() and not self._stop.is_set():
             return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
+        # Each run gets its own stop event, so a thread that outlived a stop() (its callback was still
+        # running when the join timed out) can never be revived by a later start().
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, args=(self._stop,), daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -1154,10 +1157,11 @@ class PeriodicTimer:
             # synchronous scheduler; a thread cannot join itself.
             if self._thread is not threading.current_thread():
                 self._thread.join(timeout=1.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
 
     def is_active(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return self._thread is not None and self._thread.is_alive() and not self._stop.is_set()
 
     # camelCase alias for callers that follow Qt naming (queue_manager.py
     # uses `isActive()`; the rest of the code uses snake_case). Keeping
@@ -1171,8 +1175,8 @@ class PeriodicTimer:
     def deleteLater(self) -> None:  # noqa: N802
         self.stop()
 
-    def _loop(self) -> None:
-        while not self._stop.wait(self._interval):
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.wait(self._interval):
             try:
                 self._scheduler.post(self._fn)
             except Exception:  # noqa: BLE001
@@ -1403,6 +1407,11 @@ def repair_lazy_imports() -> int:
 # ============================================================================
 
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
+def is_hhmm(text) -> bool:
+    """True for a 24-hour ``HH:MM`` time such as ``07:30``."""
+    return isinstance(text, str) and bool(_HHMM_RE.match(text.strip()))
 
 
 def _parse_hhmm(text: str) -> Optional[dtime]:
@@ -1919,6 +1928,8 @@ _QUEUE_SECRET_OPTION_KEYS = frozenset({
     "videopassword", "twofactor", "http_headers",
     # A cookie handed over by the browser extension for one download: kept in memory, never written to disk.
     "direct_cookie_header",
+    # Referer and User-Agent from the extension: the page address can carry session ids, so keep it off disk too.
+    "direct_headers",
     # V1: options a raw yt-dlp flag can set that also carry credentials.
     "ap_username", "ap_password", "ap_mso",
     "client_certificate", "client_certificate_key", "client_certificate_password",
@@ -2015,17 +2026,18 @@ def scrub_settings_for_export(settings: dict) -> dict:
     credentials and paths preserved. Comprehensive export is for
     sharing or archiving, so it strips both categories.
     """
-    out = dict(settings or {})
-    for key in _DOWNLOAD_SETTINGS_SECRET_KEYS | _EXPORT_STRIP_EXTRA_KEYS:
-        out.pop(key, None)
-    panel = out.get("panel")
-    if isinstance(panel, dict):
-        out["panel"] = {
-            k: v for k, v in panel.items()
-            if k not in _DOWNLOAD_SETTINGS_SECRET_KEYS
-            and k not in _EXPORT_STRIP_EXTRA_KEYS
-        }
-    return out
+    drop = _DOWNLOAD_SETTINGS_SECRET_KEYS | _EXPORT_STRIP_EXTRA_KEYS
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items() if k not in drop}
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    return clean(dict(settings or {}))
+
+
 # ======================================================================
 # Atomic JSON I/O
 # ======================================================================
@@ -2061,6 +2073,10 @@ def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
         logger.error(f"Could not create state directory {path.parent}: {e}")
         return False
 
+    try:
+        tmp.unlink()          # a stale temp file from a crash would keep its old (maybe wider) permissions
+    except OSError:
+        pass
     try:
         # BUG-32: create the temp file owner-only from the start instead of
         # relying on the chmod after the replace.
@@ -2380,7 +2396,7 @@ def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
     if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():
         return None
     try:
-        with open(json_path, "r", encoding="utf-8") as f:
+        with open(json_path, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         data = None
@@ -2519,7 +2535,7 @@ def append_history(entry: dict) -> bool:
 
 def load_ignored_urls() -> list:
     try:
-        with open(IGNORED_URLS_PATH, "r", encoding="utf-8") as f:
+        with open(IGNORED_URLS_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         return [u for u in data if isinstance(u, str)] if isinstance(data, list) else []
     except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -2532,7 +2548,7 @@ def save_ignored_urls(urls: list) -> bool:
 
 def load_url_rules() -> dict:
     try:
-        with open(URL_RULES_PATH, "r", encoding="utf-8") as file:
+        with open(URL_RULES_PATH, "r", encoding="utf-8-sig") as file:
             data = json.load(file)
         if not isinstance(data, dict):
             return {"allowlist": [], "blocklist": []}
@@ -2870,7 +2886,7 @@ def normalize_cookie_profile(profile: Any) -> Optional[dict]:
 
 def load_cookie_profiles() -> list:
     try:
-        with open(COOKIE_PROFILES_PATH, "r", encoding="utf-8") as f:
+        with open(COOKIE_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
@@ -2922,7 +2938,7 @@ def normalize_download_profile(profile: Any) -> Optional[dict]:
 
 def load_download_profiles() -> list:
     try:
-        with open(DOWNLOAD_PROFILES_PATH, "r", encoding="utf-8") as f:
+        with open(DOWNLOAD_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
@@ -2962,7 +2978,7 @@ def get_default_stats() -> dict:
 
 def load_stats() -> dict:
     try:
-        with open(STATS_PATH, "r", encoding="utf-8") as f:
+        with open(STATS_PATH, "r", encoding="utf-8-sig") as f:
             raw = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return get_default_stats()
@@ -3149,7 +3165,7 @@ def migrate_settings(raw: dict) -> dict:
 
 def load_settings() -> dict:
     try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
             raw = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
@@ -3837,7 +3853,7 @@ def normalize_subscriptions(raw) -> List[dict]:
 def load_subscriptions() -> List[dict]:
     import json
     try:
-        with open(SUBSCRIPTIONS_PATH, "r", encoding="utf-8") as handle:
+        with open(SUBSCRIPTIONS_PATH, "r", encoding="utf-8-sig") as handle:
             return normalize_subscriptions(json.load(handle))
     except (OSError, ValueError):
         return []
@@ -4030,7 +4046,7 @@ def load_site_profiles() -> dict:
     yields {} rather than raising, so a hand-edited or truncated file
     can't prevent the app from starting."""
     try:
-        with open(SITE_PROFILES_PATH, "r", encoding="utf-8") as f:
+        with open(SITE_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}

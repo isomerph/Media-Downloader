@@ -1488,6 +1488,10 @@ class OptionsPanel(QGroupBox):
     def aria2c_enabled(self) -> bool:
         return self._aria2c_available and self.aria2c_enabled_check.isChecked()
 
+    def aria2c_requested(self) -> bool:
+        """The box is ticked, whether or not the aria2c binary was found."""
+        return self.aria2c_enabled_check.isChecked()
+
     def max_size_mb(self) -> int:
         """Item 1: user's max download size in MB, or 0 for no cap."""
         return self.max_size_spin.value()

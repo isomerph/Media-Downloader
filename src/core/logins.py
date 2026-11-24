@@ -115,11 +115,13 @@ def save_logins(logins: List[dict], path=None) -> None:
     with _lock:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         try:
-            os.chmod(tmp, 0o600)
+            tmp.unlink()                      # a stale file would keep its old, maybe wider, permissions
         except OSError:
             pass
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2))
         os.replace(tmp, target)
 
 

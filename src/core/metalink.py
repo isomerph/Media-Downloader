@@ -28,7 +28,10 @@ class MetalinkFile:
 
 
 def is_metalink_url(url: str) -> bool:
-    path = urlsplit((url or "").strip()).path.lower()
+    try:
+        path = urlsplit((url or "").strip()).path.lower()
+    except ValueError:
+        return False
     return path.endswith((".meta4", ".metalink"))
 
 
@@ -53,6 +56,11 @@ def parse_metalink(data) -> List[MetalinkFile]:
     raw = data if isinstance(data, bytes) else str(data).encode("utf-8")
     if len(raw) > MAX_BYTES:
         raise MetalinkError("The Metalink file is too large.")
+    try:
+        # Only UTF-8: in UTF-16 the byte checks below cannot see "<!ENTITY", but the XML parser still reads it.
+        raw = raw.decode("utf-8-sig").encode("utf-8")
+    except UnicodeDecodeError:
+        raise MetalinkError("The Metalink file must be UTF-8 text.") from None
     if b"<!doctype" in raw[:65536].lower() or b"<!entity" in raw.lower():
         raise MetalinkError("The Metalink file uses features that are not allowed.")
     try:

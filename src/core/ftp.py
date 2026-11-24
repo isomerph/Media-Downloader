@@ -24,13 +24,20 @@ BLOCK = 64 * 1024
 
 
 def is_ftp_url(url: str) -> bool:
-    return urlsplit((url or "").strip()).scheme.lower() in FTP_SCHEMES
+    try:
+        return urlsplit((url or "").strip()).scheme.lower() in FTP_SCHEMES
+    except ValueError:
+        return False
 
 
 def split_ftp_url(url: str) -> dict:
     """host, port, path, file name and the login for an ftp(s) address."""
     from core.logins import login_for, strip_url_credentials
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError as exc:
+        raise DownloadError(f"Not a valid FTP address: {exc}") from None
     if parts.scheme.lower() not in FTP_SCHEMES or not parts.hostname:
         raise DownloadError("Not an FTP address")
     path = unquote(parts.path or "")
@@ -39,7 +46,7 @@ def split_ftp_url(url: str) -> dict:
         raise DownloadError("This FTP address is a folder, not a file")
     login = login_for(url)
     user, password = login if login else ("anonymous", "anonymous@")
-    return {"tls": parts.scheme.lower() == "ftps", "host": parts.hostname, "port": parts.port or 21,
+    return {"tls": parts.scheme.lower() == "ftps", "host": parts.hostname, "port": port or 21,
             "path": path, "name": safe_filename(name), "user": user, "password": password,
             "clean": strip_url_credentials(url)}
 
@@ -115,7 +122,8 @@ class FtpDownloader:
         final = self.folder / self.filename
         # A part file from an earlier run of this same name is resumed; otherwise a taken name gets a number.
         part = final.with_name(final.name + PART_SUFFIX)
-        if final.exists() and not self.overwrite and not part.exists():
+        if final.exists() and not self.overwrite:
+            # A finished file of this name is never replaced (a stale .part beside it must not decide that).
             final = unique_path(final)
             part = final.with_name(final.name + PART_SUFFIX)
         started = time.monotonic()

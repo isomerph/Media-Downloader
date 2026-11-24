@@ -4541,6 +4541,18 @@ def _cli_main(argv: list) -> int:
     return cli_main(argv)
 
 
+def _unregister_defaults() -> int:
+    """Run by the uninstaller: take back everything the app wrote for default-app handling, the autostart entry
+    and the browser hand-off registration. Best effort; never opens a window."""
+    from core import associations, autostart, integration
+    for step in (associations.unregister, lambda: autostart.set_enabled(False), integration.uninstall):
+        try:
+            step()
+        except Exception:  # noqa: BLE001 - one failing step must not stop the others
+            pass
+    return 0
+
+
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.
     _argv = [a for a in sys.argv[1:] if a]
@@ -4549,6 +4561,8 @@ def main() -> None:
         or any(a in ("--url", "--urls-file", "--dry-run") for a in _argv)
     ):
         sys.exit(_cli_main(_argv))
+    if "--unregister-defaults" in _argv:
+        sys.exit(_unregister_defaults())
 
     # get_app_install_dir, not get_base_path: a pending update from
     # last run is staged next to the *executable*, not in the

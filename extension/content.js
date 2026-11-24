@@ -44,6 +44,14 @@
   }
   addEventListener("scroll", scan, { passive: true });
   addEventListener("resize", scan);
-  new MutationObserver(() => scan()).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, 1500);
+  // Pages with video change constantly: scan at most once per 400 ms, and only look again on a timer
+  // while there is a video button to keep in place.
+  let pending = false;
+  function scanSoon() {
+    if (pending) return;
+    pending = true;
+    setTimeout(() => { pending = false; scan(); }, 400);
+  }
+  new MutationObserver(scanSoon).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(() => { if (tracked.size) scan(); }, 2000);
 })();

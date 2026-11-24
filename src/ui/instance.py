@@ -41,14 +41,18 @@ class InstanceServer(QObject):
             sock.disconnected.connect(sock.deleteLater)
 
     def _read(self, sock: QLocalSocket) -> None:
-        data = bytes(sock.readAll())
+        # A message can arrive in several pieces: keep what came and parse once it is complete JSON.
+        data = bytes(sock.property("mdu_buffer") or b"") + bytes(sock.readAll())
         if len(data) > MAX_MESSAGE:
             sock.disconnectFromServer()
             return
         try:
             args = json.loads(data.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except UnicodeDecodeError:
             args = None
+        except ValueError:
+            sock.setProperty("mdu_buffer", data)       # probably unfinished; wait for the rest
+            return
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
             sock.write(b"ok")                     # answer first: the handler may open a dialog and block for a while
             sock.flush()                          # the sender closes the connection once it has read the answer

@@ -17,7 +17,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 GB = 1024 ** 3
 MB = 1024 ** 2
 DEFAULT_RESERVE_MB = 500
-_TRACKING = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src")
+_TRACKING_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src"}
+
+
+def _is_tracking(key: str) -> bool:
+    key = key.lower()
+    return key.startswith("utm_") or key in _TRACKING_KEYS      # exact names: "size" or "sid" are not tracking
 
 
 @functools.lru_cache(maxsize=16384)
@@ -27,16 +32,26 @@ def normalize_url(url: str) -> str:
     if url.lower().startswith("magnet:"):
         for part in urlsplit(url).query.split("&"):
             if part.lower().startswith("xt=urn:btih:"):
-                return "btih:" + part[12:].lower()
+                value = part[12:]
+                if len(value) == 32:                            # the base32 spelling of the same hash
+                    try:
+                        import base64
+                        return "btih:" + base64.b32decode(value.upper()).hex()
+                    except ValueError:
+                        pass
+                return "btih:" + value.lower()
         return url.lower()
     try:
         parts = urlsplit(url)
     except ValueError:
         return url
-    host = (parts.hostname or "").lower().removeprefix("www.")
-    port = f":{parts.port}" if parts.port and parts.port not in (80, 443, 21) else ""
+    try:
+        host = (parts.hostname or "").lower().removeprefix("www.")
+        port = f":{parts.port}" if parts.port and parts.port not in (80, 443, 21) else ""
+    except ValueError:                                          # a port that is not a number or out of range
+        return url.lower()
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                       if not k.lower().startswith(_TRACKING)])
+                       if not _is_tracking(k)])
     path = parts.path.rstrip("/") or "/"
     return urlunsplit((parts.scheme.lower().replace("https", "http"), host + port, path, query, ""))
 

@@ -657,10 +657,10 @@ class DownloadWorker:
             # to the same server count against each other. Never refused: a media job always starts.
             host = (urlparse(self.url).hostname or "").lower()
             HOST_LIMITER.try_acquire(host, force=True)
-            saved = login_for(self.url)
-            if saved and not options.get("username"):
-                options["username"], options["password"] = saved       # for sites whose extractor logs in
             try:
+                saved = login_for(self.url)
+                if saved and not options.get("username"):
+                    options["username"], options["password"] = saved       # for sites whose extractor logs in
                 yt_dlp.YoutubeDL(options).download([self.url])
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
                 if _is_throttle_error(str(error)):
@@ -1124,6 +1124,8 @@ class DirectDownloader:
         # A previous run may have used the un-numbered name; look for its state under the plain name first.
         plain = self.folder / name
         for cand_final in (plain, final):
+            if cand_final.exists() and not self.overwrite:
+                continue                       # never resume onto (and later replace) a finished file we must keep
             cp, cs = cand_final.with_name(cand_final.name + PART_SUFFIX), cand_final.with_name(cand_final.name + STATE_SUFFIX)
             if cs.exists() and probe.size and self._load_state(cs, cp, probe):
                 final, part, state_path = cand_final, cp, cs
@@ -1204,12 +1206,14 @@ class DirectDownloader:
 
     def _counted_worker(self, part: Path) -> None:
         # The first connection of a file is always allowed; extra ones must fit under the server's shared cap.
-        with self._lock:
+        with self._lock:                       # reserve the slot in the same step as the "am I first" test
             first = self._active == 0
+            self._active += 1
         if not self.host_limiter.try_acquire(self.host, force=first):
+            with self._lock:
+                self._active -= 1
             return
         with self._lock:
-            self._active += 1
             self._peak = max(self._peak, self._active)
         try:
             self._worker(part)
@@ -1378,6 +1382,8 @@ class DirectWorker:
                         **extra,
                     ).run()
                     break
+                except Cancelled:
+                    raise                      # Cancel or Pause is for the whole job, never "try the next mirror"
                 except (DownloadError, OSError, ValueError):
                     if position == len(candidates) - 1:
                         raise  # every address failed: report the last error
@@ -1465,7 +1471,7 @@ def build_base_options(
     aria2c_warning = ""
     if aria2c_opts:
         opts.update(aria2c_opts)
-    elif options_panel.aria2c_enabled_check.isChecked():
+    elif options_panel.aria2c_requested():
         aria2c_warning = (
             "aria2c is enabled but its binary wasn't found - falling "
             "back to the native downloader."
@@ -2083,6 +2089,8 @@ def filter_entries(entries: Iterable[dict], *, query: str = "", status: Optional
     query = query.strip().lower()
     now = now or datetime.now()
     cutoff = now - timedelta(days=days) if days else None
+    if length and length not in LENGTH_BUCKETS:
+        return []                                  # an unknown length bucket matches nothing (not everything)
     low, high = LENGTH_BUCKETS.get(length or "", (0, 0))
     wanted_tag = (tag or "").strip().lower()
     rows = []
@@ -2138,9 +2146,10 @@ def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
         path = entry.get("file_path")
         if not path:
             continue
-        if path in seen:
+        key = os.path.normcase(os.path.abspath(str(path)))      # one file, however its path was spelled
+        if key in seen:
             continue
-        seen.add(path)
+        seen.add(key)
         try:
             size = os.path.getsize(path)
         except OSError:
@@ -2286,13 +2295,18 @@ def read_history_file(path: str) -> List[dict]:
         raise ValueError("The file is too large to be a history export.")
     if path.lower().endswith(".csv"):
         with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-            return list(csv.DictReader(handle))[:MAX_IMPORT_ENTRIES]
+            import itertools
+            return list(itertools.islice(csv.DictReader(handle), MAX_IMPORT_ENTRIES))
     with open(path, "r", encoding="utf-8") as handle:
         data = json.load(handle)
     if isinstance(data, dict):
         if data.get("format") not in (None, EXPORT_FORMAT):
             raise ValueError("This is not a Media Downloader history file.")
-        if int(data.get("version") or 1) > EXPORT_VERSION:
+        try:
+            version = int(data.get("version") or 1)
+        except (TypeError, ValueError):
+            raise ValueError("This is not a Media Downloader history file.") from None
+        if version > EXPORT_VERSION:
             raise ValueError("This history file was made by a newer version.")
         data = data.get("entries")
     if not isinstance(data, list):
@@ -2453,7 +2467,7 @@ def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
         return False
     from core.utils import _subprocess_creation_flags
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.stem + ".tmp.jpg")
+    tmp = dest.with_name(f"{dest.stem}.{os.getpid()}.{threading.get_ident()}.tmp.jpg")
     seek = max(0.0, min(duration * 0.1, 30.0)) if duration else 1.0
     attempts = [seek, 0.0] if seek else [0.0]
     for position in attempts:
@@ -2537,13 +2551,21 @@ def entries_in_range(entries: list, days: Optional[int]) -> list:
 # KPI aggregation
 # ----------------------------------------------------------------------
 
+def _number(value) -> float:
+    """A number from a history field that may be missing, None or text; anything unusable counts as 0."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def kpis(entries: list) -> dict:
     """Top-of-page numbers, all derived from the given entries."""
     total = len(entries)
     successful = sum(1 for e in entries if e.get("success"))
     failed = total - successful
-    total_bytes = sum(e.get("size", 0) for e in entries if e.get("success"))
-    total_time = sum(e.get("duration", 0) for e in entries if e.get("success"))
+    total_bytes = sum(_number(e.get("size")) for e in entries if e.get("success"))
+    total_time = sum(_number(e.get("duration")) for e in entries if e.get("success"))
 
     success_rate = (successful / total * 100) if total else 0.0
     avg_speed = (total_bytes / total_time) if total_time > 0 else 0.0
@@ -2920,10 +2942,19 @@ def export_all(settings: dict, path: str) -> Tuple[bool, str]:
     try:
         # Write to a temp file and replace, so a failed export can't leave
         # a half-written file at the chosen path.
-        tmp_path = f"{path}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, ensure_ascii=False)
-        os.replace(tmp_path, path)
+        import tempfile
+        fd, tmp_path = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
+                                        dir=os.path.dirname(os.path.abspath(path)))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
     except (OSError, TypeError, ValueError) as e:
         return False, f"Could not write export file: {e}"
     return True, f"Exported to {path}"

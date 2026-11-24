@@ -117,6 +117,11 @@ Filename: "{app}\{#AppExeName}"; \
     Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; \
     Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+; Remove the link/file-type handlers, autostart entry and browser host registration the app wrote.
+Filename: "{app}\{#AppExeName}"; Parameters: "--unregister-defaults"; \
+    Flags: runhidden skipifdoesntexist; RunOnceId: "MduUnregisterDefaults"
+
 [Code]
 { The app keeps its data directly in the user's profile folder
   (C:\Users\<name>\.ytdlp_gui_*), NOT in AppData, so the files are

@@ -32,6 +32,7 @@ RISKY_EXTENSIONS = {
     ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab", ".iso", ".img", ".vhd", ".vhdx",
     ".vmdk", ".qcow2", ".pdf", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".rtf",
     ".odt", ".ods", ".odp", ".epub", ".chm", ".bin", ".dat",
+    ".url", ".msp", ".pif", ".scf", ".jnlp", ".psm1", ".sh", ".py", ".gadget",
 }
 _NEVER_SCANNED = {".part", ".ytdl", ".tmp", ".torrent"}
 

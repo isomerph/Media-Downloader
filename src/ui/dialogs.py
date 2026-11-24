@@ -50,6 +50,8 @@ from typing import List, Optional, Tuple
 from tools import run_in_background
 from urllib.parse import urlparse
 from core.base import (
+    COOKIE_PROFILE_FILE_OPTION,
+    is_hhmm,
     __version__,
     APP_NAME,
     AUDIO_BITRATES,
@@ -106,6 +108,27 @@ from core.utils import (
 # ============================================================================
 # dialogs - Secondary dialogs: dependency checker, download statistics, about box,
 # ============================================================================
+
+def _guarded(dialog, fn):
+    """Wrap a worker callback so it does nothing once the dialog has been closed and freed
+    (deleteLater runs when a dialog finishes, but a background task can still be running)."""
+    def run(*args):
+        try:
+            from shiboken6 import isValid
+            if not isValid(dialog):
+                return None
+        except ImportError:
+            pass
+        return fn(*args)
+    return run
+
+
+def _number_sort_key(text: str) -> float:
+    """Sort key for labels like "1080p", "1080.0p" or "60": the number in them, 0 when there is none."""
+    import re
+    match = re.search(r"\d+(?:\.\d+)?", str(text))
+    return float(match.group()) if match else 0.0
+
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
@@ -272,9 +295,9 @@ class DependencyDialog(QDialog):
         self.recheck_btn = QPushButton(tr("Run Selected", "Dialogs"))
         self.recheck_btn.clicked.connect(lambda: self._run_check(self._selected_tests()))
         btn_row.addWidget(self.recheck_btn)
-        all_btn = QPushButton(tr("Run All", "Dialogs"))
-        all_btn.clicked.connect(lambda: self._run_check(list(self._CHECK_NAMES)))
-        btn_row.addWidget(all_btn)
+        self.run_all_btn = QPushButton(tr("Run All", "Dialogs"))
+        self.run_all_btn.clicked.connect(lambda: self._run_check(list(self._CHECK_NAMES)))
+        btn_row.addWidget(self.run_all_btn)
         export_btn = QPushButton(tr("Export Report...", "Dialogs"))
         export_btn.clicked.connect(self._export_report)
         btn_row.addWidget(export_btn)
@@ -287,7 +310,6 @@ class DependencyDialog(QDialog):
 
         startup_checks = ["yt-dlp test", "FFmpeg test", "FFprobe test", "aria2c test", "Deno test", "Download folder"]
         self._run_check(startup_checks if startup else list(self._CHECK_NAMES))
-        self.finished.connect(self.deleteLater)
         # L10: defer-free ourselves on close so repeated opens don't
         # accumulate dialog children under the main window.
         # deleteLater is deferred one event-loop tick, so callers that
@@ -304,15 +326,23 @@ class DependencyDialog(QDialog):
     def _run_check(self, selected_tests: list) -> None:
         self.status_label.setText(tr("Running diagnostics...", "Dialogs"))
         self.recheck_btn.setEnabled(False)
+        self.run_all_btn.setEnabled(False)
         run_in_background(
             run_diagnostic_checks, self.folder, self.proxy, self.cookie_opts,
             self.website_edit.text().strip() or "https://www.youtube.com/", selected_tests,
-            on_done=self._on_results,
+            on_done=_guarded(self, self._on_results),
+            on_error=_guarded(self, self._on_check_failed),
         )
+
+    def _on_check_failed(self, message: str) -> None:
+        self.status_label.setText(tr("The diagnostics could not run: {err}", "Dialogs").format(err=message))
+        self.recheck_btn.setEnabled(True)
+        self.run_all_btn.setEnabled(True)
 
     def _on_results(self, results: list) -> None:
         self._last_results = results
         self.recheck_btn.setEnabled(True)
+        self.run_all_btn.setEnabled(True)
         self.results_ready.emit(results)
         # Clear old rows.
         while self._rows_layout.count():
@@ -362,10 +392,10 @@ class DependencyDialog(QDialog):
             self._rows_layout.addWidget(row)
 
         if any_required_missing:
-            warn = QLabel(
+            warn = QLabel(tr(
                 "Something required is missing. The app will still open, but related "
-                "checks/downloads will likely fail until this is fixed."
-            )
+                "checks/downloads will likely fail until this is fixed.", "Dialogs",
+            ))
             warn.setProperty("role", "muted")
             warn.setWordWrap(True)
             self._rows_layout.addWidget(warn)
@@ -491,8 +521,8 @@ class SupportedSitesDialog(QDialog):
         from core.utils import list_yt_dlp_extractors
         run_in_background(
             list_yt_dlp_extractors,
-            on_done=self._on_extractors_loaded,
-            on_error=self._on_extractors_failed,
+            on_done=_guarded(self, self._on_extractors_loaded),
+            on_error=_guarded(self, self._on_extractors_failed),
         )
 
     def _on_extractors_loaded(self, rows: list) -> None:
@@ -692,13 +722,13 @@ class FormatExplorerDialog(QDialog):
         self.res_filter = self._make_filter_combo(
             tr("Resolution", "Dialogs"),
             [tr("Any", "Dialogs")] + sorted({r["resolution"] for r in self._all_rows if r["resolution"] != "—"},
-                                             key=lambda s: int(s.rstrip("p")), reverse=True),
+                                             key=_number_sort_key, reverse=True),
             filter_row,
         )
         self.fps_filter = self._make_filter_combo(
             tr("FPS", "Dialogs"),
             [tr("Any", "Dialogs")] + sorted({r["fps_label"] for r in self._all_rows if r["fps_label"] != "—"},
-                                             key=int, reverse=True),
+                                             key=_number_sort_key, reverse=True),
             filter_row,
         )
         self.vcodec_filter = self._make_filter_combo(
@@ -1186,7 +1216,7 @@ class PlaylistDownloadDialog(QDialog):
         self._update_selected_count()
 
     def _apply_filter(self, text: str) -> None:
-        needle = text.strip().lower()
+        needle = text.strip().casefold()
         for index in range(self.selected_list.count()):
             item = self.selected_list.item(index)
             entry = item.data(Qt.UserRole) or {}
@@ -1195,7 +1225,7 @@ class PlaylistDownloadDialog(QDialog):
                 str(entry.get("title") or ""),
                 str(entry.get("id") or ""),
                 _playlist_entry_date(entry),
-            ]).lower()
+            ]).casefold()
             item.setHidden(bool(needle) and needle not in haystack)
 
     def _set_selected_enabled(self, enabled: bool) -> None:
@@ -1418,7 +1448,7 @@ class PlaylistDownloadDialog(QDialog):
 
         run_in_background(
             _check_link, tab_url, self._cookie_opts,
-            on_done=on_done, on_error=on_error,
+            on_done=_guarded(self, on_done), on_error=_guarded(self, on_error),
         )
 
     def _set_tab_loading(self, loading: bool) -> None:
@@ -1452,6 +1482,13 @@ class PlaylistDownloadDialog(QDialog):
         single-video mode when its target isn't in the new tab."""
         current_filter = self.filter_edit.text()
         self._entries = list(entries)
+        # The range boxes and "Entire playlist" must follow the new tab's length, not the first tab's.
+        self.total_entries = len(self._entries)
+        top = max(1, self.total_entries)
+        self.start_spin.setRange(1, top)
+        self.end_spin.setRange(1, top)
+        self.end_spin.setValue(top)
+        self.start_spin.setValue(min(self.start_spin.value(), top))
 
         # Rebuild the list widget (drops old checkbox states - that's
         # intentional: they belonged to the previous tab's entries).
@@ -1657,6 +1694,11 @@ class PlaylistDownloadDialog(QDialog):
             end = self.end_spin.value()
             if end < start:
                 self.end_spin.setValue(start)
+                QMessageBox.information(
+                    self, tr("Check the range", "Dialogs"),
+                    tr("The last item must not come before the first. The end was set to the start; "
+                       "adjust it if needed and press Continue again.", "Dialogs"),
+                )
                 return
             self._choice = {"mode": "range", "start": start, "end": end}
         else:
@@ -1978,7 +2020,6 @@ class BandwidthScheduleDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _save(self) -> None:
-        from core.base import _HHMM_RE
 
         # -- Validate time-based tab -------------------------------------
         result_schedules = []
@@ -1989,7 +2030,7 @@ class BandwidthScheduleDialog(QDialog):
             start = (start_item.text() if start_item else "").strip()
             end = (end_item.text() if end_item else "").strip()
             limit_text = (limit_item.text() if limit_item else "0").strip()
-            if not _HHMM_RE.match(start) or not _HHMM_RE.match(end):
+            if not is_hhmm(start) or not is_hhmm(end):
                 QMessageBox.warning(
                     self, tr("Bandwidth schedule", "Dialogs"),
                     tr("Time-based row {row}: times must be HH:MM (24-hour).",
@@ -2292,8 +2333,19 @@ def _preview_url_batch(urls: list, proxy: str = "") -> list:
     # them sequentially made a 20-URL paste take ~20 s. Four workers
     # is a compromise between throughput and hammering the same host.
     from concurrent.futures import ThreadPoolExecutor
+    import threading
+    per_host: dict = {}
+    guard = threading.Lock()
+
+    def one(url: str):
+        host = urlparse(url).netloc.lower()
+        with guard:
+            gate = per_host.setdefault(host, threading.Semaphore(2))      # at most 2 requests to one host
+        with gate:
+            return preview_url(url, proxy=proxy)
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(preview_url, url, proxy=proxy) for url in urls]
+        futures = [pool.submit(one, url) for url in urls]
         return [f.result() for f in futures]
 
 
@@ -2347,8 +2399,13 @@ class URLPreviewDialog(QDialog):
         self.finished.connect(self.deleteLater)
         run_in_background(
             _preview_url_batch, self.urls, self._proxy,
-            on_done=self._show_results,
+            on_done=_guarded(self, self._show_results),
+            on_error=_guarded(self, self._show_error),
         )
+
+    def _show_error(self, message: str) -> None:
+        for row in range(self.table.rowCount()):
+            self.table.setItem(row, 2, QTableWidgetItem(tr("Check failed: {err}", "Dialogs").format(err=message)))
 
     def _show_results(self, results: list) -> None:
         self.results = results
@@ -2448,10 +2505,10 @@ class IgnoredLinksDialog(QDialog):
         self.urls = load_ignored_urls()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(
+        layout.addWidget(_muted(tr(
             "Links here are never auto-added by clipboard watching or the watch "
-            "folder. You can still paste them in manually at any time."
-        ))
+            "folder. You can still paste them in manually at any time.", "Dialogs",
+        )))
 
         self.list_widget = QListWidget()
         self.list_widget.addItems(self.urls)
@@ -2864,7 +2921,7 @@ class CookieProfileEditDialog(QDialog):
         self.finished.connect(self.deleteLater)
 
     def _on_source_changed(self, source: str) -> None:
-        is_file = source == "Cookies file..."
+        is_file = source == COOKIE_PROFILE_FILE_OPTION
         self.file_row_widget.setEnabled(is_file)
         self.browser_profile_edit.setEnabled(not is_file)
 
@@ -2879,14 +2936,14 @@ class CookieProfileEditDialog(QDialog):
             QMessageBox.warning(self, tr("Name required", "Dialogs"), tr("Give this cookie profile a name.", "Dialogs"))
             return
         source = self.source_combo.currentText()
-        if source == "Cookies file..." and not self.file_edit.text().strip():
+        if source == COOKIE_PROFILE_FILE_OPTION and not self.file_edit.text().strip():
             QMessageBox.warning(self, tr("File required", "Dialogs"), tr("Pick a cookies file for this profile.", "Dialogs"))
             return
 
         self._profile["id"] = self._profile.get("id") or uuid.uuid4().hex[:12]
         self._profile["name"] = name
         self._profile["source"] = source
-        if source == "Cookies file...":
+        if source == COOKIE_PROFILE_FILE_OPTION:
             self._profile["file_path"] = self.file_edit.text().strip()
             self._profile.pop("browser", None)
             self._profile.pop("browser_profile", None)
@@ -2947,7 +3004,6 @@ class CookieProfilesDialog(QDialog):
         self.finished.connect(self.deleteLater)
 
     def _refresh_list(self) -> None:
-        import time
         self.list_widget.clear()
         for profile in self.profiles:
             detail = profile.get("file_path") or profile.get("browser") or ""
@@ -3028,7 +3084,7 @@ class CookieProfilesDialog(QDialog):
         # deleted: a user who pointed a profile at their own
         # ~/secrets/cookies.txt (or wherever) may still want that file
         # for other tools, and it wasn't ours to remove.
-        if profile.get("source") == "Cookies file...":
+        if profile.get("source") == COOKIE_PROFILE_FILE_OPTION:
             file_path = profile.get("file_path") or ""
             if file_path:
                 try:
@@ -3095,6 +3151,12 @@ class DownloadProfilesDialog(QDialog):
         if not name:
             self._refresh_list()
             return
+        if any(p["id"] != profile_id and p.get("name", "").strip().casefold() == name.casefold()
+               for p in self.profiles):
+            QMessageBox.warning(self, tr("Name in use", "Dialogs"),
+                                tr("Another profile already has that name.", "Dialogs"))
+            self._refresh_list()
+            return
         for profile in self.profiles:
             if profile["id"] == profile_id:
                 profile["name"] = name
@@ -3132,7 +3194,7 @@ def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str
         probe = probe.parent  # nearest existing ancestor: where the folder would be created
     if target is None:
         rows.append(("warn", tr("No download folder chosen yet.", "Onboarding")))
-    elif probe is not None and probe.exists() and os.access(str(probe), os.W_OK):
+    elif probe is not None and probe.is_dir() and os.access(str(probe), os.W_OK):
         rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
     else:
         rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
@@ -3829,7 +3891,7 @@ class LoginBrowserDialog(QDialog):
         profile = {
             "id": uuid.uuid4().hex[:12],
             "name": name,
-            "source": "Cookies file...",
+            "source": COOKIE_PROFILE_FILE_OPTION,
             "file_path": str(file_path),
         }
         profiles = load_cookie_profiles()

@@ -194,7 +194,7 @@ class Base(unittest.TestCase):
 
 class EngineTests(Base):
     def test_segmented_download_is_byte_exact_and_uses_several_connections(self):
-        s = self.serve()
+        s = self.serve(slow_first=0.01)                 # slow first part, so the other connections surely overlap it
         r = self.dl(s, connections=4, expected_sha256=SHA).run()
         self.assertEqual(r.path.read_bytes(), DATA)
         self.assertEqual(r.path.name, "my video.bin")              # from Content-Disposition (RFC 5987)

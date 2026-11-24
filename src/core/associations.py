@@ -23,6 +23,8 @@ PROG_URL = f"{APP_KEY}.Url"
 CAPABILITIES = rf"Software\{APP_KEY}\Capabilities"
 REGISTERED_APPS = r"Software\RegisteredApplications"
 CLASSES = r"Software\Classes"
+_ASSOC_ROOT = r"Software\Microsoft\Windows\Shell\Associations"
+_FILEEXTS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts"
 
 # What the app handles: (key shown to the user, label, kind, registry name)
 ASSOCIATIONS = (
@@ -143,9 +145,10 @@ def register(reg=None, command: Optional[str] = None, claim_unowned: bool = True
             if kind == "url":
                 # The URL protocol key is the per-user handler: claim it unless another program's command is there.
                 existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")
-                if not existing or _is_ours(existing):
+                picked = user_choice(reg, kind, name)
+                if (not existing or _is_ours(existing)) and not (picked and picked != PROG_URL):
                     _write_url_protocol(reg, name, command)
-            elif not reg.get(f"{CLASSES}\\{name}", ""):
+            elif not reg.get(f"{CLASSES}\\{name}", "") and not user_choice(reg, kind, name):
                 reg.set(f"{CLASSES}\\{name}", "", PROG_TORRENT)
     _notify_shell()
     return status(reg)
@@ -208,7 +211,7 @@ def unregister(reg=None) -> None:
             if _is_ours(reg.get(path + r"\shell\open\command", "")):
                 reg.delete_tree(path)
         elif reg.get(path, "") == PROG_TORRENT:
-            reg.set(path, "", "")
+            _delete_value(reg, path, "")
     for prog in (PROG_URL, PROG_TORRENT):
         reg.delete_tree(f"{CLASSES}\\{prog}")
     reg.delete_tree(rf"Software\{APP_KEY}")
@@ -230,21 +233,36 @@ def _delete_value(reg, path: str, name: str) -> None:
 
 
 def _is_ours(command: Optional[str]) -> bool:
+    """True when ``command`` starts this app: its own executable, or the exact ui/main.py of this source tree."""
     if not command:
         return False
     lowered = command.lower()
-    return ("main.py" in lowered and "ui" in lowered) or "mediadownloaderultra" in lowered.replace(" ", "")
+    if "mediadownloaderultra" in lowered.replace(" ", ""):
+        return True
+    script = str(Path(__file__).resolve().parents[1] / "ui" / "main.py").lower()
+    return script in lowered
+
+
+def user_choice(reg, kind: str, name: str) -> str:
+    """The ProgID the user picked in Settings > Default apps for this type ('' when they never picked).
+    Windows 10 and 11 honour this over everything under Software\\Classes."""
+    path = (f"{_ASSOC_ROOT}\\UrlAssociations\\{name}\\UserChoice" if kind == "url"
+            else f"{_FILEEXTS}\\{name}\\UserChoice")
+    return reg.get(path, "ProgId") or ""
 
 
 def status(reg=None) -> Dict[str, bool]:
-    """``{key: True}`` for each type whose current handler is this app."""
+    """``{key: True}`` for each type whose current handler is this app (the user's own pick wins when there is one)."""
     if reg is None:
         if not supported():
             return {key: False for key, *_ in ASSOCIATIONS}
         reg = WinRegistry()
     out: Dict[str, bool] = {}
     for key, _label, kind, name in ASSOCIATIONS:
-        if kind == "url":
+        chosen = user_choice(reg, kind, name)
+        if chosen:
+            out[key] = chosen == (PROG_URL if kind == "url" else PROG_TORRENT)
+        elif kind == "url":
             out[key] = _is_ours(reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", ""))
         else:
             out[key] = reg.get(f"{CLASSES}\\{name}", "") == PROG_TORRENT

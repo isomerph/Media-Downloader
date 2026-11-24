@@ -274,6 +274,12 @@ def parse_ip_filter(text: str) -> List[Tuple[str, str]]:
         if not line or line.startswith(("#", ";", "//")):
             continue
         line = line.split(",")[0] if " - " in line and "," in line else line
+        try:                                                  # a lone address or block, including "::1"
+            net = ipaddress.ip_network(line, strict=False)
+            ranges.append((str(net[0]), str(net[-1])))
+            continue
+        except ValueError:
+            pass
         if ":" in line and not re.search(r"[0-9a-fA-F]:[0-9a-fA-F]*:", line):      # "name:start-end", not IPv6
             line = line.rsplit(":", 1)[1]
         parts = [p.strip() for p in re.split(r"\s*-\s*", line, maxsplit=1)]
