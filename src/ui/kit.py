@@ -2111,12 +2111,15 @@ def _windows_reduced_motion() -> bool:
 
 
 def _macos_reduced_motion() -> bool:
-    result = subprocess.run(
-        ["defaults", "read", "-g", "com.apple.Accessibility", "ReduceMotionEnabled"],
-        capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=2,
-    )
-    return "1" in (result.stdout or "")
+    try:
+        result = subprocess.run(
+            ["defaults", "read", "-g", "com.apple.Accessibility", "ReduceMotionEnabled"],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return (result.stdout or "").strip() == "1"
 
 def _gnome_animations_disabled(gsettings_output: str) -> bool:
     """GNOME's "reduce motion" switch is `enable-animations` turned *off*.

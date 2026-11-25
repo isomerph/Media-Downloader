@@ -133,6 +133,8 @@ SETTING_UI: Dict[str, tuple] = {
     "super_seeding_by_default": ("Downloads", "Super-seed new torrents when seeding", "Helps a first seeder share a rare torrent efficiently. Do not use it on torrents that already have many seeds.", ""),
     "extra_trackers_enabled": ("Downloads", "Add these trackers to every new torrent", "", ""),
     "extra_trackers": ("Downloads", "Extra trackers (one per line)", "", ""),
+    "skip_patterns": ("Downloads", "Never download files named (one pattern per line)", "For example *.exe or *russian*. A torrent is never left with no files.", ""),
+    "label_folders": ("Downloads", "Save folder for a label (label = folder, one per line)", "For example Games = D:/Games. Used when a torrent is added with that label and the folder was not changed.", ""),
     "listen_port": ("Connection", "Port for incoming connections", "0 picks a random port. Forward this port on your router for the best speeds.", ""),
     "network_interface": ("Connection", "Network interface (name or address)", "Bind to one adapter, for example a VPN. Empty uses all of them. Nothing is sent if the adapter is down.", ""),
     "use_ipv6": ("Connection", "Also listen on IPv6", "", ""),
@@ -213,7 +215,7 @@ SETTING_UI: Dict[str, tuple] = {
 }
 TAB_ORDER = ("Downloads", "Connection", "Speed", "BitTorrent", "Advanced")
 PATH_KEYS = {"save_path", "incomplete_path", "ip_filter_path"}
-MULTILINE_KEYS = {"extra_trackers", "banned_ips"}
+MULTILINE_KEYS = {"extra_trackers", "banned_ips", "skip_patterns", "label_folders"}
 ZERO_MEANS_OFF = {"max_connections", "max_connections_per_torrent", "max_uploads", "max_uploads_per_torrent",
                   "download_limit", "upload_limit", "alt_download_limit", "alt_upload_limit",
                   "max_active_downloads", "max_active_seeds", "max_active_total", "outgoing_port_start", "outgoing_port_end"}
@@ -351,8 +353,10 @@ class TorrentSettingsDialog(QDialog):
 class AddTorrentDialog(QDialog):
     """Magnet links, links to .torrent files and local .torrent files; for one .torrent file, choose its files."""
 
-    def __init__(self, default_folder: str, parent: Optional[QWidget] = None, sources: Optional[List[str]] = None):
+    def __init__(self, default_folder: str, parent: Optional[QWidget] = None, sources: Optional[List[str]] = None,
+                 label_folders: str = ""):
         super().__init__(parent)
+        self._default_folder, self._label_folders = default_folder, label_folders
         self.setWindowTitle(tr("Add torrents", "Torrents"))
         self.resize(640, 520)
         outer = QVBoxLayout(self)
@@ -390,6 +394,12 @@ class AddTorrentDialog(QDialog):
         for box in (self.paused_check, self.sequential_check, self.force_check):
             flags.addWidget(box)
         outer.addLayout(flags)
+        self.choose_check = QCheckBox(tr("Choose which files to download once a magnet link's details arrive", "Torrents"))
+        self.choose_check.setChecked(True)
+        outer.addWidget(self.choose_check)
+        self._boxes = {"paused": self.paused_check, "sequential": self.sequential_check,
+                       "force": self.force_check, "choose": self.choose_check}
+        self._restore_choices()
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels([tr("File", "Torrents"), tr("Size", "Torrents")])
         self.tree.setAccessibleName(tr("Files in the torrent", "Torrents"))
@@ -405,6 +415,30 @@ class AddTorrentDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
         self._refresh_files()
+
+    @staticmethod
+    def _store():
+        from PySide6.QtCore import QSettings
+        return QSettings("MediaDownloaderUltra", "AddTorrentDialog")
+
+    def _restore_choices(self) -> None:
+        try:
+            store = self._store()
+            for key, box in self._boxes.items():
+                value = store.value(key)
+                if value is not None:
+                    box.setChecked(str(value).lower() in ("true", "1"))
+        except Exception:  # noqa: BLE001 - remembering the choices is a convenience only
+            pass
+
+    def accept(self) -> None:
+        try:
+            store = self._store()
+            for key, box in self._boxes.items():
+                store.setValue(key, box.isChecked())
+        except Exception:  # noqa: BLE001
+            pass
+        super().accept()
 
     def _pick_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, tr("Choose .torrent files", "Torrents"), "", "Torrent files (*.torrent)")
@@ -458,9 +492,128 @@ class AddTorrentDialog(QDialog):
         return None if all(values) else values
 
     def options(self) -> dict:
-        return {"folder": self.folder_edit.text().strip(), "label": self.label_edit.text().strip(),
+        folder = self.folder_edit.text().strip()
+        mapped = T.label_folder(self._label_folders, self.label_edit.text())
+        if mapped and folder == self._default_folder:
+            folder = mapped                              # a label with its own folder, and the folder was left alone
+        return {"folder": folder, "label": self.label_edit.text().strip(),
                 "paused": self.paused_check.isChecked() or None, "sequential": self.sequential_check.isChecked() or None,
-                "force_start": self.force_check.isChecked(), "file_priorities": self.file_priorities()}
+                "force_start": self.force_check.isChecked(), "file_priorities": self.file_priorities(),
+                "choose_files": self.choose_check.isChecked()}
+
+
+class ChooseFilesDialog(QDialog):
+    """Shown for a magnet link once its file list has arrived: tick the files (or whole folders) to download."""
+
+    def __init__(self, name: str, files: List[dict], parent: Optional[QWidget] = None, chosen: Optional[set] = None,
+                 skip_patterns: str = ""):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Choose files", "Torrents"))
+        self.resize(640, 560)
+        self._files = files
+        outer = QVBoxLayout(self)
+        title = QLabel(name)
+        title.setProperty("role", "title")
+        title.setWordWrap(True)
+        outer.addWidget(title)
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText(tr("Filter files, for example english", "Torrents"))
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.setAccessibleName(tr("Filter files", "Torrents"))
+        self.filter_edit.textChanged.connect(self._apply_filter)
+        outer.addWidget(self.filter_edit)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels([tr("File", "Torrents"), tr("Size", "Torrents")])
+        self.tree.setAccessibleName(tr("Files in the torrent", "Torrents"))
+        self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        outer.addWidget(self.tree, 1)
+        self._leaves: Dict[int, QTreeWidgetItem] = {}
+        folders: Dict[tuple, QTreeWidgetItem] = {}
+        for entry in files:
+            parts = [p for p in str(entry["path"]).replace("\\", "/").split("/") if p]
+            parent = self.tree.invisibleRootItem()
+            for depth, part in enumerate(parts[:-1]):
+                key = tuple(parts[:depth + 1])
+                if key not in folders:
+                    folder = QTreeWidgetItem(parent, [part, ""])
+                    folder.setFlags(folder.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+                    folder.setCheckState(0, Qt.Checked)
+                    folders[key] = folder
+                parent = folders[key]
+            leaf = QTreeWidgetItem(parent, [parts[-1] if parts else str(entry["path"]), format_size(entry["size"])])
+            leaf.setFlags(leaf.flags() | Qt.ItemIsUserCheckable)
+            wanted = chosen is None or int(entry["index"]) in chosen
+            if chosen is None and skip_patterns and T.skip_matches(skip_patterns, entry["path"]):
+                wanted = False
+            leaf.setCheckState(0, Qt.Checked if wanted else Qt.Unchecked)
+            leaf.setData(0, Qt.UserRole, int(entry["index"]))
+            self._leaves[int(entry["index"])] = leaf
+        for key, folder in folders.items():
+            prefix = list(key)
+            total = sum(int(f["size"]) for f in files
+                        if [p for p in str(f["path"]).replace("\\", "/").split("/") if p][:len(prefix)] == prefix)
+            folder.setText(1, format_size(total))
+        self.tree.expandAll()
+        row = QHBoxLayout()
+        all_btn, none_btn = QPushButton(tr("Select all", "Torrents")), QPushButton(tr("Select none", "Torrents"))
+        all_btn.clicked.connect(lambda: self.set_all(True))
+        none_btn.clicked.connect(lambda: self.set_all(False))
+        self.total_label = QLabel("")
+        row.addWidget(all_btn)
+        row.addWidget(none_btn)
+        row.addStretch(1)
+        row.addWidget(self.total_label)
+        outer.addLayout(row)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Ok).setText(tr("Download", "Torrents"))
+        if chosen is None:
+            self.buttons.button(QDialogButtonBox.Cancel).setText(tr("Remove torrent", "Torrents"))
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        outer.addWidget(self.buttons)
+        self.tree.itemChanged.connect(lambda *_: self._update_total())
+        self._update_total()
+
+    def set_all(self, on: bool) -> None:
+        """Tick or untick every file that is showing (so a filter narrows what Select all means)."""
+        for leaf in self._leaves.values():
+            if not leaf.isHidden():
+                leaf.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+
+    def _apply_filter(self, text: str) -> None:
+        needle = text.strip().lower()
+        for leaf in self._leaves.values():
+            leaf.setHidden(bool(needle) and needle not in leaf.text(0).lower() and needle not in self._path_of(leaf))
+
+        def sweep(item) -> bool:
+            if item.childCount() == 0:
+                return not item.isHidden()
+            shown = False
+            for i in range(item.childCount()):
+                shown = sweep(item.child(i)) or shown
+            item.setHidden(not shown)
+            return shown
+        for i in range(self.tree.topLevelItemCount()):
+            sweep(self.tree.topLevelItem(i))
+
+    @staticmethod
+    def _path_of(leaf) -> str:
+        parts, item = [], leaf
+        while item is not None:
+            parts.append(item.text(0))
+            item = item.parent()
+        return "/".join(reversed(parts)).lower()
+
+    def _update_total(self) -> None:
+        sizes = {int(f["index"]): int(f["size"]) for f in self._files}
+        chosen = [i for i, leaf in self._leaves.items() if leaf.checkState(0) == Qt.Checked]
+        self.total_label.setText(tr("{n} of {total} files, {size}", "Torrents").format(
+            n=len(chosen), total=len(self._leaves), size=format_size(sum(sizes[i] for i in chosen))))
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(chosen))
+
+    def priorities(self) -> Dict[int, int]:
+        """Every file: 4 (normal) when ticked, 0 (skip) when not."""
+        return {i: (4 if leaf.checkState(0) == Qt.Checked else 0) for i, leaf in self._leaves.items()}
 
 
 class _CreateWorker(QObject):
@@ -651,6 +804,7 @@ class TorrentsPage(QWidget):
         self.hub = hub
         self._default_folder = default_folder
         self._rows: Dict[str, int] = {}
+        self._asking = False
         self._last_detail = 0.0
         self._unavailable = not T.available()
         self._build()
@@ -1012,7 +1166,9 @@ class TorrentsPage(QWidget):
                 errors.append(f"{source[:70]}: {exc}")
         if errors:
             self._warn("\n".join(errors))
-        if ids:
+        if ids and options.get("choose_files") and any(T.is_magnet(src) for src in sources):
+            self.message.emit(tr("Getting the file list. You can choose files as soon as it arrives.", "Torrents"))
+        elif ids:
             self.message.emit(tr("Added {n} torrent(s)", "Torrents").format(n=len(ids) - repeats))
         if repeats:
             self.message.emit(tr("{n} torrent(s) were already in the list", "Torrents").format(n=repeats))
@@ -1023,7 +1179,9 @@ class TorrentsPage(QWidget):
         """Show the Add dialog; True when the person pressed OK with something to add."""
         if self.engine() is None:
             return False
-        dlg = AddTorrentDialog(self._default_folder() or self.hub.settings().get("save_path", ""), self, sources if isinstance(sources, list) else None)
+        dlg = AddTorrentDialog(self._default_folder() or self.hub.settings().get("save_path", ""), self,
+                               sources if isinstance(sources, list) else None,
+                               label_folders=str(self.hub.settings().get("label_folders", "")))
         try:
             if dlg.exec() == QDialog.Accepted and dlg.sources():
                 return bool(self.add_sources(dlg.sources(), **dlg.options()))
@@ -1114,6 +1272,39 @@ class TorrentsPage(QWidget):
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
         self._refresh_detail()
+        waiting = [t["id"] for t in rows if t.get("awaiting_files")]
+        if waiting and not self._asking:
+            self._asking = True
+            QTimer.singleShot(0, lambda ident=waiting[0]: self._ask_which_files(ident))
+
+    def _ask_which_files(self, ident: str) -> None:
+        """A magnet link's file list has arrived: let the person pick, then start (or remove) the torrent."""
+        try:
+            engine = self.engine()
+            if engine is None:
+                return
+            try:
+                info = engine.detail(ident, peers=False)
+            except T.TorrentError:
+                return
+            dialog = ChooseFilesDialog(info["name"], info["files"], self,
+                                       skip_patterns=str(self.hub.settings().get("skip_patterns", "")))
+            try:
+                accepted = dialog.exec() == QDialog.Accepted
+                chosen = dialog.priorities() if accepted else None
+            finally:
+                dialog.deleteLater()
+            try:
+                if accepted:
+                    skipped = {i: 0 for i, level in chosen.items() if level == 0}
+                    engine.finish_file_choice(ident, skipped or None)
+                else:
+                    engine.remove(ident, delete_files=False)
+            except T.TorrentError as exc:
+                self._warn(str(exc))
+        finally:
+            self._asking = False
+        self.refresh()
 
     def _on_filter_chip(self, value) -> None:
         index = self.filter_combo.findData(value)
@@ -1400,7 +1591,7 @@ class TorrentsPage(QWidget):
                    ("Stop seeding", lambda: self._each("stop-seeding")),
                    ("Force start", lambda: self._each("force-start")), None,
                    ("Recheck", lambda: self._each("recheck")), ("Announce to trackers", lambda: self._each("reannounce")), None,
-                   ("Open folder", self._open_folder), ("Copy magnet link", self._copy_magnet),
+                   ("Choose files...", self._choose_files), ("Open folder", self._open_folder), ("Copy magnet link", self._copy_magnet),
                    ("Export .torrent...", self._export), ("Set location...", self._move), None]
         for entry in entries:
             if entry is None:
@@ -1422,6 +1613,33 @@ class TorrentsPage(QWidget):
         remove.triggered.connect(self.remove_selected)
         menu.addAction(remove)
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _choose_files(self) -> None:
+        """Change which files of the selected torrent are downloaded."""
+        ident, engine = self._one(), self.engine()
+        if not ident or engine is None:
+            return
+        try:
+            info = engine.detail(ident, peers=False)
+        except T.TorrentError as exc:
+            self._warn(str(exc))
+            return
+        if not info["files"]:
+            self._warn(tr("The file list is not known yet (still getting the torrent's information).", "Torrents"))
+            return
+        wanted = {f["index"] for f in info["files"] if f["priority"] > 0}
+        dialog = ChooseFilesDialog(info["name"], info["files"], self, chosen=wanted)
+        try:
+            if dialog.exec() != QDialog.Accepted:
+                return
+            changes = {i: level for i, level in dialog.priorities().items() if (level > 0) != (i in wanted)}
+        finally:
+            dialog.deleteLater()
+        if changes:
+            try:
+                engine.set_file_priorities(ident, changes)
+            except T.TorrentError as exc:
+                self._warn(str(exc))
 
     def _open_folder(self) -> None:
         engine = self.engine()

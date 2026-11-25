@@ -4683,6 +4683,17 @@ def main() -> None:
         )
         return
     _ = instance_lock
+    # The headless server (--serve) takes this same lock, so the two can never run on one data folder together.
+    from core.integration import acquire_process_lock
+    serve_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
+    if serve_lock is None:
+        QMessageBox.critical(
+            None, tr("Already running", "MainWindow"),
+            tr("The background download service is running with the same data folder. "
+               "Close it first (it stops itself when its downloads finish), then open {app} again.",
+               "MainWindow").format(app=APP_NAME))
+        return
+    _ = serve_lock
 
     # C4: migrate legacy Linux data from ~ to ~/.config/mdu. Must run
     # BEFORE the first_run check — otherwise a user whose data was just

@@ -69,6 +69,11 @@ class SiteLoginsDialog(QDialog):
         layout.addWidget(buttons)
         self._fill()
 
+    def note_error(self, error: Exception) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning(self, tr("Site logins", "SiteLogins"),
+                            tr("The logins could not be saved: {error}", "SiteLogins").format(error=error))
+
     def _fill(self) -> None:
         self.table.clearSelection()
         self.table.setRowCount(len(self._logins))
@@ -91,7 +96,11 @@ class SiteLoginsDialog(QDialog):
         host, user = self.host_edit.text().strip(), self.user_edit.text()
         if not host or not user:
             return
-        L.set_login(host, user, self.password_edit.text(), self._path)
+        try:
+            L.set_login(host, user, self.password_edit.text(), self._path)
+        except OSError as error:
+            self.note_error(error)
+            return
         self._logins = L.load_logins(self._path)
         self._fill()
         self.host_edit.clear(); self.user_edit.clear(); self.password_edit.clear()
@@ -100,7 +109,11 @@ class SiteLoginsDialog(QDialog):
         rows = self.table.selectionModel().selectedRows()
         if not rows:
             return
-        L.remove_login(self._logins[rows[0].row()]["host"], self._path)
+        try:
+            L.remove_login(self._logins[rows[0].row()]["host"], self._path)
+        except OSError as error:
+            self.note_error(error)
+            return
         self._logins = L.load_logins(self._path)
         self._fill()
         self.host_edit.clear(); self.user_edit.clear(); self.password_edit.clear()

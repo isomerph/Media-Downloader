@@ -4631,7 +4631,9 @@ class StorageDashboardDialog(QDialog):
             check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
             check.setCheckState(Qt.Unchecked)
             self.cleanup_table.setItem(r, 0, check)
-            self.cleanup_table.setItem(r, 1, _cell(str(entry.get("title") or "")))
+            title_cell = _cell(str(entry.get("title") or ""))
+            title_cell.setToolTip(str(entry.get("file_path") or ""))
+            self.cleanup_table.setItem(r, 1, title_cell)
             self.cleanup_table.setItem(r, 2, _cell(str(entry.get("date") or "")))
             self.cleanup_table.setItem(r, 3, _cell(format_size(size), True))
         self.cleanup_table.blockSignals(False)
@@ -4655,12 +4657,17 @@ class StorageDashboardDialog(QDialog):
             return []
         if confirm and QMessageBox.question(
                 self, tr("Delete files", "Library"),
-                tr("Permanently delete {n} file(s) from disk? This cannot be undone.", "Library").format(n=len(rows)),
+                tr("Permanently delete {n} file(s) from disk? This cannot be undone.", "Library").format(n=len(rows))
+                + "\n\n" + "\n".join(str(self._candidates[r][0].get("file_path") or "") for r in rows[:8])
+                + ("\n..." if len(rows) > 8 else ""),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return []
         removed, failed = [], 0
         for r in rows:
             path = self._candidates[r][0].get("file_path")
+            if not isinstance(path, str) or not path:
+                failed += 1
+                continue
             try:
                 os.remove(path)
                 removed.append(path)

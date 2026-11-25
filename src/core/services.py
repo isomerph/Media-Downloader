@@ -2182,6 +2182,8 @@ def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_by
     for entry in entries:
         if entry.get("status") != "Completed" or not entry.get("file_path"):
             continue
+        if entry.get("imported") is True:
+            continue            # the path came from a file someone else wrote, so it is never offered for deletion
         if keep_favorites and (is_favorite(entry) or is_watch_later(entry)):
             continue
         if only_watched and entry.get("watched") is not True:
@@ -2189,6 +2191,14 @@ def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_by
         size = entry_size_bytes(entry)
         if not os.path.isfile(entry["file_path"]):
             continue
+        folder = entry.get("folder")
+        if folder:
+            try:
+                if os.path.commonpath([os.path.normcase(os.path.abspath(folder)),
+                                       os.path.normcase(os.path.abspath(entry["file_path"]))]) != os.path.normcase(os.path.abspath(folder)):
+                    continue        # the file is outside the folder the download was saved to
+            except ValueError:
+                continue
         if min_bytes and size < min_bytes:
             continue
         if cutoff is not None:

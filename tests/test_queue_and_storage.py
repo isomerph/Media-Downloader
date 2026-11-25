@@ -1222,5 +1222,19 @@ class GuardsAndSiteRulesTests(unittest.TestCase):
             self.assertEqual(started.get("scan_status"), "unavailable")
 
 
+
+def tearDownModule():
+    """Delete every window and collect garbage while Qt is still alive, so nothing is torn down in an
+    unpredictable order when the interpreter exits (that used to crash about one run in three)."""
+    import gc
+    app = QApplication.instance()
+    if app is not None:
+        for widget in list(app.topLevelWidgets()):
+            widget.close()
+            widget.deleteLater()
+        app.processEvents()
+        app.sendPostedEvents(None, 0)
+    gc.collect()
+
 if __name__ == "__main__":
     unittest.main()

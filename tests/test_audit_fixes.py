@@ -432,5 +432,86 @@ class SecondRoundTests(unittest.TestCase):
         self.assertFalse(should_scan({"mode": "Risky files"}, "a.mp4"))
 
 
+class MediaOptionTests(unittest.TestCase):
+    def test_abbreviated_and_exec_flags_are_denied(self):
+        from core import media
+        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x",
+                     "--downloader x", "--external-downloader x", "--write-pages", "--cache-dir /tmp"):
+            result = media.parse(flag)
+            self.assertTrue(result.errors, flag)
+            self.assertFalse(result.options, flag)
+
+    def test_normal_flags_still_pass(self):
+        from core import media
+        result = media.parse("--merge-output-format mkv --embed-metadata")
+        self.assertFalse(result.errors)
+        self.assertEqual(result.options["merge_output_format"], "mkv")
+
+    def test_site_in_a_file_name_is_not_expanded_twice(self):
+        import sys, tempfile
+        from core import media
+        out = Path(tempfile.mkdtemp()) / "out.txt"
+        target = out.parent / "x{site}y.txt"
+        target.write_text("")
+        code = "import sys;open(sys.argv[1],'w').write(sys.argv[2])"
+        rule = {"command": f"{sys.executable} -c \"{code}\" {out} {{name}}"}
+        media._run_command(rule, str(target), "evil.com", None)
+        self.assertEqual(out.read_text(), "x{site}y.txt")
+
+
+class LastRoundTests(unittest.TestCase):
+    def test_hotkey_callback_error_does_not_escape(self):
+        from hotkey import GlobalHotkey, WM_HOTKEY
+        def boom():
+            raise RuntimeError("x")
+        key = GlobalHotkey(boom, api=object())
+        with self.assertLogs("hotkey", level="ERROR"):
+            self.assertTrue(key.handle_message(WM_HOTKEY, key.HOTKEY_ID))
+
+    def test_logins_dialog_survives_an_unwritable_file(self):
+        import tempfile
+        from unittest import mock
+        from logins import SiteLoginsDialog
+        blocker = Path(tempfile.mkdtemp()) / "file"
+        blocker.write_text("x")
+        dialog = SiteLoginsDialog(path=blocker / "logins.json")      # its parent is a file, so saving fails
+        dialog.host_edit.setText("a.example.com")
+        dialog.user_edit.setText("u")
+        with mock.patch("PySide6.QtWidgets.QMessageBox.warning") as warned:
+            dialog._save_entry()
+        self.assertTrue(warned.called)
+
+    def test_imported_history_is_never_offered_for_deletion(self):
+        import tempfile
+        from core import services
+        victim = Path(tempfile.mkdtemp()) / "keep.pdf"
+        victim.write_bytes(b"x" * 100)
+        base = {"title": "t", "status": "Completed", "date": "2020-01-01 10:00:00", "file_path": str(victim)}
+        self.assertEqual(len(services.cleanup_candidates([dict(base)], older_than_days=30)), 1)
+        self.assertEqual(services.cleanup_candidates([dict(base, imported=True)], older_than_days=30), [])
+
+    def test_cleanup_ignores_files_outside_the_saved_folder(self):
+        import tempfile
+        from core import services
+        root = Path(tempfile.mkdtemp())
+        (root / "dl").mkdir()
+        inside, outside = root / "dl" / "a.mp4", root / "other.pdf"
+        inside.write_bytes(b"x" * 10)
+        outside.write_bytes(b"x" * 10)
+        base = {"title": "t", "status": "Completed", "date": "2020-01-01 10:00:00", "folder": str(root / "dl")}
+        rows = services.cleanup_candidates([dict(base, file_path=str(inside)), dict(base, file_path=str(outside))],
+                                           older_than_days=30)
+        self.assertEqual([entry["file_path"] for entry, _ in rows], [str(inside)])
+
+    def test_serve_and_desktop_share_one_lock(self):
+        import tempfile
+        from core.integration import acquire_process_lock
+        path = Path(tempfile.mkdtemp()) / "mdu_serve.lock"
+        first = acquire_process_lock(path)
+        self.assertIsNotNone(first)
+        self.assertIsNone(acquire_process_lock(path))
+        first.close()
+
+
 if __name__ == "__main__":
     unittest.main()

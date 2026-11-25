@@ -123,6 +123,8 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("announce_to_all_tiers", True, "bool", None, None),
     ("extra_trackers_enabled", False, "bool", None, None),
     ("extra_trackers", "", "str", None, None),              # one tracker per line, added to every new torrent
+    ("skip_patterns", "", "str", None, None),               # file name patterns (*.exe, *russian*) that are not downloaded
+    ("label_folders", "", "str", None, None),               # one "label = folder" per line: a label sets the save folder
     ("super_seeding_by_default", False, "bool", None, None),
     # Advanced
     ("disk_threads", 10, "int", 1, 256),
@@ -180,6 +182,30 @@ def normalize_settings(raw: Optional[dict]) -> dict:
     if out["outgoing_port_end"] < out["outgoing_port_start"]:
         out["outgoing_port_end"] = out["outgoing_port_start"]
     return out
+
+
+def skip_matches(patterns: str, path: str) -> bool:
+    """True when the file name (or its whole path) matches one of the patterns, one per line, case-insensitive."""
+    import fnmatch
+    path = str(path).replace("\\", "/").lower()
+    name = path.rsplit("/", 1)[-1]
+    for line in str(patterns or "").splitlines():
+        pattern = line.strip().lower()
+        if pattern and (fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(path, pattern)):
+            return True
+    return False
+
+
+def label_folder(mapping: str, label: str) -> str:
+    """The folder a label is tied to ("label = folder" lines), or an empty string."""
+    wanted = str(label or "").strip().lower()
+    if not wanted:
+        return ""
+    for line in str(mapping or "").splitlines():
+        name, equals, folder = line.partition("=")
+        if equals and name.strip().lower() == wanted and folder.strip():
+            return folder.strip().strip('"')
+    return ""
 
 
 def _listen_interfaces(settings: dict) -> str:
@@ -464,7 +490,7 @@ class TorrentEngine:
 
     def add(self, source: Any, save_path: str = "", *, paused: Optional[bool] = None, sequential: Optional[bool] = None,
             label: str = "", file_priorities: Optional[List[int]] = None, trackers: Iterable[str] = (),
-            force_start: bool = False) -> str:
+            force_start: bool = False, choose_files: bool = False) -> str:
         """Add a magnet link, a .torrent file path, .torrent bytes, or an http(s) link to a .torrent.
 
         Returns the torrent's id. Adding one that is already in the session returns its id without changes.
@@ -484,6 +510,8 @@ class TorrentEngine:
                     rule = None
             if rule and rule.get("folder") and not save_path:
                 save_path = rule["folder"]
+            if label and not save_path:
+                save_path = label_folder(self.settings["label_folders"], label)
             save = Path(save_path or self.settings["save_path"] or Path.home() / "Downloads")
             try:
                 save.mkdir(parents=True, exist_ok=True)
@@ -513,6 +541,9 @@ class TorrentEngine:
             if force_start:
                 flags &= ~lt.torrent_flags.auto_managed
                 flags &= ~lt.torrent_flags.paused
+            wait_for_choice = bool(choose_files) and params.ti is None      # a magnet: pause once its file list is known
+            if wait_for_choice:
+                flags &= ~lt.torrent_flags.paused
             params.flags = flags
             wanted = [t.strip() for t in trackers if t and t.strip()]
             if self.settings["extra_trackers_enabled"]:
@@ -536,10 +567,30 @@ class TorrentEngine:
                 "ratio_limit": USE_GLOBAL, "seed_time_limit": USE_GLOBAL,
                 "source": source if isinstance(source, str) and is_magnet(source) else "",
             })
+            if wait_for_choice:
+                self._meta[ident]["await_files"] = True
+                self._meta[ident]["start_paused"] = bool(paused if paused is not None else self.settings["add_paused"])
             if params.ti is not None:
                 self._store_torrent_file(ident, params.ti, self._raw_torrent)
+                if not file_priorities:
+                    self._apply_skip_patterns(handle)
             self._save_meta()
             return ident
+
+    def _apply_skip_patterns(self, handle) -> None:
+        """Leave out files that match the person's skip patterns (never all of them)."""
+        patterns = self.settings["skip_patterns"]
+        info = handle.torrent_file()
+        if not patterns or info is None:
+            return
+        storage = info.layout()
+        current = list(handle.get_file_priorities()) or [4] * storage.num_files()
+        changed = list(current)
+        for index in range(storage.num_files()):
+            if not self._is_pad(storage, index) and skip_matches(patterns, storage.file_path(index)):
+                changed[index] = 0
+        if changed != current and any(level for index, level in enumerate(changed) if not self._is_pad(storage, index)):
+            handle.prioritize_files(changed)
 
     @staticmethod
     def _is_pad(storage, index: int) -> bool:
@@ -676,6 +727,7 @@ class TorrentEngine:
             "has_metadata": bool(st.has_metadata), "is_seeding": bool(st.is_seeding),
             "is_finished": bool(st.is_finished), "paused": bool(st.flags & lt.torrent_flags.paused),
             "force_start": bool(meta.get("force_start")),
+            "awaiting_files": bool(meta.get("await_files")) and bool(st.has_metadata),
             "scan_status": meta.get("scan_status", ""), "scan_detail": meta.get("scan_detail", ""),
             "waiting_for_disk": bool(meta.get("disk_paused")),
             "sequential": bool(st.flags & lt.torrent_flags.sequential_download),
@@ -927,6 +979,37 @@ class TorrentEngine:
             self._meta.setdefault(ident, {})["label"] = str(label or "").strip()[:60]
             self._save_meta()
 
+    def finish_file_choice(self, ident: str, priorities: Optional[Dict[int, Any]] = None) -> None:
+        """After a magnet's file list was shown: apply the person's choice, then start the download
+        (unless they asked for it to be added paused)."""
+        with self._lock:
+            handle = self._handle(ident)
+            if priorities:
+                result = list(handle.get_file_priorities())
+                for index, value in priorities.items():
+                    if 0 <= int(index) < len(result):
+                        result[int(index)] = self._level(value)
+                if result and not any(result):
+                    raise TorrentError("Choose at least one file.")
+        if priorities:
+            self.set_file_priorities(ident, priorities)
+        with self._lock:
+            meta = self._meta.setdefault(ident, {})
+            keep_paused = bool(meta.pop("start_paused", False))
+            meta.pop("await_files", None)
+            forced = bool(meta.get("force_start"))
+            self._save_meta()
+        if keep_paused:
+            self.pause(ident)
+        elif forced:
+            self.force_start(ident)
+        else:
+            self.resume(ident)
+
+    @staticmethod
+    def _level(value: Any) -> int:
+        return PRIORITIES.get(value, 0) if isinstance(value, str) else int(value)
+
     def set_file_priorities(self, ident: str, priorities: Dict[int, Any]) -> None:
         """``{file index: 'skip'|'low'|'normal'|'high'|'max' or 0-7}``."""
         with self._lock:
@@ -1104,6 +1187,11 @@ class TorrentEngine:
                 if self.settings["extra_trackers_enabled"]:
                     self.add_trackers(ident, self.settings["extra_trackers"].splitlines())
                 self._event("metadata", ident, handle.status().name)
+                if not self._meta.get(ident, {}).get("await_files"):
+                    self._apply_skip_patterns(handle)
+                if self._meta.get(ident, {}).get("await_files"):
+                    handle.unset_flags(lt.torrent_flags.auto_managed)
+                    handle.pause()                      # no data is fetched until the person has chosen files
                 handle.save_resume_data(lt.torrent_handle.save_info_dict)
             elif kind in ("torrent_error_alert", "file_error_alert"):
                 self._event("error", ident, alert.message())

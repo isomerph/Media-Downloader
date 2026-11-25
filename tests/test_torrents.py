@@ -104,6 +104,22 @@ class IpFilterTests(unittest.TestCase):
         self.assertEqual(T.parse_ip_filter("9.9.9.9-1.1.1.1"), [])
 
 
+class PatternTests(unittest.TestCase):
+    def test_skip_matches_names_and_paths_case_insensitively(self):
+        self.assertTrue(T.skip_matches("*.EXE", "Game/setup.exe"))
+        self.assertTrue(T.skip_matches("*russian*", "Game/Data/Russian.pak"))
+        self.assertTrue(T.skip_matches("# x\n\ngame/data/*", "Game/Data/a.pak") is True)
+        self.assertFalse(T.skip_matches("*.exe", "Game/readme.txt"))
+        self.assertFalse(T.skip_matches("", "a.bin"))
+
+    def test_label_folder_lookup(self):
+        mapping = "Games = D:/Games\n  movies=\"E:/Films\"\nbroken"
+        self.assertEqual(T.label_folder(mapping, "games"), "D:/Games")
+        self.assertEqual(T.label_folder(mapping, " Movies "), "E:/Films")
+        self.assertEqual(T.label_folder(mapping, "broken"), "")
+        self.assertEqual(T.label_folder(mapping, ""), "")
+
+
 class MagnetTests(unittest.TestCase):
     def test_info_hash_extraction(self):
         h = "ab" * 20
@@ -280,6 +296,51 @@ class EngineTests(unittest.TestCase):
         out = leech.export_torrent(ident, str(self.tmp / "exported.torrent"))
         self.assertTrue(Path(out).stat().st_size > 100)
         self.assertTrue(any(e["type"] == "metadata" for e in leech.events()))
+
+    def test_magnet_waits_for_a_file_choice_then_downloads_only_the_chosen_files(self):
+        seed, _ = self.seeder()
+        leech = self.engine("choose")
+        ident = leech.add(self.info["magnet"], str(self.tmp / "dl"), choose_files=True)
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        deadline = time.time() + 30
+        row = {}
+        while time.time() < deadline:
+            for e in (leech, seed):
+                e.tick()
+            row = next(t for t in leech.torrents() if t["id"] == ident)
+            if row["awaiting_files"]:
+                break
+            time.sleep(0.1)
+        self.assertTrue(row["awaiting_files"], row)
+        time.sleep(1.0)
+        row = next(t for t in leech.torrents() if t["id"] == ident)
+        self.assertTrue(row["paused"], row)                                  # nothing is downloaded before the choice
+        self.assertEqual(row["downloaded"], 0)
+        files = leech.detail(ident)["files"]
+        skip = next(f["index"] for f in files if f["path"].endswith("b.bin"))
+        with self.assertRaises(T.TorrentError):
+            leech.finish_file_choice(ident, {f["index"]: 0 for f in files})
+        leech.finish_file_choice(ident, {skip: 0})
+        row = wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        self.assertFalse(row["awaiting_files"])
+        self.assertEqual(next((self.tmp / "dl").rglob("a.bin")).read_bytes(), self.payload)
+        after = {f["index"]: f for f in leech.detail(ident)["files"]}
+        self.assertEqual(after[skip]["priority_name"], "skip")          # the other file stays unwanted
+
+    def test_skip_patterns_leave_out_matching_files_but_never_all(self):
+        e = self.engine("skip", skip_patterns="B.*\n*.nope")
+        ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
+        files = {f["path"].split("/")[-1]: f for f in e.detail(ident)["files"]}
+        self.assertEqual((files["a.bin"]["priority_name"], files["b.bin"]["priority_name"]), ("normal", "skip"))
+        every = self.engine("skipall", skip_patterns="*.bin")
+        ident = every.add(str(self.torrent), str(self.tmp / "dl2"), paused=True)
+        self.assertTrue(all(f["priority"] > 0 for f in every.detail(ident)["files"]))
+
+    def test_label_with_a_folder_decides_the_save_folder(self):
+        target = self.tmp / "games"
+        e = self.engine("labels", label_folders=f"Games = {target}\nOther=x")
+        ident = e.add(str(self.torrent), "", paused=True, label="games")
+        self.assertEqual(next(t for t in e.torrents() if t["id"] == ident)["save_path"], str(target))
 
     def test_seeding_limit_pauses_a_finished_torrent(self):
         e = self.engine("lim", ratio_limit_enabled=True, ratio_limit=0.0)
@@ -656,7 +717,7 @@ _testkit.install_quiet_qt_handler()
 from PySide6.QtCore import Qt  # noqa: E402
 
 
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
 
 
 import kit  # noqa: E402
@@ -764,6 +825,100 @@ class PageTests(unittest.TestCase):
         self.assertTrue(self.page.table.isRowHidden(0))
         self.page.search_edit.setText("")
         self.assertFalse(self.page.table.isRowHidden(0))
+
+    def test_choosing_files_for_a_magnet_applies_the_choice_and_starts_it(self):
+        ident = self.add()
+        engine = self.page.engine()
+        engine._meta[ident]["await_files"] = True              # what add(choose_files=True) leaves once the list arrived
+        engine._meta[ident]["start_paused"] = False
+        shown = {}
+
+        def fake_exec(dialog):
+            shown["files"] = sorted(dialog._leaves)
+            two = next(i for i, leaf in dialog._leaves.items() if leaf.text(0) == "two.bin")
+            dialog._leaves[two].setCheckState(0, Qt.Unchecked)
+            return QDialog.Accepted
+
+        with patch.object(ui.ChooseFilesDialog, "exec", fake_exec):
+            self.page.refresh()
+            QApplication.processEvents()
+        self.assertEqual(len(shown["files"]), 2)
+        files = {f["path"].split("/")[-1]: f for f in engine.detail(ident)["files"]}
+        self.assertEqual(files["two.bin"]["priority_name"], "skip")
+        self.assertEqual(files["one.bin"]["priority_name"], "normal")
+        self.assertNotIn("await_files", engine._meta[ident])
+        self.assertFalse(next(t for t in engine.torrents() if t["id"] == ident)["awaiting_files"])
+
+    def test_cancelling_the_file_choice_removes_the_torrent(self):
+        ident = self.add()
+        engine = self.page.engine()
+        engine._meta[ident]["await_files"] = True
+        with patch.object(ui.ChooseFilesDialog, "exec", lambda dialog: QDialog.Rejected):
+            self.page.refresh()
+            QApplication.processEvents()
+        self.assertEqual(engine.ids(), [])
+
+    def test_the_choose_files_dialog_needs_at_least_one_file(self):
+        files = [{"index": 0, "path": "a/x.bin", "size": 10}, {"index": 1, "path": "a/y.bin", "size": 20}]
+        dlg = dispose(self, ui.ChooseFilesDialog("t", files))
+        self.assertTrue(dlg.buttons.button(QDialogButtonBox.Ok).isEnabled())
+        dlg.set_all(False)
+        self.assertFalse(dlg.buttons.button(QDialogButtonBox.Ok).isEnabled())
+        self.assertEqual(dlg.priorities(), {0: 0, 1: 0})
+        dlg._leaves[1].setCheckState(0, Qt.Checked)
+        self.assertEqual(dlg.priorities(), {0: 0, 1: 4})
+
+    def test_choose_files_menu_changes_an_existing_torrent(self):
+        ident = self.add()
+        self.select()
+        seen = {}
+
+        def fake_exec(dialog):
+            seen["checked"] = sorted(i for i, leaf in dialog._leaves.items() if leaf.checkState(0) == Qt.Checked)
+            seen["folder_size"] = dialog.tree.topLevelItem(0).text(1)
+            two = next(i for i, leaf in dialog._leaves.items() if leaf.text(0) == "two.bin")
+            dialog._leaves[two].setCheckState(0, Qt.Unchecked)
+            return QDialog.Accepted
+
+        with patch.object(ui.ChooseFilesDialog, "exec", fake_exec):
+            self.page._choose_files()
+        self.assertEqual(len(seen["checked"]), 2)
+        self.assertEqual(seen["folder_size"], "390.6 KB")                 # the folder row adds up its files
+        files = {f["path"].split("/")[-1]: f for f in self.page.engine().detail(ident)["files"]}
+        self.assertEqual(files["two.bin"]["priority_name"], "skip")
+
+    def test_add_dialog_remembers_its_ticks(self):
+        from PySide6.QtCore import QSettings
+        QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(self.tmp / "prefs"))
+        QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, str(self.tmp / "prefs"))
+        first = dispose(self, ui.AddTorrentDialog(str(self.tmp)))
+        first.sequential_check.setChecked(True)
+        first.choose_check.setChecked(False)
+        first.accept()
+        second = dispose(self, ui.AddTorrentDialog(str(self.tmp)))
+        self.assertTrue(second.sequential_check.isChecked())
+        self.assertFalse(second.choose_check.isChecked())
+        self.assertFalse(second.paused_check.isChecked())
+
+    def test_chooser_filter_narrows_select_all_and_skip_patterns_start_unticked(self):
+        files = [{"index": 0, "path": "G/Data/English.pak", "size": 10}, {"index": 1, "path": "G/Data/French.pak", "size": 20},
+                 {"index": 2, "path": "G/setup.exe", "size": 5}]
+        dlg = dispose(self, ui.ChooseFilesDialog("g", files, skip_patterns="*.exe"))
+        self.assertEqual(dlg.priorities(), {0: 4, 1: 4, 2: 0})
+        dlg.set_all(False)
+        dlg.filter_edit.setText("english")
+        self.assertTrue(dlg._leaves[1].isHidden())
+        dlg.set_all(True)
+        self.assertEqual(dlg.priorities(), {0: 4, 1: 0, 2: 0})
+        dlg.filter_edit.setText("")
+        self.assertFalse(dlg._leaves[1].isHidden())
+
+    def test_add_dialog_uses_the_label_folder_only_when_the_folder_was_left_alone(self):
+        dlg = dispose(self, ui.AddTorrentDialog("C:/dl", None, None, "Games = D:/Games"))
+        dlg.label_edit.setText("games")
+        self.assertEqual(dlg.options()["folder"], "D:/Games")
+        dlg.folder_edit.setText("E:/mine")
+        self.assertEqual(dlg.options()["folder"], "E:/mine")
 
     def test_buttons_act_on_the_selected_torrent(self):
         ident = self.add()

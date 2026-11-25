@@ -95,7 +95,11 @@ class GlobalHotkey(QAbstractNativeEventFilter):
 
     def handle_message(self, message_id: int, hotkey_id: int) -> bool:
         if message_id == WM_HOTKEY and hotkey_id == self.HOTKEY_ID:
-            self._callback()
+            try:
+                self._callback()
+            except Exception:  # noqa: BLE001 - an error in the callback must not break the event loop
+                import logging
+                logging.getLogger(__name__).exception("Global hotkey action failed")
             return True
         return False
 

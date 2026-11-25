@@ -3825,9 +3825,8 @@ def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
     args = []
     for part in parts:
         part = part.strip('"') if os.name == "nt" else part
-        for key, value in values.items():
-            part = part.replace("{" + key + "}", value)
-        args.append(part)
+        # one pass, so a file name that itself contains "{site}" is not substituted a second time
+        args.append(re.sub(r"\{(file|folder|name|site)\}", lambda m: values[m.group(1)], part))
     try:
         proc = subprocess.Popen(args, cwd=str(src.parent), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")
@@ -4585,6 +4584,14 @@ DENIED_FLAGS = {
     "--config-location": "loads other configuration files",
     "--plugin-dirs": "loads plugins",
     "--alias": "defines new flags",
+    "--netrc-cmd": "runs a program to get a password",
+    "--downloader": "runs another program to download",
+    "--external-downloader": "runs another program to download",
+    "--downloader-args": "passes arguments to another download program",
+    "--external-downloader-args": "passes arguments to another download program",
+    "--write-pages": "writes files outside the app's control",
+    "--dump-pages": "prints pages that are not shown here",
+    "--cache-dir": "the app controls where it keeps files",
     "-a": "reads a batch file; paste links on the Download page instead",
     "--batch-file": "reads a batch file; paste links on the Download page instead",
     "--load-info-json": "loads a saved video description",
@@ -4619,6 +4626,8 @@ PROTECTED_KEYS = {
     "load_info_filename", "batchfile", "listformats", "dump_single_json", "forcejson",
     "forceurl", "forceprint", "print_to_file", "exec_cmd", "update_self", "plugin_dirs",
     "ignoreerrors", "color", "noplaylist", "playlist_items",
+    "netrc_cmd", "external_downloader", "external_downloader_args", "write_pages", "dump_intermediate_pages",
+    "cachedir",
 }
 # Keys a power user is allowed to replace outright.
 OVERRIDABLE_KEYS = {"format", "format_sort", "format_sort_force", "merge_output_format",
@@ -4663,6 +4672,28 @@ def _flag_name(token: str) -> str:
     return token.split("=", 1)[0] if token.startswith("--") else token
 
 
+def _canonical_tokens(tokens: List[str]) -> List[str]:
+    """yt-dlp accepts any unambiguous start of a long flag (``--config-loc`` for ``--config-locations``). Spell every
+    long flag in full first, so the block list below sees the real name and cannot be walked around."""
+    try:
+        from yt_dlp.options import create_parser
+        parser = create_parser()
+        match = parser._match_long_opt
+    except Exception:  # noqa: BLE001 - without the parser, fall back to the tokens as typed
+        return tokens
+    out = []
+    for token in tokens:
+        if token.startswith("--") and token != "--":
+            name, equals, value = token.partition("=")
+            try:
+                name = match(name)
+            except Exception:  # noqa: BLE001 - unknown or ambiguous: yt-dlp reports it itself
+                pass
+            token = name + equals + value
+        out.append(token)
+    return out
+
+
 def _denied_short_in_cluster(token: str):
     """V9: a cluster such as -xU or -xa is several short flags. Walk it the
     way optparse does: letters are flags until one takes a value, and the
@@ -4697,6 +4728,7 @@ def parse(text: str) -> RawOptions:
     if result.errors or not tokens:
         return result
 
+    tokens = _canonical_tokens(tokens)
     for token in tokens:
         if not token.startswith("-"):
             continue
