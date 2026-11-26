@@ -242,6 +242,36 @@ class MainWindowBaseFolderTests(unittest.TestCase):
         w.settings["completion_action"] = "none"
 
 
+class TorrentActivityTests(unittest.TestCase):
+    def _window(self):
+        import main
+        for p in (patch("lists.save_history", return_value=True), patch("main.load_settings", return_value={}),
+                  patch("main.save_settings", return_value=True), patch("main.backup_config", return_value=None)):
+            p.start()
+            self.addCleanup(p.stop)
+        win = main.DownloaderWindow()
+        self.addCleanup(win.deleteLater)
+        return win
+
+    def test_running_torrents_count_in_the_status_bar_and_keep_the_app_in_the_tray(self):
+        win = self._window()
+        busy = {"active": 1, "queued": 2, "paused": 0, "seeding": 0}
+        win._tray_icon = object()
+        win._force_exit = False
+        win.settings["close_behavior"] = "tray_if_active"
+        with patch.object(win, "_torrent_activity", return_value=busy):
+            win._update_queue_status_label()
+            self.assertIn("1 active", win._queue_status_label.text())
+            self.assertIn("2 queued", win._queue_status_label.text())
+            self.assertTrue(win._should_hide_to_tray())
+        idle = {"active": 0, "queued": 0, "paused": 0, "seeding": 3}              # seeding alone does not hold the window open
+        with patch.object(win, "_torrent_activity", return_value=idle):
+            win._update_queue_status_label()
+            self.assertEqual(win._queue_status_label.text(), "")
+            self.assertFalse(win._should_hide_to_tray())
+        win._tray_icon = None
+
+
 class ShutdownMarkerTests(unittest.TestCase):
     def _close(self, saved):
         from PySide6.QtGui import QCloseEvent

@@ -492,6 +492,36 @@ class PostRulesDialogAndHistoryTests(unittest.TestCase):
         d._remove()
         self.assertEqual([r["name"] for r in d.rules()], ["Second"])
 
+    def test_saved_searches_store_and_restore_the_history_filters(self):
+        import tempfile
+        from pathlib import Path
+        from core import services
+        from lists import HistoryWidget
+        path = Path(tempfile.mkdtemp()) / "saved.json"
+        w = HistoryWidget()
+        self.addCleanup(w.deleteLater)
+        w._saved_path = path
+        w.history = [{"id": "a", "title": "Concert", "status": "Completed", "website": "youtube.com", "favorite": True},
+                     {"id": "b", "title": "Talk", "status": "Failed", "website": "vimeo.com"}]
+        w._refresh()
+        w.search_edit.setText("conc")
+        w.status_filter.setCurrentIndex(w.status_filter.findData("Completed"))
+        w.favorites_btn.setChecked(True)
+        w._save_current_search("Favourite concerts")
+        w._save_current_search("favourite CONCERTS")                         # same name: replaced, not repeated
+        self.assertEqual([x["name"] for x in services.load_saved_searches(path)], ["favourite CONCERTS"])
+        w._clear_filters()
+        self.assertEqual(w.search_edit.text(), "")
+        w.apply_search(services.load_saved_searches(path)[0])
+        self.assertEqual((w.search_edit.text(), w.status_filter.currentData(), w.favorites_btn.isChecked()),
+                         ("conc", "Completed", True))
+        w._fill_saved_menu()
+        self.assertEqual(w.saved_menu.actions()[2].text(), "favourite CONCERTS")
+        w._delete_saved_search("favourite CONCERTS")
+        self.assertEqual(services.load_saved_searches(path), [])
+        self.assertIsNone(services.clean_saved_search({"name": "  "}))
+        self.assertIsNone(services.clean_saved_search("x"))
+
     def test_history_follows_a_relocated_file(self):
         from lists import HistoryWidget
         w = HistoryWidget()
@@ -663,6 +693,47 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertEqual(len(d.delete_ticked(confirm=False)), 1)
         self.assertEqual(len(seen[0]), 1)
         self.assertFalse(os.path.exists(rows[0]["file_path"]))
+
+    def test_storage_dialog_lists_and_deletes_duplicate_copies(self):
+        import shutil, tempfile
+        from PySide6.QtCore import Qt
+        from lists import StorageDashboardDialog
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        rows = []
+        for n, name in enumerate(("first.mp4", "second.mp4")):
+            path = os.path.join(folder, name)
+            with open(path, "wb") as handle:
+                handle.write(b"same content" * 100)
+            rows.append({"title": name, "status": "Completed", "date": f"2021-01-0{n + 1} 10:00:00", "file_path": path})
+        d = StorageDashboardDialog(rows)
+        self.addCleanup(d.deleteLater)
+        d.find_duplicates()
+        self.assertEqual(d.cleanup_table.rowCount(), 1)
+        self.assertEqual(d.cleanup_table.item(0, 1).text(), "second.mp4")           # the oldest copy is kept
+        self.assertIn("first.mp4", d.cleanup_table.item(0, 2).text())
+        d.cleanup_table.item(0, 0).setCheckState(Qt.Checked)
+        self.assertEqual(len(d.delete_ticked(confirm=False)), 1)
+        self.assertTrue(os.path.exists(rows[0]["file_path"]))
+        self.assertFalse(os.path.exists(rows[1]["file_path"]))
+
+    def test_storage_dialog_shows_a_bar_per_month(self):
+        from datetime import datetime
+        from core import services
+        from lists import StorageDashboardDialog
+        rows = [{"status": "Completed", "date": "2026-11-03 10:00:00", "size_bytes": 1000},
+                {"status": "Completed", "date": "2026-11-20 10:00:00", "size_bytes": 500},
+                {"status": "Completed", "date": "2026-09-01 10:00:00", "size_bytes": 200},
+                {"status": "Failed", "date": "2026-10-01 10:00:00", "size_bytes": 999},
+                {"status": "Completed", "date": "2024-01-01 10:00:00", "size_bytes": 7}]
+        months = services.monthly_totals(rows, 4, now=datetime(2026, 11, 25))
+        self.assertEqual(months, [("2026-08", 0, 0), ("2026-09", 200, 1), ("2026-10", 0, 0), ("2026-11", 1500, 2)])
+        d = StorageDashboardDialog(rows)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual(len(d.trend_bars.rows), 12)
+        d.trend_bars.resize(600, 240)
+        self.assertFalse(d.trend_bars.grab().isNull())
+        self.assertIn("2026-11", d.trend_bars.accessibleDescription())
 
     def test_folder_dialog_reports_results(self):
         from lists import FolderIntegrityDialog

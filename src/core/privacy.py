@@ -10,6 +10,7 @@ PERMISSION_WORDS: Dict[str, str] = {
     "downloads": "See downloads your browser starts, so they can be handed to the app instead.",
     "contextMenus": "Add 'Download with Media Downloader' to the right-click menu.",
     "storage": "Remember your choices (sites to skip, minimum size) in the browser.",
+    "scripting": "Only when you press 'Choose links on this page': reads the links on the page you are on so you can pick which to send.",
     "activeTab": "Look at the page you are on only when you click the extension, to list the media on it.",
     "cookies": "Optional. Pass your login for one site along with a download, only if you switch it on and the browser asks.",
     "<all_urls>": "Optional. Needed together with cookies, so logged-in downloads work on the sites you use.",

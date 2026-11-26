@@ -758,6 +758,8 @@ class QueueWidget(QWidget):
         more_btn.setPopupMode(QToolButton.InstantPopup)
         more_menu = QMenu(more_btn)
         more_menu.addAction(tr("Retry Failed", "QueueWidget"), self._retry_all_failed)
+        self.retry_reason_menu = more_menu.addMenu(tr("Retry failed by reason", "QueueWidget"))
+        self.retry_reason_menu.aboutToShow.connect(self._fill_retry_reason_menu)
         more_menu.addAction(tr("Remove Failed", "QueueWidget"), self._remove_all_failed)
         # Item 47: report export hooks into a new signal the widget
         # doesn't own; main.py connects it to _export_queue_report.
@@ -1829,6 +1831,22 @@ class QueueWidget(QWidget):
         else:
             self.manager.log.emit(f"Retrying {n} failed download(s).")
 
+    def _fill_retry_reason_menu(self) -> None:
+        """One entry per failure reason with its count, so "all the timeouts" can be retried on their own."""
+        menu = self.retry_reason_menu
+        menu.clear()
+        groups = self.manager.failed_by_reason()
+        if not groups:
+            menu.addAction(tr("No failed downloads", "QueueWidget")).setEnabled(False)
+            return
+        for category, ids in sorted(groups.items(), key=lambda pair: -len(pair[1])):
+            name = category.replace("_", " ").capitalize() if category else tr("Unknown reason", "QueueWidget")
+            menu.addAction(f"{name} ({len(ids)})", lambda _=False, c=category: self._retry_reason(c))
+
+    def _retry_reason(self, category: str) -> None:
+        n = self.manager.retry_all_failed(category)
+        self.manager.log.emit(f"Retrying {n} failed download(s).")
+
     def _remove_all_failed(self) -> None:
         failed_ids = self.manager.ids_with_status("Failed", "Canceled")
         if not failed_ids:
@@ -2762,6 +2780,15 @@ class HistoryWidget(QWidget):
         for button in (self.favorites_btn, self.watch_later_btn):
             button.toggled.connect(lambda _c: self._refresh())
             library_row.addWidget(button)
+        self.saved_btn = QToolButton()
+        self.saved_btn.setText(tr("Saved searches", "HistoryWidget"))
+        self.saved_btn.setPopupMode(QToolButton.InstantPopup)
+        self.saved_btn.setAccessibleName(tr("Saved searches", "HistoryWidget"))
+        self.saved_menu = QMenu(self.saved_btn)
+        self.saved_menu.aboutToShow.connect(self._fill_saved_menu)
+        self.saved_btn.setMenu(self.saved_menu)
+        self._saved_path = None                              # tests point this at a temporary file
+        library_row.addWidget(self.saved_btn)
         library_row.addStretch(1)
         layout.addLayout(library_row)
 
@@ -3106,6 +3133,61 @@ class HistoryWidget(QWidget):
                 card.set_selected(True)
             self._cards[entry_id] = card
             self._cards_layout.insertWidget(self._cards_layout.count() - 1, card)
+
+    def current_search(self, name: str = "") -> dict:
+        return {"name": name, "query": self.search_edit.text(), "status": self.status_filter.currentData(),
+                "site": self.site_filter.currentData(), "kind": self.kind_filter.currentData(),
+                "days": self.date_filter.currentData() or 0, "length": self.length_filter.currentData(),
+                "tag": self.tag_filter.currentData(), "favorites": self.favorites_btn.isChecked(),
+                "watch_later": self.watch_later_btn.isChecked()}
+
+    def apply_search(self, search: dict) -> None:
+        """Set every History filter from a saved search (a site or tag that no longer exists is ignored)."""
+        self.search_edit.blockSignals(True)
+        self.search_edit.setText(str(search.get("query") or ""))
+        self.search_edit.blockSignals(False)
+        wanted = {self.status_filter: search.get("status") or None, self.site_filter: search.get("site") or None,
+                  self.kind_filter: search.get("kind") or None, self.date_filter: int(search.get("days") or 0),
+                  self.length_filter: search.get("length") or None, self.tag_filter: search.get("tag") or None}
+        for combo, value in wanted.items():
+            combo.blockSignals(True)
+            index = combo.findData(value)
+            combo.setCurrentIndex(index if index >= 0 else 0)
+            combo.blockSignals(False)
+        for button, key in ((self.favorites_btn, "favorites"), (self.watch_later_btn, "watch_later")):
+            button.blockSignals(True)
+            button.setChecked(bool(search.get(key)))
+            button.blockSignals(False)
+        self._refresh()
+
+    def _fill_saved_menu(self) -> None:
+        menu = self.saved_menu
+        menu.clear()
+        menu.addAction(tr("Save the current filters...", "HistoryWidget"), self._save_current_search)
+        searches = library.load_saved_searches(self._saved_path)
+        if searches:
+            menu.addSeparator()
+            for search in searches:
+                menu.addAction(search["name"], lambda _=False, s=search: self.apply_search(s))
+            remove = menu.addMenu(tr("Delete a saved search", "HistoryWidget"))
+            for search in searches:
+                remove.addAction(search["name"], lambda _=False, n=search["name"]: self._delete_saved_search(n))
+
+    def _save_current_search(self, name: Optional[str] = None) -> None:
+        if not name:
+            name, accepted = QInputDialog.getText(self, tr("Save search", "HistoryWidget"),
+                                                  tr("Name for these filters:", "HistoryWidget"))
+            if not accepted:
+                return
+        if not str(name).strip():
+            return
+        library.save_saved_searches(
+            library.upsert_saved_search(library.load_saved_searches(self._saved_path), self.current_search(str(name).strip())),
+            self._saved_path)
+
+    def _delete_saved_search(self, name: str) -> None:
+        library.save_saved_searches([s for s in library.load_saved_searches(self._saved_path) if s["name"] != name],
+                                    self._saved_path)
 
     def _clear_filters(self) -> None:
         self.search_edit.clear()
@@ -4496,6 +4578,50 @@ def _cell(text: str, align_right: bool = False) -> QTableWidgetItem:
     return item
 
 
+class MonthlyBars(QWidget):
+    """Bars of data downloaded per month, drawn with the app's own colours. Each bar has a text value too."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.rows: List[tuple] = []
+        self.setMinimumHeight(200)
+        self.setAccessibleName(tr("Downloaded per month", "Library"))
+
+    def set_rows(self, rows: List[tuple]) -> None:
+        self.rows = rows
+        self.setAccessibleDescription("; ".join(f"{key}: {format_size(size)}, {count}" for key, size, count in rows))
+        self.setToolTip(self.accessibleDescription())
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        from PySide6.QtGui import QPainter
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if not self.rows:
+            return
+        width, height = self.width(), self.height()
+        top, bottom = 22, 36
+        biggest = max((size for _k, size, _c in self.rows), default=0) or 1
+        slot = width / len(self.rows)
+        bar_w = max(6, min(46, slot * 0.6))
+        text = self.palette().color(self.foregroundRole())
+        accent = self.palette().color(self.palette().ColorRole.Highlight)
+        muted = self.palette().color(self.palette().ColorRole.Mid)
+        painter.setPen(muted)
+        painter.drawLine(0, height - bottom, width, height - bottom)
+        for i, (key, size, _count) in enumerate(self.rows):
+            x = i * slot + (slot - bar_w) / 2
+            bar_h = (height - top - bottom) * size / biggest
+            if size:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(accent)
+                painter.drawRoundedRect(int(x), int(height - bottom - bar_h), int(bar_w), max(2, int(bar_h)), 3, 3)
+                painter.setPen(text)
+                painter.drawText(int(x - 12), int(height - bottom - bar_h - 20), int(bar_w + 24), 18, Qt.AlignCenter, format_size(size))
+            painter.setPen(text)
+            painter.drawText(int(i * slot), height - bottom + 4, int(slot), 28, Qt.AlignHCenter | Qt.AlignTop, key[2:] if slot < 60 else key)
+
+
 class StorageDashboardDialog(QDialog):
     """Where the disk space went, plus a clean-up wizard.
 
@@ -4523,6 +4649,8 @@ class StorageDashboardDialog(QDialog):
         self.tabs.addTab(self.site_table, tr("By website", "Library"))
         self.tabs.addTab(self.folder_table, tr("By folder", "Library"))
         self.tabs.addTab(self._build_largest_tab(), tr("Largest files", "Library"))
+        self.trend_bars = MonthlyBars()
+        self.tabs.addTab(self.trend_bars, tr("Per month", "Library"))
         self.tabs.addTab(self._build_cleanup_tab(), tr("Clean-up", "Library"))
 
         close = QPushButton(tr("Close", "Library"))
@@ -4573,6 +4701,10 @@ class StorageDashboardDialog(QDialog):
         find = QPushButton(tr("Find files", "Library"))
         find.clicked.connect(self.find_candidates)
         rules.addWidget(find)
+        dupes = QPushButton(tr("Find duplicate copies", "Library"))
+        dupes.setToolTip(tr("Finds files with identical content. The oldest copy of each is kept; the others are listed.", "Library"))
+        dupes.clicked.connect(self.find_duplicates)
+        rules.addWidget(dupes)
         rules.addStretch(1)
         layout.addLayout(rules)
         self.cleanup_table = _table(["", tr("Title", "Library"), tr("Date", "Library"), tr("Size", "Library")])
@@ -4605,6 +4737,7 @@ class StorageDashboardDialog(QDialog):
                 table.setItem(r, 0, _cell(name))
                 table.setItem(r, 1, _cell(str(count), True))
                 table.setItem(r, 2, _cell(format_size(size), True))
+        self.trend_bars.set_rows(library.monthly_totals(self._entries))
         self.largest_table.setRowCount(len(info["largest"]))
         for r, (entry, size) in enumerate(info["largest"]):
             self.largest_table.setItem(r, 0, _cell(str(entry.get("title") or "")))
@@ -4620,10 +4753,27 @@ class StorageDashboardDialog(QDialog):
 
     # ---- clean-up wizard
     def find_candidates(self) -> None:
-        self._candidates = library.cleanup_candidates(
+        self._show_candidates(library.cleanup_candidates(
             self._entries, older_than_days=self.age_spin.value(),
             min_bytes=self.size_spin.value() * 1024 * 1024,
-            only_watched=self.watched_check.isChecked(), keep_favorites=self.keep_check.isChecked())
+            only_watched=self.watched_check.isChecked(), keep_favorites=self.keep_check.isChecked()))
+
+    def find_duplicates(self) -> None:
+        """List every extra copy of a file that exists twice or more; the oldest copy is not listed."""
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            groups = library.find_duplicate_files(self._entries)
+        finally:
+            QApplication.restoreOverrideCursor()
+        extras, kept_by = [], {}
+        for group in groups:
+            for entry, size in group[1:]:
+                extras.append((entry, size))
+                kept_by[id(entry)] = str(group[0][0].get("title") or "")
+        self._show_candidates(extras, kept_by)
+
+    def _show_candidates(self, candidates: list, same_as: Optional[dict] = None) -> None:
+        self._candidates = candidates
         self.cleanup_table.blockSignals(True)
         self.cleanup_table.setRowCount(len(self._candidates))
         for r, (entry, size) in enumerate(self._candidates):
@@ -4634,7 +4784,10 @@ class StorageDashboardDialog(QDialog):
             title_cell = _cell(str(entry.get("title") or ""))
             title_cell.setToolTip(str(entry.get("file_path") or ""))
             self.cleanup_table.setItem(r, 1, title_cell)
-            self.cleanup_table.setItem(r, 2, _cell(str(entry.get("date") or "")))
+            if same_as and id(entry) in same_as:
+                self.cleanup_table.setItem(r, 2, _cell(tr("Copy of: {title}", "Library").format(title=same_as[id(entry)])))
+            else:
+                self.cleanup_table.setItem(r, 2, _cell(str(entry.get("date") or "")))
             self.cleanup_table.setItem(r, 3, _cell(format_size(size), True))
         self.cleanup_table.blockSignals(False)
         self._update_cleanup_label()

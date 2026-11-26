@@ -1042,6 +1042,26 @@ class WindowTests(unittest.TestCase):
             widget.queues_btn.click()
         self.assertTrue(manager.queue_settings["Later"]["paused"])
 
+    def test_retry_failed_by_reason_retries_only_that_group(self):
+        from lists import QueueWidget
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        ids = []
+        for category in ("network", "network", "http", ""):
+            item_id = manager.enqueue("https://example.com/" + str(len(ids)), {}, "T", "/tmp", auto_start=False)
+            manager.queue_items[item_id].update(status="Failed", error_category=category)
+            ids.append(item_id)
+        self.assertEqual({k: len(v) for k, v in manager.failed_by_reason().items()}, {"network": 2, "http": 1, "": 1})
+        widget = QueueWidget(manager, lambda: False)
+        widget._fill_retry_reason_menu()
+        self.assertEqual([a.text() for a in widget.retry_reason_menu.actions()],
+                         ["Network (2)", "Http (1)", "Unknown reason (1)"])
+        with patch.object(manager, "retry_item") as retry:
+            self.assertEqual(manager.retry_all_failed("network"), 2)
+            self.assertEqual(sorted(call.args[0] for call in retry.call_args_list), sorted(ids[:2]))
+            retry.reset_mock()
+            self.assertEqual(manager.retry_all_failed(""), 1)
+            self.assertEqual(manager.retry_all_failed(), 4)
+
     def test_move_to_queue_menu_lists_queues_and_moves_the_item(self):
         from lists import QueueWidget
         tmp = Path(tempfile.mkdtemp())

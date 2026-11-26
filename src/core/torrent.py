@@ -184,6 +184,11 @@ def normalize_settings(raw: Optional[dict]) -> dict:
     return out
 
 
+def all_wanted_done(st) -> bool:
+    """True when every file the person wants is complete, whatever state libtorrent reports."""
+    return bool(st.is_finished) or (int(st.total_wanted) > 0 and int(st.total_wanted_done) >= int(st.total_wanted))
+
+
 def skip_matches(patterns: str, path: str) -> bool:
     """True when the file name (or its whole path) matches one of the patterns, one per line, case-insensitive."""
     import fnmatch
@@ -698,6 +703,8 @@ class TorrentEngine:
         }
         if st.state in names:
             return names[st.state]
+        if all_wanted_done(st):
+            return "Seeding" if st.is_seeding else "Completed"
         if st.download_rate == 0 and st.num_peers == 0:
             return "Stalled"
         return "Downloading"
@@ -709,9 +716,13 @@ class TorrentEngine:
         wanted = st.total_wanted
         ratio = (st.all_time_upload / st.all_time_download) if st.all_time_download else (
             float(st.all_time_upload > 0) and float(st.all_time_upload))
+        state = self._state_text(st)
+        if state == "Paused" and meta.get("seed_stopped") and all_wanted_done(st):
+            state = "Completed"                    # seeding was stopped on purpose: it is finished, not paused
         return {
             "id": ident, "name": st.name or meta.get("name_hint", "") or ident,
-            "state": self._state_text(st), "progress": round(float(st.progress) * 100, 2),
+            "state": state,
+            "progress": round(float(st.progress) * 100, 2) if all_wanted_done(st) else min(99.99, round(float(st.progress) * 100, 2)),
             "size": int(wanted), "done": int(done), "total_size": int(st.total_wanted),
             "down_rate": int(st.download_payload_rate), "up_rate": int(st.upload_payload_rate),
             "downloaded": int(st.all_time_download), "uploaded": int(st.all_time_upload),
@@ -725,7 +736,7 @@ class TorrentEngine:
             "added_on": int(meta.get("added_on", 0)), "completed_on": int(st.completed_time or 0),
             "active_seconds": _secs(st.active_duration), "seeding_seconds": _secs(st.seeding_duration),
             "has_metadata": bool(st.has_metadata), "is_seeding": bool(st.is_seeding),
-            "is_finished": bool(st.is_finished), "paused": bool(st.flags & lt.torrent_flags.paused),
+            "is_finished": all_wanted_done(st), "paused": bool(st.flags & lt.torrent_flags.paused),
             "force_start": bool(meta.get("force_start")),
             "awaiting_files": bool(meta.get("await_files")) and bool(st.has_metadata),
             "scan_status": meta.get("scan_status", ""), "scan_detail": meta.get("scan_detail", ""),
@@ -861,6 +872,21 @@ class TorrentEngine:
             out.append(round(sum(1 for p in chunk if p) / len(chunk), 2))
         return {"total": total, "have": int(sum(1 for p in pieces if p)), "map": out}
 
+    def activity(self) -> dict:
+        """How many torrents are working: ``active`` (downloading, checking, getting info), ``queued``,
+        ``paused`` (not finished) and ``seeding``."""
+        counts = {"active": 0, "queued": 0, "paused": 0, "seeding": 0}
+        for t in self.torrents():
+            if t["state"] in ("Downloading", "Stalled", "Checking", "Getting info", "Allocating"):
+                counts["active"] += 1
+            elif t["state"] == "Queued":
+                counts["queued"] += 1
+            elif t["state"] == "Paused" and not t["is_finished"]:
+                counts["paused"] += 1
+            elif t["state"] == "Seeding":
+                counts["seeding"] += 1
+        return counts
+
     def global_status(self) -> dict:
         with self._lock:
             import warnings
@@ -888,16 +914,23 @@ class TorrentEngine:
             handle.unset_flags(lt.torrent_flags.auto_managed)
             handle.pause()
             self._meta.setdefault(ident, {})["force_start"] = False
+            self._meta[ident].pop("seed_stopped", None)
             self._save_meta()
 
     def stop_seeding(self, ident: str) -> None:
         """Stop a finished torrent (it stays in the list, paused). A torrent still downloading is not touched."""
         with self._lock:
             handle = self._handle(ident)
-            if not handle.status().is_finished:
+            if not all_wanted_done(handle.status()):
                 raise TorrentError("This torrent is still downloading. Use Pause instead.")
         self.pause(ident)
+        self._mark_seed_stopped(ident)
         self._event("limit_pause", ident, "Stopped seeding")
+
+    def _mark_seed_stopped(self, ident: str) -> None:
+        with self._lock:
+            self._meta.setdefault(ident, {})["seed_stopped"] = True
+            self._save_meta()
 
     def resume(self, ident: str) -> None:
         """Start it, but let the queue limits decide when."""
@@ -906,6 +939,7 @@ class TorrentEngine:
             handle.set_flags(lt.torrent_flags.auto_managed)
             handle.resume()
             self._meta.setdefault(ident, {})["force_start"] = False
+            self._meta[ident].pop("seed_stopped", None)
             self._save_meta()
 
     def force_start(self, ident: str) -> None:
@@ -915,6 +949,7 @@ class TorrentEngine:
             handle.unset_flags(lt.torrent_flags.auto_managed)
             handle.resume()
             self._meta.setdefault(ident, {})["force_start"] = True
+            self._meta[ident].pop("seed_stopped", None)
             self._save_meta()
 
     def remove(self, ident: str, delete_files: bool = False) -> None:
@@ -1220,7 +1255,7 @@ class TorrentEngine:
                 if meta.pop("disk_paused", None):
                     self._resume_after_space(handle)
                 continue
-            if st.is_finished or not st.has_metadata:
+            if all_wanted_done(st) or not st.has_metadata:
                 continue
             remaining = max(0, int(st.total_wanted - st.total_wanted_done))
             problem = guards.space_problem(st.save_path, remaining, reserve)
@@ -1310,7 +1345,7 @@ class TorrentEngine:
             if not handle.is_valid():
                 continue
             st = handle.status()
-            if not st.is_finished or st.flags & lt.torrent_flags.paused:
+            if not all_wanted_done(st) or st.flags & lt.torrent_flags.paused:
                 continue
             meta = self._meta.get(ident, {})
             ratio_limit = meta.get("ratio_limit", USE_GLOBAL)
@@ -1334,6 +1369,7 @@ class TorrentEngine:
                 else:
                     handle.unset_flags(lt.torrent_flags.auto_managed)
                     handle.pause()
+                    self._meta.setdefault(ident, {})["seed_stopped"] = True
                     self._event("limit_pause", ident, reason)
 
     # -- saving and restoring ------------------------------------------------------------
@@ -1566,6 +1602,14 @@ class TorrentHub:
 
     def running(self) -> bool:
         return self._engine is not None
+
+    def activity(self) -> dict:
+        """Torrent counts for the tray and the close button; never starts the engine."""
+        engine = self._engine
+        try:
+            return engine.activity() if engine is not None else {"active": 0, "queued": 0, "paused": 0, "seeding": 0}
+        except Exception:  # noqa: BLE001 - a status read must not break the window
+            return {"active": 0, "queued": 0, "paused": 0, "seeding": 0}
 
     def _loop(self) -> None:
         while not self._stop.wait(1.0):

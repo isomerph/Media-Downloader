@@ -3,7 +3,7 @@ const $ = (id) => document.getElementById(id);
 
 api.runtime.sendMessage({ type: "status" }, (r) => {
   const el = $("status");
-  if (r && r.ok) { el.className = "ok"; el.textContent = `Connected – ${r.status.counts.active} active, ${r.status.counts.queued} queued`; }
+  if (r && r.ok) { el.className = "ok"; el.textContent = `Connected – ${r.status.counts.active + ((r.status.torrents || {}).active || 0)} active, ${r.status.counts.queued + ((r.status.torrents || {}).queued || 0)} queued`; }
   else { el.className = "bad"; el.textContent = (r && r.error) || "App not running, or Local API is off (Settings → Automation)."; }
 });
 
@@ -42,5 +42,43 @@ $("logins").onchange = (e) => {
   api.permissions.request({ permissions: ["cookies"], origins: ["<all_urls>"] }, (granted) => {
     $("logins").checked = !!granted;
     api.storage.local.set({ passLogins: !!granted });
+  });
+};
+
+// Choose links on this page: lists magnets, .torrent files and media or archive files found on the page.
+$("pick").onclick = () => api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+  const tab = tabs && tabs[0];
+  if (!tab) return;
+  const say = (text, good) => { $("status").className = good ? "ok" : "bad"; $("status").textContent = text; };
+  const collect = () => Array.from(document.querySelectorAll("a[href], video[src], audio[src], source[src]"))
+    .map((el) => ({ url: el.href || el.src || "", text: el.textContent || el.title || el.getAttribute("aria-label") || "" }));
+  Promise.resolve(api.scripting.executeScript({ target: { tabId: tab.id }, func: collect }))
+    .then((results) => {
+      const found = mduPickable(results && results[0] ? results[0].result : []);
+      const list = $("pickList");
+      list.textContent = "";
+      found.forEach((item) => {
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox"; box.checked = true; box.value = item.url;
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(" [" + item.kind + "] " + (item.text || item.url)));
+        label.title = item.url;
+        list.appendChild(label);
+      });
+      $("picker").hidden = false;
+      if (!found.length) say("No magnet, torrent or media links were found on this page.", false);
+    })
+    .catch(() => say("This page cannot be read by the extension.", false));
+});
+const ticks = (on) => document.querySelectorAll("#pickList input").forEach((b) => { b.checked = on; });
+$("pickAll").onclick = () => ticks(true);
+$("pickNone").onclick = () => ticks(false);
+$("pickSend").onclick = () => {
+  const urls = Array.from(document.querySelectorAll("#pickList input:checked")).map((b) => b.value);
+  if (!urls.length) return;
+  api.runtime.sendMessage({ type: "send-urls", urls }, (r) => {
+    $("status").className = r && r.ok ? "ok" : "bad";
+    $("status").textContent = r && r.ok ? `Sent ${urls.length} link(s) to the app` : ((r && r.error) || "Could not reach the app");
   });
 };

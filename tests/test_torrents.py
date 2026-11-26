@@ -120,6 +120,80 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(T.label_folder(mapping, ""), "")
 
 
+RSS_SAMPLE = b"""<?xml version="1.0"?><rss version="2.0"><channel>
+<item><title>Show S01E01 1080p</title><guid>g1</guid><enclosure url="https://x.example/a.torrent" type="application/x-bittorrent"/></item>
+<item><title>Show S01E02 720p</title><guid>g2</guid><link>magnet:?xt=urn:btih:%s&amp;dn=e2</link></item>
+<item><title>No torrent here</title><guid>g3</guid><link>https://x.example/page.html</link></item>
+</channel></rss>""" % (b"ab" * 20)
+ATOM_SAMPLE = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom one</title><id>a1</id>
+<link href="https://y.example/one.torrent"/></entry></feed>"""
+
+
+class RssCoreTests(unittest.TestCase):
+    def setUp(self):
+        from core import rss
+        self.rss = rss
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def feed(self, **extra):
+        return self.rss.clean_feed({"url": "https://f.example/rss", "name": "f", **extra})
+
+    def test_parse_rss_and_atom_and_refuse_entities(self):
+        items = self.rss.parse_feed(RSS_SAMPLE)
+        self.assertEqual([i["title"] for i in items], ["Show S01E01 1080p", "Show S01E02 720p"])
+        self.assertEqual(items[0]["link"], "https://x.example/a.torrent")
+        self.assertTrue(items[1]["link"].startswith("magnet:?xt=urn:btih:"))
+        self.assertEqual(self.rss.parse_feed(ATOM_SAMPLE)[0]["link"], "https://y.example/one.torrent")
+        with self.assertRaises(self.rss.FeedError):
+            self.rss.parse_feed(b'<!DOCTYPE x [<!ENTITY a "aaaa">]><rss><channel/></rss>')
+        with self.assertRaises(self.rss.FeedError):
+            self.rss.parse_feed(b"not xml")
+
+    def test_patterns(self):
+        feed = self.feed(include="1080p\nS02*", exclude="*cam*")
+        self.assertTrue(self.rss.matches(feed, "Show S01E01 1080p"))
+        self.assertTrue(self.rss.matches(feed, "S02 pack"))
+        self.assertFalse(self.rss.matches(feed, "Show 720p"))
+        self.assertFalse(self.rss.matches(feed, "Show 1080p CAM release"))
+        self.assertTrue(self.rss.matches(self.feed(), "anything"))
+
+    def test_first_check_only_marks_items_seen_then_new_ones_are_added(self):
+        feed = self.feed(include="1080p")
+        self.assertEqual(self.rss.check_feed(feed, lambda url: RSS_SAMPLE), [])          # back catalogue is not added
+        self.assertEqual(len(feed["seen"]), 2)
+        newer = RSS_SAMPLE.replace(b"</channel>", b'<item><title>Show S01E03 1080p</title><guid>g4</guid>'
+                                   b'<enclosure url="https://x.example/c.torrent"/></item></channel>')
+        fresh = self.rss.check_feed(feed, lambda url: newer)
+        self.assertEqual([i["title"] for i in fresh], ["Show S01E03 1080p"])
+        self.assertEqual(self.rss.check_feed(feed, lambda url: newer), [])               # not added twice
+        every = self.feed(add_existing=True)
+        self.assertEqual(len(self.rss.check_feed(every, lambda url: RSS_SAMPLE)), 2)
+
+    def test_errors_are_recorded_and_due_follows_the_interval(self):
+        feed = self.feed(interval_min=10)
+        def boom(url):
+            raise self.rss.FeedError("down")
+        self.assertEqual(self.rss.check_feed(feed, boom, now=1000.0), [])
+        self.assertEqual(feed["last_error"], "down")
+        self.assertFalse(self.rss.due(feed, now=1000.0 + 599))
+        self.assertTrue(self.rss.due(feed, now=1000.0 + 600))
+        self.assertFalse(self.rss.due({**feed, "enabled": False}, now=99999.0))
+        self.assertIsNone(self.rss.clean_feed({"url": "ftp://x"}))
+        self.assertEqual(self.feed(interval_min=1)["interval_min"], self.rss.MIN_INTERVAL)
+
+    def test_saved_state_does_not_undo_edits_made_while_checking(self):
+        path = self.tmp / "rss.json"
+        feed = self.feed(id="one")
+        self.rss.save_feeds([feed], path)
+        checked = self.rss.load_feeds(path)
+        self.rss.save_feeds([{**feed, "name": "renamed"}], path)                          # edited during the check
+        checked[0]["seen"], checked[0]["last_checked"] = ["x"], 5.0
+        self.rss.save_state(checked, path)
+        latest = self.rss.load_feeds(path)[0]
+        self.assertEqual((latest["name"], latest["seen"], latest["last_checked"]), ("renamed", ["x"], 5.0))
+
+
 class MagnetTests(unittest.TestCase):
     def test_info_hash_extraction(self):
         h = "ab" * 20
@@ -342,11 +416,27 @@ class EngineTests(unittest.TestCase):
         ident = e.add(str(self.torrent), "", paused=True, label="games")
         self.assertEqual(next(t for t in e.torrents() if t["id"] == ident)["save_path"], str(target))
 
+    def test_activity_counts_and_finished_means_every_wanted_file_is_done(self):
+        from types import SimpleNamespace as N
+        self.assertTrue(T.all_wanted_done(N(is_finished=False, total_wanted=10, total_wanted_done=10)))
+        self.assertTrue(T.all_wanted_done(N(is_finished=True, total_wanted=0, total_wanted_done=0)))
+        self.assertFalse(T.all_wanted_done(N(is_finished=False, total_wanted=10, total_wanted_done=9)))
+        self.assertFalse(T.all_wanted_done(N(is_finished=False, total_wanted=0, total_wanted_done=0)))
+        seed, sid = self.seeder()
+        self.assertEqual(seed.activity(), {"active": 0, "queued": 0, "paused": 0, "seeding": 1})
+        seed.stop_seeding(sid)                                      # a stopped finished torrent is not "paused work"
+        self.assertEqual(seed.activity(), {"active": 0, "queued": 0, "paused": 0, "seeding": 0})
+        row = next(t for t in seed.torrents() if t["id"] == sid)
+        self.assertEqual(row["progress"], 100.0)
+        waiting = self.engine("wait")
+        waiting.add(self.info["magnet"], str(self.tmp / "w"))        # no peers: still getting its details
+        self.assertEqual(waiting.activity()["active"], 1)
+
     def test_seeding_limit_pauses_a_finished_torrent(self):
         e = self.engine("lim", ratio_limit_enabled=True, ratio_limit=0.0)
         ident = e.add(str(self.torrent), str(self.src.parent))
-        row = wait_for([e], ident, {"Paused"}, timeout=30.0, engine=e)
-        self.assertEqual(row["state"], "Paused")
+        row = wait_for([e], ident, {"Completed"}, timeout=30.0, engine=e)
+        self.assertEqual(row["state"], "Completed")
         self.assertTrue(any(ev["type"] == "limit_pause" for ev in e.events()))
 
     def test_stop_when_complete_stops_downloads_but_not_pure_seeds(self):
@@ -354,7 +444,7 @@ class EngineTests(unittest.TestCase):
         leech = self.engine("leech", stop_when_complete=True)
         ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
         leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
-        row = wait_for([leech, seed], ident, {"Paused"}, timeout=40.0, engine=leech)
+        row = wait_for([leech, seed], ident, {"Completed"}, timeout=40.0, engine=leech)
         self.assertEqual(row["progress"], 100.0)
         self.assertTrue(any(ev["type"] == "limit_pause" and "Finished" in str(ev) for ev in leech.events()))
         # a torrent that was only ever seeded is left alone
@@ -362,14 +452,19 @@ class EngineTests(unittest.TestCase):
         sid = solo.add(str(self.torrent), str(self.src.parent))
         wait_for([solo], sid, {"Seeding", "Completed"}, engine=solo)
         time.sleep(2.5)
-        self.assertNotEqual(next(t for t in solo.torrents() if t["id"] == sid)["state"], "Paused")
+        self.assertNotIn(next(t for t in solo.torrents() if t["id"] == sid)["state"], "Paused")
 
     def test_stop_seeding_pauses_a_finished_torrent_and_refuses_a_downloading_one(self):
         e = self.engine("seedstop")
         ident = e.add(str(self.torrent), str(self.src.parent))
         wait_for([e], ident, {"Seeding", "Completed"}, engine=e)
         T.apply_action(e, ident, "stop-seeding")
-        self.assertEqual(next(t for t in e.torrents() if t["id"] == ident)["state"], "Paused")
+        state = lambda: next(t for t in e.torrents() if t["id"] == ident)["state"]
+        self.assertEqual(state(), "Completed")            # stopped on purpose: finished, not "Paused"
+        e.resume(ident)
+        self.assertNotEqual(state(), "Paused")
+        e.pause(ident)
+        self.assertEqual(state(), "Paused")               # an ordinary pause still says Paused
         incomplete = self.engine("incomplete")
         other = incomplete.add(str(self.torrent), str(self.tmp / "empty"))
         with self.assertRaises(T.TorrentError):
@@ -919,6 +1014,55 @@ class PageTests(unittest.TestCase):
         self.assertEqual(dlg.options()["folder"], "D:/Games")
         dlg.folder_edit.setText("E:/mine")
         self.assertEqual(dlg.options()["folder"], "E:/mine")
+
+    def test_rss_check_adds_new_matching_torrents_from_a_background_thread(self):
+        from core import rss
+        path = self.tmp / "rss.json"
+        rss.save_feeds([{"id": "f1", "url": "https://f.example/rss", "name": "Shows", "label": "tv", "include": "1080p",
+                         "add_existing": True}], path)
+        added = []
+        self.page.add_sources = lambda links, **kw: added.append((links, kw)) or links
+        self.page.rss_check(True, fetch=lambda url: RSS_SAMPLE, path=path)
+        deadline = time.time() + 10
+        while self.page._rss_busy and time.time() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.02)
+        self.assertEqual(added, [(["https://x.example/a.torrent"], {"label": "tv", "folder": ""})])
+        self.assertTrue(rss.load_feeds(path)[0]["seen"])                  # remembered, so it is not added again
+
+    def test_rss_dialog_adds_edits_and_removes_feeds(self):
+        from core import rss
+        path = self.tmp / "dialog.json"
+        dlg = dispose(self, ui.RssDialog(None, None, path))
+
+        def accept_with(values):
+            def fake_exec(editor):
+                editor.url_edit.setText(values["url"])
+                editor.name_edit.setText(values["name"])
+                return QDialog.Accepted
+            return patch.object(ui.FeedEditDialog, "exec", fake_exec)
+
+        with accept_with({"url": "https://a.example/rss", "name": "A"}):
+            dlg.add_feed()
+        self.assertEqual([f["name"] for f in rss.load_feeds(path)], ["A"])
+        dlg.table.selectRow(0)
+        with accept_with({"url": "https://b.example/rss", "name": "B"}):
+            dlg.edit_feed()
+        self.assertEqual([f["url"] for f in rss.load_feeds(path)], ["https://b.example/rss"])
+        dlg.remove_feed()
+        self.assertEqual(rss.load_feeds(path), [])
+
+    def test_finished_torrents_are_counted_in_the_statistics(self):
+        calls = []
+        self.page.record_stats = lambda *args: calls.append(args)
+        ident = self.add()
+        self.page.engine()._event("finished", ident, "x")
+        self.page.refresh()
+        self.assertEqual(len(calls), 1)
+        success, size, seconds, site, fmt = calls[0]
+        self.assertTrue(success)
+        self.assertGreater(size, 0)
+        self.assertEqual((site, fmt), ("BitTorrent", "Torrent"))
 
     def test_buttons_act_on_the_selected_torrent(self):
         ident = self.add()

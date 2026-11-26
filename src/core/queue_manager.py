@@ -3721,8 +3721,19 @@ class QueueManager :
                 removed += 1
         return active, removed
 
-    def retry_all_failed(self) -> int:
-        failed_ids = [i for i, it in self.queue_items.items() if it["status"] == "Failed"]
+    def failed_by_reason(self) -> Dict[str, List[str]]:
+        """Failed item ids grouped by their error category (an empty key means the reason is not known)."""
+        groups: Dict[str, List[str]] = {}
+        for item_id, item in self.queue_items.items():
+            if item["status"] == "Failed":
+                groups.setdefault(str(item.get("error_category") or ""), []).append(item_id)
+        return groups
+
+    def retry_all_failed(self, category: Optional[str] = None) -> int:
+        """Retry every failed download, or only those whose error category is ``category`` ("" = unknown)."""
+        failed_ids = [i for i, it in self.queue_items.items()
+                      if it["status"] == "Failed"
+                      and (category is None or str(it.get("error_category") or "") == category)]
         for item_id in failed_ids:
             self.retry_item(item_id)
         return len(failed_ids)

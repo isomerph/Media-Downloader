@@ -2812,10 +2812,30 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         self.queue_manager.summary_changed.connect(self._refresh_nav_badge)
         self._update_queue_status_label()
         self._refresh_nav_badge()
+        self._torrent_poll_timer = QTimer(self)
+        self._torrent_poll_timer.setInterval(3000)
+        self._torrent_poll_timer.timeout.connect(self._poll_torrent_activity)
+        self._torrent_poll_timer.start()
+
+    def _torrent_activity(self) -> dict:
+        try:
+            from core import torrent as torrent_core
+            return torrent_core.hub().activity()
+        except Exception:  # noqa: BLE001
+            return {"active": 0, "queued": 0, "paused": 0, "seeding": 0}
+
+    def _poll_torrent_activity(self) -> None:
+        """Torrents change on their own clock, so the status bar and tray are refreshed when their counts change."""
+        counts = self._torrent_activity()
+        if counts != getattr(self, "_last_torrent_counts", None):
+            self._last_torrent_counts = counts
+            self._update_queue_status_label()
+            self._refresh_tray_state()
 
     def _update_queue_status_label(self) -> None:
-        active = self.queue_manager.active_count
-        queued = len(self.queue_manager.pending_ids)
+        torrents = self._torrent_activity()
+        active = self.queue_manager.active_count + torrents["active"]
+        queued = len(self.queue_manager.pending_ids) + torrents["queued"]
         paused = self.queue_manager.queue_paused
         metered = self.queue_manager.metered_hold
         # Item 43: metered-connection hold shows a persistent banner
@@ -3336,7 +3356,11 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         verifying = sum(item["status"] == "Verifying" for item in items)
         # Verifying counts as active (the queue manager does too); only the
         # progress average is limited to items that are actually downloading.
-        active = len(active_items) + verifying
+        torrents = self._torrent_activity()
+        queue_active, queue_paused_items = len(active_items) + verifying, paused      # what Pause / Resume in the tray act on
+        active = queue_active + torrents["active"]
+        queued += torrents["queued"]
+        paused += torrents["paused"]
         tracked = active + queued + paused
         progress = int(sum(item.get("percentage", 0) for item in active_items) / len(active_items)) if active_items else 0
         status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
@@ -3356,7 +3380,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             tooltip += f"\nProgress: {progress}%"
         self._tray_icon.setToolTip(tooltip[:127])
         self._tray_status_action.setText(status)
-        self._tray_pause_action.setEnabled(active > 0)
+        self._tray_pause_action.setEnabled(queue_active > 0)
         # Enable Resume when there are Paused items *or* when the queue
         # itself is held. The old check ("paused > 0") left the tray's
         # only way to release a held-but-empty queue greyed out - a
@@ -3364,7 +3388,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         # no tray-side way back, and might not even realise the tray
         # was the wrong place to look.
         self._tray_resume_action.setEnabled(
-            paused > 0
+            queue_paused_items > 0
             or self.queue_manager.queue_paused
             or self.queue_manager.metered_hold
         )
@@ -4435,7 +4459,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         if behavior == "quit":
             return False
         if behavior == "tray_if_active":
-            return self.queue_manager.has_unfinished_work()
+            torrents = self._torrent_activity()
+            return self.queue_manager.has_unfinished_work() or bool(torrents["active"] or torrents["queued"])
         # "tray_always" and any unrecognized value (which validate_settings
         # wouldn't actually produce, but defensive).
         return True
@@ -4445,7 +4470,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             event.ignore()
             self.hide()
             return
-        active = self.queue_manager.active_count
+        active = self.queue_manager.active_count + self._torrent_activity()["active"]
         if active > 0:
             reply = QMessageBox.question(
                 self, tr("Downloads Still Running", "MainWindow"),

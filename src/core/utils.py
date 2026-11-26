@@ -570,6 +570,41 @@ def find_bundled_deno() -> Optional[str]:
     return _bundled_binary("deno")
 
 
+def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: int = 120) -> Tuple[bool, str]:
+    """``pip install -U yt-dlp``, then check the new copy still starts; if it does not, put ``previous`` back.
+
+    Returns (ok, text): on success the text is pip's error tail (empty); on failure it explains what happened,
+    including whether the old version was restored. ``run`` is injectable for tests."""
+    import subprocess
+    run = run or subprocess.run
+    flags = _subprocess_creation_flags()
+
+    def pip(*args):
+        return run([python, "-m", "pip", "install", "--disable-pip-version-check", *args],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **flags)
+
+    result = pip("-U", "yt-dlp")
+    tail = (result.stderr or "").strip()[-600:]
+    if result.returncode != 0:
+        return False, tail
+    try:
+        check = run([python, "-c", "import yt_dlp.version as v; print(v.__version__)"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **flags)
+        started = check.returncode == 0 and bool((check.stdout or "").strip())
+        detail = (check.stderr or "").strip()[-300:]
+    except (OSError, subprocess.SubprocessError) as exc:
+        started, detail = False, str(exc)
+    if started:
+        return True, ""
+    if not previous or previous == "unknown":
+        return False, "The new yt-dlp did not start and the old version is not known, so it could not be put back. " + detail
+    back = pip(f"yt-dlp=={previous}")
+    if back.returncode == 0:
+        return False, f"The new yt-dlp did not start, so version {previous} was put back. {detail}".strip()
+    return False, (f"The new yt-dlp did not start and version {previous} could not be put back "
+                   f"({(back.stderr or '').strip()[-200:]}). {detail}").strip()
+
+
 def find_bundled_ytdlp() -> Optional[str]:
     """Path to a bundled yt-dlp executable in bin/, or None if bin/
     doesn't exist or the executable isn't in it.
@@ -683,17 +718,17 @@ def reveal_file(path: str) -> None:
         if system == "Windows":
             if os.path.isfile(target):
                 subprocess.run(
-                    ["explorer", "/select,", target], check=False,
+                    ["explorer", "/select,", target], check=False, timeout=15,
                 )
             else:
                 os.startfile(folder)  # noqa: S606 - folder, not a file
         elif system == "Darwin":
             if os.path.isfile(target):
-                subprocess.run(["open", "-R", target], check=False)
+                subprocess.run(["open", "-R", target], check=False, timeout=15)
             else:
-                subprocess.run(["open", folder], check=False)
+                subprocess.run(["open", folder], check=False, timeout=15)
         else:
-            subprocess.run(["xdg-open", folder], check=False)
+            subprocess.run(["xdg-open", folder], check=False, timeout=15)
     except Exception:  # noqa: BLE001
         pass
 
@@ -706,9 +741,9 @@ def _open_with_default_handler(path: str) -> None:
         if system == "Windows":
             os.startfile(path)  # noqa: S606 - allow-listed above
         elif system == "Darwin":
-            subprocess.run(["open", path], check=False)
+            subprocess.run(["open", path], check=False, timeout=15)
         else:
-            subprocess.run(["xdg-open", path], check=False)
+            subprocess.run(["xdg-open", path], check=False, timeout=15)
     except Exception:  # noqa: BLE001
         pass
 
@@ -758,9 +793,9 @@ def open_folder(path: str) -> None:
         if system == "Windows":
             os.startfile(path)  # noqa: S606 - validated not-a-file above
         elif system == "Darwin":
-            subprocess.run(["open", path], check=False)
+            subprocess.run(["open", path], check=False, timeout=15)
         else:
-            subprocess.run(["xdg-open", path], check=False)
+            subprocess.run(["xdg-open", path], check=False, timeout=15)
     except Exception:  # noqa: BLE001
         pass
 

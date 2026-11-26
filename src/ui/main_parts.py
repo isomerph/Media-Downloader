@@ -404,19 +404,13 @@ class UpdateCheckMixin:
         #     dialog readable; the full log line goes to the developer
         #     console via self.log().
         def worker():
-            from core.utils import _subprocess_creation_flags
-            result = subprocess.run(
-                [
-                    _sys.executable, "-m", "pip",
-                    "install", "-U", "--disable-pip-version-check",
-                    "yt-dlp",
-                ],
-                capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=120,
-                **_subprocess_creation_flags(),
-            )
-            stderr_tail = (result.stderr or "").strip()[-600:]
-            return (result.returncode == 0, stderr_tail)
+            from core.utils import update_ytdlp_with_rollback
+            try:
+                import yt_dlp as _yt
+                previous = getattr(_yt.version, "__version__", "")
+            except Exception:  # noqa: BLE001
+                previous = ""
+            return update_ytdlp_with_rollback(_sys.executable, previous)
 
         def on_done(payload):
             ok, stderr_tail = payload
@@ -449,7 +443,9 @@ class UpdateCheckMixin:
             # Failure: try to name the cause from the stderr tail.
             tail = stderr_tail or "(no stderr captured)"
             self.log(f"yt-dlp update failed. pip stderr (tail):\n{tail}")
-            if "externally-managed-environment" in tail.lower():
+            if tail.startswith("The new yt-dlp"):
+                reason, tail = tail, "-"
+            elif "externally-managed-environment" in tail.lower():
                 reason = tr(
                     "This Python installation is externally managed (PEP "
                     "668), so pip refuses to install packages into it. "

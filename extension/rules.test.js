@@ -1,6 +1,6 @@
 // Run with: node extension/rules.test.js
 const assert = require("assert");
-const { mduShouldCapture, mduSiteMatches, mduHost } = require("./rules.js");
+const { mduShouldCapture, mduSiteMatches, mduHost, mduPickable } = require("./rules.js");
 const dl = (o) => Object.assign({ url: "https://files.example.com/a/setup.exe", fileSize: 50 * 1048576 }, o);
 
 assert.strictEqual(mduShouldCapture(dl({}), {}).capture, true);
@@ -24,4 +24,14 @@ assert.strictEqual(mduShouldCapture(dl({ filename: "C:\\Users\\me\\Downloads\\pa
 assert.strictEqual(mduShouldCapture(dl({ url: "https://x.test/doc.pdf?dl=1" }), { skipExtensions: [".pdf"] }).capture, false);
 assert.strictEqual(mduShouldCapture(dl({}), { skipExtensions: ["pdf"] }).capture, true);
 assert.strictEqual(mduHost("https://WWW.Example.com/x"), "example.com");
+// pickable links: magnets, torrents and media files only, no duplicates, no odd schemes
+const picked = mduPickable([
+  { url: "magnet:?xt=urn:btih:abc", text: "  Game   v1 " }, { url: "https://x.test/a.torrent?id=1", text: "t" },
+  { url: "https://x.test/v/clip.MP4", text: "clip" }, { url: "https://x.test/v/clip.MP4", text: "again" },
+  { url: "https://x.test/page.html", text: "page" }, { url: "javascript:alert(1)", text: "bad" },
+  { url: "ftp://x.test/a.zip", text: "ftp" }, { url: "", text: "none" }, { url: "https://x.test/notes.pdf", text: "n" },
+]);
+assert.deepStrictEqual(picked.map((p) => p.kind), ["magnet", "torrent", "file", "file"]);
+assert.strictEqual(picked[0].text, "Game v1");
+assert.strictEqual(mduPickable(null).length, 0);
 console.log("rules.js: all checks passed");

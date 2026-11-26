@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
 
 import kit as ui_kit
 from kit import ChipGroup
+from core import rss
 from core import torrent as T
 from core.base import tr
 from core.utils import format_eta, format_size, open_folder
@@ -616,6 +617,150 @@ class ChooseFilesDialog(QDialog):
         return {i: (4 if leaf.checkState(0) == Qt.Checked else 0) for i, leaf in self._leaves.items()}
 
 
+class FeedEditDialog(QDialog):
+    """One RSS feed: where it is, what to add from it, and where the torrents go."""
+
+    def __init__(self, feed: Optional[dict] = None, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("RSS feed", "Torrents"))
+        self.resize(520, 480)
+        feed = feed or {}
+        self._feed = feed
+        form = QFormLayout(self)
+        self.name_edit = QLineEdit(str(feed.get("name", "")))
+        self.url_edit = QLineEdit(str(feed.get("url", "")))
+        self.include_edit = QPlainTextEdit(str(feed.get("include", "")))
+        self.exclude_edit = QPlainTextEdit(str(feed.get("exclude", "")))
+        for edit in (self.include_edit, self.exclude_edit):
+            edit.setFixedHeight(70)
+        self.label_edit = QLineEdit(str(feed.get("label", "")))
+        self.folder_edit = QLineEdit(str(feed.get("folder", "")))
+        self.interval_spin = QSpinBox()
+        self.interval_spin.setRange(rss.MIN_INTERVAL, 10080)
+        self.interval_spin.setSuffix(tr(" minutes", "Torrents"))
+        self.interval_spin.setValue(int(feed.get("interval_min", 30)))
+        self.enabled_check = QCheckBox(tr("Check this feed", "Torrents"))
+        self.enabled_check.setChecked(feed.get("enabled", True) is not False)
+        self.existing_check = QCheckBox(tr("Also add the items already in the feed", "Torrents"))
+        self.existing_check.setChecked(bool(feed.get("add_existing")))
+        for widget, name in ((self.name_edit, "Name"), (self.url_edit, "Feed address"), (self.include_edit, "Add items that match"),
+                             (self.exclude_edit, "Skip items that match"), (self.label_edit, "Label"),
+                             (self.folder_edit, "Save folder"), (self.interval_spin, "Check every")):
+            widget.setAccessibleName(tr(name, "Torrents"))
+            form.addRow(tr(name, "Torrents"), widget)
+        hint = QLabel(tr("One pattern per line. A word matches anywhere in the title; use * for a whole-title pattern. "
+                         "Leave 'Add items that match' empty to add everything.", "Torrents"))
+        hint.setWordWrap(True)
+        hint.setProperty("role", "caption")
+        form.addRow(hint)
+        form.addRow(self.enabled_check)
+        form.addRow(self.existing_check)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        form.addRow(self.note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def _accept(self) -> None:
+        if rss.clean_feed(self.values()) is None:
+            self.note.setText(tr("The feed address must start with http:// or https://", "Torrents"))
+            return
+        self.accept()
+
+    def values(self) -> dict:
+        return {**self._feed, "name": self.name_edit.text().strip(), "url": self.url_edit.text().strip(),
+                "include": self.include_edit.toPlainText().strip(), "exclude": self.exclude_edit.toPlainText().strip(),
+                "label": self.label_edit.text().strip(), "folder": self.folder_edit.text().strip(),
+                "interval_min": self.interval_spin.value(), "enabled": self.enabled_check.isChecked(),
+                "add_existing": self.existing_check.isChecked()}
+
+
+class RssDialog(QDialog):
+    """The list of feeds. Changes are saved as they are made; ``check_now`` runs a check straight away."""
+
+    def __init__(self, check_now=None, parent: Optional[QWidget] = None, path=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("RSS feeds", "Torrents"))
+        self.resize(640, 380)
+        self._path, self._check_now = path, check_now
+        self._feeds = rss.load_feeds(path)
+        outer = QVBoxLayout(self)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([tr(h, "Torrents") for h in ("Name", "Address", "On", "Last check")])
+        self.table.setAccessibleName(tr("RSS feeds", "Torrents"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 150)
+        self.table.setColumnWidth(1, 250)
+        self.table.setColumnWidth(2, 40)
+        self.table.doubleClicked.connect(lambda _i: self.edit_feed())
+        outer.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        for text, slot in (("Add...", self.add_feed), ("Edit...", self.edit_feed), ("Remove", self.remove_feed),
+                           ("Check now", self.check_now)):
+            btn = QPushButton(tr(text, "Torrents"))
+            btn.clicked.connect(slot)
+            row.addWidget(btn)
+        row.addStretch(1)
+        close = QPushButton(tr("Close", "Torrents"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        outer.addLayout(row)
+        self._fill()
+
+    def _fill(self) -> None:
+        self.table.setRowCount(len(self._feeds))
+        for r, feed in enumerate(self._feeds):
+            when = (time.strftime("%Y-%m-%d %H:%M", time.localtime(feed["last_checked"])) if feed["last_checked"]
+                    else tr("never", "Torrents"))
+            if feed["last_error"]:
+                when += "  " + feed["last_error"]
+            for c, text in enumerate((feed["name"], feed["url"], "✓" if feed["enabled"] else "", when)):
+                self.table.setItem(r, c, QTableWidgetItem(text))
+
+    def _row(self) -> int:
+        row = self.table.currentRow()
+        return row if 0 <= row < len(self._feeds) else -1
+
+    def _save(self) -> None:
+        rss.save_feeds(self._feeds, self._path)
+        self._feeds = rss.load_feeds(self._path)
+        self._fill()
+
+    def add_feed(self) -> None:
+        dlg = FeedEditDialog(None, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._feeds.append(dlg.values())
+            self._save()
+        dlg.deleteLater()
+
+    def edit_feed(self) -> None:
+        row = self._row()
+        if row < 0:
+            return
+        dlg = FeedEditDialog(self._feeds[row], self)
+        if dlg.exec() == QDialog.Accepted:
+            self._feeds[row] = dlg.values()
+            self._save()
+        dlg.deleteLater()
+
+    def remove_feed(self) -> None:
+        row = self._row()
+        if row >= 0:
+            del self._feeds[row]
+            self._save()
+
+    def check_now(self) -> None:
+        if self._check_now:
+            self._check_now()
+            self.close()
+
+
 class _CreateWorker(QObject):
     progress = Signal(int, int)
     done = Signal(dict)
@@ -796,6 +941,7 @@ COLUMNS = (("#", "queue_position", 40), ("Name", "name", 280), ("Size", "size", 
 class TorrentsPage(QWidget):
     """Torrent list on top, details below, and the controls a torrent client has."""
 
+    rss_found = Signal(list)                 # [(feed, new items)] from the background check
     message = Signal(str)                    # something short to show in the status bar
     torrent_finished = Signal(str)           # name, for a notification
 
@@ -805,6 +951,8 @@ class TorrentsPage(QWidget):
         self._default_folder = default_folder
         self._rows: Dict[str, int] = {}
         self._asking = False
+        from core.base import update_stats
+        self.record_stats = update_stats                     # tests replace this
         self._last_detail = 0.0
         self._unavailable = not T.available()
         self._build()
@@ -838,6 +986,7 @@ class TorrentsPage(QWidget):
                 ("stopseed", "Stop seeding", "Stop the selected finished torrents from seeding"),
                 ("force", "Force start", "Start now, ignoring the queue limits"), ("remove", "Remove...", "Remove the selected torrents"),
                 ("recheck", "Recheck", "Check the files on disk again"), ("alt", "Alt speed", "Switch the alternative speed limits"),
+                ("rss", "RSS...", "Feeds that add torrents automatically"),
                 ("settings", "Settings...", "All torrent settings")):
             btn = QPushButton(tr(text, "Torrents"))
             btn.setToolTip(tr(tip, "Torrents"))
@@ -914,12 +1063,20 @@ class TorrentsPage(QWidget):
         b["remove"].clicked.connect(self.remove_selected)
         b["alt"].clicked.connect(self._toggle_alt)
         b["settings"].clicked.connect(self.settings_dialog)
+        b["rss"].clicked.connect(self.rss_dialog)
+        self.rss_found.connect(self._on_rss_found)
+        self._rss_busy = False
+        self.rss_timer = QTimer(self)
+        self.rss_timer.setInterval(60_000)
+        self.rss_timer.timeout.connect(lambda: self.rss_check(False))
+        if not self._unavailable:
+            self.rss_timer.start()
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.filter_combo.currentIndexChanged.connect(self._apply_filter)
         self.search_edit.textChanged.connect(self._apply_filter)
         self.tabs.currentChanged.connect(lambda _i: self._refresh_detail(force=True))
-        for key in ("resume", "pause", "stopseed", "force", "remove", "recheck", "add", "create", "alt", "settings"):
+        for key in ("resume", "pause", "stopseed", "force", "remove", "recheck", "add", "create", "alt", "rss", "settings"):
             b[key].setEnabled(not self._unavailable or key == "settings")
 
     def _build_general(self) -> None:
@@ -1223,6 +1380,40 @@ class TorrentsPage(QWidget):
 
     # -- settings ----------------------------------------------------------------
 
+    def rss_dialog(self) -> None:
+        dlg = RssDialog(lambda: self.rss_check(True), self)
+        dlg.exec()
+        dlg.deleteLater()
+
+    def rss_check(self, force: bool = False, fetch=None, path=None) -> None:
+        """Read the feeds that are due (all of them when ``force``) on a background thread."""
+        if self._rss_busy or self._unavailable:
+            return
+        self._rss_busy = True
+
+        def work() -> None:
+            try:
+                feeds = rss.load_feeds(path)
+                if force:
+                    for feed in feeds:
+                        feed["last_checked"] = 0
+                ran = [f for f in feeds if rss.due(f)]
+                found = rss.check_due(feeds, fetch or rss.fetch_feed)
+                if ran:
+                    rss.save_state(ran, path)
+                self.rss_found.emit(found)
+            except Exception:  # noqa: BLE001 - a broken feed must never stop the next check
+                self.rss_found.emit([])
+
+        threading.Thread(target=work, daemon=True, name="mdu-rss").start()
+
+    def _on_rss_found(self, results: list) -> None:
+        self._rss_busy = False
+        for feed, items in results:
+            ids = self.add_sources([item["link"] for item in items], label=feed.get("label", ""), folder=feed.get("folder", ""))
+            if ids:
+                self.message.emit(tr("RSS {name}: added {n} torrent(s)", "Torrents").format(name=feed["name"], n=len(ids)))
+
     def settings_dialog(self) -> None:
         dlg = TorrentSettingsDialog(self.hub.settings(), self)
         if dlg.exec() == QDialog.Accepted:
@@ -1268,6 +1459,7 @@ class TorrentsPage(QWidget):
         self._refresh_status(engine)
         for event in engine.events():
             if event["type"] == "finished":
+                self._count_in_statistics(True, next((t for t in rows if t["id"] == event.get("id")), {}))
                 self.torrent_finished.emit(event.get("message") or "")
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
@@ -1276,6 +1468,14 @@ class TorrentsPage(QWidget):
         if waiting and not self._asking:
             self._asking = True
             QTimer.singleShot(0, lambda ident=waiting[0]: self._ask_which_files(ident))
+
+    def _count_in_statistics(self, success: bool, row: dict) -> None:
+        """Torrents are part of the download statistics (totals, bytes, time, top sites)."""
+        try:
+            self.record_stats(success, int(row.get("size") or 0) if success else 0, float(row.get("active_seconds") or 0),
+                              "BitTorrent", "Torrent")
+        except Exception:  # noqa: BLE001 - statistics must never break the torrent list
+            pass
 
     def _ask_which_files(self, ident: str) -> None:
         """A magnet link's file list has arrived: let the person pick, then start (or remove) the torrent."""

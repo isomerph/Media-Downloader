@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
 from core.base import (
     __version__,
+    _atomic_write_json,
     _scrub_download_settings,
     APP_DATA_DIR,
     AUX_SUBFOLDERS,
@@ -2129,6 +2130,76 @@ def filter_entries(entries: Iterable[dict], *, query: str = "", status: Optional
 
 
 # ------------------------------------------------------------- storage dashboard
+# ---------------------------------------------------------------- saved searches
+SAVED_SEARCHES_PATH = APP_DATA_DIR / ".mdu_saved_searches.json"
+MAX_SAVED_SEARCHES = 40
+_SEARCH_TEXT_KEYS = ("query", "status", "site", "kind", "length", "tag")
+
+
+def clean_saved_search(raw) -> Optional[dict]:
+    """A named set of History filters, or None when it is not one."""
+    if not isinstance(raw, dict):
+        return None
+    name = str(raw.get("name") or "").strip()[:60]
+    if not name:
+        return None
+    out = {"name": name}
+    for key in _SEARCH_TEXT_KEYS:
+        value = raw.get(key)
+        out[key] = str(value)[:200] if isinstance(value, (str, int)) and str(value) else ""
+    try:
+        out["days"] = max(0, min(36500, int(raw.get("days") or 0)))
+    except (TypeError, ValueError):
+        out["days"] = 0
+    out["favorites"] = raw.get("favorites") is True
+    out["watch_later"] = raw.get("watch_later") is True
+    return out
+
+
+def load_saved_searches(path: Optional[Path] = None) -> List[dict]:
+    try:
+        data = json.loads(Path(path or SAVED_SEARCHES_PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = data.get("searches") if isinstance(data, dict) else None
+    return [r for r in (clean_saved_search(x) for x in (rows or [])) if r][:MAX_SAVED_SEARCHES]
+
+
+def save_saved_searches(searches: List[dict], path: Optional[Path] = None) -> bool:
+    cleaned = [r for r in (clean_saved_search(x) for x in searches) if r][:MAX_SAVED_SEARCHES]
+    return _atomic_write_json(Path(path or SAVED_SEARCHES_PATH), {"version": 1, "searches": cleaned})
+
+
+def upsert_saved_search(searches: List[dict], search: dict) -> List[dict]:
+    """Add the search, replacing one with the same name (case-insensitive)."""
+    cleaned = clean_saved_search(search)
+    if cleaned is None:
+        return list(searches)
+    kept = [s for s in searches if s["name"].lower() != cleaned["name"].lower()]
+    return (kept + [cleaned])[-MAX_SAVED_SEARCHES:]
+
+
+def monthly_totals(entries: Iterable[dict], months: int = 12, now: Optional[datetime] = None) -> List[Tuple[str, int, int]]:
+    """Finished downloads per calendar month for the last ``months`` months, oldest first, as (YYYY-MM, bytes, count).
+    Months with nothing are included so a chart has no gaps."""
+    now = now or datetime.now()
+    keys = []
+    year, month = now.year, now.month
+    for _ in range(max(1, months)):
+        keys.append(f"{year:04d}-{month:02d}")
+        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
+    keys.reverse()
+    totals = {key: [0, 0] for key in keys}
+    for entry in entries:
+        if entry.get("status") != "Completed":
+            continue
+        key = str(entry.get("date") or "")[:7]
+        if key in totals:
+            totals[key][0] += entry_size_bytes(entry, check_file=False)
+            totals[key][1] += 1
+    return [(key, totals[key][0], totals[key][1]) for key in keys]
+
+
 def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
     """Sizes of files that still exist, grouped by site and folder.
 
@@ -2338,6 +2409,73 @@ def import_history(path: str, existing: Iterable[dict]) -> Tuple[List[dict], int
         have.add(_entry_key(entry))
         fresh.append(entry)
     return fresh, skipped
+
+
+def _hash_file(path: str, whole: bool, size: int) -> str:
+    """SHA-256 of the whole file, or (quick mode) of its first and last megabyte plus its size."""
+    digest = hashlib.sha256()
+    chunk = 1024 * 1024
+    with open(path, "rb") as handle:
+        if whole or size <= 2 * chunk:
+            for block in iter(lambda: handle.read(chunk), b""):
+                digest.update(block)
+        else:
+            digest.update(handle.read(chunk))
+            handle.seek(size - chunk)
+            digest.update(handle.read(chunk))
+            digest.update(str(size).encode())
+    return digest.hexdigest()
+
+
+def find_duplicate_files(entries: Iterable[dict], abort_event=None) -> List[List[Tuple[dict, int]]]:
+    """Groups of finished downloads whose files have identical content, oldest first in each group.
+
+    Files are compared by size, then by a quick hash of their ends, and only then by a full hash, so
+    big files that merely share a size are never read in full. Imported history is ignored, and two
+    rows that point at the same file are not duplicates of each other."""
+    by_size: Dict[int, Dict[str, Tuple[dict, str]]] = {}
+    for entry in entries:
+        path = entry.get("file_path")
+        if entry.get("status") != "Completed" or entry.get("imported") is True or not isinstance(path, str) or not path:
+            continue
+        try:
+            if not os.path.isfile(path):
+                continue
+            size = os.path.getsize(path)
+            real = os.path.normcase(os.path.realpath(path))
+        except OSError:
+            continue
+        if size > 0:
+            by_size.setdefault(size, {}).setdefault(real, (entry, path))
+    groups: List[List[Tuple[dict, int]]] = []
+    for size, same_size in by_size.items():
+        if len(same_size) < 2:
+            continue
+        quick: Dict[str, List[Tuple[dict, str]]] = {}
+        for entry, path in same_size.values():
+            if abort_event is not None and abort_event.is_set():
+                return groups
+            try:
+                quick.setdefault(_hash_file(path, False, size), []).append((entry, path))
+            except OSError:
+                continue
+        for similar in quick.values():
+            if len(similar) < 2:
+                continue
+            full: Dict[str, List[Tuple[dict, str]]] = {}
+            for entry, path in similar:
+                if abort_event is not None and abort_event.is_set():
+                    return groups
+                try:
+                    full.setdefault(_hash_file(path, True, size), []).append((entry, path))
+                except OSError:
+                    continue
+            for same in full.values():
+                if len(same) > 1:
+                    same.sort(key=lambda pair: str(pair[0].get("date") or ""))
+                    groups.append([(entry, size) for entry, _path in same])
+    groups.sort(key=lambda group: -(len(group) - 1) * group[0][1])
+    return groups
 
 
 # --------------------------------------------------------------- integrity re-check

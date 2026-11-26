@@ -41,4 +41,30 @@ function mduShouldCapture(item, rules) {
   return { capture: true, reason: "" };
 }
 
-if (typeof module !== "undefined") module.exports = { MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture };
+// Links worth offering in "Choose links on this page": magnets, .torrent files and common media or archive files.
+// -> [{ url, text, kind }] with kind "magnet", "torrent" or "file"; duplicates removed, at most 300.
+var MDU_FILE_TYPES = ["mp4", "mkv", "webm", "mov", "avi", "m4v", "flv", "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac",
+  "zip", "rar", "7z", "gz", "tar", "iso", "pdf", "epub", "exe", "msi", "dmg", "apk", "metalink", "meta4"];
+function mduPickable(links) {
+  const seen = new Set(), out = [];
+  for (const link of links || []) {
+    const url = String((link && link.url) || "").trim();
+    if (!url || seen.has(url)) continue;
+    let kind = "";
+    if (/^magnet:\?/i.test(url)) kind = "magnet";
+    else if (/^https?:\/\//i.test(url)) {
+      let path = "";
+      try { path = new URL(url).pathname.toLowerCase(); } catch (e) { continue; }
+      const ext = path.includes(".") ? path.split(".").pop() : "";
+      if (ext === "torrent") kind = "torrent";
+      else if (MDU_FILE_TYPES.includes(ext)) kind = "file";
+    }
+    if (!kind) continue;
+    seen.add(url);
+    out.push({ url, text: String((link && link.text) || "").replace(/\s+/g, " ").trim().slice(0, 120), kind });
+    if (out.length >= 300) break;
+  }
+  return out;
+}
+
+if (typeof module !== "undefined") module.exports = { MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture, mduPickable };

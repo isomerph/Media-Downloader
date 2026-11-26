@@ -238,8 +238,14 @@ class ApiService:
         if route == "/health" and method == "GET":
             return {"ok": True}
         if route == "/status" and method == "GET":
-            return {"app": "Media Downloader Ultra", "version": self.backend.version, "counts": mgr.summary_counts(),
-                    "paused": bool(getattr(mgr, "queue_paused", False))}
+            status = {"app": "Media Downloader Ultra", "version": self.backend.version, "counts": mgr.summary_counts(),
+                      "paused": bool(getattr(mgr, "queue_paused", False))}
+            try:
+                hub = self.backend.torrents()
+                status["torrents"] = hub.activity() if hasattr(hub, "activity") else {}
+            except Exception:  # noqa: BLE001 - torrents are optional here
+                status["torrents"] = {}
+            return status
         if route == "/downloads" and method == "GET":
             wanted = {s.strip().lower() for s in (query.get("status") or "").split(",") if s.strip()}
             items = [public_item(i, it) for i, it in list(mgr.queue_items.items())
