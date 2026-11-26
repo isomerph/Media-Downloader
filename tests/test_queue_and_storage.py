@@ -330,6 +330,29 @@ def _stored_queue_text(directory):
         return conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()[0]
 
 
+class BatteryHoldTests(unittest.TestCase):
+    def test_on_battery_reads_the_power_status(self):
+        from core.utils import on_battery
+        self.assertTrue(on_battery(lambda: 0))
+        self.assertFalse(on_battery(lambda: 1))
+        self.assertFalse(on_battery(lambda: 255))                     # unknown is treated as plugged in
+        self.assertFalse(on_battery(lambda: 1 / 0))                   # a failing check never holds the queue
+
+    def test_the_battery_hold_stops_the_queue_and_resume_all_overrides_it(self):
+        m = QueueManager(scheduler=SynchronousScheduler())
+        logs = []
+        m.log.connect(logs.append)
+        m.set_battery_hold(True)
+        self.assertTrue(m.battery_hold)
+        m.set_battery_hold(True)
+        self.assertEqual(len(logs), 1)                                # no repeat message
+        m.resume_all()
+        self.assertFalse(m.battery_hold)
+        m.set_battery_hold(True)
+        m.set_battery_hold(False)
+        self.assertFalse(m.battery_hold)
+
+
 class TmpPaths(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

@@ -17,6 +17,9 @@ $("send").onclick = () => api.tabs.query({ active: true, currentWindow: true }, 
 const RULES = typeof MDU_DEFAULT_RULES !== "undefined" ? MDU_DEFAULT_RULES : { captureDownloads: true, minMb: 1, blockedSites: [], passLogins: false };
 let activeHost = "";
 
+api.storage.local.get({ sendFolder: "" }, (v) => { $("folder").value = v.sendFolder; });
+$("folder").onchange = (e) => api.storage.local.set({ sendFolder: mduCleanFolder(e.target.value) });
+
 api.storage.local.get(Object.assign({ showVideoButton: true }, RULES), (v) => {
   $("capture").checked = v.captureDownloads;
   $("button").checked = v.showVideoButton;

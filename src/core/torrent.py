@@ -67,9 +67,9 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("use_ipv6", True, "bool", None, None),
     ("upnp", True, "bool", None, None),
     ("natpmp", True, "bool", None, None),
-    ("max_connections", 200, "int", 0, 100000),             # 0 = unlimited
+    ("max_connections", 500, "int", 0, 100000),             # 0 = unlimited
     ("max_connections_per_torrent", 100, "int", 0, 100000),
-    ("max_uploads", 8, "int", 0, 10000),                    # upload slots; 0 = unlimited
+    ("max_uploads", 20, "int", 0, 10000),                    # upload slots; 0 = unlimited
     ("max_uploads_per_torrent", 4, "int", 0, 10000),
     ("outgoing_port_start", 0, "int", 0, 65535),
     ("outgoing_port_end", 0, "int", 0, 65535),
@@ -124,12 +124,13 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("extra_trackers_enabled", False, "bool", None, None),
     ("extra_trackers", "", "str", None, None),              # one tracker per line, added to every new torrent
     ("skip_patterns", "", "str", None, None),               # file name patterns (*.exe, *russian*) that are not downloaded
+    ("tracker_labels", "", "str", None, None),              # one "tracker address part = label" per line: sets the label of new torrents
     ("label_folders", "", "str", None, None),               # one "label = folder" per line: a label sets the save folder
     ("super_seeding_by_default", False, "bool", None, None),
     # Advanced
     ("disk_threads", 10, "int", 1, 256),
     ("hashing_threads", 2, "int", 1, 64),
-    ("file_pool_size", 40, "int", 4, 10000),                # open files kept at once
+    ("file_pool_size", 100, "int", 4, 10000),                # open files kept at once
     ("disk_queue_mb", 1, "int", 1, 4096),                   # data waiting to be written, per torrent session
     ("recheck_memory_mb", 1, "int", 1, 4096),
     ("send_buffer_kib", 500, "int", 1, 100000),
@@ -199,6 +200,17 @@ def skip_matches(patterns: str, path: str) -> bool:
         if pattern and (fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(path, pattern)):
             return True
     return False
+
+
+def tracker_label(mapping: str, trackers: Iterable[str]) -> str:
+    """The label for a torrent from its tracker addresses ("part of the address = label" lines), or an empty string."""
+    urls = [str(t).lower() for t in trackers if t]
+    for line in str(mapping or "").splitlines():
+        part, equals, label = line.partition("=")
+        part, label = part.strip().lower(), label.strip()
+        if equals and part and label and any(part in url for url in urls):
+            return label[:60]
+    return ""
 
 
 def label_folder(mapping: str, label: str) -> str:
@@ -515,6 +527,14 @@ class TorrentEngine:
                     rule = None
             if rule and rule.get("folder") and not save_path:
                 save_path = rule["folder"]
+            if not label and self.settings["tracker_labels"]:
+                found = list(params.trackers)
+                if params.ti is not None:
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        found += [t.url for t in params.ti.trackers()]
+                label = tracker_label(self.settings["tracker_labels"], found)
             if label and not save_path:
                 save_path = label_folder(self.settings["label_folders"], label)
             save = Path(save_path or self.settings["save_path"] or Path.home() / "Downloads")
@@ -1550,12 +1570,25 @@ def torrent_links_from_text(text: str) -> List[str]:
     return found
 
 
+# Earlier versions saved these as the defaults; a saved value that still equals the old default moves to the new one
+# (the same numbers qBittorrent uses), a value the person chose is left alone.
+_OLD_DEFAULTS = {"max_connections": 200, "max_uploads": 8, "file_pool_size": 40}
+
+
+def upgrade_old_defaults(raw: dict) -> dict:
+    out = dict(raw)
+    for key, old in _OLD_DEFAULTS.items():
+        if out.get(key) == old:
+            out[key] = DEFAULTS[key]
+    return out
+
+
 def load_saved_settings() -> dict:
     try:
         from core.base import db_session
         with db_session() as conn:
             row = conn.execute("SELECT value FROM kv WHERE key='torrent_settings'").fetchone()
-        return normalize_settings(json.loads(row[0])) if row else normalize_settings({})
+        return normalize_settings(upgrade_old_defaults(json.loads(row[0]))) if row else normalize_settings({})
     except Exception:  # noqa: BLE001 - no database yet, or damaged: start from the defaults
         return normalize_settings({})
 

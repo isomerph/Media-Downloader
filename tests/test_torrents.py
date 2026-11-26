@@ -93,6 +93,15 @@ class SettingsTests(unittest.TestCase):
         self.assertFalse(T.effective_alt_speed(sched, datetime(2026, 11, 21, 9, 0)))     # a Saturday
 
 
+class OldDefaultsTests(unittest.TestCase):
+    def test_saved_old_defaults_move_to_the_new_ones_but_chosen_values_stay(self):
+        got = T.upgrade_old_defaults({"max_connections": 200, "max_uploads": 8, "file_pool_size": 40, "upload_limit": 5})
+        self.assertEqual((got["max_connections"], got["max_uploads"], got["file_pool_size"]), (500, 20, 100))
+        self.assertEqual(got["upload_limit"], 5)
+        kept = T.upgrade_old_defaults({"max_connections": 150, "max_uploads": 6})
+        self.assertEqual((kept["max_connections"], kept["max_uploads"]), (150, 6))
+
+
 class IpFilterTests(unittest.TestCase):
     def test_formats(self):
         text = "# comment\n1.2.3.4-1.2.3.9\n001.002.003.000 - 001.002.003.255 , 000 , Name\nSome Name:5.5.5.0-5.5.5.255\n10.0.0.0/24\n9.9.9.9\nnot an address\n"
@@ -227,6 +236,18 @@ class EngineTests(unittest.TestCase):
         sid = seed.add(str(self.torrent), str(self.tmp))
         wait_for([seed], sid, {"Seeding", "Completed"})
         return seed, sid
+
+    def test_tracker_labels_set_the_label_and_its_folder(self):
+        self.assertEqual(T.tracker_label("127.0.0.1 = Local\nother.org = X", ["http://127.0.0.1:9/announce"]), "Local")
+        self.assertEqual(T.tracker_label("nope.org = X", ["http://127.0.0.1:9/announce"]), "")
+        self.assertEqual(T.tracker_label("", ["http://a"]), "")
+        e = self.engine("tl", tracker_labels="127.0.0.1:9 = Tracked", label_folders=f"Tracked = {self.tmp / 'tracked'}")
+        ident = e.add(str(self.torrent))
+        row = next(t for t in e.torrents() if t["id"] == ident)
+        self.assertEqual(row["label"], "Tracked")
+        self.assertEqual(Path(row["save_path"]), self.tmp / "tracked")
+        chosen = self.engine("tl2", tracker_labels="127.0.0.1:9 = Tracked").add(str(self.torrent), str(self.tmp / "z"), label="Mine")
+        self.assertEqual(next(t for t in self.engines[-1].torrents() if t["id"] == chosen)["label"], "Mine")   # a given label wins
 
     # -- creating --------------------------------------------------------------
 
@@ -1064,6 +1085,56 @@ class PageTests(unittest.TestCase):
         self.assertGreater(size, 0)
         self.assertEqual((site, fmt), ("BitTorrent", "Torrent"))
 
+    def test_finished_torrents_go_to_history_and_buttons_follow_the_state(self):
+        entries = []
+        self.page.history_entry.connect(entries.append)
+        ident = self.add()
+        self.select()
+        self.page.engine()._event("finished", ident, "x")
+        self.page.refresh()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual((entries[0]["status"], entries[0]["format"], entries[0]["website"]), ("Completed", "Torrent", "BitTorrent"))
+        flags = self.page._action_flags
+        fake = lambda **kw: dict({"id": "a", "paused": False, "is_finished": True, "state": "Seeding"}, **kw)  # noqa: E731
+        self.page._row_info = {"a": fake(), "b": fake(id="b", paused=True, state="Completed"), "c": fake(id="c", is_finished=False, state="Downloading")}
+        self.assertEqual(flags(["b"]), {"resume": True, "pause": False, "stopseed": False, "force": True, "retry": False, "finished": True})   # stopped: only Resume
+        self.assertEqual(flags(["a"]), {"resume": False, "pause": True, "stopseed": True, "force": False, "retry": False, "finished": True})   # seeding
+        self.assertEqual(flags(["c"]), {"resume": False, "pause": True, "stopseed": False, "force": False, "retry": False, "finished": False})  # downloading
+
+    def test_status_counts_completed_and_retry_and_backfill_work(self):
+        ident = self.add()
+        self.select()
+        self.page.refresh()
+        self.page._row_info[ident]["state"] = "Completed"
+        self.page._refresh_status(self.page.engine())
+        self.assertIn("1 completed", self.page.status_label.text())
+        entries, shown = [], []
+        self.page.history_entry.connect(entries.append)
+        self.page.show_in_history.connect(shown.append)
+        self.page._row_info[ident].update(is_finished=True)
+        self.page._add_selected_to_history()
+        self.page._show_in_history()
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(shown, [self.page._row_info[ident]["name"]])
+        self.page._row_info[ident].update(state="Error")
+        self.assertTrue(self.page._action_flags([ident])["retry"])
+        self.page._retry()                                  # must not raise on a paused torrent
+        self.assertFalse(next(x for x in self.hub.engine().torrents() if x["id"] == ident)["paused"])
+
+    def test_filling_the_detail_tables_twice_makes_no_qt_warnings(self):
+        from PySide6.QtCore import qInstallMessageHandler
+        seen = []
+        qInstallMessageHandler(lambda mode, ctx, msg: seen.append(msg))
+        try:
+            tr = [{"url": "udp://t", "tier": 0, "status": "ok", "seeds": 1, "peers": 2, "message": ""}]
+            pe = [{"address": "1.2.3.4", "client": "c", "progress": 50, "down_rate": 0, "up_rate": 0, "connection": "", "flags": "", "country": ""}]
+            for _ in range(2):
+                self.page._fill_trackers(tr)
+                self.page._fill_peers(pe)
+        finally:
+            qInstallMessageHandler(None)
+        self.assertEqual([m for m in seen if "already owned" in m], [])
+
     def test_buttons_act_on_the_selected_torrent(self):
         ident = self.add()
         self.select()
@@ -1214,6 +1285,17 @@ class MainWindowWiringTests(unittest.TestCase):
         cls.win.close()
         cls.hub.shutdown()
         shutil.rmtree(cls.tmp, True)
+
+    def test_a_finished_torrent_is_added_to_history_only_once(self):
+        history = self.win.history_widget
+        before = len(history.history)
+        self.addCleanup(lambda: setattr(history, "history", [e for e in history.history if e.get("title") != "Dup"]))
+        entry = {"title": "Dup", "folder": "/x", "format": "Torrent", "status": "Completed", "website": "BitTorrent"}
+        self.win._add_torrent_history(dict(entry))
+        self.win._add_torrent_history(dict(entry))
+        self.assertEqual(len(self.win.history_widget.history), before + 1)
+        self.win._show_torrent_in_history("Dup")
+        self.assertEqual(self.win.history_widget.search_edit.text(), "Dup")
 
     def test_torrents_has_its_own_page_in_the_rail(self):
         self.assertIn("torrents", self.win._nav_rows)

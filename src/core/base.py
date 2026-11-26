@@ -3500,6 +3500,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     # so existing users see no behaviour change on first launch after
     # upgrading.
     validated["pause_on_metered"] = _bool_field(raw, base, "pause_on_metered", False)
+    validated["pause_on_battery"] = _bool_field(raw, base, "pause_on_battery", False)    # hold the queue on battery power
     # Default-download-manager setup (core/defaults.py): what the user chose, and when we last reminded them.
     validated["start_with_windows"] = _bool_field(raw, base, "start_with_windows", False)
     validated["default_setup_done"] = _bool_field(raw, base, "default_setup_done", False)

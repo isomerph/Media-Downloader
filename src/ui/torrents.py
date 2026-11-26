@@ -135,6 +135,7 @@ SETTING_UI: Dict[str, tuple] = {
     "extra_trackers_enabled": ("Downloads", "Add these trackers to every new torrent", "", ""),
     "extra_trackers": ("Downloads", "Extra trackers (one per line)", "", ""),
     "skip_patterns": ("Downloads", "Never download files named (one pattern per line)", "For example *.exe or *russian*. A torrent is never left with no files.", ""),
+    "tracker_labels": ("Downloads", "Label by tracker (part of tracker address = label, one per line)", "For example tracker.example.org = Movies. New torrents from that tracker get the label (and its save folder) unless you pick one.", ""),
     "label_folders": ("Downloads", "Save folder for a label (label = folder, one per line)", "For example Games = D:/Games. Used when a torrent is added with that label and the folder was not changed.", ""),
     "listen_port": ("Connection", "Port for incoming connections", "0 picks a random port. Forward this port on your router for the best speeds.", ""),
     "network_interface": ("Connection", "Network interface (name or address)", "Bind to one adapter, for example a VPN. Empty uses all of them. Nothing is sent if the adapter is down.", ""),
@@ -216,7 +217,7 @@ SETTING_UI: Dict[str, tuple] = {
 }
 TAB_ORDER = ("Downloads", "Connection", "Speed", "BitTorrent", "Advanced")
 PATH_KEYS = {"save_path", "incomplete_path", "ip_filter_path"}
-MULTILINE_KEYS = {"extra_trackers", "banned_ips", "skip_patterns", "label_folders"}
+MULTILINE_KEYS = {"extra_trackers", "banned_ips", "skip_patterns", "label_folders", "tracker_labels"}
 ZERO_MEANS_OFF = {"max_connections", "max_connections_per_torrent", "max_uploads", "max_uploads_per_torrent",
                   "download_limit", "upload_limit", "alt_download_limit", "alt_upload_limit",
                   "max_active_downloads", "max_active_seeds", "max_active_total", "outgoing_port_start", "outgoing_port_end"}
@@ -944,12 +945,15 @@ class TorrentsPage(QWidget):
     rss_found = Signal(list)                 # [(feed, new items)] from the background check
     message = Signal(str)                    # something short to show in the status bar
     torrent_finished = Signal(str)           # name, for a notification
+    history_entry = Signal(dict)             # a finished torrent, for the History page
+    show_in_history = Signal(str)            # a torrent's name, to look it up on the History page
 
     def __init__(self, hub, default_folder=lambda: "", parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.hub = hub
         self._default_folder = default_folder
         self._rows: Dict[str, int] = {}
+        self._row_info: Dict[str, dict] = {}
         self._asking = False
         from core.base import update_stats
         self.record_stats = update_stats                     # tests replace this
@@ -1365,7 +1369,11 @@ class TorrentsPage(QWidget):
             return
         box = QMessageBox(self)
         box.setWindowTitle(tr("Remove torrents", "Torrents"))
-        box.setText(tr("Remove {n} torrent(s)?", "Torrents").format(n=len(ids)))
+        text = tr("Remove {n} torrent(s)?", "Torrents").format(n=len(ids))
+        sharing = sum(1 for i in ids if (self._row_info.get(i) or {}).get("state") == "Seeding")
+        if sharing:
+            text += "\n" + tr("{n} still seeding; removing stops sharing them.", "Torrents").format(n=sharing)
+        box.setText(text)
         files = QCheckBox(tr("Also delete the downloaded files", "Torrents"))
         box.setCheckBox(files)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
@@ -1439,6 +1447,7 @@ class TorrentsPage(QWidget):
         if engine is None:
             return
         rows = engine.torrents()
+        self._row_info = {t["id"]: t for t in rows}
         self.table.setSortingEnabled(False)
         known = set()
         for t in rows:
@@ -1457,9 +1466,12 @@ class TorrentsPage(QWidget):
         self.table.setSortingEnabled(True)
         self._apply_filter()
         self._refresh_status(engine)
+        self._update_actions()
         for event in engine.events():
             if event["type"] == "finished":
-                self._count_in_statistics(True, next((t for t in rows if t["id"] == event.get("id")), {}))
+                done_row = next((t for t in rows if t["id"] == event.get("id")), {})
+                self._count_in_statistics(True, done_row)
+                self._add_to_history(done_row, event)
                 self.torrent_finished.emit(event.get("message") or "")
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
@@ -1468,6 +1480,70 @@ class TorrentsPage(QWidget):
         if waiting and not self._asking:
             self._asking = True
             QTimer.singleShot(0, lambda ident=waiting[0]: self._ask_which_files(ident))
+
+    def _add_to_history(self, row: dict, event: dict) -> None:
+        """A finished torrent gets a History entry, like any other completed download."""
+        try:
+            name = row.get("name") or event.get("message") or ""
+            folder = str(row.get("save_path") or "")
+            self.history_entry.emit({
+                "title": name, "website": "BitTorrent", "format": "Torrent", "status": "Completed",
+                "size": bytes_text(int(row.get("size") or 0)), "size_bytes": int(row.get("size") or 0),
+                "folder": folder, "file_path": str(Path(folder) / name) if folder and name else None,
+                "url": str(row.get("magnet") or ""), "video_id": None,
+            })
+        except Exception:  # noqa: BLE001 - history must never break the torrent list
+            pass
+
+    def _retry(self) -> None:
+        """Try an errored torrent again: start it and ask its trackers for peers."""
+        engine = self.engine()
+        if engine is None:
+            return
+        for ident in self.selected_ids():
+            if (self._row_info.get(ident) or {}).get("state") != "Error":
+                continue
+            try:
+                engine.resume(ident)
+                engine.reannounce(ident)
+            except T.TorrentError as exc:
+                self._warn(str(exc))
+        self.refresh()
+
+    def _show_in_history(self) -> None:
+        ids = self.selected_ids()
+        row = self._row_info.get(ids[0]) if ids else None
+        if row:
+            self.show_in_history.emit(str(row.get("name") or ""))
+
+    def _add_selected_to_history(self) -> None:
+        """Backfill: torrents that finished before History tracked them (already-listed ones are skipped by the History page)."""
+        for ident in self.selected_ids():
+            row = self._row_info.get(ident)
+            if row and row.get("is_finished"):
+                self._add_to_history(row, {})
+        self.message.emit(tr("Added to History.", "Torrents"))
+
+    def _action_flags(self, ids: List[str]) -> dict:
+        info = [self._row_info.get(i) for i in ids if self._row_info.get(i)]
+        if not info:
+            return dict.fromkeys(("resume", "pause", "stopseed", "force", "retry", "finished"), True)
+        return {
+            "resume": any(t["paused"] for t in info),
+            "pause": any(not t["paused"] for t in info),
+            "stopseed": any(t["is_finished"] and not t["paused"] for t in info),
+            "force": any(t["paused"] or t["state"] == "Queued" for t in info),
+            "retry": any(t["state"] == "Error" for t in info),
+            "finished": any(t["is_finished"] for t in info),
+        }
+
+    def _update_actions(self) -> None:
+        if self._unavailable:
+            return
+        flags = self._action_flags(self.selected_ids())
+        has = bool(self.selected_ids())
+        for key in ("resume", "pause", "stopseed", "force"):
+            self.buttons[key].setEnabled(flags[key] or not has)
 
     def _count_in_statistics(self, success: bool, row: dict) -> None:
         """Torrents are part of the download statistics (totals, bytes, time, top sites)."""
@@ -1577,15 +1653,18 @@ class TorrentsPage(QWidget):
     def _refresh_status(self, engine) -> None:
         g = engine.global_status()
         alt = " · " + tr("Alternative speed limits on", "Torrents") if g["alt_speed_active"] else ""
+        stopped = sum(1 for t in self._row_info.values() if t.get("state") == "Completed")
+        done = f", {stopped} completed" if stopped else ""
         self.status_label.setText(
             f"↓ {rate_text(g['down_rate']) or '0 B/s'}   ↑ {rate_text(g['up_rate']) or '0 B/s'}   ·   "
-            f"{g['torrents']} torrents ({g['downloading']} downloading, {g['seeding']} seeding)   ·   "
+            f"{g['torrents']} torrents ({g['downloading']} downloading, {g['seeding']} seeding{done})   ·   "
             f"DHT {g['dht_nodes']} nodes   ·   port {g['listen_port']}{alt}")
         self.buttons["alt"].setChecked(bool(g["alt_speed_active"]))
 
     # -- details ------------------------------------------------------------
 
     def _selection_changed(self) -> None:
+        self._update_actions()
         self._options_loaded_for = ""
         self._refresh_detail(force=True)
 
@@ -1659,9 +1738,11 @@ class TorrentsPage(QWidget):
             values = (row["url"], str(row["tier"]), row["status"], "" if row["seeds"] < 0 else str(row["seeds"]),
                       "" if row["peers"] < 0 else str(row["peers"]), row["message"])
             for c, text in enumerate(values):
-                item = t.item(r, c) or QTableWidgetItem()
+                item = t.item(r, c)
+                if item is None:
+                    item = QTableWidgetItem()
+                    t.setItem(r, c, item)
                 item.setText(text)
-                t.setItem(r, c, item)
 
     def _fill_peers(self, peers: List[dict]) -> None:
         t = self.peers_table
@@ -1670,9 +1751,11 @@ class TorrentsPage(QWidget):
             values = (p["address"], p["client"], f"{p['progress']:.0f}%", rate_text(p["down_rate"]), rate_text(p["up_rate"]),
                       p["connection"], p["flags"], p["country"])
             for c, text in enumerate(values):
-                item = t.item(r, c) or QTableWidgetItem()
+                item = t.item(r, c)
+                if item is None:
+                    item = QTableWidgetItem()
+                    t.setItem(r, c, item)
                 item.setText(text)
-                t.setItem(r, c, item)
 
     def _fill_files(self, files: List[dict]) -> None:
         tree = self.files_tree
@@ -1787,11 +1870,15 @@ class TorrentsPage(QWidget):
         if engine is None:
             return
         menu = QMenu(self)
-        entries = [("Resume", lambda: self._each("resume")), ("Pause", lambda: self._each("pause")),
-                   ("Stop seeding", lambda: self._each("stop-seeding")),
-                   ("Force start", lambda: self._each("force-start")), None,
+        flags = self._action_flags(ids)
+        entries = [("Resume", lambda: self._each("resume"), flags["resume"]), ("Pause", lambda: self._each("pause"), flags["pause"]),
+                   ("Stop seeding", lambda: self._each("stop-seeding"), flags["stopseed"]),
+                   ("Force start", lambda: self._each("force-start"), flags["force"]),
+                   ("Retry", self._retry, flags["retry"]), None,
                    ("Recheck", lambda: self._each("recheck")), ("Announce to trackers", lambda: self._each("reannounce")), None,
-                   ("Choose files...", self._choose_files), ("Open folder", self._open_folder), ("Copy magnet link", self._copy_magnet),
+                   ("Choose files...", self._choose_files), ("Open folder", self._open_folder),
+                   ("Show in History", self._show_in_history, flags["finished"]),
+                   ("Add to History", self._add_selected_to_history, flags["finished"]), ("Copy magnet link", self._copy_magnet),
                    ("Export .torrent...", self._export), ("Set location...", self._move), None]
         for entry in entries:
             if entry is None:
@@ -1799,6 +1886,8 @@ class TorrentsPage(QWidget):
                 continue
             act = QAction(tr(entry[0], "Torrents"), menu)
             act.triggered.connect(entry[1])
+            if len(entry) > 2:
+                act.setEnabled(entry[2])
             menu.addAction(act)
         queue = menu.addMenu(tr("Queue", "Torrents"))
         for where, text in (("top", "Move to top"), ("up", "Move up"), ("down", "Move down"), ("bottom", "Move to bottom")):

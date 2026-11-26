@@ -67,4 +67,11 @@ function mduPickable(links) {
   return out;
 }
 
-if (typeof module !== "undefined") module.exports = { MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture, mduPickable };
+// The folder typed into the popup for links sent by hand: trimmed, one line, no control characters, at most 500 characters.
+function mduCleanFolder(text) {
+  const t = String(text || "").trim();
+  if (!t || t.length > 500 || /[\u0000-\u001f]/.test(t)) return "";
+  return t;
+}
+
+if (typeof module !== "undefined") module.exports = { mduCleanFolder, MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture, mduPickable };

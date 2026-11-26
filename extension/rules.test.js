@@ -1,6 +1,6 @@
 // Run with: node extension/rules.test.js
 const assert = require("assert");
-const { mduShouldCapture, mduSiteMatches, mduHost, mduPickable } = require("./rules.js");
+const { mduCleanFolder, mduShouldCapture, mduSiteMatches, mduHost, mduPickable } = require("./rules.js");
 const dl = (o) => Object.assign({ url: "https://files.example.com/a/setup.exe", fileSize: 50 * 1048576 }, o);
 
 assert.strictEqual(mduShouldCapture(dl({}), {}).capture, true);
@@ -35,3 +35,9 @@ assert.deepStrictEqual(picked.map((p) => p.kind), ["magnet", "torrent", "file", 
 assert.strictEqual(picked[0].text, "Game v1");
 assert.strictEqual(mduPickable(null).length, 0);
 console.log("rules.js: all checks passed");
+
+assert.strictEqual(mduCleanFolder("  D:\\Games  "), "D:\\Games");
+assert.strictEqual(mduCleanFolder(""), "");
+assert.strictEqual(mduCleanFolder("a\nb"), "");
+assert.strictEqual(mduCleanFolder("x".repeat(501)), "");
+assert.strictEqual(mduCleanFolder(null), "");

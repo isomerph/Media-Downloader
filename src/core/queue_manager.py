@@ -365,6 +365,7 @@ class QueueManager :
         # pausing on metered. `resume_all` clears it because the user
         # clicking "Resume All" is an explicit override.
         self.metered_hold = False
+        self.battery_hold = False
         # H17: set True by shutdown() before it cancels any active
         # worker. _complete_download reads it to record an in-flight
         # cancel as "Paused" (resumable on next launch) instead of
@@ -1489,6 +1490,18 @@ class QueueManager :
                 True,
             )
 
+    def set_battery_hold(self, on: bool) -> None:
+        """Hold the queue while the computer runs on battery (the "pause on battery" setting). Like the metered hold,
+        Resume All clears it."""
+        on = bool(on)
+        if on == self.battery_hold:
+            return
+        self.battery_hold = on
+        self.log.emit(tr("Queue held: running on battery.", "QueueManager") if on
+                      else tr("Queue released: plugged in.", "QueueManager"))
+        self.summary_changed.emit()
+        self._try_start_next()
+
     def set_metered_hold(self, on: bool) -> None:
         """Item 43: hold the queue while the OS reports a metered
         connection.
@@ -1538,7 +1551,7 @@ class QueueManager :
         # from the pending list. Individual pause_item()/resume_item()
         # do NOT touch either flag, so pausing one row still lets the
         # scheduler backfill normally.
-        if self.queue_paused or self.metered_hold:
+        if self.queue_paused or self.metered_hold or self.battery_hold:
             self.summary_changed.emit()
             return
 
@@ -2575,6 +2588,7 @@ class QueueManager :
                 self._queue_had_work
                 and not self.queue_paused
                 and not self.metered_hold
+                and not self.battery_hold
                 and self._queue_is_complete()
             ):
                 self._queue_had_work = False
@@ -3677,6 +3691,7 @@ class QueueManager :
         # clear the hold and let the queue run. A subsequent
         # metered=True transition (from unmetered) will hold again.
         self.metered_hold = False
+        self.battery_hold = False
         targets = [i for i, it in self.queue_items.items() if it["status"] == "Paused"]
         # In-flight pauses: status still "Downloading" but the pause flag
         # is set. Clearing the flag stops the worker from raising

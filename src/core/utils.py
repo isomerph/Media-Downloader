@@ -5339,3 +5339,24 @@ class NetworkPolicy:
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
         return urllib.request.build_opener(*handlers)
+
+
+def on_battery(status=None) -> bool:
+    """True when this computer runs on battery power (Windows only; anywhere else, or when unknown, False).
+    ``status`` is a test hook: a function returning the AC line status byte (0 battery, 1 mains, 255 unknown)."""
+    try:
+        if status is None:
+            if sys.platform != "win32":
+                return False
+            import ctypes
+
+            class _Power(ctypes.Structure):
+                _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
+                            ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+            power = _Power()
+            if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(power)):
+                return False
+            return power.ACLineStatus == 0
+        return status() == 0
+    except Exception:  # noqa: BLE001
+        return False

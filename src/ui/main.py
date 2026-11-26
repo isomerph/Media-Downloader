@@ -392,6 +392,9 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         # the pages are built (add_all_btn, url_text, queue_widget, etc).
         self._install_shortcuts()
         self.queue_manager.history_entry.connect(self.history_widget.add_entry)
+        if hasattr(self, "torrents_page"):
+            self.torrents_page.history_entry.connect(self._add_torrent_history)
+            self.torrents_page.show_in_history.connect(self._show_torrent_in_history)
         self.queue_manager.file_relocated.connect(self.history_widget.relocate_file)
         self.queue_manager.set_post_download_rules_provider(
             lambda: self.settings.get("post_download_rules", [])
@@ -863,6 +866,17 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         ui_kit.theme_changed().connect(self._refresh_nav_icons)
         ui_kit.theme_changed().connect(self._refresh_tool_card_icons)
         return sidebar
+
+    def _add_torrent_history(self, entry: dict) -> None:
+        """A finished torrent goes to History once (same name and folder is not added twice)."""
+        for old in self.history_widget.history:
+            if old.get("format") == "Torrent" and old.get("title") == entry.get("title") and old.get("folder") == entry.get("folder"):
+                return
+        self.history_widget.add_entry(entry)
+
+    def _show_torrent_in_history(self, name: str) -> None:
+        self._show_page("history")
+        self.history_widget.search_edit.setText(name)
 
     def _show_page(self, name: str) -> None:
         row = self._nav_rows.get(name)
@@ -2689,6 +2703,12 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         )
         self.pause_on_metered_check.setEnabled(self._qnetinfo is not None)
         v.addWidget(self.pause_on_metered_check)
+        self.pause_on_battery_check = QCheckBox(tr("Pause the queue while running on battery power", "MainWindow"))
+        self.pause_on_battery_check.setToolTip(tr(
+            "Holds the queue while this computer is unplugged and starts it again when plugged in. "
+            "Resume All overrides it.", "MainWindow"))
+        self.pause_on_battery_check.toggled.connect(self._on_pause_on_battery_toggled)
+        v.addWidget(self.pause_on_battery_check)
 
         # Close-button behavior. Three options instead of the old
         # on/off checkbox, because "always hide" surprises users who
@@ -2837,6 +2857,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         active = self.queue_manager.active_count + torrents["active"]
         queued = len(self.queue_manager.pending_ids) + torrents["queued"]
         paused = self.queue_manager.queue_paused
+        battery = self.queue_manager.battery_hold
         metered = self.queue_manager.metered_hold
         # Item 43: metered-connection hold shows a persistent banner
         # with a one-click override. Guarded on _banner_host existing
@@ -2862,9 +2883,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         # and tray already use (○ ▼ ⏸ ✓ ✗ ✕).
         held_reason = (
             tr("\u23f3 Queue held (metered)", "MainWindow") if metered
+            else tr("\U0001F50B Queue held (on battery)", "MainWindow") if battery
             else tr("\u23f8 Queue paused", "MainWindow")
         )
-        held = paused or metered
+        held = paused or metered or battery
         if held and (active or queued):
             self._queue_status_label.setText(
                 tr("{reason} \u2022 {active} active \u2022 {queued} queued",
@@ -3375,6 +3397,9 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         elif self.queue_manager.metered_hold:
             status = tr("\u23f3 {status} \u2022 metered",
                         "MainWindow").format(status=status)
+        elif self.queue_manager.battery_hold:
+            status = tr("\U0001F50B {status} \u2022 on battery",
+                        "MainWindow").format(status=status)
         tooltip = f"{APP_NAME}\n{status}"
         if active:
             tooltip += f"\nProgress: {progress}%"
@@ -3391,6 +3416,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             queue_paused_items > 0
             or self.queue_manager.queue_paused
             or self.queue_manager.metered_hold
+            or self.queue_manager.battery_hold
         )
 
         # Item 42-44 patch: use the base icon stored in _setup_tray
@@ -3899,6 +3925,11 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         self.private_mode_check.setChecked(s.get("private_mode", False))
         self.watch_folder_edit.setText(s.get("watch_folder_path", ""))
         self.watch_folder_check.setChecked(s.get("watch_folder_enabled", False))
+        if hasattr(self, "pause_on_battery_check"):
+            self.pause_on_battery_check.blockSignals(True)
+            self.pause_on_battery_check.setChecked(s.get("pause_on_battery", False))
+            self.pause_on_battery_check.blockSignals(False)
+            self._check_battery()
         if hasattr(self, "pause_on_metered_check"):
             self.pause_on_metered_check.blockSignals(True)
             self.pause_on_metered_check.setChecked(s.get("pause_on_metered", False))
@@ -4206,6 +4237,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         d["watch_folder_path"] = self.watch_folder_edit.text()
         if hasattr(self, "pause_on_metered_check"):
             d["pause_on_metered"] = self.pause_on_metered_check.isChecked()
+        if hasattr(self, "pause_on_battery_check"):
+            d["pause_on_battery"] = self.pause_on_battery_check.isChecked()
         # Close-button behavior: persist the combo value.
         if hasattr(self, "close_behavior_combo"):
             d["close_behavior"] = (

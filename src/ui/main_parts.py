@@ -1362,6 +1362,22 @@ class DownloaderWindowParts(UpdateCheckMixin):
         else:
             self.log("Connection is no longer metered; releasing the queue.")
 
+    def _check_battery(self) -> None:
+        """Hold the queue while on battery (when the setting is on); run by a timer and when the setting changes."""
+        from core.utils import on_battery
+        enabled = bool(self.settings.get("pause_on_battery", False))
+        if enabled and getattr(self, "_battery_timer", None) is None:
+            from PySide6.QtCore import QTimer
+            self._battery_timer = QTimer(self)
+            self._battery_timer.setInterval(30_000)
+            self._battery_timer.timeout.connect(self._check_battery)
+            self._battery_timer.start()
+        self.queue_manager.set_battery_hold(enabled and on_battery())
+
+    def _on_pause_on_battery_toggled(self, checked: bool) -> None:
+        self.settings["pause_on_battery"] = bool(checked)
+        self._check_battery()
+
     def _on_pause_on_metered_toggled(self, checked: bool) -> None:
         self.settings["pause_on_metered"] = bool(checked)
         if self._qnetinfo is None:

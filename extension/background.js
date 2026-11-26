@@ -27,7 +27,9 @@ function isSendable(url) { return isHttp(url) || /^magnet:\?/i.test(url || ""); 
 async function sendUrls(urls, tabId) {
   const good = urls.filter(isSendable);
   if (!good.length) return { ok: false, error: "Nothing to send" };
-  const reply = await sendToHost({ type: "add", urls: good });
+  const saved = await api.storage.local.get({ sendFolder: "" });
+  const folder = mduCleanFolder(saved.sendFolder);
+  const reply = await sendToHost(Object.assign({ type: "add", urls: good }, folder ? { folder } : {}));
   notify(reply.ok ? `Queued ${good.length} link${good.length > 1 ? "s" : ""}` : (reply.error || "Could not reach the app"), reply.ok, tabId);
   return reply;
 }
