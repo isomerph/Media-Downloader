@@ -64,6 +64,16 @@ def public_item(item_id: str, item: dict) -> Dict[str, Any]:
     return out
 
 
+def _private_ip(host: str) -> bool:
+    """True for a private-network IP address typed as the host. An address cannot be used for DNS rebinding (that
+    needs a name), so with LAN access on, whatever address the PC has now is fine - even one it got after start."""
+    import ipaddress
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
 def _host_only(value: str) -> str:
     value = value.strip().lower()
     if value.startswith("["):
@@ -176,7 +186,8 @@ class ApiService:
     def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> str:
         """Raises ApiError, or returns "full" (the API token), "device" (a pairing token) or "none" (no auth needed)."""
         host = _host_only(headers.get("host") or "")
-        if host not in LOOPBACK_HOSTS and host not in self.allowed_hosts and "*" not in self.allowed_hosts:
+        if (host not in LOOPBACK_HOSTS and host not in self.allowed_hosts and "*" not in self.allowed_hosts
+                and not ("@lan" in self.allowed_hosts and _private_ip(host))):
             raise ApiError(403, "Host not allowed")
         origin = headers.get("origin")
         same_origin = bool(origin) and urlparse(origin).netloc.lower() == (headers.get("host") or "").strip().lower()

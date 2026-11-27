@@ -813,7 +813,8 @@ class DirectDownloader:
                  cancel: Optional[threading.Event] = None, expected_sha256: str = "",
                  min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
                  policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None,
-                 patience: float = 0.0, refresh_url: Optional[Callable[[str], Optional[str]]] = None):
+                 patience: float = 0.0, refresh_url: Optional[Callable[[str], Optional[str]]] = None,
+                 expected_hash: str = ""):
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
@@ -830,6 +831,7 @@ class DirectDownloader:
         self.limiter = _RateLimiter(speed_limit)
         self.progress, self.cancel = progress, cancel or threading.Event()
         self.expected_sha256 = expected_sha256.lower().strip()
+        self.expected_hash = (expected_hash or "").lower().strip()        # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
         self.min_segment, self.overwrite = max(1, int(min_segment)), overwrite
         self._lock = threading.Lock()
         self._segments: List[_Segment] = []
@@ -1166,6 +1168,11 @@ class DirectDownloader:
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        algo, _, wanted = self.expected_hash.partition(":")
+        if wanted and algo in ("sha1", "sha384", "sha512", "md5") and self._digest(part, algo) != wanted:
+            part.unlink(missing_ok=True)
+            state_path.unlink(missing_ok=True)
+            raise DownloadError("Checksum mismatch: the file is damaged or was changed")
         os.replace(part, final)
         state_path.unlink(missing_ok=True)
         self._report("done", started, probe.size or size)
@@ -1239,6 +1246,14 @@ class DirectDownloader:
                            "connections": active})
         except Exception:  # noqa: BLE001 - a broken callback must not kill the download
             LOG.debug("progress callback failed", exc_info=True)
+
+    @staticmethod
+    def _digest(path: Path, algo: str) -> str:
+        h = hashlib.new(algo)
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(block)
+        return h.hexdigest()
 
     @staticmethod
     def _sha256(path: Path) -> str:
@@ -1367,7 +1382,7 @@ class DirectWorker:
                     engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
                     extra = {}
                     if engine is DirectDownloader:
-                        extra = {"patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
+                        extra = {"expected_hash": opts.get("direct_hash") or "", "patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
                                  "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,
                                                                     attempt_headers.get("Cookie", ""), candidate)}
                     result = engine(
@@ -1398,7 +1413,7 @@ class DirectWorker:
         except Exception as exc:  # noqa: BLE001 - never leave the queue slot held
             self.signals.finished.emit(self.item_id, False, f"{type(exc).__name__}: {exc}", False, time.time() - wall)
         else:
-            checked = bool(expected)
+            checked = bool(expected) or (bool(opts.get("direct_hash")) and engine is DirectDownloader)
             self.signals.metrics.emit(self.item_id, {
                 "file_sha256": result.sha256,
                 # Tells QueueManager the file was already checked by the engine (size always, hash when given).

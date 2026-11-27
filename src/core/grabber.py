@@ -1,251 +1,372 @@
-"""Site grabber: list the files a web page links to, so many can be picked and downloaded at once.
-
-Qt-free. ``grab_page`` fetches one page (depth 1: it does not follow links to other pages), ``extract_links``
-reads the HTML, ``filter_links`` narrows the list, and ``probe_sizes`` asks each server for a file size.
-Pages built by JavaScript after loading show no links here: the grabber sees what a plain request sees.
-"""
+"""Site grabber dialog: scan a web page, filter its links, tick the files, send them to the link box."""
 from __future__ import annotations
 
-import re
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from html.parser import HTMLParser
-from typing import Dict, Iterable, List, Optional
-from urllib.parse import unquote, urljoin, urlparse, urldefrag
+import threading
+from typing import Dict, List, Optional
 
-from core.logins import auth_headers_for, strip_url_credentials
-from core.utils import FILE_KIND_LABELS, NetworkPolicy, link_file_kind
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout,
+)
 
-MAX_PAGE_BYTES = 5 * 1024 * 1024
-MAX_LINKS = 5000
+import kit as ui_kit
+from core import grabber as G
+from core.base import tr
+from core.utils import FILE_KIND_LABELS, format_size
 
-# Tags and attributes that point at a downloadable thing.
-_ATTRIBUTES = {
-    "a": ("href",), "area": ("href",), "img": ("src", "data-src", "srcset"), "source": ("src", "srcset"),
-    "video": ("src", "poster"), "audio": ("src",), "embed": ("src",), "object": ("data",), "link": ("href",),
-}
+SORT_ROLE = Qt.UserRole + 5
 
 
-@dataclass
-class GrabbedLink:
-    url: str
-    text: str = ""
-    kind: str = "other"             # a key of FILE_KIND_LABELS, or "page" for a link to another web page
-    extension: str = ""
-    same_host: bool = True
-    source: str = "a"               # the tag it came from
-    size: Optional[int] = None
+class _SortItem(QTableWidgetItem):
+    """Sorts by its SORT_ROLE value (a size in bytes, say) instead of by its text."""
 
-    @property
-    def name(self) -> str:
-        return unquote(urlparse(self.url).path.rsplit("/", 1)[-1]) or self.url
+    def __lt__(self, other) -> bool:
+        mine, theirs = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        if mine is not None and theirs is not None:
+            return mine < theirs
+        return super().__lt__(other)
 
 
-class GrabError(Exception):
-    pass
+class SiteGrabberDialog(QDialog):
+    scanned = Signal(object, str)           # (links or None, error text)
+    size_found = Signal(str, object)        # (address, size)
 
+    def __init__(self, start_url: str = "", options: Optional[dict] = None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Grab links from a page", "SiteGrabber"))
+        self.resize(980, 640)
+        self._options = dict(options or {})
+        self._links: List[G.GrabbedLink] = []
+        self._shown: List[G.GrabbedLink] = []
+        self._checked: set = set()
+        self._kind_boxes: Dict[str, QCheckBox] = {}
+        self._stop = threading.Event()
+        self._scanning = False
+        self._rebuilding = False
+        self._probed: set = set()               # addresses whose size was already asked for
+        self._probe_total = 0
+        self._probe_done = 0
+        self._pending_sizes: Dict[str, object] = {}
+        self._icons: Dict[tuple, QIcon] = {}
 
-class _LinkParser(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.found: List[tuple] = []        # (raw url, label, tag)
-        self.base: Optional[str] = None
-        self._open_a: Optional[list] = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel(tr(
+            "Enter a web page. The files it links to are listed below; tick the ones you want. "
+            "Links to other pages are not followed, and pages that build their links with JavaScript may show none.",
+            "SiteGrabber")))
+        top = QHBoxLayout()
+        self.url_edit = QLineEdit(start_url)
+        self.url_edit.setPlaceholderText("https://example.com/downloads/")
+        self.url_edit.setAccessibleName(tr("Page address", "SiteGrabber"))
+        self.url_edit.returnPressed.connect(self.scan)
+        top.addWidget(self.url_edit, 1)
+        self.scan_btn = QPushButton(tr("Scan page", "SiteGrabber"))
+        self.scan_btn.setProperty("variant", "tonal")
+        self.scan_btn.clicked.connect(self.scan)
+        top.addWidget(self.scan_btn)
+        layout.addLayout(top)
 
-    def handle_starttag(self, tag, attrs):
-        attrs = {k: (v or "") for k, v in attrs}
-        if tag == "base" and attrs.get("href") and self.base is None:
-            self.base = attrs["href"]
-        for attribute in _ATTRIBUTES.get(tag, ()):
-            value = attrs.get(attribute, "").strip()
-            if not value:
-                continue
-            if attribute == "srcset":
-                for part in value.split(","):
-                    piece = part.strip().split(" ")[0]
-                    if piece:
-                        self.found.append((piece, attrs.get("alt", "") or attrs.get("title", ""), tag))
-                continue
-            if tag == "link" and attrs.get("rel", "").lower() not in ("alternate", "enclosure", "download"):
-                continue
-            label = attrs.get("title", "") or attrs.get("alt", "") or attrs.get("download", "")
-            self.found.append((value, label, tag))
-            if tag == "a":
-                self._open_a = [len(self.found) - 1, []]
-        if tag == "a" and "href" not in attrs:
-            self._open_a = None
+        self.kinds_row = QHBoxLayout()
+        self.kinds_row.addWidget(QLabel(tr("Show:", "SiteGrabber")))
+        self.kinds_row.addStretch(1)
+        layout.addLayout(self.kinds_row)
 
-    def handle_data(self, data):
-        if self._open_a is not None:
-            self._open_a[1].append(data)
+        filters = QHBoxLayout()
+        self.ext_edit = QLineEdit()
+        self.ext_edit.setPlaceholderText(tr("Extensions, e.g. zip, pdf", "SiteGrabber"))
+        self.ext_edit.setAccessibleName(tr("File extensions to show", "SiteGrabber"))
+        self.include_edit = QLineEdit()
+        self.include_edit.setPlaceholderText(tr("Must match (regular expression)", "SiteGrabber"))
+        self.include_edit.setAccessibleName(tr("Address or text must match", "SiteGrabber"))
+        self.exclude_edit = QLineEdit()
+        self.exclude_edit.setPlaceholderText(tr("Must not match", "SiteGrabber"))
+        self.exclude_edit.setAccessibleName(tr("Address or text must not match", "SiteGrabber"))
+        self.same_host_check = QCheckBox(tr("This site only", "SiteGrabber"))
+        self.pages_check = QCheckBox(tr("Include links to pages", "SiteGrabber"))
+        for widget in (self.ext_edit, self.include_edit, self.exclude_edit):
+            widget.textChanged.connect(self._schedule_refresh)
+            filters.addWidget(widget, 1)
+        for box in (self.same_host_check, self.pages_check):
+            box.toggled.connect(self._schedule_refresh)
+            filters.addWidget(box)
+        layout.addLayout(filters)
 
-    def handle_endtag(self, tag):
-        if tag == "a" and self._open_a is not None:
-            index, parts = self._open_a
-            text = " ".join("".join(parts).split())
-            if text:
-                raw, label, source = self.found[index]
-                self.found[index] = (raw, text, source)
-            self._open_a = None
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([
+            tr("File", "SiteGrabber"), tr("Type", "SiteGrabber"), tr("Size", "SiteGrabber"),
+            tr("Address", "SiteGrabber")])
+        self.table.setAccessibleName(tr("Links found on the page", "SiteGrabber"))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSortingEnabled(True)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.table, 1)
 
+        bottom = QHBoxLayout()
+        self.all_btn = QPushButton(tr("Tick all shown", "SiteGrabber"))
+        self.all_btn.clicked.connect(lambda: self._tick_shown(True))
+        self.none_btn = QPushButton(tr("Untick all", "SiteGrabber"))
+        self.none_btn.clicked.connect(self._untick_all)
+        self.sizes_btn = QPushButton(tr("Get sizes", "SiteGrabber"))
+        self.sizes_btn.setToolTip(tr("Ask each server how big its file is (up to 300 files).", "SiteGrabber"))
+        self.sizes_btn.clicked.connect(self.fetch_sizes)
+        for button in (self.all_btn, self.none_btn, self.sizes_btn):
+            button.setProperty("variant", "text")
+            bottom.addWidget(button)
+        self.status_label = QLabel("")
+        self.status_label.setProperty("role", "muted")
+        bottom.addWidget(self.status_label, 1)
+        self.add_btn = QPushButton(tr("Add ticked links", "SiteGrabber"))
+        self.add_btn.setProperty("variant", "primary")
+        self.add_btn.setEnabled(False)
+        self.add_btn.clicked.connect(self.accept)
+        cancel = QPushButton(tr("Cancel", "SiteGrabber"))
+        cancel.clicked.connect(self.reject)
+        bottom.addWidget(cancel)
+        bottom.addWidget(self.add_btn)
+        layout.addLayout(bottom)
 
-def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
-    """Every http(s) link on the page, once each, in page order. Mail, javascript: and in-page anchors are dropped."""
-    parser = _LinkParser()
-    try:
-        parser.feed(html or "")
-        parser.close()
-    except Exception:  # noqa: BLE001 - broken HTML: keep whatever was read before the break
-        pass
-    base = urljoin(page_url, parser.base) if parser.base else page_url
-    page_host = (urlparse(page_url).hostname or "").lower()
-    seen = set()
-    links: List[GrabbedLink] = []
-    for raw, label, source in parser.found:
-        raw = raw.strip()
-        if not raw or raw.startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
-            continue
-        absolute, _ = urldefrag(urljoin(base, raw))
-        parts = urlparse(absolute)
-        if parts.scheme not in ("http", "https") or not parts.netloc:
-            continue
-        if absolute in seen or absolute == page_url:
-            continue
-        seen.add(absolute)
-        kind = link_file_kind(absolute)
-        extension = ("." + parts.path.rsplit(".", 1)[-1].lower()) if "." in parts.path.rsplit("/", 1)[-1] else ""
-        if kind == "other" and source == "a" and extension in ("", ".html", ".htm", ".php", ".asp", ".aspx", ".jsp"):
-            kind = "page"
-        links.append(GrabbedLink(
-            url=absolute, text=label, kind=kind, extension=extension,
-            same_host=(parts.hostname or "").lower() == page_host, source=source,
-        ))
-        if len(links) >= MAX_LINKS:
-            break
-    return links
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(150)
+        self._refresh_timer.timeout.connect(self._refresh)
+        self.scanned.connect(self._on_scanned)
+        self.size_found.connect(self._on_size)
+        self._set_status(tr("Enter an address and press Scan.", "SiteGrabber"))
+        # Enter in a filter box must not "press" Scan page (that would reload the page and clear every tick).
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
+            button.setDefault(False)
 
-
-def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0,
-              headers: Optional[dict] = None) -> List[GrabbedLink]:
-    """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
-    import urllib.request
-    parts = urlparse(url.strip())
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise GrabError("Enter a web address that starts with http:// or https://")
-    policy = NetworkPolicy.from_options(options or {})
-    login = auth_headers_for(url.strip())
-    request = urllib.request.Request(strip_url_credentials(url.strip()),
-                                     headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **(headers or {}), **login})
-    try:
-        with policy.opener().open(request, timeout=timeout) as response:
-            content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if content_type and not (content_type.startswith("text/") or "html" in content_type or "xml" in content_type):
-                raise GrabError(f"That address is a file ({content_type}), not a web page. Download it directly.")
-            charset = response.headers.get_content_charset() or "utf-8"
-            body = response.read(MAX_PAGE_BYTES + 1)
-            final_url = response.geturl()
-    except GrabError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise GrabError(f"Could not open the page: {exc}") from exc
-    if len(body) > MAX_PAGE_BYTES:
-        body = body[:MAX_PAGE_BYTES]
-    try:
-        html = body.decode(charset, "replace")
-    except LookupError:
-        html = body.decode("utf-8", "replace")
-    return extract_links(html, final_url)
-
-
-def _split(text: str) -> List[str]:
-    return [p.strip().lower() for p in re.split(r"[,\s;]+", text or "") if p.strip()]
-
-
-def filter_links(links: Iterable[GrabbedLink], kinds: Optional[Iterable[str]] = None, extensions: str = "",
-                 include: str = "", exclude: str = "", same_host_only: bool = False,
-                 min_size: int = 0, max_size: int = 0, files_only: bool = True) -> List[GrabbedLink]:
-    """Narrow a link list.
-
-    ``kinds`` are FILE_KIND_LABELS keys (empty = any); ``extensions`` is "zip, pdf"; ``include`` and ``exclude``
-    are regular expressions tested against the address and the link text. Size limits only apply to links whose
-    size is known. ``files_only`` drops links to other web pages.
-    """
-    wanted_kinds = set(kinds or ())
-    wanted_ext = {e if e.startswith(".") else "." + e for e in _split(extensions)}
-    try:
-        include_re = re.compile(include, re.IGNORECASE) if include.strip() else None
-        exclude_re = re.compile(exclude, re.IGNORECASE) if exclude.strip() else None
-    except re.error as exc:
-        raise GrabError(f"The pattern is not valid: {exc}") from exc
-    result = []
-    for link in links:
-        if files_only and link.kind == "page":
-            continue
-        if wanted_kinds and link.kind not in wanted_kinds:
-            continue
-        if wanted_ext and link.extension not in wanted_ext:
-            continue
-        if same_host_only and not link.same_host:
-            continue
-        haystack = f"{link.url} {link.text}"
-        if include_re and not include_re.search(haystack):
-            continue
-        if exclude_re and exclude_re.search(haystack):
-            continue
-        if link.size is not None:
-            if min_size and link.size < min_size:
-                continue
-            if max_size and link.size > max_size:
-                continue
-        result.append(link)
-    return result
-
-
-def kind_counts(links: Iterable[GrabbedLink]) -> Dict[str, int]:
-    """How many links of each kind, in a stable display order (for the filter chips)."""
-    counts: Dict[str, int] = {}
-    for link in links:
-        counts[link.kind] = counts.get(link.kind, 0) + 1
-    order = list(FILE_KIND_LABELS) + ["page"]
-    return {k: counts[k] for k in order if k in counts}
-
-
-def probe_size(url: str, options: Optional[dict] = None, timeout: float = 8.0) -> Optional[int]:
-    """The file size the server reports (HEAD, then a one-byte ranged GET), or None."""
-    import urllib.request
-    policy = NetworkPolicy.from_options(options or {})
-    opener = policy.opener()
-    login = auth_headers_for(url)
-    url = strip_url_credentials(url)
-    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+    def _emit(self, signal, *args) -> None:
+        """Emit from a worker thread; the dialog may be gone by now."""
         try:
-            request = urllib.request.Request(url, method=method,
-                                             headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login, **extra})
-            with opener.open(request, timeout=timeout) as response:
-                total = re.search(r"/(\d+)$", response.headers.get("Content-Range") or "")
-                length = response.headers.get("Content-Length")
-                if method == "GET":
-                    response.read(1)
-                if total:
-                    return int(total.group(1))
-                if length and length.isdigit() and method == "HEAD":
-                    return int(length)
-        except Exception:  # noqa: BLE001
-            continue
-    return None
+            signal.emit(*args)
+        except RuntimeError:
+            pass
 
+    # ----- scanning ------------------------------------------------------
 
-def probe_sizes(links: List[GrabbedLink], options: Optional[dict] = None, workers: int = 6, limit: int = 300,
-                on_each=None, should_stop=None) -> None:
-    """Fill in ``size`` for up to ``limit`` file links, a few at a time. ``on_each(link)`` fires as each one finishes."""
-    targets = [l for l in links if l.kind != "page" and l.size is None][:limit]
-
-    def one(link):
-        if should_stop is not None and should_stop():
+    def scan(self) -> None:
+        url = self.url_edit.text().strip()
+        if self._scanning:
+            self._set_status(tr("Still reading the page...", "SiteGrabber"))
             return
-        link.size = probe_size(link.url, options)
-        if on_each is not None:
-            on_each(link)
+        if not url:
+            return
+        if "://" not in url:
+            url = "https://" + url
+            self.url_edit.setText(url)
+        self._scanning = True
+        self.scan_btn.setEnabled(False)
+        self._set_status(tr("Reading the page...", "SiteGrabber"))
+        options = dict(self._options)
 
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        list(pool.map(one, targets))
+        def work():
+            try:
+                links = G.grab_page(url, options)
+                if not self._stop.is_set():
+                    self._emit(self.scanned, links, "")
+            except G.GrabError as exc:
+                if not self._stop.is_set():
+                    self._emit(self.scanned, None, str(exc))
+            except Exception as exc:  # noqa: BLE001
+                if not self._stop.is_set():
+                    self._emit(self.scanned, None, str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_scanned(self, links, error: str) -> None:
+        self._scanning = False
+        self.scan_btn.setEnabled(True)
+        if links is None:
+            self._links = []
+            self._checked.clear()
+            self._rebuild_kind_boxes()
+            self._refresh()
+            self._set_status(error or tr("Nothing was found.", "SiteGrabber"))
+            return
+        self._links = links
+        self._checked.clear()
+        self._probed.clear()
+        self._rebuild_kind_boxes()
+        self._refresh()
+        if not links:
+            self._set_status(tr("The page has no links. If it builds its links with JavaScript, they can't be read here.",
+                                "SiteGrabber"))
+
+    def _rebuild_kind_boxes(self) -> None:
+        while self.kinds_row.count() > 2:
+            item = self.kinds_row.takeAt(1)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)          # leave at once, so old and new boxes never show together
+                widget.deleteLater()
+        self._kind_boxes.clear()
+        counts = G.kind_counts(self._links)
+        for kind, count in counts.items():
+            if kind == "page":
+                continue
+            label = tr(FILE_KIND_LABELS.get(kind, kind), "SiteGrabber")
+            box = QCheckBox(f"{label} ({count})")
+            box.setChecked(True)
+            box.toggled.connect(self._schedule_refresh)
+            self._kind_boxes[kind] = box
+            self.kinds_row.insertWidget(self.kinds_row.count() - 1, box)
+
+    # ----- filtering and the table ----------------------------------------
+
+    def _schedule_refresh(self, *_args) -> None:
+        self._refresh_timer.start()
+
+    def _current_kinds(self) -> List[str]:
+        kinds = [kind for kind, box in self._kind_boxes.items() if box.isChecked()]
+        if self.pages_check.isChecked():
+            kinds.append("page")
+        return kinds
+
+    def _refresh(self) -> None:
+        try:
+            shown = G.filter_links(
+                self._links, kinds=self._current_kinds() or ["__none__"], extensions=self.ext_edit.text(),
+                include=self.include_edit.text(), exclude=self.exclude_edit.text(),
+                same_host_only=self.same_host_check.isChecked(), files_only=not self.pages_check.isChecked())
+        except G.GrabError as exc:
+            self._shown = []                    # an invalid filter shows nothing, never the old rows
+            self.table.setRowCount(0)
+            self._update_status(show=False)
+            self._set_status(str(exc))
+            return
+        self._shown = shown
+        self._rebuilding = True
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(shown))
+        dpr = float(self.devicePixelRatioF()) if hasattr(self, "devicePixelRatioF") else 1.0
+        for row, link in enumerate(shown):
+            name = _SortItem(link.name)
+            name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            name.setCheckState(Qt.Checked if link.url in self._checked else Qt.Unchecked)
+            name.setData(Qt.UserRole, link.url)
+            name.setData(SORT_ROLE, link.name.lower())
+            name.setToolTip(link.text or link.name)
+            icon_kind = link.kind if link.kind != "page" else "other"
+            icon = self._icons.get((icon_kind, dpr))
+            if icon is None:
+                icon = self._icons[(icon_kind, dpr)] = QIcon(ui_kit.file_kind_pixmap(icon_kind, 28, 20, dpr))
+            name.setIcon(icon)
+            self.table.setItem(row, 0, name)
+            kind_text = tr("Page", "SiteGrabber") if link.kind == "page" else tr(FILE_KIND_LABELS.get(link.kind, "File"), "SiteGrabber")
+            self.table.setItem(row, 1, _SortItem(kind_text))
+            size = _SortItem(format_size(link.size) if link.size else "")
+            size.setData(SORT_ROLE, link.size if link.size else -1)
+            size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(row, 2, size)
+            self.table.setItem(row, 3, _SortItem(link.url))
+        self.table.setIconSize(QSize(28, 20))
+        self.table.setSortingEnabled(True)
+        self._rebuilding = False
+        self._update_status()
+
+    def _row_for(self, url: str) -> int:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.data(Qt.UserRole) == url:
+                return row
+        return -1
+
+    def _on_item_changed(self, item) -> None:
+        if self._rebuilding or item.column() != 0:
+            return
+        url = item.data(Qt.UserRole)
+        if item.checkState() == Qt.Checked:
+            self._checked.add(url)
+        else:
+            self._checked.discard(url)
+        self._update_status()
+
+    def _tick_shown(self, on: bool) -> None:
+        self._rebuilding = True
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            item.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            (self._checked.add if on else self._checked.discard)(item.data(Qt.UserRole))
+        self._rebuilding = False
+        self._update_status()
+
+    def _untick_all(self) -> None:
+        self._checked.clear()
+        self._tick_shown(False)
+
+    def selected_urls(self) -> List[str]:
+        """The ticked addresses in page order (including ones hidden by a filter since they were ticked)."""
+        return [link.url for link in self._links if link.url in self._checked]
+
+    def _update_status(self, show: bool = True) -> None:
+        ticked = len(self.selected_urls())
+        self.add_btn.setEnabled(ticked > 0)
+        self.add_btn.setText(tr("Add {count} link(s)", "SiteGrabber").format(count=ticked) if ticked
+                             else tr("Add ticked links", "SiteGrabber"))
+        if self._links and show:
+            self._set_status(tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
+                shown=len(self._shown), total=len(self._links), ticked=ticked))
+
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+
+    # ----- sizes ---------------------------------------------------------
+
+    def fetch_sizes(self) -> None:
+        targets = [l for l in self._shown if l.kind != "page" and l.size is None and l.url not in self._probed]
+        if not targets:
+            return
+        self._probed.update(l.url for l in targets)      # a server that gives no size is not asked again
+        self.sizes_btn.setEnabled(False)
+        self._probe_total, self._probe_done = len(targets), 0
+        self._pending_sizes.clear()
+        self._set_status(tr("Getting sizes... {done}/{total}", "SiteGrabber").format(done=0, total=len(targets)))
+        options = dict(self._options)
+        stop = self._stop
+
+        def work():
+            G.probe_sizes(targets, options, on_each=lambda l: stop.is_set() or self._emit(self.size_found, l.url, l.size),
+                          should_stop=stop.is_set)
+            if not stop.is_set():
+                self._emit(self.size_found, "", None)          # all done
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_size(self, url: str, size) -> None:
+        row = self._row_for(url)
+        if row >= 0:
+            item = self.table.item(row, 2)
+            if item is not None and size:
+                item.setText(format_size(size))
+                item.setData(SORT_ROLE, size)
+
+    def _on_size(self, url: str, size) -> None:
+        if not url:
+            self.sizes_btn.setEnabled(True)
+            for address, value in self._pending_sizes.items():      # held back while sorted by size
+                self._show_size(address, value)
+            self._pending_sizes.clear()
+            self._update_status()
+            return
+        self._probe_done += 1
+        if self.table.isSortingEnabled() and self.table.horizontalHeader().sortIndicatorSection() == 2:
+            self._pending_sizes[url] = size          # each one would re-sort the table under the user's cursor
+        else:
+            self._show_size(url, size)
+        self._set_status(tr("Getting sizes... {done}/{total}", "SiteGrabber").format(
+            done=self._probe_done, total=self._probe_total))
+
+    # ----- closing -------------------------------------------------------
+
+    def done(self, result: int) -> None:
+        self._stop.set()
+        super().done(result)

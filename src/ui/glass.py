@@ -11,6 +11,7 @@ solid tonal surfaces so lists stay readable.
 """
 from __future__ import annotations
 
+import time
 from typing import Dict, Optional
 
 from PySide6.QtCore import QRectF, Qt, Signal, QObject
@@ -35,6 +36,8 @@ class _Options(QObject):
 _options: Optional[_Options] = None
 _strength = DEFAULT_STRENGTH
 _reduced = False
+_HC_SECONDS = 2.0                                   # how long the OS answer for "high contrast" is reused
+_hc = {"at": 0.0, "value": False, "known": False}
 
 
 def _opts() -> _Options:
@@ -66,9 +69,28 @@ def set_reduce_transparency(value: bool) -> None:
         _opts().changed.emit()
 
 
+def _high_contrast() -> bool:
+    """The OS high-contrast flag, asked at most every couple of seconds (on Linux the question starts a process,
+    and glass is painted many times a second). A change is announced through ``options_changed``."""
+    now = time.monotonic()
+    if _hc["known"] and now - _hc["at"] < _HC_SECONDS:
+        return _hc["value"]
+    value = bool(kit.high_contrast_enabled())
+    changed = _hc["known"] and value != _hc["value"]
+    _hc.update(at=now, value=value, known=True)
+    if changed:
+        _opts().changed.emit()
+    return value
+
+
 def reduce_transparency() -> bool:
     """True when the user turned transparency off, or the system is in high contrast."""
-    return _reduced or kit.high_contrast_enabled()
+    return _reduced or _high_contrast()
+
+
+def _alpha(color: QColor, value: float) -> QColor:
+    color.setAlphaF(max(0.0, min(1.0, value)))      # an out-of-range value would only make Qt print a warning
+    return color
 
 
 def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[str, object]:
@@ -79,17 +101,12 @@ def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[s
     base_top = QColor(p["surface_container_high"])
     base_bottom = QColor(p["surface_container_low"])
     light = QColor("#FFFFFF") if dark else QColor(p["fg"])
-    tint_top, tint_bottom = QColor(base_top), QColor(base_bottom)
-    tint_top.setAlphaF(s["tint_top"])
-    tint_bottom.setAlphaF(s["tint_bottom"])
-    border_hi = QColor("#FFFFFF" if dark else "#FFFFFF")
-    border_hi.setAlphaF(min(1.0, s["border"] * (1.6 if dark else 3.0)))
-    border_lo = QColor(light)
-    border_lo.setAlphaF(s["border"] * (0.35 if dark else 0.30))
-    highlight = QColor("#FFFFFF")
-    highlight.setAlphaF(s["highlight"] * (1.0 if dark else 3.0))
-    shadow = QColor(p["shadow"])
-    shadow.setAlphaF(s["shadow"])
+    tint_top, tint_bottom = _alpha(QColor(base_top), s["tint_top"]), _alpha(QColor(base_bottom), s["tint_bottom"])
+    border_hi = _alpha(QColor("#FFFFFF"), s["border"] * (1.6 if dark else 3.0))
+    # On a light surface a white edge hardly shows, so the rest of the edge is a little stronger there.
+    border_lo = _alpha(QColor(light), s["border"] * (0.35 if dark else 0.45))
+    highlight = _alpha(QColor("#FFFFFF"), s["highlight"] * (1.0 if dark else 3.0))
+    shadow = _alpha(QColor(p["shadow"]), s["shadow"])
     return {"tint_top": tint_top, "tint_bottom": tint_bottom, "border_hi": border_hi, "border_lo": border_lo,
             "highlight": highlight, "shadow": shadow, "solid": QColor(p["surface_container_high"]),
             "solid_border": QColor(p["outline_variant"])}
@@ -159,7 +176,8 @@ class GlassFrame(QFrame):
         self._shadow: Optional[QGraphicsDropShadowEffect] = None
         if shadow:
             self.set_shadow(True)
-        kit.theme_changed().connect(lambda *_: self._refresh())
+        # Bound methods of this widget: Qt drops the connections when it is deleted (a lambda would outlive it).
+        kit.theme_changed().connect(self._refresh)
         options_changed().connect(self._refresh)
 
     def radius(self) -> float:
@@ -180,7 +198,7 @@ class GlassFrame(QFrame):
             self.setGraphicsEffect(None)
             self._shadow = None
 
-    def _refresh(self) -> None:
+    def _refresh(self, *_ignored) -> None:
         if self._shadow is not None:
             self._shadow.setColor(tokens()["shadow"])
             self._shadow.setEnabled(not reduce_transparency())

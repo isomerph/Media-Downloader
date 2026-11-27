@@ -55,6 +55,7 @@ class PairingBook:
 
     def revoke_all(self) -> int:
         with self._lock:
+            self._purge()                    # expired ones are already gone; do not count them as devices
             count = len(self._tokens)
             self._tokens.clear()
             return count
@@ -70,7 +71,24 @@ class PairingBook:
             del self._tokens[token]
 
 
-def lan_addresses() -> List[str]:
+def _hostname_addresses(timeout: float) -> List[str]:
+    """Addresses the computer's name resolves to. The lookup can stall for seconds on Windows, so it runs in a
+    helper thread and is given up on after ``timeout`` (the interface address above is usually enough)."""
+    result: List[str] = []
+
+    def look() -> None:
+        try:
+            result.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+        except OSError:
+            pass
+
+    worker = threading.Thread(target=look, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return list(result)
+
+
+def lan_addresses(timeout: float = 1.0) -> List[str]:
     """This computer's private network addresses (no packet is sent), best first."""
     found: List[str] = []
     try:
@@ -79,11 +97,7 @@ def lan_addresses() -> List[str]:
             found.append(probe.getsockname()[0])
     except OSError:
         pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            found.append(info[4][0])
-    except OSError:
-        pass
+    found.extend(_hostname_addresses(timeout))
     out: List[str] = []
     for address in found:
         if address and not address.startswith(("127.", "0.", "169.254.")) and address not in out:
@@ -102,5 +116,5 @@ def qr_matrix(text: str) -> Optional[List[List[bool]]]:
         import segno
     except ImportError:
         return None
-    code = segno.make(text, error="m")
-    return [[bool(cell) for cell in row] for row in code.matrix_iter(border=2)]
+    code = segno.make_qr(text, error="m")            # a full QR code: phone cameras do not all read Micro QR
+    return [[bool(cell) for cell in row] for row in code.matrix_iter(border=4)]    # 4 modules is the standard quiet zone

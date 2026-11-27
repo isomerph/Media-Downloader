@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import time
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -22,14 +23,17 @@ MAX_PASSWORDS = 20
 
 _PART_RAR = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.rar$", re.I)
 _NUMBERED = re.compile(r"^(?P<base>.+\.(?:7z|zip|rar|tar|gz|bz2|xz))\.(?P<n>\d{3})$", re.I)
-_OLD_RAR = re.compile(r"^(?P<base>.+)\.r(?P<n>\d{2})$", re.I)
+_OLD_RAR = re.compile(r"^(?P<base>.+)\.(?P<l>[rs])(?P<n>\d{2})$", re.I)    # .r00 - .r99, then .s00 - .s99
 _OLD_ZIP = re.compile(r"^(?P<base>.+)\.z(?P<n>\d{2})$", re.I)
 
-ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".7z", ".rar", ".001", ".z01")
 
 
 class ArchiveError(Exception):
     """A readable reason an archive could not be extracted."""
+
+
+class _UseTool(ArchiveError):
+    """The standard library cannot read this zip (AES encryption, unusual compression); 7-Zip can."""
 
 
 class NeedPassword(ArchiveError):
@@ -54,6 +58,12 @@ def _siblings(folder: Path) -> List[Path]:
         return [p for p in folder.iterdir() if p.is_file()]
     except OSError:
         return []
+
+
+def _volume_number(match) -> int:
+    n = int(match.group("n"))
+    letter = match.groupdict().get("l") or ""
+    return n + 100 if letter.lower() == "s" else n          # after .r99 RAR continues with .s00
 
 
 def _consecutive(numbers: List[int], start: int) -> Optional[int]:
@@ -114,7 +124,7 @@ def archive_set(path) -> ArchiveSet:
                     continue
                 pm = rx.match(p.name)
                 if pm and pm.group("base").lower() == base:
-                    found[int(pm.group("n"))] = p
+                    found[_volume_number(pm)] = p
             if not found:
                 break                                   # a plain single archive
             if head is None:
@@ -199,19 +209,34 @@ def _is_zip_or_tar(path: Path) -> str:
     return ""
 
 
+def _drop_link(p: Path) -> None:
+    try:
+        p.unlink()
+    except OSError:
+        try:
+            os.rmdir(p)                      # a directory link on Windows
+        except OSError:
+            pass
+
+
 def _check_tree(target: Path) -> int:
-    """Count files; delete links and anything that resolves outside ``target`` (a hostile archive)."""
+    """Count files and remove every link an archive created. Nothing is followed: a link is removed itself, and
+    what it points at is never touched. A file that still resolves outside ``target`` is not counted."""
     root = target.resolve()
     count = 0
-    for p in sorted(target.rglob("*"), key=lambda q: len(q.parts), reverse=True):
-        try:
-            if p.is_symlink() or not p.resolve().is_relative_to(root):
-                p.unlink()
+    for folder, dirs, files in os.walk(target, topdown=False, followlinks=False):
+        for name in dirs + files:
+            p = Path(folder) / name
+            try:
+                if p.is_symlink():
+                    _drop_link(p)
+                    continue
+                if not p.resolve().is_relative_to(root):
+                    continue
+            except OSError:
                 continue
-        except OSError:
-            continue
-        if p.is_file():
-            count += 1
+            if name in files:
+                count += 1
     return count
 
 
@@ -222,16 +247,22 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
         for info in zf.infolist():
             if not (root / info.filename).resolve().is_relative_to(root):
                 raise ArchiveError(f"Unsafe path in archive: {info.filename}")
+        if any(i.compress_type == 99 for i in zf.infolist()):        # 99 = WinZip AES
+            raise _UseTool("This zip uses AES encryption.")
         encrypted = any(i.flag_bits & 0x1 for i in zf.infolist())
         if encrypted and not password:
             raise NeedPassword("The archive needs a password.")
         try:
             zf.extractall(target, pwd=password.encode("utf-8") if password else None)
+        except NotImplementedError as error:
+            raise _UseTool(str(error)) from error
         except RuntimeError as error:
             if "password" in str(error).lower():
                 raise NeedPassword("The password is wrong.") from error
             raise ArchiveError(str(error)) from error
-        except zipfile.BadZipFile as error:
+        except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+            if password:                     # a wrong password passes the one-byte check now and then and fails the CRC
+                raise NeedPassword("The password is wrong.") from error
             raise ArchiveError(str(error)) from error
     return _check_tree(target)
 
@@ -239,6 +270,21 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
 def _extract_tar(path: Path, target: Path) -> int:
     from core.media import _safe_extract
     return _safe_extract(path, target)
+
+
+def _extract_single(path: Path, target: Path) -> int:
+    """A lone .gz / .bz2 / .xz file (not a tarball): decompress it with the standard library."""
+    import bz2
+    import gzip
+    import lzma
+    opener = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}[path.suffix.lower()]
+    name = Path(path.name[: -len(path.suffix)]).name or "file"
+    try:
+        with opener(path, "rb") as src, open(target / name, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    except (OSError, EOFError, lzma.LZMAError, zlib.error) as error:
+        raise ArchiveError(f"Could not read the compressed file: {error}") from error
+    return 1
 
 
 def _extract_py7zr(path: Path, target: Path, password: str) -> int:
@@ -310,7 +356,7 @@ def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: 
         raise ArchiveError("No extractor is installed. Install 7-Zip (7-zip.org) to extract RAR and multi-part "
                            "archives.")
     code, out = _run_tool(args, abort_event)
-    if code != 0:
+    if code not in (0, 1):                   # 1 is "finished, with warnings" for both 7-Zip and unrar
         raise _classify_tool_failure(out)
     return _check_tree(target)
 
@@ -328,29 +374,44 @@ def extract_set(path, target: Path, passwords=(), abort_event=None) -> int:
     kind = "" if aset.multipart else _is_zip_or_tar(first)
     suffix = first.suffix.lower()
     last: Optional[ArchiveError] = None
-    for password in tries:
-        if abort_event is not None and abort_event.is_set():
-            raise ArchiveError("Canceled.")
-        _clear(target)
+    try:
+        for password in tries:
+            if abort_event is not None and abort_event.is_set():
+                raise ArchiveError("Canceled.")
+            _clear(target)
+            try:
+                if kind == "zip":
+                    try:
+                        return _extract_zip(first, target, password)
+                    except _UseTool as why:
+                        if not seven:
+                            raise ArchiveError(f"{why} Install 7-Zip (7-zip.org) to extract it.") from None
+                        _clear(target)
+                        return _extract_tool(first, target, password, abort_event, seven, unrar)
+                if kind == "tar":
+                    return _extract_tar(first, target)
+                if not aset.multipart and suffix in (".gz", ".bz2", ".xz"):
+                    return _extract_single(first, target)
+                if suffix == ".7z" and not aset.multipart and not seven:
+                    try:
+                        import importlib.util
+                        if importlib.util.find_spec("py7zr") is None:
+                            raise ImportError
+                    except ImportError:
+                        raise ArchiveError("No extractor is installed. Install 7-Zip (7-zip.org) to extract 7z "
+                                           "and RAR archives.") from None
+                    return _extract_py7zr(first, target, password)
+                return _extract_tool(first, target, password, abort_event, seven, unrar)
+            except NeedPassword as error:
+                last = error
+                continue
+        raise last or ArchiveError("Could not extract.")
+    except ArchiveError:
         try:
-            if kind == "zip":
-                return _extract_zip(first, target, password)
-            if kind == "tar":
-                return _extract_tar(first, target)
-            if suffix == ".7z" and not aset.multipart and not seven:
-                try:
-                    import importlib.util
-                    if importlib.util.find_spec("py7zr") is None:
-                        raise ImportError
-                except ImportError:
-                    raise ArchiveError("No extractor is installed. Install 7-Zip (7-zip.org) to extract 7z "
-                                       "and RAR archives.") from None
-                return _extract_py7zr(first, target, password)
-            return _extract_tool(first, target, password, abort_event, seven, unrar)
-        except NeedPassword as error:
-            last = error
-            continue
-    raise last or ArchiveError("Could not extract.")
+            _clear(target)                   # never leave a half-extracted folder behind
+        except OSError:
+            pass
+        raise
 
 
 def _clear(target: Path) -> None:

@@ -1984,7 +1984,23 @@ class DownloaderWindowParts(UpdateCheckMixin):
     # Theming
     # ------------------------------------------------------------------
 
+    def _glass_options_changed(self) -> None:
+        """The OS high-contrast mode (or a glass option) changed: build the stylesheet again, once, after the
+        current event (the signal may arrive from inside a paint)."""
+        if getattr(self, "_glass_reapply_pending", False):
+            return
+        self._glass_reapply_pending = True
+
+        def again():
+            self._glass_reapply_pending = False
+            self._apply_theme(bool(getattr(self, "dark_mode", False)))
+        QTimer.singleShot(0, again)
+
     def _apply_theme(self, dark: bool) -> None:
+        if not getattr(self, "_glass_hooked", False):
+            import glass
+            glass.options_changed().connect(self._glass_options_changed)
+            self._glass_hooked = True
         veil = self.appearance.begin_fade()
         self.dark_mode = dark
         name = "dark" if dark else "light"

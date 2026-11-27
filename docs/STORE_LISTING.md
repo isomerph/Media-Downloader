@@ -15,6 +15,7 @@ only shows a notice.
 
 - Right-click a link, a video or a page and pick the Media Downloader entry.
 - An optional button on video players.
+- "Choose links on this page": lists the magnet, .torrent and media links on the page so you pick which to send.
 - Optional: take over the browser's own downloads. Off by default. The browser's download is only cancelled after the
   app has accepted the link, so if the app is closed the browser carries on as normal.
 
@@ -29,6 +30,7 @@ no server of ours is involved.
 | `contextMenus` | Adds the right-click entries for links, media and pages. |
 | `downloads` | Only for the optional "take over browser downloads" switch: it reads a new download's address and cancels the browser's copy once the app has accepted it. |
 | `storage` | Remembers that one switch on this device. |
+| `scripting` | Only when you press "Choose links on this page": runs one small function in the current tab that lists its links, so you can choose which to send. Nothing runs on its own. |
 | `activeTab` | Reads the address of the current tab when you click the toolbar button or the page menu entry. |
 
 Content script on `http://*/*` and `https://*/*`: draws the optional video button and finds the video address on the

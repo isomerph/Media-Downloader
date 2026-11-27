@@ -4262,7 +4262,7 @@ class ApiController:
         if lan:
             import socket
             from core.pairing import lan_addresses
-            allowed = lan_addresses() + [socket.gethostname().lower()]
+            allowed = lan_addresses() + [socket.gethostname().lower(), "@lan"]    # "@lan": any private IP, so a new address works
         service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
                              allowed_hosts=allowed, pairing=self.pairing)
         server = ApiServer(service, port, host)

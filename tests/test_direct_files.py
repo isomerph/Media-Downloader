@@ -1135,7 +1135,7 @@ V4 = b"""<?xml version="1.0"?>
   <url priority="30">http://c.test/tool.bin</url><url priority="1" location="us">http://a.test/tool.bin</url>
   <url priority="5">ftp://b.test/tool.bin</url><url priority="2">gopher://x/tool.bin</url>
   <metaurl mediatype="torrent">http://a.test/t.torrent</metaurl></file>
- <file name="two.bin"><hash type="sha-1">abc</hash><url>https://a.test/two.bin</url></file>
+ <file name="two.bin"><hash type="sha-1">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</hash><url>https://a.test/two.bin</url></file>
  <file name="nourl.bin"></file>
 </metalink>""" % SHA_ftp_metalink.encode()
 
@@ -1157,7 +1157,31 @@ class MetalinkTests(unittest.TestCase):
         self.assertEqual(first.urls, ["http://a.test/tool.bin", "ftp://b.test/tool.bin", "http://c.test/tool.bin"])
         self.assertEqual((first.size, first.sha256), (10, SHA_ftp_metalink))
         self.assertEqual(files[1].sha256, "")
-        self.assertEqual(files[1].other_hash, "sha-1")
+        self.assertEqual(files[1].other_hash, "sha1:" + "a" * 40)
+
+    def test_hostile_values_do_not_crash_and_folder_names_do_not_collide(self):
+        doc = (b'<metalink xmlns="urn:ietf:params:xml:ns:metalink">'
+               b'<file name="docs/readme.txt"><size>\xc2\xb2</size><hash type="md5">' + b"c" * 32 + b'</hash>'
+               b'<hash type="sha-512">' + b"d" * 128 + b'</hash><url>http://[bad/x</url><url>http://m1.test/a</url></file>'
+               b'<file name="../x/readme.txt"><url>http://m2.test/b</url></file>'
+               b'<file name="docs\\readme.txt"><url>http://m3.test/c</url></file></metalink>')
+        files = metalink.parse_metalink(doc)
+        self.assertEqual([f.name for f in files], ["docs_readme.txt", "x_readme.txt", "docs_readme (2).txt"])
+        self.assertIsNone(files[0].size)                                   # "\u00b2" is not a number
+        self.assertEqual(files[0].urls, ["http://m1.test/a"])               # the broken address is skipped
+        self.assertEqual(files[0].other_hash, "sha512:" + "d" * 128)       # the strongest of the other checksums
+
+    def test_version_three_is_recognised_by_its_attribute_and_other_checksums_reach_the_job(self):
+        doc = (b'<metalink version="3.0"><file name="a"><url preference="10">http://a.test/1</url>'
+               b'<url preference="90">http://b.test/2</url></file></metalink>')
+        self.assertEqual(metalink.parse_metalink(doc)[0].urls, ["http://b.test/2", "http://a.test/1"])
+        class Job:
+            options, title = {}, ""
+        job = Job()
+        job.options = {}
+        metalink.apply_to_job(job, metalink.MetalinkFile("a", urls=["http://a.test/1"], other_hash="sha1:" + "e" * 40))
+        self.assertEqual(job.options["direct_hash"], "sha1:" + "e" * 40)
+        self.assertNotIn("direct_sha256", job.options)
 
     def test_v3_uses_preference_and_skips_torrent_urls(self):
         (f,) = metalink.parse_metalink(V3)

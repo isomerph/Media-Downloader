@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import re
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from typing import List, Optional
 from urllib.parse import urlsplit
 
 MAX_BYTES = 2 * 1024 * 1024
-MAX_FILES = 200
+MAX_FILES = 1000
 MAX_MIRRORS = 20
+FETCH_SECONDS = 60.0                         # the whole download of the Metalink file, not one read
 _SCHEMES = ("http", "https", "ftp", "ftps")
 _HASH_NAMES = {"sha-256": "sha256", "sha256": "sha256"}
+# Other checksums that are verified when no SHA-256 is given: name -> (hashlib name, hex length), strongest first.
+_OTHER_HASHES = {"sha-512": ("sha512", 128), "sha512": ("sha512", 128), "sha-384": ("sha384", 96), "sha384": ("sha384", 96),
+                 "sha-1": ("sha1", 40), "sha1": ("sha1", 40), "md5": ("md5", 32)}
+_OTHER_ORDER = ("sha512", "sha384", "sha1", "md5")
 
 
 class MetalinkError(Exception):
@@ -23,7 +29,7 @@ class MetalinkFile:
     name: str
     size: Optional[int] = None
     sha256: str = ""
-    other_hash: str = ""                       # e.g. "sha-1" when no SHA-256 is given (not verified)
+    other_hash: str = ""                       # "sha1:<hex>" (or sha512, sha384, md5) when no SHA-256 is given
     urls: List[str] = field(default_factory=list)       # best first
 
 
@@ -33,6 +39,20 @@ def is_metalink_url(url: str) -> bool:
     except ValueError:
         return False
     return path.endswith((".meta4", ".metalink"))
+
+
+def _flat_name(name: str, taken: set) -> str:
+    """A file name without folders (the downloader keeps one folder): "docs/readme.txt" becomes "docs_readme.txt",
+    and a name that is already used gets " (2)", " (3)" ..."""
+    parts = [p for p in re.split(r"[\\/]+", name) if p and p not in (".", "..")]
+    flat = "_".join(parts).strip() or "download"
+    candidate, count = flat, 1
+    while candidate.lower() in taken:
+        count += 1
+        stem, dot, ext = flat.rpartition(".")
+        candidate = f"{stem} ({count}).{ext}" if dot and stem else f"{flat} ({count})"
+    taken.add(candidate.lower())
+    return candidate
 
 
 def _local(tag) -> str:
@@ -69,17 +89,21 @@ def parse_metalink(data) -> List[MetalinkFile]:
         raise MetalinkError(f"Not a valid Metalink file: {exc}") from exc
     if _local(root.tag) != "metalink":
         raise MetalinkError("Not a Metalink file.")
-    version4 = "ietf" in root.tag
+    # Version 3 says so in its "version" attribute or its namespace; anything else is read as version 4.
+    version4 = "metalinker" not in root.tag and not str(root.get("version") or "").strip().startswith("3")
     out: List[MetalinkFile] = []
+    taken: set = set()
     for node in root.iter():
         if _local(node.tag) != "file":
             continue
         name = (node.get("name") or "").strip()
         if not name:
             continue
-        entry = MetalinkFile(name=name)
+        if len(out) >= MAX_FILES:
+            raise MetalinkError(f"The Metalink file lists more than {MAX_FILES} files.")
+        entry = MetalinkFile(name=_flat_name(name, taken))
         size = _find(node, "size")
-        if size is not None and (size.text or "").strip().isdigit():
+        if size is not None and re.fullmatch(r"[0-9]{1,18}", (size.text or "").strip()):
             entry.size = int(size.text.strip())
         for h in node.iter():
             if _local(h.tag) != "hash":
@@ -88,14 +112,21 @@ def parse_metalink(data) -> List[MetalinkFile]:
             value = (h.text or "").strip().lower()
             if kind in _HASH_NAMES and re.fullmatch(r"[0-9a-f]{64}", value):
                 entry.sha256 = value
-            elif kind and value and not entry.other_hash:
-                entry.other_hash = kind
+            elif kind in _OTHER_HASHES and re.fullmatch(r"[0-9a-f]+", value):
+                algo, length = _OTHER_HASHES[kind]
+                better = not entry.other_hash or _OTHER_ORDER.index(algo) < _OTHER_ORDER.index(entry.other_hash.split(":")[0])
+                if len(value) == length and better:
+                    entry.other_hash = f"{algo}:{value}"
         ranked = []
         for index, u in enumerate(node.iter()):
             if _local(u.tag) != "url":
                 continue
             text = (u.text or "").strip()
-            if urlsplit(text).scheme.lower() not in _SCHEMES or not urlsplit(text).netloc:
+            try:
+                parts = urlsplit(text)
+            except ValueError:                                   # for example "http://[bad": a hostile file, not a crash
+                continue
+            if parts.scheme.lower() not in _SCHEMES or not parts.netloc:
                 continue
             if u.get("type") and u.get("type").lower() in ("bittorrent", "torrent"):
                 continue
@@ -115,8 +146,6 @@ def parse_metalink(data) -> List[MetalinkFile]:
         entry.urls = entry.urls[:MAX_MIRRORS]
         if entry.urls:
             out.append(entry)
-        if len(out) >= MAX_FILES:
-            break
     if not out:
         raise MetalinkError("The Metalink file lists no downloadable files.")
     return out
@@ -126,9 +155,21 @@ def fetch_metalink(url: str, policy=None, headers: Optional[dict] = None, timeou
     from core.utils import NetworkPolicy
     opener = (policy or NetworkPolicy()).opener()
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 MediaDownloaderUltra", **(headers or {})})
+    deadline = time.monotonic() + FETCH_SECONDS
     try:
         with opener.open(request, timeout=timeout) as response:
-            data = response.read(MAX_BYTES + 1)
+            chunks, total = [], 0
+            while total <= MAX_BYTES:
+                block = response.read(64 * 1024)
+                if not block:
+                    break
+                chunks.append(block)
+                total += len(block)
+                if time.monotonic() > deadline:
+                    raise MetalinkError("The Metalink file took too long to download.")
+            data = b"".join(chunks)
+    except MetalinkError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise MetalinkError(f"Could not read the Metalink file: {exc}") from exc
     return parse_metalink(data)
@@ -139,5 +180,7 @@ def apply_to_job(job, entry: MetalinkFile) -> None:
     job.options["direct_mirrors"] = list(entry.urls[1:])
     if entry.sha256:
         job.options["direct_sha256"] = entry.sha256
+    elif entry.other_hash:
+        job.options["direct_hash"] = entry.other_hash          # checked by the direct engine ("sha1:<hex>")
     job.options["direct_filename"] = entry.name
     job.title = entry.name
