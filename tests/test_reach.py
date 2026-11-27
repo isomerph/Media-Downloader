@@ -196,6 +196,25 @@ class PrivacyTests(unittest.TestCase):
                                "by_website": {"a.com": 3, "b.com": 1, "bad": "x"}})
         self.assertEqual((s["success_rate"], s["top_sites"][0]), (75.0, ("a.com", 3)))
         self.assertEqual(privacy.human_bytes(2048), "2.0 KB")
+        self.assertEqual(privacy.human_bytes(1_048_570), "1.0 MB")            # not "1024.0 KB"
+        self.assertEqual((privacy.human_bytes(0), privacy.human_bytes(-5), privacy.human_bytes(float("nan"))), ("0 B",) * 3)
+        bad = privacy.summarize({"total_downloads": "x", "successful": None, "failed": [1], "total_bytes": float("inf"),
+                                 "by_website": {"a": True, "b": 2}})
+        self.assertEqual((bad["total"], bad["successful"], bad["bytes"], bad["top_sites"]), (0, 0, 0, [("b", 2)]))
+
+    def test_the_privacy_text_mentions_torrent_peers_and_the_content_script_is_described(self):
+        self.assertIn("trackers", privacy.PRIVACY_TEXT)
+        self.assertIn("UPnP", privacy.PRIVACY_TEXT)
+        rows = privacy.extension_permissions(ROOT / "extension" / "manifest.json")
+        words = next(r["words"] for r in rows if r["permission"].startswith("content script"))
+        self.assertIn("Download button", words)
+        tmp = Path(self.id() + ".json")
+        try:
+            tmp.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                privacy.extension_permissions(tmp)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def test_safety_defaults_stay_on_for_every_download(self):
         from core.base import validate_settings

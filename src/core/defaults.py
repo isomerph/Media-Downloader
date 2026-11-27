@@ -33,14 +33,23 @@ def collect(settings: Optional[dict] = None, reg=None, now: Optional[float] = No
     for key, label in associations.labels():
         rows.append(Check(key, label, bool(assoc.get(key)),
                           "" if assoc.get(key) else "Another program (or nobody) opens these."))
-    rows.append(Check("autostart", "Starts with Windows", autostart.is_current(reg),
-                      "" if autostart.is_current(reg) else "Downloads from your browser need the app running."))
+    wants_autostart = settings.get("start_with_windows", True) is not False       # False = the person turned it off
+    current = autostart.is_current(reg)
+    rows.append(Check("autostart", "Starts with Windows", current,
+                      "" if current else ("Downloads from your browser need the app running." if wants_autostart
+                                          else "Turned off in the settings."),
+                      fixable=wants_autostart))
     hosts = integration.host_status(reg) if host is None else host
     connected = [b for b, ok in hosts.items() if ok]
     rows.append(Check("host", "Browser connection", bool(connected),
                       ", ".join(connected) if connected else "Not set up for any browser."))
-    rows.append(Check("api", "Local connection on", bool(settings.get("api_enabled", False)),
-                      "" if settings.get("api_enabled", False) else "The browser extension cannot reach the app."))
+    api_on = bool(settings.get("api_enabled", False))
+    # Once the setup has been done, a connection that is off was switched off on purpose: report it, do not nag.
+    opted_out = not api_on and bool(settings.get("default_setup_done"))
+    rows.append(Check("api", "Local connection on", api_on,
+                      "" if api_on else ("Turned off in the settings." if opted_out
+                                         else "The browser extension cannot reach the app."),
+                      fixable=not opted_out))
     seen = integration.extension_last_seen() if extension_seen == -1.0 else extension_seen
     fresh = seen is not None and now - seen < EXTENSION_FRESH_SECONDS
     rows.append(Check("extension", "Browser extension installed", fresh,
@@ -70,7 +79,9 @@ def apply_fixes(settings: dict, install_app_dir, reg=None, host_installer: Optio
         (host_installer or integration.install)(install_app_dir)
     except Exception as exc:  # noqa: BLE001 - report, never crash the dialog
         errors["host"] = str(exc)
-    settings["default_setup_done"] = True
+    # Only a setup that worked counts as done; otherwise the daily "stopped working" check would speak about
+    # something that never worked. The person can run the setup again.
+    settings["default_setup_done"] = not errors
     return errors
 
 

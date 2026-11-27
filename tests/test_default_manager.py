@@ -69,6 +69,11 @@ class AutostartTests(unittest.TestCase):
         self.assertEqual(reg.get(autostart.RUN_KEY, autostart.VALUE_NAME), RUN)
         self.assertTrue(autostart.is_current(reg, RUN))
         self.assertFalse(autostart.is_current(reg, '"D:\\Other.exe" --background'))
+        self.assertTrue(autostart.is_current(reg, RUN.upper()))             # path case does not matter on Windows
+        reg.set(autostart.RUN_KEY, autostart.VALUE_NAME, "   ")
+        self.assertFalse(autostart.is_enabled(reg))                         # a blank value is not enabled
+        self.assertFalse(autostart.is_current(reg, RUN))
+        reg.set(autostart.RUN_KEY, autostart.VALUE_NAME, RUN)
         self.assertFalse(autostart.set_enabled(False, reg))
         self.assertFalse(autostart.is_enabled(reg))
 

@@ -238,7 +238,8 @@ class SiteRulesDialog(QDialog):
         layout = QVBoxLayout(self)
         note = QLabel(tr(
             "A rule applies to every download from that site: plain files, videos, FTP and torrent links. "
-            "Use *.example.com for every subdomain. Leave a cell empty to change nothing. "
+            "Use *.example.com for every subdomain (it does not include example.com itself: add a rule for that too). "
+            "Leave a cell empty to change nothing. A folder must be a full path. "
             "Priority: Low, Normal or High. Scan: always or never. Speed limit is in KiB/s. "
             "A folder you pick yourself for a download wins over the rule.", "SiteRules"))
         note.setWordWrap(True)
@@ -290,3 +291,7 @@ class SiteRulesDialog(QDialog):
     def _save(self) -> None:
         if self._siterules.save_rules(self.rules(), self._path):
             self.accept()
+        else:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, tr("Site rules", "SiteRules"),
+                                tr("The rules could not be saved (at most 200 rules).", "SiteRules"))

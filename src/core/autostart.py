@@ -34,13 +34,14 @@ def _registry(reg):
 
 def is_enabled(reg=None) -> bool:
     reg = _registry(reg)
-    return bool(reg and reg.get(RUN_KEY, VALUE_NAME))
+    return bool(reg and (reg.get(RUN_KEY, VALUE_NAME) or "").strip())        # an empty value is not "enabled"
 
 
 def is_current(reg=None, cmd: Optional[str] = None) -> bool:
     """Enabled and pointing at this copy of the app (a moved install leaves a dead command behind)."""
     reg = _registry(reg)
-    return bool(reg and reg.get(RUN_KEY, VALUE_NAME) == (cmd or command()))
+    stored = (reg.get(RUN_KEY, VALUE_NAME) or "") if reg else ""
+    return bool(stored) and stored.strip().casefold() == (cmd or command()).strip().casefold()    # Windows paths ignore case
 
 
 def set_enabled(enabled: bool, reg=None, cmd: Optional[str] = None) -> bool:

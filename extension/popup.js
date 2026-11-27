@@ -1,4 +1,4 @@
-const api = typeof browser !== "undefined" ? browser : chrome;
+const api = typeof chrome !== "undefined" && chrome.runtime ? chrome : browser;   // callbacks work on chrome.* in Chrome and Firefox
 const $ = (id) => document.getElementById(id);
 
 api.runtime.sendMessage({ type: "status" }, (r) => {

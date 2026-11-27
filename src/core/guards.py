@@ -25,13 +25,15 @@ def _is_tracking(key: str) -> bool:
     return key.startswith("utm_") or key in _TRACKING_KEYS      # exact names: "size" or "sid" are not tracking
 
 
-@functools.lru_cache(maxsize=16384)
+@functools.lru_cache(maxsize=65536)
 def normalize_url(url: str) -> str:
     """A form of the address that is the same for links that differ only in tracking noise."""
     url = (url or "").strip()
     if url.lower().startswith("magnet:"):
+        v2 = ""
         for part in urlsplit(url).query.split("&"):
-            if part.lower().startswith("xt=urn:btih:"):
+            low = part.lower()
+            if low.startswith("xt=urn:btih:"):                  # a hybrid magnet has both: the v1 hash is the key
                 value = part[12:]
                 if len(value) == 32:                            # the base32 spelling of the same hash
                     try:
@@ -40,25 +42,32 @@ def normalize_url(url: str) -> str:
                     except ValueError:
                         pass
                 return "btih:" + value.lower()
-        return url.lower()
+            if low.startswith("xt=urn:btmh:") and not v2:       # a v2-only magnet: its multihash is the key
+                v2 = "btmh:" + part[12:].lower()
+        return v2 or url.lower()
     try:
         parts = urlsplit(url)
     except ValueError:
         return url
     try:
         host = (parts.hostname or "").lower().removeprefix("www.")
-        port = f":{parts.port}" if parts.port and parts.port not in (80, 443, 21) else ""
+        default_port = {"http": 80, "https": 443, "ftp": 21}.get(parts.scheme.lower())
+        port = f":{parts.port}" if parts.port and parts.port != default_port else ""
     except ValueError:                                          # a port that is not a number or out of range
         return url.lower()
-    query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                       if not _is_tracking(k)])
+    query = urlencode(sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                             if not _is_tracking(k)))                # order does not make a different link
     path = parts.path.rstrip("/") or "/"
     return urlunsplit((parts.scheme.lower().replace("https", "http"), host + port, path, query, ""))
 
 
 # -- disk space ------------------------------------------------------------------------------------------------
 def free_bytes(folder) -> Optional[int]:
-    path = Path(folder or ".")
+    """Free space on the drive that holds ``folder``; None when unknown (including an empty folder, which would
+    otherwise mean the app's own working directory, maybe a different drive)."""
+    if not folder:
+        return None
+    path = Path(folder)
     try:
         while not path.exists():
             if path.parent == path:
@@ -71,15 +80,18 @@ def free_bytes(folder) -> Optional[int]:
 
 def reserve_bytes(megabytes) -> int:
     try:
-        return max(0, int(float(megabytes))) * MB
-    except (TypeError, ValueError):
+        return min(max(0, int(float(megabytes))), 100_000_000) * MB     # "inf" raises OverflowError, "nan" ValueError
+    except (TypeError, ValueError, OverflowError):
         return DEFAULT_RESERVE_MB * MB
 
 
 def human(n: float) -> str:
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+    n = max(0.0, float(n)) if n == n else 0.0
+    for index, unit in enumerate(("B", "KB", "MB", "GB", "TB")):
+        if unit == "B" and n < 1024:
+            return f"{n:.0f} B"
+        if unit != "B" and (round(n, 1) < 1024 or unit == "TB"):      # 1023.97 KB is "1.0 MB", not "1024.0 KB"
+            return f"{n:.1f} {unit}"
         n /= 1024
     return f"{n:.1f} TB"
 
@@ -97,6 +109,29 @@ def space_problem(folder, needed: Optional[int], reserve: int) -> str:
 
 
 # -- duplicates ------------------------------------------------------------------------------------------------
+def _queue_index(queue_items: Optional[Dict[str, dict]], ignore_id: str = "") -> Dict[str, str]:
+    """normalized address -> reason, for the queue items that count (a canceled or failed one does not)."""
+    index: Dict[str, str] = {}
+    for item_id, item in (queue_items or {}).items():
+        if item_id == ignore_id or item.get("status") in ("Canceled", "Failed"):
+            continue
+        key = normalize_url(item.get("url", ""))
+        reason = "Already in the queue" if item.get("status") != "Done" else "Already downloaded in this session"
+        if key not in index or reason == "Already in the queue":
+            index[key] = reason
+    return index
+
+
+def _history_reason(entries: Iterable[dict], key: str) -> str:
+    for entry in entries:
+        if entry.get("status") != "Completed" or normalize_url(entry.get("url", "")) != key:
+            continue
+        path = entry.get("file_path")
+        if not path or os.path.exists(path):         # a deleted file may be fetched again
+            return "Already downloaded"
+    return ""
+
+
 def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: Optional[Dict[str, dict]] = None,
                    history: Optional[Iterable[dict]] = None, ignore_id: str = "") -> str:
     """"" for a new download, else why it looks like a repeat: 'In the queue', 'Already downloaded' or
@@ -104,27 +139,21 @@ def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: 
     key = normalize_url(url)
     if not key:
         return ""
-    for item_id, item in (queue_items or {}).items():
-        if item_id == ignore_id or item.get("status") in ("Canceled", "Failed"):
-            continue
-        if normalize_url(item.get("url", "")) == key:
-            return "Already in the queue" if item.get("status") != "Done" else "Already downloaded in this session"
-    for entry in history or ():
-        if entry.get("status") != "Completed" or normalize_url(entry.get("url", "")) != key:
-            continue
-        path = entry.get("file_path")
-        if not path or os.path.exists(path):         # a deleted file may be fetched again
-            return "Already downloaded"
+    reason = _queue_index(queue_items, ignore_id).get(key) or _history_reason(history or (), key)
+    if reason:
+        return reason
     if folder and filename and (Path(folder) / filename).exists():
         return "A file with this name already exists in the folder"
     return ""
 
 
 def duplicates_in(urls: List[str], folder: str, queue_items: dict, history: List[dict]) -> Dict[str, str]:
-    """url -> reason for every address in ``urls`` that is a repeat (also within the list itself)."""
+    """url -> reason for every address in ``urls`` that is a repeat (also within the list itself).
+    The queue and the history are indexed once, so a long list costs one pass over each, not one per address."""
     out: Dict[str, str] = {}
     seen = set()
-    by_url = {}
+    queue = _queue_index(queue_items)
+    by_url: Dict[str, List[dict]] = {}
     for entry in history:
         if entry.get("status") == "Completed":
             by_url.setdefault(normalize_url(entry.get("url", "")), []).append(entry)
@@ -134,7 +163,7 @@ def duplicates_in(urls: List[str], folder: str, queue_items: dict, history: List
             out[url] = "Listed twice"
             continue
         seen.add(key)
-        reason = find_duplicate(url, folder, "", queue_items, by_url.get(key, []))
+        reason = (queue.get(key) if key else "") or _history_reason(by_url.get(key, []), key)
         if reason:
             out[url] = reason
     return out

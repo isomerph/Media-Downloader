@@ -4726,7 +4726,8 @@ def main() -> None:
         from instance import send_to_running, socket_name
         if "--background" in sys.argv[1:]:
             return          # started by Windows at sign-in while a copy is already running: nothing to do
-        if send_to_running(socket_name(str(APP_DATA_DIR)), [a for a in sys.argv[1:] if a]):
+        # The running copy takes the lock before it starts listening, so try again for a few seconds.
+        if send_to_running(socket_name(str(APP_DATA_DIR)), [a for a in sys.argv[1:] if a], attempts=10, pause_ms=500):
             return
         QMessageBox.critical(
             None,
@@ -4832,6 +4833,10 @@ def main() -> None:
         QTimer.singleShot(100, lambda: window._handle_cli_args(cli_args))
     from instance import InstanceServer, socket_name
     instance_server = InstanceServer(socket_name(str(APP_DATA_DIR)), window)
+    if not instance_server.listening:
+        import logging
+        logging.getLogger(__name__).warning("Second launches cannot hand links over: %s", instance_server._server.errorString())
+        window.statusBar().showMessage(tr("Links opened from other programs may not reach this window.", "MainWindow"), 15000)
     instance_server.received.connect(window._on_second_launch)
     sys.exit(app.exec())
 

@@ -159,12 +159,15 @@ class PrivacyDialog(QDialog):
 
     @staticmethod
     def build_text(manifest_path: Path, stats: dict, data_folder: Path) -> str:
-        s = privacy.summarize(stats)
+        try:
+            s = privacy.summarize(stats)
+        except (TypeError, ValueError, AttributeError):
+            s = privacy.summarize(None)
         lines = [tr("PRIVACY", "MainWindow"), privacy.PRIVACY_TEXT, "", tr("BROWSER EXTENSION PERMISSIONS", "MainWindow")]
         try:
             for row in privacy.extension_permissions(manifest_path):
                 lines.append(f"- {row['permission']} ({row['kind']}): {row['words']}")
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, AttributeError):
             lines.append(tr("The extension folder was not found.", "MainWindow"))
         lines += ["", tr("YOUR STATISTICS (counted on this computer, never sent)", "MainWindow"),
                   tr("Downloads: {t} ({ok} finished, {bad} failed)", "MainWindow").format(t=s["total"], ok=s["successful"], bad=s["failed"])]

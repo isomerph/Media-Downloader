@@ -133,6 +133,61 @@ class SecondLaunchTests(unittest.TestCase):
         self.assertEqual(out.strip(), "True")
         self.assertEqual(got, [["magnet:?xt=urn:btih:abc"]])
 
+    def test_a_launch_during_startup_waits_for_the_listener(self):
+        """The lock is taken before the listener exists: the second launch must retry, not give up and lose the link."""
+        import subprocess
+        import time
+        import instance
+        name = instance.socket_name(tempfile.mkdtemp())
+        src = Path(__file__).resolve().parents[1] / "src"
+        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/ui']\n"
+                "from PySide6.QtCore import QCoreApplication\n"
+                "app = QCoreApplication([])\n"
+                "import instance\n"
+                "print(instance.send_to_running(sys.argv[2], ['magnet:?xt=urn:btih:late'], timeout_ms=300, attempts=40, pause_ms=100))\n")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(src), name], stdout=subprocess.PIPE, text=True)
+        start, server, got = time.monotonic(), None, []
+        end = start + 40
+        while proc.poll() is None and time.monotonic() < end:
+            if server is None and time.monotonic() - start > 1.0:          # the listener appears late
+                server = instance.InstanceServer(name)
+                self.addCleanup(server.close)
+                server.received.connect(got.append)
+            app.processEvents()
+            time.sleep(0.01)
+        out, _ = proc.communicate(timeout=5)
+        self.assertEqual(out.strip(), "True")
+        self.assertEqual(got, [["magnet:?xt=urn:btih:late"]])
+
+    def test_a_connection_that_goes_quiet_is_closed_and_split_messages_still_work(self):
+        import time
+        import instance
+        from PySide6.QtNetwork import QLocalSocket
+        name = instance.socket_name(tempfile.mkdtemp())
+        server = instance.InstanceServer(name, idle_ms=300)
+        self.addCleanup(server.close)
+        got = []
+        server.received.connect(got.append)
+        quiet = QLocalSocket()
+        quiet.connectToServer(name)
+        self.assertTrue(quiet.waitForConnected(2000))
+        split = QLocalSocket()
+        split.connectToServer(name)
+        self.assertTrue(split.waitForConnected(2000))
+        split.write(b'["magnet:?xt=urn:btih:s')
+        split.flush()
+        end = time.monotonic() + 0.1
+        while time.monotonic() < end:
+            app.processEvents()
+        split.write(b'plit"]')
+        split.flush()
+        end = time.monotonic() + 3
+        while time.monotonic() < end and (quiet.state() != QLocalSocket.UnconnectedState or not got):
+            app.processEvents()
+            time.sleep(0.01)
+        self.assertEqual(quiet.state(), QLocalSocket.UnconnectedState)
+        self.assertEqual(got, [["magnet:?xt=urn:btih:split"]])
+
     def test_nothing_is_listening_means_the_launch_carries_on(self):
         import instance
         self.assertFalse(instance.send_to_running(instance.socket_name(tempfile.mkdtemp()), ["x"], timeout_ms=200))

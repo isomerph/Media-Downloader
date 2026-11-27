@@ -7,12 +7,21 @@ are derived from them so nothing else in the app needs to know about presets.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 DEFAULT_PRESET = "expressive"
 
 
+_HEX = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
+
+
 def _rgb(value: str):
+    """``#RRGGBB`` (or ``#RGB``) as three numbers; anything else is an error instead of a wrong colour."""
+    if not isinstance(value, str) or not _HEX.fullmatch(value):
+        raise ValueError(f"not a colour: {value!r}")
+    if len(value) == 4:
+        value = "#" + "".join(ch * 2 for ch in value[1:])
     return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
 
 
@@ -57,13 +66,14 @@ _SOURCES = (
     ("expressive", "Material 3 Expressive", "dark",
      "#141218", "#1C1822", "#27212F", "#332A3E", "#C2A5F9", "#F2B8D5", "#F2EDF7", "#B4A9BD", "#8DD5B0", "#F5C577", "#F48B9A"),
     ("porcelain", "Porcelain + Indigo", "light",
-     "#F5F6FA", "#ECEEF5", "#FFFFFF", "#FFFFFF", "#6578DB", "#4A9EC6", "#202332", "#697184", "#29966B", "#C58B35", "#D54F5F"),
+     # accent, success, warning and error are darker than the first brief so they reach 4.5:1 on the light background
+     "#F5F6FA", "#ECEEF5", "#FFFFFF", "#FFFFFF", "#5565B8", "#4A9EC6", "#202332", "#697184", "#217856", "#8E6426", "#B74452"),
 )
 
 
 def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, success, warning, error) -> Dict[str, str]:
     dark = mode == "dark"
-    on_accent = readable_on(accent, bg if dark else "#FFFFFF", "#FFFFFF" if dark else bg)
+    on_accent = readable_on(accent, bg if dark else text, "#FFFFFF")          # the darker or the lighter of two real choices
     if dark:
         lowest = mix(bg, "#000000", 0.35)
         highest = mix(elevated, text, 0.07)
@@ -129,6 +139,6 @@ def apply_preset(themes: Dict[str, Dict[str, str]], ident: Optional[str]) -> Dic
     An unknown id returns the themes unchanged."""
     preset = get_preset(ident)
     out = {name: dict(palette) for name, palette in themes.items()}
-    if preset is not None and preset["mode"] in out:
-        out[preset["mode"]] = {**out[preset["mode"]], **preset["palette"]}
+    if preset is not None:
+        out[preset["mode"]] = {**out.get(preset["mode"], {}), **preset["palette"]}      # a missing theme is created
     return out
