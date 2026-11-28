@@ -819,6 +819,7 @@ class DirectDownloader:
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
         self._origin = urlparse(url).netloc.lower()       # where the user's cookies are allowed to go
+        self._origin_scheme = urlparse(url).scheme.lower()
         self.policy = policy or NetworkPolicy()
         self.host_limiter = host_limiter or HOST_LIMITER
         self.host = (urlparse(url).hostname or "").lower()
@@ -854,7 +855,9 @@ class DirectDownloader:
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
         headers = {**self.headers, **(extra or {})}
-        if urlparse(self.url).netloc.lower() != self._origin:     # after a redirect to another server
+        now = urlparse(self.url)
+        if now.netloc.lower() != self._origin or (self._origin_scheme == "https" and now.scheme.lower() != "https"):
+            # after a redirect to another server, or from https down to http: no cookies, no login
             headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
         req = urllib.request.Request(self.url, headers=headers, method=method)
         return self._opener.open(req, timeout=self.timeout)
@@ -1380,7 +1383,7 @@ class DirectWorker:
                 try:
                     from core.ftp import FtpDownloader, is_ftp_url
                     engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
-                    extra = {}
+                    extra = {"expected_hash": opts.get("direct_hash") or ""} if engine is FtpDownloader else {}
                     if engine is DirectDownloader:
                         extra = {"expected_hash": opts.get("direct_hash") or "", "patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
                                  "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,
@@ -1413,7 +1416,7 @@ class DirectWorker:
         except Exception as exc:  # noqa: BLE001 - never leave the queue slot held
             self.signals.finished.emit(self.item_id, False, f"{type(exc).__name__}: {exc}", False, time.time() - wall)
         else:
-            checked = bool(expected) or (bool(opts.get("direct_hash")) and engine is DirectDownloader)
+            checked = bool(expected) or bool(opts.get("direct_hash"))        # both engines check the hash they are given
             self.signals.metrics.emit(self.item_id, {
                 "file_sha256": result.sha256,
                 # Tells QueueManager the file was already checked by the engine (size always, hash when given).

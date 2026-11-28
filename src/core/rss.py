@@ -8,7 +8,8 @@ seen, so a long back catalogue is not downloaded, unless ``add_existing`` is tic
 """
 from __future__ import annotations
 
-import fnmatch
+import functools
+import html
 import json
 import re
 import threading
@@ -16,6 +17,7 @@ import time
 import uuid
 import urllib.request
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlsplit
@@ -27,7 +29,7 @@ MAX_FEEDS = 50
 MAX_FEED_BYTES = 4 * 1024 * 1024
 MAX_SEEN = 3000
 MIN_INTERVAL = 5
-_lock = threading.Lock()
+_lock = threading.RLock()
 _MAGNET = re.compile(r"magnet:\?[^\s\"'<>]+", re.I)
 
 
@@ -48,36 +50,50 @@ def parse_feed(data: bytes) -> List[dict]:
     (an item with neither is left out). Feeds that declare entities are refused (they can blow up memory)."""
     if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_FEED_BYTES:
         raise FeedError("The feed is missing or too large.")
-    if b"<!entity" in bytes(data).lower():
+    data = bytes(data)
+
+    def refuse(*_args):
         raise FeedError("The feed uses features that are not allowed.")
+    # The XML parser itself reports entity declarations, in any encoding (a UTF-16 feed hides "<!ENTITY" from a
+    # byte search). ElementTree is only given the feed once the first pass found none.
+    scan = expat.ParserCreate()
+    scan.EntityDeclHandler = refuse
     try:
-        root = ET.fromstring(bytes(data))
-    except ET.ParseError as exc:
+        scan.Parse(data, True)
+        root = ET.fromstring(data)
+    except (ET.ParseError, expat.ExpatError) as exc:
         raise FeedError(f"This is not a valid feed: {exc}")
     items = []
     for node in root.iter():
         if _local(node.tag) not in ("item", "entry"):
             continue
-        title, guid, candidates = "", "", []
+        title, guid, candidates = "", "", []         # candidates: (address, certainly a torrent)
         for child in node:
             name = _local(child.tag)
             if name == "title":
                 title = _text(child)
             elif name in ("guid", "id"):
                 guid = _text(child)
-                candidates.append(guid)
-            elif name == "enclosure":
-                candidates.append((child.get("url") or "").strip())
-            elif name == "link":
-                candidates.append((child.get("href") or "").strip() or _text(child))
+                candidates.append((guid, False))
+            elif name in ("enclosure", "link"):
+                address = (child.get("url") or child.get("href") or "").strip() or (_text(child) if name == "link" else "")
+                typed = "bittorrent" in (child.get("type") or "").lower() and bool(re.match(r"https?://", address, re.I))
+                candidates.append((address, typed))          # typed as a torrent: no ".torrent" in the address needed
+            elif name == "attr" and (child.get("name") or "").lower() == "magneturl":
+                candidates.append(((child.get("value") or "").strip(), False))        # Torznab
             elif name in ("description", "summary", "content"):
                 found = _MAGNET.search(_text(child))
                 if found:
-                    candidates.append(found.group(0))
-        link = next((c for c in candidates if _is_torrent_link(c)), "")
+                    candidates.append((found.group(0), False))
+        link = next((_unescape(c) for c, certain in candidates if certain or _is_torrent_link(c)), "")
         if link:
             items.append({"id": guid or link, "title": title or link, "link": link})
     return items
+
+
+def _unescape(link: str) -> str:
+    """A magnet taken from HTML text can still carry ``&amp;`` between its parameters, which hides the trackers."""
+    return html.unescape(link) if link.lower().startswith("magnet:?") and "&amp;" in link.lower() else link
 
 
 def _is_torrent_link(text: str) -> bool:
@@ -89,12 +105,19 @@ def _is_torrent_link(text: str) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=512)
+def _wildcard(pattern: str):
+    """Only ``*`` and ``?`` are wild. Everything else is literal, square brackets included: ``[Group] *`` is how
+    torrent titles name their group, and fnmatch would read it as a set of characters."""
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), re.DOTALL)
+
+
 def _pattern_hits(pattern: str, title: str) -> bool:
     pattern, title = pattern.strip().lower(), title.lower()
     if not pattern:
         return False
     if "*" in pattern or "?" in pattern:
-        return fnmatch.fnmatchcase(title, pattern)
+        return _wildcard(pattern).fullmatch(title) is not None
     return pattern in title
 
 
@@ -157,11 +180,21 @@ def load_feeds(path: Optional[Path] = None) -> List[dict]:
         except (OSError, ValueError):
             return []
     feeds = data.get("feeds") if isinstance(data, dict) else None
-    return [f for f in (clean_feed(x) for x in (feeds or [])) if f][:MAX_FEEDS]
+    return _unique_ids([f for f in (clean_feed(x) for x in (feeds or [])) if f][:MAX_FEEDS])
+
+
+def _unique_ids(feeds: List[dict]) -> List[dict]:
+    """Two feeds with one id (a hand-edited file) would be merged when state is saved; the later one gets a new id."""
+    used = set()
+    for feed in feeds:
+        while feed["id"] in used:
+            feed["id"] = uuid.uuid4().hex[:10]
+        used.add(feed["id"])
+    return feeds
 
 
 def save_feeds(feeds: List[dict], path: Optional[Path] = None) -> bool:
-    cleaned = [f for f in (clean_feed(x) for x in feeds) if f][:MAX_FEEDS]
+    cleaned = _unique_ids([f for f in (clean_feed(x) for x in feeds) if f][:MAX_FEEDS])
     with _lock:
         return _atomic_write_json(path or RSS_PATH, {"version": 1, "feeds": cleaned})
 
@@ -208,9 +241,10 @@ def check_due(feeds: List[dict], fetch: Callable[[str], bytes] = fetch_feed,
 
 def save_state(checked: List[dict], path: Optional[Path] = None) -> bool:
     """Write back what a check learned (seen items, time, error) without undoing edits made meanwhile."""
-    latest = {f["id"]: f for f in load_feeds(path)}
-    for feed in checked:
-        if feed["id"] in latest:
-            for key in ("seen", "last_checked", "last_error"):
-                latest[feed["id"]][key] = feed[key]
-    return save_feeds(list(latest.values()), path)
+    with _lock:                              # one lock across read and write: an edit cannot slip in between
+        latest = {f["id"]: f for f in load_feeds(path)}
+        for feed in checked:
+            if feed["id"] in latest:
+                for key in ("seen", "last_checked", "last_error"):
+                    latest[feed["id"]][key] = feed[key]
+        return save_feeds(list(latest.values()), path)

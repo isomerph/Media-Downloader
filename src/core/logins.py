@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import sys
 import threading
+import time
 from typing import List, Optional, Tuple
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -24,6 +26,11 @@ from core.base import APP_DATA_DIR
 
 LOGINS_PATH = APP_DATA_DIR / "site_logins.json"
 _lock = threading.RLock()
+_cache: dict = {}                      # path -> ((mtime_ns, size), stored entries): the file is read once per change
+
+
+class LoginError(OSError):
+    """A login that cannot be saved, with a sentence the user can read."""
 
 
 # ----- password protection --------------------------------------------------------------------------------
@@ -57,6 +64,9 @@ def protect_password(password: str) -> str:
     sealed = _dpapi(raw, True)
     if sealed is not None:
         return "dpapi:" + base64.b64encode(sealed).decode("ascii")
+    if sys.platform == "win32":
+        # The file is documented as encrypted on Windows; never quietly keep a password readable instead.
+        raise LoginError("Windows could not encrypt the password, so it was not saved.")
     return "b64:" + base64.b64encode(raw).decode("ascii")
 
 
@@ -77,10 +87,22 @@ def reveal_password(stored: str) -> str:
 # ----- the store --------------------------------------------------------------------------------------------
 
 def _normalise_host(host: str) -> str:
+    """``https://User@Example.com:8080/x`` -> ``example.com``; ``[::1]:80`` -> ``::1``; a trailing dot is dropped."""
     host = (host or "").strip().lower()
     if "://" in host:
         host = urlsplit(host).hostname or ""
-    return host.split("/")[0].split("@")[-1].rsplit(":", 1)[0] if host.count(":") == 1 else host.split("/")[0]
+    host = host.split("/")[0].split("@")[-1]
+    if host.startswith("["):
+        host = host[1:].split("]")[0]
+    elif host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    return host.rstrip(".")
+
+
+def _key(host: str) -> str:
+    """The name a login is stored under: a wildcard keeps its ``*.``, anything else is normalised."""
+    host = (host or "").strip().lower()
+    return "*." + _normalise_host(host[2:]) if host.startswith("*.") else _normalise_host(host)
 
 
 def host_matches(pattern: str, host: str) -> bool:
@@ -92,26 +114,39 @@ def host_matches(pattern: str, host: str) -> bool:
     return pattern == host
 
 
-def load_logins(path=None) -> List[dict]:
-    """Saved logins as [{"host", "username", "password"}] with the password revealed."""
+def _stored(path=None) -> List[dict]:
+    """The saved entries as they are in the file (passwords still protected), host names normalised."""
+    target = path or LOGINS_PATH
     with _lock:
         try:
-            data = json.loads((path or LOGINS_PATH).read_text(encoding="utf-8"))
+            stat = target.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return []
+        cached = _cache.get(str(target))
+        if cached and cached[0] == signature:
+            return [dict(entry) for entry in cached[1]]
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
-    result = []
-    for raw in data if isinstance(data, list) else []:
-        if isinstance(raw, dict) and raw.get("host") and raw.get("username") is not None:
-            result.append({"host": _normalise_host(str(raw["host"])) if not str(raw["host"]).startswith("*.")
-                           else str(raw["host"]).lower(),
-                           "username": str(raw["username"]), "password": reveal_password(raw.get("password", ""))})
-    return result
+        entries = []
+        for raw in data if isinstance(data, list) else []:
+            if isinstance(raw, dict) and raw.get("host") and raw.get("username") is not None:
+                entries.append({"host": _key(str(raw["host"])), "username": str(raw["username"]),
+                                "password": str(raw.get("password", ""))})
+        _cache[str(target)] = (signature, entries)
+        return [dict(entry) for entry in entries]
 
 
-def save_logins(logins: List[dict], path=None) -> None:
+def load_logins(path=None) -> List[dict]:
+    """Saved logins as [{"host", "username", "password"}] with the password revealed."""
+    return [{"host": e["host"], "username": e["username"], "password": reveal_password(e["password"])}
+            for e in _stored(path)]
+
+
+def _write_stored(entries: List[dict], path=None) -> None:
     target = path or LOGINS_PATH
-    payload = [{"host": l["host"], "username": l["username"], "password": protect_password(l.get("password", ""))}
-               for l in logins if l.get("host") and l.get("username") is not None]
     with _lock:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
@@ -120,34 +155,69 @@ def save_logins(logins: List[dict], path=None) -> None:
         except OSError:
             pass
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, indent=2))
-        os.replace(tmp, target)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(entries, indent=2))
+                handle.flush()
+                os.fsync(handle.fileno())
+            for attempt in range(5):          # an antivirus scan can hold the file for a moment
+                try:
+                    os.replace(tmp, target)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.1)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        _cache.pop(str(target), None)
+
+
+def save_logins(logins: List[dict], path=None) -> None:
+    payload = [{"host": l["host"], "username": l["username"], "password": protect_password(l.get("password") or "")}
+               for l in logins if l.get("host") and l.get("username") is not None]
+    _write_stored(payload, path)
 
 
 def set_login(host: str, username: str, password: str, path=None) -> None:
-    """Save (or replace) the login for ``host``."""
-    host = host.strip().lower() if host.strip().startswith("*.") else _normalise_host(host)
-    logins = [l for l in load_logins(path) if l["host"] != host]
-    logins.append({"host": host, "username": username, "password": password})
-    save_logins(logins, path)
+    """Save (or replace) the login for ``host``. Other logins are written back exactly as they were stored, so one
+    that cannot be read right now (another Windows user, a failed decrypt) is never overwritten with nothing."""
+    key = _key(host)
+    if not key or key == "*.":
+        raise LoginError("Enter the site this login is for.")
+    if key.startswith("*.") and "." not in key[2:]:
+        raise LoginError("A wildcard needs a whole site name, such as *.example.com, not a bare ending like *.com.")
+    with _lock:
+        entries = [e for e in _stored(path) if e["host"] != key]
+        entries.append({"host": key, "username": username, "password": protect_password(password or "")})
+        _write_stored(entries, path)
 
 
 def remove_login(host: str, path=None) -> bool:
-    before = load_logins(path)
-    after = [l for l in before if l["host"] != host.strip().lower()]
-    if len(after) == len(before):
-        return False
-    save_logins(after, path)
-    return True
+    key = _key(host)
+    with _lock:
+        before = _stored(path)
+        after = [e for e in before if e["host"] != key]
+        if len(after) == len(before):
+            return False
+        _write_stored(after, path)
+        return True
 
 
 def login_for(url: str, path=None) -> Optional[Tuple[str, str]]:
     """(username, password) for ``url``: credentials written in the address win, then the most specific saved login."""
     clean, user, password = split_url_credentials(url)
-    if user is not None:
-        return user, password or ""
     host = urlsplit(clean).hostname or ""
+    if user is not None:
+        if password is None:                  # https://bob@host/f: the password may already be saved
+            for login in load_logins(path):
+                if login["username"] == user and host_matches(login["host"], host):
+                    return user, login["password"]
+        return user, password or ""
     best = None
     for login in load_logins(path):
         if host_matches(login["host"], host):
@@ -202,5 +272,11 @@ def adopt_url_credentials(url: str, path=None) -> str:
         return url
     host = urlsplit(clean).hostname or ""
     if host:
-        set_login(host, user, password or "", path)
+        if password is None and any(l["username"] == user and host_matches(l["host"], host)
+                                    for l in load_logins(path)):
+            return clean                      # nothing new to remember; do not blank the saved password
+        try:
+            set_login(host, user, password or "", path)
+        except OSError as error:
+            logging.getLogger(__name__).warning("Could not save the login for %s: %s", host, error)
     return clean

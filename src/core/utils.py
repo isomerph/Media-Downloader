@@ -5268,11 +5268,14 @@ def _make_redirect_handler():
     import urllib.request
 
     class SameHostCredentialsRedirect(urllib.request.HTTPRedirectHandler):
-        """Follows redirects but never sends Cookie or Authorization to a different server."""
+        """Follows redirects but never sends Cookie or Authorization to a different server, nor on a step down
+        from https to http (the same name, but the request would travel in the clear)."""
 
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             new = super().redirect_request(req, fp, code, msg, headers, newurl)
-            if new is not None and urlparse(newurl).netloc.lower() != urlparse(req.full_url).netloc.lower():
+            origin, target = urlparse(req.full_url), urlparse(newurl)
+            if new is not None and (target.netloc.lower() != origin.netloc.lower()
+                                    or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")):
                 for name in list(new.headers):
                     if name.lower() in ("cookie", "authorization"):
                         del new.headers[name]

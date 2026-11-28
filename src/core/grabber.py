@@ -322,7 +322,8 @@ class SiteGrabberDialog(QDialog):
     # ----- sizes ---------------------------------------------------------
 
     def fetch_sizes(self) -> None:
-        targets = [l for l in self._shown if l.kind != "page" and l.size is None and l.url not in self._probed]
+        targets = [l for l in self._shown if l.kind != "page" and l.size is None and l.url not in self._probed
+                   and l.url.lower().startswith(("http://", "https://"))]
         if not targets:
             return
         self._probed.update(l.url for l in targets)      # a server that gives no size is not asked again

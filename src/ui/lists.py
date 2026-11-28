@@ -2321,7 +2321,12 @@ class QueueWidget(QWidget):
                 return
             values = dialog.values()
             if values["login"] and values["login"][0]:
-                login_store.set_login(*values["login"])
+                try:
+                    login_store.set_login(*values["login"])
+                except OSError as error:
+                    QMessageBox.warning(self, tr("Download properties", "QueueWidget"),
+                                        tr("The login could not be saved: {error}", "QueueWidget").format(error=error))
+                    return
             new_id = self.manager.edit_item(item_id, values["url"] or None, values["overrides"])
             if new_id is None:
                 QMessageBox.information(self, tr("Download properties", "QueueWidget"),

@@ -1105,6 +1105,10 @@ class DownloaderWindowParts(UpdateCheckMixin):
             return
         save_settings(self.settings)
         self._toast(tr("Hotkey is on: {k}", "MainWindow").format(k=text) if text else tr("Hotkey is off.", "MainWindow"), "success")
+        from hotkey import altgr_risk
+        if text and altgr_risk(text):
+            self._toast(tr("On some keyboard layouts Ctrl+Alt is the AltGr key, so this combination can stop that "
+                           "character from being typed. If that happens, pick another combination.", "MainWindow"), "warning")
 
     def _hotkey_add_clipboard(self) -> list:
         """The hotkey was pressed: queue the links on the clipboard. Never raises or focuses the window."""

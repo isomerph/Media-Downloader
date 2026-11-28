@@ -33,8 +33,13 @@ RISKY_EXTENSIONS = {
     ".vmdk", ".qcow2", ".pdf", ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm", ".rtf",
     ".odt", ".ods", ".odp", ".epub", ".chm", ".bin", ".dat",
     ".url", ".msp", ".pif", ".scf", ".jnlp", ".psm1", ".sh", ".py", ".gadget",
+    # More things that run or carry code: control panel / add-in files, web pages and SVG with scripts, OneNote,
+    # macro-enabled Office templates, shortcuts and installers Windows runs without asking, rarer archives.
+    ".cpl", ".ocx", ".msc", ".xll", ".one", ".html", ".htm", ".mht", ".mhtml", ".svg", ".xlsb", ".dotm", ".xlam",
+    ".ppam", ".potm", ".sldm", ".wsh", ".ws", ".application", ".appref-ms", ".library-ms", ".searchconnector-ms",
+    ".lzh", ".arj", ".ace", ".z", ".001",
 }
-_NEVER_SCANNED = {".part", ".ytdl", ".tmp", ".torrent"}
+_NEVER_SCANNED = {".part", ".ytdl", ".tmp", ".torrent", ".crdownload", ".opdownload", ".download", ".aria2"}
 
 
 def scan_mode(rules: Optional[dict]) -> str:
@@ -67,8 +72,13 @@ def _defender_path() -> Optional[str]:
     program_data = os.environ.get("ProgramData", r"C:\ProgramData")
     platform_dir = Path(program_data) / "Microsoft" / "Windows Defender" / "Platform"
     candidates = []
+
+    def version(folder: Path):
+        """4.18.2305.4-0 -> (4, 18, 2305, 4, 0): a plain text sort puts 4.18.9 above 4.18.24."""
+        return tuple(int(n) for n in re.findall(r"\d+", folder.name))
+
     try:
-        for child in sorted((p for p in platform_dir.iterdir() if p.is_dir()), reverse=True):
+        for child in sorted((p for p in platform_dir.iterdir() if p.is_dir()), key=version, reverse=True):
             candidates.append(child / "MpCmdRun.exe")          # the newest platform version first
     except OSError:
         pass
@@ -117,8 +127,10 @@ def _kill_tree(proc) -> None:
 
 def _run(command, abort_event, timeout):
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                            creationflags=flags)
+    # stdin is redirected too: a windowed (no console) build has no valid stdin handle, and Windows then refuses to
+    # start the scanner at all ("The handle is invalid").
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace", creationflags=flags)
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -127,12 +139,16 @@ def _run(command, abort_event, timeout):
         except subprocess.TimeoutExpired:
             if (abort_event is not None and abort_event.is_set()) or time.monotonic() > deadline:
                 _kill_tree(proc)
-                out, _ = proc.communicate()
+                try:
+                    out, _ = proc.communicate(timeout=5)       # a child that kept the pipe open must not hang us
+                except subprocess.TimeoutExpired:
+                    out = ""
                 return None, out or ""
 
 
 _DEFENDER_THREAT = re.compile(r"^\s*Threat\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 _DEFENDER_FOUND = re.compile(r"found\s+(\d+)\s+threat", re.IGNORECASE)
+_HRESULT = re.compile(r"0x8[0-9a-f]{7}", re.IGNORECASE)          # an error code, the same in every Windows language
 
 
 def _judge_defender(code, output: str) -> dict:
@@ -143,6 +159,13 @@ def _judge_defender(code, output: str) -> dict:
         return {"status": "infected", "detail": ", ".join(dict.fromkeys(names)) or "a threat was found"}
     if code == 0 or no_threats:
         return {"status": "clean", "detail": ""}
+    if "0x800106ba" in output.lower():
+        return {"status": "unavailable", "detail": "Microsoft Defender is turned off (another antivirus is probably "
+                                                   "in charge), so it cannot scan on request."}
+    if code == 2 and not _HRESULT.search(output):
+        # MpCmdRun exits with 2 when it found something. Its messages are in the Windows language, so the
+        # English "found N threats" above is not always there.
+        return {"status": "infected", "detail": "a threat was found"}
     return {"status": "error", "detail": (output.strip().splitlines() or ["the scan did not finish"])[-1][:200]}
 
 
@@ -153,6 +176,16 @@ def _judge_clamav(code, output: str) -> dict:
     if code == 0:
         return {"status": "clean", "detail": ""}
     return {"status": "error", "detail": (output.strip().splitlines() or ["the scan did not finish"])[-1][:200]}
+
+
+def _command(scanner: Scanner, path: str):
+    full = os.path.abspath(path)
+    if scanner.kind == "defender":
+        return [scanner.path, "-Scan", "-ScanType", "3", "-File", full, "-DisableRemediation"], _judge_defender
+    extra = []
+    if os.path.basename(scanner.path).lower().startswith("clamdscan") and sys.platform != "win32":
+        extra = ["--fdpass"]            # hand the open file to the daemon, so it needs no read rights of its own
+    return [scanner.path, "--no-summary", *extra, full], _judge_clamav
 
 
 def scan_file(path: str, abort_event: Optional[threading.Event] = None, timeout: float = 900.0,
@@ -166,14 +199,22 @@ def scan_file(path: str, abort_event: Optional[threading.Event] = None, timeout:
         # Real-time protection often quarantines a malicious file the moment it lands.
         return {"status": "removed", "scanner": scanner.label,
                 "detail": "The file is gone: your antivirus removed it as soon as it was saved."}
-    if scanner.kind == "defender":
-        command = [scanner.path, "-Scan", "-ScanType", "3", "-File", os.path.abspath(path), "-DisableRemediation"]
-        judge = _judge_defender
-    else:
-        command = [scanner.path, "--no-summary", os.path.abspath(path)]
-        judge = _judge_clamav
+    if not os.path.exists(scanner.path):
+        # Defender replaces its platform folder every month, and this app may have been running since before.
+        scanner = find_scanner(refresh=True)
+        if scanner is None:
+            return {"status": "unavailable", "scanner": "", "detail": "The virus scanner that was found earlier "
+                    "is gone."}
+    command, judge = _command(scanner, path)
     try:
         code, output = _run(command, abort_event, timeout)
+        if (scanner.kind == "clamav" and code == 2 and "clamdscan" in os.path.basename(scanner.path).lower()
+                and re.search(r"connect|socket|clamd", output, re.IGNORECASE)):
+            plain = shutil.which("clamscan")                # the daemon is not running: scan without it
+            if plain:
+                scanner = Scanner("clamav", plain, "ClamAV")
+                command, judge = _command(scanner, path)
+                code, output = _run(command, abort_event, timeout)
     except OSError as exc:
         return {"status": "error", "scanner": scanner.label, "detail": str(exc)}
     if code is None:
