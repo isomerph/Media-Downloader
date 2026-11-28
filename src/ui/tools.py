@@ -4202,6 +4202,11 @@ class WindowBackend(ApiBackend):
     def manager(self):
         return self.w._core_queue_manager
 
+    def default_folder(self) -> str:
+        panel = self.w.options_panel
+        return str(panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
+                   or Path.home() / "Downloads")
+
     def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
                  find_checksum: bool = False, mirrors: Optional[List[str]] = None,
                  allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:

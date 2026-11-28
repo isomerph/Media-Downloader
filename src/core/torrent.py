@@ -13,12 +13,15 @@ call from several threads.
 """
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
+import logging
 import os
 import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -185,19 +188,30 @@ def normalize_settings(raw: Optional[dict]) -> dict:
     return out
 
 
+def share_ratio(st) -> float:
+    """Uploaded / downloaded; when nothing was downloaded (a created torrent, files already on disk) uploaded / size."""
+    base = int(st.all_time_download) or int(st.total_wanted_done) or int(st.total_wanted)
+    return float(st.all_time_upload) / base if base else 0.0
+
+
 def all_wanted_done(st) -> bool:
     """True when every file the person wants is complete, whatever state libtorrent reports."""
     return bool(st.is_finished) or (int(st.total_wanted) > 0 and int(st.total_wanted_done) >= int(st.total_wanted))
 
 
+@functools.lru_cache(maxsize=256)
+def _glob(pattern: str):
+    """Only ``*`` and ``?`` are wild; ``[Group]*`` is a literal bracket, as in torrent names."""
+    return re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern), re.DOTALL)
+
+
 def skip_matches(patterns: str, path: str) -> bool:
     """True when the file name (or its whole path) matches one of the patterns, one per line, case-insensitive."""
-    import fnmatch
     path = str(path).replace("\\", "/").lower()
     name = path.rsplit("/", 1)[-1]
     for line in str(patterns or "").splitlines():
         pattern = line.strip().lower()
-        if pattern and (fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(path, pattern)):
+        if pattern and (_glob(pattern).fullmatch(name) or _glob(pattern).fullmatch(path)):
             return True
     return False
 
@@ -229,7 +243,7 @@ def _listen_interfaces(settings: dict) -> str:
     port = settings["listen_port"]
     iface = settings["network_interface"]
     if iface:
-        return f"{iface}:{port}"
+        return f"[{iface}]:{port}" if iface.count(":") > 1 and not iface.startswith("[") else f"{iface}:{port}"
     return f"0.0.0.0:{port}" + (f",[::]:{port}" if settings["use_ipv6"] else "")
 
 
@@ -317,18 +331,19 @@ def parse_ip_filter(text: str) -> List[Tuple[str, str]]:
         if not line or line.startswith(("#", ";", "//")):
             continue
         line = line.split(",")[0] if " - " in line and "," in line else line
-        try:                                                  # a lone address or block, including "::1"
-            net = ipaddress.ip_network(line, strict=False)
-            ranges.append((str(net[0]), str(net[-1])))
-            continue
-        except ValueError:
-            pass
+        if "." in line or ":" in line:             # a bare number is not an address
+            try:                                              # a lone address or block, including "::1"
+                net = ipaddress.ip_network(line, strict=False)
+                ranges.append((str(net[0]), str(net[-1])))
+                continue
+            except ValueError:
+                pass
         if ":" in line and not re.search(r"[0-9a-fA-F]:[0-9a-fA-F]*:", line):      # "name:start-end", not IPv6
             line = line.rsplit(":", 1)[1]
         parts = [p.strip() for p in re.split(r"\s*-\s*", line, maxsplit=1)]
         try:
             if len(parts) == 2:
-                start, end = ipaddress.ip_address(parts[0].lstrip("0") and _strip_zeros(parts[0])), \
+                start, end = ipaddress.ip_address(_strip_zeros(parts[0])), \
                     ipaddress.ip_address(_strip_zeros(parts[1]))
             elif "/" in parts[0]:
                 net = ipaddress.ip_network(parts[0], strict=False)
@@ -436,13 +451,17 @@ class TorrentEngine:
         self._last_disk_check = 0.0
         self.scan_rules_provider = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
         self.last_add_was_duplicate = False
+        self.on_settings_changed = None          # (settings) -> None; the hub saves them
         self._alt_active = False
         self._closed = False
         self._raw_torrent: Optional[bytes] = None
         pack = self._pack()
         pack["alert_mask"] = int(lt.alert.category_t.error_notification | lt.alert.category_t.status_notification
                                  | lt.alert.category_t.storage_notification | lt.alert.category_t.tracker_notification)
-        self.session = lt.session(self._usable(pack))
+        try:
+            self.session = lt.session(self._usable(pack))
+        except (RuntimeError, ValueError, TypeError) as exc:
+            raise TorrentError(f"The BitTorrent engine could not start: {exc}")
         self._apply_filter()
         self._load_meta()
         self._restore()
@@ -505,6 +524,16 @@ class TorrentEngine:
 
     # -- adding ------------------------------------------------------------
 
+    def _absolute(self, text: str) -> Path:
+        """A folder as an absolute path; a relative one is placed under the save folder, not the working directory."""
+        path = Path(str(text)).expanduser()
+        if not path.is_absolute():
+            base = Path(self.settings["save_path"] or "").expanduser() if self.settings["save_path"] else None
+            if base is None or not base.is_absolute():
+                base = Path.home() / "Downloads"
+            path = base / path
+        return path
+
     def add(self, source: Any, save_path: str = "", *, paused: Optional[bool] = None, sequential: Optional[bool] = None,
             label: str = "", file_priorities: Optional[List[int]] = None, trackers: Iterable[str] = (),
             force_start: bool = False, choose_files: bool = False) -> str:
@@ -512,9 +541,12 @@ class TorrentEngine:
 
         Returns the torrent's id. Adding one that is already in the session returns its id without changes.
         """
+        fetched = None
+        if isinstance(source, str) and re.match(r"https?://", source.strip(), re.I):
+            fetched = self._fetch_torrent(source.strip())          # slow: done before the engine lock is taken
         with self._lock:
             self.last_add_was_duplicate = False
-            params, existing_id = self._params_from(source)
+            params, existing_id = self._params_from(source, fetched)
             if existing_id and existing_id in self._handles:
                 self.last_add_was_duplicate = True
                 return existing_id
@@ -537,7 +569,8 @@ class TorrentEngine:
                 label = tracker_label(self.settings["tracker_labels"], found)
             if label and not save_path:
                 save_path = label_folder(self.settings["label_folders"], label)
-            save = Path(save_path or self.settings["save_path"] or Path.home() / "Downloads")
+            chosen = save_path or self.settings["save_path"]
+            save = self._absolute(chosen) if chosen else Path.home() / "Downloads"
             try:
                 save.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
@@ -578,8 +611,14 @@ class TorrentEngine:
                     params.trackers.append(url)
             if file_priorities and params.ti is not None:
                 params.file_priorities = self._expand_priorities(params.ti, file_priorities)
-            handle = self.session.add_torrent(params)
-            ident = info_hash_of(handle)
+            try:
+                handle = self.session.add_torrent(params)
+                ident = info_hash_of(handle)
+            except (RuntimeError, ValueError, TypeError) as exc:
+                raise TorrentError(f"The engine would not add this torrent: {exc}")
+            if ident in self._handles:                    # already there under an id we could not predict
+                self.last_add_was_duplicate = True
+                return ident
             if rule:
                 if rule.get("limit_kbps"):
                     handle.set_download_limit(int(rule["limit_kbps"]) * KIB)
@@ -633,7 +672,7 @@ class TorrentEngine:
                 pos += 1
         return out
 
-    def _params_from(self, source: Any):
+    def _params_from(self, source: Any, fetched: Optional[bytes] = None):
         self._raw_torrent = None
         if isinstance(source, (bytes, bytearray)):
             return self._params_from_bytes(bytes(source))
@@ -647,7 +686,7 @@ class TorrentEngine:
                 raise TorrentError(f"That magnet link is not valid: {exc}")
             return params, magnet_info_hash(text)
         if re.match(r"https?://", text, re.I):
-            return self._params_from_bytes(self._fetch_torrent(text))
+            return self._params_from_bytes(fetched if fetched is not None else self._fetch_torrent(text))
         path = Path(text)
         if not path.is_file():
             raise TorrentError(f"Not a magnet link, a web address or a file that exists: {text}")
@@ -734,8 +773,7 @@ class TorrentEngine:
         meta = self._meta.get(ident, {})
         done = st.total_wanted_done
         wanted = st.total_wanted
-        ratio = (st.all_time_upload / st.all_time_download) if st.all_time_download else (
-            float(st.all_time_upload > 0) and float(st.all_time_upload))
+        ratio = share_ratio(st)
         state = self._state_text(st)
         if state == "Paused" and meta.get("seed_stopped") and all_wanted_done(st):
             state = "Completed"                    # seeding was stopped on purpose: it is finished, not paused
@@ -763,12 +801,17 @@ class TorrentEngine:
             "waiting_for_disk": bool(meta.get("disk_paused")),
             "sequential": bool(st.flags & lt.torrent_flags.sequential_download),
             "super_seeding": bool(st.flags & lt.torrent_flags.super_seeding),
-            "private": bool(handle.torrent_file().priv()) if st.has_metadata and handle.torrent_file() else False,
+            "private": self._is_private(handle, st),
             "error": _decode(st.errc.message()) if st.errc.value() else "",
             "ratio_limit": meta.get("ratio_limit", USE_GLOBAL), "seed_time_limit": meta.get("seed_time_limit", USE_GLOBAL),
             "download_limit": handle.download_limit(),
             "upload_limit": handle.upload_limit(),
         }
+
+    @staticmethod
+    def _is_private(handle, st) -> bool:
+        info = handle.torrent_file() if st.has_metadata else None
+        return bool(info.priv()) if info else False
 
     @staticmethod
     def _eta(st) -> int:
@@ -935,6 +978,7 @@ class TorrentEngine:
             handle.pause()
             self._meta.setdefault(ident, {})["force_start"] = False
             self._meta[ident].pop("seed_stopped", None)
+            self._meta[ident].pop("disk_paused", None)     # paused by choice now: free space must not resume it
             self._save_meta()
 
     def stop_seeding(self, ident: str) -> None:
@@ -978,6 +1022,7 @@ class TorrentEngine:
             self.session.remove_torrent(handle, lt.session.delete_files if delete_files else 0)
             self._handles.pop(ident, None)
             self._meta.pop(ident, None)
+            self.__dict__.get("_pending_prio", {}).pop(ident, None)
             for suffix in (".fastresume", ".torrent"):
                 try:
                     (self.dir / f"{ident}{suffix}").unlink()
@@ -1063,7 +1108,10 @@ class TorrentEngine:
 
     @staticmethod
     def _level(value: Any) -> int:
-        return PRIORITIES.get(value, 0) if isinstance(value, str) else int(value)
+        try:
+            return PRIORITIES.get(value, 0) if isinstance(value, str) else int(value)
+        except (TypeError, ValueError, OverflowError):
+            raise TorrentError(f"Unknown priority: {value}")
 
     def set_file_priorities(self, ident: str, priorities: Dict[int, Any]) -> None:
         """``{file index: 'skip'|'low'|'normal'|'high'|'max' or 0-7}``."""
@@ -1073,10 +1121,13 @@ class TorrentEngine:
             if not current:
                 raise TorrentError("The file list is not known yet (still getting the torrent's information).")
             for index, value in priorities.items():
-                index = int(index)
+                try:
+                    index = int(index)
+                    level = PRIORITIES.get(value) if isinstance(value, str) else int(value)
+                except (TypeError, ValueError, OverflowError):
+                    raise TorrentError(f"Unknown file number or priority: {index}: {value}")
                 if not 0 <= index < len(current):
                     raise TorrentError(f"There is no file number {index}.")
-                level = PRIORITIES.get(value) if isinstance(value, str) else int(value)
                 if level is None or not 0 <= level <= 7:
                     raise TorrentError(f"Unknown priority: {value}")
                 current[index] = level
@@ -1136,6 +1187,11 @@ class TorrentEngine:
                 lines.append(address)
             self.settings["banned_ips"] = "\n".join(lines)
             self._apply_filter()
+            if self.on_settings_changed is not None:
+                try:
+                    self.on_settings_changed(dict(self.settings))      # keep the ban after a restart
+                except Exception:  # noqa: BLE001
+                    pass
 
     def add_web_seed(self, ident: str, url: str) -> None:
         with self._lock:
@@ -1145,8 +1201,13 @@ class TorrentEngine:
 
     def move_storage(self, ident: str, path: str) -> None:
         with self._lock:
-            target = Path(path)
-            target.mkdir(parents=True, exist_ok=True)
+            if not str(path or "").strip():
+                raise TorrentError("Give the folder to move the files to.")
+            target = self._absolute(str(path).strip())
+            try:
+                target.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise TorrentError(f"Cannot use the folder {target}: {exc}")
             self._handle(ident).move_storage(str(target))
 
     def queue_move(self, ident: str, where: str) -> None:
@@ -1220,42 +1281,49 @@ class TorrentEngine:
 
     def _process_alerts(self) -> None:
         for alert in self.session.pop_alerts():
-            kind = type(alert).__name__
             try:
-                handle = getattr(alert, "handle", None)
-                ident = info_hash_of(handle) if handle is not None and handle.is_valid() else ""
-            except Exception:  # noqa: BLE001
-                ident = ""
-            if kind == "save_resume_data_alert" and ident:
-                try:
-                    atomic_write(self.dir / f"{ident}.fastresume", lt.write_resume_data_buf(alert.params))
-                except OSError:
-                    pass
-            elif kind == "torrent_finished_alert":
-                self._event("finished", ident, _attr(alert, "torrent_name"))
-                if ident:
-                    self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
-                    handle.save_resume_data(lt.torrent_handle.save_info_dict)
-                    self._start_scan(ident, handle)
-            elif kind == "metadata_received_alert" and ident:
-                self._store_torrent_file(ident, handle.torrent_file())
-                if self.settings["extra_trackers_enabled"]:
-                    self.add_trackers(ident, self.settings["extra_trackers"].splitlines())
-                self._event("metadata", ident, handle.status().name)
-                if not self._meta.get(ident, {}).get("await_files"):
-                    self._apply_skip_patterns(handle)
-                if self._meta.get(ident, {}).get("await_files"):
-                    handle.unset_flags(lt.torrent_flags.auto_managed)
-                    handle.pause()                      # no data is fetched until the person has chosen files
+                self._handle_alert(alert)
+            except Exception as exc:  # noqa: BLE001 - one bad alert must not drop the rest of the batch
+                self._event("warning", "", f"Could not handle a torrent event ({type(alert).__name__}): {exc}")
+
+    def _handle_alert(self, alert) -> None:
+        kind = type(alert).__name__
+        try:
+            handle = getattr(alert, "handle", None)
+            ident = info_hash_of(handle) if handle is not None and handle.is_valid() else ""
+        except Exception:  # noqa: BLE001
+            ident = ""
+        if kind == "save_resume_data_alert" and ident:
+            try:
+                atomic_write(self.dir / f"{ident}.fastresume", lt.write_resume_data_buf(alert.params))
+            except OSError:
+                pass
+        elif kind == "torrent_finished_alert":
+            self._event("finished", ident, _attr(alert, "torrent_name"))
+            if ident and ident in self._handles:
+                self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
                 handle.save_resume_data(lt.torrent_handle.save_info_dict)
-            elif kind in ("torrent_error_alert", "file_error_alert"):
-                self._event("error", ident, alert.message())
-            elif kind == "storage_moved_alert":
-                self._event("moved", ident, _attr(alert, "storage_path"))
-            elif kind == "storage_moved_failed_alert":
-                self._event("error", ident, alert.message())
-            elif kind == "tracker_error_alert":
-                self._event("tracker_error", ident, alert.message())
+                self._start_scan(ident, handle)
+        elif kind == "metadata_received_alert" and ident:
+            self._store_torrent_file(ident, handle.torrent_file())
+            if self.settings["extra_trackers_enabled"]:
+                self.add_trackers(ident, [u for u in self.settings["extra_trackers"].splitlines()
+                                          if re.match(r"\s*(https?|udp|wss?)://", u, re.I)])
+            self._event("metadata", ident, handle.status().name)
+            if not self._meta.get(ident, {}).get("await_files"):
+                self._apply_skip_patterns(handle)
+            if self._meta.get(ident, {}).get("await_files"):
+                handle.unset_flags(lt.torrent_flags.auto_managed)
+                handle.pause()                      # no data is fetched until the person has chosen files
+            handle.save_resume_data(lt.torrent_handle.save_info_dict)
+        elif kind in ("torrent_error_alert", "file_error_alert"):
+            self._event("error", ident, alert.message())
+        elif kind == "storage_moved_alert":
+            self._event("moved", ident, _attr(alert, "storage_path"))
+        elif kind == "storage_moved_failed_alert":
+            self._event("error", ident, alert.message())
+        elif kind == "tracker_error_alert":
+            self._event("tracker_error", ident, alert.message())
 
     # -- disk space ------------------------------------------------------------------------
 
@@ -1376,7 +1444,7 @@ class TorrentEngine:
             time_limit = meta.get("seed_time_limit", USE_GLOBAL)
             if time_limit == USE_GLOBAL:
                 time_limit = s["seed_time_limit"] if s["seed_time_limit_enabled"] else UNLIMITED
-            ratio = (st.all_time_upload / st.total_wanted) if st.total_wanted else 0.0
+            ratio = share_ratio(st)
             reason = ""
             if ratio_limit >= 0 and ratio >= ratio_limit:
                 reason = "Finished downloading" if ratio_limit == 0 else f"Reached the share ratio limit ({ratio_limit:g})"
@@ -1408,7 +1476,7 @@ class TorrentEngine:
     def _load_meta(self) -> None:
         try:
             data = json.loads(self._meta_path().read_text(encoding="utf-8"))
-            self._meta = data if isinstance(data, dict) else {}
+            self._meta = {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self._meta = {}
 
@@ -1433,6 +1501,10 @@ class TorrentEngine:
                     handle.resume()
             except (RuntimeError, ValueError, OSError):
                 self._event("warning", path.stem, f"Could not restore {path.stem}; its resume file is damaged.")
+                try:
+                    os.replace(path, path.with_suffix(".bad"))      # reported once, not at every start
+                except OSError:
+                    pass
 
     def shutdown(self, timeout: float = 15.0) -> None:
         """Save every torrent's progress and stop. Safe to call twice."""
@@ -1455,7 +1527,7 @@ class TorrentEngine:
                         try:
                             atomic_write(self.dir / f"{info_hash_of(alert.handle)}.fastresume",
                                          lt.write_resume_data_buf(alert.params))
-                        except OSError:
+                        except Exception:  # noqa: BLE001 - an invalid handle must not stop the shutdown
                             pass
                         pending -= 1
                     elif name == "save_resume_data_failed_alert":
@@ -1502,7 +1574,8 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
     data = lt.bencode(creator.generate())
     atomic_write(Path(out_file), data)
     info = lt.torrent_info(lt.bdecode(data))
-    return {"file": str(out_file), "info_hash": str(info.info_hashes().v1), "pieces": total,
+    return {"file": str(out_file), "info_hash": str(info.info_hashes().v1 if info.info_hashes().has_v1() else info.info_hashes().v2),
+            "pieces": total,
             "piece_length": int(info.piece_length()), "size": int(info.total_size()),
             "magnet": lt.make_magnet_uri(info)}
 
@@ -1515,7 +1588,12 @@ def read_torrent_files(source: Any) -> dict:
     if lt is None:
         raise TorrentError("BitTorrent support needs the 'libtorrent' package (pip install libtorrent).")
     try:
-        data = bytes(source) if isinstance(source, (bytes, bytearray)) else Path(str(source)).read_bytes()
+        if isinstance(source, (bytes, bytearray)):
+            data = bytes(source)
+        else:
+            if Path(str(source)).stat().st_size > MAX_TORRENT_FILE:
+                raise TorrentError("That file is too large to be a .torrent file.")
+            data = Path(str(source)).read_bytes()
         if len(data) > MAX_TORRENT_FILE:
             raise TorrentError("That file is too large to be a .torrent file.")
         info = lt.torrent_info(lt.bdecode(data))
@@ -1561,8 +1639,9 @@ def torrent_links_from_text(text: str) -> List[str]:
     """Magnet links and links to .torrent files found in pasted text, in order, without duplicates."""
     found: List[str] = []
     for match in _MAGNET_IN_TEXT.findall(text or ""):
+        match = match.rstrip(".,;)")
         if match not in found:
-            found.append(match.rstrip(".,;)"))
+            found.append(match)
     for match in re.findall(r"https?://[^\s\"'<>]+", text or "", re.I):
         match = match.rstrip(".,;)")
         if is_torrent_link(match) and match not in found:
@@ -1615,6 +1694,7 @@ class TorrentHub:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._last_tick_error = ""
 
     def engine(self) -> TorrentEngine:
         with self._lock:
@@ -1627,6 +1707,7 @@ class TorrentHub:
                     from core.base import load_settings
                     settings = {**settings, "save_path": (load_settings() or {}).get("folder") or str(Path.home() / "Downloads")}
                 self._engine = TorrentEngine(self._dir, settings)
+                self._engine.on_settings_changed = lambda changed: (save_settings_to_db(changed), setattr(self, "_initial", changed))
                 self._engine.scan_rules_provider = lambda: self.scan_rules_provider() if self.scan_rules_provider else {}
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, name="mdu-torrents", daemon=True)
@@ -1649,8 +1730,11 @@ class TorrentHub:
             try:
                 if self._engine is not None:
                     self._engine.tick()
-            except Exception:  # noqa: BLE001 - one bad tick must not end the ticker
-                pass
+            except Exception as exc:  # noqa: BLE001 - one bad tick must not end the ticker
+                text = f"{type(exc).__name__}: {exc}"[:200]
+                if text != self._last_tick_error:                 # logged once per kind of failure, not every second
+                    self._last_tick_error = text
+                    logging.getLogger("MediaDownloader").warning("Torrent engine tick failed: %s", text)
 
     def update_settings(self, settings: dict) -> dict:
         normalized = normalize_settings(settings)
@@ -1694,6 +1778,15 @@ def public_torrent(row: dict) -> dict:
     return out
 
 
+def _number(value: Any, name: str, integer: bool = False):
+    """A finite number from a client (or None); anything else is the person's mistake, not a crash."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or value in (float("inf"), float("-inf")):
+        raise TorrentError(f'"{name}" must be a number')
+    return int(value) if integer else value
+
+
 def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[dict] = None) -> Any:
     """One entry point for every per-torrent control, shared by the API and the window."""
     data = data or {}
@@ -1711,12 +1804,13 @@ def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[
         engine.set_limits(ident, **{k: data[k] for k in ("download_kib", "upload_kib", "max_connections", "max_uploads")
                                     if isinstance(data.get(k), int) and not isinstance(data.get(k), bool)})
     elif action == "seeding":
-        engine.set_seeding_rules(ident, ratio=data.get("ratio"), minutes=data.get("minutes"))
+        engine.set_seeding_rules(ident, ratio=_number(data.get("ratio"), "ratio"),
+                                 minutes=_number(data.get("minutes"), "minutes", True))
     elif action == "files":
         priorities = data.get("priorities")
         if not isinstance(priorities, dict) or not priorities:
             raise TorrentError('"priorities" must be an object like {"0": "skip", "1": "high"}')
-        engine.set_file_priorities(ident, {int(k): v for k, v in priorities.items()})
+        engine.set_file_priorities(ident, dict(priorities))
     elif action == "trackers":
         mode = data.get("mode", "add")
         urls = data.get("urls")
@@ -1725,11 +1819,14 @@ def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[
         {"add": engine.add_trackers, "remove": engine.remove_trackers, "replace": engine.set_trackers}.get(
             mode, lambda *_: (_ for _ in ()).throw(TorrentError("mode must be add, remove or replace")))(ident, urls)
     elif action == "peer":
-        engine.add_peer(ident, str(data.get("host", "")), int(data.get("port", 0) or 0))
+        engine.add_peer(ident, str(data.get("host", "")), _number(data.get("port"), "port", True) or 0)
     elif action == "web-seed":
         engine.add_web_seed(ident, str(data.get("url", "")))
     elif action == "move":
-        engine.move_storage(ident, str(data.get("path", "")))
+        path = data.get("path")
+        if not isinstance(path, str) or not path.strip():
+            raise TorrentError('"path" must be the folder to move the files to')
+        engine.move_storage(ident, path)
     elif action == "queue":
         engine.queue_move(ident, str(data.get("where", "")))
     elif action == "magnet":

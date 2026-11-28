@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 import struct
 import sys
 import threading
@@ -103,6 +104,30 @@ def clean_request_headers(raw: Any) -> Dict[str, str]:
     return out
 
 
+_STARTUP_PARTS = ("start menu", "programs", "startup")
+
+
+def resolve_folder(folder: Optional[str], base: str = "") -> str:
+    """A save folder from a client, as an absolute path ('' = none given). A relative one is placed under ``base``
+    (default: the Downloads folder) instead of the app's working directory; the Windows Startup folder is refused,
+    because a file saved there runs at the next sign-in."""
+    text = (folder or "").strip()
+    if not text:
+        return ""
+    if len(text) > 500 or any(ord(c) < 32 for c in text):
+        raise ApiError(400, '"folder" is not a usable folder path')
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = Path(base).expanduser() if base else Path.home() / "Downloads"
+        path = path / text
+    resolved = os.path.normpath(str(path if path.is_absolute() else path.resolve()))
+    parts = [p.lower() for p in re.split(r"[\\/]+", resolved)]
+    for i in range(len(parts) - 2):
+        if tuple(parts[i:i + 3]) == _STARTUP_PARTS:
+            raise ApiError(400, "Files cannot be saved to the Windows Startup folder")
+    return resolved
+
+
 _extension_noted = 0.0
 
 
@@ -158,6 +183,10 @@ class ApiBackend:
         """(url, reason) for the links the last ``add_urls`` refused as repeats."""
         return []
 
+    def default_folder(self) -> str:
+        """The folder a relative ``folder`` from a client is placed under ('' = the Downloads folder)."""
+        return ""
+
     def history(self, query: str, limit: int) -> List[dict]:
         return []
 
@@ -195,11 +224,13 @@ class ApiService:
             raise ApiError(403, "Origin not allowed")
         if not needs_auth:
             return "none"
-        sent = headers.get("authorization") or ""
-        if sent.startswith("Bearer ") and hmac.compare_digest(sent[7:].encode(), self.token.encode()):
-            return "full"
-        if sent.startswith("Bearer ") and self.pairing is not None and self.pairing.valid(sent[7:]):
-            return "device"
+        scheme, _, supplied = (headers.get("authorization") or "").strip().partition(" ")
+        supplied = supplied.strip()
+        if scheme.lower() == "bearer" and supplied:
+            if hmac.compare_digest(supplied.encode("utf-8", "replace"), self.token.encode("utf-8", "replace")):
+                return "full"
+            if self.pairing is not None and self.pairing.valid(supplied):
+                return "device"
         raise ApiError(401, "Missing or wrong API token")
 
     # ---- routing -------------------------------------------------------------------------------------
@@ -259,9 +290,14 @@ class ApiService:
             return status
         if route == "/downloads" and method == "GET":
             wanted = {s.strip().lower() for s in (query.get("status") or "").split(",") if s.strip()}
-            items = [public_item(i, it) for i, it in list(mgr.queue_items.items())
-                     if not wanted or str(it.get("status", "")).lower() in wanted]
-            return {"items": items}
+            try:
+                limit = max(1, min(5000, int(query.get("limit", 1000))))
+                offset = max(0, int(query.get("offset", 0)))
+            except ValueError:
+                raise ApiError(400, "limit and offset must be numbers")
+            rows = [(i, it) for i, it in list(mgr.queue_items.items())
+                    if not wanted or str(it.get("status", "")).lower() in wanted]
+            return {"items": [public_item(i, it) for i, it in rows[offset:offset + limit]], "total": len(rows)}
         if route == "/downloads" and method == "POST":
             return {"items": self._add(mgr, data)}
         if route == "/queues" and method == "GET":
@@ -354,6 +390,7 @@ class ApiService:
         folder = data.get("folder")
         if folder is not None and not isinstance(folder, str):
             raise ApiError(400, '"folder" must be text')
+        folder = resolve_folder(folder, self.backend.default_folder())
         trackers = data.get("trackers") or []
         if not isinstance(trackers, list) or not all(isinstance(t, str) for t in trackers):
             raise ApiError(400, '"trackers" must be a list of addresses')
@@ -390,9 +427,8 @@ class ApiService:
         torrent_items: List[dict] = []
         if torrent_links:
             urls = [u for u in urls if not torrent.is_torrent_link(u)]
-            torrent_items = self._add_torrents(data, torrent_links)
             if not urls:
-                return torrent_items
+                return self._add_torrents(data, torrent_links)
         from core.utils import validate_url
         good, rejected = [], []
         for u in urls:
@@ -403,6 +439,7 @@ class ApiService:
         folder = data.get("folder")
         if folder is not None and not isinstance(folder, str):
             raise ApiError(400, '"folder" must be text')
+        folder = resolve_folder(folder, self.backend.default_folder())
         extra = {}
         if data.get("sha256") not in (None, ""):
             from core.utils import normalize_sha256
@@ -428,6 +465,8 @@ class ApiService:
         headers = clean_request_headers(data.get("headers"))
         if headers:
             extra["headers"] = headers
+        if torrent_links:                         # everything is checked: only now is anything added
+            torrent_items = self._add_torrents(data, torrent_links)
         ids = self.backend.add_urls(good, folder or None, **extra)
         out = [public_item(i, mgr.get_item(i) or {}) for i in ids]
         for u in rejected:
@@ -446,6 +485,9 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _run(self, method: str) -> None:
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return self._send(411, {"error": "Send a Content-Length; chunked bodies are not accepted"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -502,6 +544,41 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self): self._run("POST")      # noqa: E704,N802
     def do_DELETE(self): self._run("DELETE")  # noqa: E704,N802
+    def do_PUT(self): self._run("PUT")        # noqa: E704,N802
+
+
+class _Server(ThreadingHTTPServer):
+    """One listener per port (Windows would otherwise let a second program share it) and at most 64 live clients."""
+    daemon_threads = True
+    request_queue_size = 32
+    MAX_CLIENTS = 64
+
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(self.MAX_CLIENTS)
+        super().__init__(*args, **kwargs)
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if sys.platform == "win32" and exclusive is not None:
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)             # too many open connections: drop this one
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class ApiServer:
@@ -519,8 +596,7 @@ class ApiServer:
         if self._httpd:
             return self.port
         handler = type("Handler", (_Handler,), {"service": self.service})
-        self._httpd = ThreadingHTTPServer((self.host, self.port), handler)
-        self._httpd.daemon_threads = True
+        self._httpd = _Server((self.host, self.port), handler)
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="mdu-api", daemon=True)
         self._thread.start()
@@ -576,7 +652,8 @@ class ApiClient:
                                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
                                               **({"X-MDU-Client": self.client} if self.client else {})})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # the app is local: no proxy
+            with opener.open(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             try:
@@ -614,6 +691,8 @@ def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
 
 def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
     """One JSON-RPC message in, one response (or None for notifications) out."""
+    if not isinstance(msg, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     method, mid = msg.get("method"), msg.get("id")
     if mid is None:                         # notification (notifications/initialized, ...)
         return None
@@ -628,10 +707,12 @@ def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
     if method == "tools/list":
         return ok({"tools": TOOLS})
     if method == "tools/call":
-        params = msg.get("params") or {}
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
         name, args = params.get("name"), params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS}:
             return err(-32602, f"Unknown tool: {name}")
+        if not isinstance(args, dict):
+            return err(-32602, "arguments must be an object")
         try:
             result = call_tool(api, name, args)
             return ok({"content": [{"type": "text", "text": json.dumps(result, indent=2)}], "isError": False})
@@ -646,6 +727,11 @@ def default_token_path() -> Path:
 
 
 def mcp_main(stdin=None, stdout=None) -> int:
+    for stream in ((sys.stdin, sys.stdout) if stdin is None and stdout is None else ()):
+        try:
+            stream.reconfigure(encoding="utf-8")        # the Windows console default (cp1252) breaks non-Latin titles
+        except (AttributeError, ValueError, OSError):
+            pass
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     token = os.environ.get("MDU_API_TOKEN", "")
     if not token:
@@ -660,7 +746,13 @@ def mcp_main(stdin=None, stdout=None) -> int:
         if not line:
             continue
         try:
-            response = handle_message(json.loads(line), api)
+            incoming = json.loads(line)
+            if isinstance(incoming, list):                  # a JSON-RPC batch
+                replies = [r for r in (handle_message(m, api) for m in incoming) if r is not None]
+                response = replies or ({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
+                                       if not incoming else None)
+            else:
+                response = handle_message(incoming, api)
         except ValueError:
             response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         if response is not None:
@@ -833,7 +925,10 @@ def native_host_main() -> int:
         import msvcrt
         msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
         msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
-    serve(sys.stdin.buffer, sys.stdout.buffer)
+    protocol_in, protocol_out = sys.stdin.buffer, sys.stdout.buffer
+    # stdout carries the protocol: anything else that prints (a library at import time) must not corrupt it.
+    sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w")
+    serve(protocol_in, protocol_out)
     return 0
 
 # ============================================================================
@@ -864,9 +959,32 @@ def extension_id(manifest_key_b64: str) -> str:
     return "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def chromium_extension_ids() -> List[str]:
+    """Every Chromium extension id the host may serve: the one derived from the manifest key (an unpacked copy),
+    plus any listed one per line in ``extension/store_ids.txt`` (a Web Store build, which has no key)."""
+    ids: List[str] = []
+    folder = extension_dir()
+    try:
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("key"):
+            ids.append(extension_id(manifest["key"]))
+    except (OSError, ValueError):
+        pass
+    try:
+        for line in (folder / "store_ids.txt").read_text(encoding="utf-8").splitlines():
+            line = line.strip().lower()
+            if re.fullmatch(r"[a-p]{32}", line) and line not in ids:
+                ids.append(line)
+    except OSError:
+        pass
+    return ids
+
+
 def chromium_extension_id() -> str:
-    manifest = json.loads((extension_dir() / "manifest.json").read_text(encoding="utf-8"))
-    return extension_id(manifest["key"])
+    ids = chromium_extension_ids()
+    if not ids:
+        raise OSError("The extension has no key and no store id, so its browser id is unknown.")
+    return ids[0]
 
 
 def host_command() -> List[str]:
@@ -874,7 +992,10 @@ def host_command() -> List[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "--native-host"]
     main_py = Path(__file__).resolve().parents[1] / "ui" / "main.py"
-    return [sys.executable, str(main_py), "--native-host"]
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and exe.with_name("python.exe").exists():
+        exe = exe.with_name("python.exe")               # pythonw has no stdin/stdout, which the host needs
+    return [str(exe), str(main_py), "--native-host"]
 
 
 def launcher_text(windows: Optional[bool] = None) -> str:
@@ -925,11 +1046,12 @@ def host_status(reg=None) -> Dict[str, bool]:
     return out
 
 
-def host_manifest(launcher: Path, chromium: bool, ext_id: str = "") -> Dict:
+def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
     base = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
             "path": str(launcher), "type": "stdio"}
     if chromium:
-        base["allowed_origins"] = [f"chrome-extension://{ext_id}/"]
+        ids = [ext_id] if isinstance(ext_id, str) else list(ext_id)
+        base["allowed_origins"] = [f"chrome-extension://{i}/" for i in ids if i]
     else:
         base["allowed_extensions"] = [FIREFOX_ID]
     return base
@@ -939,29 +1061,47 @@ def install(data_dir: Path) -> Dict[str, str]:
     """Write the manifests and (on Windows) the registry entries. Returns {browser: manifest path}."""
     data_dir = Path(data_dir)
     launcher = write_launcher(data_dir / "native_host")
-    ext_id = chromium_extension_id()
+    ext_ids = chromium_extension_ids()
     written: Dict[str, str] = {}
-    for browser in CHROMIUM_KEYS:
+    errors: List[str] = []
+    for browser in CHROMIUM_KEYS:               # one browser failing must not stop the others
         firefox = browser == "Firefox"
-        manifest_path = data_dir / "native_host" / f"{HOST_NAME}.{'firefox' if firefox else 'chromium'}.json"
-        manifest_path.write_text(json.dumps(host_manifest(launcher, not firefox, ext_id), indent=2), encoding="utf-8")
-        written[browser] = str(manifest_path)
-        if sys.platform == "win32":
-            import winreg
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CHROMIUM_KEYS[browser] + "\\" + HOST_NAME) as key:
-                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+        if not firefox and not ext_ids:
+            errors.append(f"{browser}: the extension has no key and no store id")
+            continue
+        try:
+            manifest_path = data_dir / "native_host" / f"{HOST_NAME}.{'firefox' if firefox else 'chromium'}.json"
+            manifest_path.write_text(json.dumps(host_manifest(launcher, not firefox, ext_ids), indent=2), encoding="utf-8")
+            if sys.platform == "win32":
+                import winreg
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CHROMIUM_KEYS[browser] + "\\" + HOST_NAME) as key:
+                    winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+            written[browser] = str(manifest_path)
+        except OSError as exc:
+            errors.append(f"{browser}: {exc}")
+    if errors:
+        LOG.warning("Browser integration: %s", "; ".join(errors))
+        if not written:
+            raise OSError("; ".join(errors))
     return written
 
 
-def uninstall() -> None:
-    if sys.platform != "win32":
-        return
-    import winreg
-    for sub in CHROMIUM_KEYS.values():
-        try:
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub + "\\" + HOST_NAME)
-        except OSError:
-            pass
+def uninstall(data_dir: Optional[Path] = None) -> None:
+    """Remove the registry entries and, when ``data_dir`` is given, the manifests and launcher written there."""
+    if sys.platform == "win32":
+        import winreg
+        for sub in CHROMIUM_KEYS.values():
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub + "\\" + HOST_NAME)
+            except OSError:
+                pass
+    if data_dir is not None:
+        folder = Path(data_dir) / "native_host"
+        for name in (f"{HOST_NAME}.chromium.json", f"{HOST_NAME}.firefox.json", "mdu_native_host.cmd", "mdu_native_host.sh"):
+            try:
+                (folder / name).unlink()
+            except OSError:
+                pass
 
 # ============================================================================
 # cli - Command-line interface for headless batch downloads.
@@ -977,6 +1117,26 @@ def _non_negative_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or more (0 = no timeout)")
+    return value
+
+
+def _port(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number")
+    if not 0 <= value <= 65535:
+        raise argparse.ArgumentTypeError("a port is 0-65535")
+    return value
+
+
+def _non_negative_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number")
+    if value < 0 or value != value:
+        raise argparse.ArgumentTypeError("must be 0 or more")
     return value
 
 
@@ -1026,9 +1186,9 @@ def build_parser() -> argparse.ArgumentParser:
             "  python main.py --cli --urls-file urls.txt --profile-id builtin:archive\n"
         ),
     )
-    p.add_argument("--seed-minutes", type=int, default=0, metavar="N",
+    p.add_argument("--seed-minutes", type=_non_negative_int, default=0, metavar="N",
                    help="For torrents: keep seeding for N minutes after the download finishes (default: stop at once)")
-    p.add_argument("--seed-ratio", type=float, default=0.0, metavar="R",
+    p.add_argument("--seed-ratio", type=_non_negative_float, default=0.0, metavar="R",
                    help="For torrents: keep seeding until the share ratio reaches R (combine with --seed-minutes as a cap)")
     p.add_argument("--mirror", action="append", default=[], metavar="URL",
                    help="Alternate address for a single file link; tried in order if the first fails (repeatable)")
@@ -1095,6 +1255,7 @@ def _is_torrent_arg(text: str) -> bool:
 def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
     """Download magnet links / .torrent files and wait. 0 = all finished, 1 = a failure, 3 = timeout."""
     from core import torrent
+    own_hub = hub is None
     hub = hub or torrent.hub()
     try:
         engine = hub.engine()
@@ -1142,7 +1303,8 @@ def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
             if ids:
                 time.sleep(1.0)
     finally:
-        hub.shutdown()
+        if own_hub:
+            hub.shutdown()
     return code
 
 
@@ -1163,6 +1325,7 @@ def cli_main(argv: list) -> int:
         print("mdu: no URLs given (use --url or --urls-file)", file=sys.stderr)
         return 2
     torrent_args = [u for u in urls if _is_torrent_arg(u)]
+    torrent_code = EXIT_OK
     if torrent_args:
         urls = [u for u in urls if u not in torrent_args]
         if args.dry_run:
@@ -1172,17 +1335,18 @@ def cli_main(argv: list) -> int:
             torrent_code = run_torrents_cli(torrent_args, args.folder, args)
             if not urls:
                 return torrent_code
-            if torrent_code not in (EXIT_OK,):
+            if torrent_code != EXIT_OK:
                 print("mdu: continuing with the other links", file=sys.stderr)
         if not urls:
             return EXIT_OK
     from core.utils import validate_url
-    accepted = []
+    accepted, invalid = [], 0
     for url in urls:
         ok, checked = validate_url(url)
         if ok:
             accepted.append(checked)
         else:
+            invalid += 1
             print(f"mdu: skipping invalid URL {url!r}: {checked}", file=sys.stderr)
     if not accepted:
         return 2
@@ -1198,6 +1362,10 @@ def cli_main(argv: list) -> int:
     from core.metalink import MetalinkError, is_metalink_url
     from core.queue_manager import HeadlessCore, build_download_job, build_metalink_jobs
     from core.services import DIRECT_KIND
+    if args.dry_run:                          # nothing is started for a dry run
+        for url in accepted:
+            print(f"would queue: {url}")
+        return 0
     configure_logging()
     core = HeadlessCore()
     panel = core.panel
@@ -1207,14 +1375,11 @@ def cli_main(argv: list) -> int:
     if profile:
         panel.apply_settings(profile.get("settings") or {})
     folder = Path(args.folder or panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
-    if args.dry_run:
-        for url in accepted:
-            print(f"would queue: {url}")
-        return 0
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         print(f"mdu: cannot create folder {folder}: {e}", file=sys.stderr)
+        core.shutdown()
         return 2
 
     failures: list = []
@@ -1252,6 +1417,7 @@ def cli_main(argv: list) -> int:
                                 print(f"queued: {job.url}", file=sys.stderr)
                 except MetalinkError as exc:
                     print(f"error: {url}: {exc}", file=sys.stderr)
+                    failures.append(url)
                 continue
             job = build_download_job(panel, folder, base, retry, url, "CLI", use_site_folder=not args.folder)
             if args.allow_duplicates:
@@ -1271,7 +1437,7 @@ def cli_main(argv: list) -> int:
     core.scheduler.call(queue_all)
     if not queued_ids:
         core.shutdown()
-        return 0
+        return EXIT_FAILED if failures or invalid or torrent_code != EXIT_OK else EXIT_OK
 
     finished = core.run_until_done(float(args.timeout))
     timed_out = []
@@ -1281,7 +1447,10 @@ def cli_main(argv: list) -> int:
         core.scheduler.call(core.manager.cancel_all)
         time.sleep(3)
     core.shutdown()
-    return exit_code(failures, bool(timed_out))
+    code = exit_code(failures, bool(timed_out))
+    if code == EXIT_OK and (torrent_code != EXIT_OK or invalid):
+        code = torrent_code if torrent_code != EXIT_OK else EXIT_FAILED
+    return code
 
 
 def acquire_process_lock(path: Path):
@@ -1298,7 +1467,7 @@ def acquire_process_lock(path: Path):
         else:
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except Exception:                         # a lock held elsewhere (OSError) or anything else: do not leak the handle
         handle.close()
         return None
     return handle
@@ -1308,7 +1477,7 @@ def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
     ap = argparse.ArgumentParser(prog="mdu serve", description="Media Downloader Ultra - headless API server")
-    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--port", type=_port, default=DEFAULT_PORT, help="port to listen on (0-65535)")
     ap.add_argument("--host", default=os.environ.get("MDU_HOST", "127.0.0.1"),
                     help="address to listen on (default 127.0.0.1; 0.0.0.0 for Docker or a LAN)")
     ap.add_argument("--allowed-host", action="append", default=[],
@@ -1318,7 +1487,17 @@ def serve_main(argv: list) -> int:
                     help="default save folder for added links (env MDU_DOWNLOAD_DIR)")
     args = ap.parse_args(argv)
     allowed_hosts = list(args.allowed_host) + [h for h in os.environ.get("MDU_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    from core.base import append_history, configure_logging, load_history
+    allowed_hosts = [h.strip() for h in allowed_hosts]
+    from core.base import APP_DATA_DIR, append_history, configure_logging, load_history
+    token = os.environ.get("MDU_API_TOKEN", "").strip()
+    if token and len(token) < 16:
+        print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
+        return 2
+    # Take the instance lock before anything loads the saved queue: a second server must not resume the same downloads.
+    instance_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
+    if instance_lock is None:
+        print("mdu: another headless server is already running with this data folder", file=sys.stderr)
+        return 3
     from core.queue_manager import HeadlessCore
     from core import services as library
     configure_logging()
@@ -1336,33 +1515,40 @@ def serve_main(argv: list) -> int:
         def last_duplicates(self):
             return list(core.last_duplicates)
 
+        def default_folder(self):
+            return args.download_dir or str(core.default_folder())
+
         def history(self, query, limit):
             rows = library.filter_entries(load_history(), query=query)[-limit:][::-1]
             return [{k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")} for e in rows]
 
-    token = os.environ.get("MDU_API_TOKEN", "").strip()
-    if token and len(token) < 16:
-        print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
-        return 2
     token = token or load_or_create_token(default_token_path())
-    from core.base import APP_DATA_DIR
-    instance_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
-    if instance_lock is None:
-        print("mdu: another headless server is already running with this data folder", file=sys.stderr)
-        core.shutdown()
-        return 3
     server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call, allowed_hosts=allowed_hosts),
                        args.port, args.host)
-    port = server.start()
+    try:
+        port = server.start()
+    except OSError as exc:
+        print(f"mdu: cannot listen on {args.host}:{args.port}: {exc}", file=sys.stderr)
+        core.shutdown()
+        return 1
     print(f"mdu: API and web console on http://{args.host}:{port}/  token file: {default_token_path()}", file=sys.stderr)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("mdu: listening beyond this computer over plain HTTP. Put it behind HTTPS (a reverse proxy) "
               "before exposing it to the internet.", file=sys.stderr)
+    stop = threading.Event()
+
+    def request_stop(*_args):
+        stop.set()
+    import signal
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):       # Docker and systemd stop with SIGTERM
+        if hasattr(signal, name):
+            try:
+                signal.signal(getattr(signal, name), request_stop)
+            except (ValueError, OSError):
+                pass
     try:
-        while True:
-            time.sleep(3600)
-    except KeyboardInterrupt:
-        pass
+        while not stop.wait(1.0):
+            pass
     finally:
         server.stop()
         core.shutdown()
@@ -1372,16 +1558,16 @@ def serve_main(argv: list) -> int:
 if __name__ == "__main__":
     # `python integration.py mcp` runs the MCP server; `python integration.py native-host` the browser host.
     _command = sys.argv[1] if len(sys.argv) > 1 else ""
+    _src = str(Path(__file__).resolve().parent.parent)         # so `core.*` imports resolve when run as a script
+    if _src not in sys.path:
+        sys.path.insert(0, _src)
+    from core import integration as _module                    # one copy of the classes, not a second one as __main__
     if _command == "mcp":
-        sys.exit(mcp_main())
+        sys.exit(_module.mcp_main())
     if _command == "native-host":
-        sys.exit(native_host_main())
-    if _command in ("serve", "cli"):
-        _src = str(Path(__file__).resolve().parent.parent)     # so `core.*` imports resolve when run as a script
-        if _src not in sys.path:
-            sys.path.insert(0, _src)
+        sys.exit(_module.native_host_main())
     if _command == "serve":
-        sys.exit(serve_main(sys.argv[2:]))
+        sys.exit(_module.serve_main(sys.argv[2:]))
     if _command == "cli":
-        sys.exit(cli_main(sys.argv[2:]))
+        sys.exit(_module.cli_main(sys.argv[2:]))
     sys.exit("usage: python integration.py {mcp|native-host|serve|cli}")

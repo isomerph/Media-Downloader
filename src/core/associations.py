@@ -51,6 +51,18 @@ class WinRegistry:
         except OSError:
             return None
 
+    def get_merged(self, path: str, name: str) -> Optional[str]:
+        """Like ``get`` but through HKEY_CLASSES_ROOT, which merges the machine-wide and the per-user handlers.
+        ``path`` is written as under ``Software\\Classes``."""
+        import winreg
+        sub = path[len(CLASSES) + 1:] if path.lower().startswith(CLASSES.lower() + "\\") else path
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, sub) as key:
+                value, _ = winreg.QueryValueEx(key, name)
+                return value if isinstance(value, str) else None
+        except OSError:
+            return None
+
     def delete_value(self, path: str, name: str) -> None:
         import winreg
         try:
@@ -110,6 +122,13 @@ def _icon_path() -> str:
         return ""
 
 
+def _handler(reg, path: str, name: str = "") -> str:
+    """What is registered at ``path`` for any handler of this computer: the merged view when the registry offers it
+    (another program installed for all users is a handler too), otherwise the per-user value."""
+    getter = getattr(reg, "get_merged", None) or reg.get
+    return getter(path, name) or ""
+
+
 def _write_progid(reg, prog_id: str, label: str, command: str, url_protocol: bool) -> None:
     base = f"{CLASSES}\\{prog_id}"
     reg.set(base, "", label)
@@ -144,11 +163,11 @@ def register(reg=None, command: Optional[str] = None, claim_unowned: bool = True
         for _key, _label, kind, name in ASSOCIATIONS:
             if kind == "url":
                 # The URL protocol key is the per-user handler: claim it unless another program's command is there.
-                existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")
+                existing = _handler(reg, f"{CLASSES}\\{name}\\shell\\open\\command")
                 picked = user_choice(reg, kind, name)
                 if (not existing or _is_ours(existing)) and not (picked and picked != PROG_URL):
                     _write_url_protocol(reg, name, command)
-            elif not reg.get(f"{CLASSES}\\{name}", "") and not user_choice(reg, kind, name):
+            elif not _handler(reg, f"{CLASSES}\\{name}") and not user_choice(reg, kind, name):
                 reg.set(f"{CLASSES}\\{name}", "", PROG_TORRENT)
     _notify_shell()
     return status(reg)
@@ -183,7 +202,7 @@ def repair(reg=None, command: Optional[str] = None) -> bool:
     for _key, _label, kind, name in ASSOCIATIONS:
         if kind != "url":
             continue
-        existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")
+        existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")      # only what we wrote ourselves
         if existing and _is_ours(existing) and existing != command:
             _write_url_protocol(reg, name, command)
             changed = True
@@ -239,6 +258,8 @@ def _is_ours(command: Optional[str]) -> bool:
     lowered = command.lower()
     if "mediadownloaderultra" in lowered.replace(" ", ""):
         return True
+    if getattr(sys, "frozen", False) and sys.executable.lower() in lowered:
+        return True                               # a renamed or portable copy of the program
     script = str(Path(__file__).resolve().parents[1] / "ui" / "main.py").lower()
     return script in lowered
 
@@ -248,7 +269,8 @@ def user_choice(reg, kind: str, name: str) -> str:
     Windows 10 and 11 honour this over everything under Software\\Classes."""
     path = (f"{_ASSOC_ROOT}\\UrlAssociations\\{name}\\UserChoice" if kind == "url"
             else f"{_FILEEXTS}\\{name}\\UserChoice")
-    return reg.get(path, "ProgId") or ""
+    # Recent Windows 11 builds keep the pick under UserChoiceLatest as well.
+    return reg.get(path, "ProgId") or reg.get(path + "Latest", "ProgId") or ""
 
 
 def status(reg=None) -> Dict[str, bool]:
@@ -263,9 +285,9 @@ def status(reg=None) -> Dict[str, bool]:
         if chosen:
             out[key] = chosen == (PROG_URL if kind == "url" else PROG_TORRENT)
         elif kind == "url":
-            out[key] = _is_ours(reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", ""))
+            out[key] = _is_ours(_handler(reg, f"{CLASSES}\\{name}\\shell\\open\\command"))
         else:
-            out[key] = reg.get(f"{CLASSES}\\{name}", "") == PROG_TORRENT
+            out[key] = _handler(reg, f"{CLASSES}\\{name}") == PROG_TORRENT
     return out
 
 
@@ -298,6 +320,6 @@ def _notify_shell() -> None:
         return
     try:
         import ctypes
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)   # SHCNE_ASSOCCHANGED
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x3000, None, None)   # SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT: never waits for Explorer
     except (AttributeError, OSError):
         pass
