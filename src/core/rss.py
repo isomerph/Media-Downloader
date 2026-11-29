@@ -239,6 +239,20 @@ def check_due(feeds: List[dict], fetch: Callable[[str], bytes] = fetch_feed,
     return out
 
 
+def forget_items(feed_id: str, item_ids: List[str], path: Optional[Path] = None) -> bool:
+    """Take items out of a feed's seen list (they could not be added), so the next check offers them again."""
+    wanted = {str(i)[:500] for i in item_ids}
+    if not wanted:
+        return False
+    with _lock:
+        feeds = load_feeds(path)
+        for feed in feeds:
+            if feed["id"] == feed_id:
+                feed["seen"] = [i for i in feed["seen"] if i not in wanted]
+                return save_feeds(feeds, path)
+    return False
+
+
 def save_state(checked: List[dict], path: Optional[Path] = None) -> bool:
     """Write back what a check learned (seen items, time, error) without undoing edits made meanwhile."""
     with _lock:                              # one lock across read and write: an edit cannot slip in between

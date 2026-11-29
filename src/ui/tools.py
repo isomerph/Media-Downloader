@@ -62,6 +62,7 @@ from PySide6.QtWidgets import (
 )
 from kit import _animate, ChipGroup, CountUpLabel, ExpressiveDialog, Segmented, Switch, TextField
 from pathlib import Path
+from shiboken6 import isValid as _alive
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest.mock import patch
 from core import base as _core_i18n, base as dc, services as core_workers
@@ -572,7 +573,7 @@ class VideoProcessingDialog(QDialog):
         def done(info) -> None:
             self._probe_pending.discard(key)
             self._probe_cache[key] = info or {}
-            if self._files and self._files[0] == path:
+            if _alive(self) and self._files and self._files[0] == path:
                 self._refresh_estimate()
 
         def failed(_message) -> None:
@@ -740,7 +741,7 @@ class VideoProcessingDialog(QDialog):
             opts.video_codec != "copy",
             opts.quality_mode == "size",
             opts.quality_mode == "bitrate" and opts.bitrate_kbps,
-            opts.quality_mode == "crf" and opts.crf != 23,
+            opts.quality_mode == "crf" and opts.crf != 23 and opts.video_codec != "copy",
             bool(opts.target_width),
             bool(opts.target_height),
             bool(opts.target_fps),
@@ -931,7 +932,7 @@ class VideoProcessingDialog(QDialog):
             )
             self._finish_batch(canceled=True)
             return
-        if result["ok"]:
+        if result.get("ok"):
             self._success_count += 1
             outputs = result.get("outputs") or [result.get("output_path")]
             if len(outputs) == 1:
@@ -953,7 +954,7 @@ class VideoProcessingDialog(QDialog):
             self._append_log(
                 tr("Failed: {name} - {error}", "VideoProcessing").format(
                     name=Path(self._current_files[self._current_index]).name,
-                    error=result["error"],
+                    error=result.get("error") or "unknown error",
                 )
             )
         self._current_index += 1
@@ -1472,11 +1473,11 @@ class AudioProcessingDialog(QDialog):
             )
             self._finish_batch(canceled=True)
             return
-        if result["ok"]:
+        if result.get("ok"):
             self._success_count += 1
             self._append_log(
                 tr("Done: {path}", "AudioProcessing").format(
-                    path=result["output_path"],
+                    path=result.get("output_path", ""),
                 )
             )
         else:
@@ -1484,7 +1485,7 @@ class AudioProcessingDialog(QDialog):
             self._append_log(
                 tr("Failed: {name} - {error}", "AudioProcessing").format(
                     name=Path(self._current_files[self._current_index]).name,
-                    error=result["error"],
+                    error=result.get("error") or "unknown error",
                 )
             )
         self._current_index += 1
@@ -1582,7 +1583,7 @@ class _MediaFileDialog(QDialog):
     def _current(self, request_id: int, handler):
         """Wrap `handler` so it only runs if `request_id` is still the latest."""
         def call(value):
-            if request_id == self._request_id:
+            if _alive(self) and request_id == self._request_id:
                 handler(value)
         return call
 
@@ -1727,8 +1728,9 @@ class MediaInspectorDialog(_MediaFileDialog):
         except OSError as error:
             QMessageBox.critical(self, tr("Export media report", "MediaTools"), str(error))
             return
-        self.output.setPlainText(
-            tr("Media report exported to:\n{path}", "MediaTools").format(path=destination)
+        QMessageBox.information(
+            self, tr("Export media report", "MediaTools"),
+            tr("Media report exported to:\n{path}", "MediaTools").format(path=destination),
         )
 
     def _format_result(self, data: dict) -> str:
@@ -1849,7 +1851,7 @@ class DuplicateFilesDialog(QDialog):
         scan_id = self._scan_id
 
         def only_latest(handler):
-            return lambda value: handler(value) if scan_id == self._scan_id else None
+            return lambda value: handler(value) if _alive(self) and scan_id == self._scan_id else None
 
         # M40: a new scan (or closing the dialog) cancels the one still running.
         previous = getattr(self, "_scan_abort", None)
@@ -2052,12 +2054,16 @@ class MetadataEditorDialog(QDialog):
         )
 
     def _source_metadata_loaded(self, path: str, data: dict) -> None:
+        if not _alive(self):
+            return
         if os.path.abspath(self.source_edit.text().strip()) != os.path.abspath(path):
             return
         self._source_tags = extract_standard_metadata(data)
         self._refresh_metadata_preview()
 
     def _source_metadata_failed(self, path: str, message: str) -> None:
+        if not _alive(self):
+            return
         if os.path.abspath(self.source_edit.text().strip()) == os.path.abspath(path):
             self.metadata_preview.setPlainText(
                 tr("Could not read source metadata: {error}", "MediaTools").format(error=message)
@@ -2265,10 +2271,14 @@ class MetadataEditorDialog(QDialog):
             )
 
     def _save_complete(self, path: str) -> None:
+        if not _alive(self):
+            return
         self.save_button.setEnabled(True)
         self.status_label.setText(tr("Metadata copy written: {path}", "MediaTools").format(path=path))
 
     def _save_batch_complete(self, results: list) -> None:
+        if not _alive(self):
+            return
         self.save_button.setEnabled(True)
         counts = {status: sum(item["status"] == status for item in results) for status in ("written", "skipped", "failed")}
         lines = [
@@ -2283,6 +2293,8 @@ class MetadataEditorDialog(QDialog):
         self.status_label.setText("\n".join(lines))
 
     def _save_failed(self, message: str) -> None:
+        if not _alive(self):
+            return
         self.save_button.setEnabled(True)
         self.status_label.setText(tr("Metadata write failed: {error}", "MediaTools").format(error=message))
 

@@ -3,6 +3,7 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 import json
+import time
 import kit as ui_kit
 import kit as icons
 from PySide6.QtCore import (
@@ -716,7 +717,7 @@ class OptionsPanel(QGroupBox):
             )
         )
         grid.addWidget(self.stall_timeout_spin, row, 1)
-        grid.addWidget(_muted(tr("60-600 s", "OptionsPanel")), row, 2, 1, 2)
+        grid.addWidget(_muted(tr("30-600 s", "OptionsPanel")), row, 2, 1, 2)
         row += 1
 
         self.retry_network_check = QCheckBox(tr("Network", "OptionsPanel"))
@@ -808,7 +809,8 @@ class OptionsPanel(QGroupBox):
             signal = control.valueChanged if isinstance(control, QSpinBox) else (
                 control.textChanged if isinstance(control, QLineEdit) else control.toggled
             )
-            signal.connect(lambda *_args: self.retry_policy_changed.emit(self.retry_policy()))
+            signal.connect(lambda *_args: None if getattr(self, "_loading_settings", False)
+                           else self.retry_policy_changed.emit(self.retry_policy()))
 
         # -- aria2c external downloader ---------------------------------
         add_category(tr("Extras", "OptionsPanel"))
@@ -1133,7 +1135,7 @@ class OptionsPanel(QGroupBox):
 
     def _browse_cookie_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, "Choose cookies file", "", "Cookies (Netscape format) (*.txt);;All files (*)"
+            self, tr("Choose cookies file", "OptionsPanel"), "", "Cookies (Netscape format) (*.txt);;All files (*)"
         )
         if path:
             self.cookie_file_edit.setText(path)
@@ -1167,14 +1169,14 @@ class OptionsPanel(QGroupBox):
                         "proxy": proxy,
                         "quiet": True,
                         "no_warnings": True,
-                        "skip_download": True,
-                        "extract_flat": True,
+                        "socket_timeout": 8,
                     }) as ydl:
-                        ydl.extract_info(
-                            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-                            download=False,
-                        )
-                    return True, "SOCKS proxy reachable"
+                        # The same neutral page as the HTTP test: a site's own rules (bot checks, region
+                        # blocks) must not make a working proxy look broken.
+                        response = ydl.urlopen("https://connectivitycheck.gstatic.com/generate_204")
+                        status = getattr(response, "status", 200)
+                        response.close()
+                    return status < 500, f"SOCKS proxy reachable (HTTP {status})"
                 # HTTP/HTTPS proxy - plain urllib, matching the app's
                 # own proxy plumbing elsewhere.
                 import urllib.request
@@ -1249,7 +1251,7 @@ class OptionsPanel(QGroupBox):
         current_id = self.cookie_profile_id()
         self.cookie_profile_combo.blockSignals(True)
         self.cookie_profile_combo.clear()
-        self.cookie_profile_combo.addItem("(None - use quick pick below)", "")
+        self.cookie_profile_combo.addItem(tr("(None - use quick pick below)", "OptionsPanel"), "")
         for profile in load_cookie_profiles():
             self.cookie_profile_combo.addItem(profile.get("name", "Unnamed"), profile.get("id", ""))
         idx = self.cookie_profile_combo.findData(current_id)
@@ -1541,6 +1543,16 @@ class OptionsPanel(QGroupBox):
     # ------------------------------------------------------------------
 
     def apply_settings(self, s: dict) -> None:
+        """Load a settings dict into the widgets. The retry controls each emit retry_policy_changed;
+        that is held back while loading and sent once at the end."""
+        self._loading_settings = True
+        try:
+            self._apply_settings_inner(s)
+        finally:
+            self._loading_settings = False
+        self.retry_policy_changed.emit(self.retry_policy())
+
+    def _apply_settings_inner(self, s: dict) -> None:
         self.video_radio.setChecked(s.get("media_type", "video") == "video")
         self.audio_radio.setChecked(s.get("media_type", "video") == "audio")
         self.preferred_quality_combo.setCurrentText(s.get("preferred_quality", "Best"))
@@ -1615,13 +1627,6 @@ class OptionsPanel(QGroupBox):
         self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
         self.retry_delay_spin.setValue(s.get("retry_delay_seconds", 5))
         self.stall_timeout_spin.setValue(int(s.get("stall_timeout_seconds", 90) or 90))
-        self.min_request_interval_spin.setValue(
-            int(s.get("min_request_interval_ms", 0) or 0)
-        )
-        self.max_request_interval_spin.setValue(
-            int(s.get("max_request_interval_ms", 0) or 0)
-        )
-        # PART 2: per-site request pacing.
         self.min_request_interval_spin.setValue(
             int(s.get("min_request_interval_ms", 0) or 0)
         )
@@ -1815,7 +1820,8 @@ class ThumbnailCache(QObject):
         super().__init__(parent)
         self._proxy = proxy
         self._items: "OrderedDict[str, QPixmap]" = OrderedDict()
-        self._failed = set()
+        self._failed: dict = {}                      # url -> when it failed; retried after a minute
+        self._scaled: dict = {}
         self._active = set()
         self._queue: List[str] = []
         self._runner = runner or _run_background
@@ -1832,13 +1838,32 @@ class ThumbnailCache(QObject):
             self._items.move_to_end(url)
         return pixmap
 
+    def scaled(self, url: Optional[str], width: int, height: int) -> Optional[QPixmap]:
+        """The cached picture scaled to fill width x height, scaled once and reused on every repaint."""
+        pixmap = self._items.get(url) if url else None
+        if pixmap is None or pixmap.isNull():
+            return None
+        key = (url, width, height)
+        result = self._scaled.get(key)
+        if result is None:
+            result = pixmap.scaled(width, height, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            self._scaled[key] = result
+            while len(self._scaled) > self.MAX_ITEMS:
+                self._scaled.pop(next(iter(self._scaled)))
+        return result
+
     def request(self, url: Optional[str]) -> Optional[QPixmap]:
         if not url or self._closed:
             return None
         pixmap = self.get(url)
         if pixmap is not None:
             return pixmap
-        if url in self._failed or url in self._active or url in self._queue:
+        failed_at = self._failed.get(url)
+        if failed_at is not None:
+            if time.monotonic() - failed_at < 60.0:
+                return None
+            del self._failed[url]
+        if url in self._active or url in self._queue:
             return None
         self._queue.append(url)
         # Newest request first: the rows on screen matter more than rows scrolled past.
@@ -1862,11 +1887,13 @@ class ThumbnailCache(QObject):
         pixmap = QPixmap()
         if data and pixmap.loadFromData(data):
             self._items[url] = pixmap
+            for key in [k for k in self._scaled if k[0] == url]:
+                del self._scaled[key]                 # a new picture for this address
             while len(self._items) > self.MAX_ITEMS:
                 self._items.popitem(last=False)
             self.updated.emit(url)
         else:
-            self._failed.add(url)
+            self._failed[url] = time.monotonic()
         self._pump()
 
 
@@ -2023,8 +2050,10 @@ class EntryDelegate(QStyledItemDelegate):
         current = bool(option.state & QStyle.State_HasFocus) and bool(option.state & QStyle.State_Selected)
         failed = ps.entry_failed(entry)
 
+        thumb_url = None
         try:
-            pixmap = self.cache.request(ps.entry_thumbnail_url(entry)) if self.cache is not None else None
+            thumb_url = ps.entry_thumbnail_url(entry)
+            pixmap = self.cache.request(thumb_url) if self.cache is not None else None
         except Exception:
             pixmap = None
 
@@ -2069,10 +2098,7 @@ class EntryDelegate(QStyledItemDelegate):
         if pixmap is not None and not pixmap.isNull():
             painter.save()
             painter.setClipPath(clip)
-            scaled = pixmap.scaled(
-                int(thumb.width()), int(thumb.height()),
-                Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation,
-            )
+            scaled = self.cache.scaled(thumb_url, int(thumb.width()), int(thumb.height())) or pixmap
             painter.drawPixmap(
                 int(thumb.left() + (thumb.width() - scaled.width()) / 2),
                 int(thumb.top() + (thumb.height() - scaled.height()) / 2), scaled,
@@ -2205,6 +2231,7 @@ class PlaylistPicker(ExpressiveDialog):
         self._previous_tab = "videos"
         self._choice: dict = {}
         self._filters_ok = True
+        self._finished = False                # set once the dialog is accepted or rejected
 
         self.cache = thumbnail_cache or ThumbnailCache(proxy, self)
         self.cache.updated.connect(lambda _u: self.list_view.viewport().update())
@@ -2529,10 +2556,12 @@ class PlaylistPicker(ExpressiveDialog):
             self.error_label.setText(str(error))
             self.error_label.setVisible(True)
             return
+        self._finished = True
         self.cache.close()
         self.accept()
 
     def reject(self) -> None:  # noqa: D401
+        self._finished = True
         self.cache.close()
         super().reject()
 
@@ -2548,6 +2577,8 @@ class PlaylistPicker(ExpressiveDialog):
         tab_url = build_channel_tab_url(self._channel_url, tab_id)
 
         def revert(message: str) -> None:
+            if self._finished:
+                return
             self._set_loading(False)
             QMessageBox.warning(self, _tr_dialogs("Channel tab load failed"), message or _tr_dialogs("Unknown error"))
             self._current_tab = self._previous_tab
@@ -2555,6 +2586,8 @@ class PlaylistPicker(ExpressiveDialog):
                 self.channel_tabs.setValue(self._previous_tab, emit=False)
 
         def on_done(result) -> None:
+            if self._finished:
+                return
             if not result.get("valid"):
                 revert(result.get("error") or "")
                 return
@@ -2575,6 +2608,7 @@ class PlaylistPicker(ExpressiveDialog):
 
     def _apply_new_entries(self, entries: list) -> None:
         self.model.set_entries(entries)
+        self.list_view._anchor = -1             # the old anchor row is a different video now
         self._on_filters_changed()
         self.subtitle.setText(f"{self.playlist_title}  ·  " + tr("{n} videos", "Dialogs").format(n=len(entries)))
         self.total_entries = len(entries)
@@ -2768,7 +2802,7 @@ class VideoTabWidget(QWidget):
     # ------------------------------------------------------------------
 
     def set_checking(self) -> None:
-        self.info_text.setPlainText("Checking link...")
+        self.info_text.setPlainText(tr("Checking link...", "VideoTab"))
 
     def set_result(self, result: dict) -> None:
         self.check_result = result
@@ -3049,7 +3083,7 @@ class VideoTabWidget(QWidget):
                 info = self.video_format_map.get(self.quality_combo.currentText())
                 if info is None:
                     return None
-                size = info.get("filesize") or 0
+                size = info.get("filesize") or info.get("filesize_approx") or 0
                 if info.get("needs_audio"):
                     best_audio = max(
                         (f.get("filesize") or f.get("filesize_approx") or 0
@@ -3076,11 +3110,28 @@ class VideoTabWidget(QWidget):
         if not self.check_result or not self.check_result.get("valid"):
             return
         size = self.estimate_size_bytes(media_type, advanced_formats)
-        self.size_label.setText(f"Estimated size: {format_size(size)}")
+        self.size_label.setText(tr("Estimated size: {size}", "VideoTab").format(size=format_size(size)))
 
 # ============================================================================
 # link_info_dialog - Link Info dialog: a read-only technical breakdown of a checked link.
 # ============================================================================
+
+
+def _hertz(value) -> str:
+    try:
+        number = int(float(value))
+    except (TypeError, ValueError):
+        return "\u2014"
+    return f"{number} Hz" if number > 0 else "\u2014"
+
+
+def _kbps(value) -> str:
+    """'128 kbps' for a number or numeric text, an em dash for anything else."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "\u2014"
+    return f"{number:.0f} kbps" if number > 0 else "\u2014"
 
 
 class LinkInfoDialog(QDialog):
@@ -3192,7 +3243,7 @@ class LinkInfoDialog(QDialog):
                 "video_audio": tr("Video+Audio", "LinkInfoDialog"),
                 "video": tr("Video only", "LinkInfoDialog"),
                 "audio": tr("Audio only", "LinkInfoDialog"),
-            }[row["type"]]
+            }.get(row["type"], str(row["type"]))
             values = [
                 row["format_id"],
                 type_label,
@@ -3286,8 +3337,8 @@ class LinkInfoDialog(QDialog):
             values = [
                 fmt.get("format_id", ""),
                 codec_label,
-                f"{abr:.0f} kbps" if abr else "—",
-                f"{int(sample_rate)} Hz" if sample_rate else "—",
+                _kbps(abr),
+                _hertz(sample_rate),
                 str(channels) if channels else "—",
                 format_size(filesize) if filesize else "—",
             ]
@@ -3427,7 +3478,7 @@ class LinkInfoDialog(QDialog):
             for row in self._rows:
                 cell_rows.append([
                     row["format_id"],
-                    {"video_audio": "V+A", "video": "V", "audio": "A"}[row["type"]],
+                    {"video_audio": "V+A", "video": "V", "audio": "A"}.get(row["type"], str(row["type"])),
                     row["resolution"], row["fps_label"], row["vcodec"],
                     row["acodec"], row["bitrate_label"], row["size"],
                     row["container"],
@@ -3450,8 +3501,7 @@ class LinkInfoDialog(QDialog):
             lines.append("")
             lines.append("Audio streams:")
             for fmt in audio_formats:
-                abr = fmt.get("abr")
-                abr_text = f"{abr:.0f} kbps" if abr else "—"
+                abr_text = _kbps(fmt.get("abr"))
                 lines.append(
                     f"  {fmt.get('format_id','')}  {fmt.get('acodec','')}  {abr_text}"
                 )

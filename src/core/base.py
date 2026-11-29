@@ -2058,9 +2058,17 @@ def _fsync_dir(directory: Path) -> None:
             pass
 
 
+_WRITE_LOCK = threading.RLock()       # the autosave timer and the UI thread must not share one temp file
+
+
 def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
+    with _WRITE_LOCK:
+        return _atomic_write_json_locked(path, data, indent=indent)
+
+
+def _atomic_write_json_locked(path: Path, data: Any, *, indent: int = 2) -> bool:
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     bak = path.with_name(path.name + ".bak")
 
     # Item 55: portable mode points every state file at
@@ -2280,6 +2288,15 @@ def _init_connection(conn: "sqlite3.Connection", write: bool) -> None:
         conn.execute("BEGIN IMMEDIATE")
 
 
+def _restrict_db_files(path: Path) -> None:
+    """Best effort: the database holds URLs, titles and file paths, so keep it (and its WAL files) owner-only."""
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.chmod(str(path) + suffix, 0o600)
+        except OSError:
+            pass
+
+
 def open_db(write: bool = False) -> "sqlite3.Connection":
     """A short-lived connection in autocommit mode: WAL, a busy timeout, the schema ensured.
 
@@ -2295,6 +2312,7 @@ def open_db(write: bool = False) -> "sqlite3.Connection":
         conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
         try:
             _init_connection(conn, write)
+            _restrict_db_files(path)
             return conn
         except sqlite3.OperationalError as exc:
             conn.close()
@@ -2391,7 +2409,16 @@ def rebuild_database() -> dict:
             "detail": f"Rebuilt: kept {len(history_rows)} history row(s); damaged file saved as {backup.name}"}
 
 
-def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
+def _finish_legacy_moves(moves: list) -> None:
+    """Keep the imported JSON files as ``.migrated`` - only after the import has been committed."""
+    for src in moves:
+        try:
+            os.replace(src, str(src) + ".migrated")
+        except OSError:
+            pass
+
+
+def _import_legacy_json(conn, json_path: Path, key: str, moves: Optional[list] = None) -> Any:
     """First run after the upgrade (inside a write session): read the old JSON file once, keep it as ``.migrated``."""
     if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():
         return None
@@ -2401,11 +2428,8 @@ def _import_legacy_json(conn, json_path: Path, key: str) -> Any:
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         data = None
     conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", (key, "1"))
-    if data is not None:
-        try:
-            os.replace(json_path, str(json_path) + ".migrated")
-        except OSError:
-            pass
+    if data is not None and moves is not None:
+        moves.append(json_path)           # renamed by the caller once the transaction has committed
     return data
 
 
@@ -2478,8 +2502,8 @@ def _history_row(entry: dict) -> tuple:
             str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
 
 
-def _import_history_legacy(conn) -> None:
-    legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported")
+def _import_history_legacy(conn, moves: Optional[list] = None) -> None:
+    legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported", moves)
     if isinstance(legacy, list):
         conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
                          [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
@@ -2488,8 +2512,10 @@ def _import_history_legacy(conn) -> None:
 def load_history() -> list:
     try:
         if not _flag_set("history_imported"):
+            moves: list = []
             with db_session(True) as conn:
-                _import_history_legacy(conn)
+                _import_history_legacy(conn, moves)
+            _finish_legacy_moves(moves)
         with db_session() as conn:
             rows = conn.execute("SELECT data FROM history ORDER BY seq").fetchall()
     except sqlite3.Error:
@@ -2523,10 +2549,12 @@ def save_history(history: list) -> bool:
 def append_history(entry: dict) -> bool:
     """Add one finished download without rewriting the rest (used by the headless server)."""
     try:
+        moves: list = []
         with db_session(True) as conn:
-            _import_history_legacy(conn)
+            _import_history_legacy(conn, moves)
             conn.execute("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", _history_row(entry))
             conn.execute("DELETE FROM history WHERE seq <= (SELECT MAX(seq) FROM history) - ?", (HISTORY_LIMIT_ROWS,))
+        _finish_legacy_moves(moves)
         return True
     except sqlite3.Error:
         LOG.exception("could not append history")
@@ -2553,7 +2581,8 @@ def load_url_rules() -> dict:
         if not isinstance(data, dict):
             return {"allowlist": [], "blocklist": []}
         return {
-            name: sorted({value.strip().lower() for value in data.get(name, []) if isinstance(value, str) and value.strip()})
+            name: sorted({value.strip().lower() for value in (data.get(name) if isinstance(data.get(name), list) else [])
+                    if isinstance(value, str) and value.strip()})
             for name in ("allowlist", "blocklist")
         }
     except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -2562,7 +2591,8 @@ def load_url_rules() -> dict:
 
 def save_url_rules(rules: dict) -> bool:
     clean = {
-        name: sorted({value.strip().lower() for value in rules.get(name, []) if isinstance(value, str) and value.strip()})
+        name: sorted({value.strip().lower() for value in (rules.get(name) if isinstance(rules.get(name), (list, set, tuple)) else [])
+                if isinstance(value, str) and value.strip()})
         for name in ("allowlist", "blocklist")
     }
     return _atomic_write_json(URL_RULES_PATH, clean)
@@ -2801,7 +2831,7 @@ def migrate_queue_state(state: dict) -> dict:
             "folder": item.get("folder"),
             "group_id": item.get("group_id"),
             "group_title": item.get("group_title") if isinstance(item.get("group_title"), str) else "",
-            "priority": item.get("priority", "Normal"),
+            "priority": item.get("priority") if item.get("priority") in PRIORITY_LEVELS else "Normal",
             "queue": normalize_queue_name(item.get("queue")),
             "video_id": item.get("video_id") if isinstance(item.get("video_id"), str) else None,
             "download_settings": _scrub_download_settings(item.get("download_settings")),
@@ -2838,10 +2868,12 @@ def _store_queue_state(state: dict) -> bool:
 def load_queue_state() -> Optional[dict]:
     try:
         if not _flag_set("queue_state_imported"):
+            moves: list = []
             with db_session(True) as conn:
-                legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported")
+                legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported", moves)
                 if isinstance(legacy, dict):
                     conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),))
+            _finish_legacy_moves(moves)
         with db_session() as conn:
             row = conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()
         state = json.loads(row[0]) if row else None
@@ -3038,6 +3070,7 @@ def _normalize_stats(raw: Any) -> dict:
             result[key] = {
                 str(k): int(v) for k, v in value.items()
                 if isinstance(v, (int, float)) and not isinstance(v, bool)
+                and (isinstance(v, int) or math.isfinite(v))
             }
     history = raw.get("history")
     if isinstance(history, list):
@@ -3116,9 +3149,10 @@ def backup_config() -> bool:
     try:
         if not CONFIG_PATH.exists():
             return False
-        tmp = CONFIG_BACKUP_PATH.with_name(CONFIG_BACKUP_PATH.name + ".tmp")
-        shutil.copy2(CONFIG_PATH, tmp)
-        os.replace(tmp, CONFIG_BACKUP_PATH)
+        tmp = CONFIG_BACKUP_PATH.with_name(f"{CONFIG_BACKUP_PATH.name}.{os.getpid()}.tmp")
+        with _WRITE_LOCK:
+            shutil.copy2(CONFIG_PATH, tmp)
+            os.replace(tmp, CONFIG_BACKUP_PATH)
         _fsync_dir(CONFIG_BACKUP_PATH.parent)
         return True
     except OSError:
@@ -3140,9 +3174,10 @@ def restore_config_backup() -> bool:
     try:
         if not CONFIG_BACKUP_PATH.exists():
             return False
-        tmp = CONFIG_PATH.with_name(CONFIG_PATH.name + ".tmp")
-        shutil.copy2(CONFIG_BACKUP_PATH, tmp)
-        os.replace(tmp, CONFIG_PATH)
+        tmp = CONFIG_PATH.with_name(f"{CONFIG_PATH.name}.{os.getpid()}.tmp")
+        with _WRITE_LOCK:
+            shutil.copy2(CONFIG_BACKUP_PATH, tmp)
+            os.replace(tmp, CONFIG_PATH)
         _fsync_dir(CONFIG_PATH.parent)
         return True
     except OSError:

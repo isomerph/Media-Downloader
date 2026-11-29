@@ -1662,12 +1662,33 @@ def upgrade_old_defaults(raw: dict) -> dict:
     return out
 
 
+_SEALED = "enc:"
+
+
+def _seal_password(settings: dict) -> dict:
+    """The proxy password is stored protected (Windows data protection), like the saved site logins."""
+    out = dict(settings)
+    if out.get("proxy_password"):
+        from core.logins import protect_password
+        out["proxy_password"] = _SEALED + protect_password(out["proxy_password"])      # may raise: then nothing is saved
+    return out
+
+
+def _open_password(raw: dict) -> dict:
+    out = dict(raw)
+    value = out.get("proxy_password")
+    if isinstance(value, str) and value.startswith(_SEALED):
+        from core.logins import reveal_password
+        out["proxy_password"] = reveal_password(value[len(_SEALED):])
+    return out
+
+
 def load_saved_settings() -> dict:
     try:
         from core.base import db_session
         with db_session() as conn:
             row = conn.execute("SELECT value FROM kv WHERE key='torrent_settings'").fetchone()
-        return normalize_settings(upgrade_old_defaults(json.loads(row[0]))) if row else normalize_settings({})
+        return normalize_settings(upgrade_old_defaults(_open_password(json.loads(row[0])))) if row else normalize_settings({})
     except Exception:  # noqa: BLE001 - no database yet, or damaged: start from the defaults
         return normalize_settings({})
 
@@ -1677,7 +1698,7 @@ def save_settings_to_db(settings: dict) -> bool:
         from core.base import db_session
         with db_session(True) as conn:
             conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('torrent_settings', ?)",
-                         (json.dumps(normalize_settings(settings)),))
+                         (json.dumps(_seal_password(normalize_settings(settings))),))
         return True
     except Exception:  # noqa: BLE001
         return False

@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -745,12 +746,22 @@ class Result:
     connections_used: int
 
 
+_INVISIBLE_RE = re.compile("[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+
+
 def safe_filename(name: str, default: str = "download") -> str:
     name = unquote(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _INVISIBLE_RE.sub("", name)             # direction overrides and zero-width marks can fake an extension
     name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip(" .")
     if not name or name.split(".")[0].lower() in _RESERVED:
         return default if not name else "_" + name
-    return name[:200]
+    if len(name) > 200:                              # shorten the stem, never the extension
+        stem, dot, ext = name.rpartition(".")
+        if dot and 0 < len(ext) <= 20:
+            name = stem[:200 - len(ext) - 1].rstrip(" .") + "." + ext
+        else:
+            name = name[:200]
+    return name
 
 
 def filename_from_headers(content_disposition: str, url: str) -> str:
@@ -765,7 +776,7 @@ def filename_from_headers(content_disposition: str, url: str) -> str:
             except LookupError:
                 fname = unquote(m.group(2))
         if fname:
-            return safe_filename(fname)
+            return safe_filename(fname.replace("%", "%25"))      # already decoded: keep a literal %41
     return safe_filename(urlparse(url).path)
 
 
@@ -988,6 +999,10 @@ class DirectDownloader:
                     if isinstance(exc, DownloadError) and not isinstance(exc, _Retry):
                         self._fail(exc)
                         return
+                    if isinstance(exc, ssl.SSLCertVerificationError) or \
+                            isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                        self._fail(DownloadError(f"The site's security certificate was refused: {exc}"))
+                        return
                     if self.patience > 0 and self._is_network_trouble(exc):
                         # Offline is not a failed attempt: keep trying with a growing pause until the patience runs out.
                         now = time.monotonic()
@@ -1094,8 +1109,11 @@ class DirectDownloader:
                     pos = seg.pos
                 if n <= 0:
                     return
-                fh.seek(pos)
-                fh.write(data[:n])
+                try:
+                    fh.seek(pos)
+                    fh.write(data[:n])
+                except OSError as exc:
+                    raise DownloadError(f"Could not write to the disk: {exc}. Check the free space and the folder.") from exc
                 with self._lock:
                     n = min(n, max(0, seg.end - seg.pos))      # the tail may have been handed to another connection
                     seg.pos += n
@@ -1165,13 +1183,16 @@ class DirectDownloader:
             raise self._error
         size = part.stat().st_size
         if probe.size is not None and size != probe.size:
+            part.unlink(missing_ok=True)                 # otherwise the saved state says "complete" and every retry fails the same way
+            state_path.unlink(missing_ok=True)
             raise DownloadError(f"Size mismatch: got {size} bytes, expected {probe.size}")
         digest = self._sha256(part)
-        if self.expected_sha256 and digest != self.expected_sha256:
+        if self.expected_sha256 and digest != self.expected_sha256.strip().lower():
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
-        algo, _, wanted = self.expected_hash.partition(":")
+        algo, _, wanted = self.expected_hash.strip().lower().partition(":")
+        wanted = wanted.strip()
         if wanted and algo in ("sha1", "sha384", "sha512", "md5") and self._digest(part, algo) != wanted:
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
@@ -1341,7 +1362,7 @@ class DirectWorker:
         speed = d.get("speed") or 0.0
         self._peak = max(self._peak, speed)
         elapsed = max(0.0, now - self._started)
-        pct = (done / total * 100) if total else 0
+        pct = min(100.0, done / total * 100) if total else 0
         self.signals.metrics.emit(self.item_id, {
             "average_speed": done / elapsed if elapsed > 0 and done else None,
             "peak_speed": self._peak or None,
@@ -1403,9 +1424,10 @@ class DirectWorker:
                     break
                 except Cancelled:
                     raise                      # Cancel or Pause is for the whole job, never "try the next mirror"
-                except (DownloadError, OSError, ValueError):
+                except (DownloadError, OSError, ValueError) as failure:
                     if position == len(candidates) - 1:
                         raise  # every address failed: report the last error
+                    LOG.info("Address %d of %d failed (%s); trying the next one", position + 1, len(candidates), failure)
         except Cancelled:
             if self.pause_flag_getter() and not self.cancel_event.is_set():
                 self.signals.paused.emit(self.item_id)
@@ -1790,6 +1812,16 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
         if audio_pp:
             options["postprocessors"] = [audio_pp]
 
+    # Cutting comes before every embed step (yt-dlp runs it in this order too); cutting afterwards
+    # re-writes the file and can lose the cover image, subtitles and chapters.
+    if panel.sponsorblock_enabled():
+        categories = panel.sponsorblock_categories()
+        options["sponsorblock_remove"] = set(categories)
+        options.setdefault("postprocessors", []).extend([
+            {"key": "SponsorBlock", "categories": set(categories), "when": "after_filter"},
+            {"key": "ModifyChapters", "remove_sponsor_segments": set(categories)},
+        ])
+
     if panel.download_subs() and panel.sub_langs_entered():
         langs = panel.sub_langs()
         options["writesubtitles"] = True
@@ -1892,14 +1924,6 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
         options.setdefault("postprocessors", []).append({
             "key": "EmbedThumbnail",
         })
-
-    if panel.sponsorblock_enabled():
-        categories = panel.sponsorblock_categories()
-        options["sponsorblock_remove"] = set(categories)
-        options.setdefault("postprocessors", []).extend([
-            {"key": "SponsorBlock", "categories": set(categories), "when": "after_filter"},
-            {"key": "ModifyChapters", "remove_sponsor_segments": set(categories)},
-        ])
 
     if panel.clip_enabled():
         from core.utils import parse_clip_time
@@ -2061,7 +2085,7 @@ def entry_datetime(entry: dict) -> Optional[datetime]:
     return None
 
 
-_SIZE_RE = re.compile(r"^\s*([\d.]+)\s*(B|KB|MB|GB|TB)\s*$", re.IGNORECASE)
+_SIZE_RE = re.compile(r"^\s*([\d.,]+)\s*(B|KB|MB|GB|TB)\s*$", re.IGNORECASE)
 
 
 def parse_size_text(text) -> int:
@@ -2070,7 +2094,10 @@ def parse_size_text(text) -> int:
         return 0
     units = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
     try:
-        return int(float(match.group(1)) * units[match.group(2).upper()])
+        number = match.group(1)
+        if "," in number:                      # "1,5" is a decimal comma, "1,234.5" has thousands commas
+            number = number.replace(",", "") if "." in number else number.replace(",", ".")
+        return int(float(number) * units[match.group(2).upper()])
     except (ValueError, KeyError):
         return 0
 
@@ -2308,12 +2335,26 @@ def _export_rows(entries: Iterable[dict]) -> List[dict]:
     return rows
 
 
+def _write_text_atomic(path: str, text: str) -> None:
+    """Write to a temp file next to the target and rename, so a failed write leaves no half file."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def export_history_json(entries: Iterable[dict], path: str) -> int:
     rows = _export_rows(entries)
     payload = {"format": EXPORT_FORMAT, "version": EXPORT_VERSION,
                "exported_at": time.strftime("%Y-%m-%d %H:%M"), "entries": rows}
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    _write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2))
     return len(rows)
 
 
@@ -2347,8 +2388,7 @@ def export_history_html(entries: Iterable[dict], path: str, title: str = "Downlo
         "<th>Status</th><th>Tags</th><th>Link</th></tr></thead><tbody>"
         + "".join(body) + "</tbody></table></body></html>"
     )
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(document)
+    _write_text_atomic(path, document)
     return len(rows)
 
 
@@ -2540,7 +2580,10 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
             aborted = True
             break
         if progress:
-            progress(index, len(media), path)
+            try:
+                progress(index, len(media), path)
+            except Exception:  # noqa: BLE001 - a broken progress callback must not stop the scan
+                LOG.debug("scan progress callback failed", exc_info=True)
         try:
             size = os.path.getsize(path)
         except OSError:
@@ -2549,7 +2592,11 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
             results.append({"path": path, "size": 0, "status": "failed", "error": "The file is empty.",
                             "sha256": None})
             continue
-        outcome = verify(path)
+        try:
+            outcome = verify(path)
+        except Exception as exc:  # noqa: BLE001 - report this file and carry on with the rest
+            LOG.debug("integrity check crashed on %s", path, exc_info=True)
+            outcome = {"ok": False, "available": False, "error": f"{type(exc).__name__}: {exc}"}
         status = "passed" if outcome.get("ok") else ("failed" if outcome.get("available") else "unavailable")
         results.append({"path": path, "size": size, "status": status,
                         "error": None if status == "passed" else outcome.get("error"),
@@ -2581,8 +2628,21 @@ THUMB_WIDTH = 320
 MAX_CACHE_FILES = 3000
 
 
+def is_local_media_path(file_path) -> bool:
+    """True for an absolute path on a local drive. Network paths (UNC), addresses (http://, smb://) and
+    ffmpeg pseudo-files (concat:, pipe:) are refused: history rows can come from an imported file, and
+    opening such a path would contact a server chosen by whoever wrote that file."""
+    if not isinstance(file_path, str) or not file_path or "\x00" in file_path:
+        return False
+    if "://" in file_path or file_path.startswith(("\\\\", "//")):
+        return False
+    return os.path.isabs(file_path)
+
+
 def thumb_path_for(file_path: str, directory: Optional[Path] = None) -> Optional[Path]:
     """Cache location for ``file_path``; changes when the file changes."""
+    if not is_local_media_path(file_path):
+        return None
     try:
         stat = os.stat(file_path)
     except OSError:
@@ -2597,13 +2657,13 @@ def probe_facts(file_path: str) -> dict:
     from core.media import find_ffprobe
     exe = find_ffprobe()
     facts = {"duration": None, "kind": None}
-    if not exe:
+    if not exe or not is_local_media_path(file_path):
         return facts
     from core.utils import _subprocess_creation_flags
     try:
         result = subprocess.run(
             [exe, "-v", "error", "-show_entries", "format=duration:stream=codec_type,disposition",
-             "-of", "json", file_path],
+             "-of", "json", os.path.abspath(file_path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             **_subprocess_creation_flags())
         import json
@@ -2629,7 +2689,7 @@ def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
     """Write a JPEG frame (or the cover art of an audio file) to ``dest``."""
     from core.media import find_ffmpeg
     exe = find_ffmpeg()
-    if not exe:
+    if not exe or not is_local_media_path(file_path):
         return False
     from core.utils import _subprocess_creation_flags
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -2637,15 +2697,18 @@ def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
     seek = max(0.0, min(duration * 0.1, 30.0)) if duration else 1.0
     attempts = [seek, 0.0] if seek else [0.0]
     for position in attempts:
-        cmd = [exe, "-v", "error", "-y", "-ss", f"{position:.2f}", "-i", file_path,
+        cmd = [exe, "-v", "error", "-y", "-ss", f"{position:.2f}", "-i", os.path.abspath(file_path),
                "-frames:v", "1", "-vf", f"scale={width}:-2", "-an", str(tmp)]
         try:
             subprocess.run(cmd, capture_output=True, timeout=45, **_subprocess_creation_flags())
         except (OSError, subprocess.SubprocessError):
             continue
-        if tmp.is_file() and tmp.stat().st_size > 0:
-            os.replace(tmp, dest)
-            return True
+        try:
+            if tmp.is_file() and tmp.stat().st_size > 0:
+                os.replace(tmp, dest)
+                return True
+        except OSError:
+            continue
     try:
         tmp.unlink()
     except OSError:
@@ -2673,9 +2736,9 @@ def ensure_thumbnail(file_path: str, directory: Optional[Path] = None) -> dict:
     """Worker-thread job: probe once and make the thumbnail if missing.
     Returns {"path": str|None, "duration", "kind"}."""
     dest = thumb_path_for(file_path, directory)
+    if dest is None:                                  # missing file or not a local path: nothing is opened at all
+        return {"path": None, "duration": None, "kind": None}
     facts = probe_facts(file_path)
-    if dest is None:
-        return {"path": None, **facts}
     if not dest.is_file():
         if not make_thumbnail(file_path, dest, facts.get("duration")):
             return {"path": None, **facts}
@@ -2774,7 +2837,7 @@ def daily_series(entries: list, days: int = 30) -> List[Tuple[str, dict]]:
         buckets[key]["count"] += 1
         if entry.get("success"):
             buckets[key]["success"] += 1
-            buckets[key]["bytes"] += entry.get("size", 0)
+            buckets[key]["bytes"] += _number(entry.get("size"))
         else:
             buckets[key]["failed"] += 1
     return list(buckets.items())
@@ -2802,7 +2865,7 @@ def weekly_series(entries: list, weeks: int = 12) -> List[Tuple[str, dict]]:
         buckets[key]["count"] += 1
         if entry.get("success"):
             buckets[key]["success"] += 1
-            buckets[key]["bytes"] += entry.get("size", 0)
+            buckets[key]["bytes"] += _number(entry.get("size"))
         else:
             buckets[key]["failed"] += 1
     return list(buckets.items())
@@ -2830,7 +2893,7 @@ def monthly_series(entries: list, months: int = 12) -> List[Tuple[str, dict]]:
         buckets[key]["count"] += 1
         if entry.get("success"):
             buckets[key]["success"] += 1
-            buckets[key]["bytes"] += entry.get("size", 0)
+            buckets[key]["bytes"] += _number(entry.get("size"))
         else:
             buckets[key]["failed"] += 1
     return list(buckets.items())
@@ -2912,7 +2975,7 @@ def by_website_bytes(entries: list, limit: int = 10) -> List[Tuple[str, int]]:
         if not entry.get("success"):
             continue
         site = entry.get("website") or "Unknown"
-        totals[site] += entry.get("size", 0)
+        totals[site] += _number(entry.get("size"))
     ordered = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
     return ordered[:limit]
 
@@ -2930,8 +2993,8 @@ def website_stats(entries: list, limit: int = 10) -> List[dict]:
         row["count"] += 1
         if entry.get("success"):
             row["successful"] += 1
-            row["bytes"] += entry.get("size", 0)
-            row["duration"] += entry.get("duration", 0)
+            row["bytes"] += _number(entry.get("size"))
+            row["duration"] += _number(entry.get("duration"))
     rows = list(by_site.values())
     for row in rows:
         row["avg_size"] = (row["bytes"] / row["successful"]) if row["successful"] else 0
@@ -3126,6 +3189,20 @@ def export_all(settings: dict, path: str) -> Tuple[bool, str]:
     return True, f"Exported to {path}"
 
 
+_IMPORT_NEVER_KEYS = frozenset({"post_download_command", "raw_ydl_options", "webhook_url"})
+
+
+def _without_commands(value):
+    """Drop what can run a program or send data away (a command after each download, raw yt-dlp flags such
+    as --exec, a webhook address) from imported settings, at any depth. The export never contains them, so
+    they can only come from a file somebody edited by hand."""
+    if isinstance(value, dict):
+        return {k: _without_commands(v) for k, v in value.items() if k not in _IMPORT_NEVER_KEYS}
+    if isinstance(value, list):
+        return [_without_commands(v) for v in value]
+    return value
+
+
 def load_export_file(path: str) -> Tuple[bool, str, Optional[dict]]:
     """Read and validate an export file. Returns (ok, message, payload).
 
@@ -3138,9 +3215,11 @@ def load_export_file(path: str) -> Tuple[bool, str, Optional[dict]]:
     so a hand-edited or partial file doesn't crash the app.
     """
     try:
+        if os.path.getsize(path) > MAX_IMPORT_BYTES:
+            return False, "Could not read export file: the file is too large.", None
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:                # ValueError covers bad JSON and non-UTF-8 files
         return False, f"Could not read export file: {e}", None
 
     if not isinstance(raw, dict):
@@ -3155,7 +3234,7 @@ def load_export_file(path: str) -> Tuple[bool, str, Optional[dict]]:
 
     # Normalize shape so callers can assume presence.
     payload = {
-        "settings": raw.get("settings") if isinstance(raw.get("settings"), dict) else {},
+        "settings": _without_commands(raw.get("settings")) if isinstance(raw.get("settings"), dict) else {},
         "download_profiles": raw.get("download_profiles") if isinstance(raw.get("download_profiles"), list) else [],
         "cookie_profiles": raw.get("cookie_profiles") if isinstance(raw.get("cookie_profiles"), list) else [],
         "url_rules": raw.get("url_rules") if isinstance(raw.get("url_rules"), dict) else {"allowlist": [], "blocklist": []},
@@ -3237,7 +3316,10 @@ def _queue_summary(queue_items: dict) -> str:
             continue
         status = item.get("status", "?")
         category = item.get("error_category") or ""
-        pct = int(item.get("percentage") or 0)
+        try:
+            pct = int(float(str(item.get("percentage") or 0).strip().rstrip("%")))
+        except (TypeError, ValueError):
+            pct = 0
         lines.append(f"{item_id}: {status} {pct}% {category}".rstrip())
     return "\n".join(lines) + "\n"
 
@@ -3256,17 +3338,19 @@ def _cookie_profiles_summary() -> str:
     return "\n".join(lines) + "\n"
 
 
-_URL_RE = re.compile(r"https?://[^\s'\"<>)\]]+", re.IGNORECASE)
-_WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s'\"]+", re.IGNORECASE)
-_UNIX_USER_RE = re.compile(r"(/(?:home|Users)/)[^/\s'\"]+")
+_URL_RE = re.compile(r"(?:(?:https?|ftps?|sftp|wss?|smb|file)://|magnet:\?)[^\s'\"<>)\]]+", re.IGNORECASE)
+_UNC_RE = re.compile(r"\\\\[^\s\\'\"]+(?:\\[^\s'\"]*)?")
+_WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/'\"\r\n]+", re.IGNORECASE)   # a name may contain a space
+_UNIX_USER_RE = re.compile(r"(/(?:home|Users)/)[^/'\"\r\n]+")
 
 
 def redact_log_text(text: str) -> str:
-    """Remove web addresses and user-folder names from log text.
+    """Remove web, FTP and magnet addresses, network paths and user-folder names from log text.
 
     Titles of downloaded videos can still appear in log lines; the bundle
     description says so."""
     text = _URL_RE.sub("<url>", text)
+    text = _UNC_RE.sub("<network path>", text)
     text = _WIN_USER_RE.sub(r"\1<user>", text)
     return _UNIX_USER_RE.sub(r"\1<user>", text)
 
@@ -3301,8 +3385,9 @@ def create_bundle(destination: str, settings: dict,
                   queue_items: Optional[dict] = None) -> tuple:
     """Write the diagnostic bundle to `destination`. Returns (ok, message)."""
     queue_items = queue_items or {}
+    tmp = f"{destination}.{os.getpid()}.tmp"
     try:
-        with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as zf:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("versions.txt", _versions_text())
             zf.writestr(
                 "settings.json",
@@ -3315,6 +3400,11 @@ def create_bundle(destination: str, settings: dict,
                     f"logs/{path.name}",
                     redact_log_text(path.read_text(encoding="utf-8", errors="replace")),
                 )
-    except (OSError, zipfile.BadZipFile) as e:
+        os.replace(tmp, destination)
+    except (OSError, TypeError, ValueError, zipfile.BadZipFile) as e:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
         return False, f"Could not write diagnostic bundle: {e}"
     return True, destination

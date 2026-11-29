@@ -52,6 +52,7 @@ SORT_ROLE = Qt.UserRole + 5
 ID_ROLE = Qt.UserRole + 6
 
 STATE_FILTERS = ("All", "Downloading", "Seeding", "Completed", "Paused", "Queued", "Checking", "Error")
+FILTER_STATES = {"Downloading": ("Downloading", "Stalled"), "Checking": ("Checking", "Getting info", "Allocating")}
 PRIORITY_CHOICES = ("skip", "low", "normal", "high", "max")
 
 
@@ -188,7 +189,7 @@ SETTING_UI: Dict[str, tuple] = {
     "min_free_space_mb": ("BitTorrent", "Keep this much disk free (MB)", "Torrents pause when the drive falls below this, and a .torrent that cannot fit is refused. 0 turns it off.", " MB"),
     "stop_when_complete": ("BitTorrent", "Stop as soon as a download finishes", "No seeding afterwards. Torrents that only seed (ones you created) are not affected. A torrent can override this in its Options tab.", ""),
     "ratio_limit_enabled": ("BitTorrent", "Stop seeding at a share ratio", "", ""),
-    "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by the torrent's size.", ""),
+    "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by downloaded (by the torrent's size when nothing was downloaded).", ""),
     "seed_time_limit_enabled": ("BitTorrent", "Stop seeding after a time", "", ""),
     "seed_time_limit": ("BitTorrent", "Seeding time", "", " min"),
     "limit_action": ("BitTorrent", "When a seeding limit is reached", "", ""),
@@ -411,7 +412,11 @@ class AddTorrentDialog(QDialog):
         self.note = QLabel("")
         self.note.setWordWrap(True)
         outer.addWidget(self.note)
-        self.sources_edit.textChanged.connect(self._refresh_files)
+        self._refresh_timer = QTimer(self)                 # not on every keystroke: a path may point at a slow place
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(400)
+        self._refresh_timer.timeout.connect(self._refresh_files)
+        self.sources_edit.textChanged.connect(lambda: self._refresh_timer.start())
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -468,8 +473,9 @@ class AddTorrentDialog(QDialog):
         self.tree.setVisible(False)
         self.note.setText("")
         sources = self.sources()
-        if len(sources) != 1 or T.is_magnet(sources[0]) or not Path(sources[0]).is_file():
-            return
+        if (len(sources) != 1 or T.is_magnet(sources[0]) or "://" in sources[0]
+                or sources[0].startswith(("\\\\", "//")) or not Path(sources[0]).is_file()):
+            return                                       # also never touch a network share just because it was typed
         try:
             info = T.read_torrent_files(sources[0])
         except T.TorrentError as exc:
@@ -513,6 +519,12 @@ class ChooseFilesDialog(QDialog):
         self.setWindowTitle(tr("Choose files", "Torrents"))
         self.resize(640, 560)
         self._files = files
+        self.remove_requested = False
+        self._bulk = False
+        self._sizes = {int(f["index"]): int(f["size"]) for f in files}
+        self._checked: Dict[int, bool] = {}
+        self._count = 0
+        self._bytes = 0
         outer = QVBoxLayout(self)
         title = QLabel(name)
         title.setProperty("role", "title")
@@ -531,8 +543,12 @@ class ChooseFilesDialog(QDialog):
         outer.addWidget(self.tree, 1)
         self._leaves: Dict[int, QTreeWidgetItem] = {}
         folders: Dict[tuple, QTreeWidgetItem] = {}
+        totals: Dict[tuple, int] = {}
         for entry in files:
             parts = [p for p in str(entry["path"]).replace("\\", "/").split("/") if p]
+            for depth in range(len(parts) - 1):
+                key = tuple(parts[:depth + 1])
+                totals[key] = totals.get(key, 0) + int(entry["size"])
             parent = self.tree.invisibleRootItem()
             for depth, part in enumerate(parts[:-1]):
                 key = tuple(parts[:depth + 1])
@@ -551,10 +567,7 @@ class ChooseFilesDialog(QDialog):
             leaf.setData(0, Qt.UserRole, int(entry["index"]))
             self._leaves[int(entry["index"])] = leaf
         for key, folder in folders.items():
-            prefix = list(key)
-            total = sum(int(f["size"]) for f in files
-                        if [p for p in str(f["path"]).replace("\\", "/").split("/") if p][:len(prefix)] == prefix)
-            folder.setText(1, format_size(total))
+            folder.setText(1, format_size(totals.get(key, 0)))
         self.tree.expandAll()
         row = QHBoxLayout()
         all_btn, none_btn = QPushButton(tr("Select all", "Torrents")), QPushButton(tr("Select none", "Torrents"))
@@ -568,19 +581,30 @@ class ChooseFilesDialog(QDialog):
         outer.addLayout(row)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Ok).setText(tr("Download", "Torrents"))
-        if chosen is None:
-            self.buttons.button(QDialogButtonBox.Cancel).setText(tr("Remove torrent", "Torrents"))
+        if chosen is None:                      # a magnet link: Esc or the X only postpones; removing is its own button
+            self.buttons.button(QDialogButtonBox.Cancel).setText(tr("Decide later", "Torrents"))
+            remove_btn = self.buttons.addButton(tr("Remove torrent", "Torrents"), QDialogButtonBox.DestructiveRole)
+            remove_btn.clicked.connect(self._remove)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         outer.addWidget(self.buttons)
-        self.tree.itemChanged.connect(lambda *_: self._update_total())
+        self.tree.itemChanged.connect(self._item_changed)
         self._update_total()
+
+    def _remove(self) -> None:
+        self.remove_requested = True
+        self.reject()
 
     def set_all(self, on: bool) -> None:
         """Tick or untick every file that is showing (so a filter narrows what Select all means)."""
-        for leaf in self._leaves.values():
-            if not leaf.isHidden():
-                leaf.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+        self._bulk = True
+        try:
+            for leaf in self._leaves.values():
+                if not leaf.isHidden():
+                    leaf.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+        finally:
+            self._bulk = False
+        self._update_total()
 
     def _apply_filter(self, text: str) -> None:
         needle = text.strip().lower()
@@ -607,11 +631,30 @@ class ChooseFilesDialog(QDialog):
         return "/".join(reversed(parts)).lower()
 
     def _update_total(self) -> None:
-        sizes = {int(f["index"]): int(f["size"]) for f in self._files}
-        chosen = [i for i, leaf in self._leaves.items() if leaf.checkState(0) == Qt.Checked]
+        self._checked = {i: leaf.checkState(0) == Qt.Checked for i, leaf in self._leaves.items()}
+        self._count = sum(1 for on in self._checked.values() if on)
+        self._bytes = sum(self._sizes.get(i, 0) for i, on in self._checked.items() if on)
+        self._show_total()
+
+    def _show_total(self) -> None:
         self.total_label.setText(tr("{n} of {total} files, {size}", "Torrents").format(
-            n=len(chosen), total=len(self._leaves), size=format_size(sum(sizes[i] for i in chosen))))
-        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(chosen))
+            n=self._count, total=len(self._leaves), size=format_size(self._bytes)))
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(self._count > 0)
+
+    def _item_changed(self, item, _column: int = 0) -> None:
+        """A file was ticked or unticked: adjust the totals by that one file (a folder tick changes many)."""
+        if self._bulk or item.childCount():
+            return
+        index = item.data(0, Qt.UserRole)
+        if index not in self._leaves:
+            return
+        now = item.checkState(0) == Qt.Checked
+        if self._checked.get(index) == now:
+            return
+        self._checked[index] = now
+        self._count += 1 if now else -1
+        self._bytes += self._sizes.get(index, 0) * (1 if now else -1)
+        self._show_total()
 
     def priorities(self) -> Dict[int, int]:
         """Every file: 4 (normal) when ticked, 0 (skip) when not."""
@@ -775,8 +818,15 @@ class _CreateWorker(QObject):
         threading.Thread(target=self._run, daemon=True, name="mdu-make-torrent").start()
 
     def _run(self) -> None:
+        last = [0.0]
+
+        def report(i: int, n: int) -> None:                      # at most a few times a second, not once per piece
+            now = time.monotonic()
+            if i >= n or now - last[0] >= 0.15:
+                last[0] = now
+                self.progress.emit(i, n)
         try:
-            self.done.emit(T.create_torrent(self.path, self.out, progress=lambda i, n: self.progress.emit(i, n), **self.options))
+            self.done.emit(T.create_torrent(self.path, self.out, progress=report, **self.options))
         except T.TorrentError as exc:
             self.failed.emit(str(exc))
         except Exception as exc:  # noqa: BLE001
@@ -787,6 +837,7 @@ class CreateTorrentDialog(QDialog):
     """Make a .torrent for a file or folder; optionally start seeding it."""
 
     created = Signal(dict, bool)        # summary, start seeding
+    _busy = False                       # hashing is running: the dialog cannot be closed under the worker thread
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -862,11 +913,15 @@ class CreateTorrentDialog(QDialog):
         out, _ = QFileDialog.getSaveFileName(self, tr("Save the .torrent file", "Torrents"), default, "Torrent files (*.torrent)")
         if not out:
             return
+        if not out.lower().endswith(".torrent"):
+            out += ".torrent"
         options = {
             "trackers": self.trackers_edit.toPlainText().splitlines(), "web_seeds": self.web_edit.toPlainText().splitlines(),
             "piece_size_kib": self.piece_combo.currentData(), "version": self.version_combo.currentData(),
             "comment": self.comment_edit.text().strip(), "private": self.private_check.isChecked(),
         }
+        self._busy = True
+        self.buttons.button(QDialogButtonBox.Close).setEnabled(False)
         self.create_btn.setEnabled(False)
         self.bar.setVisible(True)
         self.bar.setRange(0, 0)
@@ -881,7 +936,15 @@ class CreateTorrentDialog(QDialog):
         self.bar.setRange(0, n)
         self.bar.setValue(i)
 
+    def reject(self) -> None:
+        if self._busy:                                   # Esc and the X land here too
+            self.status.setText(tr("Wait until the hashing has finished.", "Torrents"))
+            return
+        super().reject()
+
     def _on_done(self, info: dict) -> None:
+        self._busy = False
+        self.buttons.button(QDialogButtonBox.Close).setEnabled(True)
         self.create_btn.setEnabled(True)
         self.bar.setVisible(False)
         self.status.setText(tr("Created {file}", "Torrents").format(file=info["file"]))
@@ -889,6 +952,8 @@ class CreateTorrentDialog(QDialog):
         self.accept()
 
     def _on_failed(self, message: str) -> None:
+        self._busy = False
+        self.buttons.button(QDialogButtonBox.Close).setEnabled(True)
         self.create_btn.setEnabled(True)
         self.bar.setVisible(False)
         self.status.setText(message)
@@ -947,6 +1012,7 @@ class TorrentsPage(QWidget):
     torrent_finished = Signal(str)           # name, for a notification
     history_entry = Signal(dict)             # a finished torrent, for the History page
     show_in_history = Signal(str)            # a torrent's name, to look it up on the History page
+    _add_done = Signal(object)               # (outcomes, options, callback) from the background add
 
     def __init__(self, hub, default_folder=lambda: "", parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -955,11 +1021,16 @@ class TorrentsPage(QWidget):
         self._rows: Dict[str, int] = {}
         self._row_info: Dict[str, dict] = {}
         self._asking = False
+        self._deferred: set = set()          # magnet torrents whose file choice was postponed this session
+        self._closing = False
+        self._rss_path = None
+        self.background_adds = True          # links to .torrent files are fetched off the UI thread (tests may turn it off)
         from core.base import update_stats
         self.record_stats = update_stats                     # tests replace this
         self._last_detail = 0.0
         self._unavailable = not T.available()
         self._build()
+        self._add_done.connect(self._on_add_done)
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.refresh)
@@ -1274,6 +1345,8 @@ class TorrentsPage(QWidget):
     # -- the engine ---------------------------------------------------------------
 
     def engine(self):
+        if self._closing:
+            return None
         try:
             return self.hub.engine()
         except T.TorrentError as exc:
@@ -1285,7 +1358,8 @@ class TorrentsPage(QWidget):
     def selected_ids(self) -> List[str]:
         ids = []
         for index in self.table.selectionModel().selectedRows():
-            ident = self.table.item(index.row(), 1).data(ID_ROLE)
+            item = self.table.item(index.row(), 1)
+            ident = item.data(ID_ROLE) if item is not None else None
             if ident:
                 ids.append(ident)
         return ids
@@ -1310,31 +1384,85 @@ class TorrentsPage(QWidget):
 
     # -- adding / removing ------------------------------------------------------------
 
-    def add_sources(self, sources: List[str], **options) -> List[str]:
-        """Add links or files; returns the ids that were added. Errors are shown once, together."""
-        engine = self.engine()
-        if engine is None or not sources:
-            return []
-        ids, errors = [], []
-        folder = options.pop("folder", "") or self._default_folder()
-        priorities = options.pop("file_priorities", None)
-        repeats = 0
+    @staticmethod
+    def _is_web(source) -> bool:
+        return str(source).strip().lower().startswith(("http://", "https://"))
+
+    def _prepare(self, options: dict):
+        opts = dict(options)
+        folder = opts.pop("folder", "") or self._default_folder()
+        priorities = opts.pop("file_priorities", None)
+        return folder, priorities, opts
+
+    @staticmethod
+    def _add_all(engine, sources: List[str], folder: str, priorities, opts: dict) -> list:
+        """The engine calls only (safe on any thread): [(source, id or None, error text, was already listed)]."""
+        outcomes = []
         for source in sources:
             try:
-                ids.append(engine.add(source, folder, file_priorities=priorities if len(sources) == 1 else None, **options))
-                repeats += 1 if getattr(engine, "last_add_was_duplicate", False) else 0
+                ident = engine.add(source, folder, file_priorities=priorities if len(sources) == 1 else None, **opts)
+                outcomes.append((source, ident, "", bool(getattr(engine, "last_add_was_duplicate", False))))
             except T.TorrentError as exc:
-                errors.append(f"{source[:70]}: {exc}")
+                outcomes.append((source, None, str(exc), False))
+        return outcomes
+
+    def _report_add(self, outcomes: list, opts: dict) -> None:
+        ids = [o[1] for o in outcomes if o[1] is not None]
+        errors = [f"{o[0][:70]}: {o[2]}" for o in outcomes if o[2]]
+        repeats = sum(1 for o in outcomes if o[3])
         if errors:
             self._warn("\n".join(errors))
-        if ids and options.get("choose_files") and any(T.is_magnet(src) for src in sources):
+        if ids and opts.get("choose_files") and any(T.is_magnet(o[0]) for o in outcomes):
             self.message.emit(tr("Getting the file list. You can choose files as soon as it arrives.", "Torrents"))
         elif ids:
             self.message.emit(tr("Added {n} torrent(s)", "Torrents").format(n=len(ids) - repeats))
         if repeats:
             self.message.emit(tr("{n} torrent(s) were already in the list", "Torrents").format(n=repeats))
         self.refresh()
-        return ids
+
+    def _add_sync(self, sources: List[str], options: dict) -> list:
+        engine = self.engine()
+        if engine is None or not sources:
+            return []
+        folder, priorities, opts = self._prepare(options)
+        outcomes = self._add_all(engine, sources, folder, priorities, opts)
+        self._report_add(outcomes, opts)
+        return outcomes
+
+    def add_sources(self, sources: List[str], **options) -> List[str]:
+        """Add links or files; returns the ids that were added. Errors are shown once, together."""
+        return [o[1] for o in self._add_sync(sources, options) if o[1] is not None]
+
+    def add_sources_later(self, sources: List[str], done=None, **options) -> bool:
+        """Like ``add_sources``, but when a link points at a .torrent file the work runs on a worker thread, so a slow
+        site cannot freeze the window. ``done(outcomes)`` is called afterwards. True when something was started or added."""
+        engine = self.engine()
+        if engine is None or not sources:
+            if done is not None and sources:
+                done([(s, None, "The torrent engine is not available", False) for s in sources])
+            return False
+        if not self.background_adds or not any(self._is_web(s) for s in sources):
+            outcomes = self._add_sync(sources, options)
+            if done is not None:
+                done(outcomes)
+            return any(o[1] is not None for o in outcomes)
+        folder, priorities, opts = self._prepare(options)
+
+        def work() -> None:
+            try:
+                outcomes = self._add_all(engine, sources, folder, priorities, opts)
+            except Exception as exc:  # noqa: BLE001 - report it, never lose the links silently
+                outcomes = [(s, None, str(exc), False) for s in sources]
+            self._add_done.emit((outcomes, opts, done))
+        self.message.emit(tr("Adding {n} torrent(s)...", "Torrents").format(n=len(sources)))
+        threading.Thread(target=work, daemon=True, name="mdu-torrent-add").start()
+        return True
+
+    def _on_add_done(self, payload) -> None:
+        outcomes, opts, done = payload
+        self._report_add(outcomes, opts)
+        if done is not None:
+            done(outcomes)
 
     def add_dialog(self, sources: Optional[List[str]] = None) -> bool:
         """Show the Add dialog; True when the person pressed OK with something to add."""
@@ -1345,7 +1473,7 @@ class TorrentsPage(QWidget):
                                label_folders=str(self.hub.settings().get("label_folders", "")))
         try:
             if dlg.exec() == QDialog.Accepted and dlg.sources():
-                return bool(self.add_sources(dlg.sources(), **dlg.options()))
+                return self.add_sources_later(dlg.sources(), **dlg.options())
             return False
         finally:
             dlg.deleteLater()
@@ -1377,6 +1505,7 @@ class TorrentsPage(QWidget):
         files = QCheckBox(tr("Also delete the downloaded files", "Torrents"))
         box.setCheckBox(files)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.Cancel)               # Enter must not delete torrents
         if box.exec() != QMessageBox.Yes:
             return
         for ident in ids:
@@ -1398,6 +1527,7 @@ class TorrentsPage(QWidget):
         if self._rss_busy or self._unavailable:
             return
         self._rss_busy = True
+        self._rss_path = path
 
         def work() -> None:
             try:
@@ -1418,9 +1548,21 @@ class TorrentsPage(QWidget):
     def _on_rss_found(self, results: list) -> None:
         self._rss_busy = False
         for feed, items in results:
-            ids = self.add_sources([item["link"] for item in items], label=feed.get("label", ""), folder=feed.get("folder", ""))
-            if ids:
-                self.message.emit(tr("RSS {name}: added {n} torrent(s)", "Torrents").format(name=feed["name"], n=len(ids)))
+            self.add_sources_later(
+                [item["link"] for item in items], label=feed.get("label", ""), folder=feed.get("folder", ""),
+                done=lambda outcomes, feed=feed, items=items: self._rss_added(feed, items, outcomes))
+
+    def _rss_added(self, feed: dict, items: list, outcomes: list) -> None:
+        """Items that could not be added are forgotten, so the next check tries them again."""
+        failed = {o[0] for o in outcomes if o[1] is None}
+        if failed:
+            try:
+                rss.forget_items(feed["id"], [item["id"] for item in items if item["link"] in failed], self._rss_path)
+            except Exception:  # noqa: BLE001
+                pass
+        added = sum(1 for o in outcomes if o[1] is not None)
+        if added:
+            self.message.emit(tr("RSS {name}: added {n} torrent(s)", "Torrents").format(name=feed["name"], n=added))
 
     def settings_dialog(self) -> None:
         dlg = TorrentSettingsDialog(self.hub.settings(), self)
@@ -1449,6 +1591,8 @@ class TorrentsPage(QWidget):
         rows = engine.torrents()
         self._row_info = {t["id"]: t for t in rows}
         self.table.setSortingEnabled(False)
+        self._rows = {item.data(ID_ROLE): r for r in range(self.table.rowCount())
+                      if (item := self.table.item(r, 1)) is not None}
         known = set()
         for t in rows:
             known.add(t["id"])
@@ -1476,7 +1620,8 @@ class TorrentsPage(QWidget):
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
                 self.message.emit(event["message"])
         self._refresh_detail()
-        waiting = [t["id"] for t in rows if t.get("awaiting_files")]
+        self._deferred &= known
+        waiting = [t["id"] for t in rows if t.get("awaiting_files") and t["id"] not in self._deferred]
         if waiting and not self._asking:
             self._asking = True
             QTimer.singleShot(0, lambda ident=waiting[0]: self._ask_which_files(ident))
@@ -1490,10 +1635,17 @@ class TorrentsPage(QWidget):
                 "title": name, "website": "BitTorrent", "format": "Torrent", "status": "Completed",
                 "size": bytes_text(int(row.get("size") or 0)), "size_bytes": int(row.get("size") or 0),
                 "folder": folder, "file_path": str(Path(folder) / name) if folder and name else None,
-                "url": str(row.get("magnet") or ""), "video_id": None,
+                "url": str(row.get("magnet") or self._magnet_of(row.get("id"))), "video_id": None,
             })
         except Exception:  # noqa: BLE001 - history must never break the torrent list
             pass
+
+    def _magnet_of(self, ident) -> str:
+        try:
+            engine = self.engine()
+            return engine.magnet_uri(ident) if engine is not None and ident else ""
+        except Exception:  # noqa: BLE001 - a missing link is better than a failed history entry
+            return ""
 
     def _retry(self) -> None:
         """Try an errored torrent again: start it and ask its trackers for peers."""
@@ -1568,14 +1720,18 @@ class TorrentsPage(QWidget):
             try:
                 accepted = dialog.exec() == QDialog.Accepted
                 chosen = dialog.priorities() if accepted else None
+                remove = dialog.remove_requested
             finally:
                 dialog.deleteLater()
             try:
                 if accepted:
                     skipped = {i: 0 for i, level in chosen.items() if level == 0}
                     engine.finish_file_choice(ident, skipped or None)
-                else:
+                elif remove:
                     engine.remove(ident, delete_files=False)
+                else:
+                    self._deferred.add(ident)           # Esc or "Decide later": ask again only from the menu
+                    self.message.emit(tr("The torrent waits for you. Use Choose files... in its menu to start it.", "Torrents"))
             except T.TorrentError as exc:
                 self._warn(str(exc))
         finally:
@@ -1617,7 +1773,7 @@ class TorrentsPage(QWidget):
         if key in ("size",):
             text, sort = format_size(value) if value else "", value or 0
         elif key == "progress":
-            text, sort = f"{value:.1f}%", float(value)
+            text, sort = "", float(value)                         # the delegate draws the percentage
         elif key in ("down_rate", "up_rate"):
             text, sort = rate_text(value), value
         elif key == "eta":
@@ -1636,8 +1792,6 @@ class TorrentsPage(QWidget):
         if item.text() != text:
             item.setText(text)
         item.setData(SORT_ROLE, sort)
-        if col == 3:
-            item.setText("")                       # the delegate draws the percentage
         if key == "name":
             item.setToolTip(f"{t['name']}\n{t['save_path']}")
 
@@ -1647,7 +1801,7 @@ class TorrentsPage(QWidget):
         for row in range(self.table.rowCount()):
             state = self.table.item(row, 4).text()
             name = self.table.item(row, 1).text().lower()
-            show = (wanted == "All" or state == wanted) and (not needle or needle in name)
+            show = (wanted == "All" or state in FILTER_STATES.get(wanted, (wanted,))) and (not needle or needle in name)
             self.table.setRowHidden(row, not show)
 
     def _refresh_status(self, engine) -> None:
@@ -1718,7 +1872,8 @@ class TorrentsPage(QWidget):
         self.piece_bar.set_buckets(d["pieces"]["map"])
         self._fill_trackers(d["trackers"])
         self._fill_peers(d["peer_list"])
-        self._fill_files(d["files"])
+        if force or self.tabs.currentIndex() == 3 or self.files_tree.topLevelItemCount() == 0:
+            self._fill_files(d["files"])                 # a long file list is only rebuilt while its tab is showing
         if self._options_loaded_for != d["id"]:                       # fill the editors once per selection, not on every tick
             self._options_loaded_for = d["id"]
             self.opt_down.setValue(max(0, d["download_limit"]) // 1024)
@@ -1842,6 +1997,7 @@ class TorrentsPage(QWidget):
         if not ok or not text.strip():
             return
         host, _sep, port = text.strip().rpartition(":")
+        host = host.strip().strip("[]")
         try:
             engine.add_peer(ident, host, int(port))
         except (T.TorrentError, ValueError) as exc:
@@ -1917,18 +2073,23 @@ class TorrentsPage(QWidget):
             self._warn(tr("The file list is not known yet (still getting the torrent's information).", "Torrents"))
             return
         wanted = {f["index"] for f in info["files"] if f["priority"] > 0}
+        awaiting = bool((self._row_info.get(ident) or {}).get("awaiting_files"))
         dialog = ChooseFilesDialog(info["name"], info["files"], self, chosen=wanted)
         try:
             if dialog.exec() != QDialog.Accepted:
                 return
-            changes = {i: level for i, level in dialog.priorities().items() if (level > 0) != (i in wanted)}
+            levels = dialog.priorities()
+            changes = {i: level for i, level in levels.items() if (level > 0) != (i in wanted)}
         finally:
             dialog.deleteLater()
-        if changes:
-            try:
+        try:
+            if awaiting:                                 # a magnet that was waiting for this choice: start it now
+                self._deferred.discard(ident)
+                engine.finish_file_choice(ident, {i: 0 for i, level in levels.items() if level == 0} or None)
+            elif changes:
                 engine.set_file_priorities(ident, changes)
-            except T.TorrentError as exc:
-                self._warn(str(exc))
+        except T.TorrentError as exc:
+            self._warn(str(exc))
 
     def _open_folder(self) -> None:
         engine = self.engine()
@@ -1953,7 +2114,7 @@ class TorrentsPage(QWidget):
             try:
                 engine.export_torrent(ident, path)
                 self.message.emit(tr("Saved {file}", "Torrents").format(file=path))
-            except T.TorrentError as exc:
+            except (T.TorrentError, OSError) as exc:
                 self._warn(str(exc))
 
     def _move(self) -> None:
@@ -1972,5 +2133,7 @@ class TorrentsPage(QWidget):
 
     def shutdown(self) -> None:
         """Stop refreshing and save every torrent's progress (called when the app closes)."""
+        self._closing = True                 # a feed check that ends now must not start the engine again
         self.timer.stop()
+        self.rss_timer.stop()
         self.hub.shutdown()

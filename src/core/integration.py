@@ -346,17 +346,28 @@ class ApiService:
         except torrent.TorrentError as exc:
             raise ApiError(501, str(exc))
 
+    @staticmethod
+    def _public_settings(settings: dict) -> dict:
+        """Torrent settings for a client: the proxy password is never sent back (only whether one is set)."""
+        out = dict(settings)
+        out["proxy_password_set"] = bool(out.get("proxy_password"))
+        out["proxy_password"] = ""
+        return out
+
     def _torrents(self, method: str, route: str, query: dict, data: dict) -> Any:
         from core import torrent
         hub = self.backend.torrents()
         try:
             if route == "/torrents/settings":
                 if method == "GET":
-                    return {"settings": hub.settings()}
+                    return {"settings": self._public_settings(hub.settings())}
                 if method == "PUT":
                     if not isinstance(data.get("settings"), dict):
                         raise ApiError(400, '"settings" must be an object')
-                    return {"settings": hub.update_settings({**hub.settings(), **data["settings"]})}
+                    changes = {k: v for k, v in data["settings"].items() if k != "proxy_password_set"}
+                    if changes.get("proxy_password") == "" and "proxy_password" in changes and data["settings"].get("proxy_password_set"):
+                        changes.pop("proxy_password")          # an unchanged, hidden password is not an order to clear it
+                    return {"settings": self._public_settings(hub.update_settings({**hub.settings(), **changes}))}
             if route == "/torrents" and method == "GET":
                 engine = self._torrent_engine()
                 return {"torrents": [torrent.public_torrent(t) for t in engine.torrents()], "status": engine.global_status()}
