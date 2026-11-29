@@ -47,6 +47,9 @@ _EXT_ENCODER = {
     ".opus": ["-c:a", "libopus", "-b:a", "128k"],
     ".ogg":  ["-c:a", "libvorbis", "-q:a", "5"],
     ".oga":  ["-c:a", "libvorbis", "-q:a", "5"],
+    ".ogv":  ["-c:a", "libvorbis", "-q:a", "5"],
+    ".webm": ["-c:a", "libopus", "-b:a", "128k"],
+    ".weba": ["-c:a", "libopus", "-b:a", "128k"],
     ".flac": ["-c:a", "flac", "-compression_level", "5"],
     ".wav":  ["-c:a", "pcm_s16le"],
 }
@@ -1681,9 +1684,9 @@ def build_video_filter_chain(options: VideoProcessingOptions,
                 f"pad={int(width)}:{int(height)}:(ow-iw)/2:(oh-ih)/2"
             )
         elif width:
-            filters.append(f"scale={int(width)}:-1")
+            filters.append(f"scale={int(width)}:-2")
         else:
-            filters.append(f"scale=-1:{int(height)}")
+            filters.append(f"scale=-2:{int(height)}")
 
     # -- 7. Frame interpolation (item 41). Replaces the fps filter when
     # set. minterpolate runs at 10-100x realtime; the dialog warns
@@ -3464,10 +3467,14 @@ def find_duplicate_files(folder: str, recursive: bool = True, abort_event=None) 
                 if abort_event is not None and abort_event.is_set():
                     return {"groups": [], "unreadable": [], "aborted": True}
                 try:
-                    fingerprint = sha256_file(path_str)
+                    fingerprint = sha256_file(path_str, abort_event=abort_event)
                 except OSError as error:
                     unreadable.append({"path": path_str, "error": str(error)})
                     continue
+                except Exception:
+                    if abort_event is not None and abort_event.is_set():
+                        return {"groups": [], "unreadable": [], "aborted": True}
+                    raise
                 by_hash.setdefault(fingerprint, []).append(path_str)
             continue
 
@@ -3497,10 +3504,14 @@ def find_duplicate_files(folder: str, recursive: bool = True, abort_event=None) 
                 if abort_event is not None and abort_event.is_set():
                     return {"groups": [], "unreadable": [], "aborted": True}
                 try:
-                    fingerprint = sha256_file(path_str)
+                    fingerprint = sha256_file(path_str, abort_event=abort_event)
                 except OSError as error:
                     unreadable.append({"path": path_str, "error": str(error)})
                     continue
+                except Exception:
+                    if abort_event is not None and abort_event.is_set():
+                        return {"groups": [], "unreadable": [], "aborted": True}
+                    raise
                 by_hash.setdefault(fingerprint, []).append(path_str)
 
     # -- Assemble the result (unchanged shape) ---------------------------
@@ -3893,9 +3904,12 @@ def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict,
     return args
 
 
-def build_remux_args(ffmpeg: str, src: str, dst: str) -> List[str]:
+def build_remux_args(ffmpeg: str, src: str, dst: str, streams_only: bool = False) -> List[str]:
+    # streams_only: keep just video and audio (a subtitle or data stream the
+    # target container cannot hold would otherwise fail the whole remux).
+    maps = ["-map", "0:v?", "-map", "0:a?"] if streams_only else ["-map", "0"]
     return [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
-            "-i", str(src), "-map", "0", "-c", "copy", str(dst)]
+            "-i", str(src), *maps, "-c", "copy", str(dst)]
 
 
 def _run_ffmpeg(args: List[str], abort_event) -> dict:
@@ -3960,12 +3974,15 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
 
     def attempt(with_cover: bool) -> dict:
         args = (build_convert_args(ffmpeg, path, str(temp), rule, with_cover)
-                if action == "convert_audio" else build_remux_args(ffmpeg, path, str(temp)))
+                if action == "convert_audio"
+                else build_remux_args(ffmpeg, path, str(temp), streams_only=not with_cover))
         return _run_ffmpeg(args, abort_event)
 
     result = attempt(True)
     if not result.get("ok") and not result.get("aborted") and action == "convert_audio":
         result = attempt(False)  # a cover picture the target can't hold: retry without it
+    elif not result.get("ok") and not result.get("aborted"):
+        result = attempt(False)  # remux: retry with video and audio only
     if not result.get("ok"):
         try:
             temp.unlink()

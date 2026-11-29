@@ -173,6 +173,7 @@ def _priority_display(level: str) -> str:
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
+    lbl.setTextFormat(Qt.PlainText)
     lbl.setProperty("role", "muted")
     lbl.setWordWrap(True)
     return lbl
@@ -247,6 +248,7 @@ class QueueItemCard(QFrame):
         top_row.setSpacing(8)
 
         self.title_label = QLabel()
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setProperty("role", "title")
         self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         top_row.addWidget(self.title_label, 1)
@@ -257,6 +259,7 @@ class QueueItemCard(QFrame):
         middle.addLayout(top_row)
 
         self.meta_label = QLabel()
+        self.meta_label.setTextFormat(Qt.PlainText)
         self.meta_label.setProperty("role", "muted")
         middle.addWidget(self.meta_label)
 
@@ -543,6 +546,7 @@ class QueueGroupHeader(QFrame):
         layout.addWidget(self._icon_label, 0, Qt.AlignVCenter)
 
         self.title_label = QLabel()
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setProperty("role", "title")
         layout.addWidget(self.title_label, 1)
 
@@ -1879,6 +1883,9 @@ class QueueWidget(QWidget):
                 continue
             import copy
             removable_ids.append(item_id)
+            if item["status"] == "Done":
+                # Undo would queue a finished file again and download it twice.
+                continue
             records.append({
                 "url": item["url"], "options": copy.deepcopy(item["options"]),
                 "title": item["title"], "folder": item.get("folder"),
@@ -1905,15 +1912,16 @@ class QueueWidget(QWidget):
                 f"Kept {kept_active} download(s) in progress - cancel "
                 "them first to remove them."
             )
-        if not records:
+        if not removable_ids:
             return
         # N8: remove only what was recorded for Undo. Looping over every
         # requested id also cancelled running downloads that Undo could
         # not bring back.
         for item_id in removable_ids:
             self.manager.remove_item(item_id)
-        self._undo_batch = {"label": label, "items": records}
-        self._show_undo_bar(len(records), label)
+        if records:
+            self._undo_batch = {"label": label, "items": records}
+            self._show_undo_bar(len(records), label)
 
     def _undo_last_remove(self) -> None:
         batch = self._undo_batch
@@ -2470,6 +2478,7 @@ _AUDIO_EXTS = frozenset({
 
 def _muted_plain(text: str = "") -> QLabel:
     lbl = QLabel(text)
+    lbl.setTextFormat(Qt.PlainText)
     lbl.setProperty("role", "muted")
     return lbl
 
@@ -2544,6 +2553,7 @@ class VerificationHistoryDialog(QDialog):
         layout = QVBoxLayout(self)
 
         title = QLabel(str(entry.get("title", "")))
+        title.setTextFormat(Qt.PlainText)
         title.setProperty("role", "title")
         title.setWordWrap(True)
         layout.addWidget(title)
@@ -3980,6 +3990,7 @@ class HistoryCard(QFrame):
         top_row.setSpacing(8)
 
         self.title_label = QLabel()
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setProperty("role", "title")
         self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         top_row.addWidget(self.title_label, 1)
@@ -3994,6 +4005,7 @@ class HistoryCard(QFrame):
         middle.addLayout(top_row)
 
         self.meta_label = QLabel()
+        self.meta_label.setTextFormat(Qt.PlainText)
         self.meta_label.setProperty("role", "muted")
         middle.addWidget(self.meta_label)
 
@@ -4225,11 +4237,13 @@ class LinkCard(QFrame):
         text_column.setSpacing(4)
 
         self.title_label = QLabel(tr("Checking link...", "LinkCard"))
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setProperty("role", "title")
         self.title_label.setWordWrap(True)
         text_column.addWidget(self.title_label)
 
         self.meta_label = QLabel(url)
+        self.meta_label.setTextFormat(Qt.PlainText)
         self.meta_label.setProperty("role", "muted")
         self.meta_label.setWordWrap(True)
         text_column.addWidget(self.meta_label)
@@ -4243,6 +4257,7 @@ class LinkCard(QFrame):
         # set_result(..., warnings=...) can just set text + visibility;
         # no lazy widget creation.
         self.warning_label = QLabel("")
+        self.warning_label.setTextFormat(Qt.PlainText)
         self.warning_label.setProperty("role", "chip")
         self.warning_label.setWordWrap(True)
         self.warning_label.setVisible(False)
@@ -4966,6 +4981,11 @@ class FolderIntegrityDialog(QDialog):
                 summary += " " + tr("(stopped early)", "Library")
         self.status_label.setText(summary)
         self.scan_finished.emit(scan)
+
+    def done(self, result: int) -> None:
+        # Esc goes through reject(), which never raises closeEvent.
+        self._abort.set()
+        super().done(result)
 
     def closeEvent(self, event) -> None:
         self._abort.set()

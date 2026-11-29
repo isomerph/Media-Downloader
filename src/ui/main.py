@@ -4335,6 +4335,14 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             from core.base import _DOWNLOAD_SETTINGS_SECRET_KEYS
             for key in set(_DOWNLOAD_SETTINGS_SECRET_KEYS) | {"proxy_password", "proxy_username", "api_token"}:
                 data.pop(key, None)
+            rules = data.get("post_download_rules")
+            if isinstance(rules, list):
+                # archive passwords and commands are private too
+                data["post_download_rules"] = [
+                    {k: v for k, v in r.items() if k not in ("passwords", "command")}
+                    if isinstance(r, dict) else r
+                    for r in rules
+                ]
         tmp = f"{path}.{os.getpid()}.tmp"
         try:
             import json
