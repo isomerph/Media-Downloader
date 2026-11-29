@@ -821,12 +821,19 @@ class QueueManager :
         return _parse_schedule(text)[0] is not None
     
     def set_max_retries(self, value: int) -> None:
+        try:
+            value = max(0, min(10, int(value)))
+        except (TypeError, ValueError):
+            value = 3
         self.max_retries = value
         self.retry_policy["max_retries"] = value
 
     def set_retry_policy(self, policy: dict) -> None:
         self.retry_policy = dict(self.retry_policy, **(policy or {}))
-        self.max_retries = max(0, min(10, int(self.retry_policy.get("max_retries", 3))))
+        try:
+            self.max_retries = max(0, min(10, int(self.retry_policy.get("max_retries", 3))))
+        except (TypeError, ValueError):
+            self.max_retries = 3
         self.retry_policy["max_retries"] = self.max_retries
 
     def set_notify_settings(self, on_complete: bool, only_when_all_done: bool) -> None:
@@ -1663,7 +1670,12 @@ class QueueManager :
                 self.item_changed.emit(item_id)
                 if item.get("group_id"):
                     self.group_changed.emit(item["group_id"])
-                self._start_worker(item_id)
+                try:
+                    self._start_worker(item_id)
+                except Exception as exc:  # noqa: BLE001 - give the slot back instead of leaking it
+                    self.log.emit(f"Could not start {_log_safe(item, item.get('title', item_id))}: {exc}")
+                    self._on_finished(item_id, False, f"Could not start the download: {exc}", False, 0.0)
+                    return
                 started_any = True
                 break
 
@@ -1811,7 +1823,8 @@ class QueueManager :
             frag_moved = (
                 isinstance(fragment_index, int) and fragment_index > prev_frag
             )
-            if downloaded > prev_bytes or frag_moved:
+            # "!=": a smaller number than before means the next stream (audio after video) has started.
+            if downloaded != prev_bytes or frag_moved:
                 item["_last_downloaded_bytes"] = downloaded
                 item["_last_fragment_index"] = fragment_index or 0
                 item["_last_progress_at"] = time.monotonic()
@@ -1851,6 +1864,10 @@ class QueueManager :
         item["eta"] = eta
         if status_text:
             item["_status_text_override"] = status_text
+            if isinstance(status_text, tuple) and status_text and status_text[0] == "processing":
+                # Merging / converting moves no bytes and can take minutes: not a stall.
+                # The clock starts again when the next stream's bytes arrive.
+                item["_last_progress_at"] = None
         else:
             item.pop("_status_text_override", None)
         self.item_changed.emit(item_id)
@@ -3045,6 +3062,13 @@ class QueueManager :
             "retry_count": 0,
         })
         item.pop("_restart_requested", None)
+        # A fresh run must be scanned and verified again, and must not inherit the last run's results.
+        for stale in ("_scan_done", "_verification_finished", "scan_status", "scan_detail", "scanner",
+                      "verification_status", "verification_error", "file_sha256", "format_warning",
+                      "actual_format_id", "_stall_kill_pending", "waiting_for"):
+            item.pop(stale, None)
+        item["file_path"] = None
+        item["file_size_bytes"] = 0
         self.cancel_events[item_id] = threading.Event()
         self.pause_flags[item_id] = False
         self.pending_ids.append(item_id)
@@ -3373,7 +3397,7 @@ class QueueManager :
         self.log.emit(f"Deleted downloaded file: {path}")
         return True
 
-    def remove_item(self, item_id: str) -> Optional[dict]:
+    def remove_item(self, item_id: str, keep_partials: bool = False) -> Optional[dict]:
         """Removes the item and returns a snapshot dict (for undo), or
         None if it didn't exist.
 
@@ -3416,9 +3440,9 @@ class QueueManager :
             # when the row actually disappears.
             return dict(item)
 
-        return self._remove_item_impl(item_id)
+        return self._remove_item_impl(item_id, keep_partials)
 
-    def _remove_item_impl(self, item_id: str) -> Optional[dict]:
+    def _remove_item_impl(self, item_id: str, keep_partials: bool = False) -> Optional[dict]:
         """The unconditional removal path. Callers must have already
         decided this item is safe to remove right now (not Downloading,
         or the worker has already stopped and _on_finished/_on_paused
@@ -3451,7 +3475,8 @@ class QueueManager :
             # Done items are excluded: their file is the output, not a
             # temp, and deleting it here would surprise a user who
             # meant only "hide this row".
-            if item.get("status") in ("Canceled", "Failed"):
+            # (retry_item passes keep_partials: it re-queues the same download and decides itself.)
+            if item.get("status") in ("Canceled", "Failed") and not keep_partials:
                 self._clear_partial_download_files(item)
 
         group_id = item.get("group_id") if item else None
@@ -3478,10 +3503,11 @@ class QueueManager :
         item = self.queue_items.get(item_id)
         if not item or item.get("status") in self.EDITABLE_STATUSES_EXCLUDED:
             return None
-        return self.retry_item(item_id, option_overrides=option_overrides, new_url=url)
+        return self.retry_item(item_id, option_overrides=option_overrides, new_url=url, keep_partial=True)
 
     def retry_item(self, item_id: str, is_auto: bool = False,
-                   option_overrides: Optional[dict] = None, new_url: Optional[str] = None) -> Optional[str]:
+                   option_overrides: Optional[dict] = None, new_url: Optional[str] = None,
+                   keep_partial: Optional[bool] = None) -> Optional[str]:
         """Re-enqueues a fresh copy of this item, preserving every
         per-item attribute that enqueue() understands.
 
@@ -3507,7 +3533,10 @@ class QueueManager :
 
         old_options = dict(old.get("options") or {})
         retry_policy = old.get("retry_policy") or self.retry_policy
-        resume_partial = bool(is_auto and retry_policy.get("resume_partial_downloads", True))
+        if keep_partial is None:
+            resume_partial = bool(is_auto and retry_policy.get("resume_partial_downloads", True))
+        else:
+            resume_partial = bool(keep_partial)
         if not resume_partial:
             self._clear_partial_download_files(old)
             old_options["continuedl"] = False
@@ -3535,7 +3564,7 @@ class QueueManager :
         website = old.get("website")
         priority = old.get("priority")
         private = bool(old.get("private", False))
-        self.remove_item(item_id)
+        self.remove_item(item_id, keep_partials=True)       # cleared above when this retry must start from scratch
         if reserved_folder and reserved_title:
             self.add_reservation(reserved_folder, reserved_title)
         retry_count = old.get("retry_count", 0) if is_auto else 0

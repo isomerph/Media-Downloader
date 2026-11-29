@@ -373,6 +373,7 @@ class DependencyDialog(QDialog):
             header = QLabel(f"{icon} <b>{result['name']}</b>: <span style='color:{color}'>{status_text}</span>")
             row_layout.addWidget(header)
             detail = QLabel(result["detail"])
+            detail.setTextFormat(Qt.PlainText)          # text can come from a server or a proxy; never render it as HTML
             detail.setProperty("role", "muted")
             detail.setWordWrap(True)
             row_layout.addWidget(detail)
@@ -1908,11 +1909,32 @@ class BandwidthScheduleDialog(QDialog):
             self.table.setItem(row, 1, QTableWidgetItem(sched.get("end", "")))
             self.table.setItem(row, 2, QTableWidgetItem(str(sched.get("limit_kbps", 0))))
 
+    def _harvest_schedule_table(self) -> None:
+        """Copy what is typed in the table back into the list, so adding or removing a row never throws edits away."""
+        rows = []
+        for row in range(self.table.rowCount()):
+            cells = [(self.table.item(row, c).text() if self.table.item(row, c) else "").strip() for c in range(3)]
+            rows.append({"start": cells[0], "end": cells[1], "limit_kbps": cells[2]})
+        self._schedules = rows
+
+    def _harvest_site_table(self) -> None:
+        limits, delays = {}, {}
+        for row in range(self.site_table.rowCount()):
+            cells = [(self.site_table.item(row, c).text() if self.site_table.item(row, c) else "").strip() for c in range(3)]
+            host = normalize_host_rule(cells[0]) if cells[0] else None
+            if not host:
+                continue
+            limits[host] = cells[1] or None
+            delays[host] = cells[2] or None
+        self._per_site_limits, self._per_site_request_delays = limits, delays
+
     def _add_rule(self) -> None:
+        self._harvest_schedule_table()
         self._schedules.append({"start": "22:00", "end": "06:00", "limit_kbps": 500})
         self._refresh_table()
 
     def _remove_selected(self) -> None:
+        self._harvest_schedule_table()
         rows = sorted({index.row() for index in self.table.selectedIndexes()}, reverse=True)
         for row in rows:
             if 0 <= row < len(self._schedules):
@@ -1987,9 +2009,10 @@ class BandwidthScheduleDialog(QDialog):
             self, tr("Add host", "Dialogs"),
             tr("Hostname (e.g. youtube.com):", "Dialogs"),
         )
-        host = (host or "").strip().lower().removeprefix("www.").rstrip(".")
+        host = normalize_host_rule(host or "")        # also accepts a pasted link; leaves just the host
         if not ok or not host:
             return
+        self._harvest_site_table()
         # #17: add the host with both fields "not set" - the user
         # fills whichever cell they want in the table. A None here
         # means the same thing the stored value does: "no override
@@ -2001,6 +2024,7 @@ class BandwidthScheduleDialog(QDialog):
         self._refresh_site_table()
 
     def _remove_site(self) -> None:
+        self._harvest_site_table()
         rows = sorted(
             {index.row() for index in self.site_table.selectedIndexes()},
             reverse=True,
@@ -2012,8 +2036,9 @@ class BandwidthScheduleDialog(QDialog):
                     # #17: remove the host from BOTH dicts so a row
                     # can't leave orphan data in the request-delay
                     # dict while its speed-limit entry is gone.
-                    self._per_site_limits.pop(item.text(), None)
-                    self._per_site_request_delays.pop(item.text(), None)
+                    host = normalize_host_rule(item.text()) or item.text()
+                    self._per_site_limits.pop(host, None)
+                    self._per_site_request_delays.pop(host, None)
         self._refresh_site_table()
     # ------------------------------------------------------------------
     # Save
@@ -2205,7 +2230,7 @@ class SiteProfilesDialog(QDialog):
             self, tr("Add Site Profile", "Dialogs"),
             tr("Hostname (e.g. youtube.com):", "Dialogs"),
         )
-        host = (host or "").strip().lower().removeprefix("www.").rstrip(".")
+        host = normalize_host_rule(host or "")        # also accepts a pasted link; leaves just the host
         if not ok or not host:
             return
         choices = []
@@ -3090,7 +3115,11 @@ class CookieProfilesDialog(QDialog):
                 try:
                     resolved = Path(file_path).resolve()
                     managed_root = BROWSER_LOGIN_COOKIES_DIR.resolve()
-                    if managed_root in resolved.parents and resolved.is_file():
+                    shared = any(
+                        p is not profile and p.get("file_path") and Path(p["file_path"]).resolve() == resolved
+                        for p in self.profiles
+                    )         # a duplicated profile points at the same file; keep it while another profile uses it
+                    if managed_root in resolved.parents and resolved.is_file() and not shared:
                         resolved.unlink()
                 except OSError as error:
                     # Best-effort: the profile is gone either way, but
@@ -3671,7 +3700,17 @@ class LoginBrowserDialog(QDialog):
         # under the panel for the life of the process.
         self.finished.connect(self.deleteLater)
 
+    def done(self, result) -> None:
+        # Save / Close / Esc end the dialog through accept()/reject(), which never raise closeEvent,
+        # so the cleanup has to hang on done() as well.
+        self._discard_session()
+        super().done(result)
+
     def closeEvent(self, event) -> None:
+        self._discard_session()
+        super().closeEvent(event)
+
+    def _discard_session(self) -> None:
         """M16: clear the profile's cookies when the dialog closes.
 
         Also fixes the "Release of profile requested but WebEnginePage
@@ -3680,6 +3719,9 @@ class LoginBrowserDialog(QDialog):
         deleted explicitly here, before the dialog (and its profile)
         goes away. Without this, closing the login browser prints the
         warning and can leave orphaned Chromium processes."""
+        if getattr(self, "_session_discarded", False):
+            return
+        self._session_discarded = True
         # 1. Delete the page FIRST. This is what Qt requires: the page
         #    holds a reference to the profile, so the profile must
         #    outlive the page.
@@ -3694,7 +3736,6 @@ class LoginBrowserDialog(QDialog):
             self._qt_profile.cookieStore().deleteAllCookies()
         except (AttributeError, RuntimeError):
             pass
-        super().closeEvent(event)
 
     def _on_quick_site_chosen(self, name: str) -> None:
         url = BROWSER_LOGIN_QUICK_SITES.get(name)
@@ -3757,6 +3798,9 @@ class LoginBrowserDialog(QDialog):
             return
         if "://" not in text:
             text = "https://" + text
+        if urlparse(text).scheme.lower() not in ("http", "https"):
+            self.status_label.setText(tr("Only http and https addresses can be opened here.", "LoginBrowser"))
+            return
         self.view.setUrl(text)
 
     def _on_cookie_added(self, qcookie) -> None:

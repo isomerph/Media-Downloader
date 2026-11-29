@@ -57,7 +57,9 @@ from core import media as raw_options
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
 # afterwards has no effect.
-if __name__ == "__main__" and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild")):
+if __name__ == "__main__" and sys.argv[1:2] and sys.argv[1].startswith("--") and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild")):
+    # Only when the command line STARTS with a flag. A link or file handed over by Windows ("%1") comes first, so a
+    # quote inside it that splits into extra arguments can never switch the app into headless mode.
     # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
     from core.integration import cli_main
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))
@@ -214,6 +216,21 @@ DEFAULT_WINDOW_SIZE = (1280, 820)
 MIN_WINDOW_SIZE = (1024, 680)
 
 
+
+
+def _clone_safe_options(raw: dict) -> dict:
+    """Options from a history entry that may be safely replayed. A history file can be imported from elsewhere, so
+    only the keys history itself writes are kept, and no post-processor may run a program."""
+    from core.base import _HISTORY_SAFE_OPTION_KEYS
+    options = {k: v for k, v in raw.items() if k in _HISTORY_SAFE_OPTION_KEYS}
+    steps = options.get("postprocessors")
+    if steps is not None:
+        options["postprocessors"] = [
+            step for step in steps if isinstance(step, dict)
+            and not str(step.get("key", "")).lower().startswith("exec")
+            and "exec_cmd" not in step and "exec_cmd" not in (step.get("args") or {})
+        ] if isinstance(steps, list) else []
+    return options
 
 
 class DownloaderWindow(QMainWindow, DownloaderWindowParts):
@@ -3110,8 +3127,13 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
 
     def _clean_url_list(self) -> None:
         from core.utils import clean_url_list
-        result = clean_url_list(self.url_text.toPlainText(), self._url_rules)
-        self.url_text.setPlainText("\n".join(result["kept"]))
+        from core.utils import checksums_from_text
+        text = self.url_text.toPlainText()
+        result = clean_url_list(text, self._url_rules)
+        hashes = {normalize_url(u): h for u, h in checksums_from_text(text).items()}
+        self.url_text.setPlainText("\n".join(
+            f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in result["kept"]
+        ))
         self.log(
             f"Cleaned URL list: kept {len(result['kept'])}, "
             f"removed {result['removed']} duplicate/invalid/rule-blocked entries."
@@ -3138,8 +3160,12 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             return
         dialog = URLPreviewDialog(urls, self, proxy=self.options_panel.proxy())
         if dialog.exec():
+            from core.utils import checksums_from_text
+            hashes = {normalize_url(u): h for u, h in checksums_from_text(self.url_text.toPlainText()).items()}
             accepted = [url for url in dialog.selected_urls() if self._url_allowed(url)]
-            self.url_text.setPlainText("\n".join(accepted))
+            self.url_text.setPlainText("\n".join(
+                f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in accepted
+            ))
 
     def _manage_url_rules(self) -> None:
         dialog = URLRulesDialog(self)
@@ -3546,11 +3572,17 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             if not arg:
                 continue
             if arg.startswith(("http://", "https://")):
-                self._insert_url_line(arg)
-                any_input = True
+                if self._url_allowed(arg):
+                    self._insert_url_line(arg)
+                    any_input = True
+                else:
+                    self.log("Skipped a link blocked by your host rules.")
                 continue
             mdu_target = _extract_mdu_scheme_url(arg)
             if mdu_target:
+                if not self._url_allowed(mdu_target):
+                    self.log("Skipped a link blocked by your host rules.")
+                    continue
                 self._insert_url_line(mdu_target)
                 self.log(f"Added from mdu:// link: {mdu_target}")
                 any_input = True
@@ -3583,10 +3615,11 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                 from core.queue_manager import import_job_file
                 ok, message, payload = import_job_file(str(path))
                 if ok and payload:
-                    for job in payload["jobs"]:
+                    jobs = [j for j in payload["jobs"] if self._url_allowed(j["url"])]
+                    for job in jobs:
                         self._insert_url_line(job["url"])
-                    self.log(f"Imported {len(payload['jobs'])} URL(s) from {path.name}.")
-                    any_input = True
+                    self.log(f"Imported {len(jobs)} URL(s) from {path.name}.")
+                    any_input = any_input or bool(jobs)
                 else:
                     self.log(f"Could not open {path.name}: {message}")
         if torrent_sources:
@@ -3712,9 +3745,9 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             )
             return
 
-        options = dict(raw_options)
+        options = _clone_safe_options(raw_options)
         clip_range = options.pop("clip_range", None)
-        if clip_range:
+        if isinstance(clip_range, dict) and clip_range:
             end_time = clip_range.get("end_time")
             span = {
                 "start_time": clip_range.get("start_time", 0.0),
@@ -4288,12 +4321,32 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         path, _ = QFileDialog.getSaveFileName(self, "Export Settings", "ytdlp_gui_settings_export.json", "JSON (*.json)")
         if not path:
             return
+        data = self._current_settings_dict()
+        reply = QMessageBox.question(
+            self, tr("Export Settings", "MainWindow"),
+            tr("Include private items (webhook URL, proxy, referer, custom headers, raw yt-dlp options and the "
+               "post-download command)?\n\nChoose No to share the file safely; those items stay out of it.",
+               "MainWindow"),
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No,
+        )
+        if reply == QMessageBox.Cancel:
+            return
+        if reply != QMessageBox.Yes:
+            from core.base import _DOWNLOAD_SETTINGS_SECRET_KEYS
+            for key in set(_DOWNLOAD_SETTINGS_SECRET_KEYS) | {"proxy_password", "proxy_username", "api_token"}:
+                data.pop(key, None)
+        tmp = f"{path}.{os.getpid()}.tmp"
         try:
             import json
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self._current_settings_dict(), f, indent=2)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, path)
             self.log(f"Settings exported to {path}")
-        except OSError as e:
+        except (OSError, TypeError, ValueError) as e:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
             QMessageBox.critical(self, tr("Export Settings", "MainWindow"), str(e))
 
     def _import_settings(self) -> None:
@@ -4373,6 +4426,32 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                 self.log(
                     "Import Settings: discarded webhook URL from imported "
                     "file (not confirmed).")
+
+        # Raw yt-dlp flags can hold --exec, and an after-download rule can run a program: the same risk as the
+        # command above, so the same confirmation. Declining keeps the current values.
+        def _rule_commands(settings: dict) -> set:
+            return {str(r.get("command", "")).strip() for r in (settings.get("post_download_rules") or [])
+                    if isinstance(r, dict) and r.get("action") == "command" and str(r.get("command", "")).strip()}
+        new_commands = _rule_commands(merged) - _rule_commands(current)
+        new_raw = (merged.get("raw_ydl_options") or "").strip()
+        raw_changed = bool(new_raw) and new_raw != (current.get("raw_ydl_options") or "").strip()
+        if new_commands or raw_changed:
+            shown = "\n".join(f"    {c}" for c in sorted(new_commands))
+            if raw_changed:
+                shown += ("\n" if shown else "") + f"    yt-dlp options: {new_raw[:300]}"
+            keep = QMessageBox.warning(
+                self, tr("Import Settings - Commands Found", "MainWindow"),
+                tr("This settings file adds things that can run programs on your computer:\n\n{items}\n\n"
+                   "Only keep them if you trust where this settings file came from.\n\nKeep them?", "MainWindow"
+                   ).format(items=shown),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if keep != QMessageBox.Yes:
+                if new_commands:
+                    merged["post_download_rules"] = list(current.get("post_download_rules") or [])
+                if raw_changed:
+                    merged["raw_ydl_options"] = current.get("raw_ydl_options", "")
+                self.log("Import Settings: discarded commands and raw options from the imported file (not confirmed).")
 
         diff = settings_diff(current, merged)
         if not diff:
@@ -4614,7 +4693,7 @@ def _unregister_defaults() -> int:
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.
     _argv = [a for a in sys.argv[1:] if a]
-    if _argv and (
+    if _argv and _argv[0].startswith("--") and (
         "--cli" in _argv
         or any(a in ("--url", "--urls-file", "--dry-run") for a in _argv)
     ):
@@ -4668,8 +4747,6 @@ def main() -> None:
     from kit import ButtonEffects, install_accessibility_namer
     ButtonEffects.install(app)
     install_accessibility_namer(app)
-    install_menu_style(app)
-
     install_menu_style(app)
 
     # Set the application-wide icon. Qt applies this to every window
