@@ -1125,9 +1125,12 @@ class ScannerTests(unittest.TestCase):
         with patch.object(S, "find_scanner", return_value=None):
             self.assertEqual(S.scan_file(str(self.clean))["status"], "unavailable")
 
-    def test_a_broken_scanner_is_an_error(self):
-        result = S.scan_file(str(self.clean), scanner=S.Scanner("clamav", str(self.tmp / "missing"), "ClamAV"))
-        self.assertEqual(result["status"], "error")
+    def test_a_scanner_that_vanished_is_unavailable(self):
+        # The path is gone: the app looks again and, finding nothing, says the scanner is not there (not "error").
+        with patch.object(S, "find_scanner", return_value=None):
+            result = S.scan_file(str(self.clean), scanner=S.Scanner("clamav", str(self.tmp / "missing"), "ClamAV"))
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIn("gone", result["detail"])
 
     def test_abort_stops_a_slow_scan(self):
         slow = make_fake(self.tmp / "slowdir" if (self.tmp / "slowdir").mkdir() is None else self.tmp, slow=True)
