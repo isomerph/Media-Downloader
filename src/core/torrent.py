@@ -1348,7 +1348,15 @@ class TorrentEngine:
             self._event("error", ident, alert.message())
         elif kind == "tracker_error_alert":
             self._event("tracker_error", ident, alert.message())
-        elif kind in ("listen_failed_alert", "dht_error_alert"):
+        elif kind == "listen_failed_alert":
+            self._network_note(kind, alert.message())
+            if not getattr(self, "_port_fallback", False):     # the port is taken (another torrent client) or reserved
+                self._port_fallback = True
+                try:
+                    self.session.apply_settings({"listen_interfaces": _listen_interfaces({**self.settings, "listen_port": 0})})
+                except Exception:
+                    pass
+        elif kind == "dht_error_alert":
             self._network_note(kind, alert.message())
 
     # -- disk space ------------------------------------------------------------------------
