@@ -1618,7 +1618,7 @@ class TorrentsPage(QWidget):
                 self._count_in_statistics(True, done_row)
                 self._add_to_history(done_row, event)
                 self.torrent_finished.emit(event.get("message") or "")
-            elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus"):
+            elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus", "network"):
                 self.message.emit(event["message"])
         self._refresh_detail()
         self._deferred &= known

@@ -464,7 +464,8 @@ class TorrentEngine:
         self._raw_torrent: Optional[bytes] = None
         pack = self._pack()
         pack["alert_mask"] = int(lt.alert.category_t.error_notification | lt.alert.category_t.status_notification
-                                 | lt.alert.category_t.storage_notification | lt.alert.category_t.tracker_notification)
+                                 | lt.alert.category_t.storage_notification | lt.alert.category_t.tracker_notification
+                                 | lt.alert.category_t.dht_notification)
         try:
             self.session = lt.session(self._usable(pack))
         except (RuntimeError, ValueError, TypeError) as exc:
@@ -1268,6 +1269,17 @@ class TorrentEngine:
         self._events.append({"type": kind, "id": ident, "message": message, "time": time.time()})
         del self._events[:-500]
 
+    def _network_note(self, kind: str, message: str) -> None:
+        """Why peers cannot be found (the port could not be opened, the DHT routers cannot be reached): shown once
+        per kind, so a torrent stuck on "Getting info" comes with a reason instead of silence."""
+        notes = self.__dict__.setdefault("_net_notes", set())
+        if kind in notes:
+            return
+        notes.add(kind)
+        what = ("Cannot listen for connections" if kind == "listen_failed_alert"
+                else "The DHT (peer discovery) cannot reach its routers; magnet links without trackers will wait")
+        self._event("network", "", f"{what}: {str(message)[:200]}")
+
     def tick(self, now: Optional[datetime] = None) -> None:
         """Call about once a second."""
         with self._lock:
@@ -1336,6 +1348,8 @@ class TorrentEngine:
             self._event("error", ident, alert.message())
         elif kind == "tracker_error_alert":
             self._event("tracker_error", ident, alert.message())
+        elif kind in ("listen_failed_alert", "dht_error_alert"):
+            self._network_note(kind, alert.message())
 
     # -- disk space ------------------------------------------------------------------------
 
