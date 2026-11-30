@@ -49,7 +49,13 @@ def load_or_create_token(path: Path) -> str:
     token = secrets.token_urlsafe(32)
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(token, encoding="utf-8")
+        try:
+            Path(path).unlink()                     # a stale file would keep its old, maybe wider, permissions
+        except OSError:
+            pass
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(token)
     except OSError as exc:
         LOG.warning("Could not save the API token: %s", exc)
     return token
@@ -1013,7 +1019,8 @@ def launcher_text(windows: Optional[bool] = None) -> str:
     cmd = host_command()
     if sys.platform == "win32" if windows is None else windows:
         return "@echo off\r\n" + " ".join(f'"{c}"' for c in cmd) + "\r\n"
-    return "#!/bin/sh\nexec " + " ".join(f"'{c}'" for c in cmd) + "\n"
+    import shlex
+    return "#!/bin/sh\nexec " + " ".join(shlex.quote(c) for c in cmd) + "\n"        # a path may hold a quote
 
 
 def _same_text(a: str, b: str) -> bool:
@@ -1297,9 +1304,13 @@ def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
                     ids.remove(ident)
                 elif row["state"] in done_states or row["progress"] >= 100:
                     finished_at.setdefault(ident, time.monotonic())
-                    holding = (seed_for and time.monotonic() - finished_at[ident] < seed_for) or \
-                        (seed_until_ratio and row["ratio"] < seed_until_ratio and not seed_for) or \
-                        (seed_until_ratio and seed_for and row["ratio"] < seed_until_ratio and time.monotonic() - finished_at[ident] < seed_for)
+                    elapsed = time.monotonic() - finished_at[ident]
+                    if seed_for and elapsed >= seed_for:
+                        holding = False                              # the minutes are a cap on the ratio
+                    elif seed_until_ratio:
+                        holding = row["ratio"] < seed_until_ratio
+                    else:
+                        holding = bool(seed_for)
                     if not holding:
                         if not args.quiet:
                             print(f"mdu: finished {row['name']}", file=sys.stderr)
