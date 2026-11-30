@@ -239,6 +239,12 @@ def label_folder(mapping: str, label: str) -> str:
     return ""
 
 
+# A magnet link with no tracker finds its peers only through the DHT, which starts from these routers. Some libtorrent
+# builds know just one of them, and if that one is unreachable the torrent stays on "Getting info" for good.
+DHT_BOOTSTRAP_NODES = ("dht.libtorrent.org:25401,router.bittorrent.com:6881,router.utorrent.com:6881,"
+                       "dht.transmissionbt.com:6881,dht.aelitis.com:6881")
+
+
 def _listen_interfaces(settings: dict) -> str:
     port = settings["listen_port"]
     iface = settings["network_interface"]
@@ -261,6 +267,7 @@ def to_libtorrent(settings: dict) -> Dict[str, Any]:
         "outgoing_interfaces": s["network_interface"],
         "enable_upnp": s["upnp"], "enable_natpmp": s["natpmp"],
         "enable_dht": s["dht"], "enable_lsd": s["lsd"],
+        "dht_bootstrap_nodes": DHT_BOOTSTRAP_NODES,
         "out_enc_policy": enc[0], "in_enc_policy": enc[0], "allowed_enc_level": enc[1],
         "anonymous_mode": s["anonymous_mode"],
         "enable_incoming_tcp": s["enable_tcp"], "enable_outgoing_tcp": s["enable_tcp"],
