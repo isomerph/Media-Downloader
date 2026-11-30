@@ -637,6 +637,7 @@ class TorrentEngine:
                 "label": label, "added_on": int(time.time()), "force_start": bool(force_start),
                 "ratio_limit": USE_GLOBAL, "seed_time_limit": USE_GLOBAL,
                 "source": source if isinstance(source, str) and is_magnet(source) else "",
+                "save_path": str(save),
             })
             if wait_for_choice:
                 self._meta[ident]["await_files"] = True
@@ -1178,9 +1179,13 @@ class TorrentEngine:
                 ipaddress.ip_address(host)
             except ValueError:
                 raise TorrentError(f"Not an IP address: {host}")
-            if not 0 < int(port) < 65536:
+            try:
+                number = int(port)
+            except (TypeError, ValueError, OverflowError):
+                raise TorrentError("The port must be a number between 1 and 65535.")
+            if not 0 < number < 65536:
                 raise TorrentError("The port must be between 1 and 65535.")
-            handle.connect_peer((host, int(port)))
+            handle.connect_peer((host, number))
 
     def ban_peer(self, host: str) -> None:
         """Block one address for the rest of this run and keep it in the saved ban list."""
@@ -1512,6 +1517,26 @@ class TorrentEngine:
                     os.replace(path, path.with_suffix(".bad"))      # reported once, not at every start
                 except OSError:
                     pass
+        self._restore_pending_magnets()
+
+    def _restore_pending_magnets(self) -> None:
+        """A magnet whose information never arrived has no resume file (nothing to save yet); without this it would
+        vanish at the next start. It is added again from the link kept in the torrent list."""
+        for ident, meta in list(self._meta.items()):
+            source = meta.get("source")
+            if ident in self._handles or not isinstance(source, str) or not is_magnet(source):
+                continue
+            if (self.dir / f"{ident}.fastresume").exists():
+                continue
+            try:
+                params = lt.parse_magnet_uri(source)
+                params.save_path = str(meta.get("save_path") or self._absolute(self.settings["save_path"] or ""))
+                params.flags = (params.flags | lt.torrent_flags.auto_managed) & ~lt.torrent_flags.duplicate_is_error
+                handle = self.session.add_torrent(params)
+                self._handles[info_hash_of(handle)] = handle
+                self._apply_defaults(handle)
+            except (RuntimeError, ValueError, TypeError, OSError):
+                continue
 
     def shutdown(self, timeout: float = 15.0) -> None:
         """Save every torrent's progress and stop. Safe to call twice."""
