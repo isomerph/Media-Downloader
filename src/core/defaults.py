@@ -93,8 +93,11 @@ def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Optio
     if associations.repair(reg):
         done.append("links")
     if settings.get("start_with_windows") and autostart.is_enabled(reg) and not autostart.is_current(reg):
-        autostart.set_enabled(True, reg)
-        done.append("autostart")
+        try:
+            autostart.set_enabled(True, reg)
+            done.append("autostart")
+        except OSError:
+            pass                                  # silent fix-up: a locked registry must not crash the start
     if install_app_dir is not None and settings.get("api_enabled", False):
         status = integration.host_status(reg)
         if status and not all(status.values()) and any(status.values()):
@@ -113,4 +116,8 @@ def should_nag(settings: dict, rows: List[Check], now: Optional[float] = None) -
         return False
     if all(r.ok or not r.fixable for r in rows):
         return False
-    return now - float(settings.get("defaults_last_nag", 0) or 0) >= NAG_INTERVAL_SECONDS
+    try:
+        last = float(settings.get("defaults_last_nag", 0) or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    return now - last >= NAG_INTERVAL_SECONDS
