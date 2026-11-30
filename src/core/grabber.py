@@ -97,7 +97,10 @@ def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
         parser.close()
     except Exception:  # noqa: BLE001 - broken HTML: keep whatever was read before the break
         pass
-    base = urljoin(page_url, parser.base) if parser.base else page_url
+    try:
+        base = urljoin(page_url, parser.base) if parser.base else page_url
+    except ValueError:
+        base = page_url
     page_host = (urlparse(page_url).hostname or "").lower()
     seen = set()
     links: List[GrabbedLink] = []
@@ -105,8 +108,11 @@ def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
         raw = raw.strip()
         if not raw or raw.startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
             continue
-        absolute, _ = urldefrag(urljoin(base, raw))
-        parts = urlparse(absolute)
+        try:
+            absolute, _ = urldefrag(urljoin(base, raw))
+            parts = urlparse(absolute)
+        except ValueError:                      # for example "http://[bad": one hostile link must not lose the page
+            continue
         if parts.scheme not in ("http", "https") or not parts.netloc:
             continue
         if absolute in seen or absolute == page_url:
@@ -129,7 +135,10 @@ def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0,
               headers: Optional[dict] = None) -> List[GrabbedLink]:
     """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
     import urllib.request
-    parts = urlparse(url.strip())
+    try:
+        parts = urlparse(url.strip())
+    except ValueError:
+        raise GrabError("Enter a web address that starts with http:// or https://") from None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         raise GrabError("Enter a web address that starts with http:// or https://")
     policy = NetworkPolicy.from_options(options or {})
