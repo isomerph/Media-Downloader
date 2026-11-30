@@ -3130,7 +3130,7 @@ def merge_download_profiles(existing: list, incoming: list) -> list:
         if profile is None:
             continue
         if isinstance(profile.get("settings"), dict):
-            profile["settings"].pop("post_download_command", None)
+            profile["settings"] = _without_commands(profile["settings"])      # no command, raw yt-dlp flag or webhook, at any depth
         if profile["id"] in index:
             merged[index[profile["id"]]] = profile
         else:
