@@ -137,6 +137,8 @@ def parse_metalink(data) -> List[MetalinkFile]:
                     rank = -float(u.get("preference") or 0)               # higher is better
             except ValueError:
                 rank = 999999.0
+            if rank != rank:                                          # "nan" would make the sort order undefined
+                rank = 999999.0
             ranked.append((rank, index, text))
         seen = set()
         for _, _, text in sorted(ranked):

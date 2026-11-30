@@ -122,6 +122,8 @@ class GlobalHotkey(QAbstractNativeEventFilter):
         self.unregister()
         hwnd = self._make_window()
         if not self._api.register(hwnd, self.HOTKEY_ID, modifiers | MOD_NOREPEAT, vk):
+            if self._window is not None:
+                self._window.deleteLater()          # the helper window is not needed when nothing was registered
             self._window = None
             self._hwnd = None
             if previous and previous != text:
