@@ -1198,6 +1198,7 @@ class TorrentsPage(QWidget):
             form.setVerticalSpacing(6)
             for key, label in rows:
                 value = QLabel("")
+                value.setTextFormat(Qt.PlainText)               # a torrent's name and comment come from strangers
                 value.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 value.setWordWrap(True)
                 caption = QLabel(tr(label, "Torrents"))
@@ -2093,6 +2094,8 @@ class TorrentsPage(QWidget):
 
     def _open_folder(self) -> None:
         engine = self.engine()
+        if engine is None:
+            return
         for ident in self.selected_ids()[:1]:
             row = next((t for t in engine.torrents() if t["id"] == ident), None)
             if row:
@@ -2100,7 +2103,13 @@ class TorrentsPage(QWidget):
 
     def _copy_magnet(self) -> None:
         engine = self.engine()
-        links = [engine.magnet_uri(i) for i in self.selected_ids()]
+        if engine is None:
+            return
+        try:
+            links = [engine.magnet_uri(i) for i in self.selected_ids()]
+        except T.TorrentError as exc:
+            self._warn(str(exc))
+            return
         if links:
             QGuiApplication.clipboard().setText("\n".join(links))
             self.message.emit(tr("Magnet link copied", "Torrents"))
