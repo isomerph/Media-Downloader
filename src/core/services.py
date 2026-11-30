@@ -3189,7 +3189,7 @@ def export_all(settings: dict, path: str) -> Tuple[bool, str]:
     return True, f"Exported to {path}"
 
 
-_IMPORT_NEVER_KEYS = frozenset({"post_download_command", "raw_ydl_options", "webhook_url"})
+_IMPORT_NEVER_KEYS = frozenset({"post_download_command", "raw_ydl_options", "webhook_url", "command"})
 
 
 def _without_commands(value):

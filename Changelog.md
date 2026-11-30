@@ -32,6 +32,16 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Full code review: bug fixes and hardening
+- 🔒 Helper binaries (yt-dlp, ffmpeg, aria2) are no longer looked up in `~/Downloads` or `~/Downloads/bin`, where anything you download could be planted and run. `MD_BIN_DIR` still works.
+- 🔒 Import Everything also strips `command` keys, so imported post-download rules cannot carry commands.
+- 🔒 Redirects on link checks stay on the same host, so credentials are not forwarded elsewhere.
+- 🛠️ Link checks now use the configured proxy, and direct file links are checked by a lightweight probe, which fixes a freeze when adding some file links.
+- 🛠️ Declining the completion action now actually turns it off; the "checking" counter no longer drifts when tabs are removed or finish late.
+- 🛠️ Site Grabber: `core/grabber.py` and `ui/grabber.py` had been swapped; restored so the grabber tests and imports work.
+- 🛠️ Version parsing of numeric prereleases, filenames with reserved names plus extensions, URL range patterns with no parts, a malformed pending-update marker, and non-numeric `vbr`/height format values no longer crash.
+- 🛠️ Skip-list removal also matches links embedded in a line; toast messages render as plain text; the folder integrity dialog stops its scan on Esc.
+
 ### Default download manager, phase 5: finishing what was left
 - 🪄 First run is three screens: download folder (with the terms), make default, done. Download quality and tray behaviour are no longer asked; they keep their defaults and stay in Settings. If "make default" is ticked, the app does it right after the window closes and then shows what is left (the browser extension, which only you can install).
 - ⏪ **Help → Go back to the previous version…** restores the files the last update replaced. The current files are saved first as a new backup, so you can switch forward again the same way. A file that is in use is swapped at the next start.

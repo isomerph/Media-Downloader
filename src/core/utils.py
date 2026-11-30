@@ -421,7 +421,7 @@ def get_app_install_dir() -> str:
     Running from source, both functions return the project directory."""
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    return get_base_path()
 
 
 # L8: subprocess.run/Popen kwarg that suppresses the console window
@@ -498,9 +498,10 @@ def _binary_search_dirs() -> list:
         add(exe_dir / "bin")
         add(exe_dir)
 
+    # ~/Downloads is deliberately not searched: the app's own downloads land
+    # there under names a link chooses, so a file called ffmpeg.exe could get
+    # run. Point MD_BIN_DIR at a folder to use binaries kept elsewhere.
     home = Path.home()
-    add(home / "Downloads" / "bin")
-    add(home / "Downloads")
     add(home / "bin")
 
     if platform.system() != "Windows":
@@ -1125,7 +1126,8 @@ def _pattern_values(body: str) -> Optional[list]:
         letters = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
         return [chr(c) for c in letters]
     if "," in body and not any(ch in body for ch in ":/@"):
-        return [part for part in body.split(",") if part]
+        parts = [part for part in body.split(",") if part]
+        return parts or None
     return None
 
 
@@ -1526,12 +1528,12 @@ def sanitize_filename(name: str) -> str:
     # Windows reserved device names. Applied to the stem only so a
     # file named "CON.txt" is caught (the reserved name is "CON" with
     # any extension).
-    stem, _extension = os.path.splitext(name)
+    stem = name.split(".", 1)[0].rstrip()
     if stem.upper() in _WINDOWS_RESERVED_NAMES:
         name = "_" + name
 
     if len(name) > 200:
-        name = name[:200]
+        name = name[:200].rstrip(". ")
     return name or "untitled"
 
 
@@ -1586,6 +1588,9 @@ def parse_version(v: str) -> tuple:
         return (0,)
     if not pre:
         return tuple(parts) + (_FINAL_RANK, 0)
+    if pre[0].isdigit():                 # "1.2.3-1": a packaging revision, not a prerelease
+        m = re.match(r"\d+", pre)
+        return tuple(parts) + (_FINAL_RANK, int(m.group()))
     pre = pre.lower()
     m = re.match(r"([a-z]+)\.?(\d*)", pre)
     kind = m.group(1) if m else ""
@@ -2241,8 +2246,14 @@ def apply_pending_app_update(app_dir: str) -> None:
         marker.unlink(missing_ok=True)
         return
 
+    if not isinstance(pending, list):
+        marker.unlink(missing_ok=True)
+        return
     still_pending = []
-    for dest_str, staged_str in pending:
+    for pair in pending:
+        if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
+            continue
+        dest_str, staged_str = pair
         dest, staged = Path(dest_str), Path(staged_str)
         if not staged.exists():
             continue  # nothing left to apply for this one
@@ -5076,6 +5087,12 @@ def _ftp_size(url: str, timeout: float = 8.0):
         return None
 
 
+def _checks_opener(cookie_opts):
+    """Opener for the file probes: the configured proxy (carried in ``cookie_opts["proxy"]``) and no
+    Cookie/Authorization header sent on to another server after a redirect."""
+    return NetworkPolicy(proxy=str((cookie_opts or {}).get("proxy") or "").strip()).opener()
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 
@@ -5091,7 +5108,7 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
     try:
         request = urllib.request.Request(strip_url_credentials(url), method="HEAD",
                                          headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)})
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with _checks_opener(cookie_opts).open(request, timeout=10) as response:
             length = response.headers.get("Content-Length")
             size = int(length) if length and length.isdigit() else None
     except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
@@ -5134,7 +5151,7 @@ def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Option
         try:
             request = urllib.request.Request(url, method=method,
                                              headers={"User-Agent": "Mozilla/5.0", **login, **extra})
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _checks_opener(cookie_opts).open(request, timeout=timeout) as response:
                 headers = response.headers
                 final_url = response.geturl()
                 if method == "GET":
@@ -5175,6 +5192,12 @@ def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Option
     if kind == "other" and known_kind:
         kind = known_kind
     return _direct_result(url, name, size, kind)
+
+
+def check_link_auto(url: str, cookie_opts=None) -> dict:
+    """Pick the checker for a link and run it. Meant for a worker thread: telling a file link from a media
+    page asks every yt-dlp extractor, which is slow the first time."""
+    return (check_direct_link if classify_url(url) == DIRECT else check_link_smart)(url, cookie_opts)
 
 
 def check_link_smart(url: str, cookie_opts=None) -> dict:

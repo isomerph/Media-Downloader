@@ -164,7 +164,7 @@ from core.utils import find_ffmpeg  # noqa: E402
 FFMPEG = find_ffmpeg()
 FFPROBE = find_ffprobe()
 
-_WHERE = ("not found. The app looks in its bin/ folder, the project root, ~/Downloads, ~/bin, PATH and $MD_BIN_DIR; "
+_WHERE = ("not found. The app looks in its bin/ folder, the project root, ~/bin, PATH and $MD_BIN_DIR; "
           "put ffmpeg and ffprobe in any of those to run this test")
 
 def _require(available, message):

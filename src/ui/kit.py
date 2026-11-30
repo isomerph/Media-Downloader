@@ -2627,6 +2627,7 @@ class _Message(QFrame):
 
         self.text_label = QLabel(message)
         self.text_label.setWordWrap(True)
+        self.text_label.setTextFormat(Qt.PlainText)
         self.text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         row.addWidget(self.text_label, 1)
 

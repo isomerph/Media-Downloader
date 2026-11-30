@@ -64,11 +64,8 @@ from core.utils import (
     app_update_repo_configured,
     categorize_error,
     check_folder_writable,
-    check_direct_link,
+    check_link_auto,
     checksums_from_text,
-    check_link_smart,
-    classify_url,
-    DIRECT,
     estimate_playlist_total_size,
     format_size,
     normalize_url,
@@ -1496,6 +1493,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 self.completion_action_combo.blockSignals(True)
                 self.completion_action_combo.setCurrentIndex(0)
                 self.completion_action_combo.blockSignals(False)
+                self.settings["completion_action"] = "none"
                 return
         self.settings["completion_action"] = action
 
@@ -2238,9 +2236,11 @@ class DownloaderWindowParts(UpdateCheckMixin):
         if cached is not None and (time.time() - cached[0]) < URL_CACHE_TTL_SECONDS:
             self._on_tab_check_complete(url, cached[1])
         else:
-            cookie_opts = self.options_panel.cookie_ydl_options()
+            cookie_opts = dict(self.options_panel.cookie_ydl_options())
+            if self.options_panel.proxy():
+                cookie_opts["proxy"] = self.options_panel.proxy()     # link checks go through the proxy too
             run_in_background(
-                check_direct_link if classify_url(url) == DIRECT else check_link_smart, url, cookie_opts,
+                check_link_auto, url, cookie_opts,
                 on_done=lambda result, u=url, t=tab: self._on_tab_check_complete(u, result, t),
                 on_error=lambda err, u=url, t=tab: self._on_tab_check_complete(u, {"valid": False, "error": err}, t),
             )
@@ -2257,6 +2257,8 @@ class DownloaderWindowParts(UpdateCheckMixin):
     def _remove_video_tab(self, url: str) -> None:
         tab = self.video_tabs.pop(url, None)
         if tab is not None:
+            if tab.check_result is None:
+                self._checking_count = max(0, self._checking_count - 1)
             tab.deleteLater()
         card = self._link_cards.pop(url, None)
         if card is not None:
@@ -2813,15 +2815,16 @@ class DownloaderWindowParts(UpdateCheckMixin):
         self._refresh_format_summary()
 
     def _on_tab_check_complete(self, url: str, result: dict, expected_tab=None) -> None:
-        self._checking_count = max(0, self._checking_count - 1)
         if self._sub_auto_queue:
             QTimer.singleShot(0, self._maybe_auto_queue_subscription)
         tab = self.video_tabs.get(url)
         if tab is None or (expected_tab is not None and tab is not expected_tab):
             # N11: the link was removed (or removed and re-added) while this
             # check ran; its result belongs to a tab that no longer exists.
+            # _remove_video_tab already took it out of the checking count.
             self._update_add_all_button()
             return
+        self._checking_count = max(0, self._checking_count - 1)
 
         # N3: only successful checks are cached. A failed one (login
         # required, region block) must be re-run after the user changes
@@ -3208,10 +3211,10 @@ class DownloaderWindowParts(UpdateCheckMixin):
         for url, tab in self.video_tabs.items():
             if not tab.check_result or not tab.check_result.get("valid"):
                 tab.apply_preset_format_selector(selector)
-                tab.video_bitrate_limit = int(format_intent["vbr"]) if format_intent.get("vbr", "").isdigit() else None
+                tab.video_bitrate_limit = int(format_intent["vbr"]) if str(format_intent.get("vbr", "")).isdigit() else None
                 continue
             tab.apply_preset_format_selector(selector)
-            tab.video_bitrate_limit = int(format_intent["vbr"]) if format_intent.get("vbr", "").isdigit() else None
+            tab.video_bitrate_limit = int(format_intent["vbr"]) if str(format_intent.get("vbr", "")).isdigit() else None
             quality = format_intent.get("quality", "")
             if media_type == "video":
                 if advanced and tab.video_format_map:
@@ -3220,7 +3223,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                         (name for name, info in tab.video_format_map.items() if info.get("format_id") == format_id),
                         None,
                     )
-                    height = int(format_intent["height"]) if format_intent.get("height", "").isdigit() else None
+                    height = int(format_intent["height"]) if str(format_intent.get("height", "")).isdigit() else None
                     if label:
                         tab.quality_combo.setCurrentText(label)
                     elif height:
@@ -4301,7 +4304,8 @@ class DownloaderWindowParts(UpdateCheckMixin):
             # N6: also take the link out of the URL box, or the next scan
             # adds it straight back.
             kept = [line for line in self.url_text.toPlainText().splitlines()
-                    if line.strip() not in to_skip]
+                    if line.strip() not in to_skip
+                    and not (set(self._extract_url_candidates(line)) & to_skip)]
             self.url_text.setPlainText("\n".join(kept))
         return True
 
@@ -4417,7 +4421,8 @@ class DownloaderWindowParts(UpdateCheckMixin):
             # Same as the format-fallback skip: drop the line too, or the
             # next scan adds the link straight back.
             kept = [line for line in self.url_text.toPlainText().splitlines()
-                    if line.strip() not in to_skip]
+                    if line.strip() not in to_skip
+                    and not (set(self._extract_url_candidates(line)) & to_skip)]
             self.url_text.setPlainText("\n".join(kept))
         return True
 
