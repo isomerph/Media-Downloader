@@ -964,6 +964,7 @@ class VideoProcessingDialog(QDialog):
         self._running = False
         self._abort_event = None
         self.run_btn.setEnabled(True)
+        self.cancel_btn.setText(tr("Cancel", "VideoProcessing"))
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         if canceled:
@@ -1495,6 +1496,7 @@ class AudioProcessingDialog(QDialog):
         self._running = False
         self._abort_event = None
         self.run_btn.setEnabled(True)
+        self.cancel_btn.setText(tr("Cancel", "AudioProcessing"))
         self.progress.setValue(0)
         if canceled:
             self._append_log(tr("Batch canceled.", "AudioProcessing"))
