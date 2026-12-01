@@ -2406,6 +2406,48 @@ class DownloaderWindowParts(UpdateCheckMixin):
             on_done=lambda data, u=url, ep=self._thumbnail_epoch: self._on_thumbnail_ready(u, data, ep),
         )
 
+    _ENTRY_THUMB_JOBS = 4
+
+    @staticmethod
+    def _entry_thumbnail_url(entry: dict) -> str:
+        """The picture address for one playlist entry: its own field, else the largest listed, else YouTube's by id."""
+        entry = entry or {}
+        url = entry.get("thumbnail")
+        if not url:
+            listed = [t for t in (entry.get("thumbnails") or []) if isinstance(t, dict) and t.get("url")]
+            if listed:
+                url = listed[-1]["url"]
+        if not url and entry.get("id") and "youtube" in str(entry.get("ie_key") or entry.get("extractor_key") or "").lower():
+            url = f"https://i.ytimg.com/vi/{entry['id']}/mqdefault.jpg"
+        return str(url or "")
+
+    def _request_entry_thumbnail(self, video_url: str, entry: dict) -> None:
+        """Playlist items are queued without ever being checked one by one, so their cards had no picture. Fetch a few
+        at a time instead of one thread per entry."""
+        thumb = self._entry_thumbnail_url(entry)
+        if not thumb or video_url in self._thumbnail_cache or video_url in self._thumbnail_pending:
+            return
+        self.__dict__.setdefault("_entry_thumb_waiting", []).append((video_url, thumb))
+        self._pump_entry_thumbnails()
+
+    def _pump_entry_thumbnails(self) -> None:
+        waiting = self.__dict__.setdefault("_entry_thumb_waiting", [])
+        while waiting and self.__dict__.get("_entry_thumb_active", 0) < self._ENTRY_THUMB_JOBS:
+            video_url, thumb = waiting.pop(0)
+            if video_url in self._thumbnail_cache or video_url in self._thumbnail_pending:
+                continue
+            self._entry_thumb_active = self.__dict__.get("_entry_thumb_active", 0) + 1
+            self._thumbnail_pending.add(video_url)
+            proxy = self.options_panel.proxy()
+
+            def done(data, u=video_url, ep=self._thumbnail_epoch):
+                self._entry_thumb_active = max(0, self._entry_thumb_active - 1)
+                self._on_thumbnail_ready(u, data, ep)
+                self._pump_entry_thumbnails()
+
+            run_in_background(self._fetch_thumbnail_bytes, thumb, proxy, on_done=done,
+                              on_error=lambda _e, u=video_url: done(None, u))
+
     def _on_thumbnail_ready(self, url: str, data, epoch: Optional[int] = None) -> None:
         if epoch is not None and epoch != self._thumbnail_epoch:
             return
@@ -3797,6 +3839,15 @@ class DownloaderWindowParts(UpdateCheckMixin):
             fps=fps, vcodec=vcodec, acodec=acodec,
         )
 
+    @staticmethod
+    def _distinct_by_video_id(outtmpl: str, duplicate_action: str) -> str:
+        """A video chosen with "Download Anyway" shares its title with a file already on disk. Numbering alone left
+        the media file and its picture sharing names with the earlier download in some cases, and yt-dlp reuses a
+        picture that is already there, so the new file got the old video's cover. The id makes every name unique."""
+        if duplicate_action == "anyway" and "%(id)s" not in outtmpl and outtmpl.endswith(".%(ext)s"):
+            return outtmpl[:-len(".%(ext)s")] + " [%(id)s].%(ext)s"
+        return outtmpl
+
     def _build_download_options(self, tab: VideoTabWidget, folder: Path,
                                 title_override: Optional[str] = None,
                                 duplicate_action: str = "download",
@@ -3813,6 +3864,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 folder, base_outtmpl, title,
                 self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
             )
+        outtmpl = self._distinct_by_video_id(outtmpl, duplicate_action)
         options = self._build_base_options(folder, outtmpl)
         if duplicate_action == "overwrite":
             options["overwrites"] = True
@@ -4954,6 +5006,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                     playlist_folder, entry_template, title,
                     self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
                 )
+            entry_template = self._distinct_by_video_id(entry_template, duplicate_action)
             options = self._build_base_options(playlist_folder, entry_template)
             if duplicate_action == "overwrite":
                 options["overwrites"] = True
@@ -4997,6 +5050,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
             # L21: enqueue without auto-start so a batch of N items
             # doesn't call _try_start_next (O(n)) N times.
             job.enqueue_with(self.queue_manager, auto_start=False)
+            self._request_entry_thumbnail(video_url, entry)
             added += 1
 
         # L21: single scheduler kick after the whole batch is queued.
@@ -5092,6 +5146,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                     playlist_folder, entry_template, title,
                     self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
                 )
+            entry_template = self._distinct_by_video_id(entry_template, duplicate_action)
             options = self._build_base_options(playlist_folder, entry_template)
             if duplicate_action == "overwrite":
                 options["overwrites"] = True
@@ -5125,6 +5180,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
             )
             # L21: same auto_start suppression as _enqueue_playlist_group.
             job.enqueue_with(self.queue_manager, auto_start=False)
+            self._request_entry_thumbnail(video_url, entry)
             added += 1
 
         # L21: single scheduler kick after the whole batch is queued.

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QPainter
+from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QStyledItemDelegate,
@@ -230,7 +232,11 @@ class TorrentSettingsDialog(QDialog):
     def __init__(self, settings: dict, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Torrent settings", "Torrents"))
-        self.resize(720, 640)
+        # Never taller than the usable screen (the taskbar is excluded), so the OK / Restore buttons stay reachable;
+        # each tab scrolls instead.
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        room = screen.availableGeometry() if screen is not None else None
+        self.resize(min(720, room.width() - 40) if room else 720, min(640, room.height() - 80) if room else 640)
         self._widgets: Dict[str, QWidget] = {}
         self._initial = T.normalize_settings(settings)
         outer = QVBoxLayout(self)
@@ -242,7 +248,11 @@ class TorrentSettingsDialog(QDialog):
             form = QFormLayout(page)
             form.setLabelAlignment(Qt.AlignRight)
             forms[name] = form
-            self.tabs.addTab(page, tr(name, "Torrents"))
+            scroller = QScrollArea()
+            scroller.setWidgetResizable(True)
+            scroller.setFrameShape(QFrame.NoFrame)
+            scroller.setWidget(page)
+            self.tabs.addTab(scroller, tr(name, "Torrents"))
         for key, default, kind, low, high in T.SETTINGS_TABLE:
             tab, label, tip, suffix = SETTING_UI[key]
             widget = self._make(key, kind, low, high, suffix)

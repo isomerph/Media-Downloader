@@ -245,6 +245,16 @@ DHT_BOOTSTRAP_NODES = ("dht.libtorrent.org:25401,router.bittorrent.com:6881,rout
                        "dht.transmissionbt.com:6881,dht.aelitis.com:6881")
 
 
+def _connection_kind(peer) -> str:
+    """Transport of one peer. Newer libtorrent builds dropped ``peer_info.bittorrent_utp``, so every attribute is optional."""
+    kind = getattr(peer, "connection_type", None)
+    for name, label in (("bittorrent_utp", "uTP"), ("web_seed", "Web seed"), ("http_seed", "Web seed")):
+        marker = getattr(peer, name, None)
+        if marker is not None and kind == marker:
+            return label
+    return "BitTorrent"
+
+
 def _listen_interfaces(settings: dict) -> str:
     port = settings["listen_port"]
     iface = settings["network_interface"]
@@ -903,7 +913,7 @@ class TorrentEngine:
                          "seeds": seeds, "peers": peers, "downloaded": downloaded})
         return rows
 
-    def _peers(self, handle) -> List[dict]:
+    def _peers(self, handle) -> List[dict]:   # noqa: C901
         rows = []
         for peer in handle.get_peer_info():
             ip = peer.ip
@@ -924,7 +934,7 @@ class TorrentEngine:
                 "address": f"{ip[0]}:{ip[1]}", "client": _decode(peer.client), "progress": round(float(peer.progress) * 100, 1),
                 "down_rate": int(peer.payload_down_speed), "up_rate": int(peer.payload_up_speed),
                 "downloaded": int(peer.total_download), "uploaded": int(peer.total_upload),
-                "flags": ", ".join(flags), "connection": "uTP" if peer.connection_type == peer.bittorrent_utp else "TCP",
+                "flags": ", ".join(flags), "connection": _connection_kind(peer),
                 "country": _decode(getattr(peer, "country", b"")),
             })
         rows.sort(key=lambda r: -(r["down_rate"] + r["up_rate"]))

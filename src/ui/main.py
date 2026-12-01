@@ -930,6 +930,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         counts = self.queue_manager.summary_counts()
         badge = counts["active"] + counts["queued"]
         self._nav_delegate.set_badge(self._nav_rows["queue"], badge)
+        torrents = self._torrent_activity()
+        self._nav_delegate.set_badge(self._nav_rows["torrents"], torrents["active"] + torrents["queued"])
         self.nav_list.viewport().update()
 
     def _build_top_bar(self) -> QWidget:
@@ -2866,6 +2868,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         counts = self._torrent_activity()
         if counts != getattr(self, "_last_torrent_counts", None):
             self._last_torrent_counts = counts
+            self._refresh_nav_badge()
             self._update_queue_status_label()
             self._refresh_tray_state()
 

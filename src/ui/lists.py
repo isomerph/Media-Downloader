@@ -2784,10 +2784,14 @@ class HistoryWidget(QWidget):
         self.tag_filter.setMinimumWidth(110)
         self.tag_filter.addItem(tr("Any tag", "HistoryWidget"), None)
         self.favorites_btn = QToolButton()
-        self.favorites_btn.setText("\u2605 " + tr("Favourites", "HistoryWidget"))
+        self.favorites_btn.setText(tr("Favourites", "HistoryWidget"))
+        self.favorites_btn.setIcon(ui_kit.themed_icon("star", "fg", 16))
+        self.favorites_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.favorites_btn.setCheckable(True)
         self.watch_later_btn = QToolButton()
-        self.watch_later_btn.setText("\u23f0 " + tr("Watch later", "HistoryWidget"))
+        self.watch_later_btn.setText(tr("Watch later", "HistoryWidget"))
+        self.watch_later_btn.setIcon(ui_kit.themed_icon("bookmark", "fg", 16))
+        self.watch_later_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.watch_later_btn.setCheckable(True)
         for widget in (self.kind_filter, self.date_filter, self.length_filter, self.tag_filter):
             widget.currentIndexChanged.connect(self._refresh)
@@ -3710,7 +3714,7 @@ class HistoryWidget(QWidget):
         self.grid.clear()
         selected = self._selected_entry_id
         for entry in rows:
-            flags = ("\u2605 " if library.is_favorite(entry) else "") + ("\u23f0 " if library.is_watch_later(entry) else "")
+            flags = ("\u2605 " if library.is_favorite(entry) else "") + ("\u2691 " if library.is_watch_later(entry) else "")
             item = QListWidgetItem(self._grid_placeholder(), flags + str(entry.get("title") or "Unknown")[:60])
             item.setData(Qt.UserRole, entry.get("id", ""))
             item.setToolTip("\n".join(x for x in (
@@ -4075,7 +4079,7 @@ class HistoryCard(QFrame):
 
         raw_title = entry.get("title") or "Unknown"
         display_title = raw_title if len(raw_title) <= 100 else raw_title[:97] + "\u2026"
-        marks = ("\u2605 " if entry.get("favorite") else "") + ("\u23f0 " if entry.get("watch_later") else "")
+        marks = ("\u2605 " if entry.get("favorite") else "") + ("\u2691 " if entry.get("watch_later") else "")
         self.title_label.setText(marks + display_title)
         has_file = status == "Completed" and bool(entry.get("file_path"))
         for action in ("play", "folder", "copy"):
