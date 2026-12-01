@@ -2015,6 +2015,7 @@ class MetadataEditorDialog(QDialog):
 
         self.status_label = QLabel("")
         self.status_label.setProperty("role", "muted")
+        self.status_label.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status_label)
         self.save_button = QPushButton(tr("Write metadata copy", "MediaTools"))
         self.save_button.setProperty("variant", "accent")
@@ -2677,7 +2678,7 @@ def _nice_axis(y_max: float, target_ticks: int = 6) -> Tuple[float, float]:
     sequence is deliberate - 2.5 is not in it, because a 2.5 step
     produces fractional tick labels on what is almost always count
     data."""
-    if y_max <= 0:
+    if not math.isfinite(y_max) or y_max <= 0:
         return 1.0, 1.0
     if y_max <= 4:
         return 1.0, float(math.ceil(y_max))
@@ -4145,6 +4146,10 @@ class QueueManagerAdapter(QObject):
             )
 
     def __getattr__(self, name):
+        # Only called for names not found normally. Without this guard a
+        # lookup before _manager is set (or during teardown) recurses forever.
+        if name.startswith("__") or name == "_manager":
+            raise AttributeError(name)
         return getattr(self._manager, name)
 
 
