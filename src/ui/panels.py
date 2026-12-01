@@ -109,6 +109,7 @@ from core.utils import (
 
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
+    lbl.setTextFormat(Qt.PlainText)          # titles and addresses from a site must never be read as markup
     lbl.setProperty("role", "muted")
     lbl.setWordWrap(True)
     return lbl
@@ -1553,6 +1554,14 @@ class OptionsPanel(QGroupBox):
         self.retry_policy_changed.emit(self.retry_policy())
 
     def _apply_settings_inner(self, s: dict) -> None:
+        def num(key: str, default: int) -> int:
+            """An int from the settings dict; a snapshot read back from disk may hold text or null."""
+            try:
+                value = s.get(key, default)
+                return default if value is None or isinstance(value, bool) else int(value)
+            except (TypeError, ValueError, OverflowError):
+                return default
+
         self.video_radio.setChecked(s.get("media_type", "video") == "video")
         self.audio_radio.setChecked(s.get("media_type", "video") == "audio")
         self.preferred_quality_combo.setCurrentText(s.get("preferred_quality", "Best"))
@@ -1577,13 +1586,13 @@ class OptionsPanel(QGroupBox):
         scan_index = self.virus_scan_combo.findData(s.get("virus_scan", "Risky files"))
         self.virus_scan_combo.setCurrentIndex(scan_index if scan_index >= 0 else 0)
         self.virus_scan_delete_check.setChecked(bool(s.get("virus_scan_delete", False)))
-        self.min_free_space_spin.setValue(int(s.get("min_free_space_mb", 500) or 0))
+        self.min_free_space_spin.setValue(num("min_free_space_mb", 500))
         dup_index = self.duplicate_action_combo.findData(s.get("duplicate_action", "Ask"))
         self.duplicate_action_combo.setCurrentIndex(dup_index if dup_index >= 0 else 0)
         self.auto_verify_check.setChecked(s.get("auto_verify_enabled", True))
         scope_index = self.auto_verify_scope_combo.findData(s.get("auto_verify_scope", VERIFY_SCOPE_OPTIONS[0]))
         self.auto_verify_scope_combo.setCurrentIndex(scope_index if scope_index >= 0 else 0)
-        self.auto_verify_max_size_spin.setValue(int(s.get("auto_verify_max_size_mb", 0) or 0))
+        self.auto_verify_max_size_spin.setValue(num("auto_verify_max_size_mb", 0))
         # Item 20: restore the delivery mode. Falls back to translating
         # the old bool setting so an upgraded settings file loads
         # cleanly (which persistence.validate_settings also handles,
@@ -1617,7 +1626,7 @@ class OptionsPanel(QGroupBox):
         ip_idx = self.force_ip_combo.findData(s.get("force_ip_mode", "auto"))
         self.force_ip_combo.setCurrentIndex(ip_idx if ip_idx >= 0 else 0)
         self.source_address_edit.setText(s.get("source_address", ""))
-        self.max_retries_spin.setValue(s.get("max_retries", 3))
+        self.max_retries_spin.setValue(num("max_retries", 3))
         self.retry_network_check.setChecked(s.get("retry_network", True))
         self.retry_http_check.setChecked(s.get("retry_http", True))
         self.retry_timeout_check.setChecked(s.get("retry_timeout", True))
@@ -1625,25 +1634,19 @@ class OptionsPanel(QGroupBox):
         self.retry_fragments_check.setChecked(s.get("retry_fragments", True))
         self.retry_postprocessing_check.setChecked(s.get("retry_postprocessing", False))
         self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
-        self.retry_delay_spin.setValue(s.get("retry_delay_seconds", 5))
-        self.stall_timeout_spin.setValue(int(s.get("stall_timeout_seconds", 90) or 90))
-        self.min_request_interval_spin.setValue(
-            int(s.get("min_request_interval_ms", 0) or 0)
-        )
-        self.max_request_interval_spin.setValue(
-            int(s.get("max_request_interval_ms", 0) or 0)
-        )
+        self.retry_delay_spin.setValue(num("retry_delay_seconds", 5))
+        self.stall_timeout_spin.setValue(num("stall_timeout_seconds", 90) or 90)
+        self.min_request_interval_spin.setValue(num("min_request_interval_ms", 0))
+        self.max_request_interval_spin.setValue(num("max_request_interval_ms", 0))
         self.retry_schedule_edit.setText(s.get("retry_delay_schedule", ""))
         self.resume_partial_check.setChecked(s.get("resume_partial_downloads", True))
         # setChecked no-ops if aria2c isn't available since the checkbox
         # itself is disabled in __init__, so a saved "on" from a machine
         # that had aria2c won't silently misfire here on one that doesn't.
         self.aria2c_enabled_check.setChecked(s.get("aria2c_enabled", False))
-        self.aria2c_connections_spin.setValue(s.get("aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS))
-        self.fragment_downloads_spin.setValue(
-            int(s.get("concurrent_fragment_downloads", 4) or 4)
-        )
-        self.max_size_spin.setValue(int(s.get("max_size_mb", 0) or 0))
+        self.aria2c_connections_spin.setValue(num("aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS))
+        self.fragment_downloads_spin.setValue(num("concurrent_fragment_downloads", 4) or 4)
+        self.max_size_spin.setValue(num("max_size_mb", 0))
         self.download_archive_check.setChecked(s.get("download_archive_enabled", False))
         if s.get("download_archive_path"):
             self.download_archive_edit.setText(s.get("download_archive_path"))
@@ -2233,6 +2236,7 @@ class PlaylistPicker(ExpressiveDialog):
         self._filters_ok = True
         self._finished = False                # set once the dialog is accepted or rejected
 
+        self._owns_cache = thumbnail_cache is None            # a cache handed in is shared; only close our own
         self.cache = thumbnail_cache or ThumbnailCache(proxy, self)
         self.cache.updated.connect(lambda _u: self.list_view.viewport().update())
         self.model = EntryModel(entries or [], self)
@@ -2242,6 +2246,7 @@ class PlaylistPicker(ExpressiveDialog):
 
         body = self.body_layout
         self.subtitle = QLabel(f"{title}  ·  " + tr("{n} videos", "Dialogs").format(n=len(self.model.entries)))
+        self.subtitle.setTextFormat(Qt.PlainText)
         self.subtitle.setProperty("role", "muted")
         self.subtitle.setWordWrap(True)
         body.addWidget(self.subtitle)
@@ -2282,6 +2287,7 @@ class PlaylistPicker(ExpressiveDialog):
         body.addLayout(self.options_row)
 
         self.summary = QLabel("")
+        self.summary.setTextFormat(Qt.PlainText)
         self.summary.setProperty("role", "muted")
         body.addWidget(self.summary)
         self.error_label = QLabel("")
@@ -2313,6 +2319,7 @@ class PlaylistPicker(ExpressiveDialog):
             _tr_dialogs("Download only: {title}").format(
                 title=self._selected_title or _tr_dialogs("not identified in playlist")))
         self.video_label.setWordWrap(True)
+        self.video_label.setTextFormat(Qt.PlainText)
         lay.addWidget(self.video_label)
         hint = QLabel(_tr_dialogs("The rest of the playlist is left alone."))
         hint.setProperty("role", "muted")
@@ -2435,6 +2442,7 @@ class PlaylistPicker(ExpressiveDialog):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 8, 0, 0)
         self.all_label = QLabel("")
+        self.all_label.setTextFormat(Qt.PlainText)
         self.all_label.setWordWrap(True)
         lay.addWidget(self.all_label)
         lay.addStretch(1)
@@ -2557,12 +2565,14 @@ class PlaylistPicker(ExpressiveDialog):
             self.error_label.setVisible(True)
             return
         self._finished = True
-        self.cache.close()
+        if self._owns_cache:
+            self.cache.close()
         self.accept()
 
     def reject(self) -> None:  # noqa: D401
         self._finished = True
-        self.cache.close()
+        if self._owns_cache:
+            self.cache.close()
         super().reject()
 
     # -- channel tabs -------------------------------------------------------------
@@ -3162,6 +3172,7 @@ class LinkInfoDialog(QDialog):
         info = self.result.get("info") or {}
 
         title = QLabel(info.get("title") or self.url)
+        title.setTextFormat(Qt.PlainText)
         title.setProperty("role", "header")
         title.setWordWrap(True)
         layout.addWidget(title)
@@ -3484,12 +3495,12 @@ class LinkInfoDialog(QDialog):
                     row["container"],
                 ])
             widths = [
-                max(len(header[i]), *(len(r[i]) for r in cell_rows))
+                max(len(header[i]), *(len(str(r[i])) for r in cell_rows))
                 for i in range(len(header))
             ]
 
             def _fmt(cells):
-                return "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(cells))
+                return "  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(cells))
 
             lines.append(_fmt(header))
             lines.append(_fmt(["-" * w for w in widths]))
