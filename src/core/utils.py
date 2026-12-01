@@ -4,6 +4,7 @@ Merged from separate modules; each section keeps its original name in the banner
 
 import ipaddress
 import locale
+import math
 import logging
 import os
 import platform
@@ -1112,12 +1113,16 @@ def _pattern_values(body: str) -> Optional[list]:
     match = _RANGE_RE.match(body)
     if match:
         first, last = match.group(1), match.group(2)
-        step = max(1, int(match.group(3) or 1))
-        low, high = int(first), int(last)
-        width = len(first) if first.startswith("0") and len(first) > 1 else 0
-        numbers = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
-        if len(numbers) > PATTERN_LIMIT:
+        try:
+            step = max(1, int(match.group(3) or 1))
+            low, high = int(first), int(last)
+        except ValueError:  # absurdly long digit strings
             return None
+        width = len(first) if first.startswith("0") and len(first) > 1 else 0
+        # Count arithmetically: len(range) raises OverflowError past sys.maxsize.
+        if (abs(high - low) // step) + 1 > PATTERN_LIMIT:
+            return None
+        numbers = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
         return [str(n).zfill(width) for n in numbers]
     match = _LETTER_RE.match(body)
     if match:
@@ -1300,6 +1305,9 @@ def _is_unsafe_ip(addr) -> bool:
     because the preview is only for the user's own link expansion, not
     for the app's own update/version checks (those still go through the
     unguarded build_proxy_opener)."""
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
     return (
         addr.is_private or addr.is_loopback or addr.is_link_local
         or addr.is_multicast or addr.is_reserved or addr.is_unspecified
@@ -2022,6 +2030,8 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
                         break
                     total += len(chunk)
                     if total > _MAX_UPDATE_BYTES:
+                        out.close()
+                        tmp_path.unlink(missing_ok=True)
                         return False, (
                             f"Update asset exceeded the {_MAX_UPDATE_BYTES} "
                             "byte cap while downloading. Refusing to continue."
@@ -2254,7 +2264,14 @@ def apply_pending_app_update(app_dir: str) -> None:
         if not (isinstance(pair, (list, tuple)) and len(pair) == 2):
             continue
         dest_str, staged_str = pair
-        dest, staged = Path(dest_str), Path(staged_str)
+        try:
+            dest, staged = Path(dest_str), Path(staged_str)
+            inside = (app_dir_path in dest.resolve().parents
+                      and app_dir_path in staged.resolve().parents)
+        except (TypeError, ValueError, OSError):
+            continue
+        if not inside:
+            continue  # a tampered marker must not move files outside the app folder
         if not staged.exists():
             continue  # nothing left to apply for this one
         try:
@@ -2401,7 +2418,10 @@ def write_netscape_cookiefile(cookies: list, path: str) -> None:
         http_only = bool(c.get("http_only"))
         path_ = c.get("path") or "/"
         secure = "TRUE" if c.get("secure") else "FALSE"
-        expiry = int(c.get("expiry") or 0)
+        try:
+            expiry = int(c.get("expiry") or 0)
+        except (TypeError, ValueError, OverflowError):  # inf/nan/junk -> session cookie
+            expiry = 0
         name = c.get("name", "")
         value = c.get("value", "")
 
@@ -2837,7 +2857,10 @@ def build_aria2c_ydl_options(enabled: bool, connections: int) -> dict:
     if not exe:
         return {}
 
-    connections = max(1, min(int(connections), 16))
+    try:
+        connections = max(1, min(int(connections), 16))
+    except (ValueError, TypeError, OverflowError):
+        connections = 16
 
     return {
         "external_downloader": {"http": exe, "https": exe},
@@ -2888,7 +2911,7 @@ def resolve_entry_url(entry: dict) -> Optional[str]:
 def resolve_outtmpl_for_entry(template: str, index: int) -> str:
     def _sub(match):
         width = match.group(1)
-        width = int(width) if width else 1
+        width = min(int(width), 30) if width else 1
         return f"{index:0{width}d}"
     return re.sub(r"%\(playlist_index\)0?(\d*)d", _sub, template)
 
@@ -2903,7 +2926,10 @@ def format_upload_date(raw) -> str:
 def format_duration(seconds) -> str:
     if not seconds:
         return "Unknown"
-    seconds = int(seconds)
+    try:
+        seconds = int(seconds)
+    except (ValueError, TypeError, OverflowError):  # nan / inf / junk
+        return "Unknown"
     h, rem = divmod(seconds, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
@@ -2914,7 +2940,7 @@ def format_count(n) -> str:
         return "Unknown"
     try:
         return f"{int(n):,}"
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return str(n)
 
 
@@ -2964,7 +2990,7 @@ def format_count_localized(n) -> str:
         return "Unknown"
     try:
         value = int(n)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return str(n)
     return _locale_number(value)
 
@@ -3062,7 +3088,7 @@ def parse_speed(text: str) -> Optional[int]:
         number = float(number_text)
     except ValueError:
         return None
-    if number <= 0:
+    if number <= 0 or not math.isfinite(number):
         return None
     unit = match.group(2).upper()
     # Bare number has no unit; "" is in the map as the KB/s default.
@@ -3075,7 +3101,10 @@ def parse_speed(text: str) -> Optional[int]:
 def format_eta(seconds) -> str:
     if seconds is None:
         return "-"
-    seconds = int(seconds)
+    try:
+        seconds = max(0, int(seconds))
+    except (ValueError, TypeError, OverflowError):
+        return "-"
     m, s = divmod(seconds, 60)
     h, m = divmod(m, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
@@ -3232,7 +3261,7 @@ def parse_clip_time(text: str) -> Optional[float]:
             value = float(text)
         except ValueError:
             return None
-        return value if value >= 0 else None
+        return value if 0 <= value < float("inf") else None
 
     parts = text.split(":")
     if len(parts) not in (2, 3):
@@ -3246,6 +3275,8 @@ def parse_clip_time(text: str) -> Optional[float]:
     except ValueError:
         return None
 
+    if not all(math.isfinite(n) for n in numbers):
+        return None
     if len(parts) == 3:
         hours, minutes, seconds = numbers
         if minutes >= 60 or seconds >= 60:
@@ -3310,6 +3341,8 @@ def check_link_status(url, cookie_opts=None):
             ):
                 flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
 
+        if not isinstance(flat_info, dict):
+            return {"valid": False, "error": "No information could be extracted for this link."}
         is_playlist = flat_info.get("_type") == "playlist" or "entries" in flat_info
         selected_video_entry = None
 
@@ -3322,7 +3355,11 @@ def check_link_status(url, cookie_opts=None):
                 )
             playlist_count = len(flat_entries)
             playlist_id = flat_info.get("id")
-            durations = [e.get("duration") for e in flat_entries if e.get("duration")]
+            durations = [
+                e.get("duration") for e in flat_entries
+                if isinstance(e.get("duration"), (int, float)) and not isinstance(e.get("duration"), bool)
+                and math.isfinite(e.get("duration")) and e.get("duration") > 0
+            ]
             total_duration = (
                 sum(durations) if durations and len(durations) == len(flat_entries) else None
             )
@@ -4249,7 +4286,7 @@ def detect_content_category(info: Optional[dict]) -> str:
     # Contextual patterns need the original case to distinguish, e.g.,
     # "ft. Drake" (featuring credit) from "ft. tall" (measurement), so
     # keep both the raw title and a lowercased version.
-    raw_title = info.get("title") or ""
+    raw_title = str(info.get("title") or "")
     title = raw_title.lower()
     if title:
         if (_keyword_match(title, _MUSIC_KEYWORDS)
@@ -4279,9 +4316,9 @@ def detect_content_category(info: Optional[dict]) -> str:
         # plausibly name itself in. Description is capped so a huge
         # metadata blob doesn't dominate the match cost.
         combined = " ".join([
-            (info.get("uploader") or ""),
-            (info.get("channel") or ""),
-            (info.get("description") or "")[:200],
+            str(info.get("uploader") or ""),
+            str(info.get("channel") or ""),
+            str(info.get("description") or "")[:200],
         ]).lower()
         if combined and _keyword_match(
             combined, ("podcast", "episode", "radio show", "talk show"),
@@ -5110,7 +5147,7 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
                                          headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)})
         with _checks_opener(cookie_opts).open(request, timeout=10) as response:
             length = response.headers.get("Content-Length")
-            size = int(length) if length and length.isdigit() else None
+            size = int(length) if length and length.isascii() and length.isdigit() else None
     except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
         size = None
     return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), size)
@@ -5184,7 +5221,7 @@ def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Option
         return None
     name = name or direct_filename(final_url or url)
     length = headers.get("Content-Length")
-    size = int(length) if length and length.isdigit() else None
+    size = int(length) if length and length.isascii() and length.isdigit() else None
     range_total = re.search(r"/(\d+)$", headers.get("Content-Range") or "")
     if range_total:
         size = int(range_total.group(1))
@@ -5333,6 +5370,14 @@ def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
         return ""
 
 
+def _non_negative_int(value) -> int:
+    """int(value) clamped at 0; junk, NaN and infinity count as 0 (unlimited / default)."""
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 @dataclass(frozen=True)
 class NetworkPolicy:
     """Proxy, extra headers, speed limit and per-host cap for one job, read once from its options.
@@ -5351,8 +5396,8 @@ class NetworkPolicy:
         return cls(
             proxy=str(options.get("proxy") or "").strip(),
             headers=tuple(sorted((str(k), str(v)) for k, v in dict(headers).items())),
-            rate_limit=max(0, int(options.get("ratelimit") or 0)),
-            max_per_host=max(0, int(options.get("host_connection_cap") or 0)),
+            rate_limit=_non_negative_int(options.get("ratelimit")),
+            max_per_host=_non_negative_int(options.get("host_connection_cap")),
         )
 
     def header_dict(self) -> Dict[str, str]:
