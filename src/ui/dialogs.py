@@ -4,6 +4,7 @@ Merged from separate modules; each section keeps its original name in the banner
 
 import json
 import kit as ui_kit
+import math
 import os
 import platform
 import sys
@@ -927,11 +928,11 @@ def _playlist_entry_duration(entry: dict) -> Optional[float]:
         duration = float(value)
     except (TypeError, ValueError):
         return None
-    return duration if duration >= 0 else None
+    return duration if math.isfinite(duration) and duration >= 0 else None
 
 
 def _playlist_duration_text(seconds: Optional[float]) -> str:
-    if seconds is None:
+    if seconds is None or not math.isfinite(seconds):
         return tr("Unknown", "Dialogs")
     total = int(seconds)
     hours, remainder = divmod(total, 3600)
@@ -986,6 +987,7 @@ class PlaylistDownloadDialog(QDialog):
             title=title or tr("Playlist", "Dialogs"), count=total_entries,
         ))
         heading.setProperty("role", "title")
+        heading.setTextFormat(Qt.PlainText)      # the title comes from the web
         heading.setWordWrap(True)
         layout.addWidget(heading)
 
@@ -1313,7 +1315,8 @@ class PlaylistDownloadDialog(QDialog):
         for value in (duration_min, duration_max):
             if value:
                 try:
-                    if float(value) < 0:
+                    number = float(value)
+                    if number < 0 or not math.isfinite(number):
                         raise ValueError
                 except ValueError as error:
                     raise ValueError(tr("Durations must be non-negative seconds.", "Dialogs")) from error
@@ -1455,7 +1458,7 @@ class PlaylistDownloadDialog(QDialog):
     def _set_tab_loading(self, loading: bool) -> None:
         for btn in getattr(self, "_tab_buttons", {}).values():
             btn.setEnabled(not loading)
-        self.selected_list.setEnabled(not loading)
+        self.selected_list.setEnabled(not loading and self.selected_radio.isChecked())
         self.continue_button.setEnabled(not loading and self._has_valid_choice())
         if loading:
             self.selected_count_label.setText(tr("Loading...", "Dialogs"))
@@ -3969,8 +3972,11 @@ def describe_status(sub: dict, now: Optional[float] = None) -> str:
     """One line: when it last ran, what's waiting, or what went wrong."""
     now = time.time() if now is None else now
     parts = []
-    last = float(sub.get("last_checked") or 0)
-    if last <= 0:
+    try:
+        last = float(sub.get("last_checked") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    if not math.isfinite(last) or last <= 0:
         parts.append(tr("Not checked yet", "Dialogs"))
     else:
         minutes = max(0, int((now - last) // 60))
@@ -4071,6 +4077,7 @@ class SubscriptionsDialog(QDialog):
         form.addRow(tr("Also grab the latest", "Dialogs"), self.backfill_spin)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
+        self.status_label.setTextFormat(Qt.PlainText)    # last_error comes from yt-dlp / the site
         self.status_label.setProperty("role", "muted")
         form.addRow(self.status_label)
         actions = QHBoxLayout()
