@@ -198,7 +198,7 @@ def _probe_duration(path: str, timeout: float = 30.0) -> Optional[float]:
         value = float(result.stdout.strip())
     except (ValueError, AttributeError):
         return None
-    return value if value > 0 else None
+    return value if math.isfinite(value) and value > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -471,7 +471,15 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
         # post-volume signal is (target - (measured_I + volume_db)).
         # Net effect on output: it landed at (target + volume_db) LUFS
         # instead of target.
-        if m.get("input_i") is not None:
+        # A silent input makes ffmpeg report "-inf"; a linear pass fed
+        # that value fails outright, so fall back to dynamic mode.
+        def _finite(key):
+            try:
+                return math.isfinite(float(m[key]))
+            except (KeyError, TypeError, ValueError):
+                return False
+        if m.get("input_i") is not None and all(
+                _finite(k) for k in ("input_i", "input_tp", "input_lra", "input_thresh")):
             try:
                 measured_i = float(m["input_i"]) + options.volume_db
             except (TypeError, ValueError):
@@ -1398,6 +1406,8 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
     fmt = data.get("format") or {}
     try:
         info["duration"] = float(fmt.get("duration") or 0) or None
+        if info["duration"] is not None and not math.isfinite(info["duration"]):
+            info["duration"] = None
     except (TypeError, ValueError):
         info["duration"] = None
     try:
@@ -1437,6 +1447,8 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
                 else (float(num) if num else None)
             )
         except (ValueError, ZeroDivisionError):
+            info["fps"] = None
+        if info["fps"] is not None and (not math.isfinite(info["fps"]) or info["fps"] <= 0):
             info["fps"] = None
     else:
         info["width"] = info["height"] = info["vcodec"] = None
@@ -1790,7 +1802,7 @@ def estimate_output_size_mb(options: VideoProcessingOptions,
     source_bitrate = source_info.get("bitrate_kbps") or 4000
     # CRF 23 is roughly "same size as source at same resolution";
     # each 6 CRF points roughly halves the size.
-    crf_delta = (options.crf or 23) - 23
+    crf_delta = (_crf_value(options)) - 23
     factor = 2 ** (-crf_delta / 6.0)
     estimate = (source_bitrate * factor * duration) / (8 * 1024)
     return max(0.1, estimate)
@@ -1799,6 +1811,11 @@ def estimate_output_size_mb(options: VideoProcessingOptions,
 # ---------------------------------------------------------------------------
 # Encoder argument builder
 # ---------------------------------------------------------------------------
+
+def _crf_value(options) -> int:
+    """CRF to use; 0 is a valid (lossless) value, so only None means default."""
+    return 23 if options.crf is None else int(options.crf)
+
 
 def _encoder_fallback_notes(options: VideoProcessingOptions,
                               source_info: Optional[dict]) -> List[str]:
@@ -1902,13 +1919,13 @@ def build_encoder_args(options: VideoProcessingOptions,
     elif encoder.startswith("libx26"):
         # libx264 / libx265: CRF is the natural quality knob.
         if pass_num == 1:
-            args.extend(["-crf", str(options.crf or 23)])
+            args.extend(["-crf", str(_crf_value(options))])
             args.extend(["-pass", "1"])
         elif pass_num == 2:
-            args.extend(["-crf", str(options.crf or 23)])
+            args.extend(["-crf", str(_crf_value(options))])
             args.extend(["-pass", "2"])
         else:
-            args.extend(["-crf", str(options.crf or 23)])
+            args.extend(["-crf", str(_crf_value(options))])
     elif encoder == "libvpx-vp9":
         # VP9 two-pass: pass 1 uses -b:v 0, pass 2 uses the target
         # bitrate or CRF. Any quality mode works with VP9's two-pass
@@ -1924,7 +1941,7 @@ def build_encoder_args(options: VideoProcessingOptions,
         # SVT-AV1 accepts a numeric preset (0-13) as its quality/speed
         # knob; we map "crf" onto it. AV1's CRF has a much wider range
         # than H.264/5.
-        args.extend(["-crf", str(options.crf or 35)])
+        args.extend(["-crf", str(options.crf if options.crf is not None else 35)])
     elif encoder.endswith("_nvenc"):
         # NVENC: -rc vbr -cq N is the closest analogue to CRF. For
         # bitrate mode, use -b:v directly. Two-pass NVENC (multipass)
@@ -1932,24 +1949,24 @@ def build_encoder_args(options: VideoProcessingOptions,
         if options.quality_mode == "bitrate" and options.bitrate_kbps:
             args.extend(["-rc", "vbr", "-b:v", f"{options.bitrate_kbps}k"])
         else:
-            args.extend(["-rc", "vbr", "-cq", str(options.crf or 23)])
+            args.extend(["-rc", "vbr", "-cq", str(_crf_value(options))])
     elif encoder.endswith("_qsv"):
         # QSV: -global_quality N, roughly analogous to CRF.
         if options.quality_mode == "bitrate" and options.bitrate_kbps:
             args.extend(["-b:v", f"{options.bitrate_kbps}k"])
         else:
-            args.extend(["-global_quality", str(options.crf or 23)])
+            args.extend(["-global_quality", str(_crf_value(options))])
     elif encoder.endswith("_amf"):
         # AMF uses -rc cqp with separate I/P quality values.
         args.extend([
             "-rc", "cqp",
-            "-qp_i", str(options.crf or 23),
-            "-qp_p", str(options.crf or 23),
+            "-qp_i", str(_crf_value(options)),
+            "-qp_p", str(_crf_value(options)),
         ])
     elif encoder.endswith("_videotoolbox"):
         # VideoToolbox uses a 1-100 quality scale where higher is
         # better; map CRF 23 → quality 65.
-        q = max(1, min(100, 100 - (options.crf or 23)))
+        q = max(1, min(100, 100 - (_crf_value(options))))
         args.extend(["-q:v", str(q)])
     else:
         # Unknown encoder: fall back to bitrate mode so the output is
@@ -1957,7 +1974,7 @@ def build_encoder_args(options: VideoProcessingOptions,
         if options.bitrate_kbps:
             args.extend(["-b:v", f"{options.bitrate_kbps}k"])
         else:
-            args.extend(["-crf", str(options.crf or 23)])
+            args.extend(["-crf", str(_crf_value(options))])
 
     # -- 38: size-targeted bitrate. When the user sets a target file
     # size, we compute the required bitrate from the duration, falling
@@ -2681,7 +2698,7 @@ def _safe_int(value, default: int = 0) -> int:
 def _duration_text(value) -> str:
     try:
         seconds = max(0, int(float(value)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return "Unknown"
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
@@ -2728,7 +2745,7 @@ def _probe_container_duration(path: str) -> Optional[float]:
         value = float(result.stdout.strip())
     except (ValueError, AttributeError):
         return None
-    return value if value > 0 else None
+    return value if math.isfinite(value) and value > 0 else None
 
 
 def _parse_decoded_duration_us(stdout: str) -> Optional[float]:
@@ -2982,7 +2999,11 @@ def verification_rules_from_settings(settings: dict) -> dict:
     scope = settings.get("auto_verify_scope", VERIFY_SCOPES[0])
     return {
         "enabled": bool(settings.get("auto_verify_enabled", True)),
-        "max_size_mb": max_size if isinstance(max_size, int) and max_size >= 0 else 0,
+        "max_size_mb": (
+            int(max_size)
+            if isinstance(max_size, (int, float)) and not isinstance(max_size, bool)
+            and math.isfinite(max_size) and max_size >= 0 else 0
+        ),
         "scope": scope if scope in VERIFY_SCOPES else VERIFY_SCOPES[0],
     }
 
@@ -4222,7 +4243,7 @@ def entry_duration(entry: dict) -> Optional[float]:
         duration = float(entry.get("duration"))
     except (TypeError, ValueError):
         return None
-    return duration if duration >= 0 else None
+    return duration if math.isfinite(duration) and duration >= 0 else None
 
 
 def duration_text(seconds: Optional[float]) -> str:
@@ -4859,6 +4880,17 @@ def apply(options: dict) -> dict:
 # queue_report - Export the current queue state as a report.
 # ============================================================================
 
+def _report_number(value, kind, digits=None):
+    """Numeric report cell; junk, NaN and infinity become 0 instead of raising."""
+    try:
+        number = float(value or 0)
+        if not math.isfinite(number):
+            return kind(0)
+        return round(number, digits) if digits is not None else kind(number)
+    except (TypeError, ValueError, OverflowError):
+        return kind(0)
+
+
 def _item_row(item_id: str, item: Dict) -> Dict:
     """Flatten one queue item to a report-friendly row.
 
@@ -4875,9 +4907,9 @@ def _item_row(item_id: str, item: Dict) -> Dict:
         "priority": str(item.get("priority", "Normal") or "Normal"),
         "folder": str(item.get("folder", "") or ""),
         "file_path": str(item.get("file_path", "") or ""),
-        "file_size_bytes": int(item.get("file_size_bytes", 0) or 0),
-        "percentage": round(float(item.get("percentage", 0) or 0), 1),
-        "retry_count": int(item.get("retry_count", 0) or 0),
+        "file_size_bytes": _report_number(item.get("file_size_bytes"), int),
+        "percentage": _report_number(item.get("percentage"), float, 1),
+        "retry_count": _report_number(item.get("retry_count"), int),
         "error_category": str(item.get("error_category", "") or ""),
         "error_title": str(item.get("error_title", "") or ""),
         "error": str(item.get("error", "") or "")[:500],
