@@ -3299,7 +3299,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     )
     validated["last_page"] = _enum_field(
         raw, base, "last_page",
-        ("download", "queue", "history", "tools", "settings"), "download",
+        ("download", "queue", "torrents", "history", "tools", "settings"), "download",
     )
     # Item 13: font-size scale (percentage). The four values the
     # Appearance tab offers are the only valid ones; anything else
@@ -3828,7 +3828,7 @@ def _text(value, limit: int) -> str:
 def _int(value, low: int, high: int, default: int) -> int:
     try:
         return max(low, min(int(value), high))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):     # OverflowError: a hand-edited "Infinity"
         return default
 
 
@@ -3863,8 +3863,9 @@ def normalize_subscription(raw) -> Optional[dict]:
                             "title": _text(entry.get("title"), 200)})
     sub["pending"] = pending[:MAX_PENDING]
     try:
-        sub["last_checked"] = max(0.0, float(raw.get("last_checked", 0) or 0))
-    except (TypeError, ValueError):
+        checked = float(raw.get("last_checked", 0) or 0)
+        sub["last_checked"] = max(0.0, checked) if math.isfinite(checked) else 0.0
+    except (TypeError, ValueError, OverflowError):
         sub["last_checked"] = 0.0
     sub["last_error"] = _text(raw.get("last_error"), 300)
     sub["found_total"] = _int(raw.get("found_total"), 0, 10 ** 9, 0)
