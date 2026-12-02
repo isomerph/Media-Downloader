@@ -8,6 +8,7 @@ import kit as theme
 import kit as ui_kit
 import time
 import uuid
+import math
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QPixmap
 from PySide6.QtWidgets import (
@@ -80,6 +81,12 @@ from core.utils import (
 # ============================================================================
 # update_checker - yt-dlp and app self-update checks
 # ============================================================================
+
+def _ascii_digits(value) -> bool:
+    """True for plain 0-9 text (str.isdigit() also accepts characters like "\u00b2" that int() rejects)."""
+    text = str(value)
+    return text.isascii() and text.isdigit()
+
 
 class UpdateCheckMixin:
     def _build_update_actions(self) -> None:
@@ -681,6 +688,7 @@ class UpdateCheckMixin:
         if len(notes) > 600:
             notes = notes[:600] + "..."
         box = QMessageBox(self)
+        box.setTextFormat(Qt.PlainText)
         box.setWindowTitle(tr("Update Available", "MainWindow"))
         box.setText(
             tr("{app} {version} is available (you have {current}).", "MainWindow").format(
@@ -2016,7 +2024,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
         # that don't go through validation.
         try:
             scale = float(self.settings.get("ui_font_scale", 100)) / 100.0
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            scale = 1.0
+        if not math.isfinite(scale) or scale <= 0:
             scale = 1.0
         qss = self.appearance.decorate(theme.apply_density(
             theme.build_stylesheet(name, scale),
@@ -3253,10 +3263,10 @@ class DownloaderWindowParts(UpdateCheckMixin):
         for url, tab in self.video_tabs.items():
             if not tab.check_result or not tab.check_result.get("valid"):
                 tab.apply_preset_format_selector(selector)
-                tab.video_bitrate_limit = int(format_intent["vbr"]) if str(format_intent.get("vbr", "")).isdigit() else None
+                tab.video_bitrate_limit = int(format_intent["vbr"]) if _ascii_digits(format_intent.get("vbr", "")) else None
                 continue
             tab.apply_preset_format_selector(selector)
-            tab.video_bitrate_limit = int(format_intent["vbr"]) if str(format_intent.get("vbr", "")).isdigit() else None
+            tab.video_bitrate_limit = int(format_intent["vbr"]) if _ascii_digits(format_intent.get("vbr", "")) else None
             quality = format_intent.get("quality", "")
             if media_type == "video":
                 if advanced and tab.video_format_map:
@@ -3265,7 +3275,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                         (name for name, info in tab.video_format_map.items() if info.get("format_id") == format_id),
                         None,
                     )
-                    height = int(format_intent["height"]) if str(format_intent.get("height", "")).isdigit() else None
+                    height = int(format_intent["height"]) if _ascii_digits(format_intent.get("height", "")) else None
                     if label:
                         tab.quality_combo.setCurrentText(label)
                     elif height:
@@ -3286,7 +3296,9 @@ class DownloaderWindowParts(UpdateCheckMixin):
             else:
                 try:
                     wanted_bitrate = float(format_intent.get("bitrate") or 0)
-                except (TypeError, ValueError):     # hand-edited / imported profile
+                    if not math.isfinite(wanted_bitrate):
+                        wanted_bitrate = 0.0
+                except (TypeError, ValueError, OverflowError):     # hand-edited / imported profile
                     wanted_bitrate = 0.0
                 audio_formats = tab.check_result.get("audio_formats", [])
                 if wanted_bitrate and audio_formats:
@@ -3784,6 +3796,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
             reasons.append(tr("Another queued download has reserved this filename.", "MainWindow"))
 
         box = QMessageBox(self)
+        box.setTextFormat(Qt.PlainText)
         box.setIcon(QMessageBox.Warning)
         box.setWindowTitle(tr("Possible duplicate download", "MainWindow"))
         box.setText("\n\n".join(reasons))
@@ -4314,6 +4327,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
                 best_label = f"{h}p" if h else best_id
 
             box = QMessageBox(self)
+            box.setTextFormat(Qt.PlainText)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle(tr("Requested format unavailable", "MainWindow"))
             box.setText(tr(
@@ -4411,6 +4425,7 @@ class DownloaderWindowParts(UpdateCheckMixin):
 
             labels = ", ".join(f"{label}={value}" for label, value in mismatches)
             box = QMessageBox(self)
+            box.setTextFormat(Qt.PlainText)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle(
                 tr("Requested filter not available", "MainWindow"))
