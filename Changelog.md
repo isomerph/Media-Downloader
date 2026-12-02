@@ -42,6 +42,16 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Version parsing of numeric prereleases, filenames with reserved names plus extensions, URL range patterns with no parts, a malformed pending-update marker, and non-numeric `vbr`/height format values no longer crash.
 - 🛠️ Skip-list removal also matches links embedded in a line; toast messages render as plain text; the folder integrity dialog stops its scan on Esc.
 
+### Bug audit, second pass (file by file)
+- 🔒 Confirmation boxes (diagnostic bundle, orphaned partials, low disk space, large playlists, settings import, update available, duplicates) show text literally, so a title, path, imported command or webhook URL cannot disguise itself with markup.
+- 🔒 Links from fix actions open only if they are http or https; an imported or fetched `file:`, `javascript:` or custom-scheme link is ignored.
+- 🔒 IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1`) are blocked like plain local addresses; app-update markers can only touch files inside the app folder.
+- 🛠️ NaN or infinite progress, ETA, duration, speed, expiry, clip-time and size values no longer crash or draw a full bar; huge URL ranges and zero-padding widths no longer overflow.
+- 🛠️ A partly downloaded app update is deleted when it exceeds the size cap; the history re-verify summary no longer fails on "skipped" files.
+- 🛠️ Queue: junk time windows, concurrency limits, rule speed limits and clip ranges are ignored instead of raising; job files with invalid UTF-8 or very deep JSON are rejected with a message.
+- 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
+- Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
+
 ### Default download manager, phase 5: finishing what was left
 - 🪄 First run is three screens: download folder (with the terms), make default, done. Download quality and tray behaviour are no longer asked; they keep their defaults and stay in Settings. If "make default" is ticked, the app does it right after the window closes and then shows what is left (the browser extension, which only you can install).
 - ⏪ **Help → Go back to the previous version…** restores the files the last update replaced. The current files are saved first as a new backup, so you can switch forward again the same way. A file that is in use is swapped at the next start.
