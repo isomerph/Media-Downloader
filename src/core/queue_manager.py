@@ -87,8 +87,11 @@ def queue_window_open(spec: dict, now: Optional[datetime] = None) -> bool:
         return True
     now = now or datetime.now()
     minutes = now.hour * 60 + now.minute
-    begin = int(start[:2]) * 60 + int(start[3:]) if start else 0
-    finish = int(end[:2]) * 60 + int(end[3:]) if end else 24 * 60
+    try:
+        begin = int(start[:2]) * 60 + int(start[3:]) if start else 0
+        finish = int(end[:2]) * 60 + int(end[3:]) if end else 24 * 60
+    except (TypeError, ValueError):
+        return True     # an unreadable window must not block the queue forever
     days_spec = spec.get("days") or "daily"
     if days_spec in ("daily", "all"):
         days = set(range(7))
@@ -527,7 +530,10 @@ class QueueManager :
             return True
         if spec.get("paused") or not queue_window_open(spec):
             return False
-        limit = int(spec.get("max_concurrent") or 0)
+        try:
+            limit = int(spec.get("max_concurrent") or 0)
+        except (TypeError, ValueError, OverflowError):
+            limit = 0
         return not limit or running.get(name, 0) < limit
 
     def set_max_concurrent_per_domain(self, value: int) -> None:
@@ -1179,7 +1185,10 @@ class QueueManager :
             if rule.get("priority") and priority in (None, "Normal"):
                 priority = rule["priority"]
             if rule.get("limit_kbps") and not options.get("ratelimit"):
-                options["ratelimit"] = int(rule["limit_kbps"]) * 1024
+                try:
+                    options["ratelimit"] = int(rule["limit_kbps"]) * 1024
+                except (TypeError, ValueError, OverflowError):
+                    pass
             if rule.get("scan"):
                 options["_scan"] = rule["scan"]
         self._refresh_guard_settings()
@@ -1190,7 +1199,10 @@ class QueueManager :
                 self.duplicate_skipped.emit(url, reason)
                 return ""
         if not estimated_size_bytes and options.get("_expected_bytes"):
-            estimated_size_bytes = int(options["_expected_bytes"])
+            try:
+                estimated_size_bytes = int(options["_expected_bytes"])
+            except (TypeError, ValueError, OverflowError):
+                estimated_size_bytes = 0
         item_id = f"item{next(self._id_counter)}"
         # M12: resolve the group title now, at insert time, so it
         # travels with the item through save/restore. Without this the
@@ -1859,7 +1871,13 @@ class QueueManager :
         # arithmetic. Clamping here means every consumer downstream -
         # the queue card, the detail text, the tray progress badge -
         # sees a bounded value without each having to re-clamp.
-        item["percentage"] = max(0.0, min(100.0, float(percentage or 0.0)))
+        try:
+            pct = float(percentage or 0.0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if not math.isfinite(pct):
+            pct = 0.0
+        item["percentage"] = max(0.0, min(100.0, pct))
         item["speed"] = speed
         item["eta"] = eta
         if status_text:
@@ -3860,7 +3878,7 @@ class QueueManager :
     def queue_total_eta(self) -> Optional[int]:
         active = [item for item in self.queue_items.values() if item["status"] == "Downloading"]
         queued_count = sum(item["status"] == "Queued" for item in self.queue_items.values())
-        active_etas = [item["eta"] for item in active if isinstance(item.get("eta"), (int, float))]
+        active_etas = [item["eta"] for item in active if isinstance(item.get("eta"), (int, float)) and math.isfinite(item["eta"])]
         active_eta = max(active_etas) if active_etas else None
         if not queued_count:
             return math.ceil(active_eta) if active_eta is not None else None
@@ -3982,7 +4000,7 @@ class QueueManager :
                     # restart still downloads just the clip instead of the
                     # full video.
                     clip_range = options.pop("clip_range", None)
-                    if clip_range:
+                    if isinstance(clip_range, dict) and clip_range:
                         end_time = clip_range.get("end_time")
                         span = {
                             "start_time": clip_range.get("start_time", 0.0),
@@ -4329,7 +4347,7 @@ def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
             return False, "Job file is too large.", None
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError, RecursionError) as e:   # ValueError covers bad JSON and bad UTF-8
         return False, f"Could not read job file: {e}", None
 
     if not isinstance(raw, dict):
