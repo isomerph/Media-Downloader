@@ -148,3 +148,7 @@
 ui/main_parts.py is a facade over: main_update, main_helpers, main_window_parts and the mixins
 main_services, main_exports, main_theme, main_tabs, main_checks, main_profiles, main_options,
 main_completion, main_fallbacks, main_enqueue.
+
+ui/main.py keeps the DownloaderWindow class definition, the entry point and the CLI bootstrap. Its methods live in
+main_win_shell, main_win_pages, main_win_links, main_win_queue, main_win_settings, main_win_dialogs, main_win_events
+and main_win_misc; shared helpers are in main_support. tests/main_patch.py patches a name in every main* module.

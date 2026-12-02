@@ -24,6 +24,7 @@ import kit as theme
 import kit as ui_kit
 from kit import CardProgress, CountUpLabel, StatusChip, format_number, parse_number, tone_colors, tone_for_status
 from unittest.mock import patch
+from main_patch import main_patch
 from core import base as dc
 from core.base import THEMES
 
@@ -391,9 +392,9 @@ class DynamicColourWindowTests(unittest.TestCase):
         import main
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]

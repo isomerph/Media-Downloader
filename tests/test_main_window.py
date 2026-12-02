@@ -20,6 +20,7 @@ import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+from main_patch import main_patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
 import kit as ui_kit
@@ -208,9 +209,9 @@ class MainWindowBaseFolderTests(unittest.TestCase):
         import main
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -300,8 +301,8 @@ class MainWindowBaseFolderTests(unittest.TestCase):
 class TorrentActivityTests(unittest.TestCase):
     def _window(self):
         import main
-        for p in (patch("lists_history.save_history", return_value=True), patch("main.load_settings", return_value={}),
-                  patch("main.save_settings", return_value=True), patch("main.backup_config", return_value=None)):
+        for p in (patch("lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
+                  main_patch("save_settings", return_value=True), main_patch("backup_config", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
         win = main.DownloaderWindow()
@@ -334,9 +335,9 @@ class ShutdownMarkerTests(unittest.TestCase):
         import main
         patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=saved),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -368,9 +369,9 @@ class SettingsImportWindowTests(unittest.TestCase):
         import main
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -455,9 +456,9 @@ class MainWindowTests(unittest.TestCase):
         import main
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -561,9 +562,9 @@ class MainWindowBatch8Tests(unittest.TestCase):
         cls.main = main
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -611,7 +612,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
             def exec(self):
                 return True
 
-        with patch.object(self.main, "AdvancedOptionsDialog", FakeDialog):
+        with main_patch("AdvancedOptionsDialog", FakeDialog):
             win._open_advanced_options()
         self.assertEqual(combo.currentData(), selected)
         tab.apply_preset_format_selector.assert_not_called()
@@ -634,7 +635,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
         lines = [f"https://example.com/v{i:03d}" for i in range(50)]
         Path(path).write_text("\n".join(lines), encoding="utf-8")
         win.url_text.clear()
-        with patch.object(self.main, "_MAX_URL_FILE_BYTES", 100), \
+        with main_patch("_MAX_URL_FILE_BYTES", 100), \
              patch.object(self.main.QFileDialog, "getOpenFileName", return_value=(path, "")):
             win._import_urls()
         shown = win.url_text.toPlainText().splitlines()
@@ -670,9 +671,9 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         cls.saved = []
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", side_effect=lambda s: cls.saved.append(s) or True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", side_effect=lambda s: cls.saved.append(s) or True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
@@ -717,7 +718,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         self.win.level_switch.setValue("simple")
 
     def test_ctrl_k_opens_palette(self):
-        with patch("main.run_palette") as run:
+        with main_patch("run_palette") as run:
             self.win.activateWindow()
             self.win._open_command_palette()
             run.assert_called_once()
@@ -919,22 +920,22 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         win = self.win
         gb = 1024 ** 3
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
-                patch("main.free_disk_bytes", return_value=100 * gb), \
-                patch("main._confirm_plain") as warn:
+                main_patch("free_disk_bytes", return_value=100 * gb), \
+                main_patch("_confirm_plain") as warn:
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
             warn.assert_not_called()
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
-                patch("main.free_disk_bytes", return_value=5 * gb), \
-                patch("main._confirm_plain", return_value=False) as warn:
+                main_patch("free_disk_bytes", return_value=5 * gb), \
+                main_patch("_confirm_plain", return_value=False) as warn:
             self.assertFalse(win._confirm_enough_space(Path("/tmp")))
             self.assertEqual(warn.call_count, 1)
             self.assertIn("short", warn.call_args.args[2])
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
-                patch("main.free_disk_bytes", return_value=5 * gb), \
-                patch("main._confirm_plain", return_value=True):
+                main_patch("free_disk_bytes", return_value=5 * gb), \
+                main_patch("_confirm_plain", return_value=True):
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
         win._dry_run_dialog_shown = True                       # the playlist prompt already covered it
-        with patch("main._confirm_plain") as warn:
+        with main_patch("_confirm_plain") as warn:
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
             warn.assert_not_called()
         win._dry_run_dialog_shown = False
@@ -1070,12 +1071,11 @@ class CloseBehaviorPersistenceTests(MainWindowBaseFolderTests):
     """The X-button choice is written as soon as it changes, not only on a clean exit."""
 
     def test_choice_is_saved_immediately(self):
-        import main
         saved = []
         combo = self.win.close_behavior_combo
         before = combo.currentIndex()
         self.addCleanup(combo.setCurrentIndex, before)
-        with patch.object(main, "save_settings", side_effect=lambda d: saved.append(dict(d)) or True):
+        with main_patch("save_settings", side_effect=lambda d: saved.append(dict(d)) or True):
             combo.setCurrentIndex(combo.findData("quit"))
         self.assertTrue(saved, "nothing was written when the choice changed")
         self.assertEqual(saved[-1]["close_behavior"], "quit")
@@ -1095,9 +1095,9 @@ class SafetySettingsMirrorTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
         cls.patchers = [
             patch("lists_history.save_history", return_value=True),
-            patch("main.load_settings", return_value={}),
-            patch("main.save_settings", return_value=True),
-            patch("main.backup_config", return_value=None),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
