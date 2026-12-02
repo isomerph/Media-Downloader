@@ -2552,11 +2552,13 @@ class EmptyState(QWidget):
         layout.addWidget(self.icon_label)
 
         self.title_label = QLabel(title)
+        self.title_label.setTextFormat(Qt.PlainText)
         self.title_label.setProperty("role", "emptyTitle")
         self.title_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.title_label)
 
         self.hint_label = QLabel(hint)
+        self.hint_label.setTextFormat(Qt.PlainText)
         self.hint_label.setProperty("role", "subtitle")
         self.hint_label.setAlignment(Qt.AlignCenter)
         self.hint_label.setWordWrap(True)
@@ -3779,7 +3781,7 @@ class WavyProgress(QWidget):
 
     def __init__(self, value: float = 0.0, indeterminate: bool = False, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self._value = max(0.0, min(100.0, float(value)))
+        self._value = _clamp_pct(value)
         self._indeterminate = indeterminate
         self._phase = 0.0
         self._amp = Tween(self, 1.0, self.update, "standard")
@@ -3795,7 +3797,7 @@ class WavyProgress(QWidget):
         return self._value
 
     def setValue(self, value: float) -> None:  # noqa: N802
-        self._value = max(0.0, min(100.0, float(value)))
+        self._value = _clamp_pct(value)
         self._amp.to(0.0 if self._value >= 100.0 else 1.0)
         self._sync_timer()
         self.update()
@@ -4219,6 +4221,7 @@ class ExpressiveDialog(QDialog):
 
     def set_message(self, text: str) -> QLabel:
         label = QLabel(text)
+        label.setTextFormat(Qt.PlainText)
         label.setWordWrap(True)
         label.setProperty("role", "muted")
         self.body_layout.addWidget(label)
@@ -4585,6 +4588,17 @@ class CardProgress(WavyProgress):
 _NUMBER = re.compile(r"^(?P<prefix>[^\d\-]*)(?P<num>-?\d[\d,]*(?:\.\d+)?)(?P<suffix>.*)$", re.S)
 
 
+def _clamp_pct(value) -> float:
+    """0-100, with junk, NaN and infinity read as 0 (a NaN used to draw as a full bar)."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if number != number or number in (float("inf"), float("-inf")):
+        return 0.0
+    return max(0.0, min(100.0, number))
+
+
 def parse_number(text: str) -> Optional[Tuple[str, float, int, str]]:
     """'3.4 GB' -> ('', 3.4, 1, ' GB'); '1,204' -> ('', 1204.0, 0, '') (comma kept
     via the grouped flag in format_number); '-' -> None."""
@@ -4593,7 +4607,10 @@ def parse_number(text: str) -> Optional[Tuple[str, float, int, str]]:
         return None
     raw = match.group("num")
     decimals = len(raw.split(".")[1]) if "." in raw else 0
-    return match.group("prefix"), float(raw.replace(",", "")), decimals, match.group("suffix")
+    number = float(raw.replace(",", ""))
+    if number != number or number in (float("inf"), float("-inf")):
+        return None     # a huge digit string overflows to infinity; show it as plain text
+    return match.group("prefix"), number, decimals, match.group("suffix")
 
 
 def format_number(value: float, decimals: int, grouped: bool) -> str:
