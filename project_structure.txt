@@ -70,6 +70,14 @@
 |   |   +-- services.py
 |   |   +-- torrent.py
 |   |   +-- utils.py
+|   |   +-- url_ops.py
+|   |   +-- filename_preview.py
+|   |   +-- error_display.py
+|   |   +-- error_actions.py
+|   |   +-- command_search.py
+|   |   +-- link_router.py
+|   |   +-- netpolicy.py
+|   |   +-- safe.py
 |   +-- ui
 |   |   +-- dialogs.py
 |   |   +-- grabber.py

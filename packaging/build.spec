@@ -72,6 +72,14 @@ if BIN_DIR.is_dir():
 hiddenimports = [
     "libtorrent",          # BitTorrent engine (core/torrent.py imports it inside a try, so it is not found by analysis)
     "core.torrent",
+    # Split out of core/utils.py and loaded lazily by name (core.utils.__getattr__), so PyInstaller cannot see them.
+    "core.url_ops",
+    "core.filename_preview",
+    "core.error_display",
+    "core.error_actions",
+    "core.command_search",
+    "core.link_router",
+    "core.netpolicy",
     "mutagen",
     "mutagen.mp4",
     "mutagen.id3",

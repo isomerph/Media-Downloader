@@ -1227,7 +1227,7 @@ class MetalinkTests(unittest.TestCase):
 from unittest.mock import patch
 
 
-from core import utils
+from core import link_router
 
 
 from core.utils import (PATTERN_LIMIT, check_link_smart, expand_url_pattern, extract_url_candidates, has_url_pattern,
@@ -1343,15 +1343,15 @@ class ProbeTests(unittest.TestCase):
 
     def test_smart_check_falls_back_only_for_unsupported_links(self):
         unsupported = {"valid": False, "error": "ERROR: Unsupported URL: http://x/get?id=7"}
-        with patch.object(utils, "check_link_status", return_value=unsupported):
+        with patch.object(link_router, "check_link_status", return_value=unsupported):
             self.assertTrue(check_link_smart(self.base + "/get?id=7")["direct"])
             self.assertFalse(check_link_smart(self.base + "/page")["valid"])
         other = {"valid": False, "error": "HTTP Error 403: Forbidden"}
-        with patch.object(utils, "check_link_status", return_value=other), \
-                patch.object(utils, "probe_file_link", side_effect=AssertionError("probed")):
+        with patch.object(link_router, "check_link_status", return_value=other), \
+                patch.object(link_router, "probe_file_link", side_effect=AssertionError("probed")):
             self.assertEqual(check_link_smart(self.base + "/get?id=7"), other)
         ok = {"valid": True}
-        with patch.object(utils, "check_link_status", return_value=ok):
+        with patch.object(link_router, "check_link_status", return_value=ok):
             self.assertEqual(check_link_smart("http://y/watch?v=1"), ok)
 
 

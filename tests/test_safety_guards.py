@@ -87,6 +87,13 @@ class SourceGuardTests(unittest.TestCase):
         self.assertLessEqual(count, self.DYNAMIC_STATIC_MESSAGE_BOXES,
                              f"{count} dynamic-text message boxes; new ones should show text literally")
 
+    def test_lazily_loaded_modules_are_listed_for_the_installer(self):
+        """core.utils loads its split-out modules by name, which PyInstaller cannot follow."""
+        import core.utils as utils
+        spec = (SRC.parent / "packaging" / "build.spec").read_text(encoding="utf-8")
+        missing = sorted({m for m in utils._MOVED.values() if f'"{m}"' not in spec})
+        self.assertEqual(missing, [], "add these to hiddenimports in packaging/build.spec")
+
 
 if __name__ == "__main__":
     unittest.main()

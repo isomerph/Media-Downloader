@@ -1,11 +1,11 @@
-"""Utils: utils, url_ops, filename_preview, error_display, error_actions, command_search, link_router.
+"""Pure utility functions: formatting, validation, yt-dlp helpers.
 
-Merged from separate modules; each section keeps its original name in the banner."""
+The URL rules, filename preview, error text, retry actions, command search, link router and network policy live in
+their own modules (see _MOVED below); they are still importable from here for existing callers."""
 
 import ipaddress
 import locale
 import math
-from core.safe import non_negative_int
 import logging
 import os
 import platform
@@ -20,10 +20,9 @@ import urllib.error
 import urllib.request
 import yt_dlp
 from collections import OrderedDict
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
-from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlparse
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 from core.base import (
     ACODEC_SELECTOR_PREFIX,
     APP_UPDATE_REPO,
@@ -33,7 +32,6 @@ from core.base import (
     AUDIO_FORMATS_WITH_BITRATE,
     ERROR_CATEGORIES,
     PRIVATE_DOWNLOAD_DIR_NAME,
-    tr,
     VCODEC_SELECTOR_PREFIX,
     VIDEO_QUALITY_PRESETS,
 )
@@ -4568,867 +4566,68 @@ def site_support_hint(url: str, error_message: str) -> str:
             )
     return hint
 
-# ============================================================================
-# url_ops - Pure URL helpers extracted from main.py. No Qt.
-# ============================================================================
 
-def extract_url_candidates(text: str) -> List[str]:
-    """Extract unique valid URLs from a raw text blob. Matches the
-    body of main.DownloaderWindow._extract_url_candidates exactly -
-    extract, then rescue any line that is itself a valid URL, then
-    dedupe on the normalized form."""
-    candidates = extract_urls_from_text(text)
-    for line in (text or "").splitlines():
-        if has_url_pattern(line):
-            continue                  # a numbered batch: extract_urls_from_text already expanded it
-        raw = line.strip().strip("{}[]()<>\"'")
-        valid, checked = validate_url(raw)
-        if valid:
-            candidates.append(checked)
-    unique: List[str] = []
-    seen = set()
-    for url in candidates:
-        key = normalize_url(url)
-        if key and key not in seen:
-            seen.add(key)
-            unique.append(url)
-    return unique
-
-
-def url_allowed(url: str, rules: dict) -> bool:
-    """True if `url` passes the allow/block rules. `rules` is the
-    dict shape returned by persistence.load_url_rules()."""
-    allow = (rules or {}).get("allowlist", [])
-    block = (rules or {}).get("blocklist", [])
-    return url_matches_host_rules(url, allow, block)
-
-
-def filter_by_rules(urls: Iterable[str], rules: dict) -> List[str]:
-    """Keep only the URLs that pass the rules."""
-    return [u for u in urls if url_allowed(u, rules)]
-
-
-def clean_url_list(text: str, rules: dict) -> dict:
-    """Clean a raw URL blob for the Download page's "Clean URL List"
-    action. Returns:
-
-        {
-            "kept":              list[str]     # normalized, deduped, allowed
-            "total_candidates":  int           # before any filtering
-            "blocked":           int           # invalid or rule-blocked
-            "removed":           int           # total_candidates - len(kept)
-        }
-
-    Matches main._clean_url_list's semantics precisely, including the
-    distinction between "blocked" (rule/validation failure) and
-    "removed" (blocked plus duplicates)."""
-    candidates = extract_url_candidates(text)
-    unique: List[str] = []
-    seen = set()
-    blocked = 0
-    for url in candidates:
-        ok, checked = validate_url(url)
-        if not ok or not url_allowed(checked, rules):
-            blocked += 1
-            continue
-        normalized = normalize_url(checked)
-        if normalized not in seen:
-            seen.add(normalized)
-            unique.append(normalized)
-    return {
-        "kept": unique,
-        "total_candidates": len(candidates),
-        "blocked": blocked,
-        "removed": len(candidates) - len(unique),
-    }
-
-# ============================================================================
-# filename_preview - Live preview of a yt-dlp output template, for the filename option.
-# ============================================================================
-
-SAMPLE_INFO: Dict[str, object] = {
-    "id": "dQw4w9WgXcQ",
-    "title": "Sample Video: Part 1",
-    "ext": "mp4",
-    "uploader": "Sample Channel",
-    "channel": "Sample Channel",
-    "upload_date": "20260131",
-    "playlist": "Sample Playlist",
-    "playlist_title": "Sample Playlist",
-    "playlist_index": 3,
-    "n_entries": 12,
-    "height": 1080,
-    "width": 1920,
-    "resolution": "1920x1080",
-    "fps": 30,
-    "vcodec": "avc1",
-    "acodec": "mp4a",
-    "extractor": "youtube",
-    "extractor_key": "Youtube",
-    "duration": 212,
-    "epoch": 1769817600,
-}
-
-# (field, short description) offered as one-click insertions.
-TOKENS: List[Tuple[str, str]] = [
-    ("title", "Title"),
-    ("uploader", "Channel / uploader"),
-    ("upload_date", "Upload date (YYYYMMDD)"),
-    ("id", "Video ID"),
-    ("resolution", "Resolution"),
-    ("height", "Height (p)"),
-    ("playlist_index", "Playlist position"),
-    ("playlist_title", "Playlist title"),
-    ("extractor", "Site"),
-    ("ext", "File extension"),
-]
-
-
-def token_text(field: str) -> str:
-    """The template text to insert for ``field``."""
-    if field == "playlist_index":
-        return "%(playlist_index)03d"
-    return f"%({field})s"
-
-
-def preview_filename(template: str, info: Optional[dict] = None) -> Tuple[Optional[str], List[str]]:
-    """Return ``(example file name or None, warnings)``.
-
-    ``None`` means the template is unusable (the warnings say why). Warnings
-    are plain English; the UI shows them under the preview.
-    """
-    template = (template or "").strip()
-    if not template:
-        return None, ["Enter a template, for example %(title)s.%(ext)s"]
-    warnings: List[str] = []
-    data = dict(SAMPLE_INFO)
-    data.update(info or {})
-    try:
-        import yt_dlp
-        # Never let yt-dlp print its own error: capture and report.
-        class _Quiet:
-            def debug(self, msg): pass
-            def warning(self, msg): pass
-            def error(self, msg): warnings.append(str(msg))
-        ydl = yt_dlp.YoutubeDL({
-            "outtmpl": template, "quiet": True, "no_warnings": True,
-            "logger": _Quiet(),
-        })
-        name = ydl.prepare_filename(data)
-    except Exception as error:  # noqa: BLE001
-        text = str(error).replace("ERROR: ", "")
-        return None, [f"This template isn't valid: {text}"]
-    if not name:
-        return None, ["This template produces an empty name."]
-    if "%(ext)s" not in template and not re.search(r"\.\w{2,4}$", name):
-        warnings.append(
-            "No %(ext)s in the template, so files will be saved without an extension."
-        )
-    known = {k for k in data}
-    for field_name in re.findall(r"%\(([A-Za-z_][\w]*)", template):
-        if field_name not in known:
-            warnings.append(
-                f"%({field_name})s isn't a field this preview knows; it may be empty (NA) "
-                "for some videos."
-            )
-    if "/" in name or "\\" in name:
-        warnings.append("The / in the template creates subfolders.")
-    return name, warnings
-
-# ============================================================================
-# error_display - Translations for the error categories utils.categorize_error() returns.
-# ============================================================================
-
-def translated_error_text(error_info: dict) -> tuple:
-    """(title, suggestion) for an error_info dict from categorize_error().
-    Falls back to error_info's own English text for "unknown" or any
-    category id not listed below."""
-    translations = {
-        "unsupported": (
-            tr("Unsupported URL", "ErrorCategories"),
-            tr("This site or URL format is not supported by yt-dlp.", "ErrorCategories"),
-        ),
-        "network": (
-            tr("Network Error", "ErrorCategories"),
-            tr("Check your internet connection and try again.", "ErrorCategories"),
-        ),
-        "login": (
-            tr("Login Required", "ErrorCategories"),
-            tr("This content requires authentication. Try providing cookies.", "ErrorCategories"),
-        ),
-        "unavailable": (
-            tr("Video Unavailable", "ErrorCategories"),
-            tr("This video has been removed or is no longer available.", "ErrorCategories"),
-        ),
-        "region": (
-            tr("Region Restricted", "ErrorCategories"),
-            tr("This content is not available in your region. A VPN may help.", "ErrorCategories"),
-        ),
-        "ffmpeg": (
-            tr("FFmpeg Error", "ErrorCategories"),
-            tr("FFmpeg is missing or failed. Check the Dependencies dialog.", "ErrorCategories"),
-        ),
-        "extraction": (
-            tr("Extraction Error", "ErrorCategories"),
-            tr("Failed to extract video info. The site may have changed.", "ErrorCategories"),
-        ),
-        "disk": (
-            tr("Disk Error", "ErrorCategories"),
-            tr("Check disk space and permissions for the download folder.", "ErrorCategories"),
-        ),
-
-        "verification": (
-            tr("Verification Failed", "ErrorCategories"),
-            tr(
-                "The downloaded file failed the post-download decode check. "
-                "The source may be corrupt, or the download may have been "
-                "truncated.", "ErrorCategories",
-            ),
-        ),
-
-        # Item 8: stalled-download category.
-        "stalled": (
-            tr("Download Stalled", "ErrorCategories"),
-            tr(
-                "The download stopped making progress for too long. "
-                "Retrying usually resolves a stalled connection - "
-                "partial data is kept so the retry resumes where it "
-                "left off.", "ErrorCategories",
-            ),
-        ),
-
-        "unknown": (
-            tr("Unknown Error", "ErrorCategories"),
-            tr("An unexpected error occurred. Check the log for details.", "ErrorCategories"),
-        ),
-    }
-    translated = translations.get(error_info.get("category", ""))
-    if translated:
-        return translated
-    # BUG-51: categories without a translation entry (timeout, rate_limit,
-    # http, fragment, drm, age_restricted, expired_url, postprocessing)
-    # used to come back as an empty title, giving "Failed: " in History.
-    title = error_info.get("title") or ""
-    suggestion = error_info.get("suggestion") or ""
-    if not title:
-        from core.base import ERROR_CATEGORIES
-        entry = ERROR_CATEGORIES.get(error_info.get("category", ""), {})
-        title = entry.get("title", "")
-        suggestion = suggestion or entry.get("suggestion", "")
-    return title, suggestion
-
-
-def translated_error_title(category: str, fallback_title: str = "") -> str:
-    """Just the title, for call sites (history_widget.py) that only
-    stored the category id, not the full error_info dict."""
-    title, _ = translated_error_text({"category": category, "title": fallback_title, "suggestion": ""})
-    return title
-
-# ============================================================================
-# error_actions - What the app can offer to do about a failed download.
-# ============================================================================
-
-# category id (constants.ERROR_CATEGORIES) -> ordered fix actions
-_FIX_ACTIONS: Dict[str, List[Tuple[str, str]]] = {
-    "login": [("login", "Log in / add cookies")],
-    "age_restricted": [("login", "Log in / add cookies")],
-    "extraction": [("update_ytdlp", "Update yt-dlp")],
-    "http": [("update_ytdlp", "Update yt-dlp")],
-    "fragment": [("update_ytdlp", "Update yt-dlp")],
-    "unknown": [("update_ytdlp", "Update yt-dlp")],
-    "ffmpeg": [("diagnostics", "Open Diagnostics Center")],
-    "postprocessing": [("diagnostics", "Open Diagnostics Center")],
-    "disk": [("open_folder", "Open download folder")],
-    "expired_url": [("open_url", "Open page in browser")],
-}
-
-# Option keys that carry a cookie source; replaced as a set.
-_COOKIE_KEYS = ("cookiefile", "cookiesfrombrowser")
-
-RETRY_KINDS = ("best_quality", "audio_only", "no_proxy", "cookies")
-
-
-def fix_actions_for(category: str) -> List[Tuple[str, str]]:
-    return list(_FIX_ACTIONS.get(category or "", []))
-
-
-def retry_overrides(kind: str, options: Optional[dict] = None,
-                    cookie_profile: Optional[dict] = None) -> Optional[dict]:
-    """Option changes for a "Retry with..." choice, or None when the
-    choice doesn't apply (unknown kind, no proxy to drop, empty profile)."""
-    options = options or {}
-    if kind == "best_quality":
-        return {"format": "bestvideo*+bestaudio/best", "format_sort": None}
-    if kind == "audio_only":
-        return {"format": "bestaudio/best", "format_sort": None}
-    if kind == "no_proxy":
-        return {"proxy": ""} if options.get("proxy") else None
-    if kind == "cookies":
-        fresh = cookie_options_from_profile(cookie_profile or {})
-        if not fresh:
-            return None
-        changes = {key: None for key in _COOKIE_KEYS}
-        changes.update(fresh)
-        return changes
-    return None
-
-
-def apply_overrides(options: dict, overrides: Optional[dict]) -> dict:
-    """Return a copy of ``options`` with ``overrides`` applied
-    (``None`` values delete the key)."""
-    result = dict(options or {})
-    for key, value in (overrides or {}).items():
-        if value is None:
-            result.pop(key, None)
-        else:
-            result[key] = value
-    return result
-
-# ============================================================================
-# command_search - Command palette ranking (Part 6). Qt-free.
-# ============================================================================
-
-@dataclass
-class Command:
-    id: str
-    title: str
-    group: str = ""
-    keywords: Tuple[str, ...] = ()
-    shortcut: str = ""
-    icon: str = ""
-    run: Optional[Callable[[], None]] = field(default=None, compare=False, repr=False)
-    enabled: Callable[[], bool] = field(default=lambda: True, compare=False, repr=False)
-
-
-def _subsequence(needle: str, text: str) -> Optional[int]:
-    """Spread of an in-order letter match (smaller = tighter), None if absent."""
-    pos = -1
-    first = -1
-    for ch in needle:
-        pos = text.find(ch, pos + 1)
-        if pos < 0:
-            return None
-        if first < 0:
-            first = pos
-    return pos - first - len(needle) + 1
-
-
-def score_text(query: str, text: str) -> float:
-    q, t = query.casefold().strip(), text.casefold()
-    if not q:
-        return 0.0
-    if t == q:
-        return 100.0
-    if t.startswith(q):
-        return 90.0 - min(len(t) - len(q), 20) * 0.1
-    words = t.replace("-", " ").replace("/", " ").split()
-    if any(w.startswith(q) for w in words):
-        return 80.0
-    if q in t:
-        return 65.0 - min(t.find(q), 20) * 0.2
-    if all(w in t for w in q.split()) and " " in q:
-        return 60.0
-    spread = _subsequence(q.replace(" ", ""), t)
-    if spread is not None and len(q) >= 2:
-        return max(20.0, 45.0 - spread)
-    return 0.0
-
-
-def command_score(query: str, command: Command) -> float:
-    best = score_text(query, command.title)
-    for word in command.keywords:
-        best = max(best, score_text(query, word) * 0.9)
-    if command.group:
-        best = max(best, score_text(query, command.group) * 0.5)
-    return best
-
-
-def rank(commands: Iterable[Command], query: str, recent: Sequence[str] = ()) -> List[Command]:
-    available = []
-    for c in commands:
-        try:
-            if c.enabled():
-                available.append(c)
-        except Exception:
-            continue
-    query = (query or "").strip()
-    order = {cid: i for i, cid in enumerate(recent)}
-    if not query:
-        return sorted(available, key=lambda c: (order.get(c.id, 10 ** 6), c.group, c.title.casefold()))
-    scored = [(command_score(query, c), c) for c in available]
-    scored = [(s, c) for s, c in scored if s > 0]
-    scored.sort(key=lambda sc: (-sc[0], order.get(sc[1].id, 10 ** 6), sc[1].title.casefold()))
-    return [c for _, c in scored]
-
-# ============================================================================
-# link_router - Decide whether a pasted link is a media page (yt-dlp) or a plain file.
-# ============================================================================
-
-MEDIA = "media"
-DIRECT = "direct"
-
-DIRECT_EXTENSIONS = frozenset({
-    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst",
-    ".iso", ".img", ".dmg", ".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl",
-    ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
-    ".bin", ".dat", ".torrent", ".metalink", ".meta4",
-    ".vhd", ".vhdx", ".vmdk", ".qcow2", ".cab", ".jar", ".rtf", ".odt", ".ods", ".odp",
-})
-
-# What kind of file a plain download is. The window uses this to leave out video and audio choices that mean
-# nothing for a zip, and to draw a matching icon where a video would have a thumbnail.
-FILE_KIND_LABELS = {
-    "disc": "Disc image", "archive": "Archive", "installer": "Program or installer",
-    "document": "Document", "torrent": "Torrent file", "video": "Video", "audio": "Audio",
-    "image": "Image", "other": "File",
-}
-_FILE_KIND_EXTENSIONS = {
-    "disc": {".iso", ".img", ".dmg", ".vhd", ".vhdx", ".vmdk", ".qcow2"},
-    "archive": {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab"},
-    "installer": {".exe", ".msi", ".msix", ".appx", ".deb", ".rpm", ".apk", ".appimage", ".whl", ".jar"},
-    "document": {".metalink", ".meta4", ".pdf", ".epub", ".mobi", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt",
-                 ".rtf", ".odt", ".ods", ".odp"},
-    "torrent": {".torrent"},
-    "video": {".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp"},
-    "audio": {".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma"},
-    "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tif", ".tiff"},
+# Code that moved to its own module is still reachable as core.utils.<name>. The lookup is lazy because those
+# modules import from this one (a plain import here would be circular).
+_MOVED = {
+    "extract_url_candidates": "core.url_ops",
+    "url_allowed": "core.url_ops",
+    "filter_by_rules": "core.url_ops",
+    "clean_url_list": "core.url_ops",
+    "SAMPLE_INFO": "core.filename_preview",
+    "TOKENS": "core.filename_preview",
+    "token_text": "core.filename_preview",
+    "preview_filename": "core.filename_preview",
+    "translated_error_text": "core.error_display",
+    "translated_error_title": "core.error_display",
+    "_FIX_ACTIONS": "core.error_actions",
+    "_COOKIE_KEYS": "core.error_actions",
+    "RETRY_KINDS": "core.error_actions",
+    "fix_actions_for": "core.error_actions",
+    "retry_overrides": "core.error_actions",
+    "apply_overrides": "core.error_actions",
+    "Command": "core.command_search",
+    "_subsequence": "core.command_search",
+    "score_text": "core.command_search",
+    "command_score": "core.command_search",
+    "rank": "core.command_search",
+    "MEDIA": "core.link_router",
+    "DIRECT": "core.link_router",
+    "DIRECT_EXTENSIONS": "core.link_router",
+    "FILE_KIND_LABELS": "core.link_router",
+    "_FILE_KIND_EXTENSIONS": "core.link_router",
+    "link_file_kind": "core.link_router",
+    "_yt_dlp_site": "core.link_router",
+    "file_extension": "core.link_router",
+    "classify_url": "core.link_router",
+    "normalize_sha256": "core.link_router",
+    "parse_checksum_text": "core.link_router",
+    "find_sidecar_checksum": "core.link_router",
+    "_direct_result": "core.link_router",
+    "_ftp_size": "core.link_router",
+    "_checks_opener": "core.link_router",
+    "check_direct_link": "core.link_router",
+    "_CONTENT_TYPE_KINDS": "core.link_router",
+    "probe_file_link": "core.link_router",
+    "check_link_auto": "core.link_router",
+    "check_link_smart": "core.link_router",
+    "direct_filename": "core.link_router",
+    "HostLimiter": "core.netpolicy",
+    "HOST_LIMITER": "core.netpolicy",
+    "_make_redirect_handler": "core.netpolicy",
+    "_SameHostCredentialsRedirect": "core.netpolicy",
+    "cookie_header_for": "core.netpolicy",
+    "_non_negative_int": "core.netpolicy",
+    "NetworkPolicy": "core.netpolicy",
+    "on_battery": "core.netpolicy",
 }
 
 
-def link_file_kind(name_or_url: str) -> str:
-    """One of FILE_KIND_LABELS' keys for a file name or link, judged by its extension ("other" when unknown)."""
-    text = str(name_or_url or "")
-    ext = file_extension(text) if "://" in text else (
-        ("." + text.rsplit(".", 1)[-1].lower()) if "." in text.rsplit("/", 1)[-1] else "")
-    for kind, extensions in _FILE_KIND_EXTENSIONS.items():
-        if ext in extensions:
-            return kind
-    return "other"
-
-
-def _yt_dlp_site(url: str) -> bool:
-    """True when a non-generic yt-dlp extractor claims this URL."""
-    try:
-        from yt_dlp.extractor import gen_extractor_classes
-    except Exception:  # noqa: BLE001 - yt-dlp missing or reorganised: treat as unknown
-        return False
-    for ie in gen_extractor_classes():
-        if ie.IE_NAME == "generic" or ie.ie_key() == "Generic":
-            continue
-        try:
-            if ie.suitable(url):
-                return True
-        except Exception:  # noqa: BLE001
-            continue
-    return False
-
-
-def file_extension(url: str) -> str:
-    path = unquote(urlparse(url).path or "")
-    name = path.rsplit("/", 1)[-1]
-    return ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
-
-
-def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None) -> str:
-    try:
-        parsed = urlparse(url.strip())
-    except ValueError:
-        return MEDIA
-    if parsed.scheme.lower() in ("ftp", "ftps"):
-        # yt-dlp has no FTP support: any file address goes to the direct engine (a folder address does not)
-        return DIRECT if parsed.hostname and parsed.path and not parsed.path.endswith("/") else MEDIA
-    if parsed.scheme not in ("http", "https"):
-        return MEDIA
-    if file_extension(url) not in DIRECT_EXTENSIONS:
-        return MEDIA
-    return MEDIA if (is_media_site or _yt_dlp_site)(url) else DIRECT
-
-
-def normalize_sha256(text) -> str:
-    """A SHA-256 as 64 lowercase hex digits (an optional ``sha256:`` prefix is allowed), or "" when it is not one."""
-    value = str(text or "").strip().lower()
-    if value.startswith("sha256:"):
-        value = value[7:].strip()
-    return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
-
-
-def parse_checksum_text(text: str, filename: str) -> str:
-    """The SHA-256 for ``filename`` from the text of a checksum file, or "" when it holds none we can trust.
-
-    Understands ``HASH  name`` and ``HASH *name`` (sha256sum), ``SHA256 (name) = HASH`` (BSD) and a file that is
-    just one hash. With several lines it needs an exact name match, so a hash can never be taken for another file.
-    """
-    entries = []
-    for line in (text or "").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        bsd = re.match(r"(?i)^SHA256 \((.+)\) = ([0-9a-f]{64})$", line)
-        if bsd:
-            entries.append((bsd.group(1), bsd.group(2).lower()))
-            continue
-        gnu = re.match(r"^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$", line)
-        if gnu:
-            entries.append((gnu.group(2) or "", gnu.group(1).lower()))
-    for name, digest in entries:
-        if name and Path(name.replace("\\", "/")).name == filename:
-            return digest
-    if len(entries) == 1 and not entries[0][0]:
-        return entries[0][1]
-    return ""
-
-
-def find_sidecar_checksum(url: str, policy=None, headers: Optional[dict] = None, timeout: float = 8.0) -> str:
-    """Look for ``<url>.sha256`` or ``<url>.sha256sum`` beside a file link; returns its SHA-256 or "".
-
-    Two small requests at most (4 KB read limit each). Any failure just means "no checksum found".
-    """
-    import urllib.request
-    parts = urlparse(url)
-    filename = direct_filename(url)
-    opener = (policy or NetworkPolicy()).opener()
-    for suffix in (".sha256", ".sha256sum"):
-        candidate = parts._replace(path=parts.path + suffix, query="", fragment="").geturl()
-        try:
-            request = urllib.request.Request(candidate, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
-            with opener.open(request, timeout=timeout) as response:
-                if response.status != 200:
-                    continue
-                found = parse_checksum_text(response.read(4096).decode("utf-8", "replace"), filename)
-        except Exception:  # noqa: BLE001 - no sidecar, a 404, a timeout: all mean "nothing to check against"
-            continue
-        if found:
-            return found
-    return ""
-
-
-def _direct_result(url: str, name: str, size, kind: Optional[str] = None) -> dict:
-    host = urlparse(url).netloc or "Unknown"
-    kind = kind or link_file_kind(name)
-    return {
-        "valid": True, "direct": True, "file_kind": kind, "is_playlist": False, "url_type": "file",
-        "playlist_count": None, "playlist_id": None, "selected_video_id": None,
-        "selected_video_entry": None, "total_duration": None, "first_titles": [], "entries": None,
-        "website": host, "video_id": None, "like_count": None, "upload_date": None,
-        "resolutions": [], "formats": [], "audio_formats": [], "subtitle_langs": [],
-        "size_bytes": size,
-        "info": {"title": name, "uploader": host, "duration": None, "filesize": size, "file_kind": kind},
-    }
-
-
-def _ftp_size(url: str, timeout: float = 8.0):
-    """The size an FTP server reports for a file, or None (the download still works without it)."""
-    try:
-        from core.ftp import FtpDownloader
-        downloader = FtpDownloader(url, ".", timeout=timeout, retries=0)
-        ftp = downloader._connect()
-        try:
-            return ftp.size(downloader.info["path"])
-        finally:
-            downloader._close(ftp)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _checks_opener(cookie_opts):
-    """Opener for the file probes: the configured proxy (carried in ``cookie_opts["proxy"]``) and no
-    Cookie/Authorization header sent on to another server after a redirect."""
-    return NetworkPolicy(proxy=str((cookie_opts or {}).get("proxy") or "").strip()).opener()
-
-
-def check_direct_link(url: str, cookie_opts=None) -> dict:
-    """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
-
-    The result has every key the download page reads from a media result, so a file link gets a
-    normal card. ``direct`` marks it for the direct engine; the size is None when the server
-    won't say (the download still works).
-    """
-    import urllib.request
-    from core.logins import auth_headers_for, strip_url_credentials
-    size = None
-    if urlparse(url.strip()).scheme.lower() in ("ftp", "ftps"):
-        return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), _ftp_size(url))
-    try:
-        request = urllib.request.Request(strip_url_credentials(url), method="HEAD",
-                                         headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)})
-        with _checks_opener(cookie_opts).open(request, timeout=10) as response:
-            length = response.headers.get("Content-Length")
-            size = int(length) if length and length.isascii() and length.isdigit() else None
-    except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
-        size = None
-    return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), size)
-
-
-# What a server's Content-Type says about a file when the link has no useful extension.
-_CONTENT_TYPE_KINDS = {
-    "application/zip": "archive", "application/x-zip-compressed": "archive", "application/x-7z-compressed": "archive",
-    "application/vnd.rar": "archive", "application/x-rar-compressed": "archive", "application/gzip": "archive",
-    "application/x-gzip": "archive", "application/x-tar": "archive", "application/x-bzip2": "archive",
-    "application/x-xz": "archive", "application/zstd": "archive",
-    "application/x-iso9660-image": "disc", "application/x-cd-image": "disc", "application/x-apple-diskimage": "disc",
-    "application/x-msdownload": "installer", "application/vnd.microsoft.portable-executable": "installer",
-    "application/x-msi": "installer", "application/vnd.android.package-archive": "installer",
-    "application/x-debian-package": "installer", "application/x-rpm": "installer",
-    "application/pdf": "document", "application/epub+zip": "document", "application/msword": "document",
-    "application/vnd.ms-excel": "document", "application/vnd.ms-powerpoint": "document",
-    "application/x-bittorrent": "torrent",
-}
-
-
-def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Optional[dict]:
-    """A ``check_direct_link``-style result when ``url`` serves a plain file even though its address says nothing
-    (``/download?id=3``, a redirect to a CDN), or None when it is a web page or media for yt-dlp.
-
-    One HEAD request (a one-byte GET when the server refuses HEAD). A file is recognised by an attachment
-    Content-Disposition or by a binary Content-Type; web pages, text, JSON, audio and video are left to yt-dlp.
-    """
-    import urllib.request
-    from email.message import Message
-    if urlparse(url.strip()).scheme not in ("http", "https"):
-        return None
-    from core.logins import auth_headers_for, strip_url_credentials
-    login = auth_headers_for(url)
-    url = strip_url_credentials(url)
-    headers = None
-    for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
-        try:
-            request = urllib.request.Request(url, method=method,
-                                             headers={"User-Agent": "Mozilla/5.0", **login, **extra})
-            with _checks_opener(cookie_opts).open(request, timeout=timeout) as response:
-                headers = response.headers
-                final_url = response.geturl()
-                if method == "GET":
-                    response.read(1)
-            break
-        except Exception:  # noqa: BLE001 - this server won't tell us: leave the link to yt-dlp
-            continue
-    if headers is None:
-        return None
-    content_type = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
-    disposition = headers.get("Content-Disposition") or ""
-    name = ""
-    if disposition:
-        msg = Message()
-        msg["content-disposition"] = disposition
-        name = msg.get_filename() or ""
-        match = re.search(r"filename\*\s*=\s*([^']*)'[^']*'([^;]+)", disposition, re.I)
-        if match:
-            try:
-                name = unquote(match.group(2), encoding=match.group(1) or "utf-8")
-            except LookupError:
-                name = unquote(match.group(2))
-    is_attachment = disposition.lower().lstrip().startswith("attachment") or bool(name)
-    mediaish = content_type.startswith(("text/", "audio/", "video/", "image/")) or content_type in (
-        "application/json", "application/xhtml+xml", "application/xml", "application/vnd.apple.mpegurl",
-        "application/x-mpegurl", "application/dash+xml")
-    known_kind = _CONTENT_TYPE_KINDS.get(content_type)
-    binary = content_type == "application/octet-stream" or known_kind is not None
-    if not (known_kind or (is_attachment and content_type != "text/html") or (binary and not mediaish)):
-        return None
-    name = name or direct_filename(final_url or url)
-    length = headers.get("Content-Length")
-    size = int(length) if length and length.isascii() and length.isdigit() else None
-    range_total = re.search(r"/(\d+)$", headers.get("Content-Range") or "")
-    if range_total:
-        size = int(range_total.group(1))
-    kind = link_file_kind(name)
-    if kind == "other" and known_kind:
-        kind = known_kind
-    return _direct_result(url, name, size, kind)
-
-
-def check_link_auto(url: str, cookie_opts=None) -> dict:
-    """Pick the checker for a link and run it. Meant for a worker thread: telling a file link from a media
-    page asks every yt-dlp extractor, which is slow the first time."""
-    return (check_direct_link if classify_url(url) == DIRECT else check_link_smart)(url, cookie_opts)
-
-
-def check_link_smart(url: str, cookie_opts=None) -> dict:
-    """What the window runs for a link: yt-dlp first; when yt-dlp has no extractor for it, look at what the server
-    actually sends, so a file behind an address with no extension still gets file treatment."""
-    result = check_link_status(url, cookie_opts)
-    if result.get("valid") or categorize_error(result.get("error", "")).get("category") != "unsupported":
-        return result
-    return probe_file_link(url, cookie_opts) or result
-
-
-def direct_filename(url: str) -> str:
-    try:
-        parsed = urlparse(url)
-    except ValueError:                       # e.g. an unclosed IPv6 bracket
-        return "download"
-    name = unquote(parsed.path.rsplit("/", 1)[-1])
-    return name or parsed.netloc or "download"
-
-
-# ============================================================================
-# network policy - one place that decides how a download talks to the network
-# ============================================================================
-
-class HostLimiter:
-    """Shared cap on simultaneous connections per server, across every file and every engine.
-
-    A server that answers 429 or 503 gets its cap halved; it climbs back one connection every
-    `recovery_seconds` without further complaints. Every download is always allowed one connection
-    (`force`), so a busy host slows files down but never starves them.
-    """
-
-    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Callable[[], float] = None):
-        import time as _time
-        self._clock = clock or _time.monotonic
-        self.default_cap = max(1, int(default_cap))
-        self.recovery_seconds = recovery_seconds
-        self._lock = threading.Lock()
-        self._in_use: Dict[str, int] = {}
-        self._penalty: Dict[str, Tuple[int, float]] = {}      # host -> (cap, time of last complaint)
-
-    def set_default_cap(self, cap: int) -> None:
-        self.default_cap = max(1, int(cap))
-
-    def _cap_locked(self, host: str) -> int:
-        entry = self._penalty.get(host)
-        if entry is None:
-            return self.default_cap
-        cap, when = entry
-        cap += int((self._clock() - when) // self.recovery_seconds)
-        if cap >= self.default_cap:
-            del self._penalty[host]
-            return self.default_cap
-        return max(1, cap)
-
-    def cap(self, host: str) -> int:
-        with self._lock:
-            return self._cap_locked(host)
-
-    def in_use(self, host: str) -> int:
-        with self._lock:
-            return self._in_use.get(host, 0)
-
-    def try_acquire(self, host: str, force: bool = False) -> bool:
-        with self._lock:
-            if force or self._in_use.get(host, 0) < self._cap_locked(host):
-                self._in_use[host] = self._in_use.get(host, 0) + 1
-                return True
-            return False
-
-    def release(self, host: str) -> None:
-        with self._lock:
-            left = self._in_use.get(host, 0) - 1
-            if left > 0:
-                self._in_use[host] = left
-            else:
-                self._in_use.pop(host, None)
-
-    def penalize(self, host: str) -> int:
-        """The server pushed back: halve its cap (never below 1) and return the new cap."""
-        with self._lock:
-            new_cap = max(1, self._cap_locked(host) // 2)
-            self._penalty[host] = (new_cap, self._clock())
-            return new_cap
-
-
-HOST_LIMITER = HostLimiter()
-
-
-def _make_redirect_handler():
-    import urllib.request
-
-    class SameHostCredentialsRedirect(urllib.request.HTTPRedirectHandler):
-        """Follows redirects but never sends Cookie or Authorization to a different server, nor on a step down
-        from https to http (the same name, but the request would travel in the clear)."""
-
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            new = super().redirect_request(req, fp, code, msg, headers, newurl)
-            origin, target = urlparse(req.full_url), urlparse(newurl)
-            if new is not None and (target.netloc.lower() != origin.netloc.lower()
-                                    or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")):
-                for name in list(new.headers):
-                    if name.lower() in ("cookie", "authorization"):
-                        del new.headers[name]
-                for name in list(new.unredirected_hdrs):
-                    if name.lower() in ("cookie", "authorization"):
-                        del new.unredirected_hdrs[name]
-            return new
-
-    return SameHostCredentialsRedirect
-
-
-_SameHostCredentialsRedirect = _make_redirect_handler()
-
-
-def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
-    """The ``Cookie`` header the user's chosen cookie source holds for this URL ("" when none).
-
-    ``cookie_opts`` has the same shape the window passes to yt-dlp (``cookiefile`` or
-    ``cookiesfrombrowser``). Cookies are read when a download starts and are never written to the
-    queue file or history.
-    """
-    if not cookie_opts:
-        return ""
-    try:
-        import yt_dlp
-        opts = dict(cookie_opts)
-        if opts.get("cookiesfrombrowser"):
-            opts["cookiesfrombrowser"] = tuple(opts["cookiesfrombrowser"])
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": QuietLogger(), **opts}) as ydl:
-            return ydl.cookiejar.get_cookie_header(url) or ""
-    except Exception:  # noqa: BLE001 - unreadable cookie source: download without being logged in
-        return ""
-
-
-_non_negative_int = non_negative_int   # shared helper in core/safe.py
-
-
-@dataclass(frozen=True)
-class NetworkPolicy:
-    """Proxy, extra headers, speed limit and per-host cap for one job, read once from its options.
-
-    Both download engines build their requests from this, so a setting added here reaches yt-dlp
-    jobs and direct-file jobs alike.
-    """
-    proxy: str = ""
-    headers: Tuple[Tuple[str, str], ...] = ()
-    rate_limit: int = 0                     # bytes per second, 0 = unlimited
-    max_per_host: int = 0                   # 0 = use the shared HostLimiter default
-
-    @classmethod
-    def from_options(cls, options: dict) -> "NetworkPolicy":
-        headers = options.get("direct_headers") or options.get("http_headers") or {}
-        return cls(
-            proxy=str(options.get("proxy") or "").strip(),
-            headers=tuple(sorted((str(k), str(v)) for k, v in dict(headers).items())),
-            rate_limit=_non_negative_int(options.get("ratelimit")),
-            max_per_host=_non_negative_int(options.get("host_connection_cap")),
-        )
-
-    def header_dict(self) -> Dict[str, str]:
-        return dict(self.headers)
-
-    def opener(self):
-        """urllib opener that honours the proxy; used by the direct-file engine."""
-        import urllib.request
-        handlers = [_SameHostCredentialsRedirect()]
-        if self.proxy:
-            handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
-        return urllib.request.build_opener(*handlers)
-
-
-def on_battery(status=None) -> bool:
-    """True when this computer runs on battery power (Windows only; anywhere else, or when unknown, False).
-    ``status`` is a test hook: a function returning the AC line status byte (0 battery, 1 mains, 255 unknown)."""
-    try:
-        if status is None:
-            if sys.platform != "win32":
-                return False
-            import ctypes
-
-            class _Power(ctypes.Structure):
-                _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
-                            ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
-            power = _Power()
-            if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(power)):
-                return False
-            return power.ACLineStatus == 0
-        return status() == 0
-    except Exception:  # noqa: BLE001
-        return False
+def __getattr__(name):
+    module = _MOVED.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    value = getattr(importlib.import_module(module), name)
+    globals()[name] = value
+    return value

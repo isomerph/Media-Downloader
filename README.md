@@ -336,12 +336,15 @@ Media-Downloader/
 
 ### Source layout
 
-Each module is a few thousand lines on purpose: fewer files to open, with every section labelled by banner comments.
+The large modules are being split by responsibility; code that moved out of `core/utils.py` is still importable from it.
 
 | Module | Holds |
 | --- | --- |
 | `core/base.py` | constants, settings, the SQLite store for history and queue (with integrity check and rebuild), i18n, schedules, timers, subscriptions, site profiles, named-queue settings |
-| `core/utils.py` | URL, file and network helpers, yt-dlp option building, error text, command search, link routing |
+| `core/utils.py` | URL, file and formatting helpers, yt-dlp option building, update checks |
+| `core/url_ops.py`, `filename_preview.py`, `error_display.py`, `error_actions.py`, `command_search.py` | pasted-link rules, output-name preview, error text, retry actions, command palette ranking |
+| `core/link_router.py`, `core/netpolicy.py` | media-versus-file link routing and plain-file checks; the shared network policy and per-host limiter |
+| `core/safe.py` | helpers for reading numbers that may be junk (NaN, infinity, odd digits) |
 | `core/media.py` | audio and video processing, probing, verification, metadata, duplicates, post-download rules, format and playlist selection |
 | `core/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
 | `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
