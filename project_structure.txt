@@ -91,6 +91,14 @@
 |   |   +-- safe.py
 |   +-- ui
 |   |   +-- dialogs.py
+|   |   +-- dialogs_basic.py
+|   |   +-- onboarding.py
+|   |   +-- browser_login.py
+|   |   +-- subscriptions_dialog.py
+|   |   +-- post_rules_dialog.py
+|   |   +-- queues_dialog.py
+|   |   +-- advanced_options_dialog.py
+|   |   +-- format_dialog.py
 |   |   +-- grabber.py
 |   |   +-- kit.py
 |   |   +-- instance.py

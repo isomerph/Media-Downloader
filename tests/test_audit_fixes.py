@@ -293,7 +293,7 @@ class DialogFixTests(unittest.TestCase):
         def fake_run(fn, *args, **kwargs):
             seen.append(kwargs)
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(self.dialogs, "run_in_background", fake_run):
+        with tempfile.TemporaryDirectory() as tmp, patch("dialogs_basic.run_in_background", fake_run):
             dialog = self.dialogs.DependencyDialog(tmp)
             self.assertIn("on_error", seen[-1])
             self.assertFalse(dialog.recheck_btn.isEnabled())
@@ -306,7 +306,7 @@ class DialogFixTests(unittest.TestCase):
 
     def test_item8_a_finished_worker_does_not_touch_a_closed_dialog(self):
         seen = []
-        with patch.object(self.dialogs, "run_in_background", lambda fn, *a, **k: seen.append(k)):
+        with patch("dialogs_basic.run_in_background", lambda fn, *a, **k: seen.append(k)):
             dialog = self.dialogs.URLPreviewDialog(["http://example.invalid/a"])
         self.assertIn("on_error", seen[-1])               # item 13
         self._drop(dialog)
