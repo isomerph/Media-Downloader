@@ -3,6 +3,7 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 import csv
+import math
 import kit as theme
 import kit as ui_kit
 import kit as motion
@@ -103,6 +104,23 @@ _AUDIO_EXTS = frozenset({
     ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
     ".flac", ".wav", ".wma",
 })
+
+def _safe_pct(value) -> float:
+    """A progress figure clamped to 0-100; junk, NaN and infinity count as 0."""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(100.0, number)) if math.isfinite(number) else 0.0
+
+
+def _confirm_plain(parent, title: str, text: str) -> bool:
+    """Yes/No question whose text is shown literally (a download title like "<b>x</b>" must not render as markup)."""
+    box = QMessageBox(QMessageBox.Question, title, text, QMessageBox.Yes | QMessageBox.No, parent)
+    box.setTextFormat(Qt.PlainText)
+    box.setDefaultButton(QMessageBox.No)
+    return box.exec() == QMessageBox.Yes
+
 
 def _group_status_display(summary: dict) -> str:
     """Translated text for a playlist-group's Status column, derived
@@ -345,7 +363,7 @@ class QueueItemCard(QFrame):
             eta = item.get("eta")
             if eta is not None:
                 meta_parts.append(tr("ETA {eta}", "QueueWidget").format(eta=format_eta(eta)))
-            pct = item.get("percentage", 0) or 0
+            pct = _safe_pct(item.get("percentage"))
             meta_parts.append(f"{pct:.0f}%")
         elif status == "Queued" and item.get("waiting_for") == "disk space":
             meta_parts.append(tr("Waiting for disk space", "QueueWidget"))
@@ -368,7 +386,7 @@ class QueueItemCard(QFrame):
         if status == "Done":
             pct = 100
         else:
-            pct = int(max(0, min(100, item.get("percentage", 0) or 0)))
+            pct = int(_safe_pct(item.get("percentage")))
         self.progress_bar.set_waving(status == "Downloading")
         self.progress_bar.setValue(pct)
         self.progress_bar.setVisible(
@@ -567,7 +585,7 @@ class QueueGroupHeader(QFrame):
 
     def update_from_summary(self, summary: dict) -> None:
         self.title_label.setText(summary.get("title") or "Playlist")
-        self.progress_bar.setValue(int(summary.get("pct", 0)))
+        self.progress_bar.setValue(int(_safe_pct(summary.get("pct"))))
         self.summary_label.setText(
             tr("{done}/{total} done", "QueueWidget").format(
                 done=summary.get("done", 0), total=summary.get("total", 0),
@@ -1381,7 +1399,7 @@ class QueueWidget(QWidget):
             bar.setFixedHeight(18)
             self._progress_bars[key] = bar
             self.tree.setItemWidget(row, 3, bar)
-        percentage = max(0, min(100, int(item.get("percentage", 0))))
+        percentage = int(_safe_pct(item.get("percentage")))
         fragment_count = item.get("fragment_count")
         fragment_index = item.get("fragment_index") or 0
         fragment_text = ""
@@ -1512,7 +1530,7 @@ class QueueWidget(QWidget):
                 title=summary['title'], done=summary['done'], total=summary['total'], extra=extra, eta=eta_note,
             ))
             row.setText(1, _group_status_display(summary))
-            row.setText(3, f"{summary['pct']:.0f}%")
+            row.setText(3, f"{_safe_pct(summary['pct']):.0f}%")
             row.setForeground(1, self._status_tag_color(summary["tag"]))
 
         header = self._group_headers.get(group_id)
@@ -1627,7 +1645,7 @@ class QueueWidget(QWidget):
         elif p["queued"] or p["downloading"]:
             text += tr(" \u2022 Queue ETA estimating", "QueueWidget")
         self.overall_progress_label.setText(text)
-        self.overall_progress_bar.setValue(int(p["pct"]))
+        self.overall_progress_bar.setValue(int(_safe_pct(p["pct"])))
 
     # ------------------------------------------------------------------
     # Selection
@@ -1733,7 +1751,7 @@ class QueueWidget(QWidget):
         if self.manager.get_group(key) is not None:
             summary = self.manager.group_summary(key)
             if summary:
-                self.detail_progress.setValue(int(summary["pct"]))
+                self.detail_progress.setValue(int(_safe_pct(summary["pct"])))
                 self.detail_label.setText(tr("{title} - {done}/{total} videos done", "QueueWidget").format(
                     title=summary['title'], done=summary['done'], total=summary['total'],
                 ))
@@ -1743,13 +1761,13 @@ class QueueWidget(QWidget):
         if not item:
             self.detail_container.setVisible(False)
             return
-        self.detail_progress.setValue(int(item.get("percentage", 0)))
+        self.detail_progress.setValue(int(_safe_pct(item.get("percentage"))))
         self.detail_label.setText(self._item_detail_text(item))
         self.detail_container.setVisible(True)
 
     @staticmethod
     def _item_detail_text(item: dict) -> str:
-        parts = [item["title"], f"{item.get('percentage', 0):.1f}%"]
+        parts = [item["title"], f"{_safe_pct(item.get('percentage')):.1f}%"]
         bytes_text = format_bytes_progress(item.get("downloaded_bytes"), item.get("total_bytes"))
         if bytes_text:
             parts.append(bytes_text)
@@ -1779,7 +1797,7 @@ class QueueWidget(QWidget):
         if item.get("peak_speed") is not None:
             stats.append(tr("Peak {speed}", "QueueWidget").format(speed=format_speed(item["peak_speed"])))
         elapsed = item.get("downloaded_time")
-        if elapsed is not None:
+        if isinstance(elapsed, (int, float)) and math.isfinite(elapsed):
             stats.append(tr("Downloaded {time}", "QueueWidget").format(
                 time=format_duration(max(1, int(elapsed))),
             ))
@@ -2368,7 +2386,7 @@ class QueueWidget(QWidget):
         item = self.manager.get_item(item_id)
         if not item:
             return
-        reply = QMessageBox.question(
+        if not _confirm_plain(
             self, tr("Clean Up Partial Files", "QueueWidget"),
             tr(
                 "Delete leftover partial files for '{title}'? "
@@ -2376,9 +2394,7 @@ class QueueWidget(QWidget):
                 "lost, so a future re-download will start from scratch.",
                 "QueueWidget",
             ).format(title=item["title"]),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
+        ):
             return
         self.manager.cleanup_partial_files(item_id)
         self.manager.log.emit(f"Cleaned up partial files for {item['title']!r}")
@@ -2387,12 +2403,10 @@ class QueueWidget(QWidget):
         item = self.manager.get_item(item_id)
         if not item or not item.get("file_path"):
             return
-        reply = QMessageBox.question(
+        if _confirm_plain(
             self, tr("Delete downloaded file", "QueueWidget"),
             tr("Permanently delete '{title}' from disk?", "QueueWidget").format(title=item["title"]),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if reply == QMessageBox.Yes:
+        ):
             self.manager.delete_downloaded_file(item_id)
 
     def _copy_to_clipboard(self, text: str) -> None:
@@ -2442,11 +2456,12 @@ class QueueWidget(QWidget):
         item = self.manager.get_item(item_id)
         if not item:
             return
-        error_msg = item.get("error", "Unknown error")
+        error_msg = item.get("error") or "Unknown error"
         error_info = categorize_error(error_msg)
         title, suggestion = translated_error_text(error_info)
         box = QMessageBox(self)
         box.setWindowTitle(tr("Error Details", "QueueWidget"))
+        box.setTextFormat(Qt.PlainText)
         box.setText(f"{error_info['icon']} {title}\n\n{suggestion}")
         box.setDetailedText(f"{error_msg}\n\nURL: {item.get('url', 'Unknown')}")
         fix_buttons = {}
@@ -3404,6 +3419,7 @@ class HistoryWidget(QWidget):
 
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Warning)
+            box.setTextFormat(Qt.PlainText)
             box.setWindowTitle(tr("Verify files", "HistoryWidget"))
             box.setText(
                 tr("{missing} of {checked} completed files are missing from disk:", "HistoryWidget")
@@ -3471,7 +3487,7 @@ class HistoryWidget(QWidget):
             if entry is None:
                 continue
             record = apply_verification_result(entry, result)
-            counts[record["status"]] += 1
+            counts[record["status"]] = counts.get(record["status"], 0) + 1
             changed += 1 if record["changed"] else 0
         self._reverifying_ids = set()
         if not save_history(self.history):
@@ -3762,8 +3778,12 @@ class HistoryWidget(QWidget):
         self._thumb_active = max(0, self._thumb_active - 1)
         if result:
             changed = False
-            if result.get("duration") and not entry.get("duration"):
-                entry["duration"] = float(result["duration"])
+            try:
+                found = float(result.get("duration") or 0)
+            except (TypeError, ValueError):
+                found = 0.0
+            if found > 0 and math.isfinite(found) and not entry.get("duration"):
+                entry["duration"] = found
                 changed = True
             if result.get("kind") and entry.get("kind") != result["kind"]:
                 entry["kind"] = result["kind"]
@@ -4000,6 +4020,7 @@ class HistoryCard(QFrame):
         top_row.addWidget(self.title_label, 1)
 
         self.status_chip = QLabel()
+        self.status_chip.setTextFormat(Qt.PlainText)
         top_row.addWidget(self.status_chip, 0, Qt.AlignTop)
 
         self.verification_chip = QLabel()
@@ -4077,7 +4098,7 @@ class HistoryCard(QFrame):
 
         self.status_dot.setStyleSheet(f"background: {bg}; border-radius: 6px;")
 
-        raw_title = entry.get("title") or "Unknown"
+        raw_title = str(entry.get("title") or "Unknown")
         display_title = raw_title if len(raw_title) <= 100 else raw_title[:97] + "\u2026"
         marks = ("\u2605 " if entry.get("favorite") else "") + ("\u2691 " if entry.get("watch_later") else "")
         self.title_label.setText(marks + display_title)
@@ -4253,6 +4274,7 @@ class LinkCard(QFrame):
         text_column.addWidget(self.meta_label)
 
         self.format_label = QLabel("")
+        self.format_label.setTextFormat(Qt.PlainText)
         self.format_label.setProperty("role", "chip")
         self.format_label.setVisible(False)
         text_column.addWidget(self.format_label, 0, Qt.AlignLeft)
@@ -4832,12 +4854,11 @@ class StorageDashboardDialog(QDialog):
         rows = self._ticked_rows()
         if not rows:
             return []
-        if confirm and QMessageBox.question(
+        if confirm and not _confirm_plain(
                 self, tr("Delete files", "Library"),
                 tr("Permanently delete {n} file(s) from disk? This cannot be undone.", "Library").format(n=len(rows))
                 + "\n\n" + "\n".join(str(self._candidates[r][0].get("file_path") or "") for r in rows[:8])
-                + ("\n..." if len(rows) > 8 else ""),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                + ("\n..." if len(rows) > 8 else "")):
             return []
         removed, failed = [], 0
         for r in rows:
@@ -4887,6 +4908,7 @@ class FolderIntegrityDialog(QDialog):
         layout.addWidget(intro)
         row = QHBoxLayout()
         self.folder_label = QLabel(folder or tr("No folder chosen", "Library"))
+        self.folder_label.setTextFormat(Qt.PlainText)
         self.folder_label.setWordWrap(True)
         row.addWidget(self.folder_label, 1)
         self.choose_btn = QPushButton(tr("Choose folder...", "Library"))
@@ -4900,6 +4922,7 @@ class FolderIntegrityDialog(QDialog):
         self.progress.setVisible(False)
         layout.addWidget(self.progress)
         self.status_label = QLabel("")
+        self.status_label.setTextFormat(Qt.PlainText)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         self.result_table = _table([tr("Result", "Library"), tr("File", "Library"), tr("Problem", "Library")])
