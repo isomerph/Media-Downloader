@@ -165,7 +165,7 @@ class CoreFixTests(unittest.TestCase):
 
     def test_bug29_stale_temp_file_does_not_keep_loose_permissions(self):
         if os.name == "nt":
-            self.fail("permission bits are not meaningful on Windows; run this test on Linux or macOS")
+            self.skipTest("permission bits are not meaningful on Windows")
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "state.json"
             stale = Path(tmp) / "state.json.tmp"
@@ -411,7 +411,7 @@ class SecondRoundTests(unittest.TestCase):
     def test_lg1_saved_logins_file_is_owner_only_from_the_start(self):
         from core import logins
         if os.name == "nt":
-            self.fail("permission bits are not meaningful on Windows; run this test on Linux or macOS")
+            self.skipTest("permission bits are not meaningful on Windows")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "site_logins.json"
             stale = path.with_suffix(".tmp")

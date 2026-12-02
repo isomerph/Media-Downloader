@@ -969,10 +969,22 @@ class PageTests(unittest.TestCase):
         ident = self.add()
         engine = self.page.engine()
         engine._meta[ident]["await_files"] = True
-        with patch.object(ui.ChooseFilesDialog, "exec", lambda dialog: QDialog.Rejected):
+        def remove_it(dialog):                    # Esc only defers; the explicit remove button removes
+            dialog.remove_requested = True
+            return QDialog.Rejected
+        with patch.object(ui.ChooseFilesDialog, "exec", remove_it):
             self.page.refresh()
             QApplication.processEvents()
         self.assertEqual(engine.ids(), [])
+
+    def test_escaping_the_file_choice_keeps_the_torrent_for_later(self):
+        ident = self.add()
+        engine = self.page.engine()
+        engine._meta[ident]["await_files"] = True
+        with patch.object(ui.ChooseFilesDialog, "exec", lambda dialog: QDialog.Rejected):
+            self.page.refresh()
+            QApplication.processEvents()
+        self.assertEqual(engine.ids(), [ident])
 
     def test_the_choose_files_dialog_needs_at_least_one_file(self):
         files = [{"index": 0, "path": "a/x.bin", "size": 10}, {"index": 1, "path": "a/y.bin", "size": 20}]
@@ -1042,7 +1054,7 @@ class PageTests(unittest.TestCase):
         rss.save_feeds([{"id": "f1", "url": "https://f.example/rss", "name": "Shows", "label": "tv", "include": "1080p",
                          "add_existing": True}], path)
         added = []
-        self.page.add_sources = lambda links, **kw: added.append((links, kw)) or links
+        self.page.add_sources_later = lambda links, **kw: added.append((links, {k: v for k, v in kw.items() if k != "done"})) or True
         self.page.rss_check(True, fetch=lambda url: RSS_SAMPLE, path=path)
         deadline = time.time() + 10
         while self.page._rss_busy and time.time() < deadline:
@@ -1234,6 +1246,8 @@ class PageTests(unittest.TestCase):
         dlg.tree.topLevelItem(1).setCheckState(0, Qt.Unchecked)
         self.assertEqual(dlg.file_priorities(), [4, 0])
         dlg.sources_edit.setPlainText(str(self.torrent) + "\nmagnet:?xt=urn:btih:" + "a" * 40)
+        dlg._refresh_timer.stop()
+        dlg._refresh_files()                                    # the list refresh is debounced; run it now
         self.assertTrue(dlg.tree.isHidden())                    # several sources: no per-file choice
         self.assertEqual(len(dlg.sources()), 2)
         dlg.sources_edit.setPlainText(str(self.torrent) + "\n" + str(self.torrent))

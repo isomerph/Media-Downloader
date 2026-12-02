@@ -1385,6 +1385,18 @@ def cli_main(argv: list) -> int:
     from core.queue_manager import HeadlessCore, build_download_job, build_metalink_jobs
     from core.services import DIRECT_KIND
     if args.dry_run:                          # nothing is started for a dry run
+        # Still read the saved settings and look the profile up, so a mistyped --profile is reported
+        # (and the settings that would apply are validated) without starting a queue or touching disk.
+        from core.base import load_settings
+        from core.queue_manager import SettingsPanel
+        dry_panel = SettingsPanel(load_settings())
+        dry_profile, dry_warning = find_profile(
+            args.profile_id, args.profile, load_download_profiles(), BUILTIN_DOWNLOAD_PROFILES)
+        if dry_warning:
+            print(f"mdu: warning: {dry_warning}", file=sys.stderr)
+        if dry_profile:
+            dry_panel.apply_settings(dry_profile.get("settings") or {})
+        dry_panel.current_settings_dict()
         for url in accepted:
             print(f"would queue: {url}")
         return 0
