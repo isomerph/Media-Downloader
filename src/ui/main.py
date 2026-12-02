@@ -128,7 +128,7 @@ import kit as ui_kit
 import kit as icons
 from kit import NavRailDelegate, NavRailList
 from kit import FadeStack, install_menu_style
-from lists import LinkCard
+from lists import LinkCard, _confirm_plain, _safe_pct
 from core.utils import (
     normalize_url,
     format_size,
@@ -1476,6 +1476,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         a secondary failure while trying to work around the first.
         """
         import webbrowser
+        if not str(url or "").lower().startswith(("http://", "https://")):
+            return                      # never hand file:, javascript: or custom schemes to the system
         try:
             webbrowser.open(url)
         except Exception:  # noqa: BLE001
@@ -1554,12 +1556,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         preview = describe_bundle_contents(
             self._current_settings_dict(), self.queue_manager.queue_items,
         )
-        reply = QMessageBox.question(
+        if not _confirm_plain(
             self, tr("Export diagnostic bundle", "MainWindow"),
             preview + "\n\n" + tr("Write the bundle now?", "MainWindow"),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
-        )
-        if reply != QMessageBox.Yes:
+        ):
             return
         default_name = (
             f"mdu-diagnostics-"
@@ -1643,14 +1643,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         ).format(
             count=len(orphans), folder=folder, preview="\n".join(preview_lines),
         )
-        reply = QMessageBox.question(
-            self,
-            tr("Delete Orphaned Partial Files", "MainWindow"),
-            message,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
+        if not _confirm_plain(self, tr("Delete Orphaned Partial Files", "MainWindow"), message):
             return
 
         deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
@@ -3295,7 +3288,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         shortfall = space_shortfall(total, free)
         if shortfall is None:
             return True
-        reply = QMessageBox.warning(
+        return _confirm_plain(
             self, tr("Not enough free space", "MainWindow"),
             tr(
                 "This batch needs about {need}, but only {free} is free in\n{folder}.\n"
@@ -3303,9 +3296,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                 "Queue it anyway?", "MainWindow",
             ).format(need=format_size(total), free=format_size(free),
                      folder=base_folder, short=format_size(shortfall)),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
-        return reply == QMessageBox.Yes
 
     def _confirm_playlist_dry_run(self, base_folder: Path) -> bool:
         self._dry_run_dialog_shown = False
@@ -3339,11 +3330,9 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
 
         message += "\n\nContinue?"
 
-        reply = QMessageBox.question(
+        return _confirm_plain(
             self, tr("Confirm large playlist download", "MainWindow"), message,
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
         )
-        return reply == QMessageBox.Yes
 
 
     # ------------------------------------------------------------------
@@ -3413,7 +3402,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         queued += torrents["queued"]
         paused += torrents["paused"]
         tracked = active + queued + paused
-        progress = int(sum(item.get("percentage", 0) for item in active_items) / len(active_items)) if active_items else 0
+        progress = int(sum(_safe_pct(item.get("percentage", 0)) for item in active_items) / len(active_items)) if active_items else 0
         status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
             active=active, queued=queued, paused=paused,
         )
@@ -4385,7 +4374,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         risky_command = (merged.get("post_download_command") or "").strip()
         current_command = (current.get("post_download_command") or "").strip()
         if risky_command and risky_command != current_command:
-            keep = QMessageBox.warning(
+            keep = _confirm_plain(
                 self, tr("Import Settings - Command Found", "MainWindow"),
                 tr(
                     "This settings file includes a post-download command:\n\n"
@@ -4396,9 +4385,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                     "Only keep it if you trust where this settings file came from.\n\n"
                     "Keep this command?", "MainWindow",
                 ).format(command=risky_command),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
-            if keep != QMessageBox.Yes:
+            if not keep:
                 merged["post_download_command"] = current_command
                 self.log("Import Settings: discarded post-download command from imported file (not confirmed).")
 
@@ -4414,7 +4402,7 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
         risky_webhook = (merged.get("webhook_url") or "").strip()
         current_webhook = (current.get("webhook_url") or "").strip()
         if risky_webhook and risky_webhook != current_webhook:
-            keep = QMessageBox.warning(
+            keep = _confirm_plain(
                 self, tr("Import Settings - Webhook URL Found", "MainWindow"),
                 tr(
                     "This settings file includes a webhook URL:\n\n"
@@ -4428,9 +4416,8 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
                     "came from.\n\n"
                     "Keep this webhook URL?", "MainWindow",
                 ).format(url=risky_webhook),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
-            if keep != QMessageBox.Yes:
+            if not keep:
                 merged["webhook_url"] = current_webhook
                 merged["webhook_events"] = list(
                     current.get("webhook_events", []))
@@ -4450,14 +4437,13 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             shown = "\n".join(f"    {c}" for c in sorted(new_commands))
             if raw_changed:
                 shown += ("\n" if shown else "") + f"    yt-dlp options: {new_raw[:300]}"
-            keep = QMessageBox.warning(
+            keep = _confirm_plain(
                 self, tr("Import Settings - Commands Found", "MainWindow"),
                 tr("This settings file adds things that can run programs on your computer:\n\n{items}\n\n"
                    "Only keep them if you trust where this settings file came from.\n\nKeep them?", "MainWindow"
                    ).format(items=shown),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             )
-            if keep != QMessageBox.Yes:
+            if not keep:
                 if new_commands:
                     merged["post_download_rules"] = list(current.get("post_download_rules") or [])
                 if raw_changed:
@@ -4486,12 +4472,10 @@ class DownloaderWindow(QMainWindow, DownloaderWindowParts):
             "The imported file would change {count} setting(s):\n\n{rows}",
             "MainWindow",
         ).format(count=len(diff), rows="\n".join(rows))
-        reply = QMessageBox.question(
+        if not _confirm_plain(
             self, tr("Confirm Settings Import", "MainWindow"),
             message + "\n\n" + tr("Apply these changes?", "MainWindow"),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
+        ):
             return
 
         # Apply the merged settings. If the apply step raises
