@@ -913,27 +913,26 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         self.assertEqual(space_shortfall(10 * gb, 10 * gb), int(10 * gb * 0.05))
 
     def test_enough_space_prompt_only_when_batch_does_not_fit(self):
-        from PySide6.QtWidgets import QMessageBox
         from pathlib import Path
         win = self.win
         gb = 1024 ** 3
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
                 patch("main.free_disk_bytes", return_value=100 * gb), \
-                patch.object(QMessageBox, "warning") as warn:
+                patch("main._confirm_plain") as warn:
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
             warn.assert_not_called()
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
                 patch("main.free_disk_bytes", return_value=5 * gb), \
-                patch.object(QMessageBox, "warning", return_value=QMessageBox.No) as warn:
+                patch("main._confirm_plain", return_value=False) as warn:
             self.assertFalse(win._confirm_enough_space(Path("/tmp")))
             self.assertEqual(warn.call_count, 1)
             self.assertIn("short", warn.call_args.args[2])
         with patch.object(win, "_estimate_batch_bytes", return_value=(20 * gb, True)), \
                 patch("main.free_disk_bytes", return_value=5 * gb), \
-                patch.object(QMessageBox, "warning", return_value=QMessageBox.Yes):
+                patch("main._confirm_plain", return_value=True):
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
         win._dry_run_dialog_shown = True                       # the playlist prompt already covered it
-        with patch.object(QMessageBox, "warning") as warn:
+        with patch("main._confirm_plain") as warn:
             self.assertTrue(win._confirm_enough_space(Path("/tmp")))
             warn.assert_not_called()
         win._dry_run_dialog_shown = False

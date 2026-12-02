@@ -85,7 +85,8 @@ Workflows live in `.github/workflows/`; each does one job. Nothing here has run 
 | Release | `release.yml` | 🟡 | Tag `v*`: tests, build, GitHub release with generated notes |
 | Pull requests | `pr.yml`, `labeler.yml`, template | 🟡 | Labels by changed files, title check; uses `pull_request_target` and never runs pull request code |
 | Branch protection | repository settings | ⬜ | Owner must set it: require pull requests, the test, code-quality and security checks, no force push or deletion on `main` |
-| Warnings as errors | `-W error` | ⬜ | After the existing warnings (including third-party ones) are fixed |
+| Type checking | `mypy` on `core/` | 🟡 | CI job `mypy`: the error count (128, as Windows code) may only go down; see `.github/scripts/check_mypy_count.py` |
+| Warnings as errors | `-W error` | 🟡 | The Linux test job runs with `-W error` and the suite is clean there. Turn it on in the Windows job after one clean run there |
 | `requirements-dev.txt` | | ⬜ | Split test and tooling packages (playwright, pyflakes, ruff, coverage) from the runtime list |
 
 Unchecked assumption: the workflows use `actions/checkout@v7` and `actions/setup-python@v7` as recommended in the

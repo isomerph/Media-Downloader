@@ -5,7 +5,6 @@
 * message boxes built from untrusted text must not render it as rich text (the count may only go down).
 """
 import ast
-import math
 import sys
 import unittest
 from pathlib import Path

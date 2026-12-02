@@ -17,3 +17,13 @@ omit = ["*/__pycache__/*"]
 [tool.coverage.report]
 show_missing = false
 skip_empty = true
+
+[tool.mypy]
+# Type checking is a ratchet: the error count in core/ may only go down (see .github/scripts/check_mypy_count.py).
+# The app targets Windows, so Windows-only calls (os.startfile, winreg, ctypes.windll) are checked as Windows code.
+files = ["src/core"]
+mypy_path = "src"
+explicit_package_bases = true
+ignore_missing_imports = true
+platform = "win32"
+python_version = "3.13"
