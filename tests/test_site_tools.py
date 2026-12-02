@@ -1224,9 +1224,9 @@ class QueueHookTests(unittest.TestCase):
         self.assertIn("deleted", item["scan_detail"])
 
     def test_after_download_rules_do_not_run_on_an_infected_file(self):
-        from core import media
+        from core import post_rules
         self.manager.set_post_download_rules_provider(lambda: [{"name": "x", "kind": "any", "action": "convert_audio"}])
-        with patch.object(media, "_apply_one", side_effect=AssertionError("a rule ran on an infected file")):
+        with patch.object(post_rules, "_apply_one", side_effect=AssertionError("a rule ran on an infected file")):
             item = self.run_download("bad.zip")
         self.assertEqual(item["status"], "Failed")
 

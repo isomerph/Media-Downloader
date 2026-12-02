@@ -28,8 +28,8 @@ import json
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QDialog, QMessageBox
 import kit as motion
-from core import media as ps
-from core import media as fc
+from core import playlist_selection as ps
+from core import format_choice as fc
 
 app = None
 
@@ -608,7 +608,7 @@ class PlaylistSelectionFixTests(unittest.TestCase):
     def test_timestamp_date_is_utc(self):
         """The date comes from UTC, whatever the machine's zone is (simulated, so it also runs on Windows)."""
         from datetime import datetime as real_datetime, timedelta, timezone
-        from core import media as ps
+        from core import playlist_selection as ps
 
         class Auckland(real_datetime):               # a machine in UTC+13: naive local conversions shift the date
             @classmethod
@@ -620,7 +620,7 @@ class PlaylistSelectionFixTests(unittest.TestCase):
             self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")   # 23:59:59 UTC on 31 Dec
 
     def test_range_start_below_one(self):
-        from core import media as ps
+        from core import playlist_selection as ps
         with self.assertRaises(ValueError):
             ps.build_choice("range", total=10, start=0, end=5)
 
@@ -662,7 +662,7 @@ class SelectNewOnlyTests(unittest.TestCase):
     ]
 
     def test_downloaded_indexes_match_by_id_and_url(self):
-        from core import media as ps
+        from core import playlist_selection as ps
         from core.utils import normalize_url
         got = ps.downloaded_indexes(self.ENTRIES, {"a1"}, {normalize_url("https://example.com/v/3")})
         self.assertEqual(got, [0, 2])

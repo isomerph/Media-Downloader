@@ -60,14 +60,21 @@ class TmpPaths(unittest.TestCase):
             self.addCleanup(p.stop)
 
 
+_MEDIA_PARTS = ("media", "audio_processing", "video_processing", "media_probe", "media_verify", "media_metadata",
+                "media_duplicates", "post_rules", "format_choice", "playlist_selection", "raw_options", "queue_report")
+
+
 def inspect_source(mod):
+    """The module's source; core.media is split across several files, so its source is all of them together."""
     import importlib
+    if mod == "core.media":
+        return "\n".join(Path(importlib.import_module(f"core.{name}").__file__).read_text(encoding="utf-8")
+                         for name in _MEDIA_PARTS)
     return Path(importlib.import_module(mod).__file__).read_text(encoding="utf-8")
 
 
 def _src(module):
-    import importlib
-    return Path(importlib.import_module(module).__file__).read_text(encoding="utf-8")
+    return inspect_source(module)
 
 
 class OutputPathTests(unittest.TestCase):
@@ -124,7 +131,7 @@ class InPlaceAudioTests(unittest.TestCase):
         return sorted(p.name for p in self.dir.iterdir() if p.name != "a.flac")
 
     def test_failed_tagging_leaves_original_untouched(self):
-        from core import media as ap
+        from core import audio_processing as ap
         with patch.object(ap, "_write_replaygain_tags",
                           return_value={"ok": False, "error": "boom", "aborted": False}):
             result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
@@ -133,7 +140,7 @@ class InPlaceAudioTests(unittest.TestCase):
         self.assertEqual(self._leftovers(), [])
 
     def test_failed_analysis_leaves_original_untouched(self):
-        from core import media as ap
+        from core import audio_processing as ap
         with patch.object(ap, "measure_replaygain",
                           return_value={"ok": False, "error": "x", "aborted": False}):
             result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
@@ -142,14 +149,14 @@ class InPlaceAudioTests(unittest.TestCase):
         self.assertEqual(self._leftovers(), [])
 
     def test_success_replaces_original(self):
-        from core import media as ap
+        from core import audio_processing as ap
         result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
         self.assertTrue(result["ok"], result)
         self.assertNotEqual(self.file.read_bytes(), self.before)
         self.assertEqual(self._leftovers(), [])
 
     def test_trim_then_fade_reports_tag_failure_and_keeps_original(self):
-        from core import media as ap
+        from core import audio_processing as ap
         options = self._options(trim_silence=True, fade_out_seconds=0.5)
         with patch.object(ap, "_write_replaygain_tags",
                           return_value={"ok": False, "error": "boom", "aborted": False}):
@@ -296,7 +303,7 @@ class MediaToolFixes(unittest.TestCase):
         for name in ("a.mp3", "b.mp3"):
             (src / name).write_bytes(b"x")
             files.append(str(src / name))
-        with patch.object(mm.subprocess, "run", side_effect=subprocess.TimeoutExpired("ffmpeg", 600)):
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("ffmpeg", 600)):
             results = mm.write_metadata_copies(files, str(out), {"title": "t"})
         self.assertEqual([r["status"] for r in results], ["failed", "failed"])
 
@@ -340,7 +347,7 @@ class MediaToolTmpPathTests(TmpPaths):
 
     @requires_ffmpeg
     def test_metadata_keeps_stream_tags(self):
-        from core import media as mm
+        from core import media_metadata as mm
         d = self.dir
         subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1",
                         "-f", "lavfi", "-i", "sine=f=300:d=1", "-map", "0", "-map", "1",
@@ -354,7 +361,7 @@ class MediaToolTmpPathTests(TmpPaths):
 
     @requires_ffmpeg
     def test_audio_tool_keeps_cover_art(self):
-        from core import media as ap
+        from core import audio_processing as ap
         d = self.dir
         ff = FFMPEG
         subprocess.run([ff, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi",
@@ -540,13 +547,13 @@ class MediaProcessingFixTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_notes_in_every_pass2_return(self):
-        src = Path(__import__("core.media", fromlist=["x"]).__file__).read_text(encoding="utf-8")
+        src = inspect_source("core.media")
         self.assertIn("return _aborted_result(output_p, notes)", src)
         self.assertIn('return _failed_result(output_p, result["error"], notes)', src)
         self.assertRegex(src, r'Could not finalize output: \{e\}",\s*notes,')
 
     def test_channel_map(self):
-        from core import media as ap
+        from core import audio_processing as ap
         for ok in ("stereo|c0=FL|c1=FR", "mono|c0=0.5*FL+0.5*FR", "5.1|c0=FL"):
             self.assertTrue(ap.is_valid_channel_map(ok), ok)
         for bad in ("stereo,volume=100", "stereo;x", "a'b", "[x]", "", "stereo|c0=FL,afade"):

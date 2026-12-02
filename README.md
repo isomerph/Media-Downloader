@@ -345,7 +345,10 @@ The large modules are being split by responsibility; code that moved out of `cor
 | `core/url_ops.py`, `filename_preview.py`, `error_display.py`, `error_actions.py`, `command_search.py` | pasted-link rules, output-name preview, error text, retry actions, command palette ranking |
 | `core/link_router.py`, `core/netpolicy.py` | media-versus-file link routing and plain-file checks; the shared network policy and per-host limiter |
 | `core/safe.py` | helpers for reading numbers that may be junk (NaN, infinity, odd digits) |
-| `core/media.py` | audio and video processing, probing, verification, metadata, duplicates, post-download rules, format and playlist selection |
+| `core/media.py` | re-exports the media modules below so `from core.media import ...` keeps working |
+| `core/audio_processing.py`, `video_processing.py` | ffmpeg audio and video processing |
+| `core/media_probe.py`, `media_verify.py`, `media_metadata.py`, `media_duplicates.py` | probing, verification, metadata writing, duplicate finding |
+| `core/post_rules.py`, `format_choice.py`, `playlist_selection.py`, `raw_options.py`, `queue_report.py` | after-download rules, format choice, playlist selection, raw yt-dlp options, queue reports |
 | `core/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
 | `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
 | `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |

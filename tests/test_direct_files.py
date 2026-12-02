@@ -424,7 +424,7 @@ class QueueTests(unittest.TestCase):
     def test_media_operations_never_touch_a_plain_file(self):
         """Audio/video rules, remux, conversion and media verification must leave a zip or iso alone."""
         from unittest.mock import patch
-        from core import media
+        from core import post_rules
         rules = [
             {"name": "any", "kind": "any", "action": "convert_audio"},
             {"name": "audio", "kind": "audio", "action": "convert_audio"},
@@ -432,7 +432,7 @@ class QueueTests(unittest.TestCase):
         ]
         self.manager.set_post_download_rules_provider(lambda: rules)
         s = self.serve()
-        with patch.object(media, "_apply_one", side_effect=AssertionError("a media rule ran on a plain file")) as applied, \
+        with patch.object(post_rules, "_apply_one", side_effect=AssertionError("a media rule ran on a plain file")) as applied, \
                 patch("core.queue_manager._verify_downloaded_media",
                       side_effect=AssertionError("media verification ran on a plain file")) as verified:
             item_id = self.add(s.url)

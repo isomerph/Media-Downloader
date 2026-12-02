@@ -2687,7 +2687,7 @@ def probe_facts(file_path: str) -> dict:
 def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
                    width: int = THUMB_WIDTH) -> bool:
     """Write a JPEG frame (or the cover art of an audio file) to ``dest``."""
-    from core.media import find_ffmpeg
+    from core.utils import find_ffmpeg
     exe = find_ffmpeg()
     if not exe or not is_local_media_path(file_path):
         return False
