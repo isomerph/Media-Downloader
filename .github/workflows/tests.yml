@@ -58,10 +58,10 @@ jobs:
           }
         shell: pwsh
 
-      # A skipped test counts as a pass for GitHub. The only expected skip on Windows is the POSIX
-      # file-permissions test in test_core_persistence_and_stats.
+      # A skipped test counts as a pass for GitHub. The expected skips on Windows are the two POSIX
+      # file-permission tests in test_audit_fixes.
       - name: Fail on unexpected skipped tests
-        run: python .github/scripts/check_test_log.py test-log.txt 1
+        run: python .github/scripts/check_test_log.py test-log.txt 2
         shell: pwsh
 
       - name: Upload the test log
