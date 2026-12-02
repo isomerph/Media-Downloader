@@ -207,7 +207,7 @@ class MainWindowBaseFolderTests(unittest.TestCase):
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -300,7 +300,7 @@ class MainWindowBaseFolderTests(unittest.TestCase):
 class TorrentActivityTests(unittest.TestCase):
     def _window(self):
         import main
-        for p in (patch("lists.save_history", return_value=True), patch("main.load_settings", return_value={}),
+        for p in (patch("lists_history.save_history", return_value=True), patch("main.load_settings", return_value={}),
                   patch("main.save_settings", return_value=True), patch("main.backup_config", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
@@ -333,7 +333,7 @@ class ShutdownMarkerTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
         import main
         patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -367,7 +367,7 @@ class SettingsImportWindowTests(unittest.TestCase):
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -452,7 +452,7 @@ class MainWindowTests(unittest.TestCase):
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -558,7 +558,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
         import main
         cls.main = main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -667,7 +667,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         import main
         cls.saved = []
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", side_effect=lambda s: cls.saved.append(s) or True),
             patch("main.backup_config", return_value=None),
@@ -1092,7 +1092,7 @@ class SafetySettingsMirrorTests(unittest.TestCase):
         import main
         from PySide6.QtWidgets import QMessageBox
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),

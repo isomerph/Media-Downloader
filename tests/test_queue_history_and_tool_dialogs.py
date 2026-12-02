@@ -194,7 +194,7 @@ class ModuleIdentityTests(unittest.TestCase):
         ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
         self.assertIn("install_menu_style(app)", (ui_dir / "tools.py").read_text(encoding="utf-8"))
         self.assertIn('tr("Export history", "HistoryWidget"), "download_history.csv"',
-                      (ui_dir / "lists.py").read_text(encoding="utf-8"))
+                      (ui_dir / "lists_history.py").read_text(encoding="utf-8"))
 
 
 class QueueHistoryDialogTests(unittest.TestCase):
@@ -351,7 +351,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
             def exec(self, pos=None):
                 texts.extend(a.text() for a in self.actions())
 
-        with patch.object(qw, "QMenu", RecordingMenu):
+        with patch("lists_queue.QMenu", RecordingMenu):
             qw.QueueWidget._show_bulk_menu(fake, ["q", "f"], None)
         joined = " | ".join(texts)
         self.assertIn("2 items selected", joined)
@@ -379,7 +379,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         fake._show_error_details.assert_called_once_with("f")
         self.assertTrue(press(Qt.Key_R, Qt.ControlModifier))
         fake._bulk_retry.assert_called_once_with(["f"])
-        with patch.object(qw, "open_file") as opener:
+        with patch("lists_queue.open_file") as opener:
             fake.manager.get_item.return_value = {"status": "Done", "file_path": "/x.mp4"}
             self.assertTrue(press(Qt.Key_Return))
             opener.assert_called_once_with("/x.mp4")
@@ -410,7 +410,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         os.close(fd)                      # an open handle blocks the delete on Windows
         f = Path(name); self.addCleanup(f.unlink)
         entry = {"id": "1", "status": "Completed", "file_path": str(f)}
-        with patch.object(hw, "run_in_background", side_effect=RuntimeError("no scheduler")):
+        with patch("lists_history.run_in_background", side_effect=RuntimeError("no scheduler")):
             hw.HistoryWidget._reverify_entries(fake, [entry])
         fake._on_reverify_failed.assert_called_once()
 
@@ -430,8 +430,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
         import lists as hw
         data = [{"title": "=x", "status": "Completed", "website": None, "url": "u"},
                 {"title": "b", "status": "Failed", "website": "s"}]
-        with mock.patch.object(hw, "load_history", return_value=data), \
-             mock.patch.object(hw, "save_history", return_value=True):
+        with mock.patch("lists_history.load_history", return_value=data), \
+             mock.patch("lists_history.save_history", return_value=True):
             w = hw.HistoryWidget()
             ids = [h["id"] for h in w.history]
             self.assertEqual(len(set(ids)), 2)
@@ -529,7 +529,7 @@ class PostRulesDialogAndHistoryTests(unittest.TestCase):
         w.history = [{"id": "a", "file_path": "/m/a.webm", "folder": "/m", "format": "WEBM", "size": "1 KB",
                       "file_sha256": "abc", "verification_status": "verified"},
                      {"id": "b", "file_path": "/m/b.webm"}]
-        with patch("lists.save_history", return_value=True):
+        with patch("lists_history.save_history", return_value=True):
             w.relocate_file("/m/a.webm", "/music/a.mp3")
         a, b = w.history
         self.assertEqual((a["file_path"], a["folder"], a["format"]), ("/music/a.mp3", "/music", "MP3"))
@@ -587,8 +587,8 @@ class LibraryWidgetTests(unittest.TestCase):
 
     def _widget(self, entries):
         import lists as hw
-        patches = [mock.patch.object(hw, "load_history", return_value=entries),
-                   mock.patch.object(hw, "save_history", return_value=True)]
+        patches = [mock.patch("lists_history.load_history", return_value=entries),
+                   mock.patch("lists_history.save_history", return_value=True)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -634,7 +634,7 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertFalse(w._cards["b"].quick_buttons["play"].isHidden())   # has a path, file checked on click
         w._toggle_flag(w.history[0], "watch_later")
         self.assertTrue(w.history[0]["watch_later"])
-        with mock.patch("lists.open_file") as opened:
+        with mock.patch("lists_history.open_file") as opened:
             w._on_card_action("a", "play")
         opened.assert_called_once()
         self.assertNotIn("watch_later", w.history[0])
@@ -642,7 +642,7 @@ class LibraryWidgetTests(unittest.TestCase):
         with mock.patch("lists.QMessageBox.information") as info:
             w._on_card_action("b", "play")
         info.assert_called_once()
-        with mock.patch("lists.open_folder") as folder:
+        with mock.patch("lists_history.open_folder") as folder:
             w._on_card_action("a", "folder")
         folder.assert_called_once()
         w._on_card_action("a", "copy")
@@ -650,7 +650,7 @@ class LibraryWidgetTests(unittest.TestCase):
 
     def test_grid_view_and_thumbnail_results(self):
         w = self._widget(self._entries())
-        with mock.patch("lists.run_in_background") as bg:
+        with mock.patch("lists_history.run_in_background") as bg:
             w._switch_view(w.VIEW_GRID)
         self.assertEqual(w.grid.count(), 2)
         self.assertEqual(w.content_stack.currentWidget(), w.grid)

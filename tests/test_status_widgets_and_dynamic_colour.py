@@ -390,7 +390,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         surfaces.install_menu_style(app)
         import main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),

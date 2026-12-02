@@ -391,7 +391,7 @@ class WindowEntryTests(unittest.TestCase):
         ButtonEffects.install(app)
         import main
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
@@ -794,7 +794,7 @@ class QueueEntryTests(Base):
             def exec(self, *a):
                 seen.append([x.text() for x in self.actions()])
 
-        with patch("lists.QMenu", Spy):
+        with patch("lists_queue.QMenu", Spy):
             widget._show_item_menu(item_id, QPoint(0, 0))
             manager.queue_items[item_id]["status"] = "Downloading"
             widget._show_item_menu(item_id, QPoint(0, 0))

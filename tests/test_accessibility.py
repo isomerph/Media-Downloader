@@ -69,7 +69,7 @@ class MainWindowAccessibilityTests(unittest.TestCase):
         kit.ButtonEffects.install(app)
         kit.install_menu_style(app)
         cls.patchers = [
-            patch("lists.save_history", return_value=True),
+            patch("lists_history.save_history", return_value=True),
             patch("main.load_settings", return_value={}),
             patch("main.save_settings", return_value=True),
             patch("main.backup_config", return_value=None),
