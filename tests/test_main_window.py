@@ -396,6 +396,8 @@ class SettingsImportWindowTests(unittest.TestCase):
         site = values.pop("save_site_profiles", True)
         stack = [patch(f"core.base.{name}", return_value=v) for name, v in values.items()]
         stack.append(patch("core.base.save_site_profiles", return_value=site))
+        stack.append(patch("main_exports.save_download_profiles",
+                           return_value=values["save_download_profiles"]))
         stack.append(patch.object(self.win, "_apply_window_level_settings"))
         for p in stack:
             p.start()
@@ -652,7 +654,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
 
 class MainWindowLinkTests(unittest.TestCase):
     def test_skip_removes_line(self):
-        src = Path(__import__("main_parts").__file__).read_text(encoding="utf-8")
+        src = Path(__import__("main_fallbacks").__file__).read_text(encoding="utf-8")
         self.assertIn("if line.strip() not in to_skip", src)
 
 

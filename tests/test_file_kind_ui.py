@@ -99,7 +99,9 @@ class WindowFileModeTests(unittest.TestCase):
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
             # No real checks: the tests hand each tab its result.
-            patch("main_parts.run_in_background", lambda *a, **k: None),
+            patch("main_update.run_in_background", lambda *a, **k: None),
+            patch("main_services.run_in_background", lambda *a, **k: None),
+            patch("main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
             p.start()

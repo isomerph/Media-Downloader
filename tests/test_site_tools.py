@@ -397,7 +397,9 @@ class WindowEntryTests(unittest.TestCase):
             patch("main.backup_config", return_value=None),
             patch("core.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
-            patch("main_parts.run_in_background", lambda *a, **k: None),
+            patch("main_update.run_in_background", lambda *a, **k: None),
+            patch("main_services.run_in_background", lambda *a, **k: None),
+            patch("main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
             p.start()

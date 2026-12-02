@@ -143,3 +143,8 @@
 +-- README.md
 +-- requirements.txt
 +-- ROADMAP.md
+
+
+ui/main_parts.py is a facade over: main_update, main_helpers, main_window_parts and the mixins
+main_services, main_exports, main_theme, main_tabs, main_checks, main_profiles, main_options,
+main_completion, main_fallbacks, main_enqueue.

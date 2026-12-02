@@ -448,7 +448,7 @@ class UpdateCheckerTests(unittest.TestCase):
         return module.UpdateCheckMixin
 
     def test_timezone_aware_timestamp_does_not_raise(self):
-        import main_parts as update_checker
+        import main_update as update_checker
         stamp = datetime.now(timezone.utc).isoformat()           # recent, with +00:00
         for name, key in (("_maybe_auto_check_ytdlp_update", "last_ytdlp_update_check"),
                           ("_maybe_auto_check_app_update", "last_app_update_check")):
