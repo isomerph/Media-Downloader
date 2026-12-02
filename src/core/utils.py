@@ -3114,7 +3114,12 @@ def format_eta(seconds) -> str:
 def format_size(size) -> str:
     if not size:
         return "Unknown"
-    size = float(size)
+    try:
+        size = float(size)
+    except (TypeError, ValueError, OverflowError):
+        return "Unknown"
+    if not math.isfinite(size) or size < 0:
+        return "Unknown"
     for unit in ("B", "KB", "MB", "GB"):
         if size < 1024:
             return f"{size:.1f} {unit}"

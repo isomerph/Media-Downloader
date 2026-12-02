@@ -3667,7 +3667,7 @@ def normalize_rule(raw) -> Optional[dict]:
     rule["audio_format"] = fmt if fmt in AUDIO_FORMATS else base["audio_format"]
     try:
         rule["bitrate_kbps"] = max(32, min(int(raw.get("bitrate_kbps", 192)), 320))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         rule["bitrate_kbps"] = base["bitrate_kbps"]
     container = raw.get("container")
     rule["container"] = container if container in POST_RULE_CONTAINERS else base["container"]
@@ -4199,7 +4199,12 @@ def estimate_size(formats: Optional[Sequence[dict]], height: Optional[int]) -> O
 def size_text(num_bytes: Optional[int]) -> str:
     if not num_bytes:
         return ""
-    size = float(num_bytes)
+    try:
+        size = float(num_bytes)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if not math.isfinite(size) or size < 0:
+        return ""
     for unit in ("B", "KB", "MB", "GB"):
         if size < 1024 or unit == "GB":
             return f"{size:.0f} {unit}" if unit in ("B", "KB") else f"{size:.1f} {unit}"
@@ -4261,7 +4266,10 @@ def duration_text(seconds: Optional[float]) -> str:
 
 def long_duration_text(seconds: float) -> str:
     """'1h 24m', '12m', '45s' for totals in a summary line."""
-    total = int(seconds)
+    try:
+        total = max(0, int(seconds))
+    except (TypeError, ValueError, OverflowError):
+        return tr("Unknown", "Dialogs")
     hours, remainder = divmod(total, 3600)
     minutes, secs = divmod(remainder, 60)
     if hours:
