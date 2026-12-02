@@ -67,6 +67,7 @@ from core.base import (
     UNDO_BAR_HIDE_MS,
 )
 from core.media import _csv_safe_cell
+from core.safe import clamp_pct
 from core.queue_manager import QueueManager
 from core.services import heavy_pool
 from core.utils import (
@@ -105,13 +106,7 @@ _AUDIO_EXTS = frozenset({
     ".flac", ".wav", ".wma",
 })
 
-def _safe_pct(value) -> float:
-    """A progress figure clamped to 0-100; junk, NaN and infinity count as 0."""
-    try:
-        number = float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
-    return max(0.0, min(100.0, number)) if math.isfinite(number) else 0.0
+_safe_pct = clamp_pct      # shared helper in core/safe.py
 
 
 def _confirm_plain(parent, title: str, text: str) -> bool:

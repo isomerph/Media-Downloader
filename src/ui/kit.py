@@ -84,6 +84,7 @@ from PySide6.QtWidgets import (
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from core.safe import clamp_pct
 from core.base import APP_ICON_PATH, FONT_PT, QSS_PILL, RADIUS, THEMES, tr, TYPE_SCALE
 from core.utils import extract_urls_from_text, normalize_url, validate_url
 
@@ -4588,15 +4589,7 @@ class CardProgress(WavyProgress):
 _NUMBER = re.compile(r"^(?P<prefix>[^\d\-]*)(?P<num>-?\d[\d,]*(?:\.\d+)?)(?P<suffix>.*)$", re.S)
 
 
-def _clamp_pct(value) -> float:
-    """0-100, with junk, NaN and infinity read as 0 (a NaN used to draw as a full bar)."""
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-    if number != number or number in (float("inf"), float("-inf")):
-        return 0.0
-    return max(0.0, min(100.0, number))
+_clamp_pct = clamp_pct     # shared helper in core/safe.py
 
 
 def parse_number(text: str) -> Optional[Tuple[str, float, int, str]]:

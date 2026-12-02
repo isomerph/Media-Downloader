@@ -9,6 +9,7 @@ import kit as ui_kit
 import time
 import uuid
 import math
+from core.safe import ascii_digits
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QPixmap
 from PySide6.QtWidgets import (
@@ -82,10 +83,7 @@ from core.utils import (
 # update_checker - yt-dlp and app self-update checks
 # ============================================================================
 
-def _ascii_digits(value) -> bool:
-    """True for plain 0-9 text (str.isdigit() also accepts characters like "\u00b2" that int() rejects)."""
-    text = str(value)
-    return text.isascii() and text.isdigit()
+_ascii_digits = ascii_digits   # shared helper in core/safe.py
 
 
 class UpdateCheckMixin:

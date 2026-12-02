@@ -4227,7 +4227,7 @@ _FAILURE_STATES = {
 def entry_date(entry: dict) -> str:
     """Upload date as YYYYMMDD, or ''."""
     value = str(entry.get("upload_date") or entry.get("release_date") or "")
-    if len(value) == 8 and value.isdigit():
+    if len(value) == 8 and value.isascii() and value.isdigit():
         return value
     timestamp = entry.get("release_timestamp") or entry.get("timestamp")
     if timestamp is not None:
@@ -4273,7 +4273,7 @@ def long_duration_text(seconds: float) -> str:
 
 def date_display(value: str) -> str:
     """'20240301' -> '2024-03-01'; anything else unchanged."""
-    if len(value) == 8 and value.isdigit():
+    if len(value) == 8 and value.isascii() and value.isdigit():
         return f"{value[:4]}-{value[4:6]}-{value[6:]}"
     return value
 

@@ -5,6 +5,7 @@ Merged from separate modules; each section keeps its original name in the banner
 import ipaddress
 import locale
 import math
+from core.safe import non_negative_int
 import logging
 import os
 import platform
@@ -1596,7 +1597,7 @@ def parse_version(v: str) -> tuple:
         return (0,)
     if not pre:
         return tuple(parts) + (_FINAL_RANK, 0)
-    if pre[0].isdigit():                 # "1.2.3-1": a packaging revision, not a prerelease
+    if pre[0].isascii() and pre[0].isdigit():                 # "1.2.3-1": a packaging revision, not a prerelease
         m = re.match(r"\d+", pre)
         return tuple(parts) + (_FINAL_RANK, int(m.group()))
     pre = pre.lower()
@@ -5370,12 +5371,7 @@ def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
         return ""
 
 
-def _non_negative_int(value) -> int:
-    """int(value) clamped at 0; junk, NaN and infinity count as 0 (unlimited / default)."""
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError, OverflowError):
-        return 0
+_non_negative_int = non_negative_int   # shared helper in core/safe.py
 
 
 @dataclass(frozen=True)

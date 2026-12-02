@@ -237,7 +237,7 @@ def probe_size(url: str, options: Optional[dict] = None, timeout: float = 8.0) -
                     response.read(1)
                 if total:
                     return int(total.group(1))
-                if length and length.isdigit() and method == "HEAD":
+                if length and length.isascii() and length.isdigit() and method == "HEAD":
                     return int(length)
         except Exception:  # noqa: BLE001
             continue

@@ -911,7 +911,7 @@ class FormatExplorerDialog(QDialog):
 def _playlist_entry_date(entry: dict) -> str:
     value = entry.get("upload_date") or entry.get("release_date") or ""
     value = str(value)
-    if len(value) == 8 and value.isdigit():
+    if len(value) == 8 and value.isascii() and value.isdigit():
         return value
     timestamp = entry.get("release_timestamp") or entry.get("timestamp")
     if timestamp is not None:

@@ -879,7 +879,7 @@ class DirectDownloader:
         try:
             with self._open(method="HEAD") as r:
                 length = r.headers.get("Content-Length")
-                info = Probe(r.geturl(), int(length) if length and length.isdigit() else None,
+                info = Probe(r.geturl(), int(length) if length and length.isascii() and length.isdigit() else None,
                              "bytes" in (r.headers.get("Accept-Ranges") or "").lower(),
                              filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
                              r.headers.get("ETag", ""), r.headers.get("Last-Modified", ""))
@@ -896,7 +896,7 @@ class DirectDownloader:
                         total, ranges = int(m.group(1)), True
                     else:
                         length = r.headers.get("Content-Length")
-                        total = int(length) if length and length.isdigit() else None
+                        total = int(length) if length and length.isascii() and length.isdigit() else None
                         ranges = False
                     info = Probe(r.geturl(), total, ranges,
                                  filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
