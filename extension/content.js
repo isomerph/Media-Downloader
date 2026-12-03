@@ -5,8 +5,33 @@
   const api = typeof chrome !== "undefined" && chrome.runtime ? chrome : browser;
   const BTN_ATTR = "data-mdu-button";
   let enabled = true;
-  api.storage.local.get({ showVideoButton: true }, (v) => { enabled = v.showVideoButton; scan(); });
-  api.storage.onChanged.addListener((c) => { if (c.showVideoButton) { enabled = c.showVideoButton.newValue; scan(); } });
+  let captureMagnets = false;
+  api.storage.local.get({ showVideoButton: true, captureMagnets: false }, (v) => {
+    enabled = v.showVideoButton; captureMagnets = !!v.captureMagnets; scan();
+  });
+  api.storage.onChanged.addListener((c) => {
+    if (c.showVideoButton) { enabled = c.showVideoButton.newValue; scan(); }
+    if (c.captureMagnets) captureMagnets = !!c.captureMagnets.newValue;
+  });
+
+  // Magnet links: when the person turned this on, a plain click sends the link to the app. If the app cannot take it
+  // (closed, or the local API is off) the click is repeated for the browser, so the magnet still opens as usual.
+  // Ctrl, Shift, Alt, Meta and middle clicks are left alone.
+  let replaying = false;
+  document.addEventListener("click", (e) => {
+    if (replaying || !captureMagnets || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return;
+    const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    const magnet = link && typeof mduMagnetFromClick === "function" ? mduMagnetFromClick(link.href, { captureMagnets }) : "";
+    if (!magnet) return;
+    e.preventDefault(); e.stopPropagation();
+    const fallBack = () => { replaying = true; try { link.click(); } finally { replaying = false; } };
+    try {
+      api.runtime.sendMessage({ type: "send-urls", urls: [magnet] }, (r) => {
+        void api.runtime.lastError;
+        if (!(r && r.ok)) fallBack();
+      });
+    } catch (err) { fallBack(); }               // the extension was reloaded: this page's script is stale
+  }, true);
 
   function makeButton(video) {
     const b = document.createElement("button");

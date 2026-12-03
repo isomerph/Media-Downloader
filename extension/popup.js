@@ -23,6 +23,7 @@ $("folder").onchange = (e) => api.storage.local.set({ sendFolder: mduCleanFolder
 api.storage.local.get(Object.assign({ showVideoButton: true }, RULES), (v) => {
   $("capture").checked = v.captureDownloads;
   $("button").checked = v.showVideoButton;
+  $("magnets").checked = !!v.captureMagnets;
   $("minmb").value = v.minMb;
   $("logins").checked = v.passLogins;
   api.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -33,6 +34,7 @@ api.storage.local.get(Object.assign({ showVideoButton: true }, RULES), (v) => {
   });
 });
 $("capture").onchange = (e) => api.storage.local.set({ captureDownloads: e.target.checked });
+$("magnets").onchange = (e) => api.storage.local.set({ captureMagnets: e.target.checked });
 $("button").onchange = (e) => api.storage.local.set({ showVideoButton: e.target.checked });
 $("minmb").onchange = (e) => api.storage.local.set({ minMb: Math.max(0, Number(e.target.value) || 0) });
 $("site").onchange = (e) => api.storage.local.get({ blockedSites: [] }, (v) => {

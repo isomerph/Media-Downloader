@@ -1,6 +1,6 @@
 // Run with: node extension/rules.test.js
 const assert = require("assert");
-const { mduCleanFolder, mduShouldCapture, mduSiteMatches, mduHost, mduPickable } = require("./rules.js");
+const { mduCleanFolder, mduShouldCapture, mduSiteMatches, mduHost, mduPickable, mduMagnetFromClick } = require("./rules.js");
 const dl = (o) => Object.assign({ url: "https://files.example.com/a/setup.exe", fileSize: 50 * 1048576 }, o);
 
 assert.strictEqual(mduShouldCapture(dl({}), {}).capture, true);
@@ -41,3 +41,15 @@ assert.strictEqual(mduCleanFolder(""), "");
 assert.strictEqual(mduCleanFolder("a\nb"), "");
 assert.strictEqual(mduCleanFolder("x".repeat(501)), "");
 assert.strictEqual(mduCleanFolder(null), "");
+
+// magnet capture: off by default, and only for real torrent magnets
+const BT = "magnet:?xt=urn:btih:" + "a".repeat(40) + "&dn=x";
+assert.strictEqual(mduMagnetFromClick(BT, {}), "");
+assert.strictEqual(mduMagnetFromClick(BT, { captureMagnets: true }), BT);
+assert.strictEqual(mduMagnetFromClick("magnet:?dn=nothing", { captureMagnets: true }), "");
+assert.strictEqual(mduMagnetFromClick("https://x.test/?xt=urn:btih:" + "a".repeat(40), { captureMagnets: true }), "");
+assert.strictEqual(mduMagnetFromClick("javascript:alert(1)", { captureMagnets: true }), "");
+assert.strictEqual(mduMagnetFromClick("magnet:?xt=urn:btih:short", { captureMagnets: true }), "");
+assert.strictEqual(mduMagnetFromClick("magnet:?xt=urn:btmh:1220" + "b".repeat(64), { captureMagnets: true }), "magnet:?xt=urn:btmh:1220" + "b".repeat(64));
+assert.strictEqual(mduMagnetFromClick(null, { captureMagnets: true }), "");
+assert.strictEqual(mduMagnetFromClick(BT + "&x=" + "y".repeat(5000), { captureMagnets: true }), "");

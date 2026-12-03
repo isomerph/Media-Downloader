@@ -5,7 +5,18 @@ var MDU_DEFAULT_RULES = {
   blockedSites: [],         // never take over downloads from these sites (and their sub-sites)
   skipExtensions: [],       // file types the browser keeps, for example ["pdf"]
   passLogins: false,        // send the browser's cookies for the download, so logged-in downloads work
+  captureMagnets: false,    // send clicked magnet links to the app instead of the computer's torrent program
 };
+
+// The magnet link to send when a page link was clicked, or "" to leave the click to the browser. Only real torrent
+// magnets (with an info hash) are taken, and only when the person turned this on.
+function mduMagnetFromClick(href, rules) {
+  const r = Object.assign({}, MDU_DEFAULT_RULES, rules || {});
+  if (!r.captureMagnets || typeof href !== "string") return "";
+  const link = href.trim();
+  if (link.length > 4000 || !/^magnet:\?/i.test(link)) return "";
+  return /[?&]xt=urn:bt(?:ih|mh):[0-9a-z]{32,72}(?:&|$)/i.test(link) ? link : "";
+}
 
 function mduHost(url) {
   try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch (e) { return ""; }
@@ -74,4 +85,4 @@ function mduCleanFolder(text) {
   return t;
 }
 
-if (typeof module !== "undefined") module.exports = { mduCleanFolder, MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture, mduPickable };
+if (typeof module !== "undefined") module.exports = { mduCleanFolder, MDU_DEFAULT_RULES, mduHost, mduSiteMatches, mduExtension, mduShouldCapture, mduPickable, mduMagnetFromClick };
