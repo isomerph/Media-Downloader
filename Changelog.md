@@ -52,6 +52,11 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Code structure (no behaviour change)
+- 🧩 The large UI files are split into smaller modules, each behind a facade that keeps the old import names: `ui/main.py` (eight `main_win_*` mixins), `ui/main_parts.py` (ten `main_*` mixins), `ui/dialogs.py`, `ui/dialogs_basic.py` (seven `dialogs_*` modules), `ui/lists.py`, `ui/lists_queue.py`, plus `core/utils.py` and `core/media.py`. `ui/kit_input.py` holds the widgets that do not depend on the theme.
+- 🧱 Logic with no GUI in it moved from the UI into core: system dark-mode detection, thumbnail download, `mdu://` link parsing, safe cloning of history options, dependency and setup status text, and playlist entry checks.
+- 🧪 `tests/main_patch.py` patches a name in every main-window module; `tests/test_core_extracted.py` covers the moved logic without Qt.
+
 ### Default download manager, phase 5: finishing what was left
 - 🪄 First run is three screens: download folder (with the terms), make default, done. Download quality and tray behaviour are no longer asked; they keep their defaults and stay in Settings. If "make default" is ticked, the app does it right after the window closes and then shows what is left (the browser extension, which only you can install).
 - ⏪ **Help → Go back to the previous version…** restores the files the last update replaced. The current files are saved first as a new backup, so you can switch forward again the same way. A file that is in use is swapped at the next start.

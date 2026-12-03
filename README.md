@@ -352,9 +352,9 @@ The large modules are being split by responsibility; code that moved out of `cor
 | `core/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
 | `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
 | `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
-| `ui/main.py`, `ui/main_parts.py` | the main window and its mixin (queue, clipboard, watch folder, webhooks, update checks) |
+| `ui/main.py`, `ui/main_win_*.py`, `ui/main_parts.py`, `ui/main_*.py` | the main window, assembled from mixins (queue, clipboard, watch folder, webhooks, update checks); `main_support.py` has the shared helpers |
 | `ui/glass.py` | glass surfaces and the reduce-transparency switch |
-| `ui/kit.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
+| `ui/kit.py`, `ui/kit_input.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
 | `ui/lists.py` | queue and history lists and cards |
 | `ui/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
 | `ui/panels.py` | options panel, playlist page, video tab, command palette |
