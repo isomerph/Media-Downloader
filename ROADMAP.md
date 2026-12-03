@@ -54,7 +54,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 34 | Per-download properties: change address, referer, cookies, login, speed limit, connections; refresh an expired link | P1 | M | ✅ | Queue menu > Properties. Not yet: cookies per download, a "refresh from the browser" button that asks the extension for a new link |
 | 35 | Site logins for plain files (HTTP basic/digest, saved per site) | P1 | S-M | ✅ | `core/logins.py`. Basic only; Digest/NTLM not supported. Windows encryption (DPAPI) is written but untested here (Linux) |
 | 36 | Archive handling: multi-part, 7z/RAR, passwords, delete after extract | P1 | M | ✅ | `core/archives.py`; RAR needs 7-Zip or unrar installed; Windows and real RAR untested |
-| 37 | Time-of-day bandwidth schedule for all downloads | P2 | S-M | ⬜ | Torrents have an alternative-speed schedule; HTTP downloads do not |
+| 37 | Time-of-day bandwidth schedule for all downloads | P2 | S-M | ✅ | Schedule rules (Tools > Bandwidth) now also pick weekdays, and a running download follows the limit as a window starts or ends (checked every 10 s; the answer is one round behind). yt-dlp and direct downloads both follow it; torrents keep their own schedule. Not tested on Windows |
 | 38 | Drop zone / mini window for quick adds | P2 | M | ⬜ | IDM's drop target |
 | 39 | Per-connection / segment view and speed graph | P2 | M | ⬜ | IDM and aria2 front ends show each connection |
 | 40 | Packages: a multi-link batch gets a name and its own folder | P2 | S-M | ⬜ | JDownloader packages, FDM groups |

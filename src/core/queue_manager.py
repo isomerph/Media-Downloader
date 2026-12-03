@@ -423,6 +423,7 @@ class QueueManager :
         # starts. See set_speed_limit_provider for why this can't also
         # affect an already-running download.
         self.speed_limit_provider = None
+        self._live_limits: Dict[str, Optional[int]] = {}
         # Item 8: stalled-download detection.
         # stall_timeout_provider is the preferred way to read the
         # user's configured timeout - it's consulted on every tick, so
@@ -568,6 +569,26 @@ class QueueManager :
         the new value, which is the workaround the UI implies without
         having to say so explicitly."""
         self.speed_limit_provider = provider
+
+    def _live_speed_limit(self, url: str) -> Optional[int]:
+        """Called from a running worker's thread every few seconds. The provider reads widgets, so it runs on the
+        scheduler's thread; the worker gets the answer from the previous round (a few seconds behind)."""
+        self.scheduler.post(self._refresh_live_speed_limit, url)
+        return self._live_limits[url]            # KeyError before the first answer: the worker keeps its limit
+
+    def _refresh_live_speed_limit(self, url: str) -> None:
+        if len(self._live_limits) > 500:               # finished downloads leave entries behind; keep it small
+            self._live_limits.clear()
+        provider = self.speed_limit_provider
+        if provider is None:
+            return
+        try:
+            try:
+                self._live_limits[url] = provider(url)
+            except TypeError:
+                self._live_limits[url] = provider()
+        except Exception:  # noqa: BLE001 - a broken provider must never affect a download
+            self._live_limits.pop(url, None)
 
     def set_stall_timeout_provider(self, provider) -> None:
         """Item 8: register a zero-argument callable returning the
@@ -1740,6 +1761,7 @@ class QueueManager :
                     current_limit = self.speed_limit_provider()
             except Exception:  # noqa: BLE001
                 current_limit = None
+            self._live_limits[item["url"]] = current_limit or None
             if current_limit:
                 item["options"]["ratelimit"] = current_limit
             else:
@@ -1773,6 +1795,9 @@ class QueueManager :
             self.cancel_events[item_id], lambda iid=item_id: self.pause_flags.get(iid, False),
         )
         self._inflight_workers[item_id] = worker
+        if self.speed_limit_provider is not None:
+            # A running download follows the limit that applies now (a time-of-day window starting or ending).
+            worker.speed_limit_getter = lambda url=item["url"]: self._live_speed_limit(url)
         worker.signals.progress_detail.connect(
             lambda *a: self.scheduler.post(self._on_progress_detail, *a)
         )

@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
 )
 from typing import Optional
 from core.base import (
+    format_days,
     is_hhmm,
+    parse_days,
     COMMON_LANGUAGES,
     LANGUAGE_NAMES,
     load_download_profiles,
@@ -109,15 +111,17 @@ class BandwidthScheduleDialog(QDialog):
             "always use the manual speed limit.",
             "Dialogs",
         )))
-        self.table = QTableWidget(0, 3)
+        self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels([
             tr("Start (HH:MM)", "Dialogs"),
             tr("End (HH:MM)", "Dialogs"),
             tr("Limit (KB/s, 0 = unlimited)", "Dialogs"),
+            tr("Days (e.g. Mon-Fri; empty = every day)", "Dialogs"),
         ])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setAlternatingRowColors(True)
         tab_layout.addWidget(self.table, 1)
@@ -139,13 +143,15 @@ class BandwidthScheduleDialog(QDialog):
             self.table.setItem(row, 0, QTableWidgetItem(sched.get("start", "")))
             self.table.setItem(row, 1, QTableWidgetItem(sched.get("end", "")))
             self.table.setItem(row, 2, QTableWidgetItem(str(sched.get("limit_kbps", 0))))
+            days = sched.get("days", "")
+            self.table.setItem(row, 3, QTableWidgetItem(days if isinstance(days, str) else format_days(days)))
 
     def _harvest_schedule_table(self) -> None:
         """Copy what is typed in the table back into the list, so adding or removing a row never throws edits away."""
         rows = []
         for row in range(self.table.rowCount()):
-            cells = [(self.table.item(row, c).text() if self.table.item(row, c) else "").strip() for c in range(3)]
-            rows.append({"start": cells[0], "end": cells[1], "limit_kbps": cells[2]})
+            cells = [(self.table.item(row, c).text() if self.table.item(row, c) else "").strip() for c in range(4)]
+            rows.append({"start": cells[0], "end": cells[1], "limit_kbps": cells[2], "days": cells[3]})
         self._schedules = rows
 
     def _harvest_site_table(self) -> None:
@@ -309,7 +315,17 @@ class BandwidthScheduleDialog(QDialog):
                        "Dialogs").format(row=row + 1),
                 )
                 return
-            result_schedules.append({"start": start, "end": end, "limit_kbps": kbps})
+            days_item = self.table.item(row, 3)
+            days = parse_days((days_item.text() if days_item else "").strip())
+            if days is None:
+                box = QMessageBox(
+                    QMessageBox.Warning, tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: days must look like Mon-Fri or Sat, Sun (or be empty for every day).",
+                       "Dialogs").format(row=row + 1), parent=self)
+                box.setTextFormat(Qt.PlainText)
+                box.exec()
+                return
+            result_schedules.append({"start": start, "end": end, "limit_kbps": kbps, "days": days})
 
         # -- Validate per-site tab ---------------------------------------
         result_limits = {}

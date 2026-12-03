@@ -1421,6 +1421,76 @@ def _parse_hhmm(text: str) -> Optional[dtime]:
     return dtime(hour=int(parts[0]), minute=int(parts[1]))
 
 
+_DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def parse_days(value) -> Optional[list]:
+    """Weekdays of a schedule rule as sorted numbers 0 (Monday) to 6 (Sunday); [] means every day.
+
+    Accepts a list of numbers or text such as ``"Mon-Fri"``, ``"sat, sun"``, ``"fri-mon"`` (wraps over the weekend),
+    ``""`` or ``"every day"``. Returns None when the value is not understood, so the caller can refuse the rule
+    instead of silently running it every day."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        days = []
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 6:
+                return None
+            days.append(item)
+        return [] if len(set(days)) == 7 else sorted(set(days))
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lower()
+    if text in ("", "daily", "all", "every day", "everyday", "any"):
+        return []
+
+    full = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+    def index(token: str) -> Optional[int]:
+        token = token.strip()
+        if len(token) < 3 or not token.isascii() or not token.isalpha():
+            return None
+        for number, name in enumerate(full):
+            if name.startswith(token):
+                return number
+        return None
+
+    found: set = set()
+    for part in text.replace(" ", ",").split(","):
+        if not part:
+            continue
+        if "-" in part:
+            first, _, last = part.partition("-")
+            a, b = index(first), index(last)
+            if a is None or b is None:
+                return None
+            span = range(a, b + 1) if a <= b else list(range(a, 7)) + list(range(0, b + 1))
+            found.update(span)
+        else:
+            number = index(part)
+            if number is None:
+                return None
+            found.add(number)
+    return [] if len(found) == 7 else sorted(found)
+
+
+def format_days(days) -> str:
+    """The inverse of parse_days: ``[0, 1, 2, 3, 4]`` -> ``"Mon-Fri"``, ``[]`` -> ``""`` (every day)."""
+    parsed = parse_days(days)
+    if not parsed:
+        return ""
+    names = [n.capitalize() for n in _DAY_NAMES]
+    parts, i = [], 0
+    while i < len(parsed):
+        j = i
+        while j + 1 < len(parsed) and parsed[j + 1] == parsed[j] + 1:
+            j += 1
+        parts.append(f"{names[parsed[i]]}-{names[parsed[j]]}" if j - i >= 2 else ", ".join(names[d] for d in parsed[i:j + 1]))
+        i = j + 1
+    return ", ".join(parts)
+
+
 def _time_in_range(now: dtime, start: dtime, end: dtime) -> bool:
     """True when `now` is within [start, end), wrapping midnight when
     start > end. Equal start == end is interpreted as "full 24 hours"."""
@@ -1455,6 +1525,13 @@ def current_schedule(schedules: list,
             continue
         if not _time_in_range(current, start, end):
             continue
+        days = parse_days(raw.get("days"))
+        if days:
+            weekday = (now or datetime.now()).weekday()
+            if start > end and current < end:
+                weekday = (weekday - 1) % 7      # after midnight this is still the window that began yesterday
+            if weekday not in days:
+                continue
         try:
             kbps = int(raw.get("limit_kbps", 0))
         except (TypeError, ValueError, OverflowError):
@@ -3392,8 +3469,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
                 continue
             if limit < 0:
                 continue
+            days = parse_days(entry.get("days"))
+            if days is None:
+                continue
             clean_schedules.append({
-                "start": start, "end": end, "limit_kbps": limit,
+                "start": start, "end": end, "limit_kbps": limit, "days": days,
             })
     validated["bandwidth_schedules"] = clean_schedules
 

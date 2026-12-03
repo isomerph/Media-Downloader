@@ -52,6 +52,11 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Bandwidth schedule, finished (#37)
+- ⏱️ Schedule rules can be limited to days of the week (`Mon-Fri`, `Sat, Sun`, `Fri-Mon`; empty means every day). An overnight window counts for the day it started on.
+- ⏱️ A download that is already running follows the schedule: when a window starts or ends, its speed limit changes within about 10-20 seconds, with no pause and resume. This covers yt-dlp and direct downloads. Before, the limit was read only when a download started.
+- Days in a rule that cannot be understood are rejected in the dialog; in a settings file they drop that rule rather than running it every day.
+
 ### Code structure (no behaviour change)
 - 🧩 The large UI files are split into smaller modules, each behind a facade that keeps the old import names: `ui/main.py` (eight `main_win_*` mixins), `ui/main_parts.py` (ten `main_*` mixins), `ui/dialogs.py`, `ui/dialogs_basic.py` (seven `dialogs_*` modules), `ui/lists.py`, `ui/lists_queue.py`, plus `core/utils.py` and `core/media.py`. `ui/kit_input.py` holds the widgets that do not depend on the theme.
 - 🧱 Logic with no GUI in it moved from the UI into core: system dark-mode detection, thumbnail download, `mdu://` link parsing, safe cloning of history options, dependency and setup status text, and playlist entry checks.

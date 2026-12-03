@@ -527,6 +527,48 @@ def _is_throttle_error(message: str) -> bool:
     return "http error 429" in text or "http error 503" in text or "too many requests" in text
 
 
+class LiveSpeedFollower:
+    """Follows a speed limit that can change while a download runs (a time-of-day schedule starting or ending).
+
+    ``getter`` returns the limit in bytes/s, or None for unlimited. It is asked at most every CHECK_SECONDS.
+    After a change the caller must wait ``delay`` seconds between chunks: yt-dlp's own throttle works on the
+    average speed of the whole run, so it would stall for a long time after a drop, or ignore a rise."""
+
+    CHECK_SECONDS = 10.0
+
+    def __init__(self, getter: Callable[[], Optional[int]], initial: Optional[int] = None,
+                 clock: Callable[[], float] = time.monotonic):
+        self._getter, self._clock = getter, clock
+        self.limit: Optional[int] = int(initial) if initial else None
+        self._last_check = clock()
+        self._bucket: Optional[Tuple[float, int]] = None      # (time, bytes) when the lowered limit began
+
+    def check(self, downloaded: int) -> bool:
+        """Ask for the current limit. True when it changed."""
+        now = self._clock()
+        if now - self._last_check < self.CHECK_SECONDS:
+            return False
+        self._last_check = now
+        try:
+            new = self._getter()
+            new = int(new) if new and new > 0 else None
+        except Exception:  # noqa: BLE001 - a broken provider must never stop a download
+            return False
+        if new == self.limit:
+            return False
+        self._bucket = (now, max(0, int(downloaded))) if new else None
+        self.limit = new
+        return True
+
+    def delay(self, downloaded: int) -> float:
+        """Seconds to wait so the bytes since the last change stay within the limit (0 when unlimited)."""
+        if self._bucket is None or not self.limit:
+            return 0.0
+        started, base = self._bucket
+        due = max(0, int(downloaded) - base) / self.limit
+        return max(0.0, min(due - (self._clock() - started), 2.0))
+
+
 class DownloadWorker:
     """One yt-dlp download job. Reports back via core.base.Event.
 
@@ -551,6 +593,26 @@ class DownloadWorker:
         self._progress_throttle_seconds = 0.2
         self._download_started_at: Optional[float] = None
         self._peak_speed = 0.0
+        # Set by the queue manager: asks for the speed limit that applies right now (see LiveSpeedFollower).
+        self.speed_limit_getter: Optional[Callable[[], Optional[int]]] = None
+        self._ydl: Any = None
+        self._follower: Optional[LiveSpeedFollower] = None
+
+    def _follow_speed_limit(self, downloaded: int) -> None:
+        if self.speed_limit_getter is None:
+            return
+        if self._follower is None:
+            self._follower = LiveSpeedFollower(self.speed_limit_getter, self.options.get("ratelimit"))
+        follower = self._follower
+        if follower.check(downloaded) and self._ydl is not None:
+            params = getattr(self._ydl, "params", None)
+            if isinstance(params, dict):
+                # From now on the follower alone enforces the limit. yt-dlp's own throttle averages over the
+                # whole run, so after a change it would either stall or ignore the new number.
+                params.pop("ratelimit", None)
+        wait = follower.delay(downloaded)
+        if wait > 0:
+            self.cancel_event.wait(wait)
 
     def _progress_hook(self, d: dict) -> None:
         status = d.get("status")
@@ -572,6 +634,7 @@ class DownloadWorker:
                 raise PauseException
 
         if status == "downloading":
+            self._follow_speed_limit(d.get("downloaded_bytes") or 0)
             now = time.monotonic()
             if now - self._last_progress_update < self._progress_throttle_seconds:
                 return
@@ -664,7 +727,8 @@ class DownloadWorker:
                 saved = login_for(self.url)
                 if saved and not options.get("username"):
                     options["username"], options["password"] = saved       # for sites whose extractor logs in
-                yt_dlp.YoutubeDL(options).download([self.url])
+                self._ydl = yt_dlp.YoutubeDL(options)
+                self._ydl.download([self.url])
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
                 if _is_throttle_error(str(error)):
                     HOST_LIMITER.penalize(host)
@@ -805,6 +869,11 @@ class _Segment:
 class _RateLimiter:
     def __init__(self, bytes_per_sec: int):
         self.rate, self._next, self._lock = max(0, int(bytes_per_sec)), 0.0, threading.Lock()
+
+    def set_rate(self, bytes_per_sec: Optional[int]) -> None:
+        with self._lock:
+            self.rate = max(0, int(bytes_per_sec or 0))
+            self._next = 0.0
 
     def wait(self, nbytes: int, cancel: threading.Event) -> None:
         if not self.rate:
@@ -1345,6 +1414,10 @@ class DirectWorker:
         self._last_emit = 0.0
         self._started = 0.0
         self._peak = 0.0
+        # Set by the queue manager: asks for the speed limit that applies right now (see LiveSpeedFollower).
+        self.speed_limit_getter: Optional[Callable[[], Optional[int]]] = None
+        self._follower: Optional[LiveSpeedFollower] = None
+        self._engine: Any = None
 
     # The engine only knows one "stop" event; a watcher folds cancel and pause into it.
     def _watch(self) -> None:
@@ -1354,7 +1427,18 @@ class DirectWorker:
                 return
             self._finished.wait(_WATCH_INTERVAL)
 
+    def _follow_speed_limit(self, downloaded: int) -> None:
+        if self.speed_limit_getter is None or self._engine is None:
+            return
+        if self._follower is None:
+            self._follower = LiveSpeedFollower(self.speed_limit_getter, self.options.get("ratelimit"))
+        if self._follower.check(downloaded):
+            limiter = getattr(self._engine, "limiter", None)
+            if limiter is not None:
+                limiter.set_rate(self._follower.limit)
+
     def _on_progress(self, d: dict) -> None:
+        self._follow_speed_limit(d.get("downloaded", 0) or 0)
         now = time.monotonic()
         if d.get("state") != "done" and now - self._last_emit < _THROTTLE_SECONDS:
             return
@@ -1410,7 +1494,7 @@ class DirectWorker:
                         extra = {"expected_hash": opts.get("direct_hash") or "", "patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
                                  "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,
                                                                     attempt_headers.get("Cookie", ""), candidate)}
-                    result = engine(
+                    self._engine = engine(
                         strip_url_credentials(candidate) if not is_ftp_url(candidate) else candidate,
                         opts.get("direct_folder") or ".", filename=opts.get("direct_filename") or None,
                         connections=int(opts.get("direct_connections") or 8),
@@ -1421,7 +1505,8 @@ class DirectWorker:
                         retries=int(opts.get("direct_retries", 5)),
                         backoff=float(opts.get("direct_backoff", 1.0)),
                         **extra,
-                    ).run()
+                    )
+                    result = self._engine.run()
                     break
                 except Cancelled:
                     raise                      # Cancel or Pause is for the whole job, never "try the next mirror"
