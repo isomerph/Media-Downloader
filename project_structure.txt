@@ -157,3 +157,6 @@ Logic moved out of the UI into core (no Qt): core/system_theme.py, core/thumbnai
 core/services.py (clone_safe_options, summarize_dependency_results, setup_check_lines, describe_status),
 core/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core/link_router.py
 (extract_mdu_scheme_url). The UI keeps its old names as imports. ui/kit_input.py holds kit's theme-independent widgets.
+
+ui/dialogs_basic.py is a facade over dialogs_common, dialogs_deps_sites, dialogs_playlist, dialogs_schedule,
+dialogs_urls, dialogs_storage and dialogs_cookies.
