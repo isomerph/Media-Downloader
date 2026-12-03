@@ -3,6 +3,7 @@
 Split out of main_window_parts.py so no single file holds the whole window."""
 
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMessageBox,
 )
@@ -228,8 +229,10 @@ class EnqueueMixin:
                 self._effective_base_folder(is_private).mkdir(parents=True, exist_ok=True)
             except OSError as e:
                 self._active_package = None
-                QMessageBox.critical(self, tr("Invalid folder", "MainWindow"),
-                                     tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+                box = QMessageBox(QMessageBox.Critical, tr("Invalid folder", "MainWindow"),
+                                  tr("Can't use that folder:\n{err}", "MainWindow").format(err=e), parent=self)
+                box.setTextFormat(Qt.PlainText)               # the error text comes from the operating system
+                box.exec()
                 return
         try:
             added, skipped_invalid, skipped_duplicate, skipped_by_rules = self._enqueue_batch(
