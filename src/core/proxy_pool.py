@@ -2,7 +2,7 @@
 import re
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 ALLOWED_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5h")
@@ -67,7 +67,7 @@ class ProxyPool:
         self.cooldown = cooldown
         self._clock = clock
         self._next = 0
-        self._failed_at = {}            # proxy -> time of its last failure
+        self._failed_at: Dict[str, float] = {}      # proxy -> time of its last failure
         self._lock = threading.Lock()
 
     def __bool__(self) -> bool:
@@ -96,6 +96,8 @@ class ProxyPool:
                 self._failed_at[proxy] = self._clock()
 
     def report_success(self, proxy: Optional[str]) -> None:
+        if proxy is None:
+            return
         with self._lock:
             self._failed_at.pop(proxy, None)
 
