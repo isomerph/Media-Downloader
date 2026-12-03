@@ -52,6 +52,11 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Connection map and speed graph (#39)
+- 📈 Select a download in the queue and the detail panel now shows a speed graph of the last two minutes (peak marked; the graph stays after the download finishes).
+- 🧩 For direct downloads split over several connections it also shows a map of the file: one bar for the whole file and one bar for each part, with the running parts highlighted. Both draw safely from bad data, and give screen readers a short description ("Speed over the last 40 seconds: now 2.1 MB/s, peak 3.0 MB/s").
+- Downloads that go through yt-dlp get the speed graph but no part map (they download fragments, not byte ranges).
+
 ### Drop zone (#38)
 - 🎯 A small always-on-top drop zone: turn it on under Settings > Automation, with Ctrl+Shift+D, or from the tray menu. Drag web links, magnet links, `.torrent` files or link lists (`.txt`, `.urls`, `.list`, saved job `.json`) onto it from a browser or folder. Links land in the link box and magnets open the Add torrents dialog, with no switch to the main window. Anything that is not a web link, a magnet with a torrent hash, or one of those file types is ignored. Right-click for "Download added links", "Open Media Downloader" and "Reset counter". Drag it to move it; its place is remembered, and if that screen is gone it returns to the corner of the main screen.
 

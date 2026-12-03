@@ -3,6 +3,7 @@
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
 import kit as ui_kit
+from progress_graphs import SegmentMap, SpeedGraph
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -335,6 +336,12 @@ class QueueBuildMixin:
         self.detail_progress = QProgressBar()
         self.detail_progress.setTextVisible(False)
         detail_layout.addWidget(self.detail_progress)
+        self.segment_map = SegmentMap()
+        self.segment_map.setVisible(False)
+        detail_layout.addWidget(self.segment_map)
+        self.speed_graph = SpeedGraph()
+        self.speed_graph.setVisible(False)
+        detail_layout.addWidget(self.speed_graph)
         self.detail_container.setVisible(False)
         layout.addWidget(self.detail_container)
 

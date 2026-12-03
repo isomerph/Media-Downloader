@@ -1906,6 +1906,8 @@ class QueueManager :
             return
         if title and item["title"] != title:
             item["title"] = title
+        from core.progress_view import push_speed
+        push_speed(item, speed, time.monotonic())
         # Clamp at the source. yt-dlp's total_bytes_estimate can be
         # under the actual downloaded amount (the estimate is derived
         # from the manifest before segments are fetched, and some
@@ -3121,6 +3123,7 @@ class QueueManager :
             "error", "error_category", "error_title", "_status_text_override",
             "downloaded_bytes", "total_bytes", "final_downloaded_bytes", "final_total_bytes",
             "fragment_index", "fragment_count", "connection_count",
+            "speed_history", "_speed_last", "segments", "segments_total",
         ):
             item.pop(key, None)
         item.update({

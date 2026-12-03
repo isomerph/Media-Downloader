@@ -585,6 +585,8 @@ class QueueActionsMixin:
         if self.manager.get_group(key) is not None:
             summary = self.manager.group_summary(key)
             if summary:
+                self.speed_graph.setVisible(False)
+                self.segment_map.setVisible(False)
                 self.detail_progress.setValue(int(_safe_pct(summary["pct"])))
                 self.detail_label.setText(tr("{title} - {done}/{total} videos done", "QueueWidget").format(
                     title=summary['title'], done=summary['done'], total=summary['total'],
@@ -597,7 +599,20 @@ class QueueActionsMixin:
             return
         self.detail_progress.setValue(int(_safe_pct(item.get("percentage"))))
         self.detail_label.setText(self._item_detail_text(item))
+        self._refresh_detail_graphs(item)
         self.detail_container.setVisible(True)
+
+    def _refresh_detail_graphs(self, item: dict) -> None:
+        """The speed graph (any download with a few samples) and the connection map (downloads split into parts)."""
+        history = item.get("speed_history") or []
+        self.speed_graph.setVisible(len(history) >= 2)
+        if len(history) >= 2:
+            self.speed_graph.set_data(history)
+        running = item.get("status") in ("Downloading", "Paused", "Verifying")
+        segments = item.get("segments") if running else None
+        self.segment_map.setVisible(bool(segments))
+        if segments:
+            self.segment_map.set_data(segments, item.get("segments_total"))
 
     @staticmethod
     def _item_detail_text(item: dict) -> str:

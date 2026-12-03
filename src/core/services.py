@@ -1331,13 +1331,14 @@ class DirectDownloader:
         now = time.monotonic()
         with self._lock:
             done, active = self._downloaded, self._active
+            segments = [[s.start, s.pos, s.end] for s in self._segments[:256]]
         self._speed_marks = [(t, b) for t, b in self._speed_marks if now - t <= 3.0] + [(now, done)]
         t0, b0 = self._speed_marks[0]
         speed = (done - b0) / (now - t0) if now > t0 else 0.0
         eta = int((total - done) / speed) if total and speed > 1 else None
         try:
             self.progress({"state": state, "downloaded": done, "total": total, "speed": speed, "eta": eta,
-                           "connections": active})
+                           "connections": active, "segments": segments})
         except Exception:  # noqa: BLE001 - a broken callback must not kill the download
             LOG.debug("progress callback failed", exc_info=True)
 
@@ -1453,6 +1454,8 @@ class DirectWorker:
             "peak_speed": self._peak or None,
             "downloaded_time": elapsed,
             "connection_count": d.get("connections"),
+            "segments": d.get("segments"),
+            "segments_total": total,
         })
         self.signals.progress_detail.emit(self.item_id, done, total, None, None)
         self.signals.progress.emit(self.item_id, pct, None, None, speed or None, d.get("eta"))
