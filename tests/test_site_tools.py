@@ -797,7 +797,7 @@ class QueueEntryTests(Base):
             def exec(self, *a):
                 seen.append([x.text() for x in self.actions()])
 
-        with patch("lists_queue.QMenu", Spy):
+        with patch("lists_queue_state.QMenu", Spy):
             widget._show_item_menu(item_id, QPoint(0, 0))
             manager.queue_items[item_id]["status"] = "Downloading"
             widget._show_item_menu(item_id, QPoint(0, 0))

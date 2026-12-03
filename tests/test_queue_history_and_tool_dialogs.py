@@ -351,7 +351,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
             def exec(self, pos=None):
                 texts.extend(a.text() for a in self.actions())
 
-        with patch("lists_queue.QMenu", RecordingMenu):
+        with patch("lists_queue_state.QMenu", RecordingMenu):
             qw.QueueWidget._show_bulk_menu(fake, ["q", "f"], None)
         joined = " | ".join(texts)
         self.assertIn("2 items selected", joined)
@@ -379,7 +379,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
         fake._show_error_details.assert_called_once_with("f")
         self.assertTrue(press(Qt.Key_R, Qt.ControlModifier))
         fake._bulk_retry.assert_called_once_with(["f"])
-        with patch("lists_queue.open_file") as opener:
+        with patch("lists_queue_build.open_file") as opener:
             fake.manager.get_item.return_value = {"status": "Done", "file_path": "/x.mp4"}
             self.assertTrue(press(Qt.Key_Return))
             opener.assert_called_once_with("/x.mp4")

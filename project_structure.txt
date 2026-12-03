@@ -160,3 +160,7 @@ core/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core
 
 ui/dialogs_basic.py is a facade over dialogs_common, dialogs_deps_sites, dialogs_playlist, dialogs_schedule,
 dialogs_urls, dialogs_storage and dialogs_cookies.
+
+ui/lists_queue.py is a facade over lists_queue_cards (item card, group header, status text) and lists_queue_widget,
+whose QueueWidget is assembled from the mixins lists_queue_build, lists_queue_actions and lists_queue_state
+(signals stay on QueueWidget itself).
