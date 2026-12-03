@@ -428,6 +428,8 @@ class DialogsMixin:
         restore_action.triggered.connect(self._restore_from_tray)
         self._tray_status_action = menu.addAction(tr("No downloads", "MainWindow"))
         self._tray_status_action.setEnabled(False)
+        drop_zone_action = menu.addAction(tr("Show / Hide Drop Zone", "MainWindow"))
+        drop_zone_action.triggered.connect(self._toggle_drop_zone)
         menu.addSeparator()
         self._tray_pause_action = menu.addAction(tr("Pause All", "MainWindow"))
         self._tray_pause_action.triggered.connect(self.queue_manager.pause_all)

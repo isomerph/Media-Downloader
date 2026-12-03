@@ -37,7 +37,7 @@ from core.queue_manager import DownloadJob
 class EventsMixin:
     """One slice of DownloaderWindow's methods; DownloaderWindow inherits them all."""
 
-    def _handle_cli_args(self, args: list) -> None:
+    def _handle_cli_args(self, args: list, show_page: bool = True) -> None:
         """Item 57: process command-line arguments (file paths and URLs).
 
         Called from main() with sys.argv[1:] after the window is up
@@ -116,9 +116,10 @@ class EventsMixin:
                     self.log(f"Could not open {path.name}: {message}")
         if torrent_sources:
             # Magnet links and .torrent files go to the Add torrents dialog, where the folder and files are chosen.
-            self._show_page("torrents")
+            if show_page:
+                self._show_page("torrents")
             self.torrents_page.add_dialog(torrent_sources)
-        elif any_input:
+        elif any_input and show_page:
             self._show_page("download")
             self.url_text.setFocus()
 
@@ -445,6 +446,7 @@ class EventsMixin:
         self.queue_widget.notify_on_complete_check.setChecked(s.get("notify_on_complete", True))
         self.queue_widget.notify_all_done_check.setChecked(s.get("notify_only_when_all_done", False))
         self.clipboard_monitor_check.setChecked(s.get("clipboard_monitor", False))
+        self.drop_zone_check.setChecked(bool(s.get("drop_zone_visible", False)))
         self.api_check.setChecked(bool(s.get("api_enabled", False)))
         self.start_for_browser_check.setChecked(bool(s.get("start_app_for_browser", False)))
         self.private_mode_check.setChecked(s.get("private_mode", False))

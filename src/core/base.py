@@ -3603,6 +3603,14 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         raw, base, "sponsorblock_cats", SPONSORBLOCK_PRESETS, SPONSORBLOCK_PRESETS[0],
     )
     validated["clipboard_monitor"] = _bool_field(raw, base, "clipboard_monitor", False)
+    validated["drop_zone_visible"] = _bool_field(raw, base, "drop_zone_visible", False)
+    _zone_pos = raw.get("drop_zone_pos", (base or {}).get("drop_zone_pos"))
+    validated["drop_zone_pos"] = (
+        [int(_zone_pos[0]), int(_zone_pos[1])]
+        if isinstance(_zone_pos, (list, tuple)) and len(_zone_pos) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) and -100_000 <= v <= 100_000 for v in _zone_pos)
+        else None
+    )
     # Local REST API / MCP bridge: opt-in, loopback only (see core/integration.py).
     validated["api_enabled"] = _bool_field(raw, base, "api_enabled", False)
     validated["start_app_for_browser"] = _bool_field(raw, base, "start_app_for_browser", False)

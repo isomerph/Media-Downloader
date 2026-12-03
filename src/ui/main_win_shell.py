@@ -304,6 +304,7 @@ class ShellMixin:
         self.queue_widget.notify_all_done_check.setChecked(self.settings.get("notify_only_when_all_done", False))
 
         self.clipboard_monitor_check.setChecked(self.settings.get("clipboard_monitor", False))
+        self.drop_zone_check.setChecked(bool(self.settings.get("drop_zone_visible", False)))
         self.private_mode_check.setChecked(self.settings.get("private_mode", False))
         # PART 2: keep the top-bar chip + wipe button in sync with the
         # private-mode checkbox.
@@ -391,6 +392,7 @@ class ShellMixin:
         QShortcut(QKeySequence("Ctrl+D"), self, self._focus_download_button)
         QShortcut(QKeySequence("Ctrl+F"), self, self._focus_page_filter)
         QShortcut(QKeySequence("Ctrl+K"), self, self._open_command_palette)
+        QShortcut(QKeySequence("Ctrl+Shift+D"), self, self._toggle_drop_zone)
         QShortcut(QKeySequence("F1"), self, lambda: show_shortcuts_dialog(self))
         QShortcut(QKeySequence("Escape"), self, self._escape_current_page)
 

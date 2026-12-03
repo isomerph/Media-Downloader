@@ -185,6 +185,11 @@ class SettingsMixin:
         self.clipboard_monitor_check.toggled.connect(self._on_clipboard_monitor_toggled)
         v.addWidget(self.clipboard_monitor_check)
 
+        self.drop_zone_check = QCheckBox(tr("Show the drop zone (a small always-on-top target for dropping links)", "MainWindow"))
+        self.drop_zone_check.setToolTip(tr("Drag links, magnets or link files from a browser or folder onto it from anywhere. Shortcut: Ctrl+Shift+D.", "MainWindow"))
+        self.drop_zone_check.toggled.connect(self._on_drop_zone_toggled)
+        v.addWidget(self.drop_zone_check)
+
         api_row = QHBoxLayout()
         self.api_check = QCheckBox(tr("Local API for scripts, browser extension and AI assistants (this computer only)", "MainWindow"))
         self.api_check.setToolTip(tr("Listens on 127.0.0.1 only and needs the access token below.", "MainWindow"))

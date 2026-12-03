@@ -164,3 +164,6 @@ dialogs_urls, dialogs_storage and dialogs_cookies.
 ui/lists_queue.py is a facade over lists_queue_cards (item card, group header, status text) and lists_queue_widget,
 whose QueueWidget is assembled from the mixins lists_queue_build, lists_queue_actions and lists_queue_state
 (signals stay on QueueWidget itself).
+
+Drop zone: ui/drop_zone.py (the widget), ui/main_win_dropzone.py (window wiring), core/dropped.py (what a drop becomes).
+Packages: core/packages.py. Proxy list: core/proxy_pool.py.

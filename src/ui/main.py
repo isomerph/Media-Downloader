@@ -167,6 +167,7 @@ from main_support import (  # noqa: F401  (re-exported: other modules and tests 
 from core.queue_manager import DownloadJob
 from main_win_dialogs import TOAST_AVAILABLE  # noqa: F401
 
+from main_win_dropzone import DropZoneMixin
 from main_win_shell import ShellMixin
 from main_win_pages import PagesMixin
 from main_win_links import LinksMixin
@@ -177,7 +178,7 @@ from main_win_events import EventsMixin
 from main_win_misc import MiscMixin
 
 
-class DownloaderWindow(ShellMixin, PagesMixin, LinksMixin, QueueMixin, SettingsMixin, DialogsMixin, EventsMixin, MiscMixin, QMainWindow, DownloaderWindowParts):
+class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueMixin, SettingsMixin, DialogsMixin, EventsMixin, MiscMixin, QMainWindow, DownloaderWindowParts):
     """DownloaderWindow
 
     The methods live in the mixins above, one file per area; the order matters only for super() calls."""

@@ -178,6 +178,8 @@ class MiscMixin:
         d["app_update_channel"] = self.settings.get("app_update_channel", "Stable")
         d["last_app_update_check"] = self.settings.get("last_app_update_check", "")
         d["clipboard_monitor"] = self.clipboard_monitor_check.isChecked()
+        d["drop_zone_visible"] = self.drop_zone_check.isChecked()
+        d["drop_zone_pos"] = self.settings.get("drop_zone_pos")
         d["api_enabled"] = self.api_check.isChecked()
         d["start_app_for_browser"] = self.start_for_browser_check.isChecked()
         d["api_port"] = int(self.settings.get("api_port", 8765) or 8765)

@@ -52,6 +52,9 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Drop zone (#38)
+- 🎯 A small always-on-top drop zone: turn it on under Settings > Automation, with Ctrl+Shift+D, or from the tray menu. Drag web links, magnet links, `.torrent` files or link lists (`.txt`, `.urls`, `.list`, saved job `.json`) onto it from a browser or folder. Links land in the link box and magnets open the Add torrents dialog, with no switch to the main window. Anything that is not a web link, a magnet with a torrent hash, or one of those file types is ignored. Right-click for "Download added links", "Open Media Downloader" and "Reset counter". Drag it to move it; its place is remembered, and if that screen is gone it returns to the corner of the main screen.
+
 ### Proxy rotation (#41)
 - 🔀 The proxy box accepts several proxies (separated by spaces, commas or new lines). Each download takes the next one in turn. A proxy that refuses or cannot be reached is set aside for five minutes and the retry uses another. If every proxy has failed, the one that failed longest ago is tried; a download never silently goes out without a proxy. Entries must look like `http://host:port` or `socks5://user:password@host:port`; anything else is ignored. Credentials are hidden in the log.
 - 🛡️ Proxy failures are now their own error category ("Proxy Problem") instead of a generic network error, and follow the same retry setting. **Test proxy** checks every proxy in the list and shows which work. A single proxy behaves exactly as before.
