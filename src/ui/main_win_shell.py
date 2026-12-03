@@ -258,6 +258,9 @@ class ShellMixin:
         # the window, and a bound-method reference is what
         # _speed_limit_provider expects.
         self.queue_manager.set_speed_limit_provider(self._current_speed_limit)
+        # Several proxies in the proxy box are used in turn (core.proxy_pool); keep the queue's pool in step with it.
+        self.options_panel.proxy_edit.textChanged.connect(self._sync_proxy_pool)
+        self._sync_proxy_pool()
         # Phase 5 item 8: separate handler for queue-complete so it can
         # start the countdown / execute the configured action without
         # contending with notify.
@@ -511,3 +514,16 @@ class ShellMixin:
         width = min(DEFAULT_WINDOW_SIZE[0], int(available.width() * 0.9))
         height = min(DEFAULT_WINDOW_SIZE[1], int(available.height() * 0.9))
         return max(width, MIN_WINDOW_SIZE[0]), max(height, MIN_WINDOW_SIZE[1])
+
+    def _sync_proxy_pool(self, *_args) -> None:
+        """Build the proxy pool from the proxy box: two or more usable proxies make a pool, otherwise none."""
+        from core.proxy_pool import ProxyPool
+        try:
+            proxies = self.options_panel.proxy_list()
+        except Exception:  # noqa: BLE001 - never let a typo in the box break the window
+            proxies = []
+        current = self._core_queue_manager.proxy_pool
+        if len(proxies) < 2:
+            self._core_queue_manager.proxy_pool = None
+        elif current is None or current.proxies != proxies:      # keep the failure memory while the list is unchanged
+            self._core_queue_manager.proxy_pool = ProxyPool(proxies)

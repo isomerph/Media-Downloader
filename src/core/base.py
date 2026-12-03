@@ -691,6 +691,7 @@ RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRY_BACKOFF_MAX_SECONDS = 60.0
 RETRY_CATEGORY_KEYS = {
     "network": "retry_network",
+    "proxy": "retry_network",
     "http": "retry_http",
     # rate_limit: HTTP 429 and its textual variants were given their
     # own category (see utils._CATEGORY_RULES) so the error banner can

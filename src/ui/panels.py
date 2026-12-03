@@ -167,7 +167,7 @@ class OptionsPanel(QGroupBox):
             'cookie_profile_combo': tr('A saved login to use for sites that need an account or age check. Manage them under Settings → Authentication.', "OptionsPanel"),
             'cookie_source_combo': tr("Where to read cookies from: a cookies file, or a browser you're signed in to.", "OptionsPanel"),
             'cookie_file_edit': tr('Path to a cookies.txt file exported from your browser.', "OptionsPanel"),
-            'proxy_edit': tr('Route downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for none.', "OptionsPanel"),
+            'proxy_edit': tr('Route downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for none. List several, separated by spaces or commas, to use them in turn: each download takes the next one, and one that fails is skipped for five minutes.', "OptionsPanel"),
             'user_agent_edit': tr('The browser identity sent to sites. Leave empty to use the default; change it only if a site blocks downloads.', "OptionsPanel"),
             'force_ip_combo': tr('Force IPv4 or IPv6. Useful when one of them is slow or blocked on your network.', "OptionsPanel"),
             'retry_network_check': tr('Retry automatically after connection problems.', "OptionsPanel"),
@@ -1149,8 +1149,9 @@ class OptionsPanel(QGroupBox):
         request through the same proxy-plumbing the app uses elsewhere.
         For SOCKS proxies, uses yt-dlp's own pipeline (which supports
         socks5:// via PySocks)."""
-        proxy = self.proxy_edit.text().strip()
-        if not proxy:
+        from core.proxy_pool import mask_proxy, parse_proxy_list
+        proxies = parse_proxy_list(self.proxy_edit.text())[0] or [self.proxy()]
+        if not proxies[0]:
             QMessageBox.information(
                 self,
                 tr("Proxy Test", "OptionsPanel"),
@@ -1160,7 +1161,7 @@ class OptionsPanel(QGroupBox):
         from tools import run_in_background
         self.proxy_test_btn.setEnabled(False)
 
-        def worker():
+        def test_one(proxy: str):
             try:
                 if proxy.startswith(("socks4", "socks5", "socks")):
                     # urllib can't speak SOCKS; use yt-dlp's extractor
@@ -1193,10 +1194,25 @@ class OptionsPanel(QGroupBox):
             except Exception as e:  # noqa: BLE001
                 return False, str(e)
 
+        def worker():
+            if len(proxies) == 1:
+                return test_one(proxies[0])
+            lines, working = [], 0
+            for proxy in proxies:
+                ok, detail = test_one(proxy)
+                working += 1 if ok else 0
+                lines.append(f"{'OK' if ok else 'FAILED'}  {mask_proxy(proxy)}  ({detail})")
+            return working > 0, f"{working} of {len(proxies)} proxies work:\n" + "\n".join(lines)
+
         def on_done(result):
             self.proxy_test_btn.setEnabled(True)
             ok, detail = result
-            if ok:
+            if len(proxies) > 1:
+                box = QMessageBox(QMessageBox.Information if ok else QMessageBox.Warning,
+                                  tr("Proxy Test", "OptionsPanel"), detail, parent=self)
+                box.setTextFormat(Qt.PlainText)          # the detail contains error text from the network
+                box.exec()
+            elif ok:
                 QMessageBox.information(
                     self,
                     tr("Proxy Test", "OptionsPanel"),
@@ -1433,7 +1449,19 @@ class OptionsPanel(QGroupBox):
         return {"cookiesfrombrowser": (browser,)} if browser else {}
 
     def proxy(self) -> str:
-        return self.proxy_edit.text().strip()
+        """The proxy for code that takes one: the box's text, or the first entry when it holds a list."""
+        text = self.proxy_edit.text().strip()
+        tokens = text.replace(",", " ").replace(";", " ").split()
+        if len(tokens) > 1:
+            from core.proxy_pool import parse_proxy_list
+            good = parse_proxy_list(text)[0]
+            return good[0] if good else tokens[0]
+        return text
+
+    def proxy_list(self) -> list:
+        """Every usable proxy in the box (see core.proxy_pool.parse_proxy_list)."""
+        from core.proxy_pool import parse_proxy_list
+        return parse_proxy_list(self.proxy_edit.text())[0]
 
     def user_agent(self) -> str:
         return self.user_agent_edit.text().strip()

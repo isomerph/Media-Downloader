@@ -91,6 +91,14 @@ _CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
         "read-only file system",
     )),
 
+    # -- Proxy: the proxy itself refused or could not be reached. Before "login" and "network" so a proxy that is down is not
+    # blamed on the site. Retried with the next proxy when several are configured.
+    ("proxy", True, (
+        "unable to connect to proxy", "cannot connect to proxy", "proxyerror", "proxy error",
+        "tunnel connection failed", "proxy authentication required", "proxy server",
+        "socks5 proxy", "sockserror", "proxyconnectionerror",
+    )),
+
     # -- Age-restricted: content that exists but is gated behind an
     # age-check. Must come BEFORE "login" because YouTube's message
     # ("Sign in to confirm your age") contains "sign in to confirm",
@@ -316,6 +324,14 @@ _CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
 # constants.ERROR_CATEGORIES). Kept minimal and specific to the one
 # extra category the M1 fix introduces.
 _EXTRA_CATEGORY_META = {
+    "proxy": {
+        "icon": "\U0001f6e1",
+        "title": "Proxy Problem",
+        "suggestion": (
+            "The proxy refused the connection or could not be reached. Check its address, user name and password "
+            "with Test proxy. With several proxies listed, the next download uses another one."
+        ),
+    },
     "format": {
         "icon": "\U0001f6a7",
         "title": "Format Not Available",

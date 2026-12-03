@@ -52,6 +52,10 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Proxy rotation (#41)
+- 🔀 The proxy box accepts several proxies (separated by spaces, commas or new lines). Each download takes the next one in turn. A proxy that refuses or cannot be reached is set aside for five minutes and the retry uses another. If every proxy has failed, the one that failed longest ago is tried; a download never silently goes out without a proxy. Entries must look like `http://host:port` or `socks5://user:password@host:port`; anything else is ignored. Credentials are hidden in the log.
+- 🛡️ Proxy failures are now their own error category ("Proxy Problem") instead of a generic network error, and follow the same retry setting. **Test proxy** checks every proxy in the list and shows which work. A single proxy behaves exactly as before.
+
 ### Packages (#40)
 - 📦 A "Package name" box beside **Download**: the whole batch saves into its own folder (`<download folder>/<name>`) and shows in the queue as one group with its own cancel, remove and progress. The name is cleaned so it can never point outside the download folder (no `..`, slashes, reserved names, trailing dots). It applies to one batch and then clears. A site's own destination folder does not override a package.
 

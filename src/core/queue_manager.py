@@ -423,6 +423,7 @@ class QueueManager :
         # starts. See set_speed_limit_provider for why this can't also
         # affect an already-running download.
         self.speed_limit_provider = None
+        self.proxy_pool = None        # a ProxyPool when the proxy box holds several proxies
         self._live_limits: Dict[str, Optional[int]] = {}
         # Item 8: stalled-download detection.
         # stall_timeout_provider is the preferred way to read the
@@ -569,6 +570,22 @@ class QueueManager :
         the new value, which is the workaround the UI implies without
         having to say so explicitly."""
         self.speed_limit_provider = provider
+
+    def _pick_pool_proxy(self, item: dict) -> None:
+        """With several proxies configured, each download (and each retry) takes the next healthy one. Only items
+        whose proxy is one of the pool's are touched: "retry without proxy" and per-item choices stay as they are."""
+        pool = self.proxy_pool
+        options = item.get("options")
+        if pool is None or not isinstance(options, dict):
+            return
+        if options.get("proxy") not in pool.proxies:
+            return
+        chosen = pool.pick()
+        if chosen:
+            options["proxy"] = chosen
+            item["_pool_proxy"] = chosen
+            from core.proxy_pool import mask_proxy
+            self.log.emit(f"Proxy for this download: {mask_proxy(chosen)}")
 
     def _live_speed_limit(self, url: str) -> Optional[int]:
         """Called from a running worker's thread every few seconds. The provider reads widgets, so it runs on the
@@ -1761,6 +1778,7 @@ class QueueManager :
                     current_limit = self.speed_limit_provider()
             except Exception:  # noqa: BLE001
                 current_limit = None
+            self._pick_pool_proxy(item)
             self._live_limits[item["url"]] = current_limit or None
             if current_limit:
                 item["options"]["ratelimit"] = current_limit
@@ -2384,6 +2402,8 @@ class QueueManager :
 
         try:
             if success:
+                if self.proxy_pool is not None:
+                    self.proxy_pool.report_success(item.get("_pool_proxy"))
                 item["status"] = "Done"
                 item["percentage"] = 100
                 item["speed"] = None
@@ -2567,6 +2587,10 @@ class QueueManager :
                     f"Failed: {_log_safe(item, item['title'])} - "
                     f"{error_info['icon']} {error_info['title']}: {error_message}"
                 )
+
+                if error_info["category"] == "proxy" and self.proxy_pool is not None:
+                    # Set this proxy aside for a while; the retry (or the next download) uses another one.
+                    self.proxy_pool.report_failure(item.get("_pool_proxy"))
 
                 attempt = item.get("retry_count", 0) + 1
                 item["retry_count"] = attempt
