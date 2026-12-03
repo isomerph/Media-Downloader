@@ -216,6 +216,31 @@ class EnqueueMixin:
         skipped_duplicate = 0
         skipped_by_rules = 0
 
+        # A package name puts this whole batch in its own folder and one queue group.
+        from core.packages import clean_package_name
+        package_name = clean_package_name(self.package_edit.text()) if hasattr(self, "package_edit") else ""
+        self._active_package = None
+        if package_name:
+            self._active_package = {
+                "name": package_name, "group_id": self.queue_manager.new_group_id(),
+            }
+            try:
+                self._effective_base_folder(is_private).mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                self._active_package = None
+                QMessageBox.critical(self, tr("Invalid folder", "MainWindow"),
+                                     tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+                return
+        try:
+            added, skipped_invalid, skipped_duplicate, skipped_by_rules = self._enqueue_batch(
+                is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules)
+        finally:
+            self._active_package = None
+        if added and package_name and hasattr(self, "package_edit"):
+            self.package_edit.clear()
+        self._finish_add_all(added, skipped_invalid, skipped_duplicate, skipped_by_rules)
+
+    def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
         for url, tab in list(self.video_tabs.items()):
             if not self._url_allowed(url):
                 skipped_by_rules += 1
@@ -237,6 +262,7 @@ class EnqueueMixin:
                     skipped_invalid += 1
                     continue
                 for job in jobs:
+                    self._tag_package(job)
                     job.enqueue_with(self.queue_manager)
                     added += 1
                 continue
@@ -250,6 +276,7 @@ class EnqueueMixin:
                 expected = getattr(self, "_expected_sha256", {}).get(url, "")
                 if expected:
                     job.options["direct_sha256"] = expected
+                self._tag_package(job)
                 job.enqueue_with(self.queue_manager)
                 added += 1
                 continue
@@ -298,7 +325,9 @@ class EnqueueMixin:
                 # Read folder_edit inside the with-block: the site
                 # profile may have overridden the destination, and
                 # base_folder (the pre-loop snapshot) is stale.
-                effective_base = site_folder(url, self._effective_base_folder(is_private))
+                effective_base = self._effective_base_folder(is_private)
+                if not getattr(self, "_active_package", None):      # a named package keeps all its files together
+                    effective_base = site_folder(url, effective_base)
                 folder = self._resolve_standalone_folder(
                     effective_base, result.get("website", ""),
                     category_folder=category_folder,
@@ -326,9 +355,18 @@ class EnqueueMixin:
                         self.options_panel.advanced_formats(),
                     ),
                 )
+            self._tag_package(job)
             job.enqueue_with(self.queue_manager)
             added += 1
+        return added, skipped_invalid, skipped_duplicate, skipped_by_rules
 
+    def _tag_package(self, job) -> None:
+        """Put a job into the package being added (one queue group named after it)."""
+        package = getattr(self, "_active_package", None)
+        if package and not job.group_id:
+            job.group_id, job.group_title = package["group_id"], package["name"]
+
+    def _finish_add_all(self, added, skipped_invalid, skipped_duplicate, skipped_by_rules) -> None:
         notes = []
         if skipped_invalid:
             notes.append(f"skipped {skipped_invalid} link(s) still checking or invalid")

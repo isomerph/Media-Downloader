@@ -375,6 +375,10 @@ class OptionsMixin:
         if private:
             from core.utils import resolve_private_folder
             base = resolve_private_folder(base)
+        package = getattr(self, "_active_package", None)
+        if package:
+            from core.packages import package_folder
+            base = package_folder(base, package["name"])     # the batch being added saves into its own folder
         return base
 
     def _resolve_standalone_folder(self, base_folder: Path, website: str,

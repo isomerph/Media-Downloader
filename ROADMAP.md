@@ -57,7 +57,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 37 | Time-of-day bandwidth schedule for all downloads | P2 | S-M | ✅ | Schedule rules (Tools > Bandwidth) now also pick weekdays, and a running download follows the limit as a window starts or ends (checked every 10 s; the answer is one round behind). yt-dlp and direct downloads both follow it; torrents keep their own schedule. Not tested on Windows |
 | 38 | Drop zone / mini window for quick adds | P2 | M | ⬜ | IDM's drop target |
 | 39 | Per-connection / segment view and speed graph | P2 | M | ⬜ | IDM and aria2 front ends show each connection |
-| 40 | Packages: a multi-link batch gets a name and its own folder | P2 | S-M | ⬜ | JDownloader packages, FDM groups |
+| 40 | Packages: a multi-link batch gets a name and its own folder | P2 | S-M | ✅ | `core/packages.py`; a "Package name" box beside Download. The batch saves into `<folder>/<name>` and shows as one queue group (cancel, remove, progress). Playlists inside a package keep their own group but save in the package folder. Not yet: moving finished files between packages |
 | 41 | Proxy list with rotation and failover | P2 | M | ⬜ | JDownloader uses several proxies at once |
 | 42 | Torrent RSS auto-download, magnet capture in the extension | P2 | M | ⬜ | qBittorrent, FDM |
 | 43 | Clean-scan badge and torrent scanning | P1 | S | ✅ | "Scanned, clean" on queue cards; finished torrents are scanned too (infected: paused, optional delete); shown in the torrent General tab. Not yet: history rows, a full scan report window |

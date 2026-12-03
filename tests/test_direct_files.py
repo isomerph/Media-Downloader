@@ -1463,6 +1463,46 @@ class WindowLinkRoutingTests(unittest.TestCase):
         self.win.url_text.setPlainText("")
         self.win._scan_urls()
 
+    def test_a_named_package_gets_its_own_folder_and_one_queue_group(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.win.folder_edit.setText(str(folder))
+        urls = [self.base + "/one.zip", self.base + "/two.zip"]
+        self.win.url_text.setPlainText("\n".join(urls))
+        self.win._scan_urls()
+        for url in urls:
+            self._wait_for_check(url)
+        self.win.package_edit.setText("  My: pack/../ ")
+        queued = []
+        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+            self.win._add_all_to_queue()
+        self.assertEqual(len(queued), 2)
+        self.assertEqual({job.group_title for job in queued}, {"My pack"})
+        self.assertEqual(len({job.group_id for job in queued}), 1)
+        for job in queued:
+            self.assertEqual(job.options["direct_folder"], str(folder / "My pack"))
+        self.assertTrue((folder / "My pack").is_dir())
+        self.assertEqual(self.win.package_edit.text(), "")          # the name is for one batch only
+        self.win.url_text.setPlainText("")
+        self.win._scan_urls()
+
+    def test_without_a_package_name_nothing_is_grouped(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.win.folder_edit.setText(str(folder))
+        url = self.base + "/solo.zip"
+        self.win.url_text.setPlainText(url)
+        self.win._scan_urls()
+        self._wait_for_check(url)
+        self.win.package_edit.clear()
+        queued = []
+        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+            self.win._add_all_to_queue()
+        self.assertIsNone(queued[0].group_id)
+        self.assertEqual(queued[0].options["direct_folder"], str(folder))
+        self.win.url_text.setPlainText("")
+        self.win._scan_urls()
+
 
 class ChecksumTextTests(unittest.TestCase):
     def test_only_unambiguous_lines_get_a_hash(self):

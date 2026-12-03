@@ -543,6 +543,16 @@ class PagesMixin:
         self._sticky_summary.setProperty("role", "muted")
         sticky_layout.addWidget(self._sticky_summary)
 
+        self.package_edit = QLineEdit()
+        self.package_edit.setPlaceholderText(tr("Package name (optional)", "MainWindow"))
+        self.package_edit.setToolTip(tr(
+            "Name this batch to save it in its own folder and group it in the queue. Leave empty for the usual "
+            "behaviour.", "MainWindow"))
+        self.package_edit.setMaxLength(80)
+        self.package_edit.setClearButtonEnabled(True)
+        self.package_edit.setMaximumWidth(220)
+        sticky_layout.addWidget(self.package_edit)
+
         sticky_layout.addStretch(1)
 
         self.add_all_btn = ui_kit.IconPushButton(

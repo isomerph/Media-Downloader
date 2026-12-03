@@ -52,6 +52,9 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Saved format preferences with non-ASCII digits, and bad bitrate or font-scale values, fall back to safe defaults.
 - Known, unchanged: 3 failures in `test_torrents` and 2 flaky CLI tests in `test_integration` were already there before this pass.
 
+### Packages (#40)
+- 📦 A "Package name" box beside **Download**: the whole batch saves into its own folder (`<download folder>/<name>`) and shows in the queue as one group with its own cancel, remove and progress. The name is cleaned so it can never point outside the download folder (no `..`, slashes, reserved names, trailing dots). It applies to one batch and then clears. A site's own destination folder does not override a package.
+
 ### Bandwidth schedule, finished (#37)
 - ⏱️ Schedule rules can be limited to days of the week (`Mon-Fri`, `Sat, Sun`, `Fri-Mon`; empty means every day). An overnight window counts for the day it started on.
 - ⏱️ A download that is already running follows the schedule: when a window starts or ends, its speed limit changes within about 10-20 seconds, with no pause and resume. This covers yt-dlp and direct downloads. Before, the limit was read only when a download started.

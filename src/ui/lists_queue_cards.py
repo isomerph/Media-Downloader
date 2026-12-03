@@ -520,7 +520,7 @@ class QueueGroupHeader(QFrame):
         self.summary_label.setProperty("role", "muted")
         layout.addWidget(self.summary_label)
 
-        self.menu_btn = ui_kit.icon_button("ellipsis", tr("Playlist actions", "QueueWidget"))
+        self.menu_btn = ui_kit.icon_button("ellipsis", tr("Group actions", "QueueWidget"))
         self.menu_btn.clicked.connect(self._on_menu_clicked)
         layout.addWidget(self.menu_btn)
 
