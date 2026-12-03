@@ -521,6 +521,7 @@ def _binary_search_dirs() -> list:
     add(home / "bin")
 
     if platform.system() != "Windows":
+        add(home / ".local" / "bin")             # pipx / uv tool installs
         add("/usr/local/bin")
         add("/opt/homebrew/bin")
 

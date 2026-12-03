@@ -65,7 +65,7 @@ Status: ✅ done · 🟡 partly done · ⬜ not started.
 | 45 | Per-site rules (folder, queue, priority, speed limit, scan) | P1 | M | ✅ | `core/siterules.py`, File > Site rules. Applies to yt-dlp, plain files, FTP, Metalink and torrent links |
 | 46 | Free-disk-space guard, size-aware | P1 | S | ✅ | Setting "Keep this much disk free" (default 500 MB, 0 = off); queue holds items that will not fit; torrents refuse a too-large .torrent and pause/resume as space changes. Unverified on Windows |
 | 47 | UI redesign: liquid glass with Material 3 Expressive | P1 | L | 🔶 | Parts 1-7 done (7: settings groups and safety options; 6: glass dialogs, menus, toasts; 5: torrent chips and glass details): presets, glass layer, Appearance controls, glass rail pill, add box and cards. Next: cards, torrents, dialogs, settings, motion, Windows pass |
-| 20 | macOS / Linux builds | P3 | L | ⬜ | |
+| 20 | macOS / Linux builds | P3 | L | ✅ | Browser host, start at sign-in, battery rule, folders; CI on Linux and macOS (informational). Packaged builds and default-app registration remain |
 | 21 | Mobile or companion app | P3 | XL | ⬜ | Probably not worth it |
 | 22 | Cloud storage sources/destinations | P3 | L | ⬜ | After the plugin interface |
 

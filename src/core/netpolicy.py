@@ -13,6 +13,7 @@ import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -163,13 +164,33 @@ class NetworkPolicy:
         return urllib.request.build_opener(*handlers)
 
 
+def _on_battery_posix(root: str = "/sys/class/power_supply", pmset=None) -> bool:
+    """Linux: every mains supply reports offline and a battery exists. macOS: ``pmset -g batt`` says "Battery Power"."""
+    try:
+        if sys.platform == "darwin":
+            if pmset is None:
+                import subprocess
+                pmset = lambda: subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout  # noqa: E731
+            return "battery power" in pmset().lower()
+        base = Path(root)
+        kinds = {}
+        for entry in base.iterdir():
+            kinds[entry.name] = (entry / "type").read_text().strip().lower()
+        if "battery" not in kinds.values():
+            return False
+        mains = [n for n, k in kinds.items() if k == "mains"]
+        return bool(mains) and all((base / n / "online").read_text().strip() == "0" for n in mains)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def on_battery(status=None) -> bool:
-    """True when this computer runs on battery power (Windows only; anywhere else, or when unknown, False).
+    """True when this computer runs on battery power (Windows, Linux and macOS; when unknown, False).
     ``status`` is a test hook: a function returning the AC line status byte (0 battery, 1 mains, 255 unknown)."""
     try:
         if status is None:
             if sys.platform != "win32":
-                return False
+                return _on_battery_posix()
             import ctypes
 
             class _Power(ctypes.Structure):

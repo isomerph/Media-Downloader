@@ -181,8 +181,5 @@ class PrivacyDialog(QDialog):
 
 
 def _open_folder(path: Path) -> None:
-    import os
-    try:
-        os.startfile(str(path))  # type: ignore[attr-defined]  # noqa: S606
-    except (AttributeError, OSError):
-        pass
+    from core.utils import open_folder
+    open_folder(str(path))

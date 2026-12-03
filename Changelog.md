@@ -32,6 +32,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### macOS and Linux (#20)
+- ✨ Browser integration on macOS and Linux: the native-messaging manifest is written into each browser's own folder (Chrome, Edge, Brave, Firefox), checked for a stale launcher, and removed on uninstall.
+- ✨ Start at sign-in on Linux (an XDG autostart entry) and macOS (a LaunchAgent), next to the Windows registry entry.
+- ✨ The battery-power rule works on Linux and macOS, not only Windows.
+- 🛠️ "Open extension folder" and "Open data folder" use the system file manager instead of a Windows-only call.
+- 🔄 `~/.local/bin` is searched for helper tools (pipx and uv installs). The macOS test job runs next to the Linux one (both informational).
+- Still Windows only: default-app registration for links and files, the global hotkey, window title-bar colour, and Windows Defender scanning. Passwords are encrypted with Windows DPAPI on Windows; elsewhere they sit base64-encoded in an owner-only file.
+
 ### Full code review: bug fixes and hardening
 - 🔒 Helper binaries (yt-dlp, ffmpeg, aria2) are no longer looked up in `~/Downloads` or `~/Downloads/bin`, where anything you download could be planted and run. `MD_BIN_DIR` still works.
 - 🔒 Import Everything also strips `command` keys, so imported post-download rules cannot carry commands.

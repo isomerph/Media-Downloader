@@ -31,7 +31,7 @@ Downloading, format selection, media processing, queue management, history, diag
 Everyday tasks need no command-line arguments; power users get raw yt-dlp options, profiles and a headless CLI.
 
 > **Status:** actively developed. Features, supported sites and packaging may change between versions.
-> Windows is the primary target; Linux support is in progress.
+> Windows is the primary target. macOS and Linux run from source with browser integration and start at sign-in; some Windows-only features are listed in the Changelog.
 
 ## 🧭 At a glance
 
@@ -171,7 +171,7 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 
 ## 🧰 Requirements
 
-- Windows 10 / 11 (primary); Linux in progress.
+- Windows 10 / 11 (primary); macOS and Linux from source.
 - Python 3.11, 3.12 or 3.13 to run from source. 3.11 is the minimum because current yt-dlp needs it; 3.13 is the maximum because libtorrent (the torrent engine) has no wheels for newer versions yet.
 - FFmpeg and FFprobe on your `PATH` (or configured in the app).
 - Packages from `requirements.txt`. aria2 and Deno are optional.
@@ -298,7 +298,7 @@ and then extra connections gain nothing. The result is written to `benchmarks/la
 
 | Workflow | What it does |
 |---|---|
-| `tests.yml` | Whole suite on Windows (blocking) and Linux (informational), FFmpeg check, skipped-test check, log upload |
+| `tests.yml` | Whole suite on Windows (blocking), Linux and macOS (informational), FFmpeg check, skipped-test check, log upload |
 | `code-quality.yml` | Ruff (pyflakes rules and syntax errors) and a compile check |
 | `security.yml` | CodeQL for Python and `pip-audit` on `requirements.txt`; also runs weekly |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |

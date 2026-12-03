@@ -95,11 +95,12 @@ class DefaultSetupDialog(QDialog):
         return errors
 
     def _show_extension(self) -> None:
-        import os
-        try:
-            os.startfile(str(integration.extension_dir()))  # type: ignore[attr-defined]  # noqa: S606
-        except (AttributeError, OSError):
-            self.summary_label.setText(tr("Extension folder: ", "MainWindow") + str(integration.extension_dir()))
+        from core.utils import open_folder
+        folder = integration.extension_dir()
+        if folder.is_dir():
+            open_folder(str(folder))
+        else:
+            self.summary_label.setText(tr("Extension folder: ", "MainWindow") + str(folder))
 
 
 def maybe_nag(window, settings: dict, save: Callable[[dict], object]) -> bool:

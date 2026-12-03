@@ -960,6 +960,32 @@ CHROMIUM_KEYS = {
     "Firefox": r"Software\Mozilla\NativeMessagingHosts",
 }
 
+_LINUX_HOST_DIRS = {
+    "Chrome": ".config/google-chrome/NativeMessagingHosts",
+    "Edge": ".config/microsoft-edge/NativeMessagingHosts",
+    "Brave": ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    "Firefox": ".mozilla/native-messaging-hosts",
+}
+_MAC_HOST_DIRS = {
+    "Chrome": "Library/Application Support/Google/Chrome/NativeMessagingHosts",
+    "Edge": "Library/Application Support/Microsoft Edge/NativeMessagingHosts",
+    "Brave": "Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    "Firefox": "Library/Application Support/Mozilla/NativeMessagingHosts",
+}
+
+
+def host_manifest_dirs(platform: Optional[str] = None, home: Optional[Path] = None) -> Dict[str, Path]:
+    """Where each browser looks for native-messaging manifests on macOS and Linux (Windows uses the registry: empty)."""
+    platform = sys.platform if platform is None else platform
+    if platform == "darwin":
+        table = _MAC_HOST_DIRS
+    elif platform.startswith("linux"):
+        table = _LINUX_HOST_DIRS
+    else:
+        return {}
+    root = Path(home) if home is not None else Path.home()
+    return {browser: root / rel for browser, rel in table.items()}
+
 
 def extension_dir() -> Path:
     """The unpacked extension that ships next to the app."""
@@ -1041,27 +1067,28 @@ def write_launcher(directory: Path) -> Path:
     return path
 
 
-def host_status(reg=None) -> Dict[str, bool]:
+def _launcher_ok(manifest_path: str) -> bool:
+    try:
+        if manifest_path and Path(manifest_path).is_file():
+            launcher = Path(json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("path", ""))
+            return launcher.is_file() and _same_text(
+                launcher.read_text(encoding="utf-8"), launcher_text(launcher.suffix.lower() == ".cmd"))
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def host_status(reg=None, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, bool]:
     """``{browser: True}`` for each browser whose native-host entry exists and points at a launcher that still
     starts this copy of the app (it breaks when the app is moved or reinstalled elsewhere)."""
     if reg is None:
         if sys.platform != "win32":
-            return {browser: False for browser in CHROMIUM_KEYS}
+            folders = host_manifest_dirs() if dirs is None else dirs
+            return {browser: _launcher_ok(str(folders[browser] / f"{HOST_NAME}.json")) if browser in folders else False
+                    for browser in CHROMIUM_KEYS}
         from core.associations import WinRegistry
         reg = WinRegistry()
-    out: Dict[str, bool] = {}
-    for browser, key in CHROMIUM_KEYS.items():
-        ok = False
-        manifest_path = reg.get(key + "\\" + HOST_NAME, "")
-        try:
-            if manifest_path and Path(manifest_path).is_file():
-                launcher = Path(json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("path", ""))
-                ok = launcher.is_file() and _same_text(
-                    launcher.read_text(encoding="utf-8"), launcher_text(launcher.suffix.lower() == ".cmd"))
-        except (OSError, ValueError):
-            ok = False
-        out[browser] = ok
-    return out
+    return {browser: _launcher_ok(reg.get(key + "\\" + HOST_NAME, "")) for browser, key in CHROMIUM_KEYS.items()}
 
 
 def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
@@ -1075,8 +1102,9 @@ def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
     return base
 
 
-def install(data_dir: Path) -> Dict[str, str]:
-    """Write the manifests and (on Windows) the registry entries. Returns {browser: manifest path}."""
+def install(data_dir: Path, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, str]:
+    """Write the manifests and the registry entries (Windows) or per-browser manifest files (macOS, Linux).
+    Returns {browser: manifest path}."""
     data_dir = Path(data_dir)
     launcher = write_launcher(data_dir / "native_host")
     ext_ids = chromium_extension_ids()
@@ -1094,6 +1122,12 @@ def install(data_dir: Path) -> Dict[str, str]:
                 import winreg
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, CHROMIUM_KEYS[browser] + "\\" + HOST_NAME) as key:
                     winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(manifest_path))
+            else:
+                folders = host_manifest_dirs() if dirs is None else dirs
+                if browser in folders:
+                    folders[browser].mkdir(parents=True, exist_ok=True)
+                    manifest_path = folders[browser] / f"{HOST_NAME}.json"
+                    manifest_path.write_text(json.dumps(host_manifest(launcher, not firefox, ext_ids), indent=2), encoding="utf-8")
             written[browser] = str(manifest_path)
         except OSError as exc:
             errors.append(f"{browser}: {exc}")
@@ -1104,8 +1138,14 @@ def install(data_dir: Path) -> Dict[str, str]:
     return written
 
 
-def uninstall(data_dir: Optional[Path] = None) -> None:
-    """Remove the registry entries and, when ``data_dir`` is given, the manifests and launcher written there."""
+def uninstall(data_dir: Optional[Path] = None, dirs: Optional[Dict[str, Path]] = None) -> None:
+    """Remove the registry entries / browser manifest files and, when ``data_dir`` is given, the manifests and launcher written there."""
+    if sys.platform != "win32":
+        for folder in (host_manifest_dirs() if dirs is None else dirs).values():
+            try:
+                (folder / f"{HOST_NAME}.json").unlink()
+            except OSError:
+                pass
     if sys.platform == "win32":
         import winreg
         for sub in CHROMIUM_KEYS.values():

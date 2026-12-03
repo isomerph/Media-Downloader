@@ -81,7 +81,8 @@ class AutostartTests(unittest.TestCase):
         self.assertTrue(autostart.command().endswith(autostart.BACKGROUND_FLAG))
 
     def test_not_windows_and_no_registry_gives_a_clear_error(self):
-        with patch.object(autostart, "supported", return_value=False), self.assertRaises(OSError):
+        with patch.object(autostart, "file_target", return_value=None), patch.object(autostart.sys, "platform", "freebsd"), \
+                self.assertRaises(OSError):
             autostart.set_enabled(True)
 
 
