@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Optional
 from core.base import tr
+from urllib.parse import urlparse
+from core.utils import preview_url
 
 
 SELECTION_MODES = ("video", "selected", "range", "all")
@@ -412,3 +414,58 @@ def parse_config(config, total: int) -> dict:
         "texts": texts,
         "reverse_order": bool(config.get("reverse_order", False)),
     }
+
+
+def playlist_entry_failed(entry: Optional[dict]) -> bool:
+    if not isinstance(entry, dict):
+        return True
+    failure_states = {
+        "error", "failed", "unavailable", "private", "deleted",
+        "needs_auth", "premium_only", "subscriber_only", "needs_premium",
+        "needs_subscription",
+    }
+    return (
+        any(
+            str(entry.get(key) or "").casefold() in failure_states
+            for key in ("status", "availability", "availability_status")
+        )
+        or bool(entry.get("error"))
+        or bool(entry.get("is_unavailable"))
+    )
+
+
+def playlist_entry_date(entry: dict) -> str:
+    value = entry.get("upload_date") or entry.get("release_date") or ""
+    value = str(value)
+    if len(value) == 8 and value.isascii() and value.isdigit():
+        return value
+    timestamp = entry.get("release_timestamp") or entry.get("timestamp")
+    if timestamp is not None:
+        try:
+            return datetime.fromtimestamp(float(timestamp)).strftime("%Y%m%d")
+        except (OSError, OverflowError, TypeError, ValueError):
+            return ""
+    return ""
+
+
+def preview_url_batch(urls: list, proxy: str = "") -> list:
+    if len(urls) <= 1:
+        return [preview_url(url, proxy=proxy) for url in urls]
+    # L23: parallelize — each URL's expansion is I/O-bound; running
+    # them sequentially made a 20-URL paste take ~20 s. Four workers
+    # is a compromise between throughput and hammering the same host.
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    per_host: dict = {}
+    guard = threading.Lock()
+
+    def one(url: str):
+        host = urlparse(url).netloc.lower()
+        with guard:
+            gate = per_host.setdefault(host, threading.Semaphore(2))      # at most 2 requests to one host
+        with gate:
+            return preview_url(url, proxy=proxy)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(one, url) for url in urls]
+        return [f.result() for f in futures]

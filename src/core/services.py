@@ -31,6 +31,7 @@ from email.message import Message
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import unquote, urlparse
+from core.base import tr
 from core.base import (
     __version__,
     _atomic_write_json,
@@ -3408,3 +3409,91 @@ def create_bundle(destination: str, settings: dict,
             pass
         return False, f"Could not write diagnostic bundle: {e}"
     return True, destination
+
+
+def clone_safe_options(raw: dict) -> dict:
+    """Options from a history entry that may be safely replayed. A history file can be imported from elsewhere, so
+    only the keys history itself writes are kept, and no post-processor may run a program."""
+    from core.base import _HISTORY_SAFE_OPTION_KEYS
+    options = {k: v for k, v in raw.items() if k in _HISTORY_SAFE_OPTION_KEYS}
+    steps = options.get("postprocessors")
+    if steps is not None:
+        options["postprocessors"] = [
+            step for step in steps if isinstance(step, dict)
+            and not str(step.get("key", "")).lower().startswith("exec")
+            and "exec_cmd" not in step and "exec_cmd" not in (step.get("args") or {})
+        ] if isinstance(steps, list) else []
+    return options
+
+
+def summarize_dependency_results(results: list) -> str:
+    """One-line summary for the log, e.g. 'yt-dlp: OK, ffmpeg: OK,
+    Deno: optional, not installed, Download folder: OK' - ported from
+    _summarize_dependency_results."""
+    parts = []
+    for r in results:
+        if r.get("skipped"):
+            status = "NOT RUN"
+        elif r["ok"]:
+            status = "OK"
+        elif r["required"]:
+            status = "MISSING"
+        else:
+            status = "optional, not installed"
+        parts.append(f"{r['name']}: {status}")
+    return ", ".join(parts)
+
+
+def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str, str]]:
+    """(level, message) rows for the wizard's last page. ``level`` is
+    "ok" or "warn". Pure so it can be tested without a window."""
+    rows: List[Tuple[str, str]] = []
+    folder = (folder or "").strip()
+    target = Path(folder) if folder else None
+    probe = target
+    while probe is not None and not probe.exists() and probe.parent != probe:
+        probe = probe.parent  # nearest existing ancestor: where the folder would be created
+    if target is None:
+        rows.append(("warn", tr("No download folder chosen yet.", "Onboarding")))
+    elif probe is not None and probe.is_dir() and os.access(str(probe), os.W_OK):
+        rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
+    else:
+        rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
+    if ffmpeg_path:
+        rows.append(("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding")))
+    else:
+        rows.append(("warn", tr(
+            "FFmpeg not found. Downloads still work, but merging the best video and "
+            "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
+            "Onboarding",
+        )))
+    return rows
+
+
+def describe_status(sub: dict, now: Optional[float] = None) -> str:
+    """One line: when it last ran, what's waiting, or what went wrong."""
+    now = time.time() if now is None else now
+    parts = []
+    try:
+        last = float(sub.get("last_checked") or 0)
+    except (TypeError, ValueError):
+        last = 0.0
+    if not math.isfinite(last) or last <= 0:
+        parts.append(tr("Not checked yet", "Dialogs"))
+    else:
+        minutes = max(0, int((now - last) // 60))
+        if minutes < 1:
+            ago = tr("just now", "Dialogs")
+        elif minutes < 60:
+            ago = tr("{n} min ago", "Dialogs").format(n=minutes)
+        elif minutes < 48 * 60:
+            ago = tr("{n} h ago", "Dialogs").format(n=minutes // 60)
+        else:
+            ago = tr("{n} days ago", "Dialogs").format(n=minutes // (24 * 60))
+        parts.append(tr("Checked {ago}", "Dialogs").format(ago=ago))
+    waiting = len(sub.get("pending") or [])
+    if waiting:
+        parts.append(tr("{n} new waiting", "Dialogs").format(n=waiting))
+    if sub.get("last_error"):
+        parts.append(tr("Last check failed: {error}", "Dialogs").format(error=sub["last_error"]))
+    return " · ".join(parts)

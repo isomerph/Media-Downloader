@@ -152,3 +152,8 @@ main_completion, main_fallbacks, main_enqueue.
 ui/main.py keeps the DownloaderWindow class definition, the entry point and the CLI bootstrap. Its methods live in
 main_win_shell, main_win_pages, main_win_links, main_win_queue, main_win_settings, main_win_dialogs, main_win_events
 and main_win_misc; shared helpers are in main_support. tests/main_patch.py patches a name in every main* module.
+
+Logic moved out of the UI into core (no Qt): core/system_theme.py, core/thumbnails.py, and functions in
+core/services.py (clone_safe_options, summarize_dependency_results, setup_check_lines, describe_status),
+core/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core/link_router.py
+(extract_mdu_scheme_url). The UI keeps its old names as imports. ui/kit_input.py holds kit's theme-independent widgets.

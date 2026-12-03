@@ -17,6 +17,8 @@ from core.utils import (
     app_update_repo_configured,
 )
 
+from core.system_theme import system_prefers_dark
+
 
 class ThemeMixin:
     """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all."""
@@ -127,57 +129,8 @@ class ThemeMixin:
         self._apply_theme(self.dark_mode)
 
     def _detect_system_dark_mode(self) -> bool:
-        try:
-            import platform
-            system = platform.system()
-            if system == "Windows":
-                import winreg
-                key = winreg.OpenKey(
-                    winreg.HKEY_CURRENT_USER,
-                    r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                )
-                value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
-                return value == 0
-            if system == "Darwin":
-                import subprocess
-                result = subprocess.run(
-                    ["defaults", "read", "-g", "AppleInterfaceStyle"],
-                    capture_output=True, text=True,
-                    encoding="utf-8", errors="replace", timeout=2,
-                )
-                return "dark" in result.stdout.lower()
-            if system == "Linux":
-                # GNOME 42+ / KDE 5.24+ expose a color-scheme hint.
-                # gsettings covers GNOME (and KDE if the shim is
-                # installed); kreadconfig6 is the KDE-native query.
-                import subprocess
-                try:
-                    result = subprocess.run(
-                        ["gsettings", "get",
-                         "org.gnome.desktop.interface", "color-scheme"],
-                        capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", timeout=2,
-                    )
-                    text = (result.stdout or "").lower()
-                    if "dark" in text:
-                        return True
-                    if "light" in text or "default" in text:
-                        return False
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-                try:
-                    result = subprocess.run(
-                        ["kreadconfig6", "--group", "General",
-                         "--key", "ColorScheme"],
-                        capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", timeout=2,
-                    )
-                    return "dark" in (result.stdout or "").lower()
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-        except Exception:
-            pass
-        return self.dark_mode
+        detected = system_prefers_dark()
+        return self.dark_mode if detected is None else detected
 
     def _sync_theme_with_system(self) -> None:
         if self.theme_mode == "system":

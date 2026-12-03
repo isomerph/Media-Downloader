@@ -2,8 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-import math
-import time
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -28,33 +26,7 @@ from core.base import (
 )
 
 
-def describe_status(sub: dict, now: Optional[float] = None) -> str:
-    """One line: when it last ran, what's waiting, or what went wrong."""
-    now = time.time() if now is None else now
-    parts = []
-    try:
-        last = float(sub.get("last_checked") or 0)
-    except (TypeError, ValueError):
-        last = 0.0
-    if not math.isfinite(last) or last <= 0:
-        parts.append(tr("Not checked yet", "Dialogs"))
-    else:
-        minutes = max(0, int((now - last) // 60))
-        if minutes < 1:
-            ago = tr("just now", "Dialogs")
-        elif minutes < 60:
-            ago = tr("{n} min ago", "Dialogs").format(n=minutes)
-        elif minutes < 48 * 60:
-            ago = tr("{n} h ago", "Dialogs").format(n=minutes // 60)
-        else:
-            ago = tr("{n} days ago", "Dialogs").format(n=minutes // (24 * 60))
-        parts.append(tr("Checked {ago}", "Dialogs").format(ago=ago))
-    waiting = len(sub.get("pending") or [])
-    if waiting:
-        parts.append(tr("{n} new waiting", "Dialogs").format(n=waiting))
-    if sub.get("last_error"):
-        parts.append(tr("Last check failed: {error}", "Dialogs").format(error=sub["last_error"]))
-    return " · ".join(parts)
+from core.services import describe_status as describe_status  # noqa: E402,F401  (logic lives in core)
 
 
 class SubscriptionsDialog(QDialog):

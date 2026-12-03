@@ -60,17 +60,5 @@ DEFAULT_WINDOW_SIZE = (1280, 820)
 MIN_WINDOW_SIZE = (1024, 680)
 
 
-def _clone_safe_options(raw: dict) -> dict:
-    """Options from a history entry that may be safely replayed. A history file can be imported from elsewhere, so
-    only the keys history itself writes are kept, and no post-processor may run a program."""
-    from core.base import _HISTORY_SAFE_OPTION_KEYS
-    options = {k: v for k, v in raw.items() if k in _HISTORY_SAFE_OPTION_KEYS}
-    steps = options.get("postprocessors")
-    if steps is not None:
-        options["postprocessors"] = [
-            step for step in steps if isinstance(step, dict)
-            and not str(step.get("key", "")).lower().startswith("exec")
-            and "exec_cmd" not in step and "exec_cmd" not in (step.get("args") or {})
-        ] if isinstance(steps, list) else []
-    return options
+from core.services import clone_safe_options as _clone_safe_options  # noqa: E402,F401  (logic lives in core)
 

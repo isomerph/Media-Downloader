@@ -43,7 +43,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 from tools import run_in_background
-from urllib.parse import urlparse
 from core.base import (
     COOKIE_PROFILE_FILE_OPTION,
     is_hhmm,
@@ -75,7 +74,6 @@ from core.utils import (
     normalize_url,
     open_folder,
     parse_language_list,
-    preview_url,
     run_diagnostic_checks,
     validate_url,
 )
@@ -195,22 +193,7 @@ _REPAIR_HINTS = {
 }
 
 
-def summarize_dependency_results(results: list) -> str:
-    """One-line summary for the log, e.g. 'yt-dlp: OK, ffmpeg: OK,
-    Deno: optional, not installed, Download folder: OK' - ported from
-    _summarize_dependency_results."""
-    parts = []
-    for r in results:
-        if r.get("skipped"):
-            status = "NOT RUN"
-        elif r["ok"]:
-            status = "OK"
-        elif r["required"]:
-            status = "MISSING"
-        else:
-            status = "optional, not installed"
-        parts.append(f"{r['name']}: {status}")
-    return ", ".join(parts)
+from core.services import summarize_dependency_results as summarize_dependency_results  # noqa: E402,F401  (logic lives in core)
 
 
 class DependencyDialog(QDialog):
@@ -879,18 +862,7 @@ class FormatExplorerDialog(QDialog):
         return self._chosen_selector
 
 
-def _playlist_entry_date(entry: dict) -> str:
-    value = entry.get("upload_date") or entry.get("release_date") or ""
-    value = str(value)
-    if len(value) == 8 and value.isascii() and value.isdigit():
-        return value
-    timestamp = entry.get("release_timestamp") or entry.get("timestamp")
-    if timestamp is not None:
-        try:
-            return datetime.fromtimestamp(float(timestamp)).strftime("%Y%m%d")
-        except (OSError, OverflowError, TypeError, ValueError):
-            return ""
-    return ""
+from core.playlist_selection import playlist_entry_date as _playlist_entry_date  # noqa: E402,F401  (logic lives in core)
 
 
 def _playlist_entry_duration(entry: dict) -> Optional[float]:
@@ -911,22 +883,7 @@ def _playlist_duration_text(seconds: Optional[float]) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-def _playlist_entry_failed(entry: Optional[dict]) -> bool:
-    if not isinstance(entry, dict):
-        return True
-    failure_states = {
-        "error", "failed", "unavailable", "private", "deleted",
-        "needs_auth", "premium_only", "subscriber_only", "needs_premium",
-        "needs_subscription",
-    }
-    return (
-        any(
-            str(entry.get(key) or "").casefold() in failure_states
-            for key in ("status", "availability", "availability_status")
-        )
-        or bool(entry.get("error"))
-        or bool(entry.get("is_unavailable"))
-    )
+from core.playlist_selection import playlist_entry_failed as _playlist_entry_failed  # noqa: E402,F401  (logic lives in core)
 
 
 def _playlist_entry_key(entry: dict, index: int) -> str:
@@ -2325,27 +2282,7 @@ class SubtitleLanguagesDialog(QDialog):
         return chosen
 
 
-def _preview_url_batch(urls: list, proxy: str = "") -> list:
-    if len(urls) <= 1:
-        return [preview_url(url, proxy=proxy) for url in urls]
-    # L23: parallelize — each URL's expansion is I/O-bound; running
-    # them sequentially made a 20-URL paste take ~20 s. Four workers
-    # is a compromise between throughput and hammering the same host.
-    from concurrent.futures import ThreadPoolExecutor
-    import threading
-    per_host: dict = {}
-    guard = threading.Lock()
-
-    def one(url: str):
-        host = urlparse(url).netloc.lower()
-        with guard:
-            gate = per_host.setdefault(host, threading.Semaphore(2))      # at most 2 requests to one host
-        with gate:
-            return preview_url(url, proxy=proxy)
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(one, url) for url in urls]
-        return [f.result() for f in futures]
+from core.playlist_selection import preview_url_batch as _preview_url_batch  # noqa: E402,F401  (logic lives in core)
 
 
 class URLPreviewDialog(QDialog):

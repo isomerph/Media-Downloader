@@ -3,6 +3,7 @@
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
 from core.utils import (
+    validate_url,
     categorize_error,
     check_link_status,
 )
@@ -311,3 +312,40 @@ def direct_filename(url: str) -> str:
         return "download"
     name = unquote(parsed.path.rsplit("/", 1)[-1])
     return name or parsed.netloc or "download"
+
+
+def extract_mdu_scheme_url(text: str) -> Optional[str]:
+    """If `text` is an mdu:// URL of the form ``mdu://add?url=<url>``
+    (or ``mdu://?url=<url>``), return the decoded, validated inner URL.
+    Otherwise return None.
+
+    Lets a "Send to Media Downloader" browser bookmarklet, an external
+    tool, or a shell script feed a link into the app via a custom URL
+    scheme. The scheme itself has to be registered with the OS (a
+    packaging concern, not an app concern); this helper handles the
+    format once the string has reached the app — whether via argv,
+    the clipboard monitor, or a future IPC channel.
+
+    Accepts both ``mdu://add?url=X`` (host=add) and ``mdu://?url=X``
+    (host empty) because a bookmarklet can't reliably know which form
+    the OS handler will forward.
+    """
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if not text.lower().startswith("mdu://"):
+        return None
+    from urllib.parse import urlparse, parse_qs
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return None
+    params = parse_qs(parsed.query)
+    url_values = params.get("url") or params.get("u")
+    if not url_values:
+        return None
+    candidate = (url_values[0] or "").strip()
+    if not candidate:
+        return None
+    ok, checked = validate_url(candidate)
+    return checked if ok else None

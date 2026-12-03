@@ -6,7 +6,6 @@ from dialogs_basic import (
     _muted,
 )
 
-import os
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -21,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Optional
 from core.base import (
     __version__,
     APP_NAME,
@@ -36,30 +35,7 @@ def _header(text: str) -> QLabel:
     return lbl
 
 
-def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str, str]]:
-    """(level, message) rows for the wizard's last page. ``level`` is
-    "ok" or "warn". Pure so it can be tested without a window."""
-    rows: List[Tuple[str, str]] = []
-    folder = (folder or "").strip()
-    target = Path(folder) if folder else None
-    probe = target
-    while probe is not None and not probe.exists() and probe.parent != probe:
-        probe = probe.parent  # nearest existing ancestor: where the folder would be created
-    if target is None:
-        rows.append(("warn", tr("No download folder chosen yet.", "Onboarding")))
-    elif probe is not None and probe.is_dir() and os.access(str(probe), os.W_OK):
-        rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
-    else:
-        rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
-    if ffmpeg_path:
-        rows.append(("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding")))
-    else:
-        rows.append(("warn", tr(
-            "FFmpeg not found. Downloads still work, but merging the best video and "
-            "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
-            "Onboarding",
-        )))
-    return rows
+from core.services import setup_check_lines as setup_check_lines  # noqa: E402,F401  (logic lives in core)
 
 
 class FirstRunWizard(QDialog):
