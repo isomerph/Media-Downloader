@@ -104,7 +104,10 @@ class LocalApiTests(unittest.TestCase):
             self.addCleanup(sock.close)
             sock.sendall(b"POST /v1/downloads HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 500\r\n\r\n")
             started = time.monotonic()
-            data = sock.recv(100)                  # the server gives up and closes: b"" well before our own timeout
+            try:
+                data = sock.recv(100)              # the server gives up and closes: b"" well before our own timeout
+            except ConnectionError:
+                data = b""                         # Windows may report the close as a reset instead
             self.assertEqual(data, b"")
             self.assertLess(time.monotonic() - started, 4)
 
