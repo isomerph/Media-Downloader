@@ -1,6 +1,6 @@
 name: Release
 
-# Publish a release by pushing a tag such as v1.0.0.
+# Publish a release by pushing a tag such as v1.0.0. The tag must match __version__ in src/core/base.py.
 on:
   push:
     tags: ["v*"]
@@ -9,8 +9,20 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: Check the tag against the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Tag must match __version__
+        run: python .github/scripts/release_tools.py check-version "$GITHUB_REF_NAME"
+
   tests:
     name: Run the tests first
+    needs: verify
     uses: ./.github/workflows/tests.yml
 
   build:
@@ -25,11 +37,31 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write          # build provenance (a signed statement of where the files came from)
+      attestations: write
     steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
       - name: Download the build
         uses: actions/download-artifact@v5
         with:
           name: MediaDownloaderUltra-windows
+          path: dist
+
+      - name: Write the checksums and the release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          python .github/scripts/release_tools.py checksums dist dist/SHA256SUMS
+          python .github/scripts/release_tools.py notes "$TAG" release-notes.md "$REPO_URL"
+          cat dist/SHA256SUMS
+
+      - name: Attest where the files came from
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*.zip"
 
       - name: Create the release
         env:
@@ -37,4 +69,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" MediaDownloaderUltra-windows.zip MediaDownloaderUltra-windows-portable.zip --generate-notes --title "Media Downloader Ultra $TAG"
+          # Versions below 1.0 and tags such as v1.0.0-rc1 are marked as pre-releases.
+          flags=""
+          if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then flags="--prerelease"; fi
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS \
+            --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags
