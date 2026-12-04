@@ -54,7 +54,11 @@ def wait_for(engine_list, ident, states, timeout=30.0, engine=None):
             e.tick()
         row = next((t for t in (engine or engine_list[0]).torrents() if t["id"] == ident), {})
         if row.get("state") in states:
-            return row
+            for _ in range(5):                 # let the disk writes and the file table settle on a slow machine
+                time.sleep(0.1)
+                for e in engine_list:
+                    e.tick()
+            return next((t for t in (engine or engine_list[0]).torrents() if t["id"] == ident), row)
         time.sleep(0.1)
     raise AssertionError(f"timed out; last row: {row}")
 

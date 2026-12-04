@@ -21,22 +21,21 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
-
-      - name: Install Ruff
-        run: python -m pip install ruff
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       # The rules are in pyproject.toml: pyflakes (unused names, undefined names) and syntax errors.
       # Formatting is not checked yet: the code base was never auto-formatted, so a format check would
       # flag nearly every file. Add `ruff format --check` once a one-time format commit has landed.
       - name: Lint
-        run: ruff check src tests --output-format=github
+        run: uvx ruff check src tests --output-format=github
 
       - name: Compile every module (catches syntax errors on the target Python)
-        run: python -m compileall -q src tests
+        run: uv run --no-project python -m compileall -q src tests
 
   mypy:
     name: Type check core/ (error count may only go down)
@@ -46,15 +45,18 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements.txt
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install mypy and the runtime packages
-        run: python -m pip install mypy -r requirements.txt
+        run: |
+          uv sync --frozen
+          uv pip install mypy
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Type check
         run: |

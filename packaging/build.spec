@@ -17,7 +17,7 @@ are less likely to flag the exe). The folder holds TWO executables:
                                and --dry-run text would go nowhere there)
 
 Before packaging:
-  1. pip install -r ../requirements.txt pyinstaller
+  1. uv sync   (PyInstaller is one of the locked packages; then run `uv run pyinstaller build.spec` from packaging/)
   2. Optional - drop these into ../bin/ to bundle them:
         ffmpeg.exe, ffprobe.exe, aria2c.exe, deno.exe
      Without them the app still runs but post-processing fails until the

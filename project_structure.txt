@@ -141,7 +141,7 @@
 +-- project_structure.txt
 +-- pyproject.toml
 +-- README.md
-+-- requirements.txt
++-- pyproject.toml, uv.lock, .python-version   (dependencies: uv)
 +-- ROADMAP.md
 
 

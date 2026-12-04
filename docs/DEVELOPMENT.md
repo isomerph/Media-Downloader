@@ -5,11 +5,11 @@ How to run the tests, what the automated checks do, and where things live. Contr
 ## 🧪 Testing
 
 ```bash
-python -m unittest discover -s tests -v      # the whole suite
-python -m pyflakes src tests                  # or: ruff check src tests
+uv run python -m unittest discover -s tests -v      # the whole suite
+uvx ruff check src tests
 ```
 
-Install the dependencies first (`pip install -r requirements.txt -r requirements-dev.txt`) and install [Node.js](https://nodejs.org) (it checks the browser extension's capture rules). FFmpeg and FFprobe are
+Install the dependencies first (`uv sync`) and install [Node.js](https://nodejs.org) (it checks the browser extension's capture rules). FFmpeg and FFprobe are
 found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).
 Everything the tests share lives in `tests/_testkit.py`: it makes Qt run without opening windows, quiets the cosmetic
 Qt and FTP-server output, finds FFmpeg, and builds the stand-in command-line tools the scanner and archive tests use.

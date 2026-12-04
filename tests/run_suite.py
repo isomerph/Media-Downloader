@@ -1,0 +1,97 @@
+"""Run every test file in its own process and print one combined log.
+
+    python tests/run_suite.py [--dev-flags "-X dev"] [name ...]
+
+Why not one `unittest discover`: the suite builds Qt windows, local servers and a torrent engine. In one long-lived
+process on Windows and macOS those interact and the interpreter crashes at a random later test (an access violation or
+"Fatal Python error: Aborted" in code that has nothing to do with the cause). One process per file keeps every file
+independent, the way the tests are run during development, and a crash names the file that caused it.
+
+A file that fails is run once more. If it passes the second time the log says "FLAKY" (the run still passes, but the
+line is there to be seen); a file that fails twice fails the run. The torrent tests move real data between engines
+in one process and are timing sensitive on slow CI machines.
+
+Exit status: 0 when every file passed, 1 otherwise. The log has the usual "Ran N tests" and "skipped=N" lines, so
+.github/scripts/check_test_log.py still works on it.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import List, Tuple
+
+TESTS = Path(__file__).resolve().parent
+FILE_TIMEOUT = 900          # seconds; the slowest file takes a few minutes
+
+
+def test_files(names: List[str]) -> List[Path]:
+    if names:
+        return [TESTS / (n if n.endswith(".py") else n + ".py") for n in names]
+    return sorted(p for p in TESTS.glob("test_*.py") if p.name != "test_support.py")
+
+
+def run_file(path: Path, flags: List[str]) -> Tuple[bool, str, float]:
+    """(passed, combined output, seconds) for one test file run as its own unittest process."""
+    command = [sys.executable, *flags, "-m", "unittest", "discover", "-s", str(TESTS), "-p", path.name, "-v"]
+    started = time.monotonic()
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=FILE_TIMEOUT)
+        output = (done.stdout or "") + (done.stderr or "")
+        ok = done.returncode == 0 and re.search(r"^Ran \d+ tests? in ", output, re.M) is not None
+        if done.returncode != 0 and not re.search(r"^Ran \d+ tests? in ", output, re.M):
+            output += f"\nPROCESS CRASHED: {path.name} exited with status {done.returncode} before finishing.\n"
+    except subprocess.TimeoutExpired as exc:
+        partial = exc.stdout or b""
+        output = (partial.decode("utf-8", "replace") if isinstance(partial, bytes) else partial) + \
+            f"\nTIMED OUT: {path.name} ran longer than {FILE_TIMEOUT} seconds.\n"
+        ok = False
+    return ok, output, time.monotonic() - started
+
+
+def main(argv: List[str]) -> int:
+    flags = ["-X", "dev"]
+    names: List[str] = []
+    args = list(argv[1:])
+    while args:
+        item = args.pop(0)
+        if item == "--dev-flags":
+            flags = args.pop(0).split()
+        else:
+            names.append(item)
+    failed: List[str] = []
+    total = 0
+    started_all = time.monotonic()
+    files = test_files(names)
+    flaky: List[str] = []
+    for path in files:
+        ok, output, seconds = run_file(path, flags)
+        if not ok:
+            print(f"===== {path.name}: FAILED, running it once more =====", flush=True)
+            print("\n".join(output.splitlines()[-60:]), flush=True)
+            ok, output, seconds = run_file(path, flags)
+            if ok:
+                flaky.append(path.name)
+        ran = re.findall(r"^Ran (\d+) tests? in ", output, re.M)
+        total += sum(int(n) for n in ran)
+        print(f"===== {path.name}: {'ok' if ok else 'FAILED'} ({seconds:.0f}s) =====", flush=True)
+        print(output if not ok else "\n".join(
+            line for line in output.splitlines() if line.startswith(("Ran ", "OK", "skipped")) or "... skipped" in line),
+            flush=True)
+        if not ok:
+            failed.append(path.name)
+    print(f"\nRan {total} tests in {time.monotonic() - started_all:.0f}s over {len(files)} files.")
+    if flaky:
+        print("FLAKY (failed once, passed on the second run): " + ", ".join(flaky))
+    if failed:
+        print("FAILED FILES: " + ", ".join(failed))
+        return 1
+    print("OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

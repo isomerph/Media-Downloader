@@ -104,7 +104,13 @@ class LocalApiTests(unittest.TestCase):
             self.addCleanup(sock.close)
             sock.sendall(b"POST /v1/downloads HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 500\r\n\r\n")
             started = time.monotonic()
-            data = sock.recv(100)                  # the server gives up and closes: b"" well before our own timeout
+            try:
+                # recv_into, not recv: asking for bytes and getting none back crashes CPython 3.13 with -X dev on
+                # Windows and macOS ("Fatal Python error: Aborted"); the server closing is exactly that case.
+                got = sock.recv_into(bytearray(100))
+                data = b"" if got == 0 else b"x"   # 0 bytes: the server gave up and closed, well before our timeout
+            except ConnectionError:
+                data = b""                         # Windows may report the close as a reset instead
             self.assertEqual(data, b"")
             self.assertLess(time.monotonic() - started, 4)
 

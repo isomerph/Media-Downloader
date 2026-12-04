@@ -22,4 +22,4 @@ documentation:
       - any-glob-to-any-file: ["README.md", "ROADMAP.md", "Changelog.md", "docs/**", "project_structure.txt"]
 dependencies:
   - changed-files:
-      - any-glob-to-any-file: "requirements.txt"
+      - any-glob-to-any-file: ["pyproject.toml", "uv.lock"]
