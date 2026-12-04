@@ -50,9 +50,11 @@ jobs:
 
         shell: pwsh
 
-      - name: Run the whole suite (-X dev keeps warnings visible; they do not fail the run yet)
+      # One process per test file (tests/run_suite.py): in one shared process the Windows and macOS interpreters crash at
+      # a random later test. -X dev keeps warnings visible; they do not fail the run yet.
+      - name: Run the whole suite
         run: |
-          python -X dev -m unittest discover -s tests -v 2>&1 | Tee-Object -FilePath test-log.txt
+          python tests/run_suite.py 2>&1 | Tee-Object -FilePath test-log.txt
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }
@@ -111,7 +113,7 @@ jobs:
       - name: Run the whole suite (warnings are errors here; the Windows job follows once it is seen clean there)
         run: |
           set -o pipefail
-          python -X dev -W error -m unittest discover -s tests -v 2>&1 | tee test-log.txt
+          python tests/run_suite.py --dev-flags "-X dev -W error" 2>&1 | tee test-log.txt
 
       - name: Fail on skipped tests
         run: python .github/scripts/check_test_log.py test-log.txt 0
@@ -159,7 +161,7 @@ jobs:
       - name: Run the whole suite
         run: |
           set -o pipefail
-          python -X dev -W error -m unittest discover -s tests -v 2>&1 | tee test-log.txt
+          python tests/run_suite.py --dev-flags "-X dev -W error" 2>&1 | tee test-log.txt
 
       - name: Upload the test log
         if: always()
