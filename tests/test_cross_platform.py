@@ -18,7 +18,7 @@ class NativeHostFiles(unittest.TestCase):
         mac = integration.host_manifest_dirs("darwin", home)
         self.assertEqual(linux["Firefox"], home / ".mozilla/native-messaging-hosts")
         self.assertEqual(linux["Chrome"], home / ".config/google-chrome/NativeMessagingHosts")
-        self.assertIn("Library/Application Support", str(mac["Edge"]))
+        self.assertIn("Library/Application Support", mac["Edge"].as_posix())
         self.assertEqual(set(linux), set(integration.CHROMIUM_KEYS))
         self.assertEqual(integration.host_manifest_dirs("win32", home), {})
 
