@@ -1,0 +1,24 @@
+# Releasing
+
+1. Make sure `main` is green (tests, Ruff, mypy, build).
+2. Set `__version__` in `src/core/base.py` (for example `0.2.0`) and move the `Changelog.md` entries from
+   **Unreleased** into a `## 0.2.0 — YYYY-MM-DD` section. Merge that through a pull request.
+3. Tag the merge commit and push the tag:
+   ```bash
+   git checkout main && git pull
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+4. The **Release** workflow then:
+   - fails at once if the tag and `__version__` differ,
+   - runs the whole test suite and builds the Windows app (installer-less zip and portable zip),
+   - writes `SHA256SUMS` and the release notes (from the version's Changelog section, or **Unreleased** if there is none),
+   - records build provenance for the zips (verify with `gh attestation verify <file> --repo isomerph/Media-Downloader`),
+   - publishes the GitHub release. Versions below 1.0, and tags with a suffix such as `-rc1`, are marked pre-release.
+5. Open the release page, read the notes, and (once you have a certificate) check the files are signed.
+
+If a release fails halfway, delete the tag (`git push --delete origin v0.2.0` and `git tag -d v0.2.0`), fix the cause,
+and tag again. Never reuse a version number for different files once people may have downloaded it.
+
+Signing is optional: store the certificate as the secrets `CODE_SIGN_PFX_BASE64` and `CODE_SIGN_PASSWORD` and the build
+signs every `.exe` automatically.
