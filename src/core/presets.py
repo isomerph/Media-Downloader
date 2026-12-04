@@ -37,8 +37,8 @@ def mix(a: str, b: str, amount: float) -> str:
 
 def _luminance(value: str) -> float:
     def channel(c: int) -> float:
-        c = c / 255
-        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+        v = c / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
     r, g, b = (channel(c) for c in _rgb(value))
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 

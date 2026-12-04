@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Type checking
+- 🛠️ All 120 mypy errors are fixed (annotations, `None` guards, a few narrow `type: ignore` for libtorrent and Windows-only calls). The CI baseline is now 0, so any new type error fails the build.
+
 ### macOS and Linux (#20)
 - ✨ Browser integration on macOS and Linux: the native-messaging manifest is written into each browser's own folder (Chrome, Edge, Brave, Firefox), checked for a stale launcher, and removed on uninstall.
 - ✨ Start at sign-in on Linux (an XDG autostart entry) and macOS (a LaunchAgent), next to the Windows registry entry.

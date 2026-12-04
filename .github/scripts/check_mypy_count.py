@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-BASELINE = 120
+BASELINE = 0
 
 
 def main(argv) -> int:

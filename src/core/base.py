@@ -1737,7 +1737,7 @@ def build_palettes(seed: str = DEFAULT_SEED, variant: str = "tonal_spot",
     semantic colours such as success / warning are not included)."""
     if not available():
         raise DynamicColorUnavailable("Install the 'materialyoucolor' package to use dynamic colour.")
-    seed = normalize_hex(seed)
+    seed = normalize_hex(seed) or DEFAULT_SEED
     contrast = max(-1.0, min(1.0, float(contrast)))
     cached = _cached(seed, variant, contrast)
     return {name: dict(palette) for name, palette in cached.items()}
@@ -2451,7 +2451,8 @@ def rebuild_database() -> dict:
     path = _db_path()
     if not path.exists():
         return {"ok": True, "kept_history": 0, "kept_settings": 0, "backup": "", "detail": "Nothing to rebuild"}
-    history_rows, kv_rows = [], []
+    history_rows: List[Any] = []
+    kv_rows: List[Any] = []
     try:
         old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
         try:
@@ -2659,7 +2660,7 @@ def load_url_rules() -> dict:
         if not isinstance(data, dict):
             return {"allowlist": [], "blocklist": []}
         return {
-            name: sorted({value.strip().lower() for value in (data.get(name) if isinstance(data.get(name), list) else [])
+            name: sorted({value.strip().lower() for value in (data.get(name) or [] if isinstance(data.get(name), list) else [])
                     if isinstance(value, str) and value.strip()})
             for name in ("allowlist", "blocklist")
         }
@@ -2669,7 +2670,7 @@ def load_url_rules() -> dict:
 
 def save_url_rules(rules: dict) -> bool:
     clean = {
-        name: sorted({value.strip().lower() for value in (rules.get(name) if isinstance(rules.get(name), (list, set, tuple)) else [])
+        name: sorted({value.strip().lower() for value in (rules.get(name) or [] if isinstance(rules.get(name), (list, set, tuple)) else [])
                 if isinstance(value, str) and value.strip()})
         for name in ("allowlist", "blocklist")
     }
@@ -2684,7 +2685,7 @@ _unsafe_option_warned: set = set()
 
 
 def _json_safe_options(options: dict, item_title: str = "", item_id: str = "") -> dict:
-    safe = {}
+    safe: Dict[str, Any] = {}
     for key, value in options.items():
         if key == "download_ranges":
             try:
@@ -2803,7 +2804,7 @@ def _scrub_download_settings(settings: Any) -> dict:
 
 def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
     skipped_private = 0
-    state = {
+    state: Dict[str, Any] = {
         "schema_version": QUEUE_STATE_SCHEMA_VERSION,
         "timestamp": time.time(),
         "items": {},
@@ -3403,7 +3404,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     elif "minimize_to_tray" not in raw and (base or {}).get("close_behavior") in _close_choices:
         # Partial update that mentions neither key: keep the base value
         # instead of collapsing tray_if_active into tray_always.
-        validated["close_behavior"] = base["close_behavior"]
+        validated["close_behavior"] = (base or {})["close_behavior"]
     else:
         # No close_behavior field in the file (or an invalid value) -
         # derive from the legacy boolean so the migration is lossless.
@@ -3946,7 +3947,7 @@ def normalize_subscription(raw) -> Optional[dict]:
     seen = raw.get("seen")
     sub["seen"] = [str(i) for i in seen if i][-MAX_SEEN:] if isinstance(seen, list) else []
     pending = []
-    for entry in raw.get("pending") if isinstance(raw.get("pending"), list) else []:
+    for entry in (raw.get("pending") or [] if isinstance(raw.get("pending"), list) else []):
         if isinstance(entry, dict) and entry.get("id") and entry.get("url"):
             pending.append({"id": str(entry["id"]), "url": _text(entry["url"], 1000),
                             "title": _text(entry.get("title"), 200)})

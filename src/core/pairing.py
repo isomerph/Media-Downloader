@@ -78,7 +78,7 @@ def _hostname_addresses(timeout: float) -> List[str]:
 
     def look() -> None:
         try:
-            result.extend(info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+            result.extend(str(info[4][0]) for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
         except OSError:
             pass
 

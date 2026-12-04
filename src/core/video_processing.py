@@ -541,8 +541,8 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     # -1-based aspect-ratio preservation does the work. When only one
     # dimension is set, we pass the source's other dimension *or* -1
     # (ffmpeg's "keep aspect ratio") depending on mode.
-    width = options.target_width
-    height = options.target_height
+    width = options.target_width or 0
+    height = options.target_height or 0
     if width or height:
         if options.scale_mode == "exact" and width and height:
             filters.append(f"scale={int(width)}:{int(height)}")
@@ -775,7 +775,7 @@ def build_encoder_args(options: VideoProcessingOptions,
     if bitrate_mode and encoder in ("libx264", "libx265", "libvpx-vp9", "libsvtav1"):
         # The user asked for a bitrate: honour it instead of falling through
         # to the CRF branches below (which ignored it).
-        args.extend(["-b:v", f"{int(options.bitrate_kbps)}k"])
+        args.extend(["-b:v", f"{int(options.bitrate_kbps or 0)}k"])
     elif encoder.startswith("libx26"):
         # libx264 / libx265: CRF is the natural quality knob.
         if pass_num == 1:

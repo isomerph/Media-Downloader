@@ -466,9 +466,9 @@ class TorrentEngine:
         self._handles: Dict[str, Any] = {}
         self._last_resume = time.monotonic()
         self._last_disk_check = 0.0
-        self.scan_rules_provider = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
+        self.scan_rules_provider: Optional[Callable[[], Dict[str, Any]]] = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
         self.last_add_was_duplicate = False
-        self.on_settings_changed = None          # (settings) -> None; the hub saves them
+        self.on_settings_changed: Optional[Callable[[Dict[str, Any]], Any]] = None          # (settings) -> None; the hub saves them
         self._alt_active = False
         self._closed = False
         self._raw_torrent: Optional[bytes] = None
@@ -477,7 +477,7 @@ class TorrentEngine:
                                  | lt.alert.category_t.storage_notification | lt.alert.category_t.tracker_notification
                                  | lt.alert.category_t.dht_notification)
         try:
-            self.session = lt.session(self._usable(pack))
+            self.session = lt.session(self._usable(pack))  # type: ignore[call-overload]
         except (RuntimeError, ValueError, TypeError) as exc:
             raise TorrentError(f"The BitTorrent engine could not start: {exc}")
         self._apply_filter()
@@ -495,7 +495,7 @@ class TorrentEngine:
         for key, value in pack.items():
             if key not in known:
                 continue
-            kind = type(known[key])
+            kind = type(known[key])  # type: ignore[literal-required]
             try:
                 out[key] = value if kind is type(value) else kind(value)     # int vs float vs bool, per the build
             except (TypeError, ValueError):
@@ -715,7 +715,7 @@ class TorrentEngine:
 
     def _params_from_bytes(self, data: bytes):
         try:
-            info = lt.torrent_info(lt.bdecode(data))
+            info = lt.torrent_info(lt.bdecode(data))  # type: ignore[arg-type]
         except (RuntimeError, ValueError, TypeError) as exc:
             raise TorrentError(f"That is not a valid .torrent file: {exc}")
         params = lt.add_torrent_params()
@@ -914,7 +914,7 @@ class TorrentEngine:
         return rows
 
     def _peers(self, handle) -> List[dict]:   # noqa: C901
-        rows = []
+        rows: List[Dict[str, Any]] = []
         for peer in handle.get_peer_info():
             ip = peer.ip
             flags = []
@@ -1323,7 +1323,7 @@ class TorrentEngine:
     def _handle_alert(self, alert) -> None:
         kind = type(alert).__name__
         try:
-            handle = getattr(alert, "handle", None)
+            handle: Any = getattr(alert, "handle", None)
             ident = info_hash_of(handle) if handle is not None and handle.is_valid() else ""
         except Exception:  # noqa: BLE001
             ident = ""
@@ -1536,7 +1536,7 @@ class TorrentEngine:
                 params = lt.read_resume_data(path.read_bytes())
                 ident = path.stem
                 if params.ti is None and (self.dir / f"{ident}.torrent").exists():
-                    params.ti = lt.torrent_info(lt.bdecode((self.dir / f"{ident}.torrent").read_bytes()))
+                    params.ti = lt.torrent_info(lt.bdecode((self.dir / f"{ident}.torrent").read_bytes()))  # type: ignore[arg-type]
                 handle = self.session.add_torrent(params)
                 self._handles[info_hash_of(handle)] = handle
                 self._apply_defaults(handle)
@@ -1637,7 +1637,7 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
     lt.set_piece_hashes(creator, str(src.parent), (lambda i: progress(i + 1, total)) if progress else (lambda i: None))
     data = lt.bencode(creator.generate())
     atomic_write(Path(out_file), data)
-    info = lt.torrent_info(lt.bdecode(data))
+    info = lt.torrent_info(lt.bdecode(data))  # type: ignore[arg-type]
     return {"file": str(out_file), "info_hash": str(info.info_hashes().v1 if info.info_hashes().has_v1() else info.info_hashes().v2),
             "pieces": total,
             "piece_length": int(info.piece_length()), "size": int(info.total_size()),
@@ -1660,7 +1660,7 @@ def read_torrent_files(source: Any) -> dict:
             data = Path(str(source)).read_bytes()
         if len(data) > MAX_TORRENT_FILE:
             raise TorrentError("That file is too large to be a .torrent file.")
-        info = lt.torrent_info(lt.bdecode(data))
+        info = lt.torrent_info(lt.bdecode(data))  # type: ignore[arg-type]
     except (RuntimeError, ValueError, TypeError, OSError) as exc:
         raise TorrentError(f"That is not a valid .torrent file: {exc}")
     storage = info.layout()
@@ -1774,7 +1774,7 @@ class TorrentHub:
     def __init__(self, data_dir: Optional[Path] = None, settings: Optional[dict] = None):
         self._dir = Path(data_dir) if data_dir else None
         self._initial = settings
-        self.scan_rules_provider = None             # set by the app; copied to the engine when it starts
+        self.scan_rules_provider: Optional[Callable[[], Dict[str, Any]]] = None             # set by the app; copied to the engine when it starts
         self._engine: Optional[TorrentEngine] = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -1792,7 +1792,10 @@ class TorrentHub:
                     from core.base import load_settings
                     settings = {**settings, "save_path": (load_settings() or {}).get("folder") or str(Path.home() / "Downloads")}
                 self._engine = TorrentEngine(self._dir, settings)
-                self._engine.on_settings_changed = lambda changed: (save_settings_to_db(changed), setattr(self, "_initial", changed))
+                def _settings_changed(changed: Dict[str, Any]) -> None:
+                    save_settings_to_db(changed)
+                    self._initial = changed
+                self._engine.on_settings_changed = _settings_changed
                 self._engine.scan_rules_provider = lambda: self.scan_rules_provider() if self.scan_rules_provider else {}
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, name="mdu-torrents", daemon=True)

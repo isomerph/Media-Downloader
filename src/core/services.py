@@ -446,11 +446,11 @@ def run_in_background(fn: Callable, *args,
     the worker thread, which is correct for callers that don't have an
     event loop to return to."""
     if scheduler is not None and on_done is not None:
-        _done = lambda r: scheduler.post(on_done, r)  # noqa: E731
+        _done: Optional[Callable[..., Any]] = lambda r: scheduler.post(on_done, r)  # noqa: E731
     else:
         _done = on_done
     if scheduler is not None and on_error is not None:
-        _err = lambda e: scheduler.post(on_error, e)  # noqa: E731
+        _err: Optional[Callable[..., Any]] = lambda e: scheduler.post(on_error, e)  # noqa: E731
     else:
         _err = on_error
     task = _FunctionTask(fn, *args, on_done=_done, on_error=_err, **kwargs)
@@ -1492,12 +1492,12 @@ class DirectWorker:
                 try:
                     from core.ftp import FtpDownloader, is_ftp_url
                     engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
-                    extra = {"expected_hash": opts.get("direct_hash") or ""} if engine is FtpDownloader else {}
+                    extra: Dict[str, Any] = {"expected_hash": opts.get("direct_hash") or ""} if engine is FtpDownloader else {}
                     if engine is DirectDownloader:
                         extra = {"expected_hash": opts.get("direct_hash") or "", "patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
                                  "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,
                                                                     attempt_headers.get("Cookie", ""), candidate)}
-                    self._engine = engine(
+                    self._engine = engine(  # type: ignore[arg-type]
                         strip_url_credentials(candidate) if not is_ftp_url(candidate) else candidate,
                         opts.get("direct_folder") or ".", filename=opts.get("direct_filename") or None,
                         connections=int(opts.get("direct_connections") or 8),
@@ -2208,7 +2208,9 @@ def entry_size_bytes(entry: dict, check_file: bool = True) -> int:
 
 def entry_minutes(entry: dict) -> Optional[float]:
     try:
-        seconds = float(entry.get("duration"))
+        seconds = float(entry.get("duration") or 0) if entry.get("duration") is not None else None
+        if seconds is None:
+            return None
     except (TypeError, ValueError):
         return None
     return seconds / 60 if seconds >= 0 else None
@@ -2277,7 +2279,7 @@ def clean_saved_search(raw) -> Optional[dict]:
     name = str(raw.get("name") or "").strip()[:60]
     if not name:
         return None
-    out = {"name": name}
+    out: Dict[str, Any] = {"name": name}
     for key in _SEARCH_TEXT_KEYS:
         value = raw.get(key)
         out[key] = str(value)[:200] if isinstance(value, (str, int)) and str(value) else ""
@@ -2660,7 +2662,7 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
     "checked", "aborted"}; status is passed / failed / unavailable. Empty
     files are reported as failed without running the decoder."""
     if verify is None:
-        from core.media import verify_media_file as verify
+        from core.media import verify_media_file as verify  # type: ignore[assignment]
     media, partial = list_media_files(folder, recursive, abort_event)
     results = []
     aborted = False
@@ -2682,7 +2684,7 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
                             "sha256": None})
             continue
         try:
-            outcome = verify(path)
+            outcome = verify(path)  # type: ignore[misc]
         except Exception as exc:  # noqa: BLE001 - report this file and carry on with the rest
             LOG.debug("integrity check crashed on %s", path, exc_info=True)
             outcome = {"ok": False, "available": False, "error": f"{type(exc).__name__}: {exc}"}
@@ -2745,7 +2747,7 @@ def probe_facts(file_path: str) -> dict:
     """{"duration": seconds|None, "kind": "video"|"audio"|None} via ffprobe."""
     from core.media import find_ffprobe
     exe = find_ffprobe()
-    facts = {"duration": None, "kind": None}
+    facts: Dict[str, Any] = {"duration": None, "kind": None}
     if not exe or not is_local_media_path(file_path):
         return facts
     from core.utils import _subprocess_creation_flags
@@ -2760,7 +2762,7 @@ def probe_facts(file_path: str) -> dict:
     except Exception:  # noqa: BLE001 - a bad file just has no facts
         return facts
     try:
-        facts["duration"] = float((data.get("format") or {}).get("duration"))
+        facts["duration"] = float((data.get("format") or {}).get("duration") or "x")
     except (TypeError, ValueError):
         pass
     streams = data.get("streams") or []
@@ -3056,10 +3058,10 @@ def by_format(entries: list, limit: Optional[int] = None) -> List[Tuple[str, int
     return ordered[:limit] if limit is not None else ordered
 
 
-def by_website_bytes(entries: list, limit: int = 10) -> List[Tuple[str, int]]:
+def by_website_bytes(entries: list, limit: int = 10) -> List[Tuple[str, float]]:
     """Same as by_website but aggregating file size instead of count,
     so the "where is my disk going" question has its own answer."""
-    totals: Dict[str, int] = defaultdict(int)
+    totals: Dict[str, float] = defaultdict(float)
     for entry in entries:
         if not entry.get("success"):
             continue

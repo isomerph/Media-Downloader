@@ -11,7 +11,7 @@ import json
 import os
 import threading
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from core.base import APP_DATA_DIR, _atomic_write_json
@@ -51,8 +51,8 @@ def clean_rule(raw) -> Optional[dict]:
     host = clean_host(raw.get("host"))
     if not host:
         return None
-    rule = {"host": host}
-    folder = _clean_folder(raw.get("folder"))
+    rule: Dict[str, Any] = {"host": host}
+    folder = _clean_folder(raw.get("folder") or "")
     if folder:
         rule["folder"] = folder
     queue = str(raw.get("queue") or "").strip()[:60]

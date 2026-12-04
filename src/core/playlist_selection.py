@@ -7,7 +7,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from core.base import tr
 from urllib.parse import urlparse
 from core.utils import preview_url
@@ -43,7 +43,7 @@ def entry_date(entry: dict) -> str:
 
 def entry_duration(entry: dict) -> Optional[float]:
     try:
-        duration = float(entry.get("duration"))
+        duration = float(entry.get("duration") or "x")
     except (TypeError, ValueError):
         return None
     return duration if math.isfinite(duration) and duration >= 0 else None
@@ -327,7 +327,7 @@ def build_choice(mode: str, *, total: int, selected_entries: Optional[list] = No
     if mode not in SELECTION_MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "video":
-        choice = {"mode": "video"}
+        choice: Dict[str, Any] = {"mode": "video"}
     elif mode == "selected":
         entries = [e for e in (selected_entries or []) if e]
         if not entries:

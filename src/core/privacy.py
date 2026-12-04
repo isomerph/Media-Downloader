@@ -61,7 +61,8 @@ def summarize(stats: Optional[dict]) -> Dict[str, object]:
     """Totals for the statistics page, from the local stats file. Pure arithmetic on what is already on disk."""
     stats = stats or {}
     total, ok, failed = _whole(stats.get("total_downloads")), _whole(stats.get("successful")), _whole(stats.get("failed"))
-    sites = stats.get("by_website") if isinstance(stats.get("by_website"), dict) else {}
+    raw_sites = stats.get("by_website")
+    sites: dict = raw_sites if isinstance(raw_sites, dict) else {}
     top = sorted(((str(k), _whole(v)) for k, v in sites.items() if isinstance(v, (int, float)) and not isinstance(v, bool)),
                  key=lambda kv: -kv[1])[:5]
     return {

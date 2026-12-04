@@ -26,7 +26,7 @@ class HostLimiter:
     (`force`), so a busy host slows files down but never starves them.
     """
 
-    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Callable[[], float] = None):
+    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Optional[Callable[[], float]] = None):
         import time as _time
         self._clock = clock or _time.monotonic
         self.default_cap = max(1, int(default_cap))

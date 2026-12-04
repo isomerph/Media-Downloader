@@ -676,10 +676,11 @@ def find_aria2c() -> Optional[str]:
     return shutil.which("aria2c")
 
 
+CancelledError: Any
 try:
     CancelledError = yt_dlp.utils.DownloadCancelled
 except AttributeError:
-    class CancelledError(Exception):
+    class CancelledError(Exception):  # type: ignore[no-redef]
         pass
 
 
@@ -1179,7 +1180,7 @@ def expand_url_pattern(url: str, limit: int = PATTERN_LIMIT) -> list:
 
 
 def extract_urls_from_text(text: str) -> list:
-    urls = []
+    urls: List[str] = []
     seen = set()
     for match in _URL_IN_TEXT_RE.findall(text or ""):
         base = match.rstrip(".,;:!?")
@@ -1406,7 +1407,7 @@ def _build_preview_opener(proxy: str = ""):
                 )
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-    handlers = [_SafeRedirectHandler()]
+    handlers: List[Any] = [_SafeRedirectHandler()]
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     return urllib.request.build_opener(*handlers)
@@ -1614,7 +1615,7 @@ def parse_version(v: str) -> tuple:
         return tuple(parts) + (_FINAL_RANK, 0)
     if pre[0].isascii() and pre[0].isdigit():                 # "1.2.3-1": a packaging revision, not a prerelease
         m = re.match(r"\d+", pre)
-        return tuple(parts) + (_FINAL_RANK, int(m.group()))
+        return tuple(parts) + (_FINAL_RANK, int(m.group() if m else 0))
     pre = pre.lower()
     m = re.match(r"([a-z]+)\.?(\d*)", pre)
     kind = m.group(1) if m else ""
@@ -2212,10 +2213,10 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
                 f"Updated most files (backed up to {backup_dir}), but couldn't record "
                 f"{len(pending_renames)} locked file(s) to finish replacing on restart: {e}"
             )
-        names = ", ".join(Path(dest).name for dest, _ in pending_renames)
+        names_text = ", ".join(Path(dest).name for dest, _ in pending_renames)
         return True, (
             f"Updated. Previous files backed up to {backup_dir}. "
-            f"{len(pending_renames)} file(s) currently in use ({names}) will finish "
+            f"{len(pending_renames)} file(s) currently in use ({names_text}) will finish "
             "updating automatically the next time you start the app."
         )
 
@@ -2990,7 +2991,7 @@ def _locale_short_date(dt) -> str:
     with _locale_lock:
         _ensure_user_locale()
         try:
-            fmt = locale.nl_langinfo(locale.D_L_FMT)
+            fmt = locale.nl_langinfo(locale.D_L_FMT)  # type: ignore[attr-defined]
             return dt.strftime(fmt)
         except (AttributeError, ValueError, locale.Error):
             return dt.strftime("%Y-%m-%d")
@@ -3330,9 +3331,10 @@ def validate_clip(start_text: str, end_text: str) -> Tuple[bool, str]:
 
     start = 0.0
     if start_text:
-        start = parse_clip_time(start_text)
-        if start is None:
+        parsed_start = parse_clip_time(start_text)
+        if parsed_start is None:
             return False, f"Invalid start time: {start_text!r}"
+        start = parsed_start
 
     if end_text:
         end = parse_clip_time(end_text)
@@ -3512,7 +3514,7 @@ def build_video_format_label(fmt: dict) -> str:
     if fps:
         parts.append(f"{int(fps)} FPS")
 
-    codec = simplify_vcodec(fmt.get("vcodec"))
+    codec = simplify_vcodec(fmt.get("vcodec") or "")
     if codec:
         parts.append(f"{codec} HDR" if is_hdr_format(fmt) else codec)
 
@@ -3534,7 +3536,7 @@ def build_video_format_map(formats: list) -> "OrderedDict":
     )
 
     base_labels = [build_video_format_label(f) for f in video_formats]
-    counts = {}
+    counts: Dict[str, int] = {}
     for label in base_labels:
         counts[label] = counts.get(label, 0) + 1
 
@@ -3553,7 +3555,7 @@ def build_video_format_map(formats: list) -> "OrderedDict":
 
 def build_audio_format_map(audio_formats: list) -> "OrderedDict":
     base_labels = [audio_label(fmt) for fmt in audio_formats]
-    counts = {}
+    counts: Dict[str, int] = {}
     for label in base_labels:
         counts[label] = counts.get(label, 0) + 1
 
@@ -3871,7 +3873,7 @@ def build_technical_format_rows(formats: list) -> list:
             "acodec": (
                 {"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis",
                  "mp3": "MP3", "flac": "FLAC", "wav": "WAV"}
-                .get(source_audio_family(f)) or "—"
+                .get(source_audio_family(f) or "") or "—"
             ) if has_audio else "—",
             "acodec_raw": acodec or "—",
             "bitrate": int(tbr) if tbr else 0,
@@ -3920,7 +3922,7 @@ def build_format_explorer_rows(formats: list) -> list:
             "fps_label": str(int(f["fps"])) if f.get("fps") else "\u2014",
             "vcodec": simplify_vcodec(vcodec) if has_video else "\u2014",
             "acodec": ({"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3",
-                        "flac": "FLAC", "wav": "WAV"}.get(source_audio_family(f)) or "\u2014") if has_audio else "\u2014",
+                        "flac": "FLAC", "wav": "WAV"}.get(source_audio_family(f) or "") or "\u2014") if has_audio else "\u2014",
             "bitrate": format_bitrate(tbr) or "—",
             "bitrate_kbps": int(tbr) if tbr else 0,
             "size": format_size(filesize),
@@ -4565,7 +4567,7 @@ def site_support_hint(url: str, error_message: str) -> str:
     which catches typos and unsupported-regional-variants that look
     right at a glance."""
     category = categorize_error(error_message or "").get("category")
-    hint = _SITE_SUPPORT_HINTS.get(category, "")
+    hint = _SITE_SUPPORT_HINTS.get(category or "", "")
     if not hint:
         return ""
     if category == "unsupported":

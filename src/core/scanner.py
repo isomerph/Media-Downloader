@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, List, Optional
 
 VIRUS_SCAN_OPTIONS = ["Risky files", "All files", "Off"]
 
@@ -63,7 +63,7 @@ class Scanner:
 
 
 _cache_lock = threading.Lock()
-_cached: Optional[object] = None          # Scanner, or False once looked for and not found
+_cached: Any = None          # Scanner, or False once looked for and not found
 
 
 def _defender_path() -> Optional[str]:
@@ -182,7 +182,7 @@ def _command(scanner: Scanner, path: str):
     full = os.path.abspath(path)
     if scanner.kind == "defender":
         return [scanner.path, "-Scan", "-ScanType", "3", "-File", full, "-DisableRemediation"], _judge_defender
-    extra = []
+    extra: List[str] = []
     if os.path.basename(scanner.path).lower().startswith("clamdscan") and sys.platform != "win32":
         extra = ["--fdpass"]            # hand the open file to the daemon, so it needs no read rights of its own
     return [scanner.path, "--no-summary", *extra, full], _judge_clamav

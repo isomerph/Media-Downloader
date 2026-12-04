@@ -128,7 +128,7 @@ def parse_metalink(data) -> List[MetalinkFile]:
                 continue
             if parts.scheme.lower() not in _SCHEMES or not parts.netloc:
                 continue
-            if u.get("type") and u.get("type").lower() in ("bittorrent", "torrent"):
+            if str(u.get("type") or "").lower() in ("bittorrent", "torrent"):
                 continue
             try:
                 if version4:

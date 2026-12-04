@@ -17,7 +17,7 @@ import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, Optional
 
 MAX_PASSWORDS = 20
 
@@ -277,7 +277,7 @@ def _extract_single(path: Path, target: Path) -> int:
     import bz2
     import gzip
     import lzma
-    opener = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}[path.suffix.lower()]
+    opener: Any = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}[path.suffix.lower()]
     name = Path(path.name[: -len(path.suffix)]).name or "file"
     try:
         with opener(path, "rb") as src, open(target / name, "wb") as dst:
@@ -312,7 +312,7 @@ def _extract_py7zr(path: Path, target: Path, password: str) -> int:
     return _check_tree(target)
 
 
-def _run_tool(args: List[str], abort_event: Optional[object], timeout: float = 3600.0) -> tuple:
+def _run_tool(args: List[str], abort_event: Any, timeout: float = 3600.0) -> tuple:
     try:
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 text=True, errors="replace")

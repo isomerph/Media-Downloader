@@ -285,7 +285,7 @@ class QueueManager :
     #: by running code — but tests and documentation can read it
     #: without constructing a full manager, which pulls in QTimers
     #: that need a QApplication to start.
-    DEFAULT_RETRY_POLICY = {
+    DEFAULT_RETRY_POLICY: Dict[str, Any] = {
         "max_retries": 3, "retry_network": True, "retry_http": True,
         "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
         "retry_postprocessing": False, "retry_stalled": True,
@@ -399,13 +399,13 @@ class QueueManager :
         self.verification_rules_provider = None
         # Virus scan of finished downloads (core/scanner.py). Same pattern: a provider reads the live settings.
         self.scan_rules = {"mode": "Risky files", "delete": False}
-        self.scan_rules_provider = None
+        self.scan_rules_provider: Optional[Callable[[], Any]] = None
         # Guards shared by every kind of download.
         self.min_free_bytes = MIN_FREE_DISK_BYTES      # reserve; 0 turns the disk check off
         self.duplicate_policy = "allow"                # "skip" refuses a repeat (the window asks the user instead)
         self.history_cache_seconds = 5.0               # how long the duplicate check reuses one read of the history
-        self._history_cache = None
-        self.history_provider = None                   # () -> list of history entries, for the duplicate check
+        self._history_cache: Optional[Tuple[Any, float, List[Any]]] = None
+        self.history_provider: Optional[Callable[[], Any]] = None                   # () -> list of history entries, for the duplicate check
         self.guard_settings_provider = None            # () -> {"min_free_space_mb", "duplicate_action"}; the window supplies live settings
         self.site_rules_provider = None                # () -> list of site rules; None reads the saved file
         # M27.2: optional zero-arg callable returning the user's
@@ -710,7 +710,7 @@ class QueueManager :
         self._cancel_retry_timer(item_id)
         timer = OneShotTimer(
             max(0.001, float(delay_seconds)),
-            lambda iid=item_id: self._auto_retry_item(iid),
+            lambda iid=item_id: self._auto_retry_item(iid),  # type: ignore[misc]
             self.scheduler,
         )
         self._retry_timers[item_id] = timer
@@ -1180,6 +1180,7 @@ class QueueManager :
             reserved.add(token)
             returned = str(candidate) if is_absolute else str(candidate.relative_to(folder))
             return returned, token
+        raise RuntimeError("unreachable")        # itertools.count never ends
 
     @staticmethod
     def existing_files_for_title(folder: Path, outtmpl: str, title: str) -> List[Path]:
@@ -1808,9 +1809,9 @@ class QueueManager :
         # Job kinds share one worker interface: plain files use the direct
         # engine, everything else goes through yt-dlp.
         worker_class = DirectWorker if item["options"].get("_job_kind") == DIRECT_KIND else DownloadWorker
-        worker = worker_class(
+        worker: Any = worker_class(
             item_id, item["url"], item["options"],
-            self.cancel_events[item_id], lambda iid=item_id: self.pause_flags.get(iid, False),
+            self.cancel_events[item_id], lambda iid=item_id: self.pause_flags.get(iid, False),  # type: ignore[misc]
         )
         self._inflight_workers[item_id] = worker
         if self.speed_limit_provider is not None:
@@ -2131,7 +2132,7 @@ class QueueManager :
                 on_done=lambda result, iid=item_id, elapsed=duration: self._on_verified(
                     iid, elapsed, result,
                 ),
-                on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(
+                on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(  # type: ignore[misc]
                     iid, elapsed, message,
                 ),
                 # M27.4: run on the dedicated heavy pool so a burst of
@@ -2319,7 +2320,7 @@ class QueueManager :
         run_in_background(
             scan_file, path, abort_event,
             on_done=lambda result, iid=item_id: self._on_scanned(iid, error_message, canceled, duration, result),
-            on_error=lambda message, iid=item_id: self._on_scanned(
+            on_error=lambda message, iid=item_id: self._on_scanned(  # type: ignore[misc]
                 iid, error_message, canceled, duration, {"status": "error", "scanner": scanner.label, "detail": message}),
             pool=heavy_pool,
             scheduler=self.scheduler,
@@ -2713,7 +2714,7 @@ class QueueManager :
     def _run_post_download_actions(self, item_id: str, item: dict) -> None:
         """Rules first (convert / remux / move), then the command, so the
         command sees the file where it finally ended up."""
-        rules = []
+        rules: List[Any] = []
         provider = self.post_download_rules_provider
         if provider is not None:
             try:
@@ -3961,7 +3962,7 @@ class QueueManager :
 
     def save_state(self) -> bool:
         """Write the queue file; False when it could not be written."""
-        return bool(save_queue_state(self.queue_items, self.pending_ids))
+        return bool(save_queue_state(self.queue_items, list(self.pending_ids)))
 
     @staticmethod
     def load_saved_state() -> Optional[dict]:
@@ -4178,11 +4179,13 @@ class GroupTracker:
         """Adds item_id under group_id, creating the group if needed.
         Returns True if the group was just created (caller should emit
         group_added), False if it already existed (group_changed)."""
-        group = self._groups.get(group_id)
-        is_new = group is None
-        if is_new:
-            group = {"title": default_title, "child_ids": []}
+        existing = self._groups.get(group_id)
+        is_new = existing is None
+        if existing is None:
+            group: Dict[str, Any] = {"title": default_title, "child_ids": []}
             self._groups[group_id] = group
+        else:
+            group = existing
         if item_id not in group["child_ids"]:
             group["child_ids"].append(item_id)
         return is_new
@@ -4299,7 +4302,7 @@ class GroupTracker:
         return {
             "title": group["title"], "total": total, "done": done, "failed": failed + canceled,
             "tag": tag, "status_text": status_text, "pct": pct,
-            "max_eta": max(etas) if etas else None, "child_ids": list(group["child_ids"]),
+            "max_eta": max(e for e in etas if e is not None) if etas else None, "child_ids": list(group["child_ids"]),
         }
 
 # ============================================================================

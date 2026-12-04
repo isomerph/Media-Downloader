@@ -13,7 +13,7 @@ import socket
 import ssl
 import time
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 from urllib.parse import unquote, urlsplit
 
 from core.services import (PART_SUFFIX, Cancelled, DownloadError, Result, _RateLimiter, safe_filename,
@@ -56,11 +56,11 @@ def split_ftp_url(url: str) -> dict:
 class FtpDownloader:
     def __init__(self, url: str, folder, filename: Optional[str] = None, timeout: float = 20.0, retries: int = 5,
                  speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None, cancel=None,
-                 expected_sha256: str = "", backoff: float = 1.0, policy=None, overwrite: bool = False,
+                 expected_sha256: str = "", backoff: float = 1.0, policy: Any = None, overwrite: bool = False,
                  expected_hash: str = "", **_ignored):
         import threading
         self.info = split_ftp_url(url)
-        if policy is not None and getattr(policy, "proxy", ""):
+        if policy is not None and getattr(policy, "proxy", None):
             raise DownloadError("FTP cannot use the proxy setting. Turn the proxy off for this download.")
         self.folder = Path(folder)
         self.filename = safe_filename(filename) if filename else self.info["name"]
@@ -86,7 +86,7 @@ class FtpDownloader:
             ftp.connect(info["host"], info["port"])
             ftp.login(info["user"], info["password"])
             if info["tls"]:
-                ftp.prot_p()
+                ftp.prot_p()  # type: ignore[attr-defined]
             ftp.set_pasv(True)
             ftp.voidcmd("TYPE I")
         except ssl.SSLCertVerificationError as exc:

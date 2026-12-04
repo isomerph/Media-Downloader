@@ -196,23 +196,23 @@ def _safe_extract(archive: Path, target: Path) -> int:
     count = 0
     if zipfile.is_zipfile(archive):
         with zipfile.ZipFile(archive) as zf:
-            members = zf.infolist()
-            for info in members:
+            zip_members = zf.infolist()
+            for info in zip_members:
                 if not inside(info.filename):
                     raise ValueError(f"Unsafe path in archive: {info.filename}")
             zf.extractall(target)
-            count = sum(1 for info in members if not info.is_dir())
+            count = sum(1 for info in zip_members if not info.is_dir())
     elif tarfile.is_tarfile(archive):
         with tarfile.open(archive) as tf:
-            members = tf.getmembers()
-            for member in members:
+            tar_members = tf.getmembers()
+            for member in tar_members:
                 if not inside(member.name) or member.issym() or member.islnk() or member.isdev():
                     raise ValueError(f"Unsafe entry in archive: {member.name}")
             if hasattr(tarfile, "data_filter"):        # Python 3.12+ (and security releases of 3.8-3.11)
-                tf.extractall(target, members=members, filter="data")
+                tf.extractall(target, members=tar_members, filter="data")
             else:
-                tf.extractall(target, members=members)  # every member was checked above
-            count = sum(1 for member in members if member.isfile())
+                tf.extractall(target, members=tar_members)  # every member was checked above
+            count = sum(1 for member in tar_members if member.isfile())
     else:
         raise ValueError("Not a zip or tar archive")
     return count
@@ -419,9 +419,9 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
             pass
         message = "Canceled." if result.get("aborted") else (result.get("error") or "FFmpeg failed.")
         return {"ok": False, "error": message, "output_path": path}
-    error = _finish_output(temp, final, src, bool(rule.get("keep_original")))
-    if error:
-        return {"ok": False, "error": error, "output_path": path}
+    finish_error = _finish_output(temp, final, src, bool(rule.get("keep_original")))
+    if finish_error:
+        return {"ok": False, "error": finish_error, "output_path": path}
     return {"ok": True, "output_path": str(final)}
 
 

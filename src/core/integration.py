@@ -390,7 +390,7 @@ class ApiService:
                     return {"removed": ident}
                 if action and method == "POST":
                     extra = torrent.apply_action(engine, ident, action, data)
-                    row = next((t for t in engine.torrents() if t["id"] == ident), {})
+                    row: Dict[str, Any] = next((t for t in engine.torrents() if t["id"] == ident), {})
                     return {**torrent.public_torrent(row), **(extra or {})}
         except torrent.TorrentError as exc:
             raise ApiError(400, str(exc))
@@ -447,7 +447,8 @@ class ApiService:
             if not urls:
                 return self._add_torrents(data, torrent_links)
         from core.utils import validate_url
-        good, rejected = [], []
+        good: List[str] = []
+        rejected: List[Any] = []
         for u in urls:
             ok, checked = validate_url(u.strip())
             (good if ok else rejected).append(checked if ok else u)
@@ -494,7 +495,7 @@ class ApiService:
 
 
 class _Handler(BaseHTTPRequestHandler):
-    service: ApiService = None  # set per server
+    service: ApiService = None  # type: ignore[assignment]  # set per server
     protocol_version = "HTTP/1.1"
     timeout = 15          # seconds an idle connection may hold a handler (a body that never arrives, a stalled client)
 
@@ -724,7 +725,8 @@ def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
     if method == "tools/list":
         return ok({"tools": TOOLS})
     if method == "tools/call":
-        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+        raw_params = msg.get("params")
+        params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         name, args = params.get("name"), params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS}:
             return err(-32602, f"Unknown tool: {name}")
@@ -744,7 +746,8 @@ def default_token_path() -> Path:
 
 
 def mcp_main(stdin=None, stdout=None) -> int:
-    for stream in ((sys.stdin, sys.stdout) if stdin is None and stdout is None else ()):
+    streams: Any = (sys.stdin, sys.stdout) if stdin is None and stdout is None else ()
+    for stream in streams:
         try:
             stream.reconfigure(encoding="utf-8")        # the Windows console default (cp1252) breaks non-Latin titles
         except (AttributeError, ValueError, OSError):
@@ -848,13 +851,13 @@ def start_on_demand_enabled() -> bool:
 def start_service(command: Optional[List[str]] = None) -> bool:
     """Start the headless service detached from the browser; True if the process started."""
     import subprocess
-    flags = 0
+    flags: Any = 0
     if sys.platform == "win32":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
     try:
         process = subprocess.Popen(command or start_command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True,
-                                   **({} if sys.platform == "win32" else {"start_new_session": True}))
+                                   **({} if sys.platform == "win32" else {"start_new_session": True}))  # type: ignore[call-overload]
         # Reap the child when it ends (no zombie, no "still running" warning); it stays detached and keeps
         # running if this process exits first.
         threading.Thread(target=process.wait, daemon=True).start()
@@ -1092,7 +1095,7 @@ def host_status(reg=None, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, b
 
 
 def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
-    base = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
+    base: Dict[str, Any] = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
             "path": str(launcher), "type": "stdio"}
     if chromium:
         ids = [ext_id] if isinstance(ext_id, str) else list(ext_id)
