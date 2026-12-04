@@ -11,7 +11,8 @@
    ```
 4. The **Release** workflow then:
    - fails at once if the tag and `__version__` differ,
-   - runs the whole test suite and builds the Windows app (installer-less zip and portable zip),
+   - runs the whole test suite and builds the Windows app (zip and portable zip), plus the experimental Linux tarball
+     and macOS `.app` zip (if one of those fails the release still goes out without it),
    - writes `SHA256SUMS` and the release notes (from the version's Changelog section, or **Unreleased** if there is none),
    - records build provenance for the zips (verify with `gh attestation verify <file> --repo isomerph/Media-Downloader`),
    - publishes the GitHub release. Versions below 1.0, and tags with a suffix such as `-rc1`, are marked pre-release.

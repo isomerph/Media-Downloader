@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Linux and macOS builds
+- ✨ GitHub Actions builds a Linux tarball and a macOS `.app` (zipped) next to the Windows build, and attaches them to releases with the checksums. They are unsigned and experimental, and a failure there never blocks a Windows release. Install notes are in `docs/INSTALL.md`.
+- 🛠️ `mdu-cli --help` (and `-h`) now prints the usage and exits instead of opening the window.
+- 🔄 The build recipe skips the Windows-only icon on other systems and, on macOS, also writes `MediaDownloaderUltra.app` with the `mdu://` scheme declared.
+
 ### Releases
 - 🛠️ The release workflow checks that the tag matches `__version__`, publishes `SHA256SUMS`, writes the release notes from this Changelog, records build provenance, and marks versions below 1.0 as pre-releases. Steps are in `docs/releasing.md`.
 

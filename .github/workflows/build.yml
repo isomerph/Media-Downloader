@@ -115,3 +115,99 @@ jobs:
             MediaDownloaderUltra-windows-portable.zip
           if-no-files-found: error
           retention-days: 14
+
+  # Linux and macOS builds are experimental: unsigned, tested only by the start-up check below. They are marked
+  # continue-on-error so a problem on one of them never blocks the Windows build or a release.
+  linux-build:
+    name: Build the Linux app (PyInstaller, experimental)
+    runs-on: ubuntu-22.04        # an older system on purpose: the build then runs on newer ones, not the other way round
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build
+        working-directory: packaging
+        run: python -m PyInstaller build.spec --noconfirm --clean
+
+      - name: Check the build and start the packaged program
+        run: |
+          dist=packaging/dist/MediaDownloaderUltra
+          for f in MediaDownloaderUltra mdu-cli _internal/extension/manifest.json; do
+            test -e "$dist/$f" || { echo "Missing from the build: $f"; exit 1; }
+          done
+          "$dist/mdu-cli" --help
+          HOME="$RUNNER_TEMP/home" "$dist/mdu-cli" --db-check
+
+      - name: Pack the build
+        run: tar -C packaging/dist -czf MediaDownloaderUltra-linux-x86_64.tar.gz MediaDownloaderUltra
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaDownloaderUltra-linux
+          path: MediaDownloaderUltra-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-build:
+    name: Build the macOS app (PyInstaller, experimental)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Build
+        working-directory: packaging
+        run: python -m PyInstaller build.spec --noconfirm --clean
+
+      - name: Check the build and start the packaged program
+        run: |
+          app=packaging/dist/MediaDownloaderUltra.app
+          for f in Contents/MacOS/MediaDownloaderUltra Contents/MacOS/mdu-cli Contents/Info.plist; do
+            test -e "$app/$f" || { echo "Missing from the build: $f"; exit 1; }
+          done
+          "$app/Contents/MacOS/mdu-cli" --help
+          HOME="$RUNNER_TEMP/home" "$app/Contents/MacOS/mdu-cli" --db-check
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent packaging/dist/MediaDownloaderUltra.app MediaDownloaderUltra-macos-arm64.zip
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: MediaDownloaderUltra-macos
+          path: MediaDownloaderUltra-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 14

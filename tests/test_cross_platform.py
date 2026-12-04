@@ -100,5 +100,18 @@ class Battery(unittest.TestCase):
             self.assertFalse(netpolicy._on_battery_posix(pmset=lambda: "Now drawing from 'AC Power'"))
 
 
+class CommandLineEntry(unittest.TestCase):
+    """The packaged console program is checked in CI with --help: it must print usage and exit, not open the window."""
+
+    def test_help_exits_without_opening_the_gui(self):
+        import subprocess
+        main_py = Path(__file__).resolve().parents[1] / "src" / "ui" / "main.py"
+        for flag in ("--help", "-h"):
+            done = subprocess.run([sys.executable, str(main_py), flag], capture_output=True, text=True, timeout=60,
+                                  env={**__import__("os").environ, "QT_QPA_PLATFORM": "offscreen"})
+            self.assertEqual(done.returncode, 0, done.stderr[-300:])
+            self.assertIn("usage:", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
