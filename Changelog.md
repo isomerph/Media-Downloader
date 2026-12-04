@@ -32,8 +32,8 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
-### Releases
-- 🛠️ The release workflow checks that the tag matches `__version__`, publishes `SHA256SUMS`, writes the release notes from this Changelog, records build provenance, and marks versions below 1.0 as pre-releases. Steps are in `docs/releasing.md`.
+### Documentation
+- 🔄 The README is now a short overview with install steps. The long parts moved to `docs/FEATURES.md`, `docs/USAGE.md` (how to use, command line, headless mode) and `docs/DEVELOPMENT.md` (tests, checks, project structure).
 
 ### Type checking
 - 🛠️ All 120 mypy errors are fixed (annotations, `None` guards, a few narrow `type: ignore` for libtorrent and Windows-only calls). The CI baseline is now 0, so any new type error fails the build.
