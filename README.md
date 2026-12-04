@@ -67,11 +67,11 @@ Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
 ```bash
 git clone https://github.com/isomerph/Media-Downloader.git
 cd Media-Downloader
-python -m pip install -r requirements.txt
-python src/ui/main.py
+uv sync
+uv run python src/ui/main.py
 ```
 
-You need Python 3.11 to 3.13 and FFmpeg and FFprobe on your `PATH` (or set in the app). aria2 and Deno are optional.
+You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 and the locked packages) and FFmpeg and FFprobe on your `PATH` (or set in the app). aria2 and Deno are optional.
 Where to get them: [FFmpeg](https://ffmpeg.org/download.html) · [Deno](https://deno.com/runtime) · [aria2](https://github.com/aria2/aria2/releases).
 
 ## Documentation

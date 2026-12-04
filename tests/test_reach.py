@@ -71,7 +71,7 @@ class PairingBookTests(unittest.TestCase):
 
     def test_qr_matrix_is_square_and_has_dark_modules(self):
         matrix = pairing.qr_matrix("http://192.168.1.20:8765/#t=abc")
-        self.assertIsNotNone(matrix, "install segno (see requirements-dev.txt)")
+        self.assertIsNotNone(matrix, "install segno (run uv sync)")
         self.assertEqual(len(matrix), len(matrix[0]))
         self.assertTrue(any(any(row) for row in matrix))
         self.assertFalse(any(matrix[0]), "quiet zone")

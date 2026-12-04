@@ -12,11 +12,11 @@ Thanks for helping. Bug reports, ideas, translations and code are all welcome.
 ```bash
 git clone https://github.com/isomerph/Media-Downloader.git
 cd Media-Downloader
-python -m pip install -r requirements.txt -r requirements-dev.txt
-python src/ui/main.py
+uv sync                      # Python 3.13 and the locked packages, in .venv
+uv run python src/ui/main.py
 ```
 
-Python 3.13, Node.js (checks the browser extension rules) and FFmpeg/FFprobe on your PATH are needed for the full test suite.
+[uv](https://docs.astral.sh/uv/), Node.js (checks the browser extension rules) and FFmpeg/FFprobe on your PATH are needed for the full test suite.
 
 ## How the code is laid out
 
@@ -31,10 +31,10 @@ Python 3.13, Node.js (checks the browser extension rules) and FFmpeg/FFprobe on 
 Run these from the repository root; CI runs the same:
 
 ```bash
-ruff check src tests
-python -m mypy                      # must report no issues (the CI baseline is 0)
-cd src && QT_QPA_PLATFORM=offscreen python -m pytest -q ../tests/test_<area>.py   # the tests you touched
-python -m unittest discover -s tests -v                                           # the whole suite
+uvx ruff check src tests
+uv run --with mypy mypy             # must report no issues (the CI baseline is 0)
+uv run python -m unittest tests.test_<area> -v        # the tests you touched
+uv run python -m unittest discover -s tests -v        # the whole suite
 ```
 
 Rules the tests enforce, and the usual causes of review comments:
@@ -49,7 +49,7 @@ Rules the tests enforce, and the usual causes of review comments:
 
 ## Pull requests
 
-- Branch from `main`; one change per pull request. `main` is protected, so changes arrive through a pull request with passing checks.
+- Branch from `main`; change dependencies with `uv add` / `uv remove` and commit `pyproject.toml` and `uv.lock` together; one change per pull request. `main` is protected, so changes arrive through a pull request with passing checks.
 - Title: starts with a capital letter and describes the change (8+ characters).
 - Fill in the pull request template, update `Changelog.md`, and `ROADMAP.md` when a roadmap item changes.
 - Say what you could not test (for example Windows, macOS or a real server).
