@@ -43,11 +43,16 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Download the build
+      # Windows is required; the Linux and macOS builds are experimental and simply missing if they failed.
+      - name: Download the builds
         uses: actions/download-artifact@v8
         with:
-          name: MediaDownloaderUltra-windows
+          pattern: MediaDownloaderUltra-*
+          merge-multiple: true
           path: dist
+
+      - name: Windows build must be there
+        run: test -f dist/MediaDownloaderUltra-windows.zip
 
       - name: Write the checksums and the release notes
         env:
@@ -61,7 +66,9 @@ jobs:
       - name: Attest where the files came from
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: "dist/*.zip"
+          subject-path: |
+            dist/*.zip
+            dist/*.tar.gz
 
       - name: Create the release
         env:
@@ -72,5 +79,6 @@ jobs:
           # Versions below 1.0 and tags such as v1.0.0-rc1 are marked as pre-releases.
           flags=""
           if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then flags="--prerelease"; fi
-          gh release create "$TAG" dist/*.zip dist/SHA256SUMS \
+          files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name SHA256SUMS \) | sort)
+          gh release create "$TAG" $files \
             --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags

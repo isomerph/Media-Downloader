@@ -2,7 +2,7 @@
 
     python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/base.py
     python release_tools.py notes v0.2.0 [OUTPUT.md]    release notes taken from Changelog.md
-    python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip files only)
+    python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip and tar.gz files)
 """
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def release_notes(tag: str, changelog: str, repo_url: str = "") -> str:
 
 def checksums(folder: Path) -> str:
     rows = []
-    for path in sorted(folder.glob("*.zip")):
+    for path in sorted([*folder.glob("*.zip"), *folder.glob("*.tar.gz")]):
         digest = hashlib.sha256()
         with open(path, "rb") as handle:
             for block in iter(lambda: handle.read(1 << 20), b""):
@@ -101,7 +101,7 @@ def main(argv: list) -> int:
     if command == "checksums":
         text = checksums(Path(argv[2]))
         if not text:
-            print("::error::No zip files to checksum.")
+            print("::error::No packages to checksum.")
             return 1
         Path(argv[3]).write_text(text, encoding="utf-8")
         return 0

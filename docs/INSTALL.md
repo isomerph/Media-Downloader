@@ -1,0 +1,42 @@
+# Install on Linux and macOS (experimental)
+
+Each release can include a Linux and a macOS build next to the Windows one. They are built by GitHub Actions, are
+**not signed**, and are only checked by starting the packaged program in the build job. Treat them as experimental and
+please report problems with your system and the app's log. If a build is missing from a release, that platform's build
+failed that time; run from source instead (see the README).
+
+You always need **FFmpeg and FFprobe** installed. They are not bundled.
+
+## Linux (x86-64)
+
+1. Download `MediaDownloaderUltra-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:
+   `sha256sum -c SHA256SUMS --ignore-missing`
+2. Unpack and run:
+   ```bash
+   tar -xzf MediaDownloaderUltra-linux-x86_64.tar.gz
+   ./MediaDownloaderUltra/MediaDownloaderUltra          # the window
+   ./MediaDownloaderUltra/mdu-cli --help                # the command line
+   ```
+3. Install FFmpeg: `sudo apt install ffmpeg` (Debian, Ubuntu), `sudo dnf install ffmpeg` (Fedora, with RPM Fusion),
+   or `sudo pacman -S ffmpeg` (Arch).
+4. If the window does not open and the message mentions `xcb`, install the missing Qt library:
+   `sudo apt install libxcb-cursor0` (Debian, Ubuntu).
+
+The build is made on Ubuntu 22.04, so it needs a system at least that recent. Wayland sessions run through XWayland.
+Start at sign-in (Settings) writes `~/.config/autostart/media-downloader-ultra.desktop`.
+
+## macOS (Apple silicon)
+
+1. Download `MediaDownloaderUltra-macos-arm64.zip`, check it against `SHA256SUMS` (`shasum -a 256 <file>`), and unzip it.
+2. Drag `MediaDownloaderUltra.app` to Applications.
+3. The app is not signed or notarized, so macOS blocks the first launch. Right-click the app, choose **Open**, then
+   **Open** again. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/MediaDownloaderUltra.app`.
+4. Install FFmpeg, for example with [Homebrew](https://brew.sh): `brew install ffmpeg`.
+
+The command-line program is inside the app: `/Applications/MediaDownloaderUltra.app/Contents/MacOS/mdu-cli --help`.
+Intel Macs are not built; run from source there.
+
+## What does not work yet
+
+Default-app registration for links and files, the global hotkey, and Windows Defender scanning are Windows only (see
+the Changelog). Notifications, the browser integration and start at sign-in are supported.

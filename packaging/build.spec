@@ -6,7 +6,7 @@ Build:
     cd packaging
     pyinstaller build.spec
 
-Output: packaging/dist/MediaDownloaderUltra/ (a folder build, not
+Output: packaging/dist/MediaDownloaderUltra/ (on macOS also MediaDownloaderUltra.app; a folder build, not
 one-file, so bundled binaries stay inspectable and antivirus heuristics
 are less likely to flag the exe). The folder holds TWO executables:
 
@@ -114,7 +114,8 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-_icon = str(ICON) if ICON.is_file() else None
+# The .ico is a Windows format; macOS needs .icns and Linux uses the desktop file, so only Windows gets one for now.
+_icon = str(ICON) if ICON.is_file() and sys.platform.startswith("win") else None
 
 # GUI: no console window. Set console=True temporarily to see startup
 # errors from a customer, then flip it back before shipping.
@@ -168,3 +169,21 @@ coll = COLLECT(
     upx_exclude=[],
     name="MediaDownloaderUltra",
 )
+
+# macOS: also wrap the folder in a .app so it can be dragged to Applications. The console program stays reachable at
+# MediaDownloaderUltra.app/Contents/MacOS/mdu-cli. Unsigned, so the first launch needs right-click > Open.
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="MediaDownloaderUltra.app",
+        icon=None,
+        bundle_identifier="io.github.isomerph.mediadownloaderultra",
+        info_plist={
+            "CFBundleName": "Media Downloader Ultra",
+            "CFBundleDisplayName": "Media Downloader Ultra",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "11.0",
+            "CFBundleURLTypes": [{"CFBundleURLName": "Media Downloader Ultra link",
+                                  "CFBundleURLSchemes": ["mdu"]}],
+        },
+    )
