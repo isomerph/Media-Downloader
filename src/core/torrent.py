@@ -1606,6 +1606,15 @@ class TorrentEngine:
 # Making a .torrent
 # ---------------------------------------------------------------------------
 
+def _sorted_file_entries(src: Path) -> list:
+    """The files to share, in name order. (``lt.list_files`` walks the folder in whatever order the file system
+    returns, so the same folder gave a different file order on different machines.)"""
+    if src.is_file():
+        return [lt.create_file_entry(src.name, src.stat().st_size)]
+    files = sorted((p for p in src.rglob("*") if p.is_file()), key=lambda p: p.relative_to(src).as_posix())
+    return [lt.create_file_entry(f"{src.name}/{item.relative_to(src).as_posix()}", item.stat().st_size) for item in files]
+
+
 def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), piece_size_kib: int = 0,
                    private: bool = False, comment: str = "", web_seeds: Iterable[str] = (),
                    version: str = "v1", progress: Optional[Callable[[int, int], None]] = None) -> dict:
@@ -1615,7 +1624,7 @@ def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), pi
     src = Path(path)
     if not src.exists():
         raise TorrentError(f"{path} does not exist.")
-    entries = lt.list_files(str(src))
+    entries = _sorted_file_entries(src)
     if not entries:
         raise TorrentError("There is nothing to share in that folder.")
     if piece_size_kib and (piece_size_kib & (piece_size_kib - 1) or piece_size_kib < 16):

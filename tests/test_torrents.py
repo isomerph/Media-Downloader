@@ -282,6 +282,24 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(T.TorrentError):
             T.create_torrent(str(self.src), str(self.tmp / "x.torrent"), version="v3")
 
+    def test_files_in_a_new_torrent_are_in_name_order(self):
+        folder = self.tmp / "ordered"
+        folder.mkdir()
+        for name in ("z.bin", "a.bin", "m.bin"):             # written out of order on purpose
+            (folder / name).write_bytes(os.urandom(2048))
+        (folder / "sub").mkdir()
+        (folder / "sub" / "b.bin").write_bytes(os.urandom(2048))
+        out = self.tmp / "ordered.torrent"
+        T.create_torrent(str(folder), str(out), version="v1")
+        ident = self.engine("order").add(str(out), str(self.tmp / "dl"), paused=True)
+        names = [f["path"].replace("\\", "/") for f in self.engines[-1].detail(ident)["files"]]
+        self.assertEqual(names, ["ordered/a.bin", "ordered/m.bin", "ordered/sub/b.bin", "ordered/z.bin"])
+        single = self.tmp / "one.bin"
+        single.write_bytes(os.urandom(4096))
+        T.create_torrent(str(single), str(self.tmp / "one.torrent"))
+        ident = self.engine("single").add(str(self.tmp / "one.torrent"), str(self.tmp / "dl"), paused=True)
+        self.assertEqual([f["path"] for f in self.engines[-1].detail(ident)["files"]], ["one.bin"])
+
     def test_v1_torrents_have_no_padding(self):
         e = self.engine("v1")
         ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
