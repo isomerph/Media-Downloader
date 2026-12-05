@@ -16,6 +16,7 @@ import threading
 
 
 import unittest
+import unittest.mock
 
 
 from http.server import BaseHTTPRequestHandler
@@ -945,6 +946,38 @@ class ExtractTests_archives(unittest.TestCase):
             f.writestr("../evil.txt", "x")
         with self.assertRaises(archives.ArchiveError):
             archives.extract_set(z, self.out)
+        self.assertFalse((self.dir / "evil.txt").exists())
+
+    def test_zip_that_would_not_fit_on_the_disk_is_refused_before_writing(self):
+        z = self.dir / "bomb.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("big.bin", "x" * 1000)
+        room = archives.DISK_MARGIN + 10                    # 10 bytes of room beyond the safety margin
+        with unittest.mock.patch("core.archives.shutil.disk_usage", return_value=unittest.mock.Mock(free=room)):
+            with self.assertRaises(archives.ArchiveError) as caught:
+                archives.extract_set(z, self.out)
+        self.assertIn("free", str(caught.exception))
+        self.assertFalse((self.out / "big.bin").exists())
+
+    def test_archive_with_too_many_files_is_refused(self):
+        z = self.dir / "many.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            for i in range(5):
+                f.writestr(f"f{i}.txt", "x")
+        with unittest.mock.patch.object(archives, "MAX_MEMBERS", 3):
+            with self.assertRaises(archives.ArchiveError):
+                archives.extract_set(z, self.out)
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_7z_with_a_path_that_climbs_out_is_refused_before_extracting(self):
+        import py7zr
+        arc = self.dir / "evil.7z"
+        src = self.dir / "src.txt"
+        src.write_text("x")
+        with py7zr.SevenZipFile(arc, "w") as a:
+            a.write(src, "../evil.txt")
+        with self.assertRaises(archives.ArchiveError):
+            archives.extract_set(arc, self.out)
         self.assertFalse((self.dir / "evil.txt").exists())
 
     def test_7z_with_py7zr_and_passwords(self):
