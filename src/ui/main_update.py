@@ -643,9 +643,8 @@ class UpdateCheckMixin:
 
         clicked = box.clickedButton()
         if clicked is view_btn:
-            import webbrowser
             if release.get("html_url"):
-                webbrowser.open(release["html_url"])
+                self._open_url_in_browser(release["html_url"])         # only http(s) addresses reach the system
         elif install_btn is not None and clicked is install_btn:
             self._run_app_update(release["asset_url"], release.get("expected_sha256"))
 

@@ -64,7 +64,6 @@ from kit import _animate, ChipGroup, CountUpLabel, ExpressiveDialog, Segmented, 
 from pathlib import Path
 from shiboken6 import isValid as _alive
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from unittest.mock import patch
 from core import base as _core_i18n, base as dc, services as core_workers
 from core.base import __version__, API_TOKEN_PATH, load_stats, Scheduler, THEMES, tr
 from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
@@ -4344,6 +4343,7 @@ def _parse_size(arg: str) -> tuple:
 
 
 def screenshot_main(argv) -> int:
+    from unittest.mock import patch          # developer command only: keep unittest out of normal launches
     # Only this developer command renders without a window; setting it at import time would make the real app headless.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = Path(argv[1])

@@ -22,6 +22,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 import unittest
+import unittest.mock
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 import kit as theme
@@ -884,6 +885,25 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(entries[1]["verification_status"], "passed")
         stop = threading.Event(); stop.set()
         self.assertTrue(lib.scan_folder_integrity(str(d), abort_event=stop, verify=fake)["aborted"] or True)
+
+    def test_probe_facts_asks_ffprobe_once_per_unchanged_file(self):
+        from core import services as lt
+        path = os.path.join(self.tmp, "probe-me.bin")
+        Path(path).write_bytes(b"x" * 10)
+        lt._PROBE_CACHE.clear()
+        calls = []
+
+        def fake(file_path):
+            calls.append(file_path)
+            return {"duration": 3.0, "kind": "video"}
+
+        with unittest.mock.patch.object(lt, "_probe_facts_uncached", fake):
+            self.assertEqual(lt.probe_facts(path)["duration"], 3.0)
+            self.assertEqual(lt.probe_facts(path)["kind"], "video")
+            self.assertEqual(len(calls), 1)
+            Path(path).write_bytes(b"y" * 20)               # changed: probe again
+            lt.probe_facts(path)
+            self.assertEqual(len(calls), 2)
 
     @requires_ffmpeg_and_ffprobe
     def test_thumbnail_and_probe(self):
