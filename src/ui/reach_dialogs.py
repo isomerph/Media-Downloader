@@ -96,7 +96,7 @@ class PairDialog(QDialog):
             self.note.setText(tr("No network address was found. Connect to Wi-Fi or a cable and reopen this window.", "MainWindow"))
         else:
             n = self.book.count()
-            self.note.setText(tr("{n} device(s) paired. Codes last 30 days or until you close the app.", "MainWindow").format(n=n))
+            self.note.setText(tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.", "MainWindow").format(n=n, days=pairing.PAIRING_DAYS))
 
     def _lan_toggled(self, on: bool) -> None:
         error = self._set_lan(on)

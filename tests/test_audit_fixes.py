@@ -646,3 +646,15 @@ class UpdateUnpackCapTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("unpacks", message)
             self.assertFalse((Path(tmp) / "file.txt").exists())
+
+
+class FtpProbeProxyTests(unittest.TestCase):
+    def test_ftp_probe_is_skipped_when_a_proxy_is_set(self):
+        from unittest.mock import patch
+        from core import link_router, netpolicy
+        before = netpolicy.default_proxy()
+        netpolicy.set_default_proxy("http://127.0.0.1:9")
+        self.addCleanup(netpolicy.set_default_proxy, before)
+        with patch("core.ftp.FtpDownloader") as ftp:
+            self.assertIsNone(link_router._ftp_size("ftp://example.com/a.bin"))
+        ftp.assert_not_called()
