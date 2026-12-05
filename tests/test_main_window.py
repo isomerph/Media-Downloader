@@ -198,6 +198,38 @@ class SecondLaunchTests(unittest.TestCase):
         self.assertNotEqual(instance.socket_name("a"), instance.socket_name("b"))
 
 
+class ApiHonoursUrlRulesTests(unittest.TestCase):
+    """Addresses sent through the local API / MCP obey the same allow and block rules as pasted ones."""
+
+    def make_backend(self, allowed):
+        from unittest.mock import MagicMock
+
+        from tools import WindowBackend
+        window = MagicMock()
+        window._url_allowed.side_effect = lambda url: url in allowed
+        window.options_panel.current_settings_dict.return_value = {}
+        window.settings = {}
+        return WindowBackend(window), window
+
+    def test_a_blocked_address_is_refused(self):
+        from core.integration import ApiError
+        backend, _window = self.make_backend(allowed=set())
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ApiError) as caught:
+                backend.add_urls(["https://blocked.test/a.mp4"], tmp)
+        self.assertEqual(caught.exception.status, 403)
+
+    def test_only_the_allowed_addresses_are_queued(self):
+        backend, window = self.make_backend(allowed={"https://ok.test/a.mp4"})
+        queued = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("core.queue_manager.build_download_job", side_effect=lambda panel, target, base, retry, url, src: queued.append(url) or unittest.mock.MagicMock(enqueue_with=lambda m, auto_start: "id-" + url)), \
+             patch("core.queue_manager.apply_api_extras"):
+            ids = backend.add_urls(["https://ok.test/a.mp4", "https://blocked.test/b.mp4"], tmp)
+        self.assertEqual(queued, ["https://ok.test/a.mp4"])
+        self.assertEqual(ids, ["id-https://ok.test/a.mp4"])
+
+
 class MainWindowLayoutTests(unittest.TestCase):
     """The window can be snapped to half a screen: nothing forces a wide minimum or a horizontal scrollbar."""
 

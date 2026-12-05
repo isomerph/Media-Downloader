@@ -710,7 +710,10 @@ def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
     if name == "queue_status":
         return api.request("GET", "/status")
     if name == "queue_control":
-        return api.request("POST", f"/queue/{args.get('action', '')}")
+        action = str(args.get("action", ""))
+        if action not in ("pause", "resume", "cancel", "retry-failed"):
+            raise RuntimeError('"action" must be one of: pause, resume, cancel, retry-failed')
+        return api.request("POST", f"/queue/{action}")
     if name == "search_history":
         return api.request("GET", f"/history?q={quote(str(args.get('query', '')))}&limit={int(args.get('limit', 20))}")
     if name in ("get_download", "pause_download", "resume_download", "cancel_download", "retry_download", "remove_download"):

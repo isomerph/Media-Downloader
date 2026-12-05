@@ -4236,7 +4236,12 @@ class WindowBackend(ApiBackend):
         target.mkdir(parents=True, exist_ok=True)
         base, retry = panel.current_outtmpl(), panel.retry_policy()
         ids = []
-        for url in urls:
+        # The same allow/block rules as pasting, the clipboard, the drop zone and the watch folder.
+        allowed = [url for url in urls if self.w._url_allowed(url)]
+        if urls and not allowed:
+            from core.integration import ApiError
+            raise ApiError(403, "Every address is blocked by your URL rules (Settings > Site rules).")
+        for url in allowed:
             job = build_download_job(panel, target, base, retry, url, "API")
             apply_api_extras(job, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors,
                              allow_duplicates=allow_duplicates, headers=headers)
