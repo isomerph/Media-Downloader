@@ -462,6 +462,7 @@ class TorrentEngine:
         self.settings = normalize_settings(settings)
         self._lock = threading.RLock()
         self._meta: Dict[str, dict] = {}
+        self._started_at = int(time.time())
         self._events: List[dict] = []
         self._handles: Dict[str, Any] = {}
         self._last_resume = time.monotonic()
@@ -1333,9 +1334,14 @@ class TorrentEngine:
             except OSError:
                 pass
         elif kind == "torrent_finished_alert":
+            # libtorrent also posts this when a torrent that finished in an earlier session is loaded again and found
+            # complete. That is not news: no notification, History entry or scan on every launch.
+            if ident and self._finished_before(ident, handle):
+                return
             self._event("finished", ident, _attr(alert, "torrent_name"))
             if ident and ident in self._handles:
                 self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
+                self._save_meta()
                 handle.save_resume_data(lt.torrent_handle.save_info_dict)
                 self._start_scan(ident, handle)
         elif kind == "metadata_received_alert" and ident:
@@ -1470,6 +1476,16 @@ class TorrentEngine:
                     handle.unset_flags(lt.torrent_flags.auto_managed)
                     handle.pause()
                 self._event("virus", ident, result["detail"])
+
+    def _finished_before(self, ident: str, handle: Any) -> bool:
+        """True when this torrent was already complete before the current session started."""
+        if self._meta.get(ident, {}).get("completed_on"):
+            return True
+        try:
+            done = int(handle.status(0).completed_time or 0)
+        except Exception:  # noqa: BLE001
+            return False
+        return 0 < done < self._started_at - 5
 
     def _enforce_seeding_limits(self) -> None:
         s = self.settings

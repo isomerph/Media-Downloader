@@ -656,6 +656,19 @@ class EngineTests(unittest.TestCase):
         row = wait_for([second], ident, {"Seeding", "Completed"}, engine=second)
         self.assertEqual(row["progress"], 100.0)
 
+    def test_a_torrent_finished_in_an_earlier_session_does_not_announce_itself_again(self):
+        first = T.TorrentEngine(self.tmp / "again", LOCAL)
+        ident = first.add(str(self.torrent), str(self.src.parent))
+        # Downloaded earlier: pretend the finish was recorded in a previous session.
+        wait_for([first], ident, {"Seeding", "Completed"}, engine=first)
+        first._meta.setdefault(ident, {})["completed_on"] = int(time.time()) - 3600
+        first._save_meta()
+        first.shutdown(5.0)
+        second = self.engine("again")
+        wait_for([second], ident, {"Seeding", "Completed"}, engine=second)
+        time.sleep(1.5)
+        self.assertFalse([e for e in second.events() if e["type"] == "finished"])
+
 
 import json
 

@@ -37,6 +37,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ### Fixed
 
+- **A finished torrent announced itself again on every launch** (notification and History). libtorrent reports a completed torrent as finished each time it is loaded; the app now only announces a finish that happens in the current session.
 - **Windows app showed no icon in the title bar, taskbar or Task Manager's expanded view.** The packaged app looked for its icon (and bundled fonts) next to the .exe instead of inside its `_internal` folder.
 
 ### Tests
