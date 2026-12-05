@@ -935,6 +935,13 @@ persisted file mean "no override" rather than "unlimited".
 
 ## 🔒 Security
 
+- **External review fixes:** folder-picker and integration paths refuse UNC, device and sensitive folders;
+  Basic-auth logins are only sent over https (or to local hosts); archive extraction caps member count and
+  size; the local API honours URL rules; `--netrc-location` is denied in raw options; file openers refuse
+  network paths; Windows password encryption calls have typed prototypes; `.bat`/`.cmd` post-download
+  commands refuse file names containing shell characters; a public server can no longer redirect a direct
+  download onto an internal address.
+
 - **Settings import asks before keeping a webhook URL**, in addition to the
   existing prompt for `post_download_command`. A hand-made settings file
   could otherwise make the app POST every finished download's title to an
