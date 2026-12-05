@@ -37,8 +37,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ### Fixed
 
+- **The window could not be snapped to half a screen, and Advanced mode needed a horizontal scrollbar.** The minimum window size is now 640 x 480, and the rows on the Download, Queue and History pages wrap to a new line when space runs out.
+
+- **Torrent details panel snapped fully open or shut when dragged.** The divider now drags smoothly and stops at a usable size.
 - **A finished torrent announced itself again on every launch** (notification and History). libtorrent reports a completed torrent as finished each time it is loaded; the app now only announces a finish that happens in the current session.
 - **Windows app showed no icon in the title bar, taskbar or Task Manager's expanded view.** The packaged app looked for its icon (and bundled fonts) next to the .exe instead of inside its `_internal` folder.
+
+### Added
+
+- **Collapsible navigation.** A button above the app name folds the left rail down to icons (hover for the name). A narrow window collapses it by itself until you choose; your choice is remembered.
 
 ### Tests
 

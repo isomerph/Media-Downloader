@@ -4737,6 +4737,9 @@ class NavRailDelegate(NavItemDelegate):
 
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
         size = super().sizeHint(option, index)
+        view = option.widget
+        if view is not None and view.property("collapsed"):
+            return QSize(40, max(self.ROW_MIN_HEIGHT, size.height()))      # icon only: the row may be narrow
         return QSize(size.width(), max(self.ROW_MIN_HEIGHT, size.height()))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
@@ -4766,8 +4769,11 @@ class NavRailDelegate(NavItemDelegate):
 
         icon = index.data(Qt.DecorationRole)
         left = row.left() + self.PAD_LEFT
+        collapsed = bool(view is not None and view.property("collapsed"))     # icons only, centred
         if icon is not None and not icon.isNull():
             size = view.iconSize() if view is not None else QSize(18, 18)
+            if collapsed:
+                left = row.center().x() - size.width() / 2.0
             dpr = view.devicePixelRatioF() if view is not None else 1.0
             mode = icon.Mode.Selected if selected else icon.Mode.Normal
             pixmap = icon.pixmap(size, dpr, mode)
@@ -4778,6 +4784,10 @@ class NavRailDelegate(NavItemDelegate):
             )
             left += size.width() + self.ICON_GAP
 
+        if collapsed:
+            painter.restore()
+            self._paint_badge(painter, option, index)
+            return
         font = QFont(option.font)
         font.setWeight(QFont.DemiBold)
         painter.setFont(font)

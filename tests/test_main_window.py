@@ -198,6 +198,74 @@ class SecondLaunchTests(unittest.TestCase):
         self.assertNotEqual(instance.socket_name("a"), instance.socket_name("b"))
 
 
+class MainWindowLayoutTests(unittest.TestCase):
+    """The window can be snapped to half a screen: nothing forces a wide minimum or a horizontal scrollbar."""
+
+    @classmethod
+    def setUpClass(cls):
+        import kit as surfaces
+        from kit import ButtonEffects
+        ButtonEffects.install(app)
+        surfaces.install_menu_style(app)
+        import main
+        cls.patchers = [
+            patch("lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.queue_manager.save_queue_state", return_value=True),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._force_exit = True
+        for p in cls.patchers:
+            p.stop()
+        cls.win.close()
+
+    def test_the_window_may_be_narrower_than_half_a_laptop_screen(self):
+        self.assertLessEqual(self.win.minimumWidth(), 700)
+        self.assertLessEqual(self.win.minimumHeight(), 520)
+
+    def test_advanced_mode_wraps_instead_of_needing_a_wide_page(self):
+        from PySide6.QtWidgets import QScrollArea
+        self.win._show_page("download")
+        self.win._on_ui_level_changed("advanced")
+        app.processEvents()
+        page = self.win.pages.widget(0)
+        area = page.findChildren(QScrollArea)[0]
+        self.assertLessEqual(area.widget().minimumSizeHint().width(), 420)
+        self.assertFalse(area.horizontalScrollBar().isVisible())
+
+    def test_navigation_collapses_to_icons_and_the_choice_is_remembered(self):
+        win = self.win
+        win.settings.pop("nav_collapsed", None)
+        win._nav_user_choice = None
+        win._set_nav_collapsed(False)
+        self.assertEqual(win._sidebar.width() or win._sidebar.maximumWidth(), win.NAV_WIDE)
+        win.nav_toggle_btn.click()
+        self.assertTrue(win._nav_collapsed)
+        self.assertEqual(win._sidebar.maximumWidth(), win.NAV_NARROW)
+        self.assertTrue(win.settings["nav_collapsed"])
+        win._auto_collapse_nav(2000)               # the user chose: the width no longer decides
+        self.assertTrue(win._nav_collapsed)
+        win.nav_toggle_btn.click()
+        self.assertFalse(win._nav_collapsed)
+        self.assertEqual(win._sidebar.maximumWidth(), win.NAV_WIDE)
+
+    def test_a_narrow_window_collapses_the_navigation_until_the_user_chooses(self):
+        win = self.win
+        win._nav_user_choice = None
+        win._set_nav_collapsed(False)
+        win._auto_collapse_nav(700)
+        self.assertTrue(win._nav_collapsed)
+        win._auto_collapse_nav(1300)
+        self.assertFalse(win._nav_collapsed)
+
+
 class MainWindowBaseFolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

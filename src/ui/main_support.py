@@ -57,7 +57,7 @@ def _muted(text: str) -> QLabel:
 
 
 DEFAULT_WINDOW_SIZE = (1280, 820)
-MIN_WINDOW_SIZE = (1024, 680)
+MIN_WINDOW_SIZE = (640, 480)
 
 
 from core.services import clone_safe_options as _clone_safe_options  # noqa: E402,F401  (logic lives in core)
