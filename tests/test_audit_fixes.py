@@ -609,3 +609,40 @@ class RedirectToInternalTests(unittest.TestCase):
         self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))
         self.assertTrue(netpolicy._host_is_internal("169.254.169.254"))
         self.assertFalse(netpolicy._host_is_internal("8.8.8.8"))
+
+
+class UpdateUnpackCapTests(unittest.TestCase):
+    def test_oversized_unpack_is_refused_before_anything_is_written(self):
+        import hashlib
+        import io
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from core import utils
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("app/file.txt", "x" * 100)
+        data = buf.getvalue()
+
+        class Resp(io.BytesIO):
+            headers = {"Content-Length": str(len(data))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        class Opener:
+            def open(self, url, timeout=0):
+                return Resp(data)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(utils, "build_proxy_opener", return_value=Opener()), \
+                patch.object(utils, "_MAX_UPDATE_UNPACKED_BYTES", 10):
+            ok, message = utils.download_and_apply_app_update(
+                "https://github.com/o/r/releases/download/v1/a.zip", tmp,
+                expected_sha256=hashlib.sha256(data).hexdigest())
+            self.assertFalse(ok)
+            self.assertIn("unpacks", message)
+            self.assertFalse((Path(tmp) / "file.txt").exists())

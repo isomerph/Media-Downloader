@@ -1795,15 +1795,14 @@ def check_app_update(current_version: str, channel: str, repo: Optional[str] = N
                         ),
                     }
 
-        if channel == "Stable" and asset_url and expected_sha256 is None:
+        if asset_url and expected_sha256 is None:
             return {
                 "status": "error",
                 "error": (
-                    "The latest Stable release doesn't publish a "
+                    f"The latest {channel} release doesn't publish a "
                     "checksum sidecar (<asset>.sha256), so the download "
-                    "cannot be verified. Switch to the Beta channel to "
-                    "install unverified, or wait for a release with a "
-                    "sidecar."
+                    "cannot be verified and was not installed. Wait for "
+                    "a release that includes one."
                 ),
             }
 
@@ -2097,6 +2096,12 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
     try:
         with zipfile.ZipFile(tmp_path) as zf:
             names = zf.namelist()
+            if len(names) > _MAX_UPDATE_MEMBERS or sum(i.file_size for i in zf.infolist()) > _MAX_UPDATE_UNPACKED_BYTES:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False, "Update aborted: the package unpacks to far more than expected. No files were changed."
             # Only consider well-formed entries when detecting the
             # release zip's top-level wrapper folder (if any) - an
             # escaping entry (../evil.py) has no common prefix with the
@@ -2242,6 +2247,8 @@ _PENDING_UPDATE_FILENAME = "_pending_update.json"
 # hostile response, and either way the right move is to refuse
 # rather than let the download fill the disk.
 _MAX_UPDATE_BYTES = 500 * 1024 * 1024
+_MAX_UPDATE_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024
+_MAX_UPDATE_MEMBERS = 50_000
 
 
 def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
