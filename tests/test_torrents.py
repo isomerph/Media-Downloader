@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 
 import unittest
+import unittest.mock
 
 
 from datetime import datetime
@@ -155,6 +156,48 @@ RSS_SAMPLE = b"""<?xml version="1.0"?><rss version="2.0"><channel>
 </channel></rss>""" % (b"ab" * 20)
 ATOM_SAMPLE = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom one</title><id>a1</id>
 <link href="https://y.example/one.torrent"/></entry></feed>"""
+
+
+class ProxyIsHonouredTests(unittest.TestCase):
+    """RSS polling and .torrent fetching use the proxy chosen in the options panel instead of connecting directly."""
+
+    def setUp(self):
+        from core import netpolicy
+        self.netpolicy = netpolicy
+        self.addCleanup(netpolicy.set_default_proxy, "")
+
+    def opener_used(self, call):
+        import urllib.request
+        seen = {}
+
+        def fake_open(opener, request, *args, **kwargs):
+            seen["proxies"] = [h.proxies for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            raise OSError("stop here")
+
+        with unittest.mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
+            try:
+                call()
+            except Exception:  # noqa: BLE001
+                pass
+        return seen.get("proxies")
+
+    def test_feed_requests_go_through_the_proxy(self):
+        from core import rss
+        self.netpolicy.set_default_proxy("http://127.0.0.1:9")
+        self.assertEqual(self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss")),
+                         [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
+
+    def test_torrent_file_requests_go_through_the_proxy(self):
+        self.netpolicy.set_default_proxy("http://127.0.0.1:9")
+        engine = T.TorrentEngine.__new__(T.TorrentEngine)
+        self.assertEqual(self.opener_used(lambda: engine._fetch_torrent("https://t.example/a.torrent")),
+                         [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
+
+    def test_no_proxy_means_no_proxy_handler(self):
+        from core import rss
+        self.netpolicy.set_default_proxy("")
+        used = self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss"))
+        self.assertNotIn({"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}, used)    # only the system's own
 
 
 class RssCoreTests(unittest.TestCase):

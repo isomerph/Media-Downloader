@@ -727,8 +727,8 @@ class TorrentEngine:
 
     def _fetch_torrent(self, url: str) -> bytes:
         try:
-            from core.utils import NetworkPolicy
-            opener = NetworkPolicy.from_options({}).opener()
+            from core.netpolicy import NetworkPolicy, default_proxy
+            opener = NetworkPolicy.from_options({"proxy": default_proxy()}).opener()
         except Exception:  # noqa: BLE001 - fall back to the plain opener
             opener = urllib.request.build_opener()
         try:

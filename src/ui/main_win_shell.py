@@ -260,6 +260,8 @@ class ShellMixin:
         self.queue_manager.set_speed_limit_provider(self._current_speed_limit)
         # Several proxies in the proxy box are used in turn (core.proxy_pool); keep the queue's pool in step with it.
         self.options_panel.proxy_edit.textChanged.connect(self._sync_proxy_pool)
+        self.options_panel.proxy_edit.textChanged.connect(self._publish_default_proxy)
+        self._publish_default_proxy()
         self._sync_proxy_pool()
         # Phase 5 item 8: separate handler for queue-complete so it can
         # start the countdown / execute the configured action without
@@ -516,6 +518,11 @@ class ShellMixin:
         width = min(DEFAULT_WINDOW_SIZE[0], int(available.width() * 0.9))
         height = min(DEFAULT_WINDOW_SIZE[1], int(available.height() * 0.9))
         return max(width, MIN_WINDOW_SIZE[0]), max(height, MIN_WINDOW_SIZE[1])
+
+    def _publish_default_proxy(self, *_args) -> None:
+        """Let RSS polling and .torrent fetching use the proxy typed in the options panel."""
+        from core.netpolicy import set_default_proxy
+        set_default_proxy(self.options_panel.proxy())
 
     def _sync_proxy_pool(self, *_args) -> None:
         """Build the proxy pool from the proxy box: two or more usable proxies make a pool, otherwise none."""

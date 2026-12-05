@@ -131,6 +131,20 @@ def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
 _non_negative_int = non_negative_int   # shared helper in core/safe.py
 
 
+_default_proxy = ""
+
+
+def set_default_proxy(proxy: str) -> None:
+    """The proxy chosen in the options panel, for code that has no job options of its own (RSS polling, fetching a
+    ``.torrent`` address). Without it those requests would leave the computer directly while a proxy is set."""
+    global _default_proxy
+    _default_proxy = str(proxy or "").strip()
+
+
+def default_proxy() -> str:
+    return _default_proxy
+
+
 @dataclass(frozen=True)
 class NetworkPolicy:
     """Proxy, extra headers, speed limit and per-host cap for one job, read once from its options.
