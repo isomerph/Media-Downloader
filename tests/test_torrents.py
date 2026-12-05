@@ -46,6 +46,21 @@ LOCAL = dict(dht=False, lsd=False, upnp=False, natpmp=False, use_ipv6=False, net
              listen_port=0, resume_save_seconds=10)
 
 
+def read_when_flushed(path, expected, timeout=10.0):
+    """Read a downloaded file, waiting for the disk cache to catch up (Windows maps files into memory)."""
+    deadline = time.time() + timeout
+    data = b""
+    while time.time() < deadline:
+        try:
+            data = Path(path).read_bytes()
+        except OSError:
+            data = b""
+        if data == expected:
+            break
+        time.sleep(0.2)
+    return data
+
+
 def wait_for(engine_list, ident, states, timeout=30.0, engine=None):
     deadline = time.time() + timeout
     row = {}
@@ -314,7 +329,7 @@ class EngineTests(unittest.TestCase):
         leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
         row = wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
         self.assertEqual(row["progress"], 100.0)
-        got = (self.tmp / "dl" / "share" / "a.bin").read_bytes()
+        got = read_when_flushed(self.tmp / "dl" / "share" / "a.bin", self.payload)
         self.assertEqual(hashlib.sha256(got).hexdigest(), hashlib.sha256(self.payload).hexdigest())
         self.assertTrue(any(e["type"] == "finished" for e in leech.events()))
 
@@ -440,14 +455,14 @@ class EngineTests(unittest.TestCase):
         leech.finish_file_choice(ident, {skip: 0})
         row = wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
         self.assertFalse(row["awaiting_files"])
-        self.assertEqual(next((self.tmp / "dl").rglob("a.bin")).read_bytes(), self.payload)
+        self.assertEqual(read_when_flushed(next((self.tmp / "dl").rglob("a.bin")), self.payload), self.payload)
         after = {f["index"]: f for f in leech.detail(ident)["files"]}
         self.assertEqual(after[skip]["priority_name"], "skip")          # the other file stays unwanted
 
     def test_skip_patterns_leave_out_matching_files_but_never_all(self):
         e = self.engine("skip", skip_patterns="B.*\n*.nope")
         ident = e.add(str(self.torrent), str(self.tmp / "dl"), paused=True)
-        files = {f["path"].split("/")[-1]: f for f in e.detail(ident)["files"]}
+        files = {f["path"].replace("\\", "/").split("/")[-1]: f for f in e.detail(ident)["files"]}
         self.assertEqual((files["a.bin"]["priority_name"], files["b.bin"]["priority_name"]), ("normal", "skip"))
         every = self.engine("skipall", skip_patterns="*.bin")
         ident = every.add(str(self.torrent), str(self.tmp / "dl2"), paused=True)
@@ -982,7 +997,7 @@ class PageTests(unittest.TestCase):
             self.page.refresh()
             QApplication.processEvents()
         self.assertEqual(len(shown["files"]), 2)
-        files = {f["path"].split("/")[-1]: f for f in engine.detail(ident)["files"]}
+        files = {f["path"].replace("\\", "/").split("/")[-1]: f for f in engine.detail(ident)["files"]}
         self.assertEqual(files["two.bin"]["priority_name"], "skip")
         self.assertEqual(files["one.bin"]["priority_name"], "normal")
         self.assertNotIn("await_files", engine._meta[ident])
@@ -1035,7 +1050,7 @@ class PageTests(unittest.TestCase):
             self.page._choose_files()
         self.assertEqual(len(seen["checked"]), 2)
         self.assertEqual(seen["folder_size"], "390.6 KB")                 # the folder row adds up its files
-        files = {f["path"].split("/")[-1]: f for f in self.page.engine().detail(ident)["files"]}
+        files = {f["path"].replace("\\", "/").split("/")[-1]: f for f in self.page.engine().detail(ident)["files"]}
         self.assertEqual(files["two.bin"]["priority_name"], "skip")
 
     def test_add_dialog_remembers_its_ticks(self):
