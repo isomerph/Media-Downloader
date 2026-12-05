@@ -565,3 +565,16 @@ class LastRoundTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkPathOpenerTests(unittest.TestCase):
+    def test_openers_ignore_network_paths(self):
+        from unittest.mock import patch
+        from core import utils
+        with patch.object(utils.subprocess, "run") as run, patch.object(utils, "_open_with_default_handler") as opener:
+            for bad in ("\\\\server\\share\\a.mp4", "//server/share/a.mp4", "smb://h/a.mp4", "http://x/a.mp4"):
+                utils.reveal_file(bad)
+                utils.open_file(bad)
+                utils.open_folder(bad)
+        run.assert_not_called()
+        opener.assert_not_called()

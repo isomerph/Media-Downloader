@@ -703,6 +703,11 @@ def clean_error_text(text: str) -> str:
     return _ANSI_RE.sub("", text).strip()
 
 
+def _is_network_path(path: str) -> bool:
+    """UNC shares, URLs and device paths: opening one would contact a server somebody else chose."""
+    return "\x00" in path or "://" in path or path.startswith(("\\\\", "//"))
+
+
 def reveal_file(path: str) -> None:
     """Show a file in the OS's file manager, without executing it.
 
@@ -719,7 +724,7 @@ def reveal_file(path: str) -> None:
     On Linux: `xdg-open <containing folder>` (no standard "select"
     verb across file managers)."""
     path = (path or "").strip()
-    if not path:
+    if not path or _is_network_path(path):
         return
     target = os.path.abspath(path)
     if os.path.isfile(target):
@@ -784,7 +789,7 @@ def open_file(path: str) -> None:
     from core.base import SAFE_TO_OPEN_EXTENSIONS
 
     path = (path or "").strip()
-    if not path or not os.path.isfile(path):
+    if not path or _is_network_path(path) or not os.path.isfile(path):
         return
     extension = os.path.splitext(path)[1].lower()
     if extension not in SAFE_TO_OPEN_EXTENSIONS:
@@ -802,7 +807,7 @@ def open_folder(path: str) -> None:
     a file. This now delegates to reveal_file for file paths, and only
     opens the path directly when it's a folder."""
     path = (path or "").strip()
-    if not path:
+    if not path or _is_network_path(path):
         return
     if os.path.isfile(path):
         reveal_file(path)

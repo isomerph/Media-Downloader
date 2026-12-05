@@ -48,14 +48,21 @@ def _dpapi(data: bytes, protect: bool) -> Optional[bytes]:
 
         source = Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
         out = Blob()
-        func = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        func = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+        func.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                         ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+        func.restype = wintypes.BOOL
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
         ok = func(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(out))
         if not ok:
             return None
         try:
             return ctypes.string_at(out.pbData, out.cbData)
         finally:
-            ctypes.windll.kernel32.LocalFree(out.pbData)
+            kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
     except Exception:  # noqa: BLE001
         return None
 
