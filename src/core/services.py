@@ -1268,6 +1268,8 @@ class DirectDownloader:
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        if final.exists() and not self.overwrite:     # another download took this name while this one was running
+            final = unique_path(final)
         os.replace(part, final)
         state_path.unlink(missing_ok=True)
         self._report("done", started, probe.size or size)

@@ -201,6 +201,23 @@ class EngineTests(Base):
         self.assertGreaterEqual(s.max_parallel, 2)
         self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
 
+    def test_a_name_taken_while_downloading_is_not_overwritten(self):
+        s = self.serve()
+        downloader = self.dl(s, connections=1)
+        original = downloader._run_segments
+        rival = {}
+
+        def rival_appears(part, state_path, probe):
+            original(part, state_path, probe)
+            rival["path"] = part.with_name(part.name[: -len(dd.PART_SUFFIX)])
+            rival["path"].write_bytes(b"someone else's file")        # a second download finished first
+
+        downloader._run_segments = rival_appears
+        result = downloader.run()
+        self.assertEqual(result.path.read_bytes(), DATA)
+        self.assertEqual(rival["path"].read_bytes(), b"someone else's file")
+        self.assertNotEqual(result.path, rival["path"])
+
     def test_work_stealing_keeps_connections_busy(self):
         s = self.serve(slow_first=0.01)                 # the first quarter crawls; the others finish and must help
         peak = []

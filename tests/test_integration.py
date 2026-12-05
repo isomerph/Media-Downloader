@@ -958,6 +958,17 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(len(files), 1, files)
         self.assertEqual(files[0].read_bytes(), DATA)
 
+    def test_shutdown_stops_the_manager_and_the_scheduler(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        core = HeadlessCore({"folder": str(tmp)})
+        calls = []
+        core.manager.shutdown = lambda *a, **k: calls.append("manager") or True
+        original_stop = core.scheduler.stop
+        core.scheduler.stop = lambda: calls.append("scheduler") or original_stop()
+        core.shutdown()
+        self.assertEqual(calls, ["manager", "scheduler"])
+
     def _download_with_hash(self, expected):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
