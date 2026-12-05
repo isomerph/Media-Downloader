@@ -16,6 +16,7 @@ DENIED_FLAGS = {
     "--plugin-dirs": "loads plugins",
     "--alias": "defines new flags",
     "--netrc-cmd": "runs a program to get a password",
+    "--netrc-location": "reads credentials from another file",
     "--downloader": "runs another program to download",
     "--external-downloader": "runs another program to download",
     "--downloader-args": "passes arguments to another download program",
@@ -57,7 +58,7 @@ PROTECTED_KEYS = {
     "load_info_filename", "batchfile", "listformats", "dump_single_json", "forcejson",
     "forceurl", "forceprint", "print_to_file", "exec_cmd", "update_self", "plugin_dirs",
     "ignoreerrors", "color", "noplaylist", "playlist_items",
-    "netrc_cmd", "external_downloader", "external_downloader_args", "write_pages", "dump_intermediate_pages",
+    "netrc_cmd", "netrc_location", "external_downloader", "external_downloader_args", "write_pages", "dump_intermediate_pages",
     "cachedir",
 }
 # Keys a power user is allowed to replace outright.

@@ -441,7 +441,7 @@ class SecondRoundTests(unittest.TestCase):
 class MediaOptionTests(unittest.TestCase):
     def test_abbreviated_and_exec_flags_are_denied(self):
         from core import media
-        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x",
+        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x", "--netrc-location /x",
                      "--downloader x", "--external-downloader x", "--write-pages", "--cache-dir /tmp"):
             result = media.parse(flag)
             self.assertTrue(result.errors, flag)
