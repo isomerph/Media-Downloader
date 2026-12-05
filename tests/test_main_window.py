@@ -1,6 +1,7 @@
 """Main window behaviour: settings import, banners, link checks, countdown, shutdown, private mode and quality presets."""
 
 import os
+import time
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -196,6 +197,106 @@ class SecondLaunchTests(unittest.TestCase):
     def test_different_data_folders_use_different_sockets(self):
         import instance
         self.assertNotEqual(instance.socket_name("a"), instance.socket_name("b"))
+
+
+class ApiHonoursUrlRulesTests(unittest.TestCase):
+    """Addresses sent through the local API / MCP obey the same allow and block rules as pasted ones."""
+
+    def make_backend(self, allowed):
+        from unittest.mock import MagicMock
+
+        from tools import WindowBackend
+        window = MagicMock()
+        window._url_allowed.side_effect = lambda url: url in allowed
+        window.options_panel.current_settings_dict.return_value = {}
+        window.settings = {}
+        return WindowBackend(window), window
+
+    def test_a_blocked_address_is_refused(self):
+        from core.integration import ApiError
+        backend, _window = self.make_backend(allowed=set())
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ApiError) as caught:
+                backend.add_urls(["https://blocked.test/a.mp4"], tmp)
+        self.assertEqual(caught.exception.status, 403)
+
+    def test_only_the_allowed_addresses_are_queued(self):
+        backend, window = self.make_backend(allowed={"https://ok.test/a.mp4"})
+        queued = []
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("core.queue_manager.build_download_job", side_effect=lambda panel, target, base, retry, url, src: queued.append(url) or unittest.mock.MagicMock(enqueue_with=lambda m, auto_start: "id-" + url)), \
+             patch("core.queue_manager.apply_api_extras"):
+            ids = backend.add_urls(["https://ok.test/a.mp4", "https://blocked.test/b.mp4"], tmp)
+        self.assertEqual(queued, ["https://ok.test/a.mp4"])
+        self.assertEqual(ids, ["id-https://ok.test/a.mp4"])
+
+
+class MainWindowLayoutTests(unittest.TestCase):
+    """The window can be snapped to half a screen: nothing forces a wide minimum or a horizontal scrollbar."""
+
+    @classmethod
+    def setUpClass(cls):
+        import kit as surfaces
+        from kit import ButtonEffects
+        ButtonEffects.install(app)
+        surfaces.install_menu_style(app)
+        import main
+        cls.patchers = [
+            patch("lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.queue_manager.save_queue_state", return_value=True),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._force_exit = True
+        for p in cls.patchers:
+            p.stop()
+        cls.win.close()
+
+    def test_the_window_may_be_narrower_than_half_a_laptop_screen(self):
+        self.assertLessEqual(self.win.minimumWidth(), 700)
+        self.assertLessEqual(self.win.minimumHeight(), 520)
+
+    def test_advanced_mode_wraps_instead_of_needing_a_wide_page(self):
+        from PySide6.QtWidgets import QScrollArea
+        self.win._show_page("download")
+        self.win._on_ui_level_changed("advanced")
+        app.processEvents()
+        page = self.win.pages.widget(0)
+        area = page.findChildren(QScrollArea)[0]
+        self.assertLessEqual(area.widget().minimumSizeHint().width(), 420)
+        self.assertFalse(area.horizontalScrollBar().isVisible())
+
+    def test_navigation_collapses_to_icons_and_the_choice_is_remembered(self):
+        win = self.win
+        win.settings.pop("nav_collapsed", None)
+        win._nav_user_choice = None
+        win._set_nav_collapsed(False)
+        self.assertEqual(win._sidebar.width() or win._sidebar.maximumWidth(), win.NAV_WIDE)
+        win.nav_toggle_btn.click()
+        self.assertTrue(win._nav_collapsed)
+        self.assertEqual(win._sidebar.maximumWidth(), win.NAV_NARROW)
+        self.assertTrue(win.settings["nav_collapsed"])
+        win._auto_collapse_nav(2000)               # the user chose: the width no longer decides
+        self.assertTrue(win._nav_collapsed)
+        win.nav_toggle_btn.click()
+        self.assertFalse(win._nav_collapsed)
+        self.assertEqual(win._sidebar.maximumWidth(), win.NAV_WIDE)
+
+    def test_a_narrow_window_collapses_the_navigation_until_the_user_chooses(self):
+        win = self.win
+        win._nav_user_choice = None
+        win._set_nav_collapsed(False)
+        win._auto_collapse_nav(700)
+        self.assertTrue(win._nav_collapsed)
+        win._auto_collapse_nav(1300)
+        self.assertFalse(win._nav_collapsed)
 
 
 class MainWindowBaseFolderTests(unittest.TestCase):
@@ -423,6 +524,10 @@ class SettingsImportWindowTests(unittest.TestCase):
         self.assertNotIn(str(bad), self.win._watch_folder_seen)
         bad.rmdir()
         bad.write_text("https://example.com/watch?v=1\n")
+        self.win._poll_watch_folder()
+        self.assertNotIn(str(bad), self.win._watch_folder_seen)      # written a moment ago: not settled yet
+        old = time.time() - 60
+        os.utime(bad, (old, old))
         self.win._poll_watch_folder()
         self.assertIn(str(bad), self.win._watch_folder_seen)
         self.win.watch_folder_edit.setText("")

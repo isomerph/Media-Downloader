@@ -804,7 +804,7 @@ def _run_tag_only(input_path: str, output_path: str,
         }
     # If the destination is a different path, byte-copy first so the
     # tag write modifies the destination, not the source.
-    if str(input_p.resolve()) != str(output_p.resolve()):
+    if os.path.normcase(str(input_p.resolve())) != os.path.normcase(str(output_p.resolve())):
         try:
             shutil.copy2(str(input_p), str(output_p))
         except OSError as e:

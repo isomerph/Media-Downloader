@@ -83,6 +83,27 @@ class HostLimiter:
 HOST_LIMITER = HostLimiter()
 
 
+def _host_is_internal(host: str) -> bool:
+    """True when ``host`` is, or resolves to, a loopback, private, link-local or otherwise non-public address."""
+    import ipaddress
+    import socket
+    if not host:
+        return False
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = [ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(host, None)]
+        except (OSError, ValueError):
+            return False
+    for address in addresses:
+        address = getattr(address, "ipv4_mapped", None) or address
+        if address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified \
+                or address.is_multicast or address.is_reserved:
+            return True
+    return False
+
+
 def _make_redirect_handler():
 
     class SameHostCredentialsRedirect(urllib.request.HTTPRedirectHandler):
@@ -92,6 +113,11 @@ def _make_redirect_handler():
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             new = super().redirect_request(req, fp, code, msg, headers, newurl)
             origin, target = urlparse(req.full_url), urlparse(newurl)
+            # A public server may not bounce a download onto the user's own machine or network (SSRF); a link the
+            # user typed that already points inside the network is still fine.
+            if target.hostname != origin.hostname and not _host_is_internal(origin.hostname or "") \
+                    and _host_is_internal(target.hostname or ""):
+                raise urllib.error.URLError(f"refused a redirect to an internal address ({target.hostname})")
             if new is not None and (target.netloc.lower() != origin.netloc.lower()
                                     or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")):
                 for name in list(new.headers):
@@ -129,6 +155,20 @@ def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
 
 
 _non_negative_int = non_negative_int   # shared helper in core/safe.py
+
+
+_default_proxy = ""
+
+
+def set_default_proxy(proxy: str) -> None:
+    """The proxy chosen in the options panel, for code that has no job options of its own (RSS polling, fetching a
+    ``.torrent`` address). Without it those requests would leave the computer directly while a proxy is set."""
+    global _default_proxy
+    _default_proxy = str(proxy or "").strip()
+
+
+def default_proxy() -> str:
+    return _default_proxy
 
 
 @dataclass(frozen=True)

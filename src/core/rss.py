@@ -133,8 +133,8 @@ def fetch_feed(url: str) -> bytes:
     if not re.match(r"https?://", url or "", re.I):
         raise FeedError("A feed address must start with http:// or https://")
     try:
-        from core.utils import NetworkPolicy
-        opener = NetworkPolicy.from_options({}).opener()
+        from core.netpolicy import NetworkPolicy, default_proxy
+        opener = NetworkPolicy.from_options({"proxy": default_proxy()}).opener()
     except Exception:  # noqa: BLE001
         opener = urllib.request.build_opener()
     try:

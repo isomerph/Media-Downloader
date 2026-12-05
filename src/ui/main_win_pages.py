@@ -4,8 +4,9 @@ Split out of main.py so no single file holds the whole window."""
 
 from pathlib import Path
 from panels import SimpleFormatPicker, make_level_switch
+from kit import FlowLayout
 from core import media as raw_options
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSize
 from PySide6.QtWidgets import (
     QApplication,
     QWidget,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 from PySide6.QtGui import (
-    QAction, QIcon, QShortcut, QKeySequence,
+    QAction, QIcon, QShortcut, QKeySequence, QTransform,
 )
 
 from core.base import repair_lazy_imports
@@ -50,6 +51,19 @@ from core.base import tr
 from main_parts import _NAV_ITEMS
 
 from main_support import (_muted)
+
+
+class _NavAutoCollapse(QObject):
+    """Watches the main window's size so the navigation rail can collapse itself in a narrow window."""
+
+    def __init__(self, window) -> None:
+        super().__init__(window)
+        self._window = window
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Resize and obj is self._window:
+            self._window._auto_collapse_nav(event.size().width())
+        return False
 
 
 class PagesMixin:
@@ -206,21 +220,34 @@ class PagesMixin:
     def _build_sidebar(self) -> QWidget:
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(200)
+        self._sidebar = sidebar
         v = QVBoxLayout(sidebar)
         v.setContentsMargins(10, 16, 10, 12)
         v.setSpacing(4)
 
-        brand = QLabel(APP_NAME)
-        brand.setProperty("role", "title")
-        brand.setWordWrap(True)
-        v.addWidget(brand)
+        # The collapse button sits above the brand name; collapsed, the rail shows only icons.
+        self.nav_toggle_btn = QToolButton()
+        self.nav_toggle_btn.setObjectName("navToggle")
+        self.nav_toggle_btn.setAutoRaise(True)
+        self.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.nav_toggle_btn.setIconSize(QSize(18, 18))
+        self.nav_toggle_btn.setFixedSize(36, 36)
+        self.nav_toggle_btn.setStyleSheet("QToolButton#navToggle { border: none; background: transparent; border-radius: 18px; padding: 0; min-width: 0; min-height: 0; }"
+                                          "QToolButton#navToggle:hover { background: rgba(127, 127, 127, 40); }")
+        self.nav_toggle_btn.clicked.connect(lambda: self._set_nav_collapsed(not self._nav_collapsed, remember=True))
+        v.addWidget(self.nav_toggle_btn, 0, Qt.AlignLeft)
+
+        self._nav_brand = QLabel(APP_NAME)
+        self._nav_brand.setProperty("role", "title")
+        self._nav_brand.setWordWrap(True)
+        v.addWidget(self._nav_brand)
         v.addSpacing(10)
 
         self.nav_list = NavRailList()
         self.nav_list.setObjectName("navList")
         self.nav_list.setFrameShape(QListWidget.NoFrame)
         self.nav_list.setIconSize(QSize(18, 18))
+        self.nav_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self._nav_delegate = NavRailDelegate(self.nav_list)
         self.nav_list.setItemDelegate(self._nav_delegate)
@@ -228,6 +255,7 @@ class PagesMixin:
         self._nav_rows = {}
         for row, (name, icon_name, label) in enumerate(_NAV_ITEMS):
             item = QListWidgetItem(tr(label, "MainWindow"))
+            item.setToolTip(tr(label, "MainWindow"))                # the only label left when the rail is collapsed
             item.setData(Qt.UserRole, name)
             item.setData(Qt.UserRole + 1, icon_name)
             self.nav_list.addItem(item)
@@ -235,10 +263,45 @@ class PagesMixin:
 
         v.addWidget(self.nav_list, 1)
 
+        self._nav_collapsed = False
+        self._nav_user_choice = self.settings.get("nav_collapsed")      # True / False once the user picked, else automatic
+        self.installEventFilter(_NavAutoCollapse(self))
+        self._set_nav_collapsed(bool(self._nav_user_choice), remember=False)
+
         self._refresh_nav_icons()
         ui_kit.theme_changed().connect(self._refresh_nav_icons)
         ui_kit.theme_changed().connect(self._refresh_tool_card_icons)
         return sidebar
+
+    NAV_WIDE, NAV_NARROW, NAV_AUTO_COLLAPSE_BELOW = 200, 68, 900
+
+    def _set_nav_collapsed(self, collapsed: bool, remember: bool = False) -> None:
+        """Show the navigation rail as icons only (or with names). ``remember`` keeps the user's own choice."""
+        self._nav_collapsed = bool(collapsed)
+        if remember:
+            self._nav_user_choice = self._nav_collapsed
+            self.settings["nav_collapsed"] = self._nav_collapsed
+        self._sidebar.setFixedWidth(self.NAV_NARROW if collapsed else self.NAV_WIDE)
+        self._nav_brand.setVisible(not collapsed)
+        self.nav_list.setProperty("collapsed", self._nav_collapsed)
+        self.nav_list.viewport().update()
+        tip = tr("Show the navigation names", "MainWindow") if collapsed else tr("Collapse the navigation to icons", "MainWindow")
+        self.nav_toggle_btn.setToolTip(tip)
+        self.nav_toggle_btn.setAccessibleName(tip)
+        self._refresh_nav_toggle_icon()
+
+    def _refresh_nav_toggle_icon(self) -> None:
+        pixmap = icons.pixmap("chevron-right", ui_kit.palette()["muted"], 18, 2)
+        if not self._nav_collapsed:
+            pixmap = pixmap.transformed(QTransform().scale(-1, 1))     # points left: collapse
+        self.nav_toggle_btn.setIcon(QIcon(pixmap))
+
+    def _auto_collapse_nav(self, width: int) -> None:
+        """Follow the window width until the user has chosen: a narrow window gets the icon-only rail."""
+        if self._nav_user_choice is None:
+            narrow = width < self.NAV_AUTO_COLLAPSE_BELOW
+            if narrow != self._nav_collapsed:
+                self._set_nav_collapsed(narrow, remember=False)
 
     def _add_torrent_history(self, entry: dict) -> None:
         """A finished torrent goes to History once (same name and folder is not added twice)."""
@@ -272,6 +335,8 @@ class PagesMixin:
             )
             item.setIcon(icon)
         self._nav_delegate.set_colors(palette["accent"], palette["accent_fg"])
+        if hasattr(self, "nav_toggle_btn"):
+            self._refresh_nav_toggle_icon()
         self.nav_list.viewport().update()
 
     def _refresh_tool_card_icons(self, *_args) -> None:
@@ -422,7 +487,7 @@ class PagesMixin:
 
         layout.addWidget(self._build_url_box())
 
-        choice_row = QHBoxLayout()
+        choice_row = FlowLayout(h_spacing=8, v_spacing=6)    # wraps instead of forcing a horizontal scrollbar
         self._download_as_label = QLabel(tr("Download as", "MainWindow"))
         choice_row.addWidget(self._download_as_label)
         self.media_type_combo = QComboBox()
@@ -434,7 +499,6 @@ class PagesMixin:
         )
         choice_row.addWidget(self.media_type_combo)
 
-        choice_row.addSpacing(12)
         self._profile_label = QLabel(tr("Profile", "MainWindow"))
         choice_row.addWidget(self._profile_label)
         self.download_preset_combo = QComboBox()
@@ -446,7 +510,9 @@ class PagesMixin:
         self.download_preset_combo.setAccessibleName(
             tr("Download profile", "MainWindow"),
         )
-        choice_row.addWidget(self.download_preset_combo, 1)
+        self.download_preset_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.download_preset_combo.setMinimumContentsLength(18)
+        choice_row.addWidget(self.download_preset_combo)
         save_profile_btn = QPushButton(tr("Save profile...", "MainWindow"))
         save_profile_btn.setProperty("variant", "text")
         save_profile_btn.clicked.connect(self._save_download_profile)
@@ -469,7 +535,6 @@ class PagesMixin:
         self.set_site_default_btn.clicked.connect(self._set_site_default_for_selected)
         self.set_site_default_btn.setVisible(False)
         choice_row.addWidget(self.set_site_default_btn)
-        choice_row.addStretch(1)
         self.level_switch = make_level_switch(self.settings.get("ui_level"))
         self.level_switch.valueChanged.connect(self._on_ui_level_changed)
         choice_row.addWidget(self.level_switch)
@@ -486,9 +551,9 @@ class PagesMixin:
         layout.addWidget(self._link_cards_frame)
 
         # ---- Phase 3: shared format controls -----------------------
-        format_row = QHBoxLayout()
+        format_row = FlowLayout(h_spacing=8, v_spacing=6)
         self._format_summary_label = _muted(tr("Add a link to choose its format", "MainWindow"))
-        format_row.addWidget(self._format_summary_label, 1)
+        format_row.addWidget(self._format_summary_label)
         self.apply_to_all_btn = QPushButton(tr("Apply to all", "MainWindow"))
         self.apply_to_all_btn.setProperty("variant", "text")
         self.apply_to_all_btn.setVisible(False)

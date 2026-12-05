@@ -35,6 +35,18 @@ loosely: practical releases use date-based versions in the pattern
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.
 
+### Fixed
+
+- **The window could not be snapped to half a screen, and Advanced mode needed a horizontal scrollbar.** The minimum window size is now 640 x 480, and the rows on the Download, Queue and History pages wrap to a new line when space runs out.
+
+- **Torrent details panel snapped fully open or shut when dragged.** The divider now drags smoothly and stops at a usable size.
+- **A finished torrent announced itself again on every launch** (notification and History). libtorrent reports a completed torrent as finished each time it is loaded; the app now only announces a finish that happens in the current session.
+- **Windows app showed no icon in the title bar, taskbar or Task Manager's expanded view.** The packaged app looked for its icon (and bundled fonts) next to the .exe instead of inside its `_internal` folder.
+
+### Added
+
+- **Collapsible navigation.** A button above the app name folds the left rail down to icons (hover for the name). A narrow window collapses it by itself until you choose; your choice is remembered.
+
 ### Tests
 
 - **Fixed: new torrents listed their files in directory order,** which differs between machines. Files are now in name order. The test suite runs one file per process and retries a failed file once, and the Windows torrent tests handle backslash paths.
@@ -922,6 +934,13 @@ persisted file mean "no override" rather than "unlimited".
 - Unused `SCHEDULE_RULES_PATH` constant.
 
 ## 🔒 Security
+
+- **External review fixes:** folder-picker and integration paths refuse UNC, device and sensitive folders;
+  Basic-auth logins are only sent over https (or to local hosts); archive extraction caps member count and
+  size; the local API honours URL rules; `--netrc-location` is denied in raw options; file openers refuse
+  network paths; Windows password encryption calls have typed prototypes; `.bat`/`.cmd` post-download
+  commands refuse file names containing shell characters; a public server can no longer redirect a direct
+  download onto an internal address.
 
 - **Settings import asks before keeping a webhook URL**, in addition to the
   existing prompt for `post_download_command`. A hand-made settings file

@@ -81,11 +81,18 @@ def parse_metalink(data) -> List[MetalinkFile]:
         raw = raw.decode("utf-8-sig").encode("utf-8")
     except UnicodeDecodeError:
         raise MetalinkError("The Metalink file must be UTF-8 text.") from None
-    if b"<!doctype" in raw[:65536].lower() or b"<!entity" in raw.lower():
+    from xml.parsers import expat
+
+    def refuse(*_args):
         raise MetalinkError("The Metalink file uses features that are not allowed.")
+    # The parser itself reports DOCTYPE and entity declarations, so no spelling can hide them from a text search.
+    scan = expat.ParserCreate()
+    scan.EntityDeclHandler = refuse
+    scan.StartDoctypeDeclHandler = refuse
     try:
+        scan.Parse(raw, True)
         root = ET.fromstring(raw)
-    except ET.ParseError as exc:
+    except (ET.ParseError, expat.ExpatError) as exc:
         raise MetalinkError(f"Not a valid Metalink file: {exc}") from exc
     if _local(root.tag) != "metalink":
         raise MetalinkError("Not a Metalink file.")

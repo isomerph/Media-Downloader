@@ -64,7 +64,6 @@ from kit import _animate, ChipGroup, CountUpLabel, ExpressiveDialog, Segmented, 
 from pathlib import Path
 from shiboken6 import isValid as _alive
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from unittest.mock import patch
 from core import base as _core_i18n, base as dc, services as core_workers
 from core.base import __version__, API_TOKEN_PATH, load_stats, Scheduler, THEMES, tr
 from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
@@ -4129,6 +4128,8 @@ class QueueManagerAdapter(QObject):
     webhook_event = Signal(str, str, bool)
     storage_warning = Signal(str, int)
     history_entry = Signal(dict)
+    file_relocated = Signal(str, str)
+    duplicate_skipped = Signal(str, str)
 
     def __init__(self, manager: QueueManager, parent=None) -> None:
         super().__init__(parent)
@@ -4139,7 +4140,7 @@ class QueueManagerAdapter(QObject):
             "queue_reordered", "log", "summary_changed",
             "overall_progress_changed", "queue_paused_changed",
             "notify", "queue_complete", "webhook_event",
-            "storage_warning", "history_entry",
+            "storage_warning", "history_entry", "file_relocated", "duplicate_skipped",
         ):
             getattr(manager, name).connect(
                 getattr(self, name).emit,
@@ -4236,7 +4237,12 @@ class WindowBackend(ApiBackend):
         target.mkdir(parents=True, exist_ok=True)
         base, retry = panel.current_outtmpl(), panel.retry_policy()
         ids = []
-        for url in urls:
+        # The same allow/block rules as pasting, the clipboard, the drop zone and the watch folder.
+        allowed = [url for url in urls if self.w._url_allowed(url)]
+        if urls and not allowed:
+            from core.integration import ApiError
+            raise ApiError(403, "Every address is blocked by your URL rules (Settings > Site rules).")
+        for url in allowed:
             job = build_download_job(panel, target, base, retry, url, "API")
             apply_api_extras(job, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors,
                              allow_duplicates=allow_duplicates, headers=headers)
@@ -4339,6 +4345,7 @@ def _parse_size(arg: str) -> tuple:
 
 
 def screenshot_main(argv) -> int:
+    from unittest.mock import patch          # developer command only: keep unittest out of normal launches
     # Only this developer command renders without a window; setting it at import time would make the real app headless.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = Path(argv[1])

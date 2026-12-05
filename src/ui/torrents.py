@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSizePolicy,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -129,7 +130,7 @@ class PieceMap(QWidget):
 
 SETTING_UI: Dict[str, tuple] = {
     "save_path": ("Downloads", "Default save folder", "Where new torrents are saved unless you pick another folder.", ""),
-    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Not used yet by the engine; kept so the choice is not lost.", ""),
+    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Files are kept here while a torrent downloads, then moved to the save folder. Empty: download straight into the save folder.", ""),
     "add_paused": ("Downloads", "Add new torrents paused", "", ""),
     "preallocate": ("Downloads", "Allocate full file sizes up front", "Reserves the disk space at the start instead of growing files as data arrives.", ""),
     "append_part_suffix": ("Downloads", "Add a suffix to unfinished files", "Not applied by this engine.", ""),
@@ -1131,6 +1132,15 @@ class TorrentsPage(QWidget):
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
+        # Dragging the divider resizes smoothly and stops at a usable size. Without these the details either snapped
+        # shut or jumped fully open, because a pane may collapse and the divider was a thin line that was hard to grab.
+        split.setChildrenCollapsible(False)
+        split.setOpaqueResize(True)
+        split.setHandleWidth(9)
+        split.setObjectName("torrentSplit")
+        self.table.setMinimumHeight(110)
+        self.tabs.setMinimumHeight(130)
+        self.tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         outer.addWidget(split, 1)
 
         self.status_label = QLabel("")

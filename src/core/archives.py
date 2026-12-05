@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 MAX_PASSWORDS = 20
+MAX_MEMBERS = 200_000                      # files in one archive; more is a bomb or a mistake
+DISK_MARGIN = 1 << 30                      # leave 1 GiB free after extracting
 
 _PART_RAR = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.rar$", re.I)
 _NUMBERED = re.compile(r"^(?P<base>.+\.(?:7z|zip|rar|tar|gz|bz2|xz))\.(?P<n>\d{3})$", re.I)
@@ -240,6 +242,27 @@ def _check_tree(target: Path) -> int:
     return count
 
 
+def _check_budget(target: Path, members: int, total_bytes: int) -> None:
+    """Refuse an archive that claims more files than ``MAX_MEMBERS`` or more bytes than the folder has room for.
+    Done from the archive's own listing, before anything is written, so a zip bomb never fills the disk."""
+    if members > MAX_MEMBERS:
+        raise ArchiveError(f"The archive holds {members:,} files, which is more than the {MAX_MEMBERS:,} allowed.")
+    try:
+        free = shutil.disk_usage(target).free
+    except OSError:
+        return
+    if total_bytes > max(0, free - DISK_MARGIN):
+        raise ArchiveError(f"The archive would unpack to {total_bytes / 1e9:.1f} GB but only {free / 1e9:.1f} GB "
+                           "is free here.")
+
+
+def _unsafe_member(name: str, root: Path) -> bool:
+    """True for an archive entry that is absolute, climbs out with '..', or names a drive."""
+    if not name or name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":"):
+        return True
+    return not (root / name).resolve().is_relative_to(root)
+
+
 def _extract_zip(path: Path, target: Path, password: str) -> int:
     import zipfile
     root = target.resolve()
@@ -247,6 +270,7 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
         for info in zf.infolist():
             if not (root / info.filename).resolve().is_relative_to(root):
                 raise ArchiveError(f"Unsafe path in archive: {info.filename}")
+        _check_budget(target, len(zf.infolist()), sum(i.file_size for i in zf.infolist()))
         if any(i.compress_type == 99 for i in zf.infolist()):        # 99 = WinZip AES
             raise _UseTool("This zip uses AES encryption.")
         encrypted = any(i.flag_bits & 0x1 for i in zf.infolist())
@@ -293,6 +317,12 @@ def _extract_py7zr(path: Path, target: Path, password: str) -> int:
         with py7zr.SevenZipFile(path, mode="r", password=password or None) as archive:
             if archive.needs_password() and not password:
                 raise NeedPassword("The archive needs a password.")
+            root = target.resolve()
+            members = archive.list()
+            for member in members:
+                if _unsafe_member(member.filename, root) or getattr(member, "is_symlink", False):
+                    raise ArchiveError(f"Unsafe entry in archive: {member.filename}")
+            _check_budget(target, len(members), sum(int(m.uncompressed or 0) for m in members))
             archive.extractall(path=target)
     except py7zr.exceptions.PasswordRequired as error:
         raise NeedPassword("The archive needs a password.") from error
@@ -345,13 +375,42 @@ def _classify_tool_failure(out: str) -> ArchiveError:
     return ArchiveError(f"The extractor failed: {tail[0].strip()[:200]}")
 
 
+def _precheck_listing(seven: str, first: Path, target: Path, password: str, abort_event) -> None:
+    """Read the member list with ``7z l -slt`` before anything is written: refuse unsafe names and an oversized
+    result. A listing that cannot be read (needs a password, unusual format) is left to the extractor."""
+    args = [seven, "l", "-slt", "-ba"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
+    try:
+        code, out = _run_tool(args, abort_event, timeout=300.0)
+    except ArchiveError:
+        return
+    if code not in (0, 1):
+        return
+    root = target.resolve()
+    count, total = 0, 0
+    for block in out.replace("\r", "").split("\n\n"):
+        fields = dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
+        name = fields.get("Path")
+        if not name:
+            continue
+        count += 1
+        if _unsafe_member(name.replace("\\", "/"), root):
+            raise ArchiveError(f"Unsafe entry in archive: {name}")
+        try:
+            total += int(fields.get("Size") or 0)
+        except ValueError:
+            pass
+    _check_budget(target, count, total)
+
+
 def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: Optional[str],
                   unrar: Optional[str]) -> int:
     if seven:
+        _precheck_listing(seven, first, target, password, abort_event)
         # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
         args = [seven, "x", "-y", "-bd", f"-o{target}"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
     elif unrar and first.suffix.lower() == ".rar":
-        args = [unrar, "x", "-y", "-idq", f"-p{password}" if password else "-p-", str(first), str(target) + os.sep]
+        args = [unrar, "x", "-y", "-idq", f"-p{password}" if password else "-p-", "--", str(first),
+                str(target) + os.sep]
     else:
         raise ArchiveError("No extractor is installed. Install 7-Zip (7-zip.org) to extract RAR and multi-part "
                            "archives.")

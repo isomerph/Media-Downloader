@@ -13,6 +13,7 @@ import re
 import secrets
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +39,22 @@ _PUBLIC_ITEM_KEYS = ("status", "title", "url", "folder", "website", "progress", 
                      "error", "priority", "queue", "file_path", "group_id")
 
 
+def _restrict_to_current_user(path: Path) -> None:
+    """Windows ignores the 0o600 mode, so remove the inherited permissions and keep only this user (best effort)."""
+    if sys.platform != "win32":
+        return
+    user = os.environ.get("USERNAME", "")
+    if not user:
+        return
+    try:
+        domain = os.environ.get("USERDOMAIN", "")
+        who = f"{domain}\\{user}" if domain else user
+        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{who}:(F)"],
+                       capture_output=True, timeout=15, check=False, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def load_or_create_token(path: Path) -> str:
     """Return the saved token, creating a new random one on first use."""
     try:
@@ -56,6 +73,7 @@ def load_or_create_token(path: Path) -> str:
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(token)
+        _restrict_to_current_user(Path(path))
     except OSError as exc:
         LOG.warning("Could not save the API token: %s", exc)
     return token
@@ -111,26 +129,42 @@ def clean_request_headers(raw: Any) -> Dict[str, str]:
 
 
 _STARTUP_PARTS = ("start menu", "programs", "startup")
+# Folders where a saved file can run code later or expose credentials; a client may not point a download at them.
+_SENSITIVE_PARTS = (".ssh", ".gnupg", ".aws", "autostart", "launchagents", "launchdaemons")
 
 
 def resolve_folder(folder: Optional[str], base: str = "") -> str:
-    """A save folder from a client, as an absolute path ('' = none given). A relative one is placed under ``base``
-    (default: the Downloads folder) instead of the app's working directory; the Windows Startup folder is refused,
-    because a file saved there runs at the next sign-in."""
+    """A save folder from a client, as an absolute path ('' = none given).
+
+    A relative one is placed under ``base`` (default: the Downloads folder) and may not climb out of it with ``..``.
+    Refused: network paths (``\\\\host\\share``, which make Windows send the sign-in hash to that host), device paths,
+    the Windows Startup folder, and a few folders where a saved file would run later or expose keys (``.ssh``,
+    ``.gnupg``, ``.aws``, autostart and launch-agent folders). Any other absolute folder is allowed."""
     text = (folder or "").strip()
     if not text:
         return ""
     if len(text) > 500 or any(ord(c) < 32 for c in text):
         raise ApiError(400, '"folder" is not a usable folder path')
+    if text.startswith(("\\\\", "//")):
+        raise ApiError(400, "Network and device paths cannot be used as a save folder")
     path = Path(text).expanduser()
-    if not path.is_absolute():
-        path = Path(base).expanduser() if base else Path.home() / "Downloads"
-        path = path / text
+    relative = not path.is_absolute()
+    base_dir = Path(base).expanduser() if base else Path.home() / "Downloads"
+    if relative:
+        path = base_dir / text
     resolved = os.path.normpath(str(path if path.is_absolute() else path.resolve()))
+    if resolved.startswith(("\\\\", "//")):
+        raise ApiError(400, "Network and device paths cannot be used as a save folder")
+    if relative:
+        root = os.path.normpath(str(base_dir if base_dir.is_absolute() else base_dir.resolve()))
+        if os.path.normcase(os.path.commonpath([os.path.normcase(resolved), os.path.normcase(root)])) != os.path.normcase(root):
+            raise ApiError(400, "A relative folder must stay inside the download folder")
     parts = [p.lower() for p in re.split(r"[\\/]+", resolved)]
     for i in range(len(parts) - 2):
         if tuple(parts[i:i + 3]) == _STARTUP_PARTS:
             raise ApiError(400, "Files cannot be saved to the Windows Startup folder")
+    if any(part in _SENSITIVE_PARTS for part in parts):
+        raise ApiError(400, "That folder is protected: a file saved there could run later or expose keys")
     return resolved
 
 
@@ -694,7 +728,10 @@ def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
     if name == "queue_status":
         return api.request("GET", "/status")
     if name == "queue_control":
-        return api.request("POST", f"/queue/{args.get('action', '')}")
+        action = str(args.get("action", ""))
+        if action not in ("pause", "resume", "cancel", "retry-failed"):
+            raise RuntimeError('"action" must be one of: pause, resume, cancel, retry-failed')
+        return api.request("POST", f"/queue/{action}")
     if name == "search_history":
         return api.request("GET", f"/history?q={quote(str(args.get('query', '')))}&limit={int(args.get('limit', 20))}")
     if name in ("get_download", "pause_download", "resume_download", "cancel_download", "retry_download", "remove_download"):

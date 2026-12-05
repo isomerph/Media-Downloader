@@ -173,6 +173,9 @@ def _direct_result(url: str, name: str, size, kind: Optional[str] = None) -> dic
 
 def _ftp_size(url: str, timeout: float = 8.0):
     """The size an FTP server reports for a file, or None (the download still works without it)."""
+    from core.netpolicy import default_proxy
+    if default_proxy():          # FTP cannot go through an HTTP/SOCKS proxy: do not reveal the address directly
+        return None
     try:
         from core.ftp import FtpDownloader
         downloader = FtpDownloader(url, ".", timeout=timeout, retries=0)
