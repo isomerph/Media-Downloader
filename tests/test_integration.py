@@ -1299,3 +1299,33 @@ class DuplicateApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import threading
+
+
+class StopWhileRequestInFlightTests(unittest.TestCase):
+    def test_stop_returns_even_if_a_handler_is_stuck(self):
+        """A request thread waiting on the GUI (GuiInvoker) must not make the server's stop() wait for it."""
+        import http.client
+        release = threading.Event()
+
+        class Stuck(Backend):
+            def add_urls(self, *args, **kwargs):
+                release.wait(30)
+                return []
+
+        server = ApiServer(ApiService(Stuck(), TOKEN), port=0)
+        server.start()
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+        self.addCleanup(conn.close)
+        self.addCleanup(release.set)
+        threading.Thread(target=lambda: conn.request(
+            "POST", "/v1/downloads", body=b'{"urls":["https://example.com/a"]}',
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}), daemon=True).start()
+        time.sleep(0.5)
+        done = threading.Event()
+        threading.Thread(target=lambda: (server.stop(), done.set()), daemon=True).start()
+        self.assertTrue(done.wait(5), "stop() blocked on an in-flight request")
+        release.set()
+        time.sleep(0.3)
