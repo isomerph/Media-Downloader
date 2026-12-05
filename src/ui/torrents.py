@@ -130,7 +130,7 @@ class PieceMap(QWidget):
 
 SETTING_UI: Dict[str, tuple] = {
     "save_path": ("Downloads", "Default save folder", "Where new torrents are saved unless you pick another folder.", ""),
-    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Not used yet by the engine; kept so the choice is not lost.", ""),
+    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Files are kept here while a torrent downloads, then moved to the save folder. Empty: download straight into the save folder.", ""),
     "add_paused": ("Downloads", "Add new torrents paused", "", ""),
     "preallocate": ("Downloads", "Allocate full file sizes up front", "Reserves the disk space at the start instead of growing files as data arrives.", ""),
     "append_part_suffix": ("Downloads", "Add a suffix to unfinished files", "Not applied by this engine.", ""),

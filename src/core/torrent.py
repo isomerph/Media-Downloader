@@ -605,8 +605,17 @@ class TorrentEngine:
                 problem = guards.space_problem(save, needed, guards.reserve_bytes(self.settings["min_free_space_mb"]))
                 if problem:
                     raise TorrentError(problem)
+            incomplete = ""
             if self.settings["incomplete_path"]:
-                Path(self.settings["incomplete_path"]).mkdir(parents=True, exist_ok=True)
+                # Files are written here while the torrent downloads and moved to ``save`` when it finishes.
+                folder = self._absolute(self.settings["incomplete_path"])
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    raise TorrentError(f"Cannot use the folder for incomplete torrents {folder}: {exc}")
+                if folder != save:
+                    incomplete = str(folder)
+                    params.save_path = incomplete
             params.storage_mode = (lt.storage_mode_t.storage_mode_allocate if self.settings["preallocate"]
                                    else lt.storage_mode_t.storage_mode_sparse)
             flags = params.flags | lt.torrent_flags.auto_managed
@@ -654,7 +663,7 @@ class TorrentEngine:
                 "label": label, "added_on": int(time.time()), "force_start": bool(force_start),
                 "ratio_limit": USE_GLOBAL, "seed_time_limit": USE_GLOBAL,
                 "source": source if isinstance(source, str) and is_magnet(source) else "",
-                "save_path": str(save),
+                "save_path": str(save), "incomplete": incomplete,
             })
             if wait_for_choice:
                 self._meta[ident]["await_files"] = True
@@ -1345,7 +1354,15 @@ class TorrentEngine:
                 return
             self._event("finished", ident, _attr(alert, "torrent_name"))
             if ident and ident in self._handles:
-                self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
+                meta = self._meta.setdefault(ident, {})
+                meta["completed_on"] = int(time.time())
+                final = meta.get("incomplete") and meta.get("save_path")
+                if final:
+                    try:
+                        handle.move_storage(str(final))      # out of the folder for unfinished torrents
+                    except RuntimeError:
+                        pass
+                    meta["incomplete"] = ""
                 self._save_meta()
                 handle.save_resume_data(lt.torrent_handle.save_info_dict)
                 self._start_scan(ident, handle)
@@ -1590,7 +1607,7 @@ class TorrentEngine:
                 continue
             try:
                 params = lt.parse_magnet_uri(source)
-                params.save_path = str(meta.get("save_path") or self._absolute(self.settings["save_path"] or ""))
+                params.save_path = str(meta.get("incomplete") or meta.get("save_path") or self._absolute(self.settings["save_path"] or ""))
                 params.flags = (params.flags | lt.torrent_flags.auto_managed) & ~lt.torrent_flags.duplicate_is_error
                 handle = self.session.add_torrent(params)
                 self._handles[info_hash_of(handle)] = handle

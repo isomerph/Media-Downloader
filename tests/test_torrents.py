@@ -733,6 +733,23 @@ class EngineTests(unittest.TestCase):
         self.assertFalse([e for e in second.events() if e["type"] == "finished"])
 
 
+    def test_incomplete_folder_is_used_then_files_move_to_the_save_folder(self):
+        seed, _sid = self.seeder()
+        incomplete = self.tmp / "partial"
+        leech = self.engine("leech", incomplete_path=str(incomplete))
+        final = self.tmp / "final"
+        ident = leech.add(str(self.torrent), str(final))
+        self.assertEqual(leech._meta[ident]["incomplete"], str(incomplete.resolve()))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        deadline = time.time() + 15
+        while time.time() < deadline and not (final / "share" / "a.bin").exists():
+            time.sleep(0.2)
+        self.assertEqual(leech._meta[ident]["incomplete"], "")
+        got = read_when_flushed(final / "share" / "a.bin", self.payload)
+        self.assertEqual(got, self.payload)
+
+
 import json
 
 
