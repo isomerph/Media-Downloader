@@ -1274,6 +1274,7 @@ class DirectDownloader:
 
     def _run_segments(self, part: Path, state_path: Path, probe: Probe) -> None:
         threads: List[threading.Thread] = []
+        restarts = 0
         started, last_save = time.monotonic(), time.monotonic()
 
         def spawn():
@@ -1285,6 +1286,15 @@ class DirectDownloader:
         while True:
             alive = [t for t in threads if t.is_alive()]
             if not alive:
+                # Every connection retired at once (a busy server lowered the cap) while parts were still missing:
+                # start one more, which is always allowed, instead of giving up. Bounded so a real fault still ends.
+                with self._lock:
+                    missing = any(s.remaining > 0 for s in self._segments)
+                if missing and self._error is None and not self.cancel.is_set() and restarts < 200:
+                    restarts += 1
+                    spawn()
+                    time.sleep(0.05)
+                    continue
                 break
             # keep the connection count at the cap while there is still something to steal
             with self._lock:
