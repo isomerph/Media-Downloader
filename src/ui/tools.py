@@ -4128,6 +4128,8 @@ class QueueManagerAdapter(QObject):
     webhook_event = Signal(str, str, bool)
     storage_warning = Signal(str, int)
     history_entry = Signal(dict)
+    file_relocated = Signal(str, str)
+    duplicate_skipped = Signal(str, str)
 
     def __init__(self, manager: QueueManager, parent=None) -> None:
         super().__init__(parent)
@@ -4138,7 +4140,7 @@ class QueueManagerAdapter(QObject):
             "queue_reordered", "log", "summary_changed",
             "overall_progress_changed", "queue_paused_changed",
             "notify", "queue_complete", "webhook_event",
-            "storage_warning", "history_entry",
+            "storage_warning", "history_entry", "file_relocated", "duplicate_skipped",
         ):
             getattr(manager, name).connect(
                 getattr(self, name).emit,

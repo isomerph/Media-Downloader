@@ -170,7 +170,7 @@ class ShellMixin:
         from core.base import load_history as _load_history
         self._core_queue_manager.history_provider = _load_history
         self._core_queue_manager.guard_settings_provider = self._guard_settings
-        self._core_queue_manager.duplicate_skipped.connect(self._on_duplicate_skipped)
+        self.queue_manager.duplicate_skipped.connect(self._on_duplicate_skipped)
         from core import torrent as _torrent
         _torrent.hub().scan_rules_provider = self._scan_rules
         self.queue_manager.set_post_download_command_provider(
