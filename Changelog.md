@@ -35,6 +35,10 @@ loosely: practical releases use date-based versions in the pattern
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.
 
+### Tests
+
+- **Fixed: new torrents listed their files in directory order,** which differs between machines. Files are now in name order. The test suite runs one file per process and retries a failed file once, and the Windows torrent tests handle backslash paths.
+
 ### Documentation
 - 🔄 The README is now a short overview with install steps. The long parts moved to `docs/FEATURES.md`, `docs/USAGE.md` (how to use, command line, headless mode) and `docs/DEVELOPMENT.md` (tests, checks, project structure).
 

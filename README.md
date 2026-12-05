@@ -62,6 +62,8 @@ The complete list is in [docs/FEATURES.md](docs/FEATURES.md).
 The portable zip keeps its settings next to the program. Check the download against `SHA256SUMS` on the release.
 Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
 
+**Linux and macOS (experimental):** the Releases page also has a Linux tarball and a macOS (Apple silicon) `.app` zip. They are unsigned. On macOS, right-click the app and choose Open the first time. On Linux you may need the Qt system libraries (for example `libegl1` on Debian or Ubuntu).
+
 **From source (Windows, macOS, Linux):**
 
 ```bash
