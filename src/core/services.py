@@ -282,7 +282,7 @@ def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) 
     return [
         ffmpeg, "-y", "-i", str(video),
         "-map", "0:v:0", "-map", "0:a?",
-        "-vf", f"subtitles={sub_for_filter}",
+        "-vf", f"subtitles=filename={sub_for_filter}",
         "-c:a", "copy", "-c:v", "libx264",
         "-preset", "fast", "-crf", "18",
         str(output),
