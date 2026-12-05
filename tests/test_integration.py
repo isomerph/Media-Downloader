@@ -1329,3 +1329,17 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
         self.assertTrue(done.wait(5), "stop() blocked on an in-flight request")
         release.set()
         time.sleep(0.3)
+
+
+class TokenFileAclTests(unittest.TestCase):
+    def test_windows_runs_icacls_on_the_new_token_file(self):
+        from unittest.mock import patch
+        from core import integration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
+                patch.object(integration.subprocess, "run") as run:
+            integration.load_or_create_token(Path(tmp) / "token")
+        args = run.call_args[0][0]
+        self.assertEqual(args[0], "icacls")
+        self.assertIn("/inheritance:r", args)
+        self.assertIn("PC\\me:(F)", args)
