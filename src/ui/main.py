@@ -46,14 +46,6 @@ if "--serve" in sys.argv[1:]:
     from core.integration import serve_main as _serve_main
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
 
-import time
-from pathlib import Path
-from typing import Dict, Optional
-import datetime
-from panels import SimpleFormatPicker, make_level_switch
-from panels import run_palette
-from tools import AppearanceManager
-from core import media as raw_options
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
@@ -64,6 +56,15 @@ if __name__ == "__main__" and sys.argv[1:2] and (sys.argv[1].startswith("--") or
     # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
     from core.integration import cli_main
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))
+
+import time
+from pathlib import Path
+from typing import Dict, Optional
+import datetime
+from panels import SimpleFormatPicker, make_level_switch
+from panels import run_palette
+from tools import AppearanceManager
+from core import media as raw_options
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, QSize, QRect, QLockFile
 from PySide6.QtWidgets import (
