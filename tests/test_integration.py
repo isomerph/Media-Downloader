@@ -52,6 +52,43 @@ from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_t
 from core import integration as mcp_server
 
 
+class ResolveFolderSafetyTests(unittest.TestCase):
+    """A client (extension, phone, AI tool) may not aim a download at a place that is dangerous to write to."""
+
+    def setUp(self):
+        self.base = os.path.join(tempfile.gettempdir(), "mdu-base")
+
+    def resolve(self, text):
+        return mcp_server.resolve_folder(text, self.base)
+
+    def test_a_relative_folder_lands_under_the_base(self):
+        self.assertEqual(self.resolve("movies"), os.path.normpath(os.path.join(self.base, "movies")))
+
+    def test_a_relative_folder_cannot_climb_out_of_the_base(self):
+        for text in ("..", "../x", "a/../../x"):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_network_and_device_paths_are_refused(self):
+        for text in ("\\\\attacker.example\\share", "//attacker.example/share", "\\\\?\\C:\\x"):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_folders_that_run_code_or_hold_keys_are_refused(self):
+        home = os.path.expanduser("~")
+        for text in (os.path.join(home, ".ssh"), os.path.join(home, ".config", "autostart", "x"),
+                     os.path.join(home, "Library", "LaunchAgents")):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_an_ordinary_absolute_folder_is_still_allowed(self):
+        folder = os.path.join(tempfile.gettempdir(), "mdu-elsewhere")
+        self.assertEqual(self.resolve(folder), os.path.normpath(folder))
+
+    def test_no_folder_means_none_given(self):
+        self.assertEqual(self.resolve("  "), "")
+
+
 class FakeManager:
     def __init__(self):
         self.queue_items = {"item1": {"status": "Queued", "title": "A", "url": "https://x.test/a", "secret": object()},
