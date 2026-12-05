@@ -884,7 +884,7 @@ _testkit.install_quiet_qt_handler()
 from PySide6.QtCore import Qt  # noqa: E402
 
 
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QSplitter  # noqa: E402
 
 
 import kit  # noqa: E402
@@ -969,6 +969,20 @@ class PageTests(unittest.TestCase):
     def select(self, row=0):
         self.page.table.selectRow(row)
         QApplication.processEvents()
+
+    def test_the_details_divider_resizes_smoothly_and_never_collapses(self):
+        self.page.resize(1000, 700)
+        self.page.show()
+        QApplication.processEvents()
+        split = self.page.findChild(QSplitter, "torrentSplit")
+        self.assertFalse(split.childrenCollapsible())
+        for position in (0, 100, 250, 400, 690):
+            split.moveSplitter(position, 1)
+            top, bottom = split.sizes()
+            self.assertGreaterEqual(top, 100)
+            self.assertGreaterEqual(bottom, 100)
+        split.moveSplitter(250, 1)
+        self.assertAlmostEqual(split.sizes()[0], 250, delta=2)
 
     def test_filter_chips_drive_the_filter_and_follow_it(self):
         self.add(label="docs")

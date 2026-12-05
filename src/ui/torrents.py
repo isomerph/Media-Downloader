@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSizePolicy,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -1131,6 +1132,15 @@ class TorrentsPage(QWidget):
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
+        # Dragging the divider resizes smoothly and stops at a usable size. Without these the details either snapped
+        # shut or jumped fully open, because a pane may collapse and the divider was a thin line that was hard to grab.
+        split.setChildrenCollapsible(False)
+        split.setOpaqueResize(True)
+        split.setHandleWidth(9)
+        split.setObjectName("torrentSplit")
+        self.table.setMinimumHeight(110)
+        self.tabs.setMinimumHeight(130)
+        self.tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         outer.addWidget(split, 1)
 
         self.status_label = QLabel("")

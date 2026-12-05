@@ -779,7 +779,25 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
 
     QSplitter::handle {{
+        background: transparent;
+    }}
+    QSplitter::handle:vertical {{
+        image: none;
+        border-top: 4px solid transparent;
+        border-bottom: 4px solid transparent;
         background: {t['border']};
+        background-clip: content;
+        margin: 0;
+    }}
+    QSplitter::handle:horizontal {{
+        border-left: 4px solid transparent;
+        border-right: 4px solid transparent;
+        background: {t['border']};
+        background-clip: content;
+    }}
+    QSplitter::handle:hover, QSplitter::handle:pressed {{
+        background: {t['primary']};
+        background-clip: content;
     }}
 
     /* ---- App-specific hooks (kept stable for existing screens) ------------ */
