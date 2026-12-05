@@ -58,3 +58,22 @@ Ordered by value for effort: translation catalogs; inline warnings instead of a 
 quick download on a link card; group-level controls in the queue; "Process / Edit" from History; non-modal processing
 dialogs; torrent sequential mode and tracker list; unified feeds view; web console live updates; code signing and
 verified self-update.
+
+## Status (updated after the second pass)
+
+**Done, with tests:** 1.1 folders; 1.2 Basic auth over http; 1.3 archive pre-checks (zip, py7zr, 7z listing) and
+caps; 1.4 proxy for RSS, `.torrent` and FTP probing (skipped when a proxy is set); 1.6 partly (redirect onto an
+internal address is refused for direct downloads and webhooks); 1.7 DPAPI prototypes and a Windows ACL for the token
+file; all of Phase 2 except the two notes below; `ensure_thumbnail` (the probe is cached); `open_db` schema once per
+file; watch-folder settle delay; `ui/tools.py` import; Ruff bugbear on; build tools in a dev group; torrents'
+incomplete folder; extension holds the browser download while the app is asked.
+
+**Checked and not a bug (or smaller than reported):**
+- Shutdown deadlock: handler threads are daemon threads, so `stop()` does not wait for them. A regression test keeps it that way.
+- Pairing (1.5): phones already get separate, limited, in-memory tokens, not the API token. Their life is now 7 days and the dialog says the link is not encrypted. TLS for the LAN is still open.
+- Extension: magnet clicks already call `preventDefault`; cookies are already sent as plain `name=value`; a service worker lives about 30 s idle, so the 4 s badge timer is fine.
+- `raw_options` uses yt-dlp's private parser inside a `try` and falls back to the typed tokens; kept.
+
+**Still open (each is its own change):** OS keyring on macOS/Linux; DNS-rebinding pinning and the SSRF check for the
+site grabber and yt-dlp; SQL-backed history and stats; splitting the large modules and the mixin window; removing
+the duplicated helpers; Ruff `I`/`UP`/`S`; all of Phase 5.
