@@ -589,3 +589,23 @@ class BatchScriptCommandTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("Refused", message)
         run.assert_not_called()
+
+
+class RedirectToInternalTests(unittest.TestCase):
+    def test_public_host_cannot_redirect_to_loopback(self):
+        import urllib.error
+        import urllib.request
+        from unittest.mock import patch
+        from core import netpolicy
+        handler = netpolicy._SameHostCredentialsRedirect()
+        req = urllib.request.Request("http://example.test/a")
+        with patch.object(netpolicy, "_host_is_internal", side_effect=lambda h: h == "127.0.0.1"):
+            with self.assertRaises(urllib.error.URLError):
+                handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
+            handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.test/file")
+
+    def test_internal_checks(self):
+        from core import netpolicy
+        self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))
+        self.assertTrue(netpolicy._host_is_internal("169.254.169.254"))
+        self.assertFalse(netpolicy._host_is_internal("8.8.8.8"))
