@@ -115,3 +115,22 @@ class CommandLineEntry(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BundledAssetsLocation(unittest.TestCase):
+    """The packaged app must look for its icon and fonts inside the PyInstaller bundle, not next to the .exe."""
+
+    def test_frozen_build_uses_the_bundle_folder(self):
+        from unittest import mock
+
+        from core import base
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "_MEIPASS", tmp, create=True):
+                self.assertEqual(base._bundle_root(), Path(tmp))
+
+    def test_source_checkout_uses_the_project_root(self):
+        from core import base
+
+        self.assertEqual(base._bundle_root(), base._SOURCE_ROOT)
+        self.assertTrue(base.APP_ICON_PATH.is_file())

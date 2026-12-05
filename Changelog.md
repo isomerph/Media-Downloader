@@ -35,6 +35,10 @@ loosely: practical releases use date-based versions in the pattern
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.
 
+### Fixed
+
+- **Windows app showed no icon in the title bar, taskbar or Task Manager's expanded view.** The packaged app looked for its icon (and bundled fonts) next to the .exe instead of inside its `_internal` folder.
+
 ### Tests
 
 - **Fixed: new torrents listed their files in directory order,** which differs between machines. Files are now in name order. The test suite runs one file per process and retries a failed file once, and the Windows torrent tests handle backslash paths.

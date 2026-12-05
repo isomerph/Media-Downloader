@@ -49,7 +49,21 @@ MAX_CONCURRENT_DOWNLOADS_CAP = 5
 # This file lives in <project_root>/src/core/, so the project root is
 # three levels up from the file (core -> src -> root).
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
-APP_ICON_PATH = _SOURCE_ROOT / "assets" / "ICON.ico"
+
+
+def _bundle_root() -> Path:
+    """Where the bundled ``assets/`` folder lives. In a PyInstaller build that is ``sys._MEIPASS`` (the ``_internal``
+    folder of a one-folder build), NOT three levels above this file: there ``__file__`` is ``_internal/core/base.pyc``,
+    so the source-tree guess pointed next to the .exe, found no icon or fonts, and the window and taskbar showed
+    the default icon."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass)
+    return _SOURCE_ROOT
+
+
+APP_ICON_PATH = _bundle_root() / "assets" / "ICON.ico"
 
 # ---------------------------------------------------------------------------
 # Item 55: portable mode
