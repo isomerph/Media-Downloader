@@ -20,7 +20,7 @@ You always need **FFmpeg and FFprobe** installed. They are not bundled.
 3. Install FFmpeg: `sudo apt install ffmpeg` (Debian, Ubuntu), `sudo dnf install ffmpeg` (Fedora, with RPM Fusion),
    or `sudo pacman -S ffmpeg` (Arch).
 4. If the window does not open and the message mentions `xcb`, install the missing Qt library:
-   `sudo apt install libxcb-cursor0` (Debian, Ubuntu).
+   `sudo apt install libxcb-cursor0` (Debian, Ubuntu). If it complains about `libEGL`, install `libegl1` the same way.
 
 The build is made on Ubuntu 22.04, so it needs a system at least that recent. Wayland sessions run through XWayland.
 Start at sign-in (Settings) writes `~/.config/autostart/media-downloader-ultra.desktop`.
