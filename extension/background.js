@@ -82,9 +82,14 @@ api.downloads.onCreated.addListener(async (item) => {
   const verdict = mduShouldCapture(item, stored);
   if (!verdict.capture) return;
   const url = item.finalUrl || item.url;
+  // Hold the browser's own download while the app is asked, so a small file cannot finish in the meantime.
+  const hold = new Promise((done) => { try { api.downloads.pause(item.id, () => { void api.runtime.lastError; done(); }); } catch (e) { done(); } });
   const reply = await sendToHost({ type: "add", urls: [url], headers: await requestDetails(item, stored, url) });
+  await hold;
   if (reply && reply.ok) {
-    api.downloads.cancel(item.id, () => api.downloads.erase({ id: item.id }));
+    api.downloads.cancel(item.id, () => { void api.runtime.lastError; api.downloads.erase({ id: item.id }); });
     notify("Sent to Media Downloader", true);
+  } else {
+    api.downloads.resume(item.id, () => { void api.runtime.lastError; });      // the app said no: carry on as normal
   }
 });
