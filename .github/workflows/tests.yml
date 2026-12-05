@@ -150,8 +150,12 @@ jobs:
 
       - name: Install FFmpeg
         run: |
-          brew install ffmpeg
-          ffmpeg -version
+          # The plain "ffmpeg" formula has no libass, so the subtitle-burning tests fail with "No such filter:
+          # 'subtitles'". ffmpeg-full has it; it is keg-only, so put it first on PATH.
+          brew install ffmpeg-full
+          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+          "$(brew --prefix ffmpeg-full)/bin/ffmpeg" -version
+          "$(brew --prefix ffmpeg-full)/bin/ffmpeg" -hide_banner -filters | grep -w subtitles
 
       - name: Install dependencies
         run: |

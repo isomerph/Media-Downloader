@@ -31,7 +31,7 @@ Start at sign-in (Settings) writes `~/.config/autostart/media-downloader-ultra.d
 2. Drag `MediaDownloaderUltra.app` to Applications.
 3. The app is not signed or notarized, so macOS blocks the first launch. Right-click the app, choose **Open**, then
    **Open** again. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/MediaDownloaderUltra.app`.
-4. Install FFmpeg, for example with [Homebrew](https://brew.sh): `brew install ffmpeg`.
+4. Install FFmpeg, for example with [Homebrew](https://brew.sh): `brew install ffmpeg-full`. The plain `ffmpeg` formula has no subtitle support (libass), so "burn subtitles" would fail with it.
 
 The command-line program is inside the app: `/Applications/MediaDownloaderUltra.app/Contents/MacOS/mdu-cli --help`.
 Intel Macs are not built; run from source there.
