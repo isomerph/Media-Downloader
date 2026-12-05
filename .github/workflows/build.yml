@@ -63,10 +63,17 @@ jobs:
       # find its modules and read its settings.
       - name: Start the packaged program
         run: |
-          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --db-check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Each command gets 90 seconds; a hang is killed and its output printed instead of stalling the job.
+          foreach ($cmd in @("--help"), @("--db-check")) {
+            $exe = (Resolve-Path "packaging/dist/MediaDownloaderUltra/mdu-cli.exe").Path
+            $out = New-TemporaryFile; $err = New-TemporaryFile
+            $p = Start-Process -FilePath $exe -ArgumentList $cmd -PassThru -NoNewWindow `
+                 -RedirectStandardOutput $out -RedirectStandardError $err -RedirectStandardInput (New-TemporaryFile)
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "::error::mdu-cli $cmd did not finish in 90 s"; $hung = $true }
+            Write-Host "--- mdu-cli $cmd (exit $($p.ExitCode)) ---"
+            Get-Content $out, $err
+            if ($hung -or $p.ExitCode -ne 0) { exit 1 }
+          }
         shell: pwsh
 
       # Signing runs only when the repository has a certificate stored as secrets (CODE_SIGN_PFX_BASE64 is the
@@ -102,8 +109,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "portable/MediaDownloaderUltra-portable/mdu-cli.exe" --db-check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "portable/MediaDownloaderUltra-portable/data")) { throw "Portable mode did not create data/ next to the program." }
-          Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data
+          # The data folder appears on first real use, not on --db-check, so only clean up if it exists.
+          if (Test-Path "portable/MediaDownloaderUltra-portable/data") { Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data }
           Compress-Archive -Path portable/MediaDownloaderUltra-portable -DestinationPath MediaDownloaderUltra-windows-portable.zip
         shell: pwsh
 
@@ -114,5 +121,97 @@ jobs:
           path: |
             MediaDownloaderUltra-windows.zip
             MediaDownloaderUltra-windows-portable.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # Linux and macOS builds are experimental: unsigned, tested only by the start-up check below. They are marked
+  # continue-on-error so a problem on one of them never blocks the Windows build or a release.
+  linux-build:
+    name: Build the Linux app (PyInstaller, experimental)
+    runs-on: ubuntu-22.04        # an older system on purpose: the build then runs on newer ones, not the other way round
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build
+        working-directory: packaging
+        run: uv run --frozen pyinstaller build.spec --noconfirm --clean
+
+      - name: Check the build and start the packaged program
+        run: |
+          dist=packaging/dist/MediaDownloaderUltra
+          for f in MediaDownloaderUltra mdu-cli _internal/extension/manifest.json; do
+            test -e "$dist/$f" || { echo "Missing from the build: $f"; exit 1; }
+          done
+          "$dist/mdu-cli" --help
+          HOME="$RUNNER_TEMP/home" "$dist/mdu-cli" --db-check
+
+      - name: Pack the build
+        run: tar -C packaging/dist -czf MediaDownloaderUltra-linux-x86_64.tar.gz MediaDownloaderUltra
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: MediaDownloaderUltra-linux
+          path: MediaDownloaderUltra-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-build:
+    name: Build the macOS app (PyInstaller, experimental)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Build
+        working-directory: packaging
+        run: uv run --frozen pyinstaller build.spec --noconfirm --clean
+
+      - name: Check the build and start the packaged program
+        run: |
+          app=packaging/dist/MediaDownloaderUltra.app
+          for f in Contents/MacOS/MediaDownloaderUltra Contents/MacOS/mdu-cli Contents/Info.plist; do
+            test -e "$app/$f" || { echo "Missing from the build: $f"; exit 1; }
+          done
+          "$app/Contents/MacOS/mdu-cli" --help
+          HOME="$RUNNER_TEMP/home" "$app/Contents/MacOS/mdu-cli" --db-check
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent packaging/dist/MediaDownloaderUltra.app MediaDownloaderUltra-macos-arm64.zip
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: MediaDownloaderUltra-macos
+          path: MediaDownloaderUltra-macos-arm64.zip
           if-no-files-found: error
           retention-days: 14

@@ -46,6 +46,17 @@ if "--serve" in sys.argv[1:]:
     from core.integration import serve_main as _serve_main
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
 
+# If any CLI flag is present, force offscreen Qt *before* PySide6 is
+# imported. Do not raise this check into a function: the platform
+# plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
+# afterwards has no effect.
+if __name__ == "__main__" and sys.argv[1:2] and (sys.argv[1].startswith("--") or sys.argv[1] == "-h") and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild", "--help", "-h")):
+    # Only when the command line STARTS with a flag. A link or file handed over by Windows ("%1") comes first, so a
+    # quote inside it that splits into extra arguments can never switch the app into headless mode.
+    # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
+    from core.integration import cli_main
+    sys.exit(cli_main([a for a in sys.argv[1:] if a]))
+
 import time
 from pathlib import Path
 from typing import Dict, Optional
@@ -54,16 +65,6 @@ from panels import SimpleFormatPicker, make_level_switch
 from panels import run_palette
 from tools import AppearanceManager
 from core import media as raw_options
-# If any CLI flag is present, force offscreen Qt *before* PySide6 is
-# imported. Do not raise this check into a function: the platform
-# plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
-# afterwards has no effect.
-if __name__ == "__main__" and sys.argv[1:2] and sys.argv[1].startswith("--") and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild")):
-    # Only when the command line STARTS with a flag. A link or file handed over by Windows ("%1") comes first, so a
-    # quote inside it that splits into extra arguments can never switch the app into headless mode.
-    # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
-    from core.integration import cli_main
-    sys.exit(cli_main([a for a in sys.argv[1:] if a]))
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, QSize, QRect, QLockFile
 from PySide6.QtWidgets import (
@@ -207,10 +208,10 @@ def _unregister_defaults() -> int:
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.
     _argv = [a for a in sys.argv[1:] if a]
-    if _argv and _argv[0].startswith("--") and (
+    if _argv and (_argv[0] in ("-h", "--help") or _argv[0].startswith("--") and (
         "--cli" in _argv
         or any(a in ("--url", "--urls-file", "--dry-run") for a in _argv)
-    ):
+    )):
         sys.exit(_cli_main(_argv))
     if "--unregister-defaults" in _argv:
         sys.exit(_unregister_defaults())

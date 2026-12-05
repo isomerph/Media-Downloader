@@ -35,8 +35,20 @@ loosely: practical releases use date-based versions in the pattern
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.
 
+### Tests
+
+- **Fixed: new torrents listed their files in directory order,** which differs between machines. Files are now in name order. The test suite runs one file per process and retries a failed file once, and the Windows torrent tests handle backslash paths.
+
 ### Documentation
 - 🔄 The README is now a short overview with install steps. The long parts moved to `docs/FEATURES.md`, `docs/USAGE.md` (how to use, command line, headless mode) and `docs/DEVELOPMENT.md` (tests, checks, project structure).
+
+### Linux and macOS builds
+- ✨ GitHub Actions builds a Linux tarball and a macOS `.app` (zipped) next to the Windows build, and attaches them to releases with the checksums. They are unsigned and experimental, and a failure there never blocks a Windows release. Install notes are in `docs/INSTALL.md`.
+- 🛠️ `mdu-cli --help` (and `-h`) now prints the usage and exits instead of opening the window.
+- 🔄 The build recipe skips the Windows-only icon on other systems and, on macOS, also writes `MediaDownloaderUltra.app` with the `mdu://` scheme declared.
+
+### Releases
+- 🛠️ The release workflow checks that the tag matches `__version__`, publishes `SHA256SUMS`, writes the release notes from this Changelog, records build provenance, and marks versions below 1.0 as pre-releases. Steps are in `docs/releasing.md`.
 
 ### Type checking
 - 🛠️ All 120 mypy errors are fixed (annotations, `None` guards, a few narrow `type: ignore` for libtorrent and Windows-only calls). The CI baseline is now 0, so any new type error fails the build.

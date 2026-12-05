@@ -80,14 +80,16 @@ class Notes(unittest.TestCase):
 
 
 class Checksums(unittest.TestCase):
-    def test_lists_zip_files_only(self):
+    def test_lists_zip_and_tarball_files_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "b.zip").write_bytes(b"two")
             (Path(tmp) / "a.zip").write_bytes(b"one")
+            (Path(tmp) / "c.tar.gz").write_bytes(b"three")
             (Path(tmp) / "notes.txt").write_bytes(b"skip")
             rows = tools.checksums(Path(tmp)).splitlines()
             self.assertEqual(rows, [f"{hashlib.sha256(b'one').hexdigest()}  a.zip",
-                                    f"{hashlib.sha256(b'two').hexdigest()}  b.zip"])
+                                    f"{hashlib.sha256(b'two').hexdigest()}  b.zip",
+                                    f"{hashlib.sha256(b'three').hexdigest()}  c.tar.gz"])
             self.assertEqual(tools.checksums(Path(tmp) / "none"), "")
 
 

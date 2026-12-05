@@ -272,16 +272,17 @@ def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) 
     The streams are mapped explicitly: without -map, ffmpeg keeps only one
     audio stream, so alternate-language tracks were silently dropped when
     the burned file replaced the original."""
-    # ffmpeg's filter parser treats ":" as an option separator and
-    # backslashes as escapes; forward slashes are safe on Windows too.
-    # An apostrophe would end the quoted filename, so close the quote, add an
-    # escaped one (\\\' survives both parsing levels) and reopen it.
-    sub_for_filter = (str(subtitle).replace("\\", "/").replace(":", "\\:")
-                      .replace("'", "'\\\\\\''"))
+    # The path is escaped for the two parsing levels ffmpeg applies, as its filter documentation describes:
+    # first for the option value (":" and "'" and "\\"), then for the filtergraph ("\\ ' , ; [ ]"), each with a
+    # backslash, and with no surrounding quotes. (Quoting the name and splicing in an escaped apostrophe worked
+    # on some ffmpeg builds and failed on newer ones.) Forward slashes are safe on Windows too.
+    sub_for_filter = str(subtitle).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    for ch in ("\\", "'", ",", ";", "[", "]"):
+        sub_for_filter = sub_for_filter.replace(ch, "\\" + ch)
     return [
         ffmpeg, "-y", "-i", str(video),
         "-map", "0:v:0", "-map", "0:a?",
-        "-vf", f"subtitles='{sub_for_filter}'",
+        "-vf", f"subtitles=filename={sub_for_filter}",
         "-c:a", "copy", "-c:v", "libx264",
         "-preset", "fast", "-crf", "18",
         str(output),
@@ -1274,6 +1275,7 @@ class DirectDownloader:
 
     def _run_segments(self, part: Path, state_path: Path, probe: Probe) -> None:
         threads: List[threading.Thread] = []
+        restarts = 0
         started, last_save = time.monotonic(), time.monotonic()
 
         def spawn():
@@ -1285,6 +1287,15 @@ class DirectDownloader:
         while True:
             alive = [t for t in threads if t.is_alive()]
             if not alive:
+                # Every connection retired at once (a busy server lowered the cap) while parts were still missing:
+                # start one more, which is always allowed, instead of giving up. Bounded so a real fault still ends.
+                with self._lock:
+                    missing = any(s.remaining > 0 for s in self._segments)
+                if missing and self._error is None and not self.cancel.is_set() and restarts < 200:
+                    restarts += 1
+                    spawn()
+                    time.sleep(0.05)
+                    continue
                 break
             # keep the connection count at the cap while there is still something to steal
             with self._lock:
