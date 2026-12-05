@@ -331,7 +331,7 @@ class MediaToolTmpPathTests(TmpPaths):
         from core.services import burn_subtitles_command
         cmd = burn_subtitles_command(FFMPEG, "v.mp4", "/t/Don't Stop.en.srt", "o.mp4")
         vf = cmd[cmd.index("-vf") + 1]
-        self.assertEqual(vf, "subtitles='/t/Don" + "'\\\\\\''" + "t Stop.en.srt'")
+        self.assertEqual(vf, "subtitles=/t/Don" + "\\\\\\'" + "t Stop.en.srt")
 
     @requires_ffmpeg
     def test_burn_apostrophe_real_ffmpeg(self):
