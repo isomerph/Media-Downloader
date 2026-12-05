@@ -376,6 +376,26 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(got).hexdigest(), hashlib.sha256(self.payload).hexdigest())
         self.assertTrue(any(e["type"] == "finished" for e in leech.events()))
 
+    def test_files_the_user_skipped_are_not_scanned_or_counted_for_disk_space(self):
+        leech = self.engine("leech")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"), file_priorities=[4, 0], paused=True)
+        handle = leech._handles[ident]
+        paths = [Path(p).name for p in leech._file_paths(handle)]
+        self.assertEqual(paths, ["a.bin"])
+        sizes = {Path(f["path"]).name: f["size"] for f in leech.detail(ident)["files"]}
+        seen = {}
+        from core import guards
+        original = guards.space_problem
+
+        def spy(folder, needed, reserve):
+            seen["needed"] = needed
+            return original(folder, needed, reserve)
+
+        with unittest.mock.patch.object(guards, "space_problem", spy):
+            other = self.engine("other")
+            other.add(str(self.torrent), str(self.tmp / "dl2"), file_priorities=[0, 4], paused=True)
+        self.assertEqual(seen["needed"], sizes["b.bin"])
+
     def test_skipped_file_is_not_downloaded(self):
         seed, _ = self.seeder()
         leech = self.engine("leech")

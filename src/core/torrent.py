@@ -597,7 +597,12 @@ class TorrentEngine:
             params.save_path = str(save)
             if params.ti is not None:            # a .torrent file: the size is known before anything is stored
                 from core import guards
-                problem = guards.space_problem(save, int(params.ti.total_size()), guards.reserve_bytes(self.settings["min_free_space_mb"]))
+                needed = int(params.ti.total_size())
+                if file_priorities:                  # only the files that will be downloaded need room
+                    selected = self._expand_priorities(params.ti, file_priorities)
+                    sizes = params.ti.layout()
+                    needed = sum(int(sizes.file_size(i)) for i, priority in enumerate(selected) if priority > 0)
+                problem = guards.space_problem(save, needed, guards.reserve_bytes(self.settings["min_free_space_mb"]))
                 if problem:
                     raise TorrentError(problem)
             if self.settings["incomplete_path"]:
@@ -1421,7 +1426,13 @@ class TorrentEngine:
             return []
         root = handle.status().save_path
         files = info.layout()
-        return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())]
+        try:
+            wanted = list(handle.get_file_priorities())
+        except Exception:  # noqa: BLE001
+            wanted = []
+        # A file the user chose not to download is never on disk; scanning it would report "removed by your antivirus".
+        return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())
+                if i >= len(wanted) or wanted[i] > 0]
 
     def _start_scan(self, ident: str, handle) -> None:
         provider = self.scan_rules_provider
@@ -1470,6 +1481,7 @@ class TorrentEngine:
         with self._lock:
             meta = self._meta.setdefault(ident, {})
             meta["scan_status"], meta["scan_detail"] = result["status"], result["detail"]
+            self._save_meta()
             handle = self._handles.get(ident)
             if result["status"] == "infected":
                 if handle is not None and handle.is_valid():
