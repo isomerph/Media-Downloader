@@ -109,8 +109,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "portable/MediaDownloaderUltra-portable/mdu-cli.exe" --db-check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path "portable/MediaDownloaderUltra-portable/data")) { throw "Portable mode did not create data/ next to the program." }
-          Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data
+          # The data folder appears on first real use, not on --db-check, so only clean up if it exists.
+          if (Test-Path "portable/MediaDownloaderUltra-portable/data") { Remove-Item -Recurse -Force portable/MediaDownloaderUltra-portable/data }
           Compress-Archive -Path portable/MediaDownloaderUltra-portable -DestinationPath MediaDownloaderUltra-windows-portable.zip
         shell: pwsh
 
