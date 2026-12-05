@@ -2364,7 +2364,15 @@ def _db_path() -> Path:
     return HISTORY_PATH.with_name("mdu.sqlite3")
 
 
-def _init_connection(conn: "sqlite3.Connection", write: bool) -> None:
+_SCHEMA_READY: set = set()         # database files whose journal mode and tables were already set up in this process
+
+
+def _init_connection(conn: "sqlite3.Connection", write: bool, ready: bool = False) -> None:
+    if ready:
+        conn.execute("PRAGMA synchronous=NORMAL")
+        if write:
+            conn.execute("BEGIN IMMEDIATE")
+        return
     # Switching the journal mode needs an exclusive lock and SQLite does not always wait for it, so only switch when needed.
     if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
         conn.execute("PRAGMA journal_mode=WAL")
@@ -2403,8 +2411,25 @@ def open_db(write: bool = False) -> "sqlite3.Connection":
     for attempt in range(60):
         conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
         try:
-            _init_connection(conn, write)
-            _restrict_db_files(path)
+            try:
+                stat = path.stat()
+                key = f"{path}|{stat.st_dev}|{stat.st_ino}"       # a replaced or rebuilt file is a new file
+            except OSError:
+                key = ""
+            ready = bool(key) and key in _SCHEMA_READY
+            if ready:
+                _init_connection(conn, write, True)
+            else:
+                _init_connection(conn, write)
+                try:
+                    stat = path.stat()
+                    key = f"{path}|{stat.st_dev}|{stat.st_ino}"
+                except OSError:
+                    key = ""
+            if not ready:
+                _restrict_db_files(path)
+                if key:
+                    _SCHEMA_READY.add(key)
             return conn
         except sqlite3.OperationalError as exc:
             conn.close()
