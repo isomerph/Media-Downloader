@@ -578,3 +578,14 @@ class NetworkPathOpenerTests(unittest.TestCase):
                 utils.open_folder(bad)
         run.assert_not_called()
         opener.assert_not_called()
+
+
+class BatchScriptCommandTests(unittest.TestCase):
+    def test_batch_script_refuses_shell_characters_in_file_name(self):
+        from unittest.mock import patch
+        from core import utils
+        with patch.object(utils.os, "name", "nt"), patch.object(utils.subprocess, "run") as run:
+            ok, message = utils.run_post_download_command("hook.cmd {file}", "a & calc.mp4")
+        self.assertFalse(ok)
+        self.assertIn("Refused", message)
+        run.assert_not_called()

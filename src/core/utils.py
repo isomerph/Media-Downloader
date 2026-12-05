@@ -866,6 +866,12 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
 
     args = [file_path if a == "{file}" else a for a in args]
 
+    # Windows runs .bat/.cmd through cmd.exe, which re-parses the arguments: a file name with & | ^ % ! or
+    # quotes would then run extra commands even without shell=True.
+    if os.name == "nt" and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd") \
+            and any(ch in a for a in args[1:] for ch in '&|<>^%!"\r\n'):
+        return False, "Refused: the file name has characters that a batch script would treat as commands."
+
     try:
         result = subprocess.run(
             args, shell=False, capture_output=True, text=True,
