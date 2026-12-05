@@ -63,10 +63,17 @@ jobs:
       # find its modules and read its settings.
       - name: Start the packaged program
         run: |
-          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "packaging/dist/MediaDownloaderUltra/mdu-cli.exe" --db-check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Each command gets 90 seconds; a hang is killed and its output printed instead of stalling the job.
+          foreach ($args in @("--help"), @("--db-check")) {
+            $exe = (Resolve-Path "packaging/dist/MediaDownloaderUltra/mdu-cli.exe").Path
+            $out = New-TemporaryFile; $err = New-TemporaryFile
+            $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru -NoNewWindow `
+                 -RedirectStandardOutput $out -RedirectStandardError $err -RedirectStandardInput (New-TemporaryFile)
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "::error::mdu-cli $args did not finish in 90 s"; $hung = $true }
+            Write-Host "--- mdu-cli $args (exit $($p.ExitCode)) ---"
+            Get-Content $out, $err
+            if ($hung -or $p.ExitCode -ne 0) { exit 1 }
+          }
         shell: pwsh
 
       # Signing runs only when the repository has a certificate stored as secrets (CODE_SIGN_PFX_BASE64 is the
