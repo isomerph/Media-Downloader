@@ -375,9 +375,37 @@ def _classify_tool_failure(out: str) -> ArchiveError:
     return ArchiveError(f"The extractor failed: {tail[0].strip()[:200]}")
 
 
+def _precheck_listing(seven: str, first: Path, target: Path, password: str, abort_event) -> None:
+    """Read the member list with ``7z l -slt`` before anything is written: refuse unsafe names and an oversized
+    result. A listing that cannot be read (needs a password, unusual format) is left to the extractor."""
+    args = [seven, "l", "-slt", "-ba"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
+    try:
+        code, out = _run_tool(args, abort_event, timeout=300.0)
+    except ArchiveError:
+        return
+    if code not in (0, 1):
+        return
+    root = target.resolve()
+    count, total = 0, 0
+    for block in out.replace("\r", "").split("\n\n"):
+        fields = dict(line.split(" = ", 1) for line in block.splitlines() if " = " in line)
+        name = fields.get("Path")
+        if not name:
+            continue
+        count += 1
+        if _unsafe_member(name.replace("\\", "/"), root):
+            raise ArchiveError(f"Unsafe entry in archive: {name}")
+        try:
+            total += int(fields.get("Size") or 0)
+        except ValueError:
+            pass
+    _check_budget(target, count, total)
+
+
 def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: Optional[str],
                   unrar: Optional[str]) -> int:
     if seven:
+        _precheck_listing(seven, first, target, password, abort_event)
         # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
         args = [seven, "x", "-y", "-bd", f"-o{target}"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
     elif unrar and first.suffix.lower() == ".rar":

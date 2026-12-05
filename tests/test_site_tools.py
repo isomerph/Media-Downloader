@@ -1312,3 +1312,19 @@ def setUpModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SevenZipListingPrecheckTests(unittest.TestCase):
+    def test_traversal_in_listing_is_refused_before_extraction(self):
+        from unittest.mock import patch
+        from core import archives
+        listing = "Path = ok.txt\nSize = 3\n\nPath = ../../evil.txt\nSize = 3\n"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, listing)):
+            with self.assertRaises(archives.ArchiveError):
+                archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)
+
+    def test_clean_listing_passes(self):
+        from unittest.mock import patch
+        from core import archives
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, "Path = a/b.txt\nSize = 3\n")):
+            archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)
