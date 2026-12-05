@@ -13,6 +13,7 @@ Only HTTP Basic is sent for plain files; Digest and NTLM servers will answer 401
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -259,10 +260,36 @@ def basic_auth_header(username: str, password: str) -> str:
     return "Basic " + token
 
 
+def _safe_for_basic_auth(url: str) -> bool:
+    """Basic auth is only a base64 copy of the password, so it goes over https, or over http to a machine on this
+    computer or home network (localhost, a private address, a single-label or .local/.lan name), never over http
+    to a host on the public internet where anyone on the path can read it."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() == "https":
+        return True
+    if parts.scheme.lower() != "http":
+        return False
+    host = (parts.hostname or "").lower()
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or "." not in host or host.endswith((".local", ".lan", ".home.arpa", ".internal"))
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
 def auth_headers_for(url: str, path=None) -> dict:
-    """``{"Authorization": "Basic ..."}`` for ``url`` when a login applies, otherwise {}."""
+    """``{"Authorization": "Basic ..."}`` for ``url`` when a login applies, otherwise {}.
+    Nothing is sent over plain http to a public host."""
     found = login_for(url, path)
-    return {"Authorization": basic_auth_header(*found)} if found else {}
+    if not found:
+        return {}
+    if not _safe_for_basic_auth(url):
+        logging.getLogger(__name__).warning("Not sending the saved login for %s over plain http; use https.",
+                                            urlsplit(url).hostname or "that host")
+        return {}
+    return {"Authorization": basic_auth_header(*found)}
 
 
 def adopt_url_credentials(url: str, path=None) -> str:

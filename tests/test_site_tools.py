@@ -527,6 +527,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(list(L.auth_headers_for("https://h.test/x", self.path)), ["Authorization"])
         self.assertEqual(L.auth_headers_for("https://other.test/x", self.path), {})
 
+    def test_the_password_is_not_sent_over_plain_http_to_a_public_host(self):
+        L.set_login("h.test", "u", "p", self.path)
+        self.assertEqual(L.auth_headers_for("http://h.test/x", self.path), {})
+        L.set_login("nas.local", "u", "p", self.path)
+        L.set_login("192.168.1.20", "u", "p", self.path)
+        L.set_login("localhost", "u", "p", self.path)
+        L.set_login("8.8.8.8", "u", "p", self.path)
+        for url in ("http://nas.local/x", "http://192.168.1.20/x", "http://localhost:8080/x"):
+            self.assertEqual(list(L.auth_headers_for(url, self.path)), ["Authorization"], url)
+        self.assertEqual(L.auth_headers_for("http://8.8.8.8/x", self.path), {})
+        self.assertEqual(L.auth_headers_for("ftp://h.test/x", self.path), {})
+
     def test_damaged_file_is_ignored(self):
         self.path.write_text("not json")
         self.assertEqual(L.load_logins(self.path), [])
