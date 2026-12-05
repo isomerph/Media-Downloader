@@ -33,6 +33,9 @@ from core.utils import (
 )
 
 
+WATCH_FOLDER_SETTLE_SECONDS = 2.0
+
+
 class ServicesMixin:
     """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all."""
 
@@ -696,6 +699,8 @@ class ServicesMixin:
                 continue
             if self._watch_folder_seen.get(str(path)) == mtime:
                 continue
+            if time.time() - mtime < WATCH_FOLDER_SETTLE_SECONDS:
+                continue                       # still being written: read it on a later poll, once it has settled
             try:
                 # R-DoS: cap the read at 1 MB, same as the drop handler
                 # (url_drop_text_edit._read_text_file_safely). A 1 GB

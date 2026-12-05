@@ -1,6 +1,7 @@
 """Main window behaviour: settings import, banners, link checks, countdown, shutdown, private mode and quality presets."""
 
 import os
+import time
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -523,6 +524,10 @@ class SettingsImportWindowTests(unittest.TestCase):
         self.assertNotIn(str(bad), self.win._watch_folder_seen)
         bad.rmdir()
         bad.write_text("https://example.com/watch?v=1\n")
+        self.win._poll_watch_folder()
+        self.assertNotIn(str(bad), self.win._watch_folder_seen)      # written a moment ago: not settled yet
+        old = time.time() - 60
+        os.utime(bad, (old, old))
         self.win._poll_watch_folder()
         self.assertIn(str(bad), self.win._watch_folder_seen)
         self.win.watch_folder_edit.setText("")
