@@ -3,8 +3,6 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 from __future__ import annotations
-import colorsys
-import functools
 import json
 from contextlib import contextmanager
 import sqlite3
@@ -17,10 +15,10 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime, time as dtime
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 
@@ -1255,109 +1253,19 @@ class OneShotTimer:
 # design_tokens - Design tokens: the single source of truth for spacing, shape, type, elevation,
 # ============================================================================
 
-# --- Spacing: 4-pt grid ------------------------------------------------------
-SPACE: Dict[str, int] = {
-    "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32, "huge": 48,
-}
-
-# --- Shape: corner radii in px -----------------------------------------------
-# Expressive uses larger, more varied shapes. "pill" is for buttons, chips,
-# search bars and switches. The first four keys keep their old meaning
-# (sm / md / lg / pill) so existing code that reads theme.RADIUS still works.
-RADIUS: Dict[str, int] = {
-    "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 28, "pill": 999,
-}
-
-# Qt stylesheets do NOT clamp a huge radius to "half the height": border-radius
-# 999px gives square corners. For QSS, use these per-control pill radii, which are
-# slightly under half of each control's normal height (a radius above half the height renders square). (Custom painters can use h / 2.)
-QSS_PILL: Dict[str, int] = {
-    "button": 16, "icon": 14, "chip": 8, "tab": 14, "nav": 16,
-}
-
-# --- Type scale (points) -------------------------------------------------------
-# The four legacy keys (caption / body / title / header) are kept because the
-# font-size setting scales them and tests read them. "body" stays at 10.5.
-FONT_PT: Dict[str, float] = {
-    "caption": 9.0,
-    "body": 10.5,
-    "title": 12.0,
-    "header": 22.0,
-}
-
-# Full Material 3 style: role -> (size pt, weight). Use for new components.
-TYPE_SCALE: Dict[str, Tuple[float, int]] = {
-    "display_small": (27.0, 400),
-    "headline_medium": (21.0, 600),
-    "title_large": (16.5, 600),
-    "title_medium": (12.0, 600),
-    "body_large": (11.5, 400),
-    "body_medium": (10.5, 400),
-    "label_large": (10.5, 600),
-    "label_medium": (9.0, 600),
-}
-
-# --- Elevation ---------------------------------------------------------------
-# level -> (blur radius px, y offset px, shadow alpha 0-255).
-# Use with QGraphicsDropShadowEffect on containers (cards, dialogs, FAB), not on
-# every row of a long list. In dark themes shadows are barely visible, so also
-# lift the surface tone (see theme palette keys surface_container_*).
-ELEVATION: Dict[int, Tuple[int, int, int]] = {
-    0: (0, 0, 0),
-    1: (6, 1, 46),
-    2: (12, 3, 56),
-    3: (24, 8, 66),
-}
-
-# --- Motion --------------------------------------------------------------------
-# name -> duration in milliseconds. Easing names map to QEasingCurve.Type member
-# names so this module stays free of Qt imports.
-MOTION_MS: Dict[str, int] = {
-    "instant": 0,
-    "fast": 100,
-    "standard": 200,
-    "emphasized": 350,
-    "spring": 450,
-}
-MOTION_EASING: Dict[str, str] = {
-    "fast": "OutCubic",
-    "standard": "InOutCubic",
-    "emphasized": "OutQuint",
-    "spring": "OutBack",
-}
-
-# --- State layers (Material 3) -------------------------------------------------
-# Opacity of the content-colour overlay drawn on top of a surface.
-STATE_OPACITY: Dict[str, float] = {
-    "hover": 0.08,
-    "focus": 0.10,
-    "pressed": 0.10,
-    "dragged": 0.16,
-    "disabled_content": 0.38,
-    "disabled_container": 0.12,
-}
 
 
-def motion_ms(name: str, reduced: bool = False) -> int:
-    """Duration for a motion token. 0 when the user asked for reduced motion
-    (pass accessibility.reduced_motion_enabled())."""
-    if reduced:
-        return 0
-    return MOTION_MS.get(name, MOTION_MS["standard"])
 
 
-def elevation(level: int) -> Tuple[int, int, int]:
-    """(blur, y_offset, alpha) for an elevation level, clamped to 0-3."""
-    return ELEVATION[max(0, min(3, int(level)))]
 
 
-def with_alpha(hex_color: str, opacity: float) -> str:
-    """'#RRGGBB' + 0-1 opacity -> 'rgba(r, g, b, a)' for use in a stylesheet."""
-    value = hex_color.lstrip("#")
-    if len(value) != 6:
-        raise ValueError(f"expected #RRGGBB, got {hex_color!r}")
-    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
-    return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, opacity)):.2f})"
+
+
+
+
+
+
+
 
 # ============================================================================
 # pyenv - Python 3.15 lazy-import repair.
@@ -1421,448 +1329,70 @@ def repair_lazy_imports() -> int:
 # bandwidth_schedule - Time-of-day bandwidth schedules.
 # ============================================================================
 
-_HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
-def is_hhmm(text) -> bool:
-    """True for a 24-hour ``HH:MM`` time such as ``07:30``."""
-    return isinstance(text, str) and bool(_HHMM_RE.match(text.strip()))
 
 
-def _parse_hhmm(text: str) -> Optional[dtime]:
-    if not isinstance(text, str) or not _HHMM_RE.match(text.strip()):
-        return None
-    parts = text.strip().split(":")
-    return dtime(hour=int(parts[0]), minute=int(parts[1]))
 
 
-_DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-def parse_days(value) -> Optional[list]:
-    """Weekdays of a schedule rule as sorted numbers 0 (Monday) to 6 (Sunday); [] means every day.
-
-    Accepts a list of numbers or text such as ``"Mon-Fri"``, ``"sat, sun"``, ``"fri-mon"`` (wraps over the weekend),
-    ``""`` or ``"every day"``. Returns None when the value is not understood, so the caller can refuse the rule
-    instead of silently running it every day."""
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        days = []
-        for item in value:
-            if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item <= 6:
-                return None
-            days.append(item)
-        return [] if len(set(days)) == 7 else sorted(set(days))
-    if not isinstance(value, str):
-        return None
-    text = value.strip().lower()
-    if text in ("", "daily", "all", "every day", "everyday", "any"):
-        return []
-
-    full = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-
-    def index(token: str) -> Optional[int]:
-        token = token.strip()
-        if len(token) < 3 or not token.isascii() or not token.isalpha():
-            return None
-        for number, name in enumerate(full):
-            if name.startswith(token):
-                return number
-        return None
-
-    found: set = set()
-    for part in text.replace(" ", ",").split(","):
-        if not part:
-            continue
-        if "-" in part:
-            first, _, last = part.partition("-")
-            a, b = index(first), index(last)
-            if a is None or b is None:
-                return None
-            span = range(a, b + 1) if a <= b else list(range(a, 7)) + list(range(0, b + 1))
-            found.update(span)
-        else:
-            number = index(part)
-            if number is None:
-                return None
-            found.add(number)
-    return [] if len(found) == 7 else sorted(found)
 
 
-def format_days(days) -> str:
-    """The inverse of parse_days: ``[0, 1, 2, 3, 4]`` -> ``"Mon-Fri"``, ``[]`` -> ``""`` (every day)."""
-    parsed = parse_days(days)
-    if not parsed:
-        return ""
-    names = [n.capitalize() for n in _DAY_NAMES]
-    parts, i = [], 0
-    while i < len(parsed):
-        j = i
-        while j + 1 < len(parsed) and parsed[j + 1] == parsed[j] + 1:
-            j += 1
-        parts.append(f"{names[parsed[i]]}-{names[parsed[j]]}" if j - i >= 2 else ", ".join(names[d] for d in parsed[i:j + 1]))
-        i = j + 1
-    return ", ".join(parts)
 
 
-def _time_in_range(now: dtime, start: dtime, end: dtime) -> bool:
-    """True when `now` is within [start, end), wrapping midnight when
-    start > end. Equal start == end is interpreted as "full 24 hours"."""
-    if start == end:
-        return True
-    if start < end:
-        return start <= now < end
-    # Wraps midnight: e.g. start=22:00, end=06:00.
-    return now >= start or now < end
 
 
-def current_schedule(schedules: list,
-                     now: Optional[datetime] = None) -> Tuple[bool, Optional[int]]:
-    """Return (matched, limit_bytes) for the current time.
 
-    * (False, None) - no schedule matched; caller falls through to
-      the manual limit.
-    * (True, None)  - a schedule matched AND specifies "unlimited"
-      (limit_kbps == 0); the download should have no rate limit.
-    * (True, int)   - a schedule matched with a rate limit; the
-      download should use this bytes/sec value.
-    """
-    if not isinstance(schedules, list) or not schedules:
-        return False, None
-    current = (now or datetime.now()).time()
-    for raw in schedules:
-        if not isinstance(raw, dict):
-            continue
-        start = _parse_hhmm(raw.get("start", ""))
-        end = _parse_hhmm(raw.get("end", ""))
-        if start is None or end is None:
-            continue
-        if not _time_in_range(current, start, end):
-            continue
-        days = parse_days(raw.get("days"))
-        if days:
-            weekday = (now or datetime.now()).weekday()
-            if start > end and current < end:
-                weekday = (weekday - 1) % 7      # after midnight this is still the window that began yesterday
-            if weekday not in days:
-                continue
-        try:
-            kbps = int(raw.get("limit_kbps", 0))
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if kbps <= 0:
-            return True, None
-        return True, kbps * 1024
-    return False, None
 
-def per_site_request_delay(url: str, per_site_delays: dict) -> Tuple[bool, Optional[int]]:
-    """Return (matched, delay_ms) for a URL's host.
-
-    Same three-outcome contract as per_site_limit:
-      * (False, None) — no per-site delay; caller uses the global
-        min_request_interval_ms / max_request_interval_ms.
-      * (True, 0)     — explicit "no delay" for this host (overrides
-        the global, like the speed-limit `0 = unlimited` case).
-      * (True, N)     — per-site delay; caller should override both
-        sleep_interval and max_sleep_interval with N/1000.0.
-
-    Hostname matching is suffix-based, exact entries beat suffixes,
-    `www.` is stripped. A None value means "not set" (skip the match
-    and keep looking for a less specific rule) — same reasoning as
-    per_site_limit's None handling: a None written by an old version
-    of the dialog must not be read back as "explicitly zero".
-    """
-    if not isinstance(per_site_delays, dict) or not per_site_delays:
-        return False, None
-    from urllib.parse import urlparse
-    try:
-        host = (urlparse(url).hostname or "").lower().rstrip(".")
-    except (ValueError, AttributeError):
-        return False, None
-    if host.startswith("www."):
-        host = host[4:]
-    if not host:
-        return False, None
-    labels = host.split(".")
-    for i in range(len(labels)):
-        if len(labels) - i < 2:
-            break
-        candidate = ".".join(labels[i:])
-        if candidate not in per_site_delays:
-            continue
-        value = per_site_delays[candidate]
-        if value is None:
-            continue
-        try:
-            delay_ms = int(value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if delay_ms <= 0:
-            return True, 0
-        return True, delay_ms
-    return False, None
-
-def per_site_limit(url: str, per_site_limits: dict) -> Tuple[bool, Optional[int]]:
-    """Return (matched, limit_bytes) for a URL's host.
-
-    Same three-outcome contract as current_schedule. Hostname matching
-    is suffix-based, so "m.youtube.com" matches a "youtube.com" entry.
-    Exact entries beat suffix entries (same rule as site_profiles)."""
-    if not isinstance(per_site_limits, dict) or not per_site_limits:
-        return False, None
-    try:
-        from urllib.parse import urlparse
-        host = (urlparse(url).hostname or "").lower().rstrip(".")
-    except (ValueError, AttributeError):
-        return False, None
-    if host.startswith("www."):
-        host = host[4:]
-    if not host:
-        return False, None
-    labels = host.split(".")
-    for i in range(len(labels)):
-        if len(labels) - i < 2:
-            break
-        candidate = ".".join(labels[i:])
-        if candidate not in per_site_limits:
-            continue
-        value = per_site_limits[candidate]
-        if value is None:
-            # None is a legacy artifact: older BandwidthScheduleDialog
-            # saves wrote None for a blank Limit field, which the dialog
-            # text documents as "inherit the schedule/manual limit".
-            # Continue looking for a shorter (less specific) match, so
-            # that e.g. {"music.youtube.com": None, "youtube.com": 500}
-            # correctly falls through to the 500 KB/s rule instead of
-            # silently applying "unlimited" to music.youtube.com.
-            continue
-        try:
-            kbps = int(value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if kbps <= 0:
-            return True, None
-        return True, kbps * 1024
-    return False, None
 
 # ============================================================================
 # dynamic_color - Dynamic colour (Part 8). Qt-free.
 # ============================================================================
 
-DEFAULT_SEED = "#6750A4"
-
-SEED_PRESETS: Tuple[Tuple[str, str], ...] = (
-    ("Violet", "#6750A4"), ("Blue", "#1A73E8"), ("Teal", "#00796B"), ("Green", "#2E7D32"),
-    ("Lime", "#7C8B00"), ("Amber", "#B26A00"), ("Orange", "#D2531F"), ("Rose", "#C2185B"),
-    ("Red", "#C62828"), ("Slate", "#546E7A"),
-)
-
-VARIANTS: Tuple[Tuple[str, str], ...] = (
-    ("tonal_spot", "Calm"), ("vibrant", "Vibrant"), ("expressive", "Expressive"),
-    ("fruit_salad", "Playful"), ("neutral", "Neutral"), ("monochrome", "Mono"),
-)
-CONTRASTS: Tuple[Tuple[float, str], ...] = ((0.0, "Standard"), (0.5, "Medium"), (1.0, "High"))
-
-_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
-class DynamicColorUnavailable(RuntimeError):
-    pass
 
 
-def normalize_hex(value, default: Optional[str] = DEFAULT_SEED) -> Optional[str]:
-    """'1a73e8' / '#1A73E8' -> '#1A73E8'; anything else -> default."""
-    match = _HEX.match(str(value or "").strip())
-    return "#" + match.group(1).upper() if match else default
 
 
-def available() -> bool:
-    try:
-        import importlib.util
-        return importlib.util.find_spec("materialyoucolor") is not None
-    except (ImportError, ValueError):
-        return False
 
 
-def _scheme_class(variant: str):
-    import importlib
-    modules = {
-        "tonal_spot": ("scheme_tonal_spot", "SchemeTonalSpot"),
-        "vibrant": ("scheme_vibrant", "SchemeVibrant"),
-        "expressive": ("scheme_expressive", "SchemeExpressive"),
-        "fruit_salad": ("scheme_fruit_salad", "SchemeFruitSalad"),
-        "neutral": ("scheme_neutral", "SchemeNeutral"),
-        "monochrome": ("scheme_monochrome", "SchemeMonochrome"),
-    }
-    module, name = modules.get(variant, modules["tonal_spot"])
-    return getattr(importlib.import_module(f"materialyoucolor.scheme.{module}"), name)
 
 
-def _hex(argb: int) -> str:
-    return "#{:06X}".format(argb & 0xFFFFFF)
 
 
-def _mix(a: str, b: str, t: float) -> str:
-    ra, ga, ba = (int(a[i:i + 2], 16) for i in (1, 3, 5))
-    rb, gb, bb = (int(b[i:i + 2], 16) for i in (1, 3, 5))
-    return "#{:02X}{:02X}{:02X}".format(
-        round(ra + (rb - ra) * t), round(ga + (gb - ga) * t), round(ba + (bb - ba) * t))
 
 
-# THEMES key -> materialyoucolor role
-_ROLE_MAP = {
-    "bg": "surface", "surface": "surfaceContainerLow", "surface_high": "surfaceContainerHigh",
-    "fg": "onSurface", "muted": "onSurfaceVariant", "border": "outlineVariant",
-    "accent": "primary", "accent_fg": "onPrimary",
-    "container": "primaryContainer", "on_container": "onPrimaryContainer",
-    "secondary_container": "secondaryContainer", "on_secondary_container": "onSecondaryContainer",
-    "tertiary": "tertiaryContainer", "on_tertiary": "onTertiaryContainer",
-    "danger": "error", "select_fg": "onPrimary",
-    "surface_container_lowest": "surfaceContainerLowest", "surface_container_low": "surfaceContainerLow",
-    "surface_container": "surfaceContainer", "surface_container_high": "surfaceContainerHigh",
-    "surface_container_highest": "surfaceContainerHighest", "surface_dim": "surfaceDim",
-    "surface_bright": "surfaceBright", "on_surface": "onSurface", "on_surface_variant": "onSurfaceVariant",
-    "outline": "outline", "outline_variant": "outlineVariant",
-    "primary": "primary", "on_primary": "onPrimary",
-    "primary_container": "primaryContainer", "on_primary_container": "onPrimaryContainer",
-    "error": "error", "on_error": "onError", "error_container": "errorContainer",
-    "on_error_container": "onErrorContainer",
-    "inverse_surface": "inverseSurface", "inverse_on_surface": "inverseOnSurface",
-    "inverse_primary": "inversePrimary", "scrim": "scrim", "shadow": "shadow",
-}
 
 
-def _one(seed: str, dark: bool, variant: str, contrast: float) -> Dict[str, str]:
-    from materialyoucolor.dynamiccolor.material_dynamic_colors import MaterialDynamicColors
-    from materialyoucolor.hct import Hct
-    scheme = _scheme_class(variant)(Hct.from_int(0xFF000000 | int(seed[1:], 16)), dark, float(contrast))
-    out = {key: _hex(getattr(MaterialDynamicColors, role).get_argb(scheme))
-           for key, role in _ROLE_MAP.items()}
-    # Hover shade of the accent: a step toward the text colour.
-    out["accent_hover"] = _mix(out["accent"], out["fg"], 0.12)
-    out["danger_hover"] = _mix(out["danger"], out["fg"], 0.15)
-    return out
 
 
-def build_palettes(seed: str = DEFAULT_SEED, variant: str = "tonal_spot",
-                   contrast: float = 0.0) -> Dict[str, Dict[str, str]]:
-    """{'light': {...}, 'dark': {...}} keyed like core.base.THEMES (partial:
-    semantic colours such as success / warning are not included)."""
-    if not available():
-        raise DynamicColorUnavailable("Install the 'materialyoucolor' package to use dynamic colour.")
-    seed = normalize_hex(seed) or DEFAULT_SEED
-    contrast = max(-1.0, min(1.0, float(contrast)))
-    cached = _cached(seed, variant, contrast)
-    return {name: dict(palette) for name, palette in cached.items()}
 
 
-@functools.lru_cache(maxsize=32)
-def _cached(seed: str, variant: str, contrast: float) -> Dict[str, Dict[str, str]]:
-    """Generating a palette takes ~0.1 s; theme switches and dialog previews repeat the same inputs."""
-    return {"light": _one(seed, False, variant, contrast), "dark": _one(seed, True, variant, contrast)}
 
 
-def overlay(base: Dict[str, Dict[str, str]], seed: str, variant: str = "tonal_spot",
-            contrast: float = 0.0) -> Dict[str, Dict[str, str]]:
-    """New themes dict: `base` with the generated colours laid over it."""
-    generated = build_palettes(seed, variant, contrast)
-    return {name: {**palette, **generated.get(name, {})} for name, palette in base.items()}
+
+
+
 
 
 # ---------------------------------------------------------------------------
 # Seeds from the system
 # ---------------------------------------------------------------------------
 
-def windows_accent(read: Optional[Callable[[str, str], Optional[int]]] = None) -> Optional[str]:
-    """The Windows accent colour as '#RRGGBB', or None (not Windows / unreadable).
-    `read(key_path, value_name)` returns the DWORD or None; injected in tests."""
-    if read is None:
-        if not sys.platform.startswith("win"):
-            return None
-        read = _read_hkcu_dword
-    for path, name in (("Software\\Microsoft\\Windows\\DWM", "AccentColor"),
-                       ("Software\\Microsoft\\Windows\\DWM", "ColorizationColor")):
-        value = read(path, name)
-        if value is None:
-            continue
-        # AccentColor is ABGR, ColorizationColor is ARGB.
-        value = int(value) & 0xFFFFFFFF
-        if name == "AccentColor":
-            r, g, b = value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF
-        else:
-            r, g, b = (value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF
-        return "#{:02X}{:02X}{:02X}".format(r, g, b)
-    return None
 
 
-def _read_hkcu_dword(path: str, name: str) -> Optional[int]:
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
-            value, kind = winreg.QueryValueEx(key, name)
-            return int(value) if kind == winreg.REG_DWORD else None
-    except Exception:  # noqa: BLE001 - registry missing / blocked
-        return None
 
 
-def wallpaper_path(read_string: Optional[Callable[[str, str], Optional[str]]] = None) -> Optional[str]:
-    if read_string is None:
-        if not sys.platform.startswith("win"):
-            return None
-        read_string = _read_hkcu_string
-    value = read_string("Control Panel\\Desktop", "WallPaper")
-    return value or None
 
 
-def _read_hkcu_string(path: str, name: str) -> Optional[str]:
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
-            value, _kind = winreg.QueryValueEx(key, name)
-            return str(value)
-    except Exception:  # noqa: BLE001
-        return None
 
 
-def seed_from_pixels(pixels: Iterable[Sequence[int]]) -> Optional[str]:
-    """Pick a pleasant seed from image pixels (r, g, b): colours are bucketed and
-    scored by population x saturation, ignoring near-grey, near-black and
-    near-white pixels. None when the image has no usable colour."""
-    buckets: Dict[Tuple[int, int, int], List[float]] = {}
-    for pixel in pixels:
-        r, g, b = pixel[0], pixel[1], pixel[2]
-        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-        if s < 0.18 or v < 0.15 or v > 0.97:
-            continue
-        key = (int(h * 24) % 24, int(s * 4), int(v * 4))
-        entry = buckets.setdefault(key, [0.0, 0.0, 0.0, 0.0])
-        entry[0] += 1
-        entry[1] += r
-        entry[2] += g
-        entry[3] += b
-    if not buckets:
-        return None
-    best = max(buckets.values(), key=lambda e: e[0] * (0.4 + _bucket_saturation(e)))
-    n = best[0]
-    return "#{:02X}{:02X}{:02X}".format(round(best[1] / n), round(best[2] / n), round(best[3] / n))
 
 
-def _bucket_saturation(entry) -> float:
-    n = entry[0]
-    return colorsys.rgb_to_hsv(entry[1] / n / 255.0, entry[2] / n / 255.0, entry[3] / n / 255.0)[1]
 
 
-def contrast_ratio(foreground: str, background: str) -> float:
-    def lum(hex_value: str) -> float:
-        def channel(c):
-            c /= 255.0
-            return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
-        r, g, b = (int(hex_value[i:i + 2], 16) for i in (1, 3, 5))
-        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-    a, b = lum(foreground), lum(background)
-    hi, lo = max(a, b), min(a, b)
-    return (hi + 0.05) / (lo + 0.05)
 
 # ============================================================================
 # persistence - Load/save for settings, history, stats, and in-flight queue state.
@@ -4295,3 +3825,57 @@ def set_site_profile(url_or_host: str, profile_id: Optional[str]) -> bool:
     else:
         profiles.pop(host, None)
     return save_site_profiles(profiles)
+
+from core.design_tokens import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+    SPACE,
+    RADIUS,
+    QSS_PILL,
+    FONT_PT,
+    TYPE_SCALE,
+    ELEVATION,
+    MOTION_MS,
+    MOTION_EASING,
+    STATE_OPACITY,
+    motion_ms,
+    elevation,
+    with_alpha,
+)
+
+from core.bandwidth_schedule import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+    _HHMM_RE,
+    is_hhmm,
+    _parse_hhmm,
+    _DAY_NAMES,
+    parse_days,
+    format_days,
+    _time_in_range,
+    current_schedule,
+    per_site_request_delay,
+    per_site_limit,
+)
+
+from core.dynamic_color import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+    DEFAULT_SEED,
+    SEED_PRESETS,
+    VARIANTS,
+    CONTRASTS,
+    _HEX,
+    DynamicColorUnavailable,
+    normalize_hex,
+    available,
+    _scheme_class,
+    _hex,
+    _mix,
+    _ROLE_MAP,
+    _one,
+    build_palettes,
+    _cached,
+    overlay,
+    windows_accent,
+    _read_hkcu_dword,
+    wallpaper_path,
+    _read_hkcu_string,
+    seed_from_pixels,
+    _bucket_saturation,
+    contrast_ratio,
+)
