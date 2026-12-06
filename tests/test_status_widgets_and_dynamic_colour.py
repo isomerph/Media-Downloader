@@ -25,7 +25,7 @@ import kit as ui_kit
 from kit import CardProgress, CountUpLabel, StatusChip, format_number, parse_number, tone_colors, tone_for_status
 from unittest.mock import patch
 from main_patch import main_patch
-from core import base as dc
+from core import dynamic_color as dc
 from core.base import THEMES
 
 app = None

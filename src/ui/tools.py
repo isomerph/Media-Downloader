@@ -64,7 +64,7 @@ from kit import _animate, ChipGroup, CountUpLabel, ExpressiveDialog, Segmented, 
 from pathlib import Path
 from shiboken6 import isValid as _alive
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from core import base as _core_i18n, base as dc, services as core_workers
+from core import base as _core_i18n, dynamic_color as dc, services as core_workers
 from core.base import __version__, API_TOKEN_PATH, load_stats, Scheduler, THEMES, tr
 from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 from core.media import (
