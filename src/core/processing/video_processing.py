@@ -2,11 +2,6 @@
 
 Split out of core/processing/media.py; everything here is still importable from core.processing.media."""
 
-from core.processing.audio_processing import (
-    _probe_duration,
-    _run_ffmpeg_subprocess,
-)
-
 import glob
 import json
 import math
@@ -18,11 +13,16 @@ import tempfile
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field, replace as dataclass_replace
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
-from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ffmpeg
 
+from core.processing.audio_processing import (
+    _probe_duration,
+    _run_ffmpeg_subprocess,
+)
+from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ffmpeg
 
 # Reuse the audio module's mature subprocess plumbing rather than
 # duplicating ~150 lines. Both modules run ffmpeg the same way; the
@@ -154,9 +154,9 @@ class VideoProcessingOptions:
     video_codec: str = "copy"
     quality_mode: str = "crf"
     crf: int = 23
-    bitrate_kbps: Optional[int] = None
-    target_size_mb: Optional[float] = None
-    encoder_preset: Optional[str] = None
+    bitrate_kbps: int | None = None
+    target_size_mb: float | None = None
+    encoder_preset: str | None = None
 
     # Item 39: hardware encoding. When True, the software encoder for
     # `video_codec` is replaced by the first available hardware variant
@@ -164,34 +164,34 @@ class VideoProcessingOptions:
     # time, the pipeline silently falls back to software (a log line is
     # emitted by the runner).
     use_hardware_encoder: bool = False
-    hardware_encoder: Optional[str] = None  # explicit override
+    hardware_encoder: str | None = None  # explicit override
 
     # Item 32: resolution. Either dimension may be None, meaning "keep
     # the source's". `scale_mode` controls how a single target dimension
     # interacts with the other one: "exact" forces both (with padding
     # or cropping to fit aspect ratio), "fit" preserves aspect ratio.
-    target_width: Optional[int] = None
-    target_height: Optional[int] = None
+    target_width: int | None = None
+    target_height: int | None = None
     scale_mode: str = "fit"  # "fit" | "exact"
 
     # Item 32: frame rate. `target_fps` is overridden by
     # `interpolate_to_fps` when both are set (interpolation already
     # changes the fps).
-    target_fps: Optional[float] = None
+    target_fps: float | None = None
 
     # Item 34: geometry.
     rotate: int = 0                       # 0, 90, 180, 270
     flip_horizontal: bool = False
     flip_vertical: bool = False
-    crop_width: Optional[int] = None
-    crop_height: Optional[int] = None
+    crop_width: int | None = None
+    crop_height: int | None = None
     crop_x: int = 0
     crop_y: int = 0
 
     # Item 35: split output.
     split_mode: str = "none"              # "none" | "time" | "size"
-    split_seconds: Optional[int] = None
-    split_size_mb: Optional[int] = None
+    split_seconds: int | None = None
+    split_size_mb: int | None = None
 
     # Item 36: HDR→SDR tone-mapping.
     tonemap_hdr: bool = False
@@ -202,7 +202,7 @@ class VideoProcessingOptions:
     deinterlace_filter: str = "yadif"     # "yadif" | "bwdif"
 
     # Item 41: frame interpolation. Overrides `target_fps`.
-    interpolate_to_fps: Optional[float] = None
+    interpolate_to_fps: float | None = None
 
     # Item 33 + 40: convenience. `force_yuv420p` pins the output pixel
     # format to yuv420p, which is what makes "Most compatible" broadly
@@ -214,7 +214,7 @@ class VideoProcessingOptions:
     # Not part of the dataclass's "user intent" - it's cached here so
     # build_video_filter_chain and can_stream_copy can consult it
     # without re-probing.
-    _source_info: Optional[dict] = field(default=None, repr=False)
+    _source_info: dict | None = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +380,7 @@ def detect_hardware_encoders() -> dict:
     return present
 
 
-_HW_ENCODER_CACHE: Optional[dict] = None
+_HW_ENCODER_CACHE: dict | None = None
 # V5: separate cache for the "does this encoder actually work on
 # this machine?" test. Populated lazily by _verify_hw_encoder, only
 # when the user actually requests a hardware encoder - keeping dialog
@@ -427,7 +427,7 @@ def reset_hardware_encoder_cache() -> None:
 # ---------------------------------------------------------------------------
 
 def build_video_filter_chain(options: VideoProcessingOptions,
-                              source_info: Optional[dict] = None) -> str:
+                              source_info: dict | None = None) -> str:
     """Return the -vf filter-chain string, or "" if no filters apply.
 
     The chain is built in the fixed order documented at the top of the
@@ -440,7 +440,7 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     "fit" path can only scale both dimensions - see the fit branch.
     """
     source_info = source_info or {}
-    filters: List[str] = []
+    filters: list[str] = []
 
     # -- 1. Deinterlace (item 37). Must run first: every later filter
     # expects progressive frames. Running scale before deinterlace
@@ -644,7 +644,7 @@ def can_stream_copy(options: VideoProcessingOptions,
 # ---------------------------------------------------------------------------
 
 def estimate_output_size_mb(options: VideoProcessingOptions,
-                             source_info: dict) -> Optional[float]:
+                             source_info: dict) -> float | None:
     """Rough output-size estimate in MB, or None when it can't be
     computed. The dialog displays this as a hint; it's not authoritative.
     """
@@ -678,7 +678,7 @@ def _crf_value(options) -> int:
 
 
 def _encoder_fallback_notes(options: VideoProcessingOptions,
-                              source_info: Optional[dict]) -> List[str]:
+                              source_info: dict | None) -> list[str]:
     """V1: human-readable notes for any silent encoder substitution
     the pipeline is about to make.
 
@@ -686,7 +686,7 @@ def _encoder_fallback_notes(options: VideoProcessingOptions,
     The returned list is threaded into the result dict so the dialog
     can show the user why their copy request is being upgraded.
     """
-    notes: List[str] = []
+    notes: list[str] = []
     if options.video_codec == "copy" and source_info:
         if build_video_filter_chain(options, source_info):
             notes.append(
@@ -697,7 +697,7 @@ def _encoder_fallback_notes(options: VideoProcessingOptions,
 
 
 def _pick_encoder(options: VideoProcessingOptions,
-                   source_info: Optional[dict] = None) -> Tuple[str, bool]:
+                   source_info: dict | None = None) -> tuple[str, bool]:
     """Resolve the actual ffmpeg encoder name and whether it's hardware.
 
     Returns (encoder_name, is_hardware). encoder_name may be "copy"
@@ -748,7 +748,7 @@ def _pick_encoder(options: VideoProcessingOptions,
 
 def build_encoder_args(options: VideoProcessingOptions,
                         source_info: dict,
-                        pass_num: int = 0) -> List[str]:
+                        pass_num: int = 0) -> list[str]:
     """Build the -c:v ... -preset ... -crf ... block for the encoder.
 
     `pass_num` is 0 for single-pass, 1 for pass 1 of two-pass, 2 for
@@ -761,7 +761,7 @@ def build_encoder_args(options: VideoProcessingOptions,
     if encoder == "copy":
         return ["-c:v", "copy"]
 
-    args: List[str] = ["-c:v", encoder]
+    args: list[str] = ["-c:v", encoder]
 
     preset = options.encoder_preset
     available_presets = _ENCODER_PRESETS.get(encoder, [])
@@ -862,7 +862,7 @@ def build_encoder_args(options: VideoProcessingOptions,
             # below already does the right thing; the deleted line was
             # the bug.
             # Drop any existing CRF value that was appended above.
-            cleaned: List[str] = []
+            cleaned: list[str] = []
             skip_next = False
             for a in args:
                 if skip_next:
@@ -890,7 +890,7 @@ def build_video_ffmpeg_args(options: VideoProcessingOptions,
                        input_path: str, output_path: str,
                        source_info: dict,
                        pass_num: int = 0,
-                       passlog_prefix: Optional[str] = None) -> List[str]:
+                       passlog_prefix: str | None = None) -> list[str]:
     """Build the full ffmpeg argv for a single processing run.
 
     `pass_num` is 0 (single-pass), 1 (pass 1), or 2 (pass 2).
@@ -902,7 +902,7 @@ def build_video_ffmpeg_args(options: VideoProcessingOptions,
     destination.
     """
     ffmpeg = find_ffmpeg() or "ffmpeg"
-    args: List[str] = [
+    args: list[str] = [
         ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats",
         "-progress", "pipe:1", "-i", str(input_path),
     ]
@@ -974,7 +974,7 @@ def _null_device() -> str:
 
 
 def size_split_seconds(options: VideoProcessingOptions,
-                       source_info: Optional[dict]) -> Optional[int]:
+                       source_info: dict | None) -> int | None:
     """Piece length (seconds) that keeps each split piece under
     `split_size_mb`, or None when the duration is unknown.
 
@@ -991,7 +991,7 @@ def size_split_seconds(options: VideoProcessingOptions,
     return max(1, int(seconds))
 
 
-def discover_segments(pattern_path, started_at: float) -> List[str]:
+def discover_segments(pattern_path, started_at: float) -> list[str]:
     """Files a segment run produced, in order.
 
     Handles any %0Nd width and file names containing glob characters such
@@ -1031,8 +1031,8 @@ def build_segment_pattern(output_path: str) -> str:
 
 def run_video_processing(options: VideoProcessingOptions,
                           input_path: str, output_path: str,
-                          abort_event: Optional[threading.Event] = None,
-                          on_progress: Optional[Callable[[float], None]] = None,
+                          abort_event: threading.Event | None = None,
+                          on_progress: Callable[[float], None] | None = None,
                           ) -> dict:
     """Execute the full video-processing pipeline.
 
@@ -1061,7 +1061,7 @@ def run_video_processing(options: VideoProcessingOptions,
     # no probed source_info to reason about), but every return path in
     # this function includes a "notes" key, so the variable has to
     # exist from the start.
-    notes: List[str] = []
+    notes: list[str] = []
 
     input_p = Path(input_path)
     output_p = Path(output_path)
@@ -1126,7 +1126,7 @@ def run_video_processing(options: VideoProcessingOptions,
         and input_p.resolve() == output_p.resolve()
     )
     actual_output = output_p
-    temp_output: Optional[Path] = None
+    temp_output: Path | None = None
     if overwrite_in_place:
         # C01: an unguessable name, so nobody can pre-place a symlink there.
         temp_output = output_p.with_name(
@@ -1149,8 +1149,8 @@ def run_video_processing(options: VideoProcessingOptions,
         and working.split_mode == "none"  # segment muxer doesn't support two-pass
     )
 
-    passlog_dir: Optional[str] = None
-    passlog_prefix: Optional[str] = None
+    passlog_dir: str | None = None
+    passlog_prefix: str | None = None
     try:
         if two_pass:
             passlog_dir = tempfile.mkdtemp(prefix="vp_pass_")
@@ -1236,7 +1236,7 @@ def run_video_processing(options: VideoProcessingOptions,
                 pass
 
 
-def _aborted_result(output_path: Path, notes: Optional[List[str]] = None) -> dict:
+def _aborted_result(output_path: Path, notes: list[str] | None = None) -> dict:
     return {
         "ok": False, "aborted": True, "error": "Canceled",
         "output_path": str(output_path), "outputs": [],
@@ -1245,7 +1245,7 @@ def _aborted_result(output_path: Path, notes: Optional[List[str]] = None) -> dic
 
 
 def _failed_result(output_path: Path, message: str,
-                    notes: Optional[List[str]] = None) -> dict:
+                    notes: list[str] | None = None) -> dict:
     return {
         "ok": False, "aborted": False, "error": message,
         "output_path": str(output_path), "outputs": [],

@@ -1,6 +1,7 @@
 """Power-user tools (Part 6) (split out of panels.py)."""
 
-from ui.toolkit import kit as icons
+from collections.abc import Sequence
+
 from PySide6.QtCore import (
     QEvent,
     QRectF,
@@ -17,18 +18,15 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QWidget,
 )
-from ui.toolkit.kit import color, ExpressiveDialog, pal, TextField
-from typing import List, Optional, Sequence
-from core.processing import media as raw_options
+
 from core import utils as cs
 from core.base import (
     tr,
 )
-
-
-
+from core.processing import media as raw_options
 from ui.pages.simple_panel import _tr
-
+from ui.toolkit import kit as icons
+from ui.toolkit.kit import ExpressiveDialog, TextField, color, pal
 
 # ============================================================================
 # command_palette - Power-user tools (Part 6).
@@ -99,11 +97,11 @@ class _CommandDelegate(QStyledItemDelegate):
 
 class CommandPalette(ExpressiveDialog):
     def __init__(self, commands: Sequence[cs.Command], recent: Sequence[str] = (),
-                 parent: Optional[QWidget] = None):
+                 parent: QWidget | None = None):
         super().__init__(parent, _tr("Command palette"), width=560, closable=False)
         self._commands = list(commands)
         self._recent = list(recent)
-        self._chosen: Optional[cs.Command] = None
+        self._chosen: cs.Command | None = None
         self.header.setVisible(False)
         self.footer.setVisible(False)
         self.body_layout.setContentsMargins(16, 16, 16, 12)
@@ -129,10 +127,10 @@ class CommandPalette(ExpressiveDialog):
 
     # -- public ---------------------------------------------------------------------
 
-    def chosen(self) -> Optional[cs.Command]:
+    def chosen(self) -> cs.Command | None:
         return self._chosen
 
-    def visible_ids(self) -> List[str]:
+    def visible_ids(self) -> list[str]:
         return [self.list.item(i).data(ROLE_COMMAND).id for i in range(self.list.count())]
 
     # -- internals ------------------------------------------------------------------
@@ -177,7 +175,7 @@ class CommandPalette(ExpressiveDialog):
         return super().eventFilter(obj, event)
 
 
-def run_palette(parent: QWidget, commands: Sequence[cs.Command], recent: List[str]) -> Optional[str]:
+def run_palette(parent: QWidget, commands: Sequence[cs.Command], recent: list[str]) -> str | None:
     """Open the palette; run the chosen command after it has closed (so a command
     may open its own dialog). Returns the command id, and moves it to the front
     of `recent`."""
@@ -208,7 +206,7 @@ class RawOptionsDialog(ExpressiveDialog):
         '-S "res:720,codec:h264"\n'
     )
 
-    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(parent, _tr("Raw yt-dlp options"), width=640, icon="terminal")
         self.set_message(_tr(
             "Advanced. These flags are added to every download. The app keeps control of "

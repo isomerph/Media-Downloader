@@ -1,9 +1,7 @@
 """The list of sites yt-dlp supports and hints for unsupported ones (split out of core.utils)."""
 
 import re
-from typing import Optional
 from urllib.parse import urlparse
-
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -24,7 +22,7 @@ from core.history.error_classify import categorize_error
 # takes ~500ms–2s to import cold; the set can't change without restarting
 # the app (the update flow's own dialog requires a restart), so a plain
 # process-lifetime cache is correct.
-_EXTRACTOR_CACHE: Optional[list] = None
+_EXTRACTOR_CACHE: list | None = None
 
 
 
@@ -155,7 +153,7 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
 
 
 
-def extractors_for_host(hostname: str, extractors: Optional[list] = None) -> list:
+def extractors_for_host(hostname: str, extractors: list | None = None) -> list:
     """Every extractor whose inferred hostname is `hostname` or a
     subdomain of it. `extractors` may be a pre-fetched list (from a
     cached call to list_yt_dlp_extractors) or None (fetch fresh — the

@@ -2,7 +2,7 @@
 
 Split out of lists_queue.py; everything here is still importable from lists_queue."""
 
-from ui.toolkit import kit as ui_kit
+
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -14,8 +14,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QVBoxLayout,
 )
-from ui.toolkit.kit import CardProgress, focus_sibling_card, StatusChip, tone_for_status
-from typing import Optional
+
 from core.base import (
     tr,
 )
@@ -26,6 +25,8 @@ from core.utils import (
     format_size,
     format_speed,
 )
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import CardProgress, StatusChip, focus_sibling_card, tone_for_status
 
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
@@ -355,7 +356,7 @@ class QueueItemCard(QFrame):
         self.style().polish(self)
         self.update()
 
-    def set_thumbnail(self, pixmap: Optional[QPixmap]) -> None:
+    def set_thumbnail(self, pixmap: QPixmap | None) -> None:
         if pixmap is None or pixmap.isNull():
             if not self._has_thumbnail:
                 self._render_placeholder()
@@ -401,7 +402,7 @@ class QueueItemCard(QFrame):
         }.get(status, "queued")
 
     @staticmethod
-    def _primary_action_for_status(status: str) -> Optional[str]:
+    def _primary_action_for_status(status: str) -> str | None:
         return {
             "Downloading": "pause",
             "Verifying": "pause",

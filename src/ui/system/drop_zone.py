@@ -1,5 +1,4 @@
 """The drop zone: a small always-on-top target to drop links, magnets and link files onto from anywhere."""
-from typing import List, Optional
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
@@ -13,8 +12,8 @@ ZONE_SIZE = (176, 132)
 
 def mime_parts(mime) -> tuple:
     """(remote links, local files, text) from dropped data, ready for core.downloads.dropped.items_from_dropped."""
-    remote: List[str] = []
-    local: List[str] = []
+    remote: list[str] = []
+    local: list[str] = []
     if mime.hasUrls():
         for qurl in mime.urls():
             if qurl.isLocalFile():
@@ -24,7 +23,7 @@ def mime_parts(mime) -> tuple:
     return remote, local, mime.text() if mime.hasText() else ""
 
 
-def visible_position(pos, size=ZONE_SIZE) -> Optional[QPoint]:
+def visible_position(pos, size=ZONE_SIZE) -> QPoint | None:
     """``pos`` (x, y) if the zone would be on a connected screen, otherwise None (a screen may have been unplugged)."""
     try:
         x, y = int(pos[0]), int(pos[1])
@@ -59,7 +58,7 @@ class DropZone(QWidget):
         self._hover = False
         self._added = 0
         self._last = ""
-        self._drag_from: Optional[QPoint] = None
+        self._drag_from: QPoint | None = None
 
     # -- state shown on the card -------------------------------------------------------------------
     def note_added(self, count: int, message: str = "") -> None:

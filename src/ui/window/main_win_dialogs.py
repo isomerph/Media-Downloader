@@ -3,55 +3,58 @@
 Split out of main.py so no single file holds the whole window."""
 
 from pathlib import Path
-from typing import Optional
-from ui.pages.panels import run_palette
-from PySide6.QtCore import Qt, QRect
+
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
-    QVBoxLayout,
-    QHBoxLayout,
-    QTextEdit,
+    QDialog,
     QFileDialog,
     QGroupBox,
-    QMessageBox,
+    QHBoxLayout,
     QMenu,
-    QSystemTrayIcon,
+    QMessageBox,
     QStyle,
-    QDialog,
-)
-from PySide6.QtGui import (
-    QIcon, QPainter, QColor, QPixmap, QFont,
+    QSystemTrayIcon,
+    QTextEdit,
+    QVBoxLayout,
 )
 
 from core.base import repair_lazy_imports
+from ui.pages.panels import run_palette
+
 repair_lazy_imports()
 
 from core.base import (
     APP_NAME,
     PLAYLIST_DRY_RUN_THRESHOLD,
-)
-from core.base import (
-    logger,
     load_ignored_urls,
+    logger,
     save_ignored_urls,
+    tr,
 )
-from ui.toolkit import kit as ui_kit
-from ui.queue_view.lists import _confirm_plain, _safe_pct
 from core.utils import (
-    normalize_url,
     format_size,
     free_disk_bytes,
+    normalize_url,
     space_shortfall,
 )
-from ui.dialogs.dialogs import AdvancedOptionsDialog
 from ui.dialogs.dialogs import (
+    AdvancedOptionsDialog,
     IgnoredLinksDialog,
     URLPreviewDialog,
     URLRulesDialog,
 )
-from core.base import tr
+from ui.queue_view.lists import _confirm_plain, _safe_pct
+from ui.toolkit import kit as ui_kit
+from ui.window.main_support import _MAX_URL_FILE_BYTES, _find_app_icon_path
 
-from ui.window.main_support import (_MAX_URL_FILE_BYTES, _find_app_icon_path)
 try:
     from plyer import notification as plyer_notification
     TOAST_AVAILABLE = True
@@ -97,7 +100,7 @@ class DialogsMixin:
 
     def _toast(self, message: str, level: str = "info",
                action_text: str = "", on_action=None,
-               duration_ms: Optional[int] = None) -> None:
+               duration_ms: int | None = None) -> None:
         """Non-blocking feedback. Safe to call before the toast manager
         exists (falls back to the status bar) so startup paths don't
         need to worry about ordering."""
@@ -190,8 +193,7 @@ class DialogsMixin:
         )
 
     def _clean_url_list(self) -> None:
-        from core.utils import clean_url_list
-        from core.utils import checksums_from_text
+        from core.utils import checksums_from_text, clean_url_list
         text = self.url_text.toPlainText()
         result = clean_url_list(text, self._url_rules)
         hashes = {normalize_url(u): h for u, h in checksums_from_text(text).items()}

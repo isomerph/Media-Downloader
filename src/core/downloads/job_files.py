@@ -1,17 +1,14 @@
 """Export/import batch job files (split out of queue_manager.py)."""
 
 from __future__ import annotations
+
 import json
 import os
 import time
-from typing import Dict, List, Optional, Tuple
+
 from core.base import (
     _scrub_download_settings,
 )
-
-
-
-
 
 # ============================================================================
 # job_files - Export/import batch job files.
@@ -21,8 +18,8 @@ JOB_FILE_SCHEMA_VERSION = 1
 
 
 def export_job_file(path: str,
-                     urls: List[str],
-                     panel_settings: Dict) -> Tuple[bool, str]:
+                     urls: list[str],
+                     panel_settings: dict) -> tuple[bool, str]:
     """Write a job file. Returns (ok, message)."""
     if not urls:
         return False, "No URLs to export."
@@ -47,7 +44,7 @@ def export_job_file(path: str,
 MAX_JOB_FILE_BYTES = 5 * 1024 * 1024
 
 
-def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
+def import_job_file(path: str) -> tuple[bool, str, dict | None]:
     """Read a job file.
 
     Returns (ok, message, payload).
@@ -58,7 +55,7 @@ def import_job_file(path: str) -> Tuple[bool, str, Optional[Dict]]:
         # loading it into memory.
         if os.path.getsize(path) > MAX_JOB_FILE_BYTES:
             return False, "Job file is too large.", None
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, ValueError, RecursionError) as e:   # ValueError covers bad JSON and bad UTF-8
         return False, f"Could not read job file: {e}", None

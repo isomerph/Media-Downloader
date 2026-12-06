@@ -1,12 +1,9 @@
 """Collision-free output paths for batch processing (audio and video dialogs) (split out of queue_manager.py)."""
 
 from __future__ import annotations
+
+from collections.abc import MutableSet
 from pathlib import Path
-from typing import MutableSet
-
-
-
-
 
 # ============================================================================
 # output_paths - Collision-free output paths for batch processing (audio and video dialogs).

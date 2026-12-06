@@ -2,26 +2,27 @@
 
 Split out of main_parts.py; everything here is still importable from main_parts."""
 
-from core.safe import ascii_digits
+from collections.abc import Callable
+from datetime import datetime
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QMessageBox,
 )
-from datetime import datetime
-from ui.system.tools import run_in_background
-from typing import Callable, Optional
+
 from core.base import (
-    __version__,
     APP_NAME,
     APP_UPDATE_CHANNELS,
     APP_UPDATE_CHECK_INTERVAL_SECONDS,
+    __version__,
     tr,
 )
+from core.safe import ascii_digits
 from core.utils import (
     app_update_repo_configured,
 )
-
+from ui.system.tools import run_in_background
 
 _ascii_digits = ascii_digits   # shared helper in core/safe.py
 
@@ -156,6 +157,7 @@ class UpdateCheckMixin:
 
         def worker():
             import json
+
             from core.utils import build_proxy_opener
             opener = build_proxy_opener(proxy)
             with opener.open("https://pypi.org/pypi/yt-dlp/json", timeout=8) as resp:
@@ -259,8 +261,9 @@ class UpdateCheckMixin:
         the pip branch and produced a cryptic "Update failed." dialog
         with no explanation — the source of the frozen-build yt-dlp
         update issue this method now handles."""
-        import sys as _sys
         import subprocess
+        import sys as _sys
+
         from core.utils import find_bundled_ytdlp
 
         if getattr(_sys, "frozen", False):
@@ -364,6 +367,7 @@ class UpdateCheckMixin:
                 # version it was already on.
                 try:
                     import importlib
+
                     import yt_dlp as _ytdlp
                     importlib.reload(_ytdlp)
                     current = getattr(
@@ -511,7 +515,7 @@ class UpdateCheckMixin:
         self.settings["last_app_update_check"] = datetime.now().isoformat()
 
     def _check_app_update(self, silent: bool = False,
-                          on_success: Optional[Callable[[], None]] = None) -> None:
+                          on_success: Callable[[], None] | None = None) -> None:
         from core.utils import check_app_update
         if not app_update_repo_configured():
             if not silent:
@@ -558,7 +562,7 @@ class UpdateCheckMixin:
 
         run_in_background(worker, on_done=on_done, on_error=on_error)
 
-    def _show_app_update_result(self, current: str, result: Optional[dict], silent: bool = False) -> None:
+    def _show_app_update_result(self, current: str, result: dict | None, silent: bool = False) -> None:
         from core.utils import parse_version
 
         if not isinstance(result, dict):
@@ -671,7 +675,7 @@ class UpdateCheckMixin:
         ok, message = restore_app_backup(app_dir, newest["name"])
         (QMessageBox.information if ok else QMessageBox.critical)(self, tr("Previous version", "MainWindow"), message)
 
-    def _run_app_update(self, asset_url: str, expected_sha256: Optional[str] = None) -> None:
+    def _run_app_update(self, asset_url: str, expected_sha256: str | None = None) -> None:
         from core.utils import download_and_apply_app_update, get_app_install_dir
         if expected_sha256:
             verification_note = tr(

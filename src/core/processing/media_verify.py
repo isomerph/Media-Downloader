@@ -2,16 +2,6 @@
 
 Split out of core/processing/media.py; everything here is still importable from core.processing.media."""
 
-from core.downloads.queue_report import (
-    _csv_safe_cell,
-)
-from core.processing.media_probe import (
-    find_ffprobe,
-)
-from core.processing.media_duplicates import (
-    sha256_file,
-)
-
 import csv
 import json
 import math
@@ -20,12 +10,21 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Optional
-from core.base import tr, VERIFY_SCOPE_OPTIONS
+
+from core.base import VERIFY_SCOPE_OPTIONS, tr
+from core.downloads.queue_report import (
+    _csv_safe_cell,
+)
+from core.processing.media_duplicates import (
+    sha256_file,
+)
+from core.processing.media_probe import (
+    find_ffprobe,
+)
 from core.utils import _subprocess_creation_flags, find_ffmpeg
 
 
-def _probe_container_duration(path: str) -> Optional[float]:
+def _probe_container_duration(path: str) -> float | None:
     """Return the container's declared duration in seconds, or None
     when it can't be determined.
 
@@ -65,7 +64,7 @@ def _probe_container_duration(path: str) -> Optional[float]:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _parse_decoded_duration_us(stdout: str) -> Optional[float]:
+def _parse_decoded_duration_us(stdout: str) -> float | None:
     """Extract the last `out_time_us=N` from ffmpeg's `-progress`
     output and return it in seconds, or None when no progress block
     was seen.
@@ -95,7 +94,7 @@ def _parse_decoded_duration_us(stdout: str) -> Optional[float]:
     return latest_us / 1_000_000.0
 
 
-def verify_media_file(path: str, abort_event: Optional[threading.Event] = None) -> dict:
+def verify_media_file(path: str, abort_event: threading.Event | None = None) -> dict:
     """Decode a completed media file and return its local SHA-256 fingerprint.
 
     A successful decode is a readability check, not proof that the
@@ -325,7 +324,7 @@ def verification_rules_from_settings(settings: dict) -> dict:
     }
 
 
-def should_auto_verify(rules: dict, file_path: str, size_bytes: Optional[int] = None) -> tuple:
+def should_auto_verify(rules: dict, file_path: str, size_bytes: int | None = None) -> tuple:
     """Return (True, "") when a finished download should be verified, else
     (False, reason) explaining which rule skipped it."""
     if not rules.get("enabled", True):
@@ -350,7 +349,7 @@ def should_auto_verify(rules: dict, file_path: str, size_bytes: Optional[int] = 
     return True, ""
 
 
-def apply_verification_result(entry: dict, result: dict, checked_at: Optional[str] = None) -> dict:
+def apply_verification_result(entry: dict, result: dict, checked_at: str | None = None) -> dict:
     """Record one verification outcome on a history entry (in place) and
     append it to the entry's verification history. Returns the new record."""
     status = "passed" if result.get("ok") else ("failed" if result.get("available") else "unavailable")
@@ -375,7 +374,7 @@ def apply_verification_result(entry: dict, result: dict, checked_at: Optional[st
     return record
 
 
-def seed_verification_history(entry: dict, checked_at: Optional[str] = None) -> None:
+def seed_verification_history(entry: dict, checked_at: str | None = None) -> None:
     """Give an entry that was verified (or skipped) at download time its
     first history record, so the history view and reports are never empty
     for it. Does nothing if it already has history or no recorded status."""

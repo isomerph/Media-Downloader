@@ -6,12 +6,12 @@ import json
 import re
 import subprocess
 from fractions import Fraction
-from typing import Optional
+
 from core.base import tr
 from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, format_size
 
 
-def find_ffprobe() -> Optional[str]:
+def find_ffprobe() -> str | None:
     """Find an ffprobe binary. Delegates to the shared search in
     utils, which covers the project's bin/, ~/Downloads, ~/bin, the
     standard POSIX bin dirs, PATH, and an MD_BIN_DIR override."""

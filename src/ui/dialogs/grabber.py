@@ -2,19 +2,27 @@
 from __future__ import annotations
 
 import threading
-from typing import Dict, List, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView,
+    QCheckBox,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
 
-from ui.toolkit import kit as ui_kit
-from core.net import grabber as G
 from core.base import tr
+from core.net import grabber as G
 from core.utils import FILE_KIND_LABELS, format_size
+from ui.toolkit import kit as ui_kit
 
 SORT_ROLE = Qt.UserRole + 5
 
@@ -33,23 +41,23 @@ class SiteGrabberDialog(QDialog):
     scanned = Signal(object, str)           # (links or None, error text)
     size_found = Signal(str, object)        # (address, size)
 
-    def __init__(self, start_url: str = "", options: Optional[dict] = None, parent=None):
+    def __init__(self, start_url: str = "", options: dict | None = None, parent=None):
         super().__init__(parent)
         self.setWindowTitle(tr("Grab links from a page", "SiteGrabber"))
         self.resize(980, 640)
         self._options = dict(options or {})
-        self._links: List[G.GrabbedLink] = []
-        self._shown: List[G.GrabbedLink] = []
+        self._links: list[G.GrabbedLink] = []
+        self._shown: list[G.GrabbedLink] = []
         self._checked: set = set()
-        self._kind_boxes: Dict[str, QCheckBox] = {}
+        self._kind_boxes: dict[str, QCheckBox] = {}
         self._stop = threading.Event()
         self._scanning = False
         self._rebuilding = False
         self._probed: set = set()               # addresses whose size was already asked for
         self._probe_total = 0
         self._probe_done = 0
-        self._pending_sizes: Dict[str, object] = {}
-        self._icons: Dict[tuple, QIcon] = {}
+        self._pending_sizes: dict[str, object] = {}
+        self._icons: dict[tuple, QIcon] = {}
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(tr(
@@ -225,7 +233,7 @@ class SiteGrabberDialog(QDialog):
     def _schedule_refresh(self, *_args) -> None:
         self._refresh_timer.start()
 
-    def _current_kinds(self) -> List[str]:
+    def _current_kinds(self) -> list[str]:
         kinds = [kind for kind, box in self._kind_boxes.items() if box.isChecked()]
         if self.pages_check.isChecked():
             kinds.append("page")
@@ -303,7 +311,7 @@ class SiteGrabberDialog(QDialog):
         self._checked.clear()
         self._tick_shown(False)
 
-    def selected_urls(self) -> List[str]:
+    def selected_urls(self) -> list[str]:
         """The ticked addresses in page order (including ones hidden by a filter since they were ticked)."""
         return [link.url for link in self._links if link.url in self._checked]
 

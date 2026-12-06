@@ -10,8 +10,8 @@ import ctypes
 import logging
 import re
 import sys
+from collections.abc import Callable
 from ctypes import wintypes
-from typing import Callable, Optional, Tuple
 
 from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QTimer
 
@@ -22,7 +22,7 @@ DEFAULT_HOTKEY = "Ctrl+Alt+D"
 _MODIFIERS = {"ctrl": MOD_CONTROL, "control": MOD_CONTROL, "alt": MOD_ALT, "shift": MOD_SHIFT, "win": MOD_WIN}
 
 
-def parse_hotkey(text: str) -> Optional[Tuple[int, int]]:
+def parse_hotkey(text: str) -> tuple[int, int] | None:
     """``"Ctrl+Alt+D"`` -> ``(modifiers, virtual key)``, or None when it is not a usable combination.
 
     A usable combination has at least one of Ctrl, Alt or Win, and exactly one key: a letter, a digit or F1-F12."""

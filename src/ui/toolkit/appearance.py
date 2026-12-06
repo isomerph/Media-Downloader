@@ -1,10 +1,9 @@
 """Appearance and window effects (split out of tools)."""
 
 import copy
-from ui.toolkit import kit as motion
-from ui.toolkit import glass
-from core.theme import presets
 import sys
+from collections.abc import Callable
+
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -21,14 +20,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from ui.toolkit.kit import _animate, ChipGroup, ExpressiveDialog, Segmented, Switch, TextField
-from typing import Callable, Dict, Optional
-from core.theme import dynamic_color as dc
+
 from core.base import THEMES, tr
-
-
-
-
+from core.theme import dynamic_color as dc
+from core.theme import presets
+from ui.toolkit import glass
+from ui.toolkit import kit as motion
+from ui.toolkit.kit import ChipGroup, ExpressiveDialog, Segmented, Switch, TextField, _animate
 
 SOURCES = (("default", "Default"), ("preset", "Preset"), ("color", "Colour"), ("system", "Windows"), ("wallpaper", "Wallpaper"))
 
@@ -165,7 +163,7 @@ class WindowEffects:
     build_getter: Callable[[], int] = staticmethod(windows_build)
 
     @classmethod
-    def support(cls) -> Dict[str, bool]:
+    def support(cls) -> dict[str, bool]:
         b = cls.build_getter()
         return {"backdrop": b >= 22621, "mica_legacy": 22000 <= b < 22621, "titlebar": b >= 17763,
                 "caption_colors": b >= 22000, "corners": b >= 22000}
@@ -191,8 +189,8 @@ class WindowEffects:
         return ok
 
     @classmethod
-    def set_titlebar(cls, hwnd: int, dark: bool, caption: Optional[str] = None,
-                     text: Optional[str] = None, border: Optional[str] = None) -> bool:
+    def set_titlebar(cls, hwnd: int, dark: bool, caption: str | None = None,
+                     text: str | None = None, border: str | None = None) -> bool:
         s = cls.support()
         if not s["titlebar"]:
             return False
@@ -270,10 +268,10 @@ class AppearanceManager(QObject):
         super().__init__(window)
         self.window = window
         self.unavailable_reason = ""
-        self.last_result: Dict[str, bool] = {}
-        self._wallpaper_seed: Optional[str] = None
+        self.last_result: dict[str, bool] = {}
+        self._wallpaper_seed: str | None = None
         self._anim = None
-        self._entrance: Optional[_EntranceFilter] = None
+        self._entrance: _EntranceFilter | None = None
 
     # -- settings -------------------------------------------------------------------
 
@@ -319,7 +317,7 @@ class AppearanceManager(QObject):
 
     # -- colour ---------------------------------------------------------------------
 
-    def current_seed(self) -> Optional[str]:
+    def current_seed(self) -> str | None:
         source = self.get("accent_source")
         if source in ("default", "preset"):
             return None
@@ -329,7 +327,7 @@ class AppearanceManager(QObject):
             return self.wallpaper_seed() or self.get("accent_color")
         return self.get("accent_color")
 
-    def wallpaper_seed(self, force: bool = False) -> Optional[str]:
+    def wallpaper_seed(self, force: bool = False) -> str | None:
         if self._wallpaper_seed is not None and not force:
             return self._wallpaper_seed
         path = dc.wallpaper_path()
@@ -393,7 +391,7 @@ class AppearanceManager(QObject):
             out += mica_overlay(palette, material)
         return out + glass.glass_qss(palette, material != "none")
 
-    def apply_window(self, theme_name: str) -> Dict[str, bool]:
+    def apply_window(self, theme_name: str) -> dict[str, bool]:
         """Push material, title-bar colours and corners to the native window."""
         result = {"material": False, "titlebar": False, "corners": False}
         window = self.window
@@ -421,13 +419,13 @@ class AppearanceManager(QObject):
 
     # -- motion ---------------------------------------------------------------------
 
-    def begin_fade(self) -> Optional[_ThemeVeil]:
+    def begin_fade(self) -> _ThemeVeil | None:
         window = self.window
         if not self.get("fx_theme_fade") or motion.reduced() or not window.isVisible():
             return None
         return _ThemeVeil(window, window.grab())
 
-    def end_fade(self, veil: Optional[_ThemeVeil]) -> None:
+    def end_fade(self, veil: _ThemeVeil | None) -> None:
         if veil is None:
             return
         veil.setGeometry(self.window.rect())
@@ -446,7 +444,7 @@ class AppearanceManager(QObject):
 class AppearanceDialog(ExpressiveDialog):
     """Changes preview live; Cancel puts everything back."""
 
-    def __init__(self, manager: AppearanceManager, parent: Optional[QWidget] = None):
+    def __init__(self, manager: AppearanceManager, parent: QWidget | None = None):
         super().__init__(parent, _tr("Colour and effects"), width=740, icon="palette")
         self.manager = manager
         self._original = manager.snapshot()
@@ -524,7 +522,7 @@ class AppearanceDialog(ExpressiveDialog):
         body.addWidget(self.glass, 0, Qt.AlignLeft)
 
         body.addWidget(self._title(_tr("Effects")))
-        self.switches: Dict[str, Switch] = {}
+        self.switches: dict[str, Switch] = {}
         for key, label in (
                            ("reduce_transparency", "Reduce transparency (solid surfaces)"),("fx_titlebar", "Colour the title bar to match"),
                            ("fx_theme_fade", "Fade between light and dark"),

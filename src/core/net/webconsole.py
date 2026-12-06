@@ -152,7 +152,7 @@ def _hash(text: str) -> str:
 
 PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Media Downloader Ultra</title>"
-        f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>").encode("utf-8")
+        f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>").encode()
 
 CSP = ("default-src 'none'; connect-src 'self'; img-src 'self' data:; "
        f"style-src {_hash(_STYLE)}; script-src {_hash(_SCRIPT)}; base-uri 'none'; form-action 'none'; "

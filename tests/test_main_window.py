@@ -1,8 +1,8 @@
 """Main window behaviour: settings import, banners, link checks, countdown, shutdown, private mode and quality presets."""
 
 import os
-import time
 import sys
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["MD_REDUCED_MOTION"] = "1"
@@ -15,19 +15,21 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
-from main_patch import main_patch
+from unittest.mock import MagicMock, patch
+
 from PySide6.QtWidgets import QApplication
+
+from core.processing import media as ro
+from main_patch import main_patch
+from ui.toolkit import kit as motion
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-from unittest.mock import MagicMock
-from ui.toolkit import kit as motion
-from core.processing import media as ro
 
 app = None
 
@@ -113,6 +115,7 @@ class SecondLaunchTests(unittest.TestCase):
         """A real second process, as when a magnet link is clicked while the app is open."""
         import subprocess
         import time
+
         from ui.system import instance
         name = instance.socket_name(tempfile.mkdtemp())
         server = instance.InstanceServer(name)
@@ -139,6 +142,7 @@ class SecondLaunchTests(unittest.TestCase):
         """The lock is taken before the listener exists: the second launch must retry, not give up and lose the link."""
         import subprocess
         import time
+
         from ui.system import instance
         name = instance.socket_name(tempfile.mkdtemp())
         src = Path(__file__).resolve().parents[1] / "src"
@@ -163,8 +167,10 @@ class SecondLaunchTests(unittest.TestCase):
 
     def test_a_connection_that_goes_quiet_is_closed_and_split_messages_still_work(self):
         import time
-        from ui.system import instance
+
         from PySide6.QtNetwork import QLocalSocket
+
+        from ui.system import instance
         name = instance.socket_name(tempfile.mkdtemp())
         server = instance.InstanceServer(name, idle_ms=300)
         self.addCleanup(server.close)
@@ -303,6 +309,7 @@ class MainWindowBaseFolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -433,6 +440,7 @@ class ShutdownMarkerTests(unittest.TestCase):
     def _close(self, saved):
         from PySide6.QtGui import QCloseEvent
         from PySide6.QtWidgets import QMessageBox
+
         from ui import main
         patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
@@ -463,6 +471,7 @@ class SettingsImportWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -554,6 +563,7 @@ class MainWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -612,8 +622,8 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("u-ok", w._url_cache)
 
     def test_stale_thumbnail_ignored_after_wipe(self):
-        from PySide6.QtGui import QImage
         from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from PySide6.QtGui import QImage
         img = QImage(4, 4, QImage.Format_RGB32); img.fill(0xFF0000)
         ba = QByteArray(); buf = QBuffer(ba); buf.open(QIODevice.WriteOnly); img.save(buf, "PNG")
         w = self.win
@@ -659,6 +669,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -768,6 +779,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -994,8 +1006,8 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             self.assertTrue(getattr(panel, name).toolTip(), name)
 
     def test_density_setting_shrinks_padding_and_persists(self):
-        from ui.toolkit import kit as theme
         from core.base import validate_settings
+        from ui.toolkit import kit as theme
         qss = "QPushButton {\n    padding: 10px 20px;\n    padding-right: 28px;\n}\nQLabel { padding: 0 0 8px 0; }\n"
         self.assertEqual(theme.apply_density(qss, "comfortable"), qss)
         compact = theme.apply_density(qss, "compact")
@@ -1196,8 +1208,9 @@ class SafetySettingsMirrorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from ui import main
         from PySide6.QtWidgets import QMessageBox
+
+        from ui import main
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),

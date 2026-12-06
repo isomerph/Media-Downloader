@@ -14,19 +14,30 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import unittest
+from unittest.mock import patch
+
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+
+from core.base import THEMES
+from core.theme import dynamic_color as dc
+from main_patch import main_patch
 from ui.toolkit import kit as motion
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-from ui.toolkit.kit import CardProgress, CountUpLabel, StatusChip, format_number, parse_number, tone_colors, tone_for_status
-from unittest.mock import patch
-from main_patch import main_patch
-from core.theme import dynamic_color as dc
-from core.base import THEMES
+from ui.toolkit.kit import (
+    CardProgress,
+    CountUpLabel,
+    StatusChip,
+    format_number,
+    parse_number,
+    tone_colors,
+    tone_for_status,
+)
 
 app = None
 
@@ -385,6 +396,7 @@ class DynamicColourWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
@@ -580,8 +592,9 @@ class DynamicColourWindowTests(unittest.TestCase):
         d.reject()
 
     def test_change_repaints_instantly_without_restyling(self):
-        from ui.system.tools import AppearanceDialog
         from PySide6.QtWidgets import QApplication
+
+        from ui.system.tools import AppearanceDialog
         d = AppearanceDialog(self.win.appearance, self.win)
         self.addCleanup(d.deleteLater)
         with patch.object(QApplication.instance(), "setStyleSheet") as sheet, \
@@ -604,7 +617,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.win.appearance.set("accent_source", "default")
 
     def test_dialog_save_keeps_and_reset_defaults(self):
-        from ui.system.tools import AppearanceDialog, DEFAULTS
+        from ui.system.tools import DEFAULTS, AppearanceDialog
         w = self.win
         d = AppearanceDialog(w.appearance, w)
         self.addCleanup(d.deleteLater)
@@ -645,6 +658,7 @@ class DynamicColourWindowTests(unittest.TestCase):
 
     def test_wallpaper_seed_from_image_file(self):
         import tempfile
+
         from PySide6.QtGui import QColor, QImage
         image = QImage(40, 40, QImage.Format_RGB32)
         image.fill(QColor(30, 90, 220))
@@ -688,8 +702,8 @@ if __name__ == "__main__":
 
 class PresetAndGlassTests(unittest.TestCase):
     def test_every_preset_has_every_theme_key_and_readable_text(self):
-        from core.theme import presets
         from core.base import THEMES
+        from core.theme import presets
         for ident, info in presets.PRESETS.items():
             palette = info["palette"]
             self.assertEqual(set(palette), set(THEMES[info["mode"]]), ident)
@@ -697,8 +711,8 @@ class PresetAndGlassTests(unittest.TestCase):
             self.assertGreaterEqual(presets.contrast(palette["accent_fg"], palette["accent"]), 3.9, ident)
 
     def test_apply_preset_only_changes_its_own_mode_and_ignores_unknown_ids(self):
-        from core.theme import presets
         from core.base import THEMES
+        from core.theme import presets
         out = presets.apply_preset(THEMES, "obsidian")
         self.assertEqual(out["dark"]["bg"], "#0F1117")
         self.assertEqual(out["light"], THEMES["light"])
@@ -715,8 +729,9 @@ class PresetAndGlassTests(unittest.TestCase):
     def test_glass_paints_and_reduced_transparency_is_solid(self):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QImage, QPainter
-        from ui.toolkit import glass
+
         from core.theme import presets
+        from ui.toolkit import glass
         pal = presets.PRESETS["expressive"]["palette"]
         def draw(solid):
             img = QImage(100, 60, QImage.Format_ARGB32)
@@ -733,6 +748,7 @@ class PresetAndGlassTests(unittest.TestCase):
 class GlassNavPillTests(unittest.TestCase):
     def test_pill_is_translucent_with_glass_and_solid_without(self):
         from PySide6.QtWidgets import QListWidgetItem
+
         from ui.toolkit import glass
         rail = ui_kit.NavRailList()
         rail.setItemDelegate(ui_kit.NavRailDelegate(rail))
@@ -761,8 +777,8 @@ class GlassNavPillTests(unittest.TestCase):
 
 class GlassAddBoxStyleTests(unittest.TestCase):
     def test_add_box_is_glass_or_solid_and_cards_use_tonal_surfaces(self):
-        from ui.toolkit import glass
         from core.theme import presets
+        from ui.toolkit import glass
         pal = presets.PRESETS["obsidian"]["palette"]
         try:
             glass.set_reduce_transparency(False)
@@ -781,8 +797,9 @@ class GlassFloorAndOverlayStyleTests(unittest.TestCase):
     def test_floor_keeps_dialog_glass_opaque_enough(self):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QImage, QPainter
-        from ui.toolkit import glass
+
         from core.theme import presets
+        from ui.toolkit import glass
         pal = presets.PRESETS["expressive"]["palette"]
         glass.set_strength("bold")
         def alpha_over_black(floor):
@@ -795,8 +812,8 @@ class GlassFloorAndOverlayStyleTests(unittest.TestCase):
         self.assertGreater(alpha_over_black(0.9), alpha_over_black(0.0) + 40)
 
     def test_toasts_and_menus_get_glass_styles(self):
-        from ui.toolkit import glass
         from core.theme import presets
+        from ui.toolkit import glass
         css = glass.glass_qss(presets.PRESETS["obsidian"]["palette"], True)
         self.assertIn('QFrame[toast="true"]', css)
         self.assertIn("QMenu", css)

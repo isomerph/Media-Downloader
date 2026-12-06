@@ -2,14 +2,10 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-from core.downloads import services as library
-
-from ui.queue_view.lists_queue import (
-    _confirm_plain,
-)
-
 import os
 import threading
+from pathlib import Path
+
 from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
@@ -31,17 +27,21 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import List, Optional
-from ui.system.tools import run_in_background
+
 from core.base import (
     tr,
 )
+from core.downloads import services as library
 from core.downloads.services import heavy_pool
 from core.utils import (
     format_size,
     open_folder,
 )
+from ui.queue_view.lists_queue import (
+    _confirm_plain,
+)
+from ui.system.tools import run_in_background
+
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 class _FacadeProxy:
@@ -55,7 +55,7 @@ class _FacadeProxy:
 library_dialogs = _FacadeProxy()
 
 
-def _table(headers: List[str]) -> QTableWidget:
+def _table(headers: list[str]) -> QTableWidget:
     table = QTableWidget(0, len(headers))
     table.setHorizontalHeaderLabels(headers)
     table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -75,13 +75,13 @@ def _cell(text: str, align_right: bool = False) -> QTableWidgetItem:
 class MonthlyBars(QWidget):
     """Bars of data downloaded per month, drawn with the app's own colours. Each bar has a text value too."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.rows: List[tuple] = []
+        self.rows: list[tuple] = []
         self.setMinimumHeight(200)
         self.setAccessibleName(tr("Downloaded per month", "Library"))
 
-    def set_rows(self, rows: List[tuple]) -> None:
+    def set_rows(self, rows: list[tuple]) -> None:
         self.rows = rows
         self.setAccessibleDescription("; ".join(f"{key}: {format_size(size)}, {count}" for key, size, count in rows))
         self.setToolTip(self.accessibleDescription())
@@ -123,12 +123,12 @@ class StorageDashboardDialog(QDialog):
 
     files_deleted = Signal(list)
 
-    def __init__(self, entries: List[dict], parent: Optional[QWidget] = None):
+    def __init__(self, entries: list[dict], parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Storage", "Library"))
         self.resize(820, 560)
         self._entries = entries
-        self._candidates: List[tuple] = []
+        self._candidates: list[tuple] = []
         outer = QVBoxLayout(self)
         self.summary_label = QLabel("")
         self.summary_label.setProperty("role", "title")
@@ -265,7 +265,7 @@ class StorageDashboardDialog(QDialog):
                 kept_by[id(entry)] = str(group[0][0].get("title") or "")
         self._show_candidates(extras, kept_by)
 
-    def _show_candidates(self, candidates: list, same_as: Optional[dict] = None) -> None:
+    def _show_candidates(self, candidates: list, same_as: dict | None = None) -> None:
         self._candidates = candidates
         self.cleanup_table.blockSignals(True)
         self.cleanup_table.setRowCount(len(self._candidates))
@@ -285,7 +285,7 @@ class StorageDashboardDialog(QDialog):
         self.cleanup_table.blockSignals(False)
         self._update_cleanup_label()
 
-    def _ticked_rows(self) -> List[int]:
+    def _ticked_rows(self) -> list[int]:
         return [r for r in range(self.cleanup_table.rowCount())
                 if self.cleanup_table.item(r, 0) and self.cleanup_table.item(r, 0).checkState() == Qt.Checked]
 
@@ -297,7 +297,7 @@ class StorageDashboardDialog(QDialog):
             if rows else tr("{n} candidate(s) found", "Library").format(n=len(self._candidates)))
         self.delete_btn.setEnabled(bool(rows))
 
-    def delete_ticked(self, confirm: bool = True) -> List[str]:
+    def delete_ticked(self, confirm: bool = True) -> list[str]:
         rows = self._ticked_rows()
         if not rows:
             return []
@@ -337,13 +337,13 @@ class FolderIntegrityDialog(QDialog):
 
     scan_finished = Signal(dict)
 
-    def __init__(self, folder: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, folder: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Check a folder for damaged files", "Library"))
         self.resize(760, 520)
         self._abort = threading.Event()
         self._running = False
-        self.scan: Optional[dict] = None
+        self.scan: dict | None = None
         self._bridge = _ScanBridge(self)
         self._bridge.progress.connect(self._on_progress)
         layout = QVBoxLayout(self)
@@ -478,7 +478,7 @@ def preview_available() -> bool:
 class PreviewDialog(QDialog):
     """Small built-in player. Only created when QtMultimedia loads."""
 
-    def __init__(self, path: str, title: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, path: str, title: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
         from PySide6.QtMultimediaWidgets import QVideoWidget

@@ -121,4 +121,6 @@ _REPAIR_HINTS = {
 }
 
 
-from core.downloads.services import summarize_dependency_results as summarize_dependency_results  # noqa: E402,F401  (logic lives in core)
+from core.downloads.services import (
+    summarize_dependency_results as summarize_dependency_results,  # noqa: E402,F401  (logic lives in core)
+)

@@ -8,13 +8,12 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import List, Optional, Tuple
 from urllib.parse import urlparse
+
 from core.base import (
     APP_UPDATE_REPO,
     app_update_repo_is_placeholder,
 )
-
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -25,8 +24,7 @@ _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGN
 
 
 
-import core.utils as _utils      # read at call time: core.utils imports this module
-
+import core.utils as _utils  # read at call time: core.utils imports this module
 
 # Prerelease rank per PEP 440-ish ordering, extended to cover the tags
 # release managers actually use: alpha < beta < rc < final. A final
@@ -120,7 +118,7 @@ def app_update_repo_configured() -> bool:
 
 
 
-def check_app_update(current_version: str, channel: str, repo: Optional[str] = None,
+def check_app_update(current_version: str, channel: str, repo: str | None = None,
                       proxy: str = "") -> dict:
     """Check APP_UPDATE_REPO's GitHub releases for a newer version.
 
@@ -313,7 +311,7 @@ def platform_asset_tag() -> str:
 
 
 
-def _pick_release_asset(assets: list, tag: Optional[str] = None) -> Optional[dict]:
+def _pick_release_asset(assets: list, tag: str | None = None) -> dict | None:
     """Choose the platform-appropriate .zip from a release's asset list.
 
     Preference order:
@@ -386,7 +384,7 @@ def _is_trusted_release_host(url: str) -> bool:
 
 
 
-def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> Optional[str]:
+def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> str | None:
     """Downloads a small "<asset>.sha256" sidecar file and extracts the
     hex digest from it. Tolerates both a bare hex digest and the
     "<hash>  <filename>" form sha256sum(1) produces.
@@ -443,8 +441,8 @@ def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> Opti
 
 
 def download_and_apply_app_update(asset_url: str, app_dir: str,
-                                    expected_sha256: Optional[str] = None,
-                                    proxy: str = "") -> Tuple[bool, str]:
+                                    expected_sha256: str | None = None,
+                                    proxy: str = "") -> tuple[bool, str]:
     """Downloads a release .zip and extracts it over app_dir, after
     backing up every file it's about to overwrite into a timestamped
     backups/ folder (so a bad update can be manually rolled back).
@@ -500,7 +498,7 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
     #     omitted) the header.
     #   * Integrity: hashing the stream as it lands means the
     #     checksum mismatch is detected after one pass, not two.
-    tmp_path: Optional[Path] = None
+    tmp_path: Path | None = None
     try:
         opener = _utils.build_proxy_opener(proxy)
         with opener.open(asset_url, timeout=30) as resp:
@@ -810,12 +808,12 @@ _BACKUP_NAME_RE = re.compile(r"\d{8}_\d{6}")
 
 
 
-def list_app_backups(app_dir: str) -> List[dict]:
+def list_app_backups(app_dir: str) -> list[dict]:
     """The copies kept by earlier updates (and earlier rollbacks), newest first.
 
     Each is ``{"name", "when", "files"}``; ``name`` is the folder under ``<app>/backups``."""
     root = Path(app_dir) / "backups"
-    out: List[dict] = []
+    out: list[dict] = []
     try:
         entries = list(root.iterdir())
     except OSError:
@@ -831,7 +829,7 @@ def list_app_backups(app_dir: str) -> List[dict]:
 
 
 
-def restore_app_backup(app_dir: str, name: str) -> Tuple[bool, str]:
+def restore_app_backup(app_dir: str, name: str) -> tuple[bool, str]:
     """Put the files of one backup back, so the app returns to the version it had before that update.
 
     The current copies are saved first as a new backup, so a rollback can itself be undone. A file that is in use

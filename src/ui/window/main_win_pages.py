@@ -3,54 +3,56 @@
 Split out of main.py so no single file holds the whole window."""
 
 from pathlib import Path
-from ui.pages.panels import SimpleFormatPicker, make_level_switch
-from ui.toolkit.kit import FlowLayout
-from core.processing import media as raw_options
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QSize
+
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QIcon,
+    QKeySequence,
+    QShortcut,
+    QTransform,
+)
 from PySide6.QtWidgets import (
     QApplication,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QScrollArea,
-    QLabel,
-    QPushButton,
-    QLineEdit,
-    QGroupBox,
     QCheckBox,
     QComboBox,
-    QMenu,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QFrame,
+    QMenu,
+    QPushButton,
+    QScrollArea,
     QToolButton,
-)
-from PySide6.QtGui import (
-    QAction, QIcon, QShortcut, QKeySequence, QTransform,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.base import repair_lazy_imports
+from core.processing import media as raw_options
+from ui.pages.panels import SimpleFormatPicker, make_level_switch
+from ui.toolkit.kit import FlowLayout
+
 repair_lazy_imports()
 
 from core.base import (
     APP_NAME,
     QUALITY_PRESETS,
+    tr,
 )
-from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as icons
-from ui.toolkit.kit import NavRailDelegate, NavRailList
-from ui.toolkit.kit import FadeStack
-from ui.queue_view.lists import QueueWidget
-from ui.queue_view.lists import HistoryWidget
 from ui.dialogs.dialogs import (
     show_about_dialog,
     show_shortcuts_dialog,
 )
-from ui.toolkit.kit import UrlDropTextEdit
-from core.base import tr
+from ui.queue_view.lists import HistoryWidget, QueueWidget
+from ui.toolkit import kit as icons
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import FadeStack, NavRailDelegate, NavRailList, UrlDropTextEdit
 from ui.window.main_parts import _NAV_ITEMS
-
-from ui.window.main_support import (_muted)
+from ui.window.main_support import _muted
 
 
 class _NavAutoCollapse(QObject):

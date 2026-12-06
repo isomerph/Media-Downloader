@@ -1,6 +1,8 @@
 """AudioProcessingDialog: Qt widget layer for core.processing.audio_processing (split out of tools)."""
 
 import threading
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,18 +22,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Optional
+
 from core.base import tr
 from core.processing.media import (
     AUDIO_PROCESSING_PROFILES,
     AudioProcessingOptions,
     run_audio_processing,
 )
-
-
-
 from ui.dialogs.video_processing_dialog import _DialogSignals
+
 
 class AudioProcessingDialog(QDialog):
     """Tools-page dialog: pick files, choose processing options, run.
@@ -59,7 +58,7 @@ class AudioProcessingDialog(QDialog):
         self.resize(760, 780)
         self._default_folder = default_folder
         self._files: list = []
-        self._abort_event: Optional[threading.Event] = None
+        self._abort_event: threading.Event | None = None
         self._running = False
         # L1: profile-carried value for AudioProcessingOptions
         # .silence_min_duration, which the pipeline currently ignores.

@@ -2,6 +2,7 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -12,18 +13,18 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from ui.pages.panels import OptionsPanel
-from typing import Optional
+
 from core.base import (
     tr,
 )
+from ui.pages.panels import OptionsPanel
 
 
 class AdvancedOptionsDialog(QDialog):
     tools_requested = Signal()
 
     def __init__(self, settings: dict, quick_preset: str = "", initial_category: str = "",
-                 parent: Optional[QWidget] = None):
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Advanced Download Options", "AdvancedOptions"))
         self.resize(1060, 680)

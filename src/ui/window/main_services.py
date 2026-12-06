@@ -2,11 +2,9 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-from ui.window.main_helpers import (
-    _extract_mdu_scheme_url,
-)
-
 import time
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -18,20 +16,22 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from ui.system.tools import run_in_background
+
 from core.base import (
-    __version__,
     APP_NAME,
-    tr,
     WATCH_FOLDER_POLL_MS,
     WATCH_FOLDER_URL_RE,
+    __version__,
+    tr,
 )
 from core.utils import (
     format_size,
     normalize_url,
 )
-
+from ui.system.tools import run_in_background
+from ui.window.main_helpers import (
+    _extract_mdu_scheme_url,
+)
 
 WATCH_FOLDER_SETTLE_SECONDS = 2.0
 
@@ -64,8 +64,8 @@ class ServicesMixin:
 
     def _install_browser_integration(self) -> None:
         """Register the native host, turn the local API on, and show how to load the extension."""
-        from core.system import integration as browser_integration
         from core.base import APP_DATA_DIR
+        from core.system import integration as browser_integration
         try:
             browser_integration.install(APP_DATA_DIR)
         except Exception as exc:  # noqa: BLE001
@@ -137,8 +137,8 @@ class ServicesMixin:
             self._toast(tr("Registered. Windows still uses another program for some types: open Default apps to switch.", "MainWindow"), "warning")
 
     def _open_default_setup(self) -> None:
-        from ui.dialogs.setup_dialog import DefaultSetupDialog
         from core.base import save_settings
+        from ui.dialogs.setup_dialog import DefaultSetupDialog
         dialog = DefaultSetupDialog(self.settings, save_settings, self, on_changed=self._after_default_setup)
         dialog.exec()
 
@@ -212,8 +212,8 @@ class ServicesMixin:
 
     def _make_default_after_wizard(self) -> None:
         """The user ticked "make default" in the first-run wizard: do it, then show what is left (the extension)."""
-        from core.system import defaults
         from core.base import APP_DATA_DIR, save_settings
+        from core.system import defaults
         errors = defaults.apply_fixes(self.settings, APP_DATA_DIR)
         save_settings(self.settings)
         self._after_default_setup()
@@ -246,9 +246,9 @@ class ServicesMixin:
                    self._set_lan_access, self).exec()
 
     def _open_privacy(self) -> None:
-        from ui.dialogs.reach_dialogs import PrivacyDialog
-        from core.system import integration
         from core.base import APP_DATA_DIR, load_stats
+        from core.system import integration
+        from ui.dialogs.reach_dialogs import PrivacyDialog
         PrivacyDialog(integration.extension_dir() / "manifest.json", load_stats(), APP_DATA_DIR, self).exec()
 
     def _refresh_associations_safe(self) -> None:
@@ -257,8 +257,8 @@ class ServicesMixin:
 
     def _check_default_setup(self) -> None:
         """A quiet health check after start: repair what is ours and stale, remind at most once a day."""
-        from core.system import defaults
         from core.base import APP_DATA_DIR, save_settings
+        from core.system import defaults
         try:
             repaired = defaults.repair(self.settings, APP_DATA_DIR)
             if repaired:
@@ -513,6 +513,7 @@ class ServicesMixin:
         import json
         import urllib.error
         import urllib.request
+
         from core.net.netpolicy import NetworkPolicy
         try:
             data = json.dumps(payload).encode("utf-8")

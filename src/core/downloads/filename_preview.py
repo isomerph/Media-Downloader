@@ -3,10 +3,8 @@
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
 import re
-from typing import Dict, List, Optional, Tuple
 
-
-SAMPLE_INFO: Dict[str, object] = {
+SAMPLE_INFO: dict[str, object] = {
     "id": "dQw4w9WgXcQ",
     "title": "Sample Video: Part 1",
     "ext": "mp4",
@@ -30,7 +28,7 @@ SAMPLE_INFO: Dict[str, object] = {
 }
 
 # (field, short description) offered as one-click insertions.
-TOKENS: List[Tuple[str, str]] = [
+TOKENS: list[tuple[str, str]] = [
     ("title", "Title"),
     ("uploader", "Channel / uploader"),
     ("upload_date", "Upload date (YYYYMMDD)"),
@@ -51,7 +49,7 @@ def token_text(field: str) -> str:
     return f"%({field})s"
 
 
-def preview_filename(template: str, info: Optional[dict] = None) -> Tuple[Optional[str], List[str]]:
+def preview_filename(template: str, info: dict | None = None) -> tuple[str | None, list[str]]:
     """Return ``(example file name or None, warnings)``.
 
     ``None`` means the template is unusable (the warnings say why). Warnings
@@ -60,7 +58,7 @@ def preview_filename(template: str, info: Optional[dict] = None) -> Tuple[Option
     template = (template or "").strip()
     if not template:
         return None, ["Enter a template, for example %(title)s.%(ext)s"]
-    warnings: List[str] = []
+    warnings: list[str] = []
     data = dict(SAMPLE_INFO)
     data.update(info or {})
     try:

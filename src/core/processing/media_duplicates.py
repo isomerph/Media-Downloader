@@ -8,12 +8,12 @@ import re
 import stat as stat_module
 import threading
 from pathlib import Path
-from typing import Optional
+
 from core.base import tr
 
 
 def sha256_file(path: str, chunk_size: int = 1024 * 1024,
-                abort_event: Optional[threading.Event] = None) -> str:
+                abort_event: threading.Event | None = None) -> str:
     """Return the SHA-256 fingerprint of a file without loading it all
     in memory.
 
@@ -253,7 +253,7 @@ _COPY_MARKER_RE = re.compile(
 )
 
 
-def _suggest_keeper(group: dict) -> Optional[str]:
+def _suggest_keeper(group: dict) -> str | None:
     """Best-effort "which one should I keep" suggestion for a duplicate
     group, or None when no confident choice can be made.
 

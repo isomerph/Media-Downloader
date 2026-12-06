@@ -9,10 +9,10 @@ import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Optional
-from core.utils import find_ffmpeg
 
+from core.utils import find_ffmpeg
 
 ACTIONS = ("convert_audio", "remux", "move", "extract", "rename", "command")
 KINDS = ("any", "audio", "video", "archive")
@@ -50,12 +50,12 @@ def _text(value, limit: int) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
 
 
-def _clean_pw(value) -> List[str]:
+def _clean_pw(value) -> list[str]:
     from core.processing.archives import clean_passwords
     return clean_passwords(value if isinstance(value, (str, list, tuple)) else "")
 
 
-def normalize_rule(raw) -> Optional[dict]:
+def normalize_rule(raw) -> dict | None:
     """A clean copy of ``raw`` with every field valid, or None if it is not
     a rule at all. Anything malformed falls back to the default."""
     if not isinstance(raw, dict):
@@ -91,7 +91,7 @@ def normalize_rule(raw) -> Optional[dict]:
     return rule
 
 
-def normalize_rules(raw) -> List[dict]:
+def normalize_rules(raw) -> list[dict]:
     if not isinstance(raw, list):
         return []
     rules = []
@@ -135,12 +135,12 @@ def detect_kind(path: str) -> str:
     return "audio" if any(s.get("codec_type") == "audio" for s in streams) else kind
 
 
-def _split(text: str) -> List[str]:
+def _split(text: str) -> list[str]:
     return [p.strip().lower() for p in text.replace(";", ",").split(",") if p.strip()]
 
 
-def rule_matches(rule: dict, path: str, website: str = "", size_bytes: Optional[int] = None,
-                 actual_kind: Optional[str] = None) -> bool:
+def rule_matches(rule: dict, path: str, website: str = "", size_bytes: int | None = None,
+                 actual_kind: str | None = None) -> bool:
     """Does this (enabled) rule apply to the file at ``path``?
     ``actual_kind`` lets the caller pass an already-detected kind."""
     if not rule.get("enabled", True):
@@ -200,7 +200,7 @@ def _safe_extract(archive: Path, target: Path) -> int:
             for info in zip_members:
                 if not inside(info.filename):
                     raise ValueError(f"Unsafe path in archive: {info.filename}")
-            zf.extractall(target)
+            zf.extractall(target)  # noqa: S202 (names checked above)
             count = sum(1 for info in zip_members if not info.is_dir())
     elif tarfile.is_tarfile(archive):
         with tarfile.open(archive) as tf:
@@ -208,10 +208,7 @@ def _safe_extract(archive: Path, target: Path) -> int:
             for member in tar_members:
                 if not inside(member.name) or member.issym() or member.islnk() or member.isdev():
                     raise ValueError(f"Unsafe entry in archive: {member.name}")
-            if hasattr(tarfile, "data_filter"):        # Python 3.12+ (and security releases of 3.8-3.11)
-                tf.extractall(target, members=tar_members, filter="data")
-            else:
-                tf.extractall(target, members=tar_members)  # every member was checked above
+            tf.extractall(target, members=tar_members, filter="data")
             count = sum(1 for member in tar_members if member.isfile())
     else:
         raise ValueError("Not a zip or tar archive")
@@ -221,7 +218,7 @@ def _safe_extract(archive: Path, target: Path) -> int:
 _BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
-def rename_target(template: str, path: str, website: str = "", today: Optional[str] = None) -> str:
+def rename_target(template: str, path: str, website: str = "", today: str | None = None) -> str:
     """The new file name for ``path`` from a template with {name}, {ext}, {site} and {date}; the extension is
     always kept. Characters Windows forbids in file names are replaced, and the result is never empty."""
     src = Path(path)
@@ -318,7 +315,7 @@ def _extract_archive(rule: dict, path: str, abort_event=None) -> dict:
 
 
 def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict,
-                       with_cover: bool = True) -> List[str]:
+                       with_cover: bool = True) -> list[str]:
     codec, ext, takes_bitrate = AUDIO_FORMATS[rule["audio_format"]]
     args = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
             "-i", str(src), "-map", "0:a:0", "-map_metadata", "0", "-c:a", codec]
@@ -334,7 +331,7 @@ def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict,
     return args
 
 
-def build_remux_args(ffmpeg: str, src: str, dst: str, streams_only: bool = False) -> List[str]:
+def build_remux_args(ffmpeg: str, src: str, dst: str, streams_only: bool = False) -> list[str]:
     # streams_only: keep just video and audio (a subtitle or data stream the
     # target container cannot hold would otherwise fail the whole remux).
     maps = ["-map", "0:v?", "-map", "0:a?"] if streams_only else ["-map", "0"]
@@ -342,12 +339,12 @@ def build_remux_args(ffmpeg: str, src: str, dst: str, streams_only: bool = False
             "-i", str(src), *maps, "-c", "copy", str(dst)]
 
 
-def _run_ffmpeg(args: List[str], abort_event) -> dict:
+def _run_ffmpeg(args: list[str], abort_event) -> dict:
     from core.processing.media import _run_ffmpeg_subprocess
     return _run_ffmpeg_subprocess(args, abort_event=abort_event, timeout=3600.0)
 
 
-def _finish_output(temp: Path, final: Path, src: Path, keep_original: bool) -> Optional[str]:
+def _finish_output(temp: Path, final: Path, src: Path, keep_original: bool) -> str | None:
     """Move the finished temp file into place; returns an error message or None."""
     try:
         if not temp.is_file() or temp.stat().st_size <= 0:
@@ -425,9 +422,9 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
     return {"ok": True, "output_path": str(final)}
 
 
-def run_rules(rules: List[dict], path: str, website: str = "",
-              abort_event: Optional[threading.Event] = None,
-              log: Optional[Callable[[str], None]] = None) -> dict:
+def run_rules(rules: list[dict], path: str, website: str = "",
+              abort_event: threading.Event | None = None,
+              log: Callable[[str], None] | None = None) -> dict:
     """Apply every matching rule, in order, to the file at ``path``.
 
     Returns ``{"final_path", "changed", "steps"}`` where each step is

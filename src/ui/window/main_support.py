@@ -1,22 +1,22 @@
 """Helpers shared by the main window modules (icon lookup, muted label, size limits)."""
 from pathlib import Path
-from typing import Optional
+
 from PySide6.QtWidgets import (
     QLabel,
 )
 
 from core.base import repair_lazy_imports
+
 repair_lazy_imports()
 
 from core.base import (
     APP_ICON_PATH,
 )
 
-
 _MAX_URL_FILE_BYTES = 8 * 1024 * 1024  # most text an imported links file is allowed to contribute
 
 
-def _find_app_icon_path() -> Optional[Path]:
+def _find_app_icon_path() -> Path | None:
     """Return the app's icon file, or None if it's missing.
 
     Tries the exact canonical path (constants.APP_ICON_PATH), then

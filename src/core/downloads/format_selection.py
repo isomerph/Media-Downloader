@@ -2,10 +2,12 @@
 
 import math
 import re
-import yt_dlp
 from collections import OrderedDict
-from typing import Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
+
+import yt_dlp
+
+import core.utils as _utils  # read at call time: core.utils imports this module
 from core.base import (
     ACODEC_SELECTOR_PREFIX,
     AUDIO_FORMAT_CODEC,
@@ -14,11 +16,10 @@ from core.base import (
     VCODEC_SELECTOR_PREFIX,
     VIDEO_QUALITY_PRESETS,
 )
-
-import core.utils as _utils      # read at call time: core.utils imports this module
 from core.formatting import format_size
 
-def source_audio_family(fmt: Optional[dict]) -> Optional[str]:
+
+def source_audio_family(fmt: dict | None) -> str | None:
     """Codec family ('aac', 'opus', 'vorbis', 'flac', 'mp3', 'wav') of a
     yt-dlp audio format dict, or None if it can't be told. Prefers the
     reported acodec; falls back to the container extension, except for
@@ -47,7 +48,7 @@ def source_audio_family(fmt: Optional[dict]) -> Optional[str]:
 
 
 def build_audio_postprocessor(output_format: str, bitrate_label: str,
-                               source_fmt: Optional[dict] = None) -> Optional[dict]:
+                               source_fmt: dict | None = None) -> dict | None:
     """The FFmpegExtractAudio postprocessor for an audio-only download,
     or None when nothing should be converted ("Auto" keeps the source
     audio exactly as downloaded).
@@ -75,7 +76,7 @@ _CLIP_PLAIN_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
 
 
 
-def parse_clip_time(text: str) -> Optional[float]:
+def parse_clip_time(text: str) -> float | None:
     """Parse 'hh:mm:ss', 'mm:ss', or plain seconds into seconds.
 
     Returns None for empty or invalid input.
@@ -137,7 +138,7 @@ def parse_clip_time(text: str) -> Optional[float]:
 
 
 
-def validate_clip(start_text: str, end_text: str) -> Tuple[bool, str]:
+def validate_clip(start_text: str, end_text: str) -> tuple[bool, str]:
     """Validate a clip range entered in the options panel.
 
     Returns (ok, error_message). Checks:
@@ -307,7 +308,7 @@ _VCODEC_LABELS = (
 
 
 
-def simplify_vcodec(vcodec: str) -> Optional[str]:
+def simplify_vcodec(vcodec: str) -> str | None:
     if not vcodec or vcodec == "none":
         return None
     v = vcodec.lower()
@@ -318,7 +319,7 @@ def simplify_vcodec(vcodec: str) -> Optional[str]:
 
 
 
-def format_bitrate(kbps) -> Optional[str]:
+def format_bitrate(kbps) -> str | None:
     if not kbps:
         return None
     kbps = float(kbps)
@@ -368,7 +369,7 @@ def build_video_format_map(formats: list) -> "OrderedDict":
     )
 
     base_labels = [build_video_format_label(f) for f in video_formats]
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for label in base_labels:
         counts[label] = counts.get(label, 0) + 1
 
@@ -388,7 +389,7 @@ def build_video_format_map(formats: list) -> "OrderedDict":
 
 def build_audio_format_map(audio_formats: list) -> "OrderedDict":
     base_labels = [audio_label(fmt) for fmt in audio_formats]
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for label in base_labels:
         counts[label] = counts.get(label, 0) + 1
 
@@ -408,7 +409,7 @@ def dedupe_audio_formats(audio_formats: list) -> list:
     bitrate) group - preferring the copy that actually has a known
     bitrate and/or filesize - so the quality dropdown and info panel
     don't show 20+ near-identical "Unknown bitrate" entries."""
-    best_by_key: "OrderedDict[tuple, dict]" = OrderedDict()
+    best_by_key: OrderedDict[tuple, dict] = OrderedDict()
     for fmt in audio_formats:
         abr = fmt.get("abr")
         ext = fmt.get("ext", "unknown")
@@ -433,11 +434,11 @@ def dedupe_audio_formats(audio_formats: list) -> list:
 
 
 
-def video_format_selector(quality_value: str, fps: Optional[int] = None,
-                           vcodec_label: Optional[str] = None,
-                           acodec_label: Optional[str] = None,
-                           max_vbr: Optional[int] = None,
-                           max_size_bytes: Optional[int] = None) -> str:
+def video_format_selector(quality_value: str, fps: int | None = None,
+                           vcodec_label: str | None = None,
+                           acodec_label: str | None = None,
+                           max_vbr: int | None = None,
+                           max_size_bytes: int | None = None) -> str:
     """Builds a yt-dlp format-selector string for Simple-mode video
     downloads. fps/vcodec_label/acodec_label are the friendly filter
     dropdowns next to the Resolution combo (video_tab.py) - each is
@@ -518,7 +519,7 @@ def video_format_selector(quality_value: str, fps: Optional[int] = None,
 
 
 def pick_format_under_size(formats: list,
-                            max_size_bytes: Optional[int]) -> dict:
+                            max_size_bytes: int | None) -> dict:
     """Pick the highest-quality video format whose *estimated total*
     size (video + best available audio, or a combined stream's own size)
     fits under max_size_bytes.
@@ -830,7 +831,7 @@ def pick_quality_for_target(available_values: list, target: str) -> str:
 
 
 
-def estimate_video_size(formats: list, quality_value: str) -> Optional[float]:
+def estimate_video_size(formats: list, quality_value: str) -> float | None:
     def fmt_size(fmt):
         return fmt.get("filesize") or fmt.get("filesize_approx")
 
@@ -857,7 +858,7 @@ def estimate_video_size(formats: list, quality_value: str) -> Optional[float]:
 
 
 
-def estimate_playlist_total_size(sample_formats: list, quality_value: str, count: int) -> Optional[int]:
+def estimate_playlist_total_size(sample_formats: list, quality_value: str, count: int) -> int | None:
     """Rough total-size estimate for a playlist about to be queued, used
     by main.py's pre-enqueue "dry run" confirmation. Playlist entries
     don't carry their own per-format info before they're actually

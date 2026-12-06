@@ -12,7 +12,6 @@ import secrets
 import socket
 import threading
 import time
-from typing import Dict, List, Optional
 
 PAIRING_DAYS = 7
 TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{16,64}")
@@ -36,7 +35,7 @@ class PairingBook:
 
     def __init__(self, days: float = PAIRING_DAYS, clock=time.time):
         self._days, self._clock = days, clock
-        self._tokens: Dict[str, float] = {}
+        self._tokens: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def create(self) -> str:
@@ -71,10 +70,10 @@ class PairingBook:
             del self._tokens[token]
 
 
-def _hostname_addresses(timeout: float) -> List[str]:
+def _hostname_addresses(timeout: float) -> list[str]:
     """Addresses the computer's name resolves to. The lookup can stall for seconds on Windows, so it runs in a
     helper thread and is given up on after ``timeout`` (the interface address above is usually enough)."""
-    result: List[str] = []
+    result: list[str] = []
 
     def look() -> None:
         try:
@@ -88,9 +87,9 @@ def _hostname_addresses(timeout: float) -> List[str]:
     return list(result)
 
 
-def lan_addresses(timeout: float = 1.0) -> List[str]:
+def lan_addresses(timeout: float = 1.0) -> list[str]:
     """This computer's private network addresses (no packet is sent), best first."""
-    found: List[str] = []
+    found: list[str] = []
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect(("192.0.2.1", 9))          # a documentation address: only picks the outgoing interface
@@ -98,7 +97,7 @@ def lan_addresses(timeout: float = 1.0) -> List[str]:
     except OSError:
         pass
     found.extend(_hostname_addresses(timeout))
-    out: List[str] = []
+    out: list[str] = []
     for address in found:
         if address and not address.startswith(("127.", "0.", "169.254.")) and address not in out:
             out.append(address)
@@ -110,7 +109,7 @@ def pairing_url(host: str, port: int, token: str) -> str:
     return f"http://{host}:{port}/#t={token}"
 
 
-def qr_matrix(text: str) -> Optional[List[List[bool]]]:
+def qr_matrix(text: str) -> list[list[bool]] | None:
     """Dark modules of a QR code for ``text`` (with the quiet zone), or None when ``segno`` is not installed."""
     try:
         import segno

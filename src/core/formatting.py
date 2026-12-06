@@ -4,8 +4,6 @@ import locale
 import math
 import re
 import threading
-from typing import Optional
-
 
 
 def format_upload_date(raw) -> str:
@@ -163,7 +161,7 @@ _SPEED_RE = re.compile(
 
 
 
-def parse_speed(text: str) -> Optional[int]:
+def parse_speed(text: str) -> int | None:
     """Parse a user-entered speed-limit string into bytes/sec.
 
     Accepts:

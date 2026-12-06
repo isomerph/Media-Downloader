@@ -2,16 +2,13 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
+
 from core.utils import (
     cookie_options_from_profile,
 )
 
-
-from typing import Dict, List, Optional, Tuple
-
-
 # category id (constants.ERROR_CATEGORIES) -> ordered fix actions
-_FIX_ACTIONS: Dict[str, List[Tuple[str, str]]] = {
+_FIX_ACTIONS: dict[str, list[tuple[str, str]]] = {
     "login": [("login", "Log in / add cookies")],
     "age_restricted": [("login", "Log in / add cookies")],
     "extraction": [("update_ytdlp", "Update yt-dlp")],
@@ -30,12 +27,12 @@ _COOKIE_KEYS = ("cookiefile", "cookiesfrombrowser")
 RETRY_KINDS = ("best_quality", "audio_only", "no_proxy", "cookies")
 
 
-def fix_actions_for(category: str) -> List[Tuple[str, str]]:
+def fix_actions_for(category: str) -> list[tuple[str, str]]:
     return list(_FIX_ACTIONS.get(category or "", []))
 
 
-def retry_overrides(kind: str, options: Optional[dict] = None,
-                    cookie_profile: Optional[dict] = None) -> Optional[dict]:
+def retry_overrides(kind: str, options: dict | None = None,
+                    cookie_profile: dict | None = None) -> dict | None:
     """Option changes for a "Retry with..." choice, or None when the
     choice doesn't apply (unknown kind, no proxy to drop, empty profile)."""
     options = options or {}
@@ -55,7 +52,7 @@ def retry_overrides(kind: str, options: Optional[dict] = None,
     return None
 
 
-def apply_overrides(options: dict, overrides: Optional[dict]) -> dict:
+def apply_overrides(options: dict, overrides: dict | None) -> dict:
     """Return a copy of ``options`` with ``overrides`` applied
     (``None`` values delete the key)."""
     result = dict(options or {})

@@ -21,7 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any
 
 VIRUS_SCAN_OPTIONS = ["Risky files", "All files", "Off"]
 
@@ -42,12 +42,12 @@ RISKY_EXTENSIONS = {
 _NEVER_SCANNED = {".part", ".ytdl", ".tmp", ".torrent", ".crdownload", ".opdownload", ".download", ".aria2"}
 
 
-def scan_mode(rules: Optional[dict]) -> str:
+def scan_mode(rules: dict | None) -> str:
     mode = (rules or {}).get("mode", VIRUS_SCAN_OPTIONS[0])
     return mode if mode in VIRUS_SCAN_OPTIONS else VIRUS_SCAN_OPTIONS[0]
 
 
-def should_scan(rules: Optional[dict], file_path: str) -> bool:
+def should_scan(rules: dict | None, file_path: str) -> bool:
     mode = scan_mode(rules)
     ext = Path(file_path).suffix.lower()
     if mode == "Off" or ext in _NEVER_SCANNED:
@@ -66,7 +66,7 @@ _cache_lock = threading.Lock()
 _cached: Any = None          # Scanner, or False once looked for and not found
 
 
-def _defender_path() -> Optional[str]:
+def _defender_path() -> str | None:
     if sys.platform != "win32":
         return None
     program_data = os.environ.get("ProgramData", r"C:\ProgramData")
@@ -89,12 +89,12 @@ def _defender_path() -> Optional[str]:
     return None
 
 
-def find_scanner(refresh: bool = False) -> Optional[Scanner]:
+def find_scanner(refresh: bool = False) -> Scanner | None:
     global _cached
     with _cache_lock:
         if _cached is not None and not refresh:
             return _cached or None
-        found: Optional[Scanner] = None
+        found: Scanner | None = None
         defender = _defender_path()
         if defender:
             found = Scanner("defender", defender, "Microsoft Defender")
@@ -182,14 +182,14 @@ def _command(scanner: Scanner, path: str):
     full = os.path.abspath(path)
     if scanner.kind == "defender":
         return [scanner.path, "-Scan", "-ScanType", "3", "-File", full, "-DisableRemediation"], _judge_defender
-    extra: List[str] = []
+    extra: list[str] = []
     if os.path.basename(scanner.path).lower().startswith("clamdscan") and sys.platform != "win32":
         extra = ["--fdpass"]            # hand the open file to the daemon, so it needs no read rights of its own
     return [scanner.path, "--no-summary", *extra, full], _judge_clamav
 
 
-def scan_file(path: str, abort_event: Optional[threading.Event] = None, timeout: float = 900.0,
-              scanner: Optional[Scanner] = None) -> dict:
+def scan_file(path: str, abort_event: threading.Event | None = None, timeout: float = 900.0,
+              scanner: Scanner | None = None) -> dict:
     """Scan one file. Never raises: problems come back as status "error" or "unavailable"."""
     scanner = scanner or find_scanner()
     if scanner is None:

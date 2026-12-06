@@ -8,7 +8,6 @@ import io
 import json
 import math
 import time
-from typing import Dict
 
 
 def _report_number(value, kind, digits=None):
@@ -22,7 +21,7 @@ def _report_number(value, kind, digits=None):
         return kind(0)
 
 
-def _item_row(item_id: str, item: Dict) -> Dict:
+def _item_row(item_id: str, item: dict) -> dict:
     """Flatten one queue item to a report-friendly row.
 
     All strings are coerced and truncated to keep the CSV sane.
@@ -68,7 +67,7 @@ def _csv_safe_cell(value):
         return "'" + value
     return value
 
-def generate_report(queue_items: Dict[str, Dict], fmt: str = "json") -> str:
+def generate_report(queue_items: dict[str, dict], fmt: str = "json") -> str:
     """Render the queue as a report string.
 
     fmt is one of: "json", "csv", "html". Case-insensitive.

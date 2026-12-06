@@ -2,43 +2,46 @@
 
 Split out of main.py so no single file holds the whole window."""
 
+import datetime
 import time
 from pathlib import Path
-import datetime
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QScrollArea,
-    QLabel,
-    QPushButton,
-    QLineEdit,
     QFileDialog,
-    QGroupBox,
-    QTabWidget,
-    QMessageBox,
     QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.base import repair_lazy_imports
+
 repair_lazy_imports()
 
+import os
+
 from core.base import (
+    check_subscription,
+    is_due,
     logger,
+    merge_user_edits,
+    save_subscriptions,
+    tr,
 )
-from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as icons
 from ui.queue_view.lists import _confirm_plain
 from ui.system.tools import run_in_background
-from core.base import (
-    check_subscription, is_due, merge_user_edits, save_subscriptions,
-)
-from core.base import tr
-
-from ui.window.main_support import (_muted)
-import os
+from ui.toolkit import kit as icons
+from ui.toolkit import kit as ui_kit
+from ui.window.main_support import _muted
 
 
 class LinksMixin:

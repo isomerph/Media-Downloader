@@ -2,8 +2,8 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 
 @dataclass
@@ -11,14 +11,14 @@ class Command:
     id: str
     title: str
     group: str = ""
-    keywords: Tuple[str, ...] = ()
+    keywords: tuple[str, ...] = ()
     shortcut: str = ""
     icon: str = ""
-    run: Optional[Callable[[], None]] = field(default=None, compare=False, repr=False)
+    run: Callable[[], None] | None = field(default=None, compare=False, repr=False)
     enabled: Callable[[], bool] = field(default=lambda: True, compare=False, repr=False)
 
 
-def _subsequence(needle: str, text: str) -> Optional[int]:
+def _subsequence(needle: str, text: str) -> int | None:
     """Spread of an in-order letter match (smaller = tighter), None if absent."""
     pos = -1
     first = -1
@@ -61,7 +61,7 @@ def command_score(query: str, command: Command) -> float:
     return best
 
 
-def rank(commands: Iterable[Command], query: str, recent: Sequence[str] = ()) -> List[Command]:
+def rank(commands: Iterable[Command], query: str, recent: Sequence[str] = ()) -> list[Command]:
     available = []
     for c in commands:
         try:

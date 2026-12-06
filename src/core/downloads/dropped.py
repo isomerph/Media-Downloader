@@ -1,7 +1,7 @@
 """Turn what was dropped on the drop zone into things the app can add (no Qt)."""
 import os
 import re
-from typing import Iterable, List
+from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 MAX_ITEMS = 500
@@ -11,7 +11,7 @@ _MAGNET = re.compile(r"magnet:\?[^\s\"'<>]+", re.IGNORECASE)
 _BTIH = re.compile(r"(?:^|[?&])xt=urn:btih:[0-9a-zA-Z]{32,40}(?:&|$)", re.IGNORECASE)
 
 
-def magnets_in_text(text: str) -> List[str]:
+def magnets_in_text(text: str) -> list[str]:
     """Magnet links in ``text``. A magnet without a torrent hash (``xt=urn:btih:``) is not a download."""
     found = []
     for match in _MAGNET.findall(text or ""):
@@ -21,7 +21,7 @@ def magnets_in_text(text: str) -> List[str]:
     return found
 
 
-def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], text: str = "") -> List[str]:
+def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], text: str = "") -> list[str]:
     """The links, magnets and files to hand to the main window, without duplicates, in drop order.
 
     * web links: http and https only (a dropped ``file:`` or ``javascript:`` link is ignored)
@@ -30,7 +30,7 @@ def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], t
     At most MAX_ITEMS are returned."""
     from core.utils import extract_urls_from_text, validate_url
 
-    items: List[str] = []
+    items: list[str] = []
     seen = set()
 
     def add(item: str) -> None:

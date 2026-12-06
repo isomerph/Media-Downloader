@@ -2,6 +2,8 @@
 
 import os
 import threading
+from pathlib import Path
+
 from PySide6.QtCore import (
     QObject,
     Signal,
@@ -27,31 +29,28 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
 from shiboken6 import isValid as _alive
-from typing import Optional
+
 from core.base import tr
-from core.processing.media import (
-    can_stream_copy,
-    CODEC_DISPLAY,
-    COMPRESSION_PRESETS,
-    DEINTERLACE_FILTERS,
-    detect_hardware_encoders,
-    estimate_output_size_mb,
-    INTERPOLATE_TARGETS,
-    probe_video_info,
-    ROTATE_OPTIONS,
-    run_video_processing,
-    TONEMAP_METHODS,
-    VideoProcessingOptions,
-)
 from core.downloads.services import (
     heavy_pool,
 )
-
-
-
+from core.processing.media import (
+    CODEC_DISPLAY,
+    COMPRESSION_PRESETS,
+    DEINTERLACE_FILTERS,
+    INTERPOLATE_TARGETS,
+    ROTATE_OPTIONS,
+    TONEMAP_METHODS,
+    VideoProcessingOptions,
+    can_stream_copy,
+    detect_hardware_encoders,
+    estimate_output_size_mb,
+    probe_video_info,
+    run_video_processing,
+)
 from ui.system.qt_bridge import run_in_background
+
 
 class _DialogSignals(QObject):
     """Cross-thread signal carrier. Qt auto-queues emissions from the
@@ -82,7 +81,7 @@ class VideoProcessingDialog(QDialog):
         self.resize(820, 840)
         self._default_folder = default_folder
         self._files: list = []
-        self._abort_event: Optional[threading.Event] = None
+        self._abort_event: threading.Event | None = None
         self._running = False
         self._available_encoders: dict = {}
         # ffprobe results by (path, mtime, size): probing is slow for big or
@@ -482,7 +481,7 @@ class VideoProcessingDialog(QDialog):
             return None
         return (path, stat.st_mtime_ns, stat.st_size)
 
-    def _cached_info(self, path: str) -> Optional[dict]:
+    def _cached_info(self, path: str) -> dict | None:
         key = self._probe_key(path)
         return self._probe_cache.get(key) if key else None
 

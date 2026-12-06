@@ -14,6 +14,7 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()
 
 import json
@@ -22,14 +23,13 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication, QWidget
-from ui.toolkit import kit as theme
-from ui.toolkit import kit as ui_kit
 
-from core.system import integration
 from core.net import pairing
-from core.system import privacy
+from core.system import integration, privacy
 from core.system.integration import ApiService
 from test_integration import FakeBackend
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 ROOT = _HERE.parent
 app = None
@@ -170,7 +170,7 @@ class RealServerTests(unittest.TestCase):
 
 class ConsolePageTests(unittest.TestCase):
     def test_page_reads_the_pairing_token_from_the_link_and_hides_it(self):
-        from core.net.webconsole import CSP, PAGE, _SCRIPT, _hash
+        from core.net.webconsole import _SCRIPT, CSP, PAGE, _hash
         self.assertIn("location.hash", _SCRIPT)
         self.assertIn("history.replaceState", _SCRIPT)
         self.assertIn(_hash(_SCRIPT), CSP, "the script hash must match or browsers block the page")

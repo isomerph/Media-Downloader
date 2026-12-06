@@ -2,6 +2,8 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
+from collections.abc import Iterable
+
 from core.utils import (
     extract_urls_from_text,
     has_url_pattern,
@@ -11,10 +13,7 @@ from core.utils import (
 )
 
 
-from typing import Iterable, List
-
-
-def extract_url_candidates(text: str) -> List[str]:
+def extract_url_candidates(text: str) -> list[str]:
     """Extract unique valid URLs from a raw text blob. Matches the
     body of main.DownloaderWindow._extract_url_candidates exactly -
     extract, then rescue any line that is itself a valid URL, then
@@ -27,7 +26,7 @@ def extract_url_candidates(text: str) -> List[str]:
         valid, checked = validate_url(raw)
         if valid:
             candidates.append(checked)
-    unique: List[str] = []
+    unique: list[str] = []
     seen = set()
     for url in candidates:
         key = normalize_url(url)
@@ -45,7 +44,7 @@ def url_allowed(url: str, rules: dict) -> bool:
     return url_matches_host_rules(url, allow, block)
 
 
-def filter_by_rules(urls: Iterable[str], rules: dict) -> List[str]:
+def filter_by_rules(urls: Iterable[str], rules: dict) -> list[str]:
     """Keep only the URLs that pass the rules."""
     return [u for u in urls if url_allowed(u, rules)]
 
@@ -65,7 +64,7 @@ def clean_url_list(text: str, rules: dict) -> dict:
     distinction between "blocked" (rule/validation failure) and
     "removed" (blocked plus duplicates)."""
     candidates = extract_url_candidates(text)
-    unique: List[str] = []
+    unique: list[str] = []
     seen = set()
     blocked = 0
     for url in candidates:

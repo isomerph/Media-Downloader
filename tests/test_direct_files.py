@@ -11,46 +11,23 @@
 
 
 import hashlib
-
-
 import os
-
-
 import re
-
-
 import shutil
-
-
 import sys
-
-
 import tempfile
-
-
 import threading
-
-
 import time
-
-
 import unittest
-
-
 from http.server import BaseHTTPRequestHandler
-
-
-from _testkit import QuietThreadingHTTPServer
-
-
 from pathlib import Path
 
+from _testkit import QuietThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 
 from core.downloads import services as dd
-
 
 DATA = os.urandom(5 * 1024 * 1024 + 123)
 
@@ -351,16 +328,10 @@ for p in (HERE.parent / "src", HERE):
         sys.path.insert(0, str(p))
 
 
-from core.utils import DIRECT, MEDIA, classify_url, direct_filename, file_extension
-
-
-from core.downloads.services import DIRECT_KIND
-
-
-from core.downloads.queue_manager import QueueManager
-
-
 from core.base import SynchronousScheduler
+from core.downloads.queue_manager import QueueManager
+from core.downloads.services import DIRECT_KIND
+from core.utils import DIRECT, MEDIA, classify_url, direct_filename, file_extension
 
 
 def wait_for(predicate, timeout=20.0):
@@ -441,6 +412,7 @@ class QueueTests(unittest.TestCase):
     def test_media_operations_never_touch_a_plain_file(self):
         """Audio/video rules, remux, conversion and media verification must leave a zip or iso alone."""
         from unittest.mock import patch
+
         from core.processing import post_rules
         rules = [
             {"name": "any", "kind": "any", "action": "convert_audio"},
@@ -581,6 +553,7 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
     def _run(self, behaviour):
         import threading
         from unittest.mock import patch
+
         from core.downloads.services import DownloadWorker
         seen = {}
 
@@ -790,6 +763,7 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
 
     def _run(self, path, extra=None, cookies=True):
         import threading
+
         from core.downloads.services import DirectWorker
         url = f"http://127.0.0.1:{self.main.server_address[1]}{path}"
         out = self.tmp / "out"
@@ -844,6 +818,7 @@ class PerSiteProxyTests(unittest.TestCase):
         import shutil
         import tempfile
         from unittest.mock import patch
+
         from core import base
         from core.downloads.queue_manager import SettingsPanel, build_direct_job
         tmp = Path(tempfile.mkdtemp())
@@ -865,7 +840,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 from core.downloads.services import DirectWorker  # noqa: E402
-
 
 GOOD = b"g" * 4096
 
@@ -939,12 +913,10 @@ class MirrorTests(unittest.TestCase):
 
 from http.server import ThreadingHTTPServer
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 from core.utils import find_sidecar_checksum, parse_checksum_text  # noqa: E402
-
 
 BODY = b"hello sidecar"
 
@@ -1007,22 +979,14 @@ class FindTests(unittest.TestCase):
         self.assertEqual(find_sidecar_checksum(self.base + "/none.bin"), "")
 
 
-from core.net import metalink  # noqa: E402
-
-
-from core.net.ftp import FtpDownloader, is_ftp_url, split_ftp_url  # noqa: E402
-
-
-from core.downloads.services import Cancelled, DownloadError  # noqa: E402
-
-
-from core.utils import check_direct_link, extract_urls_from_text  # noqa: E402
-
-
 from pyftpdlib.authorizers import DummyAuthorizer
 from pyftpdlib.handlers import FTPHandler
 from pyftpdlib.servers import ThreadedFTPServer
 
+from core.downloads.services import Cancelled, DownloadError  # noqa: E402
+from core.net import metalink  # noqa: E402
+from core.net.ftp import FtpDownloader, is_ftp_url, split_ftp_url  # noqa: E402
+from core.utils import check_direct_link, extract_urls_from_text  # noqa: E402
 
 DATA_ftp_metalink = os.urandom(1024 * 1024 + 77)
 
@@ -1242,14 +1206,17 @@ class MetalinkTests(unittest.TestCase):
 
 
 from unittest.mock import patch
-from main_patch import main_patch
-
 
 from core.net import link_router
-
-
-from core.utils import (PATTERN_LIMIT, check_link_smart, expand_url_pattern, extract_url_candidates, has_url_pattern,
-                        probe_file_link)
+from core.utils import (
+    PATTERN_LIMIT,
+    check_link_smart,
+    expand_url_pattern,
+    extract_url_candidates,
+    has_url_pattern,
+    probe_file_link,
+)
+from main_patch import main_patch
 
 
 class PatternTests(unittest.TestCase):
@@ -1375,15 +1342,12 @@ class ProbeTests(unittest.TestCase):
 
 import _testkit
 
-
 _testkit.install_quiet_qt_handler()
 
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-
 from ui.toolkit import kit as theme
-
 
 app = None
 

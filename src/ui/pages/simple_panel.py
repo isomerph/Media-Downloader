@@ -1,7 +1,7 @@
 """Simple download screen widgets (Part 5) (split out of panels.py)."""
 
-from ui.toolkit import kit as ui_kit
-from core.processing import media as fc
+from collections.abc import Sequence
+
 from PySide6.QtCore import (
     Signal,
 )
@@ -10,15 +10,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from ui.toolkit.kit import ChipGroup, Segmented
-from typing import Optional, Sequence
+
 from core.base import (
     tr,
 )
-
-
-
-
+from core.processing import media as fc
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import ChipGroup, Segmented
 
 # ============================================================================
 # simple_panel - Simple download screen widgets (Part 5).
@@ -40,7 +38,7 @@ class SimpleFormatPicker(ui_kit.Card):
     qualityChanged = Signal(str)     # "1080p" or "Best"
     containerChanged = Signal(str)   # "Auto" / "MP4" / "MKV" / "WebM"
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(False, parent)
         self._formats: list = []
         self._quality = "Best"
@@ -91,7 +89,7 @@ class SimpleFormatPicker(ui_kit.Card):
         self.empty_label.setText(text)
         self.empty_label.setVisible(True)
 
-    def set_state(self, formats: Optional[Sequence[dict]], quality: str = "Best",
+    def set_state(self, formats: Sequence[dict] | None, quality: str = "Best",
                   container: str = "Auto") -> None:
         self._formats = list(formats or [])
         heights = fc.available_heights(self._formats)
@@ -130,7 +128,7 @@ class SimpleFormatPicker(ui_kit.Card):
     def _add_chip(self, value: str, text: str, caption: str) -> None:
         self.chips.addChip(value, text, caption)
 
-    def _size_caption(self, height: Optional[int]) -> str:
+    def _size_caption(self, height: int | None) -> str:
         try:
             return fc.size_text(fc.estimate_size(self._formats, height))
         except Exception:

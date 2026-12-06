@@ -32,6 +32,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Code layout and lint
+- `src/core/` and `src/ui/` are sorted into subpackages (`core.net`, `core.downloads`, `core.processing`, `core.system`,
+  `core.history`, `core.theme`; `ui.window`, `ui.dialogs`, `ui.pages`, `ui.queue_view`, `ui.toolkit`, `ui.system`).
+  Every module is imported by its full name; `src/ui/` is no longer on `sys.path`.
+- Ruff now also checks import order (`I`), modern syntax (`UP`, target Python 3.13) and security (`S`, with the rules that
+  do not fit a download manager switched off and explained in `pyproject.toml`).
+
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.
 

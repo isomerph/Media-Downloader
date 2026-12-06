@@ -14,6 +14,7 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()
 
 import json
@@ -23,13 +24,10 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
+
+from core.system import associations, autostart, defaults, integration
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-
-from core.system import associations
-from core.system import autostart
-from core.system import defaults
-from core.system import integration
 
 ROOT = _HERE.parent
 app = None

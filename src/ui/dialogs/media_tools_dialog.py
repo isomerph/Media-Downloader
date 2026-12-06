@@ -3,6 +3,8 @@
 import json
 import os
 import threading
+from pathlib import Path
+
 from PySide6.QtCore import (
     Qt,
 )
@@ -23,11 +25,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
 from shiboken6 import isValid as _alive
-from typing import Optional
+
 from core.base import tr
+from core.downloads.services import (
+    heavy_pool,
+)
 from core.processing.media import (
+    METADATA_FIELDS,
     _suggest_keeper,
     build_media_inspector_sections,
     export_media_report,
@@ -35,23 +40,17 @@ from core.processing.media import (
     extract_standard_metadata,
     ffprobe_version,
     find_duplicate_files,
-    METADATA_FIELDS,
     probe_media_file,
     render_metadata_template,
     summarize_probe,
     write_metadata_copies,
     write_metadata_copy,
 )
-from core.downloads.services import (
-    heavy_pool,
-)
-
-
-
 from ui.system.qt_bridge import run_in_background
 
+
 class _MediaFileDialog(QDialog):
-    def __init__(self, title: str, parent: Optional[QWidget] = None):
+    def __init__(self, title: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(700, 520)
@@ -144,7 +143,7 @@ class _MediaFileDialog(QDialog):
 
 
 class MediaInspectorDialog(_MediaFileDialog):
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(tr("Media Inspector", "MediaTools"), parent)
         self.inspector_sections = {}
         layout = self.layout()
@@ -252,7 +251,7 @@ class MediaInspectorDialog(_MediaFileDialog):
 
 
 class FFprobeDialog(_MediaFileDialog):
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(tr("FFprobe", "MediaTools"), parent)
         self.run_button.setText(tr("Read probe data", "MediaTools"))
         self.probe_data = None
@@ -315,7 +314,7 @@ class FFprobeDialog(_MediaFileDialog):
 
 
 class DuplicateFilesDialog(QDialog):
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Duplicate File Finder", "MediaTools"))
         self.resize(700, 480)
@@ -434,7 +433,7 @@ class MetadataEditorDialog(QDialog):
             for field, tag, label in METADATA_FIELDS
         )
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Metadata Editor", "MediaTools"))
         self.resize(720, 790)
@@ -694,7 +693,7 @@ class MetadataEditorDialog(QDialog):
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as template_file:
+            with open(path, encoding="utf-8") as template_file:
                 data = json.load(template_file)
             if not isinstance(data, dict):
                 raise ValueError(tr("Template must contain a JSON object.", "MediaTools"))

@@ -14,7 +14,13 @@ _testkit.install_quiet_qt_handler()
 
 from core.base import SynchronousScheduler  # noqa: E402
 from core.downloads.progress_view import (  # noqa: E402
-    MAX_SEGMENTS, SPEED_HISTORY_MAX, clean_segments, push_speed, segment_cells, segment_rows, speed_summary,
+    MAX_SEGMENTS,
+    SPEED_HISTORY_MAX,
+    clean_segments,
+    push_speed,
+    segment_cells,
+    segment_rows,
+    speed_summary,
 )
 from core.downloads.queue_manager import QueueManager  # noqa: E402
 from core.downloads.services import DirectDownloader, _Segment  # noqa: E402

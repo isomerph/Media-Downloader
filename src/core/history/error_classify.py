@@ -1,11 +1,10 @@
 """Sorting an error message into a category with advice and retry hints (split out of core.utils)."""
 
 import re
-from typing import Tuple
+
 from core.base import (
     ERROR_CATEGORIES,
 )
-
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -60,7 +59,7 @@ def _sanitize_for_classification(text: str) -> str:
 # what M1 was. The tests in test_utils.py (test_categorize_error_*) are
 # table-driven against this table's expectations and exist to keep that
 # from regressing.
-_CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
+_CATEGORY_RULES: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
     # -- Disk: fail-fast, non-retryable. Only match write-side failures;
     # "permission denied" alone is too broad (it's also how some network
     # fetches fail, and it appears in file paths the sanitizer misses).

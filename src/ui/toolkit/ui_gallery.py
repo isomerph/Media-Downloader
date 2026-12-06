@@ -1,10 +1,9 @@
 """Developer tool: shows every design-system component in one window (split out of tools)."""
 
-from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as icons
-from ui.toolkit import kit as theme
 import os
 import time
+from pathlib import Path
+
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,10 +25,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
 
-
-
+from ui.toolkit import kit as icons
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 
 def _section(title: str, *widgets) -> QGroupBox:
@@ -124,7 +123,13 @@ class Gallery(QMainWindow):
 
         # --- Part 2 components -------------------------------------------------
         from ui.toolkit.kit import (
-            ChipGroup, ElevatedCard, Segmented, Skeleton, Switch, TextField, WavyProgress,
+            ChipGroup,
+            ElevatedCard,
+            Segmented,
+            Skeleton,
+            Switch,
+            TextField,
+            WavyProgress,
         )
         root.addWidget(_section(
             "Segmented",
@@ -168,8 +173,8 @@ class Gallery(QMainWindow):
         # --- Part 3 surfaces ---------------------------------------------------
         from PySide6.QtCore import QSize
         from PySide6.QtWidgets import QListWidgetItem
-        from ui.toolkit.kit import NavRailDelegate, NavRailList
-        from ui.toolkit.kit import BottomSheet, ExpressiveDialog
+
+        from ui.toolkit.kit import BottomSheet, ExpressiveDialog, NavRailDelegate, NavRailList
         rail = NavRailList()
         rail.setFrameShape(rail.Shape.NoFrame)
         rail.setIconSize(QSize(18, 18))
@@ -223,7 +228,7 @@ class Gallery(QMainWindow):
             grid.addWidget(cell, index // 18, index % 18)
         host = QWidget()
         host.setLayout(grid)
-        root.addWidget(_section("Icons (%d)" % len(icons.ICON_NAMES), host))
+        root.addWidget(_section(f"Icons ({len(icons.ICON_NAMES)})", host))
         root.addStretch(1)
 
         self.toasts = ui_kit.ToastManager(self)
@@ -240,8 +245,7 @@ def gallery_main(argv) -> int:
     if "--shots" in argv:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # screenshots need no window
     app = QApplication(argv)
-    from ui.toolkit.kit import ButtonEffects
-    from ui.toolkit.kit import install_menu_style
+    from ui.toolkit.kit import ButtonEffects, install_menu_style
     ButtonEffects.install(app)
     install_menu_style(app)
     window = Gallery()

@@ -22,9 +22,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src")]
 
+from http.server import ThreadingHTTPServer  # noqa: E402
+
 from core.downloads import services  # noqa: E402
 from core.utils import HOST_LIMITER  # noqa: E402
-from http.server import ThreadingHTTPServer  # noqa: E402
 
 
 def start_server(data: bytes, per_connection_bytes_per_s: int):

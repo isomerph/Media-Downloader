@@ -11,11 +11,12 @@ import subprocess
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field, replace as dataclass_replace
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
 from pathlib import Path
-from typing import Callable, Optional
-from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ffmpeg
 
+from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ffmpeg
 
 # ---------------------------------------------------------------------------
 # Default encoder per output extension
@@ -72,11 +73,11 @@ class AudioProcessingOptions:
 
     # Item 23: channel handling. At most one of these is used; if both
     # are set, channel_map wins.
-    channels: Optional[int] = None          # 1 or 2
-    channel_map: Optional[str] = None       # e.g. "stereo|c0=FL|c1=FR"
+    channels: int | None = None          # 1 or 2
+    channel_map: str | None = None       # e.g. "stereo|c0=FL|c1=FR"
 
     # Item 24: sample-rate conversion.
-    sample_rate: Optional[int] = None       # 8000..192000
+    sample_rate: int | None = None       # 8000..192000
 
     # Item 25: volume adjustment (dB).
     volume_db: float = 0.0
@@ -99,7 +100,7 @@ class AudioProcessingOptions:
     silence_min_duration: float = 0.5
 
     # Item 28: EBU R128 loudness normalisation (two-pass).
-    loudnorm_target_lufs: Optional[float] = None
+    loudnorm_target_lufs: float | None = None
     loudnorm_true_peak: float = -1.5
     loudnorm_lra: float = 11.0
 
@@ -110,7 +111,7 @@ class AudioProcessingOptions:
     replaygain_target_lufs: float = -18.0   # RG 2.0 reference
 
     # Internal: measured loudness from pass 1, populated by the runner.
-    _measured_loudness: Optional[dict] = field(default=None, repr=False)
+    _measured_loudness: dict | None = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +154,7 @@ AUDIO_PROCESSING_PROFILES = {
 # Duration probe
 # ---------------------------------------------------------------------------
 
-def _probe_duration(path: str, timeout: float = 30.0) -> Optional[float]:
+def _probe_duration(path: str, timeout: float = 30.0) -> float | None:
     """Duration of the input in seconds, or None on failure.
 
     Uses a minimal ffprobe invocation - the caller (build_ffmpeg_args /
@@ -192,7 +193,7 @@ def _probe_duration(path: str, timeout: float = 30.0) -> Optional[float]:
 _LOUDNORM_JSON_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.DOTALL)
 
 
-def _parse_loudnorm_json(stderr: str) -> Optional[dict]:
+def _parse_loudnorm_json(stderr: str) -> dict | None:
     """Extract the loudnorm JSON blob from ffmpeg's stderr output.
 
     ffmpeg writes the block like:
@@ -215,7 +216,7 @@ def _parse_loudnorm_json(stderr: str) -> Optional[dict]:
 
 
 def measure_loudness(path: str, options: AudioProcessingOptions,
-                      abort_event: Optional[threading.Event] = None,
+                      abort_event: threading.Event | None = None,
                       timeout: float = 1800.0) -> dict:
     """Pass 1 of two-pass loudnorm: run the analysis, parse the JSON.
 
@@ -263,7 +264,7 @@ _EBUR128_I_RE = re.compile(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS")
 _EBUR128_PEAK_RE = re.compile(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS")
 
 
-def _parse_ebur128_summary(stderr: str) -> Optional[dict]:
+def _parse_ebur128_summary(stderr: str) -> dict | None:
     """Parse ebur128's end-of-run summary into {integrated_lufs, peak_dbfs}.
 
     ebur128 writes interim `I: -XX.X LUFS` readings continuously
@@ -314,7 +315,7 @@ def _parse_ebur128_summary(stderr: str) -> Optional[dict]:
 
 
 def measure_replaygain(path: str,
-                        abort_event: Optional[threading.Event] = None,
+                        abort_event: threading.Event | None = None,
                         timeout: float = 1800.0) -> dict:
     """Analyze the file with ebur128; return RG 2.0 gain/peak.
 
@@ -362,7 +363,7 @@ def measure_replaygain(path: str,
 # ---------------------------------------------------------------------------
 
 def build_audio_filter_chain(options: AudioProcessingOptions,
-                              duration: Optional[float] = None) -> str:
+                              duration: float | None = None) -> str:
     """Return the -af filter-chain string, or "" if no filters apply.
 
     Ordering rationale (item 31):
@@ -506,8 +507,8 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
 
 def build_ffmpeg_args(options: AudioProcessingOptions,
                        input_path: str, output_path: str,
-                       duration: Optional[float] = None,
-                       codec_args: Optional[list] = None) -> list:
+                       duration: float | None = None,
+                       codec_args: list | None = None) -> list:
     """Build the full ffmpeg argv for a single processing run.
 
     codec_args overrides the default per-extension encoder args (used
@@ -587,10 +588,10 @@ def _stream_reader(stream, callback, accumulator):
 
 
 def _run_ffmpeg_subprocess(args: list,
-                            abort_event: Optional[threading.Event] = None,
+                            abort_event: threading.Event | None = None,
                             timeout: float = 1800.0,
-                            duration: Optional[float] = None,
-                            on_progress: Optional[Callable[[float], None]] = None
+                            duration: float | None = None,
+                            on_progress: Callable[[float], None] | None = None
                             ) -> dict:
     """Execute ffmpeg, honour abort_event, return a result dict.
 
@@ -725,10 +726,10 @@ def _write_replaygain_mp4(path: str, gain_db: float,
     try:
         audio = MP4(path)
         audio["----:com.apple.iTunes:REPLAYGAIN_TRACK_GAIN"] = [
-            f"{gain_db:+.2f} dB".encode("utf-8"),
+            f"{gain_db:+.2f} dB".encode(),
         ]
         audio["----:com.apple.iTunes:REPLAYGAIN_TRACK_PEAK"] = [
-            f"{peak_linear:.6f}".encode("utf-8"),
+            f"{peak_linear:.6f}".encode(),
         ]
         audio["----:com.apple.iTunes:REPLAYGAIN_REFERENCE_LOUDNESS"] = [
             b"-18.0 LUFS",
@@ -739,7 +740,7 @@ def _write_replaygain_mp4(path: str, gain_db: float,
         return {"ok": False, "error": str(e), "aborted": False}
 
 def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
-                            abort_event: Optional[threading.Event] = None
+                            abort_event: threading.Event | None = None
                             ) -> dict:
     """Copy the audio stream, rewriting the metadata with RG tags.
 
@@ -787,7 +788,7 @@ def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
     return {"ok": True, "error": "", "aborted": False}
 
 def _run_tag_only(input_path: str, output_path: str,
-                   abort_event: Optional[threading.Event] = None) -> dict:
+                   abort_event: threading.Event | None = None) -> dict:
     """ReplayGain-only pipeline: copy → measure → tag, no re-encode.
 
     The audio stream is never touched: ffmpeg's `-c copy` in
@@ -845,7 +846,7 @@ def _run_tag_only(input_path: str, output_path: str,
         "output_path": str(output_p),
     }
 
-def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> Optional[dict]:
+def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> dict | None:
     """Measure and tag `path`; return a failure result dict, or None on success.
 
     Runs on the temp file for in-place jobs so the original is only
@@ -873,10 +874,10 @@ def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> Optiona
 
 def _run_trim_then_fade(options: AudioProcessingOptions,
                          input_p: Path, output_p: Path,
-                         original_duration: Optional[float],
-                         *, abort_event: Optional[threading.Event] = None,
-                         on_progress: Optional[Callable[[float], None]] = None,
-                         temp_output: Optional[Path] = None,
+                         original_duration: float | None,
+                         *, abort_event: threading.Event | None = None,
+                         on_progress: Callable[[float], None] | None = None,
+                         temp_output: Path | None = None,
                          ) -> dict:
     """Two-stage trim + fade-out pipeline (A7).
 
@@ -997,8 +998,8 @@ def is_valid_channel_map(text: str) -> bool:
 
 def run_audio_processing(options: AudioProcessingOptions,
                           input_path: str, output_path: str,
-                          abort_event: Optional[threading.Event] = None,
-                          on_progress: Optional[Callable[[float], None]] = None,
+                          abort_event: threading.Event | None = None,
+                          on_progress: Callable[[float], None] | None = None,
                           ) -> dict:
     """Full pipeline: probe → (measure loudness) → process → (write RG tags).
 
@@ -1029,7 +1030,7 @@ def run_audio_processing(options: AudioProcessingOptions,
         input_p.resolve() == output_p.resolve()
     )
     actual_output = output_p
-    temp_output: Optional[Path] = None
+    temp_output: Path | None = None
     if overwrite_in_place:
         # C01: an unguessable name, so nobody can pre-place a symlink there.
         temp_output = output_p.with_name(

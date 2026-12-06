@@ -1,8 +1,6 @@
 """Guessing what kind of media a video is (music, podcast, tutorial...) from its metadata (split out of core.utils)."""
 
 import re
-from typing import Optional
-
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -146,7 +144,7 @@ def _contextual_match(raw_title: str, patterns: tuple) -> bool:
 
 
 
-def detect_content_category(info: Optional[dict]) -> str:
+def detect_content_category(info: dict | None) -> str:
     """Return one of CONTENT_CATEGORIES ("music", "podcast",
     "tutorial", "other") for a yt-dlp info dict.
 

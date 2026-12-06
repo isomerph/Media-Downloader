@@ -9,34 +9,32 @@ from PySide6.QtWidgets import (
 )
 
 from core.base import repair_lazy_imports
+
 repair_lazy_imports()
+
+import os
 
 from core.base import (
     LOG_PATH,
     SPEED_LIMIT_OPTIONS,
-)
-from core.base import (
-    load_settings,
-    save_settings,
-    logger,
     backup_config,
+    load_settings,
+    logger,
+    save_settings,
     settings_diff,
+    tr,
 )
-from ui.queue_view.lists import _confirm_plain
 from core.utils import (
     parse_custom_headers,
 )
-from core.base import tr
-
-import os
+from ui.queue_view.lists import _confirm_plain
 
 
 class MiscMixin:
     """One slice of DownloaderWindow's methods; DownloaderWindow inherits them all."""
 
     def _restore_settings_backup(self) -> None:
-        from core.base import CONFIG_BACKUP_PATH
-        from core.base import restore_config_backup
+        from core.base import CONFIG_BACKUP_PATH, restore_config_backup
         if not CONFIG_BACKUP_PATH.exists():
             QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("No settings backup was found yet.", "MainWindow"))
             return
@@ -294,7 +292,7 @@ class MiscMixin:
             return
         try:
             import json
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 raw = json.load(f)
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, tr("Import Settings", "MainWindow"), str(e))

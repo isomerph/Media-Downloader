@@ -8,7 +8,6 @@ are derived from them so nothing else in the app needs to know about presets.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional
 
 DEFAULT_PRESET = "expressive"
 
@@ -71,7 +70,7 @@ _SOURCES = (
 )
 
 
-def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, success, warning, error) -> Dict[str, str]:
+def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, success, warning, error) -> dict[str, str]:
     dark = mode == "dark"
     on_accent = readable_on(accent, bg if dark else text, "#FFFFFF")          # the darker or the lighter of two real choices
     if dark:
@@ -120,21 +119,21 @@ def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, succ
     )
 
 
-PRESETS: Dict[str, dict] = {
+PRESETS: dict[str, dict] = {
     ident: {"label": label, "mode": mode, "palette": _build(mode, *colours)}
     for ident, label, mode, *colours in _SOURCES
 }
 
 
-def preset_ids() -> List[str]:
+def preset_ids() -> list[str]:
     return list(PRESETS)
 
 
-def get_preset(ident: Optional[str]) -> Optional[dict]:
+def get_preset(ident: str | None) -> dict | None:
     return PRESETS.get(ident or "")
 
 
-def apply_preset(themes: Dict[str, Dict[str, str]], ident: Optional[str]) -> Dict[str, Dict[str, str]]:
+def apply_preset(themes: dict[str, dict[str, str]], ident: str | None) -> dict[str, dict[str, str]]:
     """A copy of ``themes`` with the preset laid over the theme its mode names.
     An unknown id returns the themes unchanged."""
     preset = get_preset(ident)

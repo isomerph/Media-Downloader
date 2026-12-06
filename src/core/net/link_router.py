@@ -2,23 +2,21 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
-from core.utils import (
-    validate_url,
-    categorize_error,
-    check_link_status,
-)
-from core.net.netpolicy import (
-    NetworkPolicy,
-)
-
-
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 from urllib.parse import unquote, urlparse
 
+from core.net.netpolicy import (
+    NetworkPolicy,
+)
+from core.utils import (
+    categorize_error,
+    check_link_status,
+    validate_url,
+)
 
 MEDIA = "media"
 DIRECT = "direct"
@@ -85,7 +83,7 @@ def file_extension(url: str) -> str:
     return ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
 
 
-def classify_url(url: str, is_media_site: Optional[Callable[[str], bool]] = None) -> str:
+def classify_url(url: str, is_media_site: Callable[[str], bool] | None = None) -> str:
     try:
         parsed = urlparse(url.strip())
     except ValueError:
@@ -134,7 +132,7 @@ def parse_checksum_text(text: str, filename: str) -> str:
     return ""
 
 
-def find_sidecar_checksum(url: str, policy=None, headers: Optional[dict] = None, timeout: float = 8.0) -> str:
+def find_sidecar_checksum(url: str, policy=None, headers: dict | None = None, timeout: float = 8.0) -> str:
     """Look for ``<url>.sha256`` or ``<url>.sha256sum`` beside a file link; returns its SHA-256 or "".
 
     Two small requests at most (4 KB read limit each). Any failure just means "no checksum found".
@@ -157,7 +155,7 @@ def find_sidecar_checksum(url: str, policy=None, headers: Optional[dict] = None,
     return ""
 
 
-def _direct_result(url: str, name: str, size, kind: Optional[str] = None) -> dict:
+def _direct_result(url: str, name: str, size, kind: str | None = None) -> dict:
     host = urlparse(url).netloc or "Unknown"
     kind = kind or link_file_kind(name)
     return {
@@ -232,7 +230,7 @@ _CONTENT_TYPE_KINDS = {
 }
 
 
-def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> Optional[dict]:
+def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> dict | None:
     """A ``check_direct_link``-style result when ``url`` serves a plain file even though its address says nothing
     (``/download?id=3``, a redirect to a CDN), or None when it is a web page or media for yt-dlp.
 
@@ -317,7 +315,7 @@ def direct_filename(url: str) -> str:
     return name or parsed.netloc or "download"
 
 
-def extract_mdu_scheme_url(text: str) -> Optional[str]:
+def extract_mdu_scheme_url(text: str) -> str | None:
     """If `text` is an mdu:// URL of the form ``mdu://add?url=<url>``
     (or ``mdu://?url=<url>``), return the decoded, validated inner URL.
     Otherwise return None.
@@ -338,7 +336,7 @@ def extract_mdu_scheme_url(text: str) -> Optional[str]:
     text = text.strip()
     if not text.lower().startswith("mdu://"):
         return None
-    from urllib.parse import urlparse, parse_qs
+    from urllib.parse import parse_qs, urlparse
     try:
         parsed = urlparse(text)
     except ValueError:

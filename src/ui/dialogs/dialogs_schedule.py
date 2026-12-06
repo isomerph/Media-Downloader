@@ -2,6 +2,7 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -21,14 +22,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
+
 from core.base import (
-    format_days,
-    is_hhmm,
-    parse_days,
     COMMON_LANGUAGES,
     LANGUAGE_NAMES,
+    format_days,
+    is_hhmm,
     load_download_profiles,
+    parse_days,
     tr,
 )
 from core.utils import (
@@ -57,9 +58,9 @@ class BandwidthScheduleDialog(QDialog):
     limit at 21:59 and expect a running 10-hour download to throttle.
     """
 
-    def __init__(self, schedules: list, per_site_limits: Optional[dict] = None,
-                 parent: Optional[QWidget] = None,
-                 per_site_request_delays: Optional[dict] = None):
+    def __init__(self, schedules: list, per_site_limits: dict | None = None,
+                 parent: QWidget | None = None,
+                 per_site_request_delays: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Bandwidth schedule", "Dialogs"))
         self.resize(820, 540)
@@ -412,7 +413,7 @@ class SiteProfilesDialog(QDialog):
     cleaning up entries later.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Site Profiles", "Dialogs"))
         self.resize(560, 420)
@@ -523,7 +524,7 @@ class SubtitleLanguagesDialog(QDialog):
     list rather than silently dropped, and whatever is typed there is
     merged back into the result."""
 
-    def __init__(self, selected: list, parent: Optional[QWidget] = None):
+    def __init__(self, selected: list, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Subtitle languages", "Dialogs"))
         self.resize(380, 540)

@@ -1,13 +1,9 @@
 """Design tokens: spacing, shape, type, elevation (split out of core.base)."""
 
 from __future__ import annotations
-from typing import Dict, Tuple
-
-
-
 
 # --- Spacing: 4-pt grid ------------------------------------------------------
-SPACE: Dict[str, int] = {
+SPACE: dict[str, int] = {
     "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32, "huge": 48,
 }
 
@@ -17,7 +13,7 @@ SPACE: Dict[str, int] = {
 # Expressive uses larger, more varied shapes. "pill" is for buttons, chips,
 # search bars and switches. The first four keys keep their old meaning
 # (sm / md / lg / pill) so existing code that reads theme.RADIUS still works.
-RADIUS: Dict[str, int] = {
+RADIUS: dict[str, int] = {
     "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 28, "pill": 999,
 }
 
@@ -26,7 +22,7 @@ RADIUS: Dict[str, int] = {
 # Qt stylesheets do NOT clamp a huge radius to "half the height": border-radius
 # 999px gives square corners. For QSS, use these per-control pill radii, which are
 # slightly under half of each control's normal height (a radius above half the height renders square). (Custom painters can use h / 2.)
-QSS_PILL: Dict[str, int] = {
+QSS_PILL: dict[str, int] = {
     "button": 16, "icon": 14, "chip": 8, "tab": 14, "nav": 16,
 }
 
@@ -35,7 +31,7 @@ QSS_PILL: Dict[str, int] = {
 # --- Type scale (points) -------------------------------------------------------
 # The four legacy keys (caption / body / title / header) are kept because the
 # font-size setting scales them and tests read them. "body" stays at 10.5.
-FONT_PT: Dict[str, float] = {
+FONT_PT: dict[str, float] = {
     "caption": 9.0,
     "body": 10.5,
     "title": 12.0,
@@ -45,7 +41,7 @@ FONT_PT: Dict[str, float] = {
 
 
 # Full Material 3 style: role -> (size pt, weight). Use for new components.
-TYPE_SCALE: Dict[str, Tuple[float, int]] = {
+TYPE_SCALE: dict[str, tuple[float, int]] = {
     "display_small": (27.0, 400),
     "headline_medium": (21.0, 600),
     "title_large": (16.5, 600),
@@ -63,7 +59,7 @@ TYPE_SCALE: Dict[str, Tuple[float, int]] = {
 # Use with QGraphicsDropShadowEffect on containers (cards, dialogs, FAB), not on
 # every row of a long list. In dark themes shadows are barely visible, so also
 # lift the surface tone (see theme palette keys surface_container_*).
-ELEVATION: Dict[int, Tuple[int, int, int]] = {
+ELEVATION: dict[int, tuple[int, int, int]] = {
     0: (0, 0, 0),
     1: (6, 1, 46),
     2: (12, 3, 56),
@@ -75,7 +71,7 @@ ELEVATION: Dict[int, Tuple[int, int, int]] = {
 # --- Motion --------------------------------------------------------------------
 # name -> duration in milliseconds. Easing names map to QEasingCurve.Type member
 # names so this module stays free of Qt imports.
-MOTION_MS: Dict[str, int] = {
+MOTION_MS: dict[str, int] = {
     "instant": 0,
     "fast": 100,
     "standard": 200,
@@ -85,7 +81,7 @@ MOTION_MS: Dict[str, int] = {
 
 
 
-MOTION_EASING: Dict[str, str] = {
+MOTION_EASING: dict[str, str] = {
     "fast": "OutCubic",
     "standard": "InOutCubic",
     "emphasized": "OutQuint",
@@ -96,7 +92,7 @@ MOTION_EASING: Dict[str, str] = {
 
 # --- State layers (Material 3) -------------------------------------------------
 # Opacity of the content-colour overlay drawn on top of a surface.
-STATE_OPACITY: Dict[str, float] = {
+STATE_OPACITY: dict[str, float] = {
     "hover": 0.08,
     "focus": 0.10,
     "pressed": 0.10,
@@ -116,7 +112,7 @@ def motion_ms(name: str, reduced: bool = False) -> int:
 
 
 
-def elevation(level: int) -> Tuple[int, int, int]:
+def elevation(level: int) -> tuple[int, int, int]:
     """(blur, y_offset, alpha) for an elevation level, clamped to 0-3."""
     return ELEVATION[max(0, min(3, int(level)))]
 

@@ -1,10 +1,10 @@
 """Download option-building logic extracted from main.py. No Qt (split out of services.py)."""
 
 from pathlib import Path
-from typing import Optional
+
 from core.base import (
-    _scrub_download_settings,
     AUX_SUBFOLDERS,
+    _scrub_download_settings,
 )
 from core.utils import (
     build_aria2c_ydl_options,
@@ -13,10 +13,6 @@ from core.utils import (
     resolve_download_folder,
     resolve_optional_ydl_extras,
 )
-
-
-
-
 
 # ============================================================================
 # download_service - Download option-building logic extracted from main.py. No Qt.
@@ -32,7 +28,7 @@ def build_base_options(
     folder: Path,
     outtmpl: str,
     *,
-    aux_paths: Optional[dict] = None,
+    aux_paths: dict | None = None,
 ) -> tuple:
     """Return (opts_dict, aria2c_warning).
 
@@ -129,11 +125,11 @@ def download_settings_snapshot(
     quick_preset: str,
     folder: Path,
     quality: str,
-    selector: Optional[str],
-    vbr: Optional[int],
-    fps: Optional[int],
-    vcodec: Optional[str],
-    acodec: Optional[str],
+    selector: str | None,
+    vbr: int | None,
+    fps: int | None,
+    vcodec: str | None,
+    acodec: str | None,
 ) -> dict:
     """Assemble the scrubbed per-download snapshot that gets persisted
     to the queue state and to every history entry.

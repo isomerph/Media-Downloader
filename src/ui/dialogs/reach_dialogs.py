@@ -1,30 +1,39 @@
 """Phase 4 windows: "Send from phone" (pairing code and QR) and "Privacy and statistics" (all local)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Optional
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextEdit,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
+from core.base import tr
 from core.net import pairing
 from core.system import privacy
-from core.base import tr
 
 
 class QrWidget(QWidget):
     """Draws a QR matrix in black on white, always with a white margin so phones can read it in dark mode too."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.matrix: Optional[List[List[bool]]] = None
+        self.matrix: list[list[bool]] | None = None
         self.setMinimumSize(QSize(220, 220))
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.setAccessibleName(tr("QR code", "MainWindow"))
 
-    def set_matrix(self, matrix: Optional[List[List[bool]]], description: str = "") -> None:
+    def set_matrix(self, matrix: list[list[bool]] | None, description: str = "") -> None:
         self.matrix = matrix
         self.setAccessibleDescription(description)
         self.update()
@@ -48,8 +57,8 @@ class QrWidget(QWidget):
 class PairDialog(QDialog):
     """``set_lan(bool)`` switches network access on or off and returns an error text or ``""``."""
 
-    def __init__(self, book: "pairing.PairingBook", port: int, lan_on: bool, set_lan: Callable[[bool], str],
-                 parent: Optional[QWidget] = None, addresses: Optional[List[str]] = None):
+    def __init__(self, book: pairing.PairingBook, port: int, lan_on: bool, set_lan: Callable[[bool], str],
+                 parent: QWidget | None = None, addresses: list[str] | None = None):
         super().__init__(parent)
         self.book, self.port, self._set_lan = book, port, set_lan
         self.addresses = pairing.lan_addresses() if addresses is None else addresses
@@ -137,8 +146,8 @@ class PairDialog(QDialog):
 class PrivacyDialog(QDialog):
     """The privacy text, every extension permission in plain words, and the local statistics."""
 
-    def __init__(self, manifest_path: Path, stats: dict, data_folder: Path, parent: Optional[QWidget] = None,
-                 open_folder: Optional[Callable[[Path], object]] = None):
+    def __init__(self, manifest_path: Path, stats: dict, data_folder: Path, parent: QWidget | None = None,
+                 open_folder: Callable[[Path], object] | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Privacy and statistics", "MainWindow"))
         self.setMinimumSize(560, 520)

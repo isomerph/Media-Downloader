@@ -1,8 +1,7 @@
 """Download a thumbnail image (no Qt). Runs on a worker thread."""
-from typing import Optional
 
 
-def fetch_thumbnail_bytes(thumb_url: str, proxy: str = "", max_bytes: int = 2_000_000) -> Optional[bytes]:
+def fetch_thumbnail_bytes(thumb_url: str, proxy: str = "", max_bytes: int = 2_000_000) -> bytes | None:
     """Downloads a thumbnail image on a worker thread. Returns None
     on any failure (the card's placeholder then just stays in place
     - a missing thumbnail is never worth surfacing as an error).

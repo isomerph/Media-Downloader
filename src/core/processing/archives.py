@@ -17,7 +17,7 @@ import time
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any
 
 MAX_PASSWORDS = 20
 MAX_MEMBERS = 200_000                      # files in one archive; more is a bomb or a mistake
@@ -49,13 +49,13 @@ class MissingParts(ArchiveError):
 @dataclass
 class ArchiveSet:
     first: Path                       # the file to open
-    volumes: List[Path] = field(default_factory=list)   # every file that belongs to the set (including first)
+    volumes: list[Path] = field(default_factory=list)   # every file that belongs to the set (including first)
     multipart: bool = False
     complete: bool = True
     missing: str = ""                 # what is missing, for the message
 
 
-def _siblings(folder: Path) -> List[Path]:
+def _siblings(folder: Path) -> list[Path]:
     try:
         return [p for p in folder.iterdir() if p.is_file()]
     except OSError:
@@ -68,7 +68,7 @@ def _volume_number(match) -> int:
     return n + 100 if letter.lower() == "s" else n          # after .r99 RAR continues with .s00
 
 
-def _consecutive(numbers: List[int], start: int) -> Optional[int]:
+def _consecutive(numbers: list[int], start: int) -> int | None:
     """The first missing number counting up from ``start``, or None if the run has no gap."""
     have = set(numbers)
     top = max(numbers) if numbers else start
@@ -156,7 +156,7 @@ def archive_stem(path: Path) -> str:
     return stem or "archive"
 
 
-def find_seven_zip() -> Optional[str]:
+def find_seven_zip() -> str | None:
     for name in ("7z", "7zz", "7za"):
         found = shutil.which(name)
         if found:
@@ -171,7 +171,7 @@ def find_seven_zip() -> Optional[str]:
     return None
 
 
-def find_unrar() -> Optional[str]:
+def find_unrar() -> str | None:
     found = shutil.which("unrar") or shutil.which("UnRAR")
     if found:
         return found
@@ -185,10 +185,10 @@ def find_unrar() -> Optional[str]:
     return None
 
 
-def clean_passwords(raw) -> List[str]:
+def clean_passwords(raw) -> list[str]:
     """Passwords from a text box (one per line) or a list, trimmed, de-duplicated, at most MAX_PASSWORDS."""
     items = raw.splitlines() if isinstance(raw, str) else list(raw or [])
-    out: List[str] = []
+    out: list[str] = []
     for item in items:
         item = str(item).strip()[:200]
         if item and item not in out:
@@ -277,7 +277,7 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
         if encrypted and not password:
             raise NeedPassword("The archive needs a password.")
         try:
-            zf.extractall(target, pwd=password.encode("utf-8") if password else None)
+            zf.extractall(target, pwd=password.encode("utf-8") if password else None)  # noqa: S202 (names checked before)
         except NotImplementedError as error:
             raise _UseTool(str(error)) from error
         except RuntimeError as error:
@@ -323,7 +323,7 @@ def _extract_py7zr(path: Path, target: Path, password: str) -> int:
                 if _unsafe_member(member.filename, root) or getattr(member, "is_symlink", False):
                     raise ArchiveError(f"Unsafe entry in archive: {member.filename}")
             _check_budget(target, len(members), sum(int(m.uncompressed or 0) for m in members))
-            archive.extractall(path=target)
+            archive.extractall(path=target)  # noqa: S202 (members checked above)
     except py7zr.exceptions.PasswordRequired as error:
         raise NeedPassword("The archive needs a password.") from error
     except py7zr.exceptions.Bad7zFile as error:
@@ -342,7 +342,7 @@ def _extract_py7zr(path: Path, target: Path, password: str) -> int:
     return _check_tree(target)
 
 
-def _run_tool(args: List[str], abort_event: Any, timeout: float = 3600.0) -> tuple:
+def _run_tool(args: list[str], abort_event: Any, timeout: float = 3600.0) -> tuple:
     try:
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 text=True, errors="replace")
@@ -402,8 +402,8 @@ def _precheck_listing(seven: str, first: Path, target: Path, password: str, abor
     _check_budget(target, count, total)
 
 
-def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: Optional[str],
-                  unrar: Optional[str]) -> int:
+def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: str | None,
+                  unrar: str | None) -> int:
     if seven:
         _precheck_listing(seven, first, target, password, abort_event)
         # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
@@ -432,7 +432,7 @@ def extract_set(path, target: Path, passwords=(), abort_event=None) -> int:
     unrar = find_unrar()
     kind = "" if aset.multipart else _is_zip_or_tar(first)
     suffix = first.suffix.lower()
-    last: Optional[ArchiveError] = None
+    last: ArchiveError | None = None
     try:
         for password in tries:
             if abort_event is not None and abort_event.is_set():

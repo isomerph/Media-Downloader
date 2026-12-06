@@ -64,14 +64,27 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py313"
+src = ["src", "tests"]
 extend-exclude = ["packaging", "extension"]
 
 [tool.ruff.lint]
-select = ["F", "E9", "B"]
+select = ["F", "E9", "B", "I", "UP", "S"]
 # Stylistic bugbear checks (exception chaining, zip strictness, unused loop variables, Qt default arguments)
 # stay off until the code base is cleaned up for them.
-ignore = ["B904", "B905", "B007", "B008"]
+ignore = [
+    "B904", "B905", "B007", "B008",
+    # Security (bandit) rules that do not fit this program, each for a stated reason:
+    #   S603/S607  it runs yt-dlp, ffmpeg, aria2c, 7z and so on from argument lists (never a shell), found on PATH on purpose
+    #   S110/S112  best-effort clean-up and optional-feature probes ignore errors on purpose
+    #   S310       every URL opener goes through NetworkPolicy, which only allows http(s) and ftp
+    "S603", "S607", "S110", "S112", "S310",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use fixed passwords, temp paths, asserts and throw-away servers on purpose.
+"tests/**" = ["S"]
+"benchmarks/**" = ["S"]
 
 [tool.coverage.run]
 source = ["src"]

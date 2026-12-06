@@ -3,43 +3,42 @@
 Split out of main.py so no single file holds the whole window."""
 
 import time
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QScrollArea,
-    QLabel,
-    QPushButton,
-    QLineEdit,
-    QGridLayout,
-    QGroupBox,
     QCheckBox,
     QComboBox,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
     QSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.base import repair_lazy_imports
+
 repair_lazy_imports()
 
 from core.base import (
     APP_NAME,
-    __version__,
     APP_UPDATE_CHANNELS,
-    MIN_CONCURRENT_DOWNLOADS,
     MAX_CONCURRENT_DOWNLOADS_CAP,
-)
-from core.base import (
-    save_settings,
+    MIN_CONCURRENT_DOWNLOADS,
+    __version__,
     logger,
+    save_settings,
+    tr,
 )
 from ui.dialogs.dialogs import (
     show_about_dialog,
     show_shortcuts_dialog,
 )
-from core.base import tr
-
-from ui.window.main_support import (_muted)
+from ui.window.main_support import _muted
 
 
 class QueueMixin:

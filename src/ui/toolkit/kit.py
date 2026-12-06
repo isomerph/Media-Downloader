@@ -3,7 +3,6 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 import atexit
-import core.base
 import ctypes
 import math
 import os
@@ -15,6 +14,11 @@ import sys as _sys
 import tempfile
 import time
 import weakref
+from collections.abc import Callable, Iterable, Sequence
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
+
 from PySide6.QtCore import (
     QByteArray,
     QCoreApplication,
@@ -57,8 +61,8 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
     QGroupBox,
-    QHeaderView,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -77,13 +81,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from functools import lru_cache
-from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+
+import core.base
+from core.base import APP_ICON_PATH, FONT_PT, QSS_PILL, RADIUS, THEMES, TYPE_SCALE, tr
 from core.safe import clamp_pct
-from core.base import APP_ICON_PATH, FONT_PT, QSS_PILL, RADIUS, THEMES, tr, TYPE_SCALE
 from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules use these through kit)
-    FlowLayout, NavItemDelegate, UrlDropTextEdit, _extract_urls_from_mime, _read_text_file_safely,
+    FlowLayout,
+    NavItemDelegate,
+    UrlDropTextEdit,
+    _extract_urls_from_mime,
+    _read_text_file_safely,
 )
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
@@ -1130,16 +1137,16 @@ FONTS_DIR: Path = APP_ICON_PATH.parent / "fonts"
 _SYSTEM_FALLBACK = '"Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Noto Sans", sans-serif'
 _MONO_FALLBACK = '"Cascadia Mono", Consolas, "SF Mono", Menlo, monospace'
 
-_loaded_families: List[str] = []
+_loaded_families: list[str] = []
 _loaded = False
 
 
-def load_bundled_fonts(fonts_dir: Optional[Path] = None) -> List[str]:
+def load_bundled_fonts(fonts_dir: Path | None = None) -> list[str]:
     """Register every font file in `fonts_dir` with Qt. Safe to call more than
     once and safe when the folder doesn't exist. Needs a QApplication."""
     global _loaded
     folder = fonts_dir or FONTS_DIR
-    families: List[str] = []
+    families: list[str] = []
     try:
         from PySide6.QtGui import QFontDatabase, QGuiApplication
         if QGuiApplication.instance() is None:
@@ -1942,8 +1949,8 @@ class Tween(QObject):
     owning widget's update()).
     """
 
-    def __init__(self, parent: Optional[QObject] = None, value: float = 0.0,
-                 on_value: Optional[Callable[[], None]] = None, token: str = "standard"):
+    def __init__(self, parent: QObject | None = None, value: float = 0.0,
+                 on_value: Callable[[], None] | None = None, token: str = "standard"):  # noqa: S107 (an animation speed name)
         super().__init__(parent)
         self._value = float(value)
         self._target = float(value)
@@ -1984,7 +1991,7 @@ class Tween(QObject):
     def _tick(self, value) -> None:
         self._set(value)
 
-    def to(self, target: float, token: Optional[str] = None) -> None:
+    def to(self, target: float, token: str | None = None) -> None:
         """Animate to `target` (instantly when motion is reduced)."""
         target = float(target)
         self._target = target
@@ -2193,7 +2200,7 @@ class _ThemeState(QObject):
 
 
 _theme_name = "light"
-_state_object: Optional[_ThemeState] = None
+_state_object: _ThemeState | None = None
 
 
 def _state() -> _ThemeState:
@@ -2319,12 +2326,12 @@ _VARIANT_ICON_ROLE = {
 class IconPushButton(QPushButton):
     """A QPushButton whose icon follows the theme. Pass `text` for a labelled button."""
 
-    def __init__(self, text: str = "", icon_name: Optional[str] = None, variant: Optional[str] = None,
-                 icon_size: int = 18, parent: Optional[QWidget] = None):
+    def __init__(self, text: str = "", icon_name: str | None = None, variant: str | None = None,
+                 icon_size: int = 18, parent: QWidget | None = None):
         super().__init__(text, parent)
         self._icon_name = icon_name
         self._icon_size = icon_size
-        self._icon_role: Optional[str] = None
+        self._icon_role: str | None = None
         if variant:
             self.setProperty("variant", variant)
         self.setCursor(Qt.PointingHandCursor)
@@ -2336,7 +2343,7 @@ class IconPushButton(QPushButton):
     def _on_theme_changed(self, _name: str) -> None:
         self._apply_icon()
 
-    def set_icon_name(self, icon_name: Optional[str]) -> None:
+    def set_icon_name(self, icon_name: str | None) -> None:
         self._icon_name = icon_name
         self._apply_icon()
 
@@ -2353,7 +2360,7 @@ class IconPushButton(QPushButton):
         self.setIconSize(QSize(self._icon_size, self._icon_size))
 
 
-def icon_button(icon_name: str, tooltip: str, on_click: Optional[Callable] = None,
+def icon_button(icon_name: str, tooltip: str, on_click: Callable | None = None,
                 variant: str = "icon", icon_size: int = 18) -> IconPushButton:
     """Icon-only button with the tooltip doubling as its accessible name."""
     button = IconPushButton("", icon_name, variant, icon_size)
@@ -2501,7 +2508,7 @@ class Card(QFrame):
 
     clicked = Signal()
 
-    def __init__(self, interactive: bool = False, parent: Optional[QWidget] = None):
+    def __init__(self, interactive: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
         self.setProperty("card", True)
         self.setProperty("interactive", interactive)
@@ -2532,7 +2539,7 @@ class Card(QFrame):
         super().keyPressEvent(event)
 
 class Chip(QLabel):
-    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(text, parent)
         self.setProperty("role", "chip")
 
@@ -2557,7 +2564,7 @@ class EmptyState(QWidget):
     """Centered icon + title + hint, with an optional call-to-action."""
 
     def __init__(self, icon_name: str, title: str, hint: str = "", action_text: str = "",
-                 on_action: Optional[Callable] = None, parent: Optional[QWidget] = None):
+                 on_action: Callable | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self._icon_name = icon_name
         layout = QVBoxLayout(self)
@@ -2582,7 +2589,7 @@ class EmptyState(QWidget):
         self.hint_label.setVisible(bool(hint))
         layout.addWidget(self.hint_label)
 
-        self.action_button: Optional[IconPushButton] = None
+        self.action_button: IconPushButton | None = None
         if action_text:
             self.action_button = IconPushButton(action_text, variant="accent")
             if on_action is not None:
@@ -2614,7 +2621,7 @@ class _Message(QFrame):
     dismissed = Signal()
 
     def __init__(self, kind: str, message: str, level: str = "info", action_text: str = "",
-                 closable: bool = True, parent: Optional[QWidget] = None,
+                 closable: bool = True, parent: QWidget | None = None,
                  with_level_chip: bool = False):
         super().__init__(parent)
         level = level if level in _LEVEL_ICON else "info"
@@ -2635,7 +2642,7 @@ class _Message(QFrame):
         # level name makes it unmistakable without relying on colour
         # OR on recognizing the icon glyph. Only Banner opts in
         # (toasts are transient and short, so the chip is noise there).
-        self.level_chip: Optional[QLabel] = None
+        self.level_chip: QLabel | None = None
         if with_level_chip:
             self.level_chip = QLabel()
             self.level_chip.setProperty("role", "chip")
@@ -2650,13 +2657,13 @@ class _Message(QFrame):
         self.text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         row.addWidget(self.text_label, 1)
 
-        self.action_button: Optional[IconPushButton] = None
+        self.action_button: IconPushButton | None = None
         if action_text:
             self.action_button = IconPushButton(action_text, variant="text")
             self.action_button.clicked.connect(lambda _c=False: self.action_clicked.emit())
             row.addWidget(self.action_button, 0, Qt.AlignVCenter)
 
-        self.close_button: Optional[IconPushButton] = None
+        self.close_button: IconPushButton | None = None
         if closable:
             self.close_button = icon_button("x", tr("Dismiss", "UiKit"), self.dismiss, icon_size=16)
             row.addWidget(self.close_button, 0, Qt.AlignTop)
@@ -2680,12 +2687,12 @@ class Banner(_Message):
     """Persistent inline message (e.g. 'FFmpeg not found'). Hides itself when dismissed."""
 
     def __init__(self, message: str, level: str = "info", action_text: str = "",
-                 closable: bool = True, parent: Optional[QWidget] = None):
+                 closable: bool = True, parent: QWidget | None = None):
         super().__init__("banner", message, level, action_text, closable, parent,
                          with_level_chip=True)
         self.dismissed.connect(self.hide)
 
-    def set_message(self, message: str, level: Optional[str] = None) -> None:
+    def set_message(self, message: str, level: str | None = None) -> None:
         self.text_label.setText(message)
         if level and level in _LEVEL_ICON:
             self.level = level
@@ -2709,9 +2716,9 @@ class Toast(_Message):
         self._effect = effect
         self._fade = QPropertyAnimation(effect, b"opacity", self)
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
-        self.auto_timer: Optional[QTimer] = None
+        self.auto_timer: QTimer | None = None
 
-    def fade_to(self, opacity: float, then: Optional[Callable] = None) -> None:
+    def fade_to(self, opacity: float, then: Callable | None = None) -> None:
         """Phase 7: honours the OS reduced-motion preference. When it's
         on, the toast snaps to its target opacity instead of animating -
         the fade is decorative, and users who have asked their OS to
@@ -2747,7 +2754,7 @@ class ToastManager(QObject):
         window.installEventFilter(self)
 
     def show(self, message: str, level: str = "info", action_text: str = "",
-             on_action: Optional[Callable] = None, duration_ms: Optional[int] = None) -> Toast:
+             on_action: Callable | None = None, duration_ms: int | None = None) -> Toast:
         while len(self.toasts) >= self.MAX_VISIBLE:
             self.dismiss(self.toasts[0], animate=False)
         toast = Toast(message, level, action_text, self._window)
@@ -3072,9 +3079,9 @@ class Segmented(QWidget):
     HEIGHT = 40
     MIN_SEGMENT = 72
 
-    def __init__(self, options: Sequence[Tuple] = (), value=None, parent: Optional[QWidget] = None):
+    def __init__(self, options: Sequence[tuple] = (), value=None, parent: QWidget | None = None):
         super().__init__(parent)
-        self._options: List[Tuple] = []
+        self._options: list[tuple] = []
         self._value = None
         self._hover = -1
         self._pressed = -1
@@ -3091,7 +3098,7 @@ class Segmented(QWidget):
 
     # -- API ---------------------------------------------------------------------
 
-    def setOptions(self, options: Sequence[Tuple], value=None) -> None:  # noqa: N802
+    def setOptions(self, options: Sequence[tuple], value=None) -> None:  # noqa: N802
         self._options = [tuple(o) for o in options]
         values = [o[0] for o in self._options]
         if value in values:
@@ -3106,7 +3113,7 @@ class Segmented(QWidget):
         self.updateGeometry()
         self.update()
 
-    def options(self) -> List[Tuple]:
+    def options(self) -> list[tuple]:
         return list(self._options)
 
     def value(self):
@@ -3217,7 +3224,7 @@ class Segmented(QWidget):
             return
         super().keyPressEvent(event)
 
-    def _enabled_indices(self) -> List[int]:
+    def _enabled_indices(self) -> list[int]:
         return [i for i, o in enumerate(self._options) if o[0] not in self._disabled]
 
     def _move(self, step: int) -> None:
@@ -3301,7 +3308,7 @@ class FilterChip(QAbstractButton):
 
     CHECK_SLOT = 18  # width reserved for the check mark that slides in when selected
 
-    def __init__(self, text: str = "", caption: str = "", parent: Optional[QWidget] = None):
+    def __init__(self, text: str = "", caption: str = "", parent: QWidget | None = None):
         super().__init__(parent)
         self.setText(text)
         self._caption = caption
@@ -3411,11 +3418,11 @@ class ChipGroup(QWidget):
 
     SPACING = 8
 
-    def __init__(self, exclusive: bool = True, parent: Optional[QWidget] = None):
+    def __init__(self, exclusive: bool = True, parent: QWidget | None = None):
         super().__init__(parent)
         self._exclusive = exclusive
         self._chips = {}
-        self._order: List = []
+        self._order: list = []
         policy = QSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
@@ -3467,7 +3474,7 @@ class ChipGroup(QWidget):
         self._order.clear()
         self._changed()
 
-    def chip(self, value) -> Optional[FilterChip]:
+    def chip(self, value) -> FilterChip | None:
         return self._chips.get(value)
 
     def values(self) -> list:
@@ -3530,7 +3537,7 @@ class ChipGroup(QWidget):
 class Switch(QAbstractButton):
     """52x32 Material switch. Use like a checkbox: isChecked(), toggled(bool)."""
 
-    def __init__(self, checked: bool = False, parent: Optional[QWidget] = None):
+    def __init__(self, checked: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
         self.setCheckable(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -3609,8 +3616,8 @@ class TextField(QWidget):
     FIELD_H = 56
 
     def __init__(self, label: str = "", text: str = "", placeholder: str = "",
-                 icon: Optional[str] = None, clearable: bool = False,
-                 parent: Optional[QWidget] = None):
+                 icon: str | None = None, clearable: bool = False,
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self._label = label
         self._icon = icon
@@ -3796,7 +3803,7 @@ class WavyProgress(QWidget):
     value reaches 100 the wave flattens. With reduced motion the wave is static.
     """
 
-    def __init__(self, value: float = 0.0, indeterminate: bool = False, parent: Optional[QWidget] = None):
+    def __init__(self, value: float = 0.0, indeterminate: bool = False, parent: QWidget | None = None):
         super().__init__(parent)
         self._value = _clamp_pct(value)
         self._indeterminate = indeterminate
@@ -3911,8 +3918,8 @@ class Skeleton(QWidget):
     """Rounded placeholder block with a moving shimmer. Show these while a
     playlist or preview is loading, then swap in the real widgets."""
 
-    def __init__(self, width: Optional[int] = None, height: int = 16, radius: int = 8,
-                 parent: Optional[QWidget] = None):
+    def __init__(self, width: int | None = None, height: int = 16, radius: int = 8,
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self._radius = radius
         self._phase = 0.0
@@ -3967,7 +3974,7 @@ class ElevatedCard(ui_kit.Card):
     """ui.toolkit.kit.Card with a drop shadow that rises while the pointer is over it."""
 
     def __init__(self, interactive: bool = False, rest: int = 1, hover: int = 2,
-                 parent: Optional[QWidget] = None):
+                 parent: QWidget | None = None):
         super().__init__(interactive=interactive, parent=parent)
         self.setProperty("elevated", True)
         hover_lift(self, rest, hover)
@@ -3981,7 +3988,7 @@ RADIUS_XL = core.base.RADIUS["xl"]  # 28 px: dialogs and sheets
 
 def _animate(owner: QObject, start: float, end: float, token: str,
              on_value: Callable[[float], None],
-             on_finished: Optional[Callable[[], None]] = None) -> Optional[QVariantAnimation]:
+             on_finished: Callable[[], None] | None = None) -> QVariantAnimation | None:
     """Run a one-shot tween. With reduced motion it jumps and finishes at once.
     Returns the animation (keep a reference) or None when it finished instantly."""
     ms = motion.duration(token)
@@ -4050,10 +4057,10 @@ class FadeStack(QStackedWidget):
     Skips the fade when motion is reduced, the stack is hidden, or it has no size.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self._veil: Optional[_Veil] = None
-        self._anim: Optional[QVariantAnimation] = None
+        self._veil: _Veil | None = None
+        self._anim: QVariantAnimation | None = None
 
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802
         self._switch(index)
@@ -4164,8 +4171,8 @@ class ExpressiveDialog(QDialog):
 
     SHADOW = 28  # transparent margin that holds the drop shadow
 
-    def __init__(self, parent: Optional[QWidget] = None, title: str = "", *, width: int = 460,
-                 icon: Optional[str] = None, closable: bool = True, modal: bool = True):
+    def __init__(self, parent: QWidget | None = None, title: str = "", *, width: int = 460,
+                 icon: str | None = None, closable: bool = True, modal: bool = True):
         super().__init__(parent)
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -4221,7 +4228,7 @@ class ExpressiveDialog(QDialog):
         self.footer_layout.addStretch(1)
         column.addWidget(self.footer)
 
-        self._opacity_anim: Optional[QVariantAnimation] = None
+        self._opacity_anim: QVariantAnimation | None = None
         self._closing = False
         self._shown_once = False
 
@@ -4244,8 +4251,8 @@ class ExpressiveDialog(QDialog):
         self.body_layout.addWidget(label)
         return label
 
-    def add_button(self, text: str, variant: str = "text", *, role: Optional[str] = None,
-                   default: bool = False, on_click: Optional[Callable[[], None]] = None) -> QPushButton:
+    def add_button(self, text: str, variant: str = "text", *, role: str | None = None,
+                   default: bool = False, on_click: Callable[[], None] | None = None) -> QPushButton:
         """role: 'accept' / 'reject' wire the button to accept() / reject()."""
         button = QPushButton(text)
         button.setProperty("variant", variant)
@@ -4262,7 +4269,7 @@ class ExpressiveDialog(QDialog):
         return button
 
     @staticmethod
-    def confirm(parent: Optional[QWidget], title: str, message: str, accept_text: str = "OK",
+    def confirm(parent: QWidget | None, title: str, message: str, accept_text: str = "OK",
                 reject_text: str = "Cancel", destructive: bool = False) -> bool:
         dialog = ExpressiveDialog(parent, title, width=420)
         dialog.set_message(message)
@@ -4358,7 +4365,7 @@ class BottomSheet(QWidget):
         self._height_ratio = height_ratio
         self._dismissable = dismissable
         self._progress = 0.0
-        self._anim: Optional[QVariantAnimation] = None
+        self._anim: QVariantAnimation | None = None
         self.hide()
         self.setFocusPolicy(Qt.StrongFocus)
 
@@ -4469,7 +4476,7 @@ class _MenuStyler(QObject):
         return False
 
 
-_menu_styler: Optional[_MenuStyler] = None
+_menu_styler: _MenuStyler | None = None
 
 
 def install_menu_style(app: QApplication) -> None:
@@ -4497,7 +4504,7 @@ def tone_for_status(status: str) -> str:
     return _TONES.get(str(status or "").strip().lower(), "neutral")
 
 
-def tone_colors(tone: str) -> Tuple[QColor, QColor]:
+def tone_colors(tone: str) -> tuple[QColor, QColor]:
     """(background, text) colours for a tone in the current theme."""
     p = pal()
     if tone == "active":
@@ -4608,7 +4615,7 @@ _NUMBER = re.compile(r"^(?P<prefix>[^\d\-]*)(?P<num>-?\d[\d,]*(?:\.\d+)?)(?P<suf
 _clamp_pct = clamp_pct     # shared helper in core/safe.py
 
 
-def parse_number(text: str) -> Optional[Tuple[str, float, int, str]]:
+def parse_number(text: str) -> tuple[str, float, int, str] | None:
     """'3.4 GB' -> ('', 3.4, 1, ' GB'); '1,204' -> ('', 1204.0, 0, '') (comma kept
     via the grouped flag in format_number); '-' -> None."""
     match = _NUMBER.match(text or "")
@@ -4638,7 +4645,7 @@ class CountUpLabel(QLabel):
         self._anim.valueChanged.connect(self._tick)
         self._anim.finished.connect(self._finish)
         self._target = text
-        self._parts: Optional[Tuple[str, float, int, str]] = None
+        self._parts: tuple[str, float, int, str] | None = None
         self._grouped = False
         self._shown = parse_number(text)
 

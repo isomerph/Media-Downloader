@@ -14,7 +14,6 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
 
 APP_KEY = "MediaDownloaderUltra"
 APP_NAME = "Media Downloader Ultra"
@@ -42,7 +41,7 @@ class WinRegistry:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
 
-    def get(self, path: str, name: str) -> Optional[str]:
+    def get(self, path: str, name: str) -> str | None:
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
@@ -51,7 +50,7 @@ class WinRegistry:
         except OSError:
             return None
 
-    def get_merged(self, path: str, name: str) -> Optional[str]:
+    def get_merged(self, path: str, name: str) -> str | None:
         """Like ``get`` but through HKEY_CLASSES_ROOT, which merges the machine-wide and the per-user handlers.
         ``path`` is written as under ``Software\\Classes``."""
         import winreg
@@ -104,7 +103,7 @@ def _gui_python() -> str:
     return str(candidate if candidate.exists() else exe)
 
 
-def open_command(main_script: Optional[Path] = None) -> str:
+def open_command(main_script: Path | None = None) -> str:
     """The command Windows runs for one link or file; ``%1`` is the link or file path."""
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" "%1"'
@@ -140,7 +139,7 @@ def _write_progid(reg, prog_id: str, label: str, command: str, url_protocol: boo
     reg.set(base + r"\shell\open\command", "", command)
 
 
-def register(reg=None, command: Optional[str] = None, claim_unowned: bool = True) -> Dict[str, bool]:
+def register(reg=None, command: str | None = None, claim_unowned: bool = True) -> dict[str, bool]:
     """Add the app to the Default apps list and claim every type nobody owns yet. Returns what ``status`` would."""
     if reg is None:
         if not supported():
@@ -182,7 +181,7 @@ def registered(reg=None) -> bool:
     return bool(reg.get(REGISTERED_APPS, APP_KEY))
 
 
-def repair(reg=None, command: Optional[str] = None) -> bool:
+def repair(reg=None, command: str | None = None) -> bool:
     """After the app was moved or reinstalled, point what ``register`` wrote at the current program.
 
     Only touches entries that are ours; a type another program owns stays with that program. Returns True when
@@ -251,7 +250,7 @@ def _delete_value(reg, path: str, name: str) -> None:
             pass
 
 
-def _is_ours(command: Optional[str]) -> bool:
+def _is_ours(command: str | None) -> bool:
     """True when ``command`` starts this app: its own executable, or the exact ui/main.py of this source tree."""
     if not command:
         return False
@@ -273,13 +272,13 @@ def user_choice(reg, kind: str, name: str) -> str:
     return reg.get(path, "ProgId") or reg.get(path + "Latest", "ProgId") or ""
 
 
-def status(reg=None) -> Dict[str, bool]:
+def status(reg=None) -> dict[str, bool]:
     """``{key: True}`` for each type whose current handler is this app (the user's own pick wins when there is one)."""
     if reg is None:
         if not supported():
             return {key: False for key, *_ in ASSOCIATIONS}
         reg = WinRegistry()
-    out: Dict[str, bool] = {}
+    out: dict[str, bool] = {}
     for key, _label, kind, name in ASSOCIATIONS:
         chosen = user_choice(reg, kind, name)
         if chosen:
@@ -291,7 +290,7 @@ def status(reg=None) -> Dict[str, bool]:
     return out
 
 
-def labels() -> List[tuple]:
+def labels() -> list[tuple]:
     return [(key, label) for key, label, *_ in ASSOCIATIONS]
 
 

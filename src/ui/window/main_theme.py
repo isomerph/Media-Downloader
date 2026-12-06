@@ -3,21 +3,22 @@
 Split out of main_window_parts.py so no single file holds the whole window."""
 
 
-from ui.toolkit import kit as theme
-from ui.toolkit import kit as ui_kit
 import math
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
 )
+
 from core.base import (
     tr,
 )
+from core.theme.system_theme import system_prefers_dark
 from core.utils import (
     app_update_repo_configured,
 )
-
-from core.theme.system_theme import system_prefers_dark
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 
 class ThemeMixin:

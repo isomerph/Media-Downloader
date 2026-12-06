@@ -8,19 +8,17 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any
+
 from core.base import (
-    _atomic_write_json,
     APP_DATA_DIR,
+    _atomic_write_json,
 )
-from core.processing.media import AMBIGUOUS_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
-
-
-
 from core.downloads.direct_download import LOG
-
+from core.processing.media import AMBIGUOUS_EXTENSIONS, AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 
 # ============================================================================
 # library - Library logic over download-history entries (Qt-free).
@@ -52,7 +50,7 @@ EXPORT_KEYS = IMPORT_KEYS
 
 
 # ---------------------------------------------------------------- tags & flags
-def normalize_tags(value) -> List[str]:
+def normalize_tags(value) -> list[str]:
     """Accept 'a, b' or ['a', 'b']; trimmed, lower-cased, unique, capped."""
     if isinstance(value, str):
         parts = re.split(r"[,\n;]", value)
@@ -60,7 +58,7 @@ def normalize_tags(value) -> List[str]:
         parts = [str(p) for p in value]
     else:
         parts = []
-    out: List[str] = []
+    out: list[str] = []
     for part in parts:
         tag = " ".join(part.replace("#", " ").split()).lower()[:MAX_TAG_LENGTH]
         if tag and tag not in out:
@@ -70,11 +68,11 @@ def normalize_tags(value) -> List[str]:
     return out
 
 
-def entry_tags(entry: dict) -> List[str]:
+def entry_tags(entry: dict) -> list[str]:
     return normalize_tags(entry.get("tags") or [])
 
 
-def set_tags(entry: dict, tags) -> List[str]:
+def set_tags(entry: dict, tags) -> list[str]:
     cleaned = normalize_tags(tags)
     if cleaned:
         entry["tags"] = cleaned
@@ -111,9 +109,9 @@ def set_watch_later(entry: dict, value: bool) -> bool:
     return _set_flag(entry, "watch_later", value)
 
 
-def all_tags(entries: Iterable[dict]) -> List[Tuple[str, int]]:
+def all_tags(entries: Iterable[dict]) -> list[tuple[str, int]]:
     """(tag, how many entries) sorted by count then name."""
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for entry in entries:
         for tag in entry_tags(entry):
             counts[tag] = counts.get(tag, 0) + 1
@@ -136,7 +134,7 @@ def entry_kind(entry: dict) -> str:
     return "other"
 
 
-def entry_datetime(entry: dict) -> Optional[datetime]:
+def entry_datetime(entry: dict) -> datetime | None:
     text = str(entry.get("date") or "").strip()
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
@@ -178,7 +176,7 @@ def entry_size_bytes(entry: dict, check_file: bool = True) -> int:
     return recorded or parse_size_text(entry.get("size"))
 
 
-def entry_minutes(entry: dict) -> Optional[float]:
+def entry_minutes(entry: dict) -> float | None:
     try:
         seconds = float(entry.get("duration") or 0) if entry.get("duration") is not None else None
         if seconds is None:
@@ -189,11 +187,11 @@ def entry_minutes(entry: dict) -> Optional[float]:
 
 
 # -------------------------------------------------------------------- filtering
-def filter_entries(entries: Iterable[dict], *, query: str = "", status: Optional[str] = None,
-                   site: Optional[str] = None, kind: Optional[str] = None,
-                   days: int = 0, length: Optional[str] = None, tag: Optional[str] = None,
+def filter_entries(entries: Iterable[dict], *, query: str = "", status: str | None = None,
+                   site: str | None = None, kind: str | None = None,
+                   days: int = 0, length: str | None = None, tag: str | None = None,
                    favorites_only: bool = False, watch_later_only: bool = False,
-                   now: Optional[datetime] = None) -> List[dict]:
+                   now: datetime | None = None) -> list[dict]:
     """Newest first. Every criterion is optional; all given ones must match."""
     query = query.strip().lower()
     now = now or datetime.now()
@@ -244,14 +242,14 @@ MAX_SAVED_SEARCHES = 40
 _SEARCH_TEXT_KEYS = ("query", "status", "site", "kind", "length", "tag")
 
 
-def clean_saved_search(raw) -> Optional[dict]:
+def clean_saved_search(raw) -> dict | None:
     """A named set of History filters, or None when it is not one."""
     if not isinstance(raw, dict):
         return None
     name = str(raw.get("name") or "").strip()[:60]
     if not name:
         return None
-    out: Dict[str, Any] = {"name": name}
+    out: dict[str, Any] = {"name": name}
     for key in _SEARCH_TEXT_KEYS:
         value = raw.get(key)
         out[key] = str(value)[:200] if isinstance(value, (str, int)) and str(value) else ""
@@ -264,7 +262,7 @@ def clean_saved_search(raw) -> Optional[dict]:
     return out
 
 
-def load_saved_searches(path: Optional[Path] = None) -> List[dict]:
+def load_saved_searches(path: Path | None = None) -> list[dict]:
     try:
         data = json.loads(Path(path or SAVED_SEARCHES_PATH).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -273,12 +271,12 @@ def load_saved_searches(path: Optional[Path] = None) -> List[dict]:
     return [r for r in (clean_saved_search(x) for x in (rows or [])) if r][:MAX_SAVED_SEARCHES]
 
 
-def save_saved_searches(searches: List[dict], path: Optional[Path] = None) -> bool:
+def save_saved_searches(searches: list[dict], path: Path | None = None) -> bool:
     cleaned = [r for r in (clean_saved_search(x) for x in searches) if r][:MAX_SAVED_SEARCHES]
     return _atomic_write_json(Path(path or SAVED_SEARCHES_PATH), {"version": 1, "searches": cleaned})
 
 
-def upsert_saved_search(searches: List[dict], search: dict) -> List[dict]:
+def upsert_saved_search(searches: list[dict], search: dict) -> list[dict]:
     """Add the search, replacing one with the same name (case-insensitive)."""
     cleaned = clean_saved_search(search)
     if cleaned is None:
@@ -287,7 +285,7 @@ def upsert_saved_search(searches: List[dict], search: dict) -> List[dict]:
     return (kept + [cleaned])[-MAX_SAVED_SEARCHES:]
 
 
-def monthly_totals(entries: Iterable[dict], months: int = 12, now: Optional[datetime] = None) -> List[Tuple[str, int, int]]:
+def monthly_totals(entries: Iterable[dict], months: int = 12, now: datetime | None = None) -> list[tuple[str, int, int]]:
     """Finished downloads per calendar month for the last ``months`` months, oldest first, as (YYYY-MM, bytes, count).
     Months with nothing are included so a chart has no gaps."""
     now = now or datetime.now()
@@ -314,9 +312,9 @@ def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
     Returns {"total_bytes", "files", "missing", "by_site", "by_folder",
     "largest"}; the group lists are (name, bytes, count) biggest first and
     ``largest`` holds (entry, bytes)."""
-    sites: Dict[str, List[int]] = {}
-    folders: Dict[str, List[int]] = {}
-    sized: List[Tuple[dict, int]] = []
+    sites: dict[str, list[int]] = {}
+    folders: dict[str, list[int]] = {}
+    sized: list[tuple[dict, int]] = []
     total = files = missing = 0
     seen = set()
     for entry in entries:
@@ -352,7 +350,7 @@ def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
 
 def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_bytes: int = 0,
                        only_watched: bool = False, keep_favorites: bool = True,
-                       now: Optional[datetime] = None) -> List[Tuple[dict, int]]:
+                       now: datetime | None = None) -> list[tuple[dict, int]]:
     """Existing completed files that match a clean-up rule, biggest first.
     Favourites and "watch later" items are protected unless asked otherwise."""
     now = now or datetime.now()
@@ -390,7 +388,7 @@ def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_by
 
 
 # ------------------------------------------------------------------ export/import
-def _export_rows(entries: Iterable[dict]) -> List[dict]:
+def _export_rows(entries: Iterable[dict]) -> list[dict]:
     rows = []
     for entry in entries:
         row = {k: entry[k] for k in EXPORT_KEYS if k in entry and entry[k] not in (None, "")}
@@ -455,7 +453,7 @@ def export_history_html(entries: Iterable[dict], path: str, title: str = "Downlo
     return len(rows)
 
 
-def _clean_imported(raw) -> Optional[dict]:
+def _clean_imported(raw) -> dict | None:
     if not isinstance(raw, dict):
         return None
     entry: dict = {}
@@ -491,15 +489,15 @@ def _entry_key(entry: dict) -> tuple:
     return (str(entry.get("url") or ""), str(entry.get("date") or ""), str(entry.get("title") or ""))
 
 
-def read_history_file(path: str) -> List[dict]:
+def read_history_file(path: str) -> list[dict]:
     """Raw rows from a JSON export (wrapped or bare list) or one of our CSVs."""
     if os.path.getsize(path) > MAX_IMPORT_BYTES:
         raise ValueError("The file is too large to be a history export.")
     if path.lower().endswith(".csv"):
-        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        with open(path, encoding="utf-8-sig", newline="") as handle:
             import itertools
             return list(itertools.islice(csv.DictReader(handle), MAX_IMPORT_ENTRIES))
-    with open(path, "r", encoding="utf-8") as handle:
+    with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     if isinstance(data, dict):
         if data.get("format") not in (None, EXPORT_FORMAT):
@@ -516,11 +514,11 @@ def read_history_file(path: str) -> List[dict]:
     return data[:MAX_IMPORT_ENTRIES]
 
 
-def import_history(path: str, existing: Iterable[dict]) -> Tuple[List[dict], int]:
+def import_history(path: str, existing: Iterable[dict]) -> tuple[list[dict], int]:
     """Return (new entries to append, number skipped as duplicates/invalid).
     Entries already present (same url, date and title) are not added again."""
     have = {_entry_key(e) for e in existing}
-    fresh: List[dict] = []
+    fresh: list[dict] = []
     skipped = 0
     for raw in read_history_file(path):
         entry = _clean_imported(raw)
@@ -548,13 +546,13 @@ def _hash_file(path: str, whole: bool, size: int) -> str:
     return digest.hexdigest()
 
 
-def find_duplicate_files(entries: Iterable[dict], abort_event=None) -> List[List[Tuple[dict, int]]]:
+def find_duplicate_files(entries: Iterable[dict], abort_event=None) -> list[list[tuple[dict, int]]]:
     """Groups of finished downloads whose files have identical content, oldest first in each group.
 
     Files are compared by size, then by a quick hash of their ends, and only then by a full hash, so
     big files that merely share a size are never read in full. Imported history is ignored, and two
     rows that point at the same file are not duplicates of each other."""
-    by_size: Dict[int, Dict[str, Tuple[dict, str]]] = {}
+    by_size: dict[int, dict[str, tuple[dict, str]]] = {}
     for entry in entries:
         path = entry.get("file_path")
         if entry.get("status") != "Completed" or entry.get("imported") is True or not isinstance(path, str) or not path:
@@ -568,11 +566,11 @@ def find_duplicate_files(entries: Iterable[dict], abort_event=None) -> List[List
             continue
         if size > 0:
             by_size.setdefault(size, {}).setdefault(real, (entry, path))
-    groups: List[List[Tuple[dict, int]]] = []
+    groups: list[list[tuple[dict, int]]] = []
     for size, same_size in by_size.items():
         if len(same_size) < 2:
             continue
-        quick: Dict[str, List[Tuple[dict, str]]] = {}
+        quick: dict[str, list[tuple[dict, str]]] = {}
         for entry, path in same_size.values():
             if abort_event is not None and abort_event.is_set():
                 return groups
@@ -583,7 +581,7 @@ def find_duplicate_files(entries: Iterable[dict], abort_event=None) -> List[List
         for similar in quick.values():
             if len(similar) < 2:
                 continue
-            full: Dict[str, List[Tuple[dict, str]]] = {}
+            full: dict[str, list[tuple[dict, str]]] = {}
             for entry, path in similar:
                 if abort_event is not None and abort_event.is_set():
                     return groups
@@ -604,7 +602,7 @@ MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 PARTIAL_SUFFIXES = (".part", ".ytdl", ".temp", ".tmp")
 
 
-def list_media_files(folder: str, recursive: bool = True, abort_event=None) -> Tuple[List[str], List[str]]:
+def list_media_files(folder: str, recursive: bool = True, abort_event=None) -> tuple[list[str], list[str]]:
     """(media files, leftover partial downloads) under ``folder``."""
     media, partial = [], []
     root = Path(folder)
@@ -626,8 +624,8 @@ def list_media_files(folder: str, recursive: bool = True, abort_event=None) -> T
 
 
 def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
-                          progress: Optional[Callable[[int, int, str], None]] = None,
-                          verify: Optional[Callable] = None) -> dict:
+                          progress: Callable[[int, int, str], None] | None = None,
+                          verify: Callable | None = None) -> dict:
     """Run the decode check over every media file in ``folder``.
 
     Returns {"results": [{path, size, status, error}], "partial": [...],

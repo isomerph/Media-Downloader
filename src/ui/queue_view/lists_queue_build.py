@@ -2,8 +2,7 @@
 
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
-from ui.toolkit import kit as ui_kit
-from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
+
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Dict, Optional
+
 from core.base import (
     MAX_CONCURRENT_DOWNLOADS_CAP,
     MIN_CONCURRENT_DOWNLOADS,
@@ -39,23 +38,25 @@ from core.utils import (
     parse_speed,
 )
 from ui.queue_view.lists_queue_cards import QueueGroupHeader, QueueItemCard, _muted
+from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
+from ui.toolkit import kit as ui_kit
 
 
 class QueueBuildMixin:
     """One slice of QueueWidget's methods; QueueWidget inherits them all."""
 
-    def __init__(self, manager: QueueManager, dark_mode_getter, parent: Optional[QWidget] = None):
+    def __init__(self, manager: QueueManager, dark_mode_getter, parent: QWidget | None = None):
         super().__init__(parent)
         self.manager = manager
         self._dark_mode_getter = dark_mode_getter
-        self._tree_items: Dict[str, QTreeWidgetItem] = {}
-        self._progress_bars: Dict[str, QProgressBar] = {}
-        self._cards: Dict[str, QueueItemCard] = {}
-        self._group_headers: Dict[str, QueueGroupHeader] = {}
-        self._undo_batch: Optional[dict] = None
-        self._undo_after_id: Optional[QTimer] = None
+        self._tree_items: dict[str, QTreeWidgetItem] = {}
+        self._progress_bars: dict[str, QProgressBar] = {}
+        self._cards: dict[str, QueueItemCard] = {}
+        self._group_headers: dict[str, QueueGroupHeader] = {}
+        self._undo_batch: dict | None = None
+        self._undo_after_id: QTimer | None = None
         self._view_mode: str = self.VIEW_CARDS
-        self._selected_item_id: Optional[str] = None
+        self._selected_item_id: str | None = None
         # Optional callable(url: str) -> Optional[QPixmap], set by
         # main.py after construction. When present, queue cards look up
         # the same thumbnail cache the Download page uses.
@@ -533,7 +534,7 @@ class QueueBuildMixin:
         self.notify_all_done_check.setEnabled(on_complete)
         self.manager.set_notify_settings(on_complete, self.notify_all_done_check.isChecked())
 
-    def speed_limit_bytes(self) -> Optional[int]:
+    def speed_limit_bytes(self) -> int | None:
         """Bytes/sec for the current speed-limit choice, or None for
         "no limit".
 

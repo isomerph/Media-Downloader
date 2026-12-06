@@ -3,9 +3,8 @@
 Split out of core/processing/media.py; everything here is still importable from core.processing.media."""
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import List, Optional, Sequence
-
 
 UI_LEVELS = ("simple", "advanced")
 DEFAULT_UI_LEVEL = "simple"
@@ -38,7 +37,7 @@ def _has_audio(fmt: dict) -> bool:
     return str(fmt.get("acodec") or "none") != "none"
 
 
-def available_heights(formats: Optional[Sequence[dict]]) -> List[int]:
+def available_heights(formats: Sequence[dict] | None) -> list[int]:
     """Distinct video heights, tallest first. Audio-only and unknown-height
     formats are ignored."""
     heights = set()
@@ -54,17 +53,17 @@ def available_heights(formats: Optional[Sequence[dict]]) -> List[int]:
     return sorted(heights, reverse=True)
 
 
-def height_label(height: Optional[int]) -> str:
+def height_label(height: int | None) -> str:
     return "Best" if not height else f"{int(height)}p"
 
 
-def height_caption(height: Optional[int]) -> str:
+def height_caption(height: int | None) -> str:
     if not height:
         return ""
     return _CAPTIONS.get(int(height), "")
 
 
-def parse_height(quality_value) -> Optional[int]:
+def parse_height(quality_value) -> int | None:
     """'1080p' -> 1080, 'Best' / '' / junk -> None."""
     text = str(quality_value or "").strip()
     if not text or text.lower() == "best":
@@ -88,7 +87,7 @@ def _starts(value, prefixes) -> bool:
     return any(text.startswith(p) for p in prefixes)
 
 
-def _fits(formats: Sequence[dict], height: Optional[int], container: str) -> bool:
+def _fits(formats: Sequence[dict], height: int | None, container: str) -> bool:
     """True when a stream set for `container` exists at or below `height`
     (at any height when `height` is None) without re-encoding."""
     if container not in _VIDEO_OK or container not in _AUDIO_OK:
@@ -115,7 +114,7 @@ def _fits(formats: Sequence[dict], height: Optional[int], container: str) -> boo
     )
 
 
-def container_choices(formats: Optional[Sequence[dict]], height: Optional[int] = None) -> List[ContainerChoice]:
+def container_choices(formats: Sequence[dict] | None, height: int | None = None) -> list[ContainerChoice]:
     """Auto and MKV always work (MKV holds anything). MP4 / WebM are offered only
     when matching streams exist, so picking them never forces a re-encode."""
     formats = list(formats or ())
@@ -130,7 +129,7 @@ def container_choices(formats: Optional[Sequence[dict]], height: Optional[int] =
     return choices
 
 
-def selector_for(height: Optional[int], container: str = "Auto") -> str:
+def selector_for(height: int | None, container: str = "Auto") -> str:
     """A yt-dlp selector that prefers streams native to `container`, then falls
     back to anything at the same height so the download never fails just because
     the container preference could not be met."""
@@ -144,14 +143,14 @@ def selector_for(height: Optional[int], container: str = "Auto") -> str:
     return generic
 
 
-def estimate_size(formats: Optional[Sequence[dict]], height: Optional[int]) -> Optional[int]:
+def estimate_size(formats: Sequence[dict] | None, height: int | None) -> int | None:
     """Approximate download size in bytes (None when the site reports no sizes)."""
     from core.utils import estimate_video_size
     value = estimate_video_size(list(formats or ()), height_label(height) if height else "Best")
     return int(value) if value else None
 
 
-def size_text(num_bytes: Optional[int]) -> str:
+def size_text(num_bytes: int | None) -> str:
     if not num_bytes:
         return ""
     try:

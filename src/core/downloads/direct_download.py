@@ -12,20 +12,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import Message
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
 from urllib.parse import unquote, urlparse
+
 from core.utils import (
     HOST_LIMITER,
     HostLimiter,
     NetworkPolicy,
 )
-
-
-
-
 
 # ============================================================================
 # direct_download - Direct-file download engine (Qt-free, standard library only).
@@ -54,7 +51,7 @@ class NoRangeSupport(DownloadError):
 @dataclass
 class Probe:
     url: str                      # final URL after redirects
-    size: Optional[int]
+    size: int | None
     ranges: bool
     filename: str
     etag: str = ""
@@ -117,7 +114,7 @@ def unique_path(path: Path) -> Path:
 class _Segment:
     __slots__ = ("start", "end", "pos", "active")
 
-    def __init__(self, start: int, end: int, pos: Optional[int] = None):
+    def __init__(self, start: int, end: int, pos: int | None = None):
         self.start, self.end, self.pos, self.active = start, end, start if pos is None else pos, False
 
     @property
@@ -129,7 +126,7 @@ class _RateLimiter:
     def __init__(self, bytes_per_sec: int):
         self.rate, self._next, self._lock = max(0, int(bytes_per_sec)), 0.0, threading.Lock()
 
-    def set_rate(self, bytes_per_sec: Optional[int]) -> None:
+    def set_rate(self, bytes_per_sec: int | None) -> None:
         with self._lock:
             self.rate = max(0, int(bytes_per_sec or 0))
             self._next = 0.0
@@ -147,13 +144,13 @@ class _RateLimiter:
 
 
 class DirectDownloader:
-    def __init__(self, url: str, folder, filename: Optional[str] = None, connections: int = 8,
-                 headers: Optional[Dict[str, str]] = None, timeout: float = 20.0, retries: int = 5,
-                 speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None,
-                 cancel: Optional[threading.Event] = None, expected_sha256: str = "",
+    def __init__(self, url: str, folder, filename: str | None = None, connections: int = 8,
+                 headers: dict[str, str] | None = None, timeout: float = 20.0, retries: int = 5,
+                 speed_limit: int = 0, progress: Callable[[dict], None] | None = None,
+                 cancel: threading.Event | None = None, expected_sha256: str = "",
                  min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
-                 policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None,
-                 patience: float = 0.0, refresh_url: Optional[Callable[[str], Optional[str]]] = None,
+                 policy: NetworkPolicy | None = None, host_limiter: HostLimiter | None = None,
+                 patience: float = 0.0, refresh_url: Callable[[str], str | None] | None = None,
                  expected_hash: str = ""):
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
@@ -175,14 +172,14 @@ class DirectDownloader:
         self.expected_hash = (expected_hash or "").lower().strip()        # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
         self.min_segment, self.overwrite = max(1, int(min_segment)), overwrite
         self._lock = threading.Lock()
-        self._segments: List[_Segment] = []
+        self._segments: list[_Segment] = []
         self._downloaded = 0
         self._cap = self.connections               # lowered when the server pushes back
         self._active = 0
         self._peak = 0
-        self._error: Optional[Exception] = None
+        self._error: Exception | None = None
         self._no_range = False
-        self._speed_marks: List = []
+        self._speed_marks: list = []
         # How long a lost connection (sleep, Wi-Fi switch, router restart) is waited out before giving up.
         # 0 keeps the old behaviour: only the retry count matters.
         self.patience = max(0.0, float(patience))
@@ -193,7 +190,7 @@ class DirectDownloader:
         self._refresh_lock = threading.Lock()
 
     # ---- probing -------------------------------------------------------------------------------------------
-    def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
+    def _open(self, extra: dict[str, str] | None = None, method: str = "GET"):
         headers = {**self.headers, **(extra or {})}
         now = urlparse(self.url)
         if now.netloc.lower() != self._origin or (self._origin_scheme == "https" and now.scheme.lower() != "https"):
@@ -204,7 +201,7 @@ class DirectDownloader:
 
     def probe(self) -> Probe:
         """Size, Range support and file name. Tries HEAD, then a 1-byte ranged GET."""
-        info: Optional[Probe] = None
+        info: Probe | None = None
         try:
             with self._open(method="HEAD") as r:
                 length = r.headers.get("Content-Length")
@@ -250,7 +247,7 @@ class DirectDownloader:
             LOG.debug("Could not save resume state: %s", exc)
 
     @staticmethod
-    def _load_state(state_path: Path, part: Path, probe: Probe) -> Optional[List[_Segment]]:
+    def _load_state(state_path: Path, part: Path, probe: Probe) -> list[_Segment] | None:
         try:
             st = json.loads(state_path.read_text(encoding="utf-8"))
             if (st["size"] != probe.size or (st.get("etag") or "") != probe.etag
@@ -265,12 +262,12 @@ class DirectDownloader:
             return None
 
     # ---- segment bookkeeping -------------------------------------------------------------------------------
-    def _plan(self, size: int) -> List[_Segment]:
+    def _plan(self, size: int) -> list[_Segment]:
         n = max(1, min(self.connections, size // self.min_segment or 1))
         step = -(-size // n)
         return [_Segment(i * step, min(size, (i + 1) * step)) for i in range(n) if i * step < size]
 
-    def _claim(self) -> Optional[_Segment]:
+    def _claim(self) -> _Segment | None:
         """An idle segment, else half of the biggest running one (work stealing)."""
         with self._lock:
             for s in self._segments:
@@ -298,7 +295,7 @@ class DirectDownloader:
 
     def _worker(self, part: Path) -> None:
         failures = 0
-        down_since: Optional[float] = None
+        down_since: float | None = None
         trouble = 0
         try:
             fh = open(part, "r+b")
@@ -534,7 +531,7 @@ class DirectDownloader:
         return Result(final, size, digest, resumed, self._peak or 1)
 
     def _run_segments(self, part: Path, state_path: Path, probe: Probe) -> None:
-        threads: List[threading.Thread] = []
+        threads: list[threading.Thread] = []
         restarts = 0
         started, last_save = time.monotonic(), time.monotonic()
 
@@ -596,7 +593,7 @@ class DirectDownloader:
             self.host_limiter.release(self.host)
 
     # ---- reporting / checksum ----------------------------------------------------------------------------------
-    def _report(self, state: str, started: float, total: Optional[int]) -> None:
+    def _report(self, state: str, started: float, total: int | None) -> None:
         if not self.progress:
             return
         now = time.monotonic()
@@ -631,6 +628,6 @@ class DirectDownloader:
 
 
 class _Retry(DownloadError):
-    def __init__(self, text: str, lower_cap: bool = False, delay: Optional[float] = None):
+    def __init__(self, text: str, lower_cap: bool = False, delay: float | None = None):
         super().__init__(text)
         self.lower_cap, self.delay = lower_cap, delay

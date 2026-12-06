@@ -3,35 +3,33 @@
 Split out of main.py so no single file holds the whole window."""
 
 from pathlib import Path
-from core.processing import media as raw_options
+
 from PySide6.QtWidgets import (
     QMessageBox,
 )
 
 from core.base import repair_lazy_imports
+from core.processing import media as raw_options
+
 repair_lazy_imports()
 
 from core.base import (
-    SPEED_LIMIT_OPTIONS,
     RETRY_POLICY_KEYS,
-)
-from core.base import (
+    SPEED_LIMIT_OPTIONS,
     logger,
+    tr,
 )
+from core.downloads.queue_manager import DownloadJob, QueueManager
 from core.utils import (
     run_dependency_checks,
 )
-from ui.system.tools import run_in_background
-from core.downloads.queue_manager import QueueManager
 from ui.dialogs.dialogs import (
     DependencyDialog,
     summarize_dependency_results,
 )
-from core.base import tr
+from ui.system.tools import run_in_background
 from ui.window.main_parts import _extract_mdu_scheme_url
-
-from ui.window.main_support import (_MAX_URL_FILE_BYTES, _clone_safe_options)
-from core.downloads.queue_manager import DownloadJob
+from ui.window.main_support import _MAX_URL_FILE_BYTES, _clone_safe_options
 
 
 class EventsMixin:

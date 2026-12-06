@@ -2,22 +2,20 @@
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from core.system import associations
-from core.system import defaults
-from core.system import integration
 from core.base import APP_DATA_DIR, tr
+from core.system import associations, defaults, integration
 
 
 class DefaultSetupDialog(QDialog):
     """``settings`` is the live settings dict; ``save`` persists it; ``on_changed`` lets the app apply the new values."""
 
-    def __init__(self, settings: dict, save: Callable[[dict], object], parent: Optional[QWidget] = None,
-                 on_changed: Optional[Callable[[], None]] = None, reg=None, host_installer=None):
+    def __init__(self, settings: dict, save: Callable[[dict], object], parent: QWidget | None = None,
+                 on_changed: Callable[[], None] | None = None, reg=None, host_installer=None):
         super().__init__(parent)
         self.settings, self._save, self._on_changed = settings, save, on_changed
         self._reg, self._host_installer = reg, host_installer

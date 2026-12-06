@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional
 
-PERMISSION_WORDS: Dict[str, str] = {
+PERMISSION_WORDS: dict[str, str] = {
     "nativeMessaging": "Talk to the Media Downloader Ultra app on this computer. Nothing is sent to a website or a server.",
     "downloads": "See downloads your browser starts, so they can be handed to the app instead.",
     "contextMenus": "Add 'Download with Media Downloader' to the right-click menu.",
@@ -32,7 +31,7 @@ PRIVACY_TEXT = (
 )
 
 
-def extension_permissions(manifest_path: Path) -> List[dict]:
+def extension_permissions(manifest_path: Path) -> list[dict]:
     """Every permission the extension asks for, with its plain explanation. A permission without words is a bug."""
     manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
@@ -57,7 +56,7 @@ def _whole(value) -> int:
     return int(value) if value == value and abs(value) != float("inf") else 0
 
 
-def summarize(stats: Optional[dict]) -> Dict[str, object]:
+def summarize(stats: dict | None) -> dict[str, object]:
     """Totals for the statistics page, from the local stats file. Pure arithmetic on what is already on disk."""
     stats = stats or {}
     total, ok, failed = _whole(stats.get("total_downloads")), _whole(stats.get("successful")), _whole(stats.get("failed"))

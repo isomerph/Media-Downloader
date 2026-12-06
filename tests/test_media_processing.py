@@ -13,25 +13,30 @@ for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from _testkit import FFMPEG, FFPROBE, need_ffmpeg, requires_ffmpeg, requires_ffmpeg_and_ffprobe  # noqa: F401
 import _testkit
+from _testkit import FFMPEG, FFPROBE, need_ffmpeg, requires_ffmpeg, requires_ffmpeg_and_ffprobe  # noqa: F401
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
+import csv
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from datetime import datetime
-import unittest
-import unittest.mock
-from unittest.mock import patch
-from PySide6.QtWidgets import QApplication
-from ui.toolkit import kit as theme
-from ui.toolkit import kit as ui_kit
 import threading
 import time
+import unittest
+import unittest.mock
+from datetime import datetime
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication
+
 from core import base as persistence
-import os, sys, csv
 from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -450,6 +455,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
 
     def test_tar_gz_uses_the_name_without_both_suffixes(self):
         import tarfile
+
         from core.processing.media import run_rules
         path = os.path.join(self.tmp, "data.tar.gz")
         payload = os.path.join(self.tmp, "x.txt")
@@ -663,7 +669,7 @@ class PostRulesTests(unittest.TestCase):
         return normalize_rule(rule)
 
     def test_normalize_rejects_bad_values(self):
-        from core.processing.media import normalize_rule, normalize_rules, MAX_RULES
+        from core.processing.media import MAX_RULES, normalize_rule, normalize_rules
         r = normalize_rule({"name": " x ", "action": "rm -rf", "kind": "nope", "bitrate_kbps": 99999,
                             "min_mb": "abc", "audio_format": "wav"})
         self.assertEqual((r["name"], r["action"], r["kind"], r["bitrate_kbps"], r["min_mb"], r["audio_format"]),

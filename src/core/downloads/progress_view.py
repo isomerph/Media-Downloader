@@ -1,13 +1,12 @@
 """Data behind the speed graph and the connection map in the queue's detail panel (no Qt)."""
 import math
-from typing import List, Optional
 
 SPEED_HISTORY_MAX = 120         # samples kept per download (one a second: the last two minutes)
 SPEED_SAMPLE_SECONDS = 1.0
 MAX_SEGMENTS = 256
 
 
-def _number(value) -> Optional[float]:
+def _number(value) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
@@ -29,13 +28,13 @@ def push_speed(item: dict, speed, now: float) -> bool:
     return True
 
 
-def clean_segments(segments, total) -> List[List[int]]:
+def clean_segments(segments, total) -> list[list[int]]:
     """``[[start, pos, end], ...]`` with junk removed: whole numbers, start <= pos <= end <= total, sorted by start."""
     size = _number(total)
     if not isinstance(segments, (list, tuple)) or size is None or size <= 0:
         return []
     size = int(size)
-    clean: List[List[int]] = []
+    clean: list[list[int]] = []
     for seg in segments[:MAX_SEGMENTS]:
         if not isinstance(seg, (list, tuple)) or len(seg) != 3:
             continue
@@ -51,7 +50,7 @@ def clean_segments(segments, total) -> List[List[int]]:
     return clean
 
 
-def segment_cells(segments, total, cells: int = 96) -> List[float]:
+def segment_cells(segments, total, cells: int = 96) -> list[float]:
     """The file as ``cells`` equal slices, each with the fraction of it that is already downloaded (0.0 to 1.0)."""
     cells = max(1, min(int(cells), 2000))
     segs = clean_segments(segments, total)
@@ -69,7 +68,7 @@ def segment_cells(segments, total, cells: int = 96) -> List[float]:
     return [min(1.0, v) for v in out]
 
 
-def segment_rows(segments, total) -> List[dict]:
+def segment_rows(segments, total) -> list[dict]:
     """One row per part of the file: where it starts and ends, how much is done and whether it is still running."""
     rows = []
     for index, (start, pos, end) in enumerate(clean_segments(segments, total), 1):

@@ -1,15 +1,12 @@
 """DownloadJob: the thing the UI actually edits, instead of threading a (split out of queue_manager.py)."""
 
 from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Optional
+
 from core.base import (
     DEFAULT_QUEUE,
 )
-
-
-
-
 
 # ============================================================================
 # download_job - DownloadJob: the thing the UI actually edits, instead of threading a
@@ -22,15 +19,15 @@ class DownloadJob:
     title: str
     folder: str
     website: str = "Unknown"
-    reserved_folder: Optional[str] = None
-    reserved_title: Optional[str] = None
+    reserved_folder: str | None = None
+    reserved_title: str | None = None
     private: bool = False
-    group_id: Optional[str] = None
-    group_title: Optional[str] = None
-    video_id: Optional[str] = None
-    download_settings: Optional[dict] = None
-    retry_policy: Optional[dict] = None
-    estimated_size_bytes: Optional[int] = None
+    group_id: str | None = None
+    group_title: str | None = None
+    video_id: str | None = None
+    download_settings: dict | None = None
+    retry_policy: dict | None = None
+    estimated_size_bytes: int | None = None
     queue: str = DEFAULT_QUEUE
 
     def enqueue_with(self, queue_manager, auto_start: bool = True):

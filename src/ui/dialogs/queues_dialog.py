@@ -2,6 +2,7 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import List, Optional
+
 from core.base import (
     tr,
 )
@@ -26,8 +27,8 @@ class QueuesDialog(QDialog):
 
     COLUMNS = ("Queue", "Parallel (0 = no limit)", "Paused", "Days", "From", "Until")
 
-    def __init__(self, settings: Optional[dict] = None, queue_names: Optional[List[str]] = None,
-                 parent: Optional[QWidget] = None):
+    def __init__(self, settings: dict | None = None, queue_names: list[str] | None = None,
+                 parent: QWidget | None = None):
         super().__init__(parent)
         from core.base import DEFAULT_QUEUE, MAX_CONCURRENT_DOWNLOADS_CAP, MAX_QUEUES, normalize_queue_settings
         self._default, self._cap, self._max_rows = DEFAULT_QUEUE, MAX_CONCURRENT_DOWNLOADS_CAP, MAX_QUEUES

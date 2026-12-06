@@ -3,7 +3,7 @@
 import json
 import os
 import time
-from typing import Optional, Tuple
+
 from core.base import (
     __version__,
     load_cookie_profiles,
@@ -12,11 +12,7 @@ from core.base import (
     load_url_rules,
     scrub_settings_for_export,
 )
-
-
-
 from core.history.library import MAX_IMPORT_BYTES
-
 
 # ============================================================================
 # comprehensive_export - Phase 7 item 13: export/import the complete user state.
@@ -112,7 +108,7 @@ def _safe_load_site_profiles() -> dict:
         return {}
 
 
-def export_all(settings: dict, path: str) -> Tuple[bool, str]:
+def export_all(settings: dict, path: str) -> tuple[bool, str]:
     """Write the full export file. Returns (ok, message)."""
     payload = build_export_payload(settings)
     try:
@@ -150,7 +146,7 @@ def _without_commands(value):
     return value
 
 
-def load_export_file(path: str) -> Tuple[bool, str, Optional[dict]]:
+def load_export_file(path: str) -> tuple[bool, str, dict | None]:
     """Read and validate an export file. Returns (ok, message, payload).
 
     Rejects files whose schema_version is missing or greater than this
@@ -164,7 +160,7 @@ def load_export_file(path: str) -> Tuple[bool, str, Optional[dict]]:
     try:
         if os.path.getsize(path) > MAX_IMPORT_BYTES:
             return False, "Could not read export file: the file is too large.", None
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, ValueError) as e:                # ValueError covers bad JSON and non-UTF-8 files
         return False, f"Could not read export file: {e}", None

@@ -6,7 +6,6 @@ import plistlib
 import shlex
 import sys
 from pathlib import Path
-from typing import List, Optional
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "MediaDownloaderUltra"
@@ -21,7 +20,7 @@ def supported() -> bool:
     return sys.platform == "win32" or sys.platform == "darwin" or sys.platform.startswith("linux")
 
 
-def file_target(platform: Optional[str] = None, home: Optional[Path] = None) -> Optional[Path]:
+def file_target(platform: str | None = None, home: Path | None = None) -> Path | None:
     """The autostart file on Linux / macOS (``None`` on Windows, which uses the registry)."""
     platform = sys.platform if platform is None else platform
     root = Path(home) if home is not None else Path.home()
@@ -32,14 +31,14 @@ def file_target(platform: Optional[str] = None, home: Optional[Path] = None) -> 
     return None
 
 
-def argv() -> List[str]:
+def argv() -> list[str]:
     """The program and arguments run at sign-in (non-Windows): the app, minimised to the tray."""
     if getattr(sys, "frozen", False):
         return [sys.executable, BACKGROUND_FLAG]
     return [sys.executable, str(Path(__file__).resolve().parents[2] / "ui" / "main.py"), BACKGROUND_FLAG]
 
 
-def file_text(platform: Optional[str] = None, args: Optional[List[str]] = None) -> str:
+def file_text(platform: str | None = None, args: list[str] | None = None) -> str:
     platform = sys.platform if platform is None else platform
     args = args or argv()
     if platform == "darwin":
@@ -71,7 +70,7 @@ def _use_file(reg) -> bool:
     return reg is None and sys.platform != "win32"
 
 
-def is_enabled(reg=None, target: Optional[Path] = None) -> bool:
+def is_enabled(reg=None, target: Path | None = None) -> bool:
     if _use_file(reg):
         path = target or file_target()
         return bool(path and path.is_file())
@@ -79,7 +78,7 @@ def is_enabled(reg=None, target: Optional[Path] = None) -> bool:
     return bool(reg and (reg.get(RUN_KEY, VALUE_NAME) or "").strip())        # an empty value is not "enabled"
 
 
-def is_current(reg=None, cmd: Optional[str] = None, target: Optional[Path] = None) -> bool:
+def is_current(reg=None, cmd: str | None = None, target: Path | None = None) -> bool:
     """Enabled and pointing at this copy of the app (a moved install leaves a dead command behind)."""
     if _use_file(reg):
         path = target or file_target()
@@ -92,7 +91,7 @@ def is_current(reg=None, cmd: Optional[str] = None, target: Optional[Path] = Non
     return bool(stored) and stored.strip().casefold() == (cmd or command()).strip().casefold()    # Windows paths ignore case
 
 
-def set_enabled(enabled: bool, reg=None, cmd: Optional[str] = None, target: Optional[Path] = None) -> bool:
+def set_enabled(enabled: bool, reg=None, cmd: str | None = None, target: Path | None = None) -> bool:
     if _use_file(reg):
         path = target or file_target()
         if path is None:

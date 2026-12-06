@@ -3,14 +3,14 @@
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
 import math
-from ui.toolkit import kit as theme
+
 from PySide6.QtCore import QPoint, QSize
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QProgressBar,
     QTreeWidgetItem,
 )
-from typing import List, Optional
+
 from core.base import (
     tr,
 )
@@ -22,7 +22,15 @@ from core.utils import (
     format_speed,
     open_folder,
 )
-from ui.queue_view.lists_queue_cards import QueueGroupHeader, QueueItemCard, _group_status_display, _priority_display, _safe_pct, _status_display
+from ui.queue_view.lists_queue_cards import (
+    QueueGroupHeader,
+    QueueItemCard,
+    _group_status_display,
+    _priority_display,
+    _safe_pct,
+    _status_display,
+)
+from ui.toolkit import kit as theme
 
 
 class QueueActionsMixin:
@@ -485,7 +493,7 @@ class QueueActionsMixin:
     # Selection
     # ------------------------------------------------------------------
 
-    def _set_selected_item(self, item_id: Optional[str]) -> None:
+    def _set_selected_item(self, item_id: str | None) -> None:
         self._selected_item_id = item_id
         for iid, card in self._cards.items():
             card.set_selected(iid == item_id)
@@ -554,7 +562,7 @@ class QueueActionsMixin:
                 card.set_selected(iid == key)
             self._refresh_detail(key)
 
-    def _selected_item_ids(self) -> List[str]:
+    def _selected_item_ids(self) -> list[str]:
         # Cards view has single selection; if the tree is focused, use its
         # multi-selection so Delete and bulk actions keep working.
         if self._view_mode == self.VIEW_CARDS and self._selected_item_id:
@@ -566,7 +574,7 @@ class QueueActionsMixin:
                 ids.append(key)
         return ids
 
-    def _row_key_for(self, row: QTreeWidgetItem) -> Optional[str]:
+    def _row_key_for(self, row: QTreeWidgetItem) -> str | None:
         for key, r in self._tree_items.items():
             if r is row:
                 return key

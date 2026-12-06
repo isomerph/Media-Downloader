@@ -2,6 +2,7 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -17,15 +18,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import List, Optional
+
 from core.base import (
     MAX_SUBSCRIPTIONS,
     new_subscription,
     normalize_subscriptions,
     tr,
 )
-
-
 from core.downloads.services import describe_status as describe_status  # noqa: E402,F401  (logic lives in core)
 
 
@@ -33,12 +32,12 @@ class SubscriptionsDialog(QDialog):
     check_now_requested = Signal(str)     # subscription id
     review_requested = Signal(str)        # subscription id
 
-    def __init__(self, subs: Optional[List[dict]] = None, parent: Optional[QWidget] = None,
+    def __init__(self, subs: list[dict] | None = None, parent: QWidget | None = None,
                  default_url: str = ""):
         super().__init__(parent)
         self.setWindowTitle(tr("Subscriptions", "Dialogs"))
         self.resize(780, 520)
-        self._subs: List[dict] = normalize_subscriptions(subs or [])
+        self._subs: list[dict] = normalize_subscriptions(subs or [])
         self._default_url = default_url
         self._loading = False
 
@@ -144,10 +143,10 @@ class SubscriptionsDialog(QDialog):
         outer.addLayout(buttons)
         self._refresh_list(select=0)
 
-    def subscriptions(self) -> List[dict]:
+    def subscriptions(self) -> list[dict]:
         return normalize_subscriptions(self._subs)
 
-    def _current_id(self) -> Optional[str]:
+    def _current_id(self) -> str | None:
         row = self.list_widget.currentRow()
         return self._subs[row]["id"] if 0 <= row < len(self._subs) else None
 

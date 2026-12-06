@@ -1,16 +1,26 @@
 """Site logins dialog and the per-download Properties dialog."""
 from __future__ import annotations
 
-from typing import Optional
 from urllib.parse import urlsplit
 
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
 )
 
-from core.net import logins as L
 from core.base import tr
+from core.net import logins as L
 
 
 class SiteLoginsDialog(QDialog):
@@ -217,7 +227,7 @@ class DownloadPropertiesDialog(QDialog):
             overrides["direct_connections"] = self.connections_spin.value()
         else:
             overrides["http_headers"] = headers or None
-        login: Optional[tuple] = None
+        login: tuple | None = None
         if self.user_edit.text():
             login = (self._host(), self.user_edit.text(), self.password_edit.text())
         return {"url": self.url_edit.text().strip(), "overrides": overrides, "login": login}

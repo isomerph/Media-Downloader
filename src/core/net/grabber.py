@@ -7,11 +7,11 @@ Pages built by JavaScript after loading show no links here: the grabber sees wha
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Dict, Iterable, List, Optional
-from urllib.parse import unquote, urljoin, urlparse, urldefrag
+from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 from core.net.logins import auth_headers_for, strip_url_credentials
 from core.utils import FILE_KIND_LABELS, NetworkPolicy, link_file_kind
@@ -34,7 +34,7 @@ class GrabbedLink:
     extension: str = ""
     same_host: bool = True
     source: str = "a"               # the tag it came from
-    size: Optional[int] = None
+    size: int | None = None
 
     @property
     def name(self) -> str:
@@ -48,9 +48,9 @@ class GrabError(Exception):
 class _LinkParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.found: List[tuple] = []        # (raw url, label, tag)
-        self.base: Optional[str] = None
-        self._open_a: Optional[list] = None
+        self.found: list[tuple] = []        # (raw url, label, tag)
+        self.base: str | None = None
+        self._open_a: list | None = None
 
     def handle_starttag(self, tag, attrs):
         attrs = {k: (v or "") for k, v in attrs}
@@ -89,7 +89,7 @@ class _LinkParser(HTMLParser):
             self._open_a = None
 
 
-def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
+def extract_links(html: str, page_url: str) -> list[GrabbedLink]:
     """Every http(s) link on the page, once each, in page order. Mail, javascript: and in-page anchors are dropped."""
     parser = _LinkParser()
     try:
@@ -103,7 +103,7 @@ def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
         base = page_url
     page_host = (urlparse(page_url).hostname or "").lower()
     seen = set()
-    links: List[GrabbedLink] = []
+    links: list[GrabbedLink] = []
     for raw, label, source in parser.found:
         raw = raw.strip()
         if not raw or raw.startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
@@ -131,8 +131,8 @@ def extract_links(html: str, page_url: str) -> List[GrabbedLink]:
     return links
 
 
-def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0,
-              headers: Optional[dict] = None) -> List[GrabbedLink]:
+def grab_page(url: str, options: dict | None = None, timeout: float = 15.0,
+              headers: dict | None = None) -> list[GrabbedLink]:
     """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
     import urllib.request
     try:
@@ -166,13 +166,13 @@ def grab_page(url: str, options: Optional[dict] = None, timeout: float = 15.0,
     return extract_links(html, final_url)
 
 
-def _split(text: str) -> List[str]:
+def _split(text: str) -> list[str]:
     return [p.strip().lower() for p in re.split(r"[,\s;]+", text or "") if p.strip()]
 
 
-def filter_links(links: Iterable[GrabbedLink], kinds: Optional[Iterable[str]] = None, extensions: str = "",
+def filter_links(links: Iterable[GrabbedLink], kinds: Iterable[str] | None = None, extensions: str = "",
                  include: str = "", exclude: str = "", same_host_only: bool = False,
-                 min_size: int = 0, max_size: int = 0, files_only: bool = True) -> List[GrabbedLink]:
+                 min_size: int = 0, max_size: int = 0, files_only: bool = True) -> list[GrabbedLink]:
     """Narrow a link list.
 
     ``kinds`` are FILE_KIND_LABELS keys (empty = any); ``extensions`` is "zip, pdf"; ``include`` and ``exclude``
@@ -210,16 +210,16 @@ def filter_links(links: Iterable[GrabbedLink], kinds: Optional[Iterable[str]] = 
     return result
 
 
-def kind_counts(links: Iterable[GrabbedLink]) -> Dict[str, int]:
+def kind_counts(links: Iterable[GrabbedLink]) -> dict[str, int]:
     """How many links of each kind, in a stable display order (for the filter chips)."""
-    counts: Dict[str, int] = {}
+    counts: dict[str, int] = {}
     for link in links:
         counts[link.kind] = counts.get(link.kind, 0) + 1
     order = list(FILE_KIND_LABELS) + ["page"]
     return {k: counts[k] for k in order if k in counts}
 
 
-def probe_size(url: str, options: Optional[dict] = None, timeout: float = 8.0) -> Optional[int]:
+def probe_size(url: str, options: dict | None = None, timeout: float = 8.0) -> int | None:
     """The file size the server reports (HEAD, then a one-byte ranged GET), or None."""
     import urllib.request
     policy = NetworkPolicy.from_options(options or {})
@@ -244,7 +244,7 @@ def probe_size(url: str, options: Optional[dict] = None, timeout: float = 8.0) -
     return None
 
 
-def probe_sizes(links: List[GrabbedLink], options: Optional[dict] = None, workers: int = 6, limit: int = 300,
+def probe_sizes(links: list[GrabbedLink], options: dict | None = None, workers: int = 6, limit: int = 300,
                 on_each=None, should_stop=None) -> None:
     """Fill in ``size`` for up to ``limit`` file links, a few at a time. ``on_each(link)`` fires as each one finishes."""
     targets = [l for l in links if l.kind != "page" and l.size is None][:limit]

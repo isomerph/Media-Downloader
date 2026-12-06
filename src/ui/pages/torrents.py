@@ -5,7 +5,6 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication, QPainter
@@ -30,8 +29,8 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QSizePolicy,
+    QSpinBox,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -44,12 +43,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.base import tr
+from core.downloads import torrent as T
+from core.net import rss
+from core.utils import format_eta, format_size, open_folder
 from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import ChipGroup
-from core.net import rss
-from core.downloads import torrent as T
-from core.base import tr
-from core.utils import format_eta, format_size, open_folder
 
 SORT_ROLE = Qt.UserRole + 5
 ID_ROLE = Qt.UserRole + 6
@@ -83,12 +82,12 @@ class PieceMap(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._buckets: List[float] = []
+        self._buckets: list[float] = []
         self.setMinimumHeight(18)
         self.setMaximumHeight(18)
         self.setAccessibleName(tr("Piece map", "Torrents"))
 
-    def set_buckets(self, buckets: List[float]) -> None:
+    def set_buckets(self, buckets: list[float]) -> None:
         self._buckets = [max(0.0, min(1.0, float(v))) for v in buckets or []]
         done = sum(self._buckets) / len(self._buckets) if self._buckets else 0.0
         self.setAccessibleDescription(f"{done * 100:.0f}%")
@@ -128,7 +127,7 @@ class PieceMap(QWidget):
 # (tab, label, tooltip, suffix). A key missing here would not appear: a test keeps both tables in step.
 # ---------------------------------------------------------------------------
 
-SETTING_UI: Dict[str, tuple] = {
+SETTING_UI: dict[str, tuple] = {
     "save_path": ("Downloads", "Default save folder", "Where new torrents are saved unless you pick another folder.", ""),
     "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Files are kept here while a torrent downloads, then moved to the save folder. Empty: download straight into the save folder.", ""),
     "add_paused": ("Downloads", "Add new torrents paused", "", ""),
@@ -230,7 +229,7 @@ ZERO_MEANS_OFF = {"max_connections", "max_connections_per_torrent", "max_uploads
 class TorrentSettingsDialog(QDialog):
     """Every torrent setting in tabs. ``values()`` returns a settings dict; the caller applies and saves it."""
 
-    def __init__(self, settings: dict, parent: Optional[QWidget] = None):
+    def __init__(self, settings: dict, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Torrent settings", "Torrents"))
         # Never taller than the usable screen (the taskbar is excluded), so the OK / Restore buttons stay reachable;
@@ -238,12 +237,12 @@ class TorrentSettingsDialog(QDialog):
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         room = screen.availableGeometry() if screen is not None else None
         self.resize(min(720, room.width() - 40) if room else 720, min(640, room.height() - 80) if room else 640)
-        self._widgets: Dict[str, QWidget] = {}
+        self._widgets: dict[str, QWidget] = {}
         self._initial = T.normalize_settings(settings)
         outer = QVBoxLayout(self)
         self.tabs = QTabWidget()
         outer.addWidget(self.tabs, 1)
-        forms: Dict[str, QFormLayout] = {}
+        forms: dict[str, QFormLayout] = {}
         for name in TAB_ORDER:
             page = QWidget()
             form = QFormLayout(page)
@@ -367,7 +366,7 @@ class TorrentSettingsDialog(QDialog):
 class AddTorrentDialog(QDialog):
     """Magnet links, links to .torrent files and local .torrent files; for one .torrent file, choose its files."""
 
-    def __init__(self, default_folder: str, parent: Optional[QWidget] = None, sources: Optional[List[str]] = None,
+    def __init__(self, default_folder: str, parent: QWidget | None = None, sources: list[str] | None = None,
                  label_folders: str = ""):
         super().__init__(parent)
         self._default_folder, self._label_folders = default_folder, label_folders
@@ -469,7 +468,7 @@ class AddTorrentDialog(QDialog):
         if path:
             self.folder_edit.setText(path)
 
-    def sources(self) -> List[str]:
+    def sources(self) -> list[str]:
         seen, out = set(), []
         for line in self.sources_edit.toPlainText().splitlines():
             line = line.strip().strip('"')
@@ -502,7 +501,7 @@ class AddTorrentDialog(QDialog):
         self.note.setText(f"{info['name']}: {len(info['files'])} files, {format_size(info['total'])}"
                           + (" (private torrent)" if info["private"] else ""))
 
-    def file_priorities(self) -> Optional[List[int]]:
+    def file_priorities(self) -> list[int] | None:
         """One value per visible file (0 = skip), or None when every file is wanted or the list is not shown."""
         if self.tree.isHidden() or self.tree.topLevelItemCount() == 0:
             return None
@@ -524,7 +523,7 @@ class AddTorrentDialog(QDialog):
 class ChooseFilesDialog(QDialog):
     """Shown for a magnet link once its file list has arrived: tick the files (or whole folders) to download."""
 
-    def __init__(self, name: str, files: List[dict], parent: Optional[QWidget] = None, chosen: Optional[set] = None,
+    def __init__(self, name: str, files: list[dict], parent: QWidget | None = None, chosen: set | None = None,
                  skip_patterns: str = ""):
         super().__init__(parent)
         self.setWindowTitle(tr("Choose files", "Torrents"))
@@ -533,7 +532,7 @@ class ChooseFilesDialog(QDialog):
         self.remove_requested = False
         self._bulk = False
         self._sizes = {int(f["index"]): int(f["size"]) for f in files}
-        self._checked: Dict[int, bool] = {}
+        self._checked: dict[int, bool] = {}
         self._count = 0
         self._bytes = 0
         outer = QVBoxLayout(self)
@@ -552,9 +551,9 @@ class ChooseFilesDialog(QDialog):
         self.tree.setAccessibleName(tr("Files in the torrent", "Torrents"))
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         outer.addWidget(self.tree, 1)
-        self._leaves: Dict[int, QTreeWidgetItem] = {}
-        folders: Dict[tuple, QTreeWidgetItem] = {}
-        totals: Dict[tuple, int] = {}
+        self._leaves: dict[int, QTreeWidgetItem] = {}
+        folders: dict[tuple, QTreeWidgetItem] = {}
+        totals: dict[tuple, int] = {}
         for entry in files:
             parts = [p for p in str(entry["path"]).replace("\\", "/").split("/") if p]
             for depth in range(len(parts) - 1):
@@ -667,7 +666,7 @@ class ChooseFilesDialog(QDialog):
         self._bytes += self._sizes.get(index, 0) * (1 if now else -1)
         self._show_total()
 
-    def priorities(self) -> Dict[int, int]:
+    def priorities(self) -> dict[int, int]:
         """Every file: 4 (normal) when ticked, 0 (skip) when not."""
         return {i: (4 if leaf.checkState(0) == Qt.Checked else 0) for i, leaf in self._leaves.items()}
 
@@ -675,7 +674,7 @@ class ChooseFilesDialog(QDialog):
 class FeedEditDialog(QDialog):
     """One RSS feed: where it is, what to add from it, and where the torrents go."""
 
-    def __init__(self, feed: Optional[dict] = None, parent: Optional[QWidget] = None):
+    def __init__(self, feed: dict | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("RSS feed", "Torrents"))
         self.resize(520, 480)
@@ -735,7 +734,7 @@ class FeedEditDialog(QDialog):
 class RssDialog(QDialog):
     """The list of feeds. Changes are saved as they are made; ``check_now`` runs a check straight away."""
 
-    def __init__(self, check_now=None, parent: Optional[QWidget] = None, path=None):
+    def __init__(self, check_now=None, parent: QWidget | None = None, path=None):
         super().__init__(parent)
         self.setWindowTitle(tr("RSS feeds", "Torrents"))
         self.resize(640, 380)
@@ -850,7 +849,7 @@ class CreateTorrentDialog(QDialog):
     created = Signal(dict, bool)        # summary, start seeding
     _busy = False                       # hashing is running: the dialog cannot be closed under the worker thread
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Create a torrent", "Torrents"))
         self.resize(560, 520)
@@ -905,7 +904,7 @@ class CreateTorrentDialog(QDialog):
         self.create_btn.clicked.connect(self._create)
         self.buttons.rejected.connect(self.reject)
         outer.addWidget(self.buttons)
-        self._worker: Optional[_CreateWorker] = None
+        self._worker: _CreateWorker | None = None
 
     def _pick(self, folder: bool) -> None:
         if folder:
@@ -1025,12 +1024,12 @@ class TorrentsPage(QWidget):
     show_in_history = Signal(str)            # a torrent's name, to look it up on the History page
     _add_done = Signal(object)               # (outcomes, options, callback) from the background add
 
-    def __init__(self, hub, default_folder=lambda: "", parent: Optional[QWidget] = None):
+    def __init__(self, hub, default_folder=lambda: "", parent: QWidget | None = None):
         super().__init__(parent)
         self.hub = hub
         self._default_folder = default_folder
-        self._rows: Dict[str, int] = {}
-        self._row_info: Dict[str, dict] = {}
+        self._rows: dict[str, int] = {}
+        self._row_info: dict[str, dict] = {}
         self._asking = False
         self._deferred: set = set()          # magnet torrents whose file choice was postponed this session
         self._closing = False
@@ -1065,7 +1064,7 @@ class TorrentsPage(QWidget):
         outer.addWidget(self.missing)
 
         bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)       # wraps instead of squeezing the labels
-        self.buttons: Dict[str, QPushButton] = {}
+        self.buttons: dict[str, QPushButton] = {}
         for key, text, tip in (
                 ("add", "Add...", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
                 ("resume", "Resume", "Start the selected torrents"), ("pause", "Pause", "Pause the selected torrents"),
@@ -1194,8 +1193,8 @@ class TorrentsPage(QWidget):
         body.addWidget(self.piece_bar)
         columns = QHBoxLayout()
         columns.setSpacing(32)
-        self.general: Dict[str, QLabel] = {}
-        self._general_rows: Dict[str, tuple] = {}
+        self.general: dict[str, QLabel] = {}
+        self._general_rows: dict[str, tuple] = {}
         groups = (
             (tr("Transfer", "Torrents"), (("state", "Status"), ("done", "Downloaded"), ("uploaded", "Uploaded"),
                                           ("ratio", "Share ratio"), ("availability", "Availability"),
@@ -1376,7 +1375,7 @@ class TorrentsPage(QWidget):
             self._unavailable = True
             return None
 
-    def selected_ids(self) -> List[str]:
+    def selected_ids(self) -> list[str]:
         ids = []
         for index in self.table.selectionModel().selectedRows():
             item = self.table.item(index.row(), 1)
@@ -1389,7 +1388,7 @@ class TorrentsPage(QWidget):
         self.message.emit(message)
         QMessageBox.warning(self, tr("Torrents", "Torrents"), message)
 
-    def _each(self, action: str, data: Optional[dict] = None) -> None:
+    def _each(self, action: str, data: dict | None = None) -> None:
         engine = self.engine()
         if engine is None:
             return
@@ -1416,7 +1415,7 @@ class TorrentsPage(QWidget):
         return folder, priorities, opts
 
     @staticmethod
-    def _add_all(engine, sources: List[str], folder: str, priorities, opts: dict) -> list:
+    def _add_all(engine, sources: list[str], folder: str, priorities, opts: dict) -> list:
         """The engine calls only (safe on any thread): [(source, id or None, error text, was already listed)]."""
         outcomes = []
         for source in sources:
@@ -1441,7 +1440,7 @@ class TorrentsPage(QWidget):
             self.message.emit(tr("{n} torrent(s) were already in the list", "Torrents").format(n=repeats))
         self.refresh()
 
-    def _add_sync(self, sources: List[str], options: dict) -> list:
+    def _add_sync(self, sources: list[str], options: dict) -> list:
         engine = self.engine()
         if engine is None or not sources:
             return []
@@ -1450,11 +1449,11 @@ class TorrentsPage(QWidget):
         self._report_add(outcomes, opts)
         return outcomes
 
-    def add_sources(self, sources: List[str], **options) -> List[str]:
+    def add_sources(self, sources: list[str], **options) -> list[str]:
         """Add links or files; returns the ids that were added. Errors are shown once, together."""
         return [o[1] for o in self._add_sync(sources, options) if o[1] is not None]
 
-    def add_sources_later(self, sources: List[str], done=None, **options) -> bool:
+    def add_sources_later(self, sources: list[str], done=None, **options) -> bool:
         """Like ``add_sources``, but when a link points at a .torrent file the work runs on a worker thread, so a slow
         site cannot freeze the window. ``done(outcomes)`` is called afterwards. True when something was started or added."""
         engine = self.engine()
@@ -1485,7 +1484,7 @@ class TorrentsPage(QWidget):
         if done is not None:
             done(outcomes)
 
-    def add_dialog(self, sources: Optional[List[str]] = None) -> bool:
+    def add_dialog(self, sources: list[str] | None = None) -> bool:
         """Show the Add dialog; True when the person pressed OK with something to add."""
         if self.engine() is None:
             return False
@@ -1697,7 +1696,7 @@ class TorrentsPage(QWidget):
                 self._add_to_history(row, {})
         self.message.emit(tr("Added to History.", "Torrents"))
 
-    def _action_flags(self, ids: List[str]) -> dict:
+    def _action_flags(self, ids: list[str]) -> dict:
         info = [self._row_info.get(i) for i in ids if self._row_info.get(i)]
         if not info:
             return dict.fromkeys(("resume", "pause", "stopseed", "force", "retry", "finished"), True)
@@ -1907,7 +1906,7 @@ class TorrentsPage(QWidget):
             self.opt_seq.setChecked(d["sequential"])
             self.opt_super.setChecked(d["super_seeding"])
 
-    def _fill_trackers(self, trackers: List[dict]) -> None:
+    def _fill_trackers(self, trackers: list[dict]) -> None:
         t = self.trackers_table
         t.setRowCount(len(trackers))
         for r, row in enumerate(trackers):
@@ -1920,7 +1919,7 @@ class TorrentsPage(QWidget):
                     t.setItem(r, c, item)
                 item.setText(text)
 
-    def _fill_peers(self, peers: List[dict]) -> None:
+    def _fill_peers(self, peers: list[dict]) -> None:
         t = self.peers_table
         t.setRowCount(len(peers))
         for r, p in enumerate(peers):
@@ -1933,7 +1932,7 @@ class TorrentsPage(QWidget):
                     t.setItem(r, c, item)
                 item.setText(text)
 
-    def _fill_files(self, files: List[dict]) -> None:
+    def _fill_files(self, files: list[dict]) -> None:
         tree = self.files_tree
         selected = {tree.indexOfTopLevelItem(i) for i in tree.selectedItems()}
         if tree.topLevelItemCount() != len(files):
@@ -1951,7 +1950,7 @@ class TorrentsPage(QWidget):
 
     # -- detail actions ------------------------------------------------------------
 
-    def _one(self) -> Optional[str]:
+    def _one(self) -> str | None:
         ids = self.selected_ids()
         if len(ids) != 1:
             self.message.emit(tr("Select one torrent first.", "Torrents"))

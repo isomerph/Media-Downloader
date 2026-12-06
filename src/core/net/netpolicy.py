@@ -2,20 +2,19 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
-from core.utils import (
-    QuietLogger,
-)
-
-
-from core.safe import non_negative_int
 import sys
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import urlparse
+
+from core.safe import non_negative_int
+from core.utils import (
+    QuietLogger,
+)
 
 
 class HostLimiter:
@@ -26,14 +25,14 @@ class HostLimiter:
     (`force`), so a busy host slows files down but never starves them.
     """
 
-    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Optional[Callable[[], float]] = None):
+    def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Callable[[], float] | None = None):
         import time as _time
         self._clock = clock or _time.monotonic
         self.default_cap = max(1, int(default_cap))
         self.recovery_seconds = recovery_seconds
         self._lock = threading.Lock()
-        self._in_use: Dict[str, int] = {}
-        self._penalty: Dict[str, Tuple[int, float]] = {}      # host -> (cap, time of last complaint)
+        self._in_use: dict[str, int] = {}
+        self._penalty: dict[str, tuple[int, float]] = {}      # host -> (cap, time of last complaint)
 
     def set_default_cap(self, cap: int) -> None:
         self.default_cap = max(1, int(cap))
@@ -134,7 +133,7 @@ def _make_redirect_handler():
 _SameHostCredentialsRedirect = _make_redirect_handler()
 
 
-def cookie_header_for(url: str, cookie_opts: Optional[dict]) -> str:
+def cookie_header_for(url: str, cookie_opts: dict | None) -> str:
     """The ``Cookie`` header the user's chosen cookie source holds for this URL ("" when none).
 
     ``cookie_opts`` has the same shape the window passes to yt-dlp (``cookiefile`` or
@@ -179,7 +178,7 @@ class NetworkPolicy:
     jobs and direct-file jobs alike.
     """
     proxy: str = ""
-    headers: Tuple[Tuple[str, str], ...] = ()
+    headers: tuple[tuple[str, str], ...] = ()
     rate_limit: int = 0                     # bytes per second, 0 = unlimited
     max_per_host: int = 0                   # 0 = use the shared HostLimiter default
 
@@ -193,7 +192,7 @@ class NetworkPolicy:
             max_per_host=_non_negative_int(options.get("host_connection_cap")),
         )
 
-    def header_dict(self) -> Dict[str, str]:
+    def header_dict(self) -> dict[str, str]:
         return dict(self.headers)
 
     def opener(self):

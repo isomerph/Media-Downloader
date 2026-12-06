@@ -23,12 +23,13 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any
 
 try:                                                    # optional dependency
-    import libtorrent as lt                             # type: ignore
+    import libtorrent as lt  # type: ignore
 except Exception:  # noqa: BLE001 - ImportError, or a broken binary wheel
     lt = None                                           # type: ignore
 
@@ -56,7 +57,7 @@ def version() -> str:
 # (key, default, kind, low, high_or_choices). kind: int, float, bool, str, choice.
 # Rates are KiB/s (0 = unlimited); times are minutes; sizes are MiB.
 
-SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
+SETTINGS_TABLE: list[tuple[str, Any, str, Any, Any]] = [
     # Downloads
     ("save_path", "", "str", None, None),
     ("incomplete_path", "", "str", None, None),             # empty = download straight into save_path
@@ -152,14 +153,14 @@ SETTINGS_TABLE: List[Tuple[str, Any, str, Any, Any]] = [
     ("banned_ips", "", "str", None, None),                  # one address or range per line
     ("resume_save_seconds", RESUME_SAVE_SECONDS, "int", 10, 3600),
 ]
-DEFAULTS: Dict[str, Any] = {key: default for key, default, _k, _lo, _hi in SETTINGS_TABLE}
+DEFAULTS: dict[str, Any] = {key: default for key, default, _k, _lo, _hi in SETTINGS_TABLE}
 _TABLE = {row[0]: row for row in SETTINGS_TABLE}
 
 
-def normalize_settings(raw: Optional[dict]) -> dict:
+def normalize_settings(raw: dict | None) -> dict:
     """Every known setting, coerced and clamped; unknown keys are dropped; bad values fall back to the default."""
     raw = raw if isinstance(raw, dict) else {}
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     for key, default, kind, low, high in SETTINGS_TABLE:
         value = raw.get(key, default)
         try:
@@ -263,7 +264,7 @@ def _listen_interfaces(settings: dict) -> str:
     return f"0.0.0.0:{port}" + (f",[::]:{port}" if settings["use_ipv6"] else "")
 
 
-def to_libtorrent(settings: dict) -> Dict[str, Any]:
+def to_libtorrent(settings: dict) -> dict[str, Any]:
     """Map our settings onto libtorrent's settings pack. Keys the installed libtorrent lacks are skipped later."""
     s = normalize_settings(settings)
     dl, ul = s["download_limit"] * KIB, s["upload_limit"] * KIB
@@ -271,7 +272,7 @@ def to_libtorrent(settings: dict) -> Dict[str, Any]:
         dl, ul = s["alt_download_limit"] * KIB, s["alt_upload_limit"] * KIB
     enc = {"prefer": (1, 3), "require": (0, 3), "disable": (2, 3)}[s["encryption"]]   # policy, level (rc4 + plain)
     proxy_codes = {"none": 0, "socks4": 1, "socks5": 2, "socks5_pw": 3, "http": 4, "http_pw": 5}
-    pack: Dict[str, Any] = {
+    pack: dict[str, Any] = {
         "download_rate_limit": dl, "upload_rate_limit": ul,
         "listen_interfaces": _listen_interfaces(s),
         "outgoing_interfaces": s["network_interface"],
@@ -322,7 +323,7 @@ def to_libtorrent(settings: dict) -> Dict[str, Any]:
     return pack
 
 
-def effective_alt_speed(settings: dict, now: Optional[datetime] = None) -> bool:
+def effective_alt_speed(settings: dict, now: datetime | None = None) -> bool:
     """Whether the alternative speed limits apply right now (manual switch, or the weekly window)."""
     s = normalize_settings(settings)
     if s["alt_speed_enabled"]:
@@ -338,11 +339,11 @@ def effective_alt_speed(settings: dict, now: Optional[datetime] = None) -> bool:
 # IP filter
 # ---------------------------------------------------------------------------
 
-def parse_ip_filter(text: str) -> List[Tuple[str, str]]:
+def parse_ip_filter(text: str) -> list[tuple[str, str]]:
     """Address ranges from a block list. Understands ``start-end`` lines, the eMule ``.dat`` form
     (``001.002.003.000 - 001.002.003.255 , 000 , name``), the PeerGuardian ``name:start-end`` form, and a lone
     address or CIDR block. Anything else is ignored."""
-    ranges: List[Tuple[str, str]] = []
+    ranges: list[tuple[str, str]] = []
     for line in (text or "").splitlines():
         line = line.strip()
         if not line or line.startswith(("#", ";", "//")):
@@ -435,7 +436,7 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 def torrent_bytes(info, trackers: Iterable[str] = ()) -> bytes:
     """A .torrent file for a ``torrent_info`` (used for magnet links once their metadata has arrived)."""
-    entry: Dict[Any, Any] = {b"info": lt.bdecode(info.info_section())}
+    entry: dict[Any, Any] = {b"info": lt.bdecode(info.info_section())}
     urls = [u.encode() for u in trackers if u]
     if urls:
         entry[b"announce"] = urls[0]
@@ -454,25 +455,25 @@ class TorrentError(Exception):
 # ---------------------------------------------------------------------------
 
 class TorrentEngine:
-    def __init__(self, data_dir: Path, settings: Optional[dict] = None, *, start_paused: bool = False):
+    def __init__(self, data_dir: Path, settings: dict | None = None, *, start_paused: bool = False):
         if lt is None:
             raise TorrentError("BitTorrent support needs the 'libtorrent' package (pip install libtorrent).")
         self.dir = Path(data_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.settings = normalize_settings(settings)
         self._lock = threading.RLock()
-        self._meta: Dict[str, dict] = {}
+        self._meta: dict[str, dict] = {}
         self._started_at = int(time.time())
-        self._events: List[dict] = []
-        self._handles: Dict[str, Any] = {}
+        self._events: list[dict] = []
+        self._handles: dict[str, Any] = {}
         self._last_resume = time.monotonic()
         self._last_disk_check = 0.0
-        self.scan_rules_provider: Optional[Callable[[], Dict[str, Any]]] = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
+        self.scan_rules_provider: Callable[[], dict[str, Any]] | None = None          # () -> {"mode", "delete"}; set by the app to scan finished torrents
         self.last_add_was_duplicate = False
-        self.on_settings_changed: Optional[Callable[[Dict[str, Any]], Any]] = None          # (settings) -> None; the hub saves them
+        self.on_settings_changed: Callable[[dict[str, Any]], Any] | None = None          # (settings) -> None; the hub saves them
         self._alt_active = False
         self._closed = False
-        self._raw_torrent: Optional[bytes] = None
+        self._raw_torrent: bytes | None = None
         pack = self._pack()
         pack["alert_mask"] = int(lt.alert.category_t.error_notification | lt.alert.category_t.status_notification
                                  | lt.alert.category_t.storage_notification | lt.alert.category_t.tracker_notification
@@ -553,8 +554,8 @@ class TorrentEngine:
             path = base / path
         return path
 
-    def add(self, source: Any, save_path: str = "", *, paused: Optional[bool] = None, sequential: Optional[bool] = None,
-            label: str = "", file_priorities: Optional[List[int]] = None, trackers: Iterable[str] = (),
+    def add(self, source: Any, save_path: str = "", *, paused: bool | None = None, sequential: bool | None = None,
+            label: str = "", file_priorities: list[int] | None = None, trackers: Iterable[str] = (),
             force_start: bool = False, choose_files: bool = False) -> str:
         """Add a magnet link, a .torrent file path, .torrent bytes, or an http(s) link to a .torrent.
 
@@ -571,7 +572,7 @@ class TorrentEngine:
                 return existing_id
             rule = None
             if isinstance(source, str) and source.lower().startswith(("http://", "https://")):
-                from core.downloads import siterules                  # a .torrent link follows the rule for its site
+                from core.downloads import siterules  # a .torrent link follows the rule for its site
                 try:
                     rule = siterules.rule_for(source)
                 except Exception:  # noqa: BLE001
@@ -694,7 +695,7 @@ class TorrentEngine:
     def _is_pad(storage, index: int) -> bool:
         return bool(storage.file_flags(index) & lt.file_storage.flag_pad_file)
 
-    def _expand_priorities(self, info, visible: List[int]) -> List[int]:
+    def _expand_priorities(self, info, visible: list[int]) -> list[int]:
         """Priorities for the files a person sees (padding files are hidden) -> the full list libtorrent wants."""
         storage = info.layout()
         out, pos = [], 0
@@ -706,7 +707,7 @@ class TorrentEngine:
                 pos += 1
         return out
 
-    def _params_from(self, source: Any, fetched: Optional[bytes] = None):
+    def _params_from(self, source: Any, fetched: bytes | None = None):
         self._raw_torrent = None
         if isinstance(source, (bytes, bytearray)):
             return self._params_from_bytes(bytes(source))
@@ -755,7 +756,7 @@ class TorrentEngine:
             raise TorrentError("That file is too large to be a .torrent file.")
         return data
 
-    def _store_torrent_file(self, ident: str, info, raw: Optional[bytes] = None) -> None:
+    def _store_torrent_file(self, ident: str, info, raw: bytes | None = None) -> None:
         try:
             handle = self._handles.get(ident)
             urls = [t["url"] for t in handle.trackers()] if handle is not None and handle.is_valid() else []
@@ -765,7 +766,7 @@ class TorrentEngine:
 
     # -- looking ------------------------------------------------------------
 
-    def ids(self) -> List[str]:
+    def ids(self) -> list[str]:
         with self._lock:
             return list(self._handles)
 
@@ -775,7 +776,7 @@ class TorrentEngine:
             raise TorrentError("That torrent is not in the list.")
         return handle
 
-    def torrents(self) -> List[dict]:
+    def torrents(self) -> list[dict]:
         with self._lock:
             return [self._summary(i, h) for i, h in self._handles.items() if h.is_valid()]
 
@@ -860,7 +861,7 @@ class TorrentEngine:
             out = self._summary(ident, handle)
             st = handle.status()
             info = handle.torrent_file() if st.has_metadata else None
-            files: List[dict] = []
+            files: list[dict] = []
             if info is not None:
                 progress = handle.file_progress()
                 priorities = list(handle.get_file_priorities())
@@ -898,7 +899,7 @@ class TorrentEngine:
             out["max_connections"] = handle.max_connections() if hasattr(handle, "max_connections") else -1
             return out
 
-    def _trackers(self, handle) -> List[dict]:
+    def _trackers(self, handle) -> list[dict]:
         rows = []
         for entry in handle.trackers():
             ends = entry.get("endpoints", []) if isinstance(entry, dict) else []
@@ -928,8 +929,8 @@ class TorrentEngine:
                          "seeds": seeds, "peers": peers, "downloaded": downloaded})
         return rows
 
-    def _peers(self, handle) -> List[dict]:   # noqa: C901
-        rows: List[Dict[str, Any]] = []
+    def _peers(self, handle) -> list[dict]:   # noqa: C901
+        rows: list[dict[str, Any]] = []
         for peer in handle.get_peer_info():
             ip = peer.ip
             flags = []
@@ -1082,8 +1083,8 @@ class TorrentEngine:
             handle = self._handle(ident)
             (handle.set_flags if on else handle.unset_flags)(lt.torrent_flags.super_seeding)
 
-    def set_limits(self, ident: str, *, download_kib: Optional[int] = None, upload_kib: Optional[int] = None,
-                   max_connections: Optional[int] = None, max_uploads: Optional[int] = None) -> None:
+    def set_limits(self, ident: str, *, download_kib: int | None = None, upload_kib: int | None = None,
+                   max_connections: int | None = None, max_uploads: int | None = None) -> None:
         """Per-torrent limits; 0 or less means unlimited."""
         with self._lock:
             handle = self._handle(ident)
@@ -1096,7 +1097,7 @@ class TorrentEngine:
             if max_uploads is not None:
                 handle.set_max_uploads(int(max_uploads) if max_uploads > 0 else -1)
 
-    def set_seeding_rules(self, ident: str, *, ratio: Optional[float] = None, minutes: Optional[int] = None) -> None:
+    def set_seeding_rules(self, ident: str, *, ratio: float | None = None, minutes: int | None = None) -> None:
         """Per-torrent seeding limits. -2 follows the global rule, -1 means no limit."""
         with self._lock:
             self._handle(ident)
@@ -1113,7 +1114,7 @@ class TorrentEngine:
             self._meta.setdefault(ident, {})["label"] = str(label or "").strip()[:60]
             self._save_meta()
 
-    def finish_file_choice(self, ident: str, priorities: Optional[Dict[int, Any]] = None) -> None:
+    def finish_file_choice(self, ident: str, priorities: dict[int, Any] | None = None) -> None:
         """After a magnet's file list was shown: apply the person's choice, then start the download
         (unless they asked for it to be added paused)."""
         with self._lock:
@@ -1147,7 +1148,7 @@ class TorrentEngine:
         except (TypeError, ValueError, OverflowError):
             raise TorrentError(f"Unknown priority: {value}")
 
-    def set_file_priorities(self, ident: str, priorities: Dict[int, Any]) -> None:
+    def set_file_priorities(self, ident: str, priorities: dict[int, Any]) -> None:
         """``{file index: 'skip'|'low'|'normal'|'high'|'max' or 0-7}``."""
         with self._lock:
             handle = self._handle(ident)
@@ -1284,7 +1285,7 @@ class TorrentEngine:
 
     # -- the periodic work ------------------------------------------------------------
 
-    def events(self) -> List[dict]:
+    def events(self) -> list[dict]:
         """Things that happened since the last call: finished, error, metadata, moved, warning."""
         with self._lock:
             out, self._events = self._events, []
@@ -1305,7 +1306,7 @@ class TorrentEngine:
                 else "The DHT (peer discovery) cannot reach its routers; magnet links without trackers will wait")
         self._event("network", "", f"{what}: {str(message)[:200]}")
 
-    def tick(self, now: Optional[datetime] = None) -> None:
+    def tick(self, now: datetime | None = None) -> None:
         """Call about once a second."""
         with self._lock:
             if self._closed:
@@ -1317,7 +1318,7 @@ class TorrentEngine:
             if time.monotonic() - self._last_resume >= self.settings["resume_save_seconds"]:
                 self.save_resume_all()
 
-    def _follow_alt_speed(self, now: Optional[datetime]) -> None:
+    def _follow_alt_speed(self, now: datetime | None) -> None:
         want = effective_alt_speed(self.settings, now)
         if want != self._alt_active:
             self._alt_active = want
@@ -1437,7 +1438,7 @@ class TorrentEngine:
 
     # -- virus scan ------------------------------------------------------------------------
 
-    def _file_paths(self, handle) -> List[str]:
+    def _file_paths(self, handle) -> list[str]:
         info = handle.torrent_file()
         if info is None:
             return []
@@ -1474,7 +1475,7 @@ class TorrentEngine:
         threading.Thread(target=self._scan_files, args=(ident, targets, bool(rules.get("delete"))),
                          name="mdu-torrent-scan", daemon=True).start()
 
-    def _scan_files(self, ident: str, targets: List[str], delete: bool) -> None:
+    def _scan_files(self, ident: str, targets: list[str], delete: bool) -> None:
         from core.processing.scanner import find_scanner, scan_file
         scanner = find_scanner()
         if scanner is None:
@@ -1662,7 +1663,7 @@ def _sorted_file_entries(src: Path) -> list:
 
 def create_torrent(path: str, out_file: str, *, trackers: Iterable[str] = (), piece_size_kib: int = 0,
                    private: bool = False, comment: str = "", web_seeds: Iterable[str] = (),
-                   version: str = "v1", progress: Optional[Callable[[int, int], None]] = None) -> dict:
+                   version: str = "v1", progress: Callable[[int, int], None] | None = None) -> dict:
     """Build a .torrent for a file or folder. ``piece_size_kib`` 0 lets libtorrent choose. Returns a summary."""
     if lt is None:
         raise TorrentError("BitTorrent support needs the 'libtorrent' package (pip install libtorrent).")
@@ -1725,7 +1726,7 @@ def read_torrent_files(source: Any) -> dict:
                                                                  else info.info_hashes().v2)}
 
 
-def has_saved_torrents(data_dir: Optional[Path] = None) -> bool:
+def has_saved_torrents(data_dir: Path | None = None) -> bool:
     """True when a previous run left torrents behind (so the engine should start with the app)."""
     try:
         if data_dir is None:
@@ -1753,9 +1754,9 @@ def is_torrent_link(text: str) -> bool:
 _MAGNET_IN_TEXT = re.compile(r"magnet:\?[^\s\"'<>]+", re.I)
 
 
-def torrent_links_from_text(text: str) -> List[str]:
+def torrent_links_from_text(text: str) -> list[str]:
     """Magnet links and links to .torrent files found in pasted text, in order, without duplicates."""
-    found: List[str] = []
+    found: list[str] = []
     for match in _MAGNET_IN_TEXT.findall(text or ""):
         match = match.rstrip(".,;)")
         if match not in found:
@@ -1825,14 +1826,14 @@ def save_settings_to_db(settings: dict) -> bool:
 class TorrentHub:
     """Creates the engine on first use, keeps its settings in the database and ticks it from a background thread."""
 
-    def __init__(self, data_dir: Optional[Path] = None, settings: Optional[dict] = None):
+    def __init__(self, data_dir: Path | None = None, settings: dict | None = None):
         self._dir = Path(data_dir) if data_dir else None
         self._initial = settings
-        self.scan_rules_provider: Optional[Callable[[], Dict[str, Any]]] = None             # set by the app; copied to the engine when it starts
-        self._engine: Optional[TorrentEngine] = None
+        self.scan_rules_provider: Callable[[], dict[str, Any]] | None = None             # set by the app; copied to the engine when it starts
+        self._engine: TorrentEngine | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._last_tick_error = ""
 
     def engine(self) -> TorrentEngine:
@@ -1846,7 +1847,7 @@ class TorrentHub:
                     from core.base import load_settings
                     settings = {**settings, "save_path": (load_settings() or {}).get("folder") or str(Path.home() / "Downloads")}
                 self._engine = TorrentEngine(self._dir, settings)
-                def _settings_changed(changed: Dict[str, Any]) -> None:
+                def _settings_changed(changed: dict[str, Any]) -> None:
                     save_settings_to_db(changed)
                     self._initial = changed
                 self._engine.on_settings_changed = _settings_changed
@@ -1898,7 +1899,7 @@ class TorrentHub:
             engine.shutdown()
 
 
-_HUB: Optional[TorrentHub] = None
+_HUB: TorrentHub | None = None
 
 
 def hub() -> TorrentHub:
@@ -1929,7 +1930,7 @@ def _number(value: Any, name: str, integer: bool = False):
     return int(value) if integer else value
 
 
-def apply_action(engine: TorrentEngine, ident: str, action: str, data: Optional[dict] = None) -> Any:
+def apply_action(engine: TorrentEngine, ident: str, action: str, data: dict | None = None) -> Any:
     """One entry point for every per-torrent control, shared by the API and the window."""
     data = data or {}
     simple = {"pause": engine.pause, "stop-seeding": engine.stop_seeding, "resume": engine.resume, "force-start": engine.force_start,

@@ -11,7 +11,7 @@ import json
 import os
 import threading
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 from urllib.parse import urlsplit
 
 from core.base import APP_DATA_DIR, _atomic_write_json
@@ -45,13 +45,13 @@ def _clean_folder(text: str) -> str:
     return ""
 
 
-def clean_rule(raw) -> Optional[dict]:
+def clean_rule(raw) -> dict | None:
     if not isinstance(raw, dict):
         return None
     host = clean_host(raw.get("host"))
     if not host:
         return None
-    rule: Dict[str, Any] = {"host": host}
+    rule: dict[str, Any] = {"host": host}
     folder = _clean_folder(raw.get("folder") or "")
     if folder:
         rule["folder"] = folder
@@ -71,7 +71,7 @@ def clean_rule(raw) -> Optional[dict]:
     return rule
 
 
-def _signature(path: Path) -> Optional[Tuple[int, int]]:
+def _signature(path: Path) -> tuple[int, int] | None:
     try:
         stat = path.stat()
         return stat.st_mtime_ns, stat.st_size
@@ -79,7 +79,7 @@ def _signature(path: Path) -> Optional[Tuple[int, int]]:
         return None
 
 
-def load_rules(path: Optional[Path] = None) -> List[dict]:
+def load_rules(path: Path | None = None) -> list[dict]:
     target = Path(path or SITE_RULES_PATH)
     with _lock:
         signature = _signature(target)
@@ -97,7 +97,7 @@ def load_rules(path: Optional[Path] = None) -> List[dict]:
         return [dict(r) for r in rules]
 
 
-def save_rules(rules: List[dict], path: Optional[Path] = None) -> bool:
+def save_rules(rules: list[dict], path: Path | None = None) -> bool:
     """Write the rules. False when they cannot be written or there are more than ``MAX_RULES`` (none are dropped quietly)."""
     clean, seen = [], set()
     for raw in rules or []:
@@ -117,7 +117,7 @@ def _specificity(pattern: str) -> int:
     return 1000 + len(pattern) if not pattern.startswith("*.") else len(pattern)
 
 
-def rule_for(url: str, rules: Optional[List[dict]] = None) -> Optional[dict]:
+def rule_for(url: str, rules: list[dict] | None = None) -> dict | None:
     try:
         host = (urlsplit((url or "").strip()).hostname or "").lower()
     except ValueError:

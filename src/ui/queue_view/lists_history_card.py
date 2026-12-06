@@ -2,7 +2,7 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-from ui.toolkit import kit as ui_kit
+
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -11,10 +11,12 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QVBoxLayout,
 )
-from typing import Optional
+
 from core.base import (
     tr,
 )
+from ui.toolkit import kit as ui_kit
+
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 class _FacadeProxy:
@@ -169,7 +171,7 @@ class HistoryCard(QFrame):
         # inline stylesheets set on the labels don't re-evaluate on
         # their own. A bound-method connection is dropped when the
         # widget is destroyed, so no leak and no dangling signal.
-        self._last_entry: Optional[dict] = None
+        self._last_entry: dict | None = None
         ui_kit.theme_changed().connect(self._on_theme_changed)
 
     # ------------------------------------------------------------------

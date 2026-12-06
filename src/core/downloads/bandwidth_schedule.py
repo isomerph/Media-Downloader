@@ -1,12 +1,10 @@
 """Time-of-day bandwidth schedules (split out of core.base)."""
 
 from __future__ import annotations
+
 import re
-from datetime import datetime, time as dtime
-from typing import Optional, Tuple
-
-
-
+from datetime import datetime
+from datetime import time as dtime
 
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
@@ -18,7 +16,7 @@ def is_hhmm(text) -> bool:
 
 
 
-def _parse_hhmm(text: str) -> Optional[dtime]:
+def _parse_hhmm(text: str) -> dtime | None:
     if not isinstance(text, str) or not _HHMM_RE.match(text.strip()):
         return None
     parts = text.strip().split(":")
@@ -30,7 +28,7 @@ _DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
 
-def parse_days(value) -> Optional[list]:
+def parse_days(value) -> list | None:
     """Weekdays of a schedule rule as sorted numbers 0 (Monday) to 6 (Sunday); [] means every day.
 
     Accepts a list of numbers or text such as ``"Mon-Fri"``, ``"sat, sun"``, ``"fri-mon"`` (wraps over the weekend),
@@ -53,7 +51,7 @@ def parse_days(value) -> Optional[list]:
 
     full = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
-    def index(token: str) -> Optional[int]:
+    def index(token: str) -> int | None:
         token = token.strip()
         if len(token) < 3 or not token.isascii() or not token.isalpha():
             return None
@@ -112,7 +110,7 @@ def _time_in_range(now: dtime, start: dtime, end: dtime) -> bool:
 
 
 def current_schedule(schedules: list,
-                     now: Optional[datetime] = None) -> Tuple[bool, Optional[int]]:
+                     now: datetime | None = None) -> tuple[bool, int | None]:
     """Return (matched, limit_bytes) for the current time.
 
     * (False, None) - no schedule matched; caller falls through to
@@ -152,7 +150,7 @@ def current_schedule(schedules: list,
 
 
 
-def per_site_request_delay(url: str, per_site_delays: dict) -> Tuple[bool, Optional[int]]:
+def per_site_request_delay(url: str, per_site_delays: dict) -> tuple[bool, int | None]:
     """Return (matched, delay_ms) for a URL's host.
 
     Same three-outcome contract as per_site_limit:
@@ -201,7 +199,7 @@ def per_site_request_delay(url: str, per_site_delays: dict) -> Tuple[bool, Optio
 
 
 
-def per_site_limit(url: str, per_site_limits: dict) -> Tuple[bool, Optional[int]]:
+def per_site_limit(url: str, per_site_limits: dict) -> tuple[bool, int | None]:
     """Return (matched, limit_bytes) for a URL's host.
 
     Same three-outcome contract as current_schedule. Hostname matching

@@ -2,6 +2,10 @@
 
 import os
 import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
 from PySide6.QtCore import (
     QCoreApplication,
     QObject,
@@ -12,15 +16,12 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QApplication,
 )
-from pathlib import Path
-from typing import Any, Callable, List, Optional
+
 from core import base as _core_i18n
+from core.base import API_TOKEN_PATH, Scheduler, __version__
 from core.downloads import services as core_workers
-from core.base import __version__, API_TOKEN_PATH, Scheduler
-from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 from core.downloads.queue_manager import QueueManager
-
-
+from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 
 
 class QtScheduler(QObject, Scheduler):
@@ -89,7 +90,7 @@ class QueueManagerAdapter(QObject):
 
 
 
-_scheduler: Optional[QtScheduler] = None
+_scheduler: QtScheduler | None = None
 
 
 
@@ -154,9 +155,9 @@ class WindowBackend(ApiBackend):
         return str(panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
                    or Path.home() / "Downloads")
 
-    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
-                 find_checksum: bool = False, mirrors: Optional[List[str]] = None,
-                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
+    def add_urls(self, urls: list[str], folder: str | None, sha256: str = "", queue: str = "",
+                 find_checksum: bool = False, mirrors: list[str] | None = None,
+                 allow_duplicates: bool = False, headers: dict | None = None) -> list[str]:
         from core.downloads.queue_manager import apply_api_extras, build_download_job
         panel = self.w.options_panel
         target = Path(folder or panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
@@ -181,7 +182,7 @@ class WindowBackend(ApiBackend):
             self.w._show_notification("Media Downloader Ultra", f"Added {len(ids)} download(s).", True)
         return ids
 
-    def history(self, query: str, limit: int) -> List[dict]:
+    def history(self, query: str, limit: int) -> list[dict]:
         from core.downloads import services as library
         rows = library.filter_entries(list(self.w.history_widget.history), query=query)
         rows = rows[-limit:][::-1]
@@ -195,7 +196,7 @@ class ApiController:
     def __init__(self, window):
         self.window = window
         self.invoker = GuiInvoker(window)
-        self.server: Optional[ApiServer] = None
+        self.server: ApiServer | None = None
         self.token = load_or_create_token(API_TOKEN_PATH)
         from core.net.pairing import PairingBook
         self.pairing = PairingBook()
@@ -212,13 +213,14 @@ class ApiController:
             self.stop()
             return ""
         lan = self.lan_wanted()
-        host = "0.0.0.0" if lan else "127.0.0.1"
+        host = "0.0.0.0" if lan else "127.0.0.1"  # noqa: S104 (all interfaces only when the user turned LAN access on)
         if self.server and self.server.running and self.server.port == port and self.server.host == host:
             return ""
         self.stop()
         allowed = []
         if lan:
             import socket
+
             from core.net.pairing import lan_addresses
             allowed = lan_addresses() + [socket.gethostname().lower(), "@lan"]    # "@lan": any private IP, so a new address works
         service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
@@ -271,7 +273,7 @@ def _parse_size(arg: str) -> tuple:
 
 
 def screenshot_main(argv) -> int:
-    from unittest.mock import patch          # developer command only: keep unittest out of normal launches
+    from unittest.mock import patch  # developer command only: keep unittest out of normal launches
     # Only this developer command renders without a window; setting it at import time would make the real app headless.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = Path(argv[1])

@@ -2,46 +2,45 @@
 
 Split out of main.py so no single file holds the whole window."""
 
-from typing import Dict, Optional
-from ui.system.tools import AppearanceManager
+
 from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtGui import (
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
 )
-from PySide6.QtGui import (
-    QIcon, QPainter, QPixmap, QShortcut, QKeySequence,
-)
 
 from core.base import repair_lazy_imports
+from ui.system.tools import AppearanceManager
+
 repair_lazy_imports()
 
 from core.base import (
     APP_NAME,
-    __version__,
     SPEED_LIMIT_OPTIONS,
-)
-from core.base import (
-    load_settings,
-    logger,
+    __version__,
     load_ignored_urls,
-    load_url_rules,
-)
-from ui.toolkit import kit as ui_kit
-from ui.queue_view.lists import LinkCard
-from core.base import (
+    load_settings,
     load_subscriptions,
+    load_url_rules,
+    logger,
+    tr,
 )
-from ui.pages.panels import OptionsPanel
-from ui.pages.panels import VideoTabWidget
 from core.downloads.queue_manager import QueueManager
 from ui.dialogs.dialogs import (
     show_shortcuts_dialog,
 )
+from ui.pages.panels import OptionsPanel, VideoTabWidget
+from ui.queue_view.lists import LinkCard
+from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import _extract_urls_from_mime
-from core.base import tr
 from ui.window.main_parts import _NAV_ITEMS
-
-from ui.window.main_support import (_find_app_icon_path, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE)
+from ui.window.main_support import DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, _find_app_icon_path
 
 
 class ShellMixin:
@@ -88,27 +87,27 @@ class ShellMixin:
         # the theme flips. Populated lazily by _build_tool_card.
         self._tool_card_icons: list = []
 
-        self._url_cache: Dict[str, tuple] = {}
+        self._url_cache: dict[str, tuple] = {}
         self._scan_timer = QTimer(self)
         self._scan_timer.setSingleShot(True)
         self._scan_timer.timeout.connect(self._scan_urls)
 
-        self.video_tabs: Dict[str, VideoTabWidget] = {}
+        self.video_tabs: dict[str, VideoTabWidget] = {}
         # Phase 3: per-URL card widgets, keyed by URL. The tab is the
         # state holder (check_result, format selection); the card is
         # the visible summary.
-        self._link_cards: Dict[str, LinkCard] = {}
-        self._selected_url: Optional[str] = None
+        self._link_cards: dict[str, LinkCard] = {}
+        self._selected_url: str | None = None
         # Thumbnail caches. "pending" prevents a double-fetch on the
         # same URL if the user re-checks a link quickly; the completed
         # QPixmaps live in "_cache" so a re-created card can re-render
         # immediately without another network round trip.
-        self._thumbnail_cache: Dict[str, QPixmap] = {}
+        self._thumbnail_cache: dict[str, QPixmap] = {}
         self._thumbnail_epoch = 0
         self._thumbnail_pending: set = set()
 
-        self._pending_playlist_choices: Dict[str, dict] = {}
-        self._pending_history_settings: Dict[str, dict] = {}
+        self._pending_playlist_choices: dict[str, dict] = {}
+        self._pending_history_settings: dict[str, dict] = {}
         # Set by _check_thumbnail_embed_compatibility when the user
         # picks "skip embed this batch". Cleared at the end of
         # _add_all_to_queue. See that method for the full flow.
@@ -117,9 +116,9 @@ class ShellMixin:
         # current Add-to-Queue operation. Reset at the start of
         # _add_all_to_queue so a single-batch decision doesn't leak into
         # the next one.
-        self._bulk_duplicate_choice: Optional[str] = None
+        self._bulk_duplicate_choice: str | None = None
         self._checking_count = 0
-        self._pending_quality_preset: Optional[str] = None
+        self._pending_quality_preset: str | None = None
 
         self._aria2c_missing_warned = False
 
@@ -127,7 +126,7 @@ class ShellMixin:
         self._clipboard_timer = QTimer(self)
         self._clipboard_timer.timeout.connect(self._poll_clipboard)
 
-        self._watch_folder_seen: Dict[str, float] = {}
+        self._watch_folder_seen: dict[str, float] = {}
         self._watch_folder_timer = QTimer(self)
         self._watch_folder_timer.timeout.connect(self._poll_watch_folder)
 
@@ -192,7 +191,7 @@ class ShellMixin:
         # so it exists before any notification can fire; banners are
         # created on demand once _build_download_page has made the host.
         self._toasts = ui_kit.ToastManager(self)
-        self._banners: Dict[str, ui_kit.Banner] = {}
+        self._banners: dict[str, ui_kit.Banner] = {}
         self._failed_check_urls: set = set()
         self._tray_icon = None
         self._tray_status_action = None

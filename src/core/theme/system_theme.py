@@ -1,8 +1,7 @@
 """Ask the operating system whether it is in dark mode (no Qt)."""
-from typing import Optional
 
 
-def system_prefers_dark() -> Optional[bool]:
+def system_prefers_dark() -> bool | None:
     """True/False when the operating system says whether apps should be dark, None when it cannot tell."""
     try:
         import platform

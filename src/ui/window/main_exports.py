@@ -3,12 +3,14 @@
 Split out of main_window_parts.py so no single file holds the whole window."""
 
 
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
     QMessageBox,
 )
-from pathlib import Path
+
 from core.base import (
     _scrub_download_settings,
     load_ignored_urls,
@@ -204,7 +206,7 @@ class ExportsMixin:
         self.log(message)
 
     def _import_everything(self) -> None:
-        from core.downloads.services import load_export_file, describe_payload
+        from core.downloads.services import describe_payload, load_export_file
         path, _ = QFileDialog.getOpenFileName(
             self, tr("Import Everything", "MainWindow"),
             "", "JSON (*.json);;All files (*)",
@@ -258,8 +260,10 @@ class ExportsMixin:
         failed) is more useful than a full rollback that leaves the
         user with nothing."""
         from core.base import (
-            validate_settings, save_cookie_profiles,
-            save_url_rules, save_ignored_urls,
+            save_cookie_profiles,
+            save_ignored_urls,
+            save_url_rules,
+            validate_settings,
         )
         failed: list = []
         # 1. Settings.
@@ -277,8 +281,8 @@ class ExportsMixin:
             # BUG-50: merge by id instead of replacing the whole list, so
             # a file without this section (or with an empty one) can't wipe
             # the profiles you already have.
-            from core.downloads.services import merge_download_profiles
             from core.base import load_download_profiles as _load_profiles
+            from core.downloads.services import merge_download_profiles
             if save_download_profiles(merge_download_profiles(
                     _load_profiles(), payload.get("download_profiles"))):
                 self._refresh_download_profile_combo()

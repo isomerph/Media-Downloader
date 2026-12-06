@@ -2,9 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-from ui.dialogs.dialogs_basic import (
-    _muted,
-)
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -18,7 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
+
 from core.base import (
     AUDIO_BITRATES,
     AUDIO_FORMAT_OPTIONS,
@@ -28,6 +25,9 @@ from core.base import (
 )
 from core.utils import (
     available_video_bitrate_values,
+)
+from ui.dialogs.dialogs_basic import (
+    _muted,
 )
 
 
@@ -100,7 +100,7 @@ def _estimated_size_text(tab) -> str:
 
 
 class FormatDialog(QDialog):
-    def __init__(self, tab, options_panel, parent: Optional[QWidget] = None):
+    def __init__(self, tab, options_panel, parent: QWidget | None = None):
         super().__init__(parent)
         self.tab = tab
         self.options_panel = options_panel

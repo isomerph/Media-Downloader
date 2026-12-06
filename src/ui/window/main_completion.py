@@ -2,15 +2,15 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-from ui.window.main_helpers import (
-    _ThumbnailEmbedChoiceDialog,
-)
-
 from PySide6.QtWidgets import (
     QMessageBox,
 )
+
 from core.base import (
     tr,
+)
+from ui.window.main_helpers import (
+    _ThumbnailEmbedChoiceDialog,
 )
 
 

@@ -1,7 +1,7 @@
 """Statistics dashboard and its custom-painted charts (split out of tools)."""
 
-from ui.toolkit import kit as ui_kit
 import math
+
 from PySide6.QtCore import (
     QPoint,
     QRect,
@@ -21,8 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from ui.toolkit.kit import CountUpLabel
-from typing import List, Optional, Tuple
+
 from core.base import load_stats, tr
 from core.downloads.services import (
     auto_series,
@@ -36,9 +35,8 @@ from core.downloads.services import (
     kpis,
     website_stats,
 )
-
-
-
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import CountUpLabel
 
 
 def _section_title(text: str) -> QLabel:
@@ -105,7 +103,7 @@ class StatisticsDashboard(QDialog):
     """The full statistics window. Opened from the Tools page's
     Statistics card and from the File menu's Statistics action."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Statistics", "StatsDashboard"))
         self.resize(1000, 740)
@@ -113,7 +111,7 @@ class StatisticsDashboard(QDialog):
 
         # The range buttons drive every aggregation below, so this is the
         # one bit of state the dashboard owns; everything else is derived.
-        self._selected_days: Optional[int] = 30
+        self._selected_days: int | None = 30
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(18, 14, 18, 14)
@@ -288,7 +286,7 @@ class StatisticsDashboard(QDialog):
     # State change + refresh
     # ------------------------------------------------------------------
 
-    def _on_range_changed(self, days: Optional[int]) -> None:
+    def _on_range_changed(self, days: int | None) -> None:
         self._selected_days = days
         self.refresh()
 
@@ -401,7 +399,7 @@ def _fmt_axis_bytes(value: float) -> str:
 
 
 
-def _nice_axis(y_max: float, target_ticks: int = 6) -> Tuple[float, float]:
+def _nice_axis(y_max: float, target_ticks: int = 6) -> tuple[float, float]:
     """Return (step, top) for evenly-spaced y-axis ticks.
 
     `top` >= y_max and is an integer multiple of `step`; `step` is
@@ -565,8 +563,8 @@ class LineChart(_ChartBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._labels: List[str] = []
-        self._values: List[float] = []
+        self._labels: list[str] = []
+        self._values: list[float] = []
         self._label_formatter = lambda s: s
 
     @staticmethod
@@ -575,7 +573,7 @@ class LineChart(_ChartBase):
         # data point, so the legend reads as "the line is downloads".
         return [("\u25cf  " + tr("Downloads", "StatsDashboard"), "accent")]
 
-    def set_data(self, series: List[Tuple[str, float]], label_formatter=None) -> None:
+    def set_data(self, series: list[tuple[str, float]], label_formatter=None) -> None:
         self._labels = [k for k, _ in series]
         self._values = [v for _, v in series]
         if label_formatter is not None:
@@ -664,8 +662,8 @@ class BarChart(_ChartBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._labels: List[str] = []
-        self._values: List[float] = []
+        self._labels: list[str] = []
+        self._values: list[float] = []
         self._label_formatter = lambda s: s
         self._bar_color = "accent"
 
@@ -676,7 +674,7 @@ class BarChart(_ChartBase):
         # tell "bytes" from "count" (LineChart's legend).
         return [("\u25b0  " + tr("Bytes", "StatsDashboard"), "accent")]
 
-    def set_data(self, series: List[Tuple[str, float]],
+    def set_data(self, series: list[tuple[str, float]],
                  label_formatter=None, bar_color: str = "accent") -> None:
         self._labels = [k for k, _ in series]
         self._values = [v for _, v in series]
@@ -758,9 +756,9 @@ class StackedBarChart(_ChartBase):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._labels: List[str] = []
-        self._success: List[float] = []
-        self._failed: List[float] = []
+        self._labels: list[str] = []
+        self._success: list[float] = []
+        self._failed: list[float] = []
         self._label_formatter = lambda s: s
 
     @staticmethod
@@ -777,7 +775,7 @@ class StackedBarChart(_ChartBase):
             ("\u2717 " + tr("Failed", "StatsDashboard"), "danger"),
         ]
 
-    def set_data(self, series: List[Tuple[str, dict]], label_formatter=None) -> None:
+    def set_data(self, series: list[tuple[str, dict]], label_formatter=None) -> None:
         self._labels = [k for k, _ in series]
         self._success = [d.get("success", 0) for _, d in series]
         self._failed = [d.get("failed", 0) for _, d in series]
@@ -876,7 +874,7 @@ class HorizontalBarList(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._rows: List[Tuple[str, float]] = []
+        self._rows: list[tuple[str, float]] = []
         self._value_formatter = lambda v: f"{int(v)}"
         self._bar_color = "accent"
         self._empty_message = "No data yet"
@@ -894,7 +892,7 @@ class HorizontalBarList(QWidget):
     def _legend_items(self) -> list:
         return self._legend
 
-    def set_data(self, rows: List[Tuple[str, float]],
+    def set_data(self, rows: list[tuple[str, float]],
                  value_formatter=None, bar_color: str = "accent",
                  empty_message: str = "No data yet") -> None:
         self._rows = list(rows)

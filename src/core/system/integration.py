@@ -19,11 +19,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, BinaryIO
 from urllib.parse import parse_qs, urlparse
-
 
 # ============================================================================
 # api_server - Local REST API (Qt-free).
@@ -79,8 +79,8 @@ def load_or_create_token(path: Path) -> str:
     return token
 
 
-def public_item(item_id: str, item: dict) -> Dict[str, Any]:
-    out: Dict[str, Any] = {"id": item_id}
+def public_item(item_id: str, item: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": item_id}
     for key in _PUBLIC_ITEM_KEYS:
         if key in item and isinstance(item[key], (str, int, float, bool, type(None))):
             out[key] = item[key]
@@ -109,7 +109,7 @@ def _host_only(value: str) -> str:
 MAX_HEADER_CHARS = 8192
 
 
-def clean_request_headers(raw: Any) -> Dict[str, str]:
+def clean_request_headers(raw: Any) -> dict[str, str]:
     """The request details a browser may pass along with a link: ``referer``, ``user_agent``, ``cookie``.
 
     Anything else is ignored, and a value with a line break (header injection) or that is too long is refused."""
@@ -117,7 +117,7 @@ def clean_request_headers(raw: Any) -> Dict[str, str]:
         return {}
     if not isinstance(raw, dict):
         raise ApiError(400, '"headers" must be an object')
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     for key in ("referer", "user_agent", "cookie"):
         value = raw.get(key)
         if value in (None, ""):
@@ -133,7 +133,7 @@ _STARTUP_PARTS = ("start menu", "programs", "startup")
 _SENSITIVE_PARTS = (".ssh", ".gnupg", ".aws", "autostart", "launchagents", "launchdaemons")
 
 
-def resolve_folder(folder: Optional[str], base: str = "") -> str:
+def resolve_folder(folder: str | None, base: str = "") -> str:
     """A save folder from a client, as an absolute path ('' = none given).
 
     A relative one is placed under ``base`` (default: the Downloads folder) and may not climb out of it with ``..``.
@@ -176,7 +176,7 @@ def _extension_seen_path() -> Path:
     return Path(APP_DATA_DIR) / "extension_seen"
 
 
-def note_extension_seen(now: Optional[float] = None) -> None:
+def note_extension_seen(now: float | None = None) -> None:
     """Remember that the browser extension talked to the app (at most once a minute; a plain file, no Qt)."""
     global _extension_noted
     now = time.time() if now is None else now
@@ -191,7 +191,7 @@ def note_extension_seen(now: Optional[float] = None) -> None:
         pass
 
 
-def extension_last_seen() -> Optional[float]:
+def extension_last_seen() -> float | None:
     """When the extension last talked to the app (seconds since 1970), or None if it never has."""
     try:
         return float(_extension_seen_path().read_text(encoding="utf-8").strip())
@@ -212,14 +212,14 @@ class ApiBackend:
     def manager(self):  # QueueManager
         raise NotImplementedError
 
-    def add_urls(self, urls: List[str], folder: Optional[str], sha256: str = "", queue: str = "",
-                 find_checksum: bool = False, mirrors: Optional[List[str]] = None,
-                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
+    def add_urls(self, urls: list[str], folder: str | None, sha256: str = "", queue: str = "",
+                 find_checksum: bool = False, mirrors: list[str] | None = None,
+                 allow_duplicates: bool = False, headers: dict | None = None) -> list[str]:
         """Queue the links; return the new item ids. ``sha256`` (one file link only) is checked after download;
         ``queue`` names the queue they join."""
         raise NotImplementedError
 
-    def last_duplicates(self) -> List[tuple]:
+    def last_duplicates(self) -> list[tuple]:
         """(url, reason) for the links the last ``add_urls`` refused as repeats."""
         return []
 
@@ -227,7 +227,7 @@ class ApiBackend:
         """The folder a relative ``folder`` from a client is placed under ('' = the Downloads folder)."""
         return ""
 
-    def history(self, query: str, limit: int) -> List[dict]:
+    def history(self, query: str, limit: int) -> list[dict]:
         return []
 
     def torrents(self):
@@ -243,7 +243,7 @@ QUEUE_ACTIONS = {"pause": "pause_all", "resume": "resume_all", "cancel": "cancel
 class ApiService:
     """Pure request -> (status, payload) logic, so it can be tested without sockets."""
 
-    def __init__(self, backend: ApiBackend, token: str, invoke: Optional[Callable] = None,
+    def __init__(self, backend: ApiBackend, token: str, invoke: Callable | None = None,
                  allowed_origins: Iterable[str] = (), allowed_hosts: Iterable[str] = (), pairing=None):
         self.backend, self.token = backend, token
         self.pairing = pairing          # core.net.pairing.PairingBook: limited tokens for phones
@@ -252,7 +252,7 @@ class ApiService:
         self.allowed_origins = set(allowed_origins)
 
     # ---- security ------------------------------------------------------------------------------------
-    def check_headers(self, headers: Dict[str, str], needs_auth: bool = True) -> str:
+    def check_headers(self, headers: dict[str, str], needs_auth: bool = True) -> str:
         """Raises ApiError, or returns "full" (the API token), "device" (a pairing token) or "none" (no auth needed)."""
         host = _host_only(headers.get("host") or "")
         if (host not in LOOPBACK_HOSTS and host not in self.allowed_hosts and "*" not in self.allowed_hosts
@@ -274,7 +274,7 @@ class ApiService:
         raise ApiError(401, "Missing or wrong API token")
 
     # ---- routing -------------------------------------------------------------------------------------
-    def handle(self, method: str, raw_path: str, headers: Dict[str, str], body: bytes = b"") -> Tuple[int, Any]:
+    def handle(self, method: str, raw_path: str, headers: dict[str, str], body: bytes = b"") -> tuple[int, Any]:
         try:
             url = urlparse(raw_path)
             path = url.path.rstrip("/") or "/"
@@ -424,13 +424,13 @@ class ApiService:
                     return {"removed": ident}
                 if action and method == "POST":
                     extra = torrent.apply_action(engine, ident, action, data)
-                    row: Dict[str, Any] = next((t for t in engine.torrents() if t["id"] == ident), {})
+                    row: dict[str, Any] = next((t for t in engine.torrents() if t["id"] == ident), {})
                     return {**torrent.public_torrent(row), **(extra or {})}
         except torrent.TorrentError as exc:
             raise ApiError(400, str(exc))
         raise ApiError(404, "Unknown route or method")
 
-    def _add_torrents(self, data: dict, sources: Optional[list] = None) -> List[dict]:
+    def _add_torrents(self, data: dict, sources: list | None = None) -> list[dict]:
         from core.downloads import torrent
         sources = sources if sources is not None else data.get("sources") if "sources" in data else (
             [data["source"]] if "source" in data else None)
@@ -467,7 +467,7 @@ class ApiService:
                 out.append({"url": source, "kind": "torrent", "status": "Rejected", "error": str(exc)})
         return out
 
-    def _add(self, mgr, data: dict) -> List[dict]:
+    def _add(self, mgr, data: dict) -> list[dict]:
         urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
         if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
             raise ApiError(400, '"urls" must be a non-empty list of links')
@@ -475,14 +475,14 @@ class ApiService:
             raise ApiError(400, f"At most {MAX_URLS} links per request")
         from core.downloads import torrent
         torrent_links = [u.strip() for u in urls if torrent.is_torrent_link(u)]
-        torrent_items: List[dict] = []
+        torrent_items: list[dict] = []
         if torrent_links:
             urls = [u for u in urls if not torrent.is_torrent_link(u)]
             if not urls:
                 return self._add_torrents(data, torrent_links)
         from core.utils import validate_url
-        good: List[str] = []
-        rejected: List[Any] = []
+        good: list[str] = []
+        rejected: list[Any] = []
         for u in urls:
             ok, checked = validate_url(u.strip())
             (good if ok else rejected).append(checked if ok else u)
@@ -636,8 +636,8 @@ class _Server(ThreadingHTTPServer):
 class ApiServer:
     def __init__(self, service: ApiService, port: int = DEFAULT_PORT, host: str = "127.0.0.1"):
         self.service, self.port, self.host = service, port, host
-        self._httpd: Optional[ThreadingHTTPServer] = None
-        self._thread: Optional[threading.Thread] = None
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
 
     @property
     def running(self) -> bool:
@@ -698,7 +698,7 @@ class ApiClient:
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
         self.client = client             # "extension" when the browser's native host is calling
 
-    def request(self, method: str, path: str, body: Optional[dict] = None) -> Any:
+    def request(self, method: str, path: str, body: dict | None = None) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self.base + "/v1" + path, data=data, method=method,
                                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
@@ -719,7 +719,7 @@ class ApiClient:
                                f"({exc})")
 
 
-def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
+def call_tool(api: ApiClient, name: str, args: dict[str, Any]) -> Any:
     from urllib.parse import quote
     if name == "add_downloads":
         return api.request("POST", "/downloads", {"urls": args.get("urls", []), **({"folder": args["folder"]} if args.get("folder") else {})})
@@ -744,7 +744,7 @@ def call_tool(api: ApiClient, name: str, args: Dict[str, Any]) -> Any:
     raise KeyError(name)
 
 
-def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
+def handle_message(msg: dict, api: ApiClient) -> dict | None:
     """One JSON-RPC message in, one response (or None for notifications) out."""
     if not isinstance(msg, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
@@ -763,7 +763,7 @@ def handle_message(msg: dict, api: ApiClient) -> Optional[dict]:
         return ok({"tools": TOOLS})
     if method == "tools/call":
         raw_params = msg.get("params")
-        params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         name, args = params.get("name"), params.get("arguments") or {}
         if name not in {t["name"] for t in TOOLS}:
             return err(-32602, f"Unknown tool: {name}")
@@ -825,7 +825,7 @@ MAX_MESSAGE = 1024 * 1024           # browsers cap host -> browser at 1 MB; we c
 HOST_NAME = "com.mdu.host"
 
 
-def read_message(stream: BinaryIO) -> Optional[dict]:
+def read_message(stream: BinaryIO) -> dict | None:
     header = stream.read(4)
     if len(header) < 4:
         return None
@@ -860,7 +860,7 @@ def _read_token() -> str:
     return token
 
 
-def _client(base: Optional[str] = None, token: Optional[str] = None):
+def _client(base: str | None = None, token: str | None = None):
     from core.system.integration import ApiClient
     if token is None:
         token = _read_token()
@@ -869,7 +869,7 @@ def _client(base: Optional[str] = None, token: Optional[str] = None):
     return ApiClient(base, token, timeout=15.0, client="extension")
 
 
-def start_command() -> List[str]:
+def start_command() -> list[str]:
     """How to start the app's headless service (no window) from the native host."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--serve"]
@@ -885,7 +885,7 @@ def start_on_demand_enabled() -> bool:
         return False
 
 
-def start_service(command: Optional[List[str]] = None) -> bool:
+def start_service(command: list[str] | None = None) -> bool:
     """Start the headless service detached from the browser; True if the process started."""
     import subprocess
     flags: Any = 0
@@ -903,8 +903,8 @@ def start_service(command: Optional[List[str]] = None) -> bool:
         return False
 
 
-def ensure_running(api, wait: float = 20.0, starter: Optional[Callable[[], bool]] = None,
-                   enabled: Optional[bool] = None, sleep: Callable[[float], None] = time.sleep) -> bool:
+def ensure_running(api, wait: float = 20.0, starter: Callable[[], bool] | None = None,
+                   enabled: bool | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
     """True when the app answers; with the opt-in on, starts the service when it does not and waits for it."""
     try:
         api.request("GET", "/status")
@@ -933,7 +933,7 @@ def ensure_running(api, wait: float = 20.0, starter: Optional[Callable[[], bool]
     return False
 
 
-def handle(message: Dict[str, Any], api) -> Dict[str, Any]:
+def handle(message: dict[str, Any], api) -> dict[str, Any]:
     kind = message.get("type")
     try:
         if kind == "add" and not ensure_running(api):
@@ -947,7 +947,7 @@ def handle(message: Dict[str, Any], api) -> Dict[str, Any]:
             urls = message.get("urls")
             if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
                 return {"ok": False, "error": "urls must be a non-empty list"}
-            body: Dict[str, Any] = {"urls": urls}
+            body: dict[str, Any] = {"urls": urls}
             if isinstance(message.get("folder"), str) and message["folder"]:
                 body["folder"] = message["folder"]
             if isinstance(message.get("headers"), dict) and message["headers"]:
@@ -1014,7 +1014,7 @@ _MAC_HOST_DIRS = {
 }
 
 
-def host_manifest_dirs(platform: Optional[str] = None, home: Optional[Path] = None) -> Dict[str, Path]:
+def host_manifest_dirs(platform: str | None = None, home: Path | None = None) -> dict[str, Path]:
     """Where each browser looks for native-messaging manifests on macOS and Linux (Windows uses the registry: empty)."""
     platform = sys.platform if platform is None else platform
     if platform == "darwin":
@@ -1042,10 +1042,10 @@ def extension_id(manifest_key_b64: str) -> str:
     return "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
-def chromium_extension_ids() -> List[str]:
+def chromium_extension_ids() -> list[str]:
     """Every Chromium extension id the host may serve: the one derived from the manifest key (an unpacked copy),
     plus any listed one per line in ``extension/store_ids.txt`` (a Web Store build, which has no key)."""
-    ids: List[str] = []
+    ids: list[str] = []
     folder = extension_dir()
     try:
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
@@ -1070,7 +1070,7 @@ def chromium_extension_id() -> str:
     return ids[0]
 
 
-def host_command() -> List[str]:
+def host_command() -> list[str]:
     """How the browser should start the host."""
     if getattr(sys, "frozen", False):
         return [sys.executable, "--native-host"]
@@ -1081,7 +1081,7 @@ def host_command() -> List[str]:
     return [str(exe), str(main_py), "--native-host"]
 
 
-def launcher_text(windows: Optional[bool] = None) -> str:
+def launcher_text(windows: bool | None = None) -> str:
     cmd = host_command()
     if sys.platform == "win32" if windows is None else windows:
         return "@echo off\r\n" + " ".join(f'"{c}"' for c in cmd) + "\r\n"
@@ -1118,7 +1118,7 @@ def _launcher_ok(manifest_path: str) -> bool:
     return False
 
 
-def host_status(reg=None, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, bool]:
+def host_status(reg=None, dirs: dict[str, Path] | None = None) -> dict[str, bool]:
     """``{browser: True}`` for each browser whose native-host entry exists and points at a launcher that still
     starts this copy of the app (it breaks when the app is moved or reinstalled elsewhere)."""
     if reg is None:
@@ -1131,8 +1131,8 @@ def host_status(reg=None, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, b
     return {browser: _launcher_ok(reg.get(key + "\\" + HOST_NAME, "")) for browser, key in CHROMIUM_KEYS.items()}
 
 
-def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
-    base: Dict[str, Any] = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
+def host_manifest(launcher: Path, chromium: bool, ext_id="") -> dict:
+    base: dict[str, Any] = {"name": HOST_NAME, "description": "Media Downloader Ultra browser integration",
             "path": str(launcher), "type": "stdio"}
     if chromium:
         ids = [ext_id] if isinstance(ext_id, str) else list(ext_id)
@@ -1142,14 +1142,14 @@ def host_manifest(launcher: Path, chromium: bool, ext_id="") -> Dict:
     return base
 
 
-def install(data_dir: Path, dirs: Optional[Dict[str, Path]] = None) -> Dict[str, str]:
+def install(data_dir: Path, dirs: dict[str, Path] | None = None) -> dict[str, str]:
     """Write the manifests and the registry entries (Windows) or per-browser manifest files (macOS, Linux).
     Returns {browser: manifest path}."""
     data_dir = Path(data_dir)
     launcher = write_launcher(data_dir / "native_host")
     ext_ids = chromium_extension_ids()
-    written: Dict[str, str] = {}
-    errors: List[str] = []
+    written: dict[str, str] = {}
+    errors: list[str] = []
     for browser in CHROMIUM_KEYS:               # one browser failing must not stop the others
         firefox = browser == "Firefox"
         if not firefox and not ext_ids:
@@ -1178,7 +1178,7 @@ def install(data_dir: Path, dirs: Optional[Dict[str, Path]] = None) -> Dict[str,
     return written
 
 
-def uninstall(data_dir: Optional[Path] = None, dirs: Optional[Dict[str, Path]] = None) -> None:
+def uninstall(data_dir: Path | None = None, dirs: dict[str, Path] | None = None) -> None:
     """Remove the registry entries / browser manifest files and, when ``data_dir`` is given, the manifests and launcher written there."""
     if sys.platform != "win32":
         for folder in (host_manifest_dirs() if dirs is None else dirs).values():
@@ -1239,7 +1239,7 @@ def _non_negative_float(text: str) -> float:
 
 
 def find_profile(profile_id: str, name: str, custom_profiles: list,
-                 builtin_profiles: dict) -> Tuple[Optional[dict], str]:
+                 builtin_profiles: dict) -> tuple[dict | None, str]:
     """Resolve --profile-id / --profile (the id wins).
 
     Returns (profile, warning). `warning` is non-empty when a profile was
@@ -1370,7 +1370,7 @@ def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
     seed_for = max(0, args.seed_minutes) * 60
     seed_until_ratio = max(0.0, args.seed_ratio)
     started = time.monotonic()
-    finished_at: Dict[str, float] = {}
+    finished_at: dict[str, float] = {}
     done_states = {"Seeding", "Completed"}
     code = EXIT_FAILED if failed else EXIT_OK
     try:
@@ -1460,10 +1460,10 @@ def cli_main(argv: list) -> int:
             print("mdu: --sha256 needs 64 hexadecimal digits and exactly one URL", file=sys.stderr)
             return 2
 
-    from core.base import (BUILTIN_DOWNLOAD_PROFILES, configure_logging, load_download_profiles)
-    from core.net.metalink import MetalinkError, is_metalink_url
+    from core.base import BUILTIN_DOWNLOAD_PROFILES, configure_logging, load_download_profiles
     from core.downloads.queue_manager import HeadlessCore, build_download_job, build_metalink_jobs
     from core.downloads.services import DIRECT_KIND
+    from core.net.metalink import MetalinkError, is_metalink_url
     if args.dry_run:                          # nothing is started for a dry run
         # Still read the saved settings and look the profile up, so a mistyped --profile is reported
         # (and the settings that would apply are validated) without starting a queue or touching disk.
@@ -1612,8 +1612,8 @@ def serve_main(argv: list) -> int:
     if instance_lock is None:
         print("mdu: another headless server is already running with this data folder", file=sys.stderr)
         return 3
-    from core.downloads.queue_manager import HeadlessCore
     from core.downloads import services as library
+    from core.downloads.queue_manager import HeadlessCore
     configure_logging()
     core = HeadlessCore()
 
@@ -1675,7 +1675,7 @@ if __name__ == "__main__":
     _src = str(Path(__file__).resolve().parent.parent.parent)         # so `core.*` imports resolve when run as a script
     if _src not in sys.path:
         sys.path.insert(0, _src)
-    from core.system import integration as _module                    # one copy of the classes, not a second one as __main__
+    from core.system import integration as _module  # one copy of the classes, not a second one as __main__
     if _command == "mcp":
         sys.exit(_module.mcp_main())
     if _command == "native-host":

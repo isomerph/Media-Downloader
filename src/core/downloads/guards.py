@@ -7,11 +7,10 @@
 from __future__ import annotations
 
 import functools
-
 import os
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 GB = 1024 ** 3
@@ -62,7 +61,7 @@ def normalize_url(url: str) -> str:
 
 
 # -- disk space ------------------------------------------------------------------------------------------------
-def free_bytes(folder) -> Optional[int]:
+def free_bytes(folder) -> int | None:
     """Free space on the drive that holds ``folder``; None when unknown (including an empty folder, which would
     otherwise mean the app's own working directory, maybe a different drive)."""
     if not folder:
@@ -96,7 +95,7 @@ def human(n: float) -> str:
     return f"{n:.1f} TB"
 
 
-def space_problem(folder, needed: Optional[int], reserve: int) -> str:
+def space_problem(folder, needed: int | None, reserve: int) -> str:
     """"" when the download fits (or the space is unknown), otherwise a readable reason."""
     free = free_bytes(folder)
     if free is None:
@@ -109,9 +108,9 @@ def space_problem(folder, needed: Optional[int], reserve: int) -> str:
 
 
 # -- duplicates ------------------------------------------------------------------------------------------------
-def _queue_index(queue_items: Optional[Dict[str, dict]], ignore_id: str = "") -> Dict[str, str]:
+def _queue_index(queue_items: dict[str, dict] | None, ignore_id: str = "") -> dict[str, str]:
     """normalized address -> reason, for the queue items that count (a canceled or failed one does not)."""
-    index: Dict[str, str] = {}
+    index: dict[str, str] = {}
     for item_id, item in (queue_items or {}).items():
         if item_id == ignore_id or item.get("status") in ("Canceled", "Failed"):
             continue
@@ -132,8 +131,8 @@ def _history_reason(entries: Iterable[dict], key: str) -> str:
     return ""
 
 
-def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: Optional[Dict[str, dict]] = None,
-                   history: Optional[Iterable[dict]] = None, ignore_id: str = "") -> str:
+def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: dict[str, dict] | None = None,
+                   history: Iterable[dict] | None = None, ignore_id: str = "") -> str:
     """"" for a new download, else why it looks like a repeat: 'In the queue', 'Already downloaded' or
     'A file with this name exists'."""
     key = normalize_url(url)
@@ -147,13 +146,13 @@ def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: 
     return ""
 
 
-def duplicates_in(urls: List[str], folder: str, queue_items: dict, history: List[dict]) -> Dict[str, str]:
+def duplicates_in(urls: list[str], folder: str, queue_items: dict, history: list[dict]) -> dict[str, str]:
     """url -> reason for every address in ``urls`` that is a repeat (also within the list itself).
     The queue and the history are indexed once, so a long list costs one pass over each, not one per address."""
-    out: Dict[str, str] = {}
+    out: dict[str, str] = {}
     seen = set()
     queue = _queue_index(queue_items)
-    by_url: Dict[str, List[dict]] = {}
+    by_url: dict[str, list[dict]] = {}
     for entry in history:
         if entry.get("status") == "Completed":
             by_url.setdefault(normalize_url(entry.get("url", "")), []).append(entry)

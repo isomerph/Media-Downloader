@@ -3,6 +3,8 @@
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
 import os
+from pathlib import Path
+
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
@@ -10,12 +12,11 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
 )
-from pathlib import Path
-from typing import Dict, List, Optional
+
 from core.base import (
     PRIORITY_LEVELS,
-    tr,
     UNDO_BAR_HIDE_MS,
+    tr,
 )
 from core.utils import (
     categorize_error,
@@ -64,7 +65,7 @@ class QueueStateMixin:
     # Undo
     # ------------------------------------------------------------------
 
-    def _remove_items_with_undo(self, item_ids: List[str], label: str) -> None:
+    def _remove_items_with_undo(self, item_ids: list[str], label: str) -> None:
         records = []
         removable_ids = []
         kept_active = 0
@@ -182,7 +183,7 @@ class QueueStateMixin:
             self._apply_filter_to_group_header(group_id)
         self._refresh_content_state()
 
-    def _apply_filter_to_row(self, item_id: str, query: Optional[str] = None) -> None:
+    def _apply_filter_to_row(self, item_id: str, query: str | None = None) -> None:
         if query is None:
             query = self.filter_edit.text().strip().lower()
         row = self._tree_items.get(item_id)
@@ -217,7 +218,7 @@ class QueueStateMixin:
                         return
         row.setHidden(query not in haystack)
 
-    def _apply_filter_to_card(self, item_id: str, query: Optional[str] = None) -> None:
+    def _apply_filter_to_card(self, item_id: str, query: str | None = None) -> None:
         if query is None:
             query = self.filter_edit.text().strip().lower()
         card = self._cards.get(item_id)
@@ -238,7 +239,7 @@ class QueueStateMixin:
                 matched = True
         card.setVisible(matched)
 
-    def _apply_filter_to_group_header(self, group_id: str, query: Optional[str] = None) -> None:
+    def _apply_filter_to_group_header(self, group_id: str, query: str | None = None) -> None:
         if query is None:
             query = self.filter_edit.text().strip().lower()
         header = self._group_headers.get(group_id)
@@ -291,7 +292,7 @@ class QueueStateMixin:
         else:
             self._show_item_menu(key, global_pos)
 
-    def _bulk_item_ids(self) -> List[str]:
+    def _bulk_item_ids(self) -> list[str]:
         """Selected download rows (group header rows are skipped)."""
         ids = []
         for row in self.tree.selectedItems():
@@ -301,7 +302,7 @@ class QueueStateMixin:
                 ids.append(key)
         return ids
 
-    def _bulk_buckets(self, ids: List[str]) -> Dict[str, List[str]]:
+    def _bulk_buckets(self, ids: list[str]) -> dict[str, list[str]]:
         buckets = {"queued": [], "active": [], "paused": [], "failed": [],
                    "done": [], "canceled": []}
         for item_id in ids:
@@ -323,7 +324,7 @@ class QueueStateMixin:
                 buckets["canceled"].append(item_id)
         return buckets
 
-    def _show_bulk_menu(self, ids: List[str], global_pos: QPoint) -> None:
+    def _show_bulk_menu(self, ids: list[str], global_pos: QPoint) -> None:
         b = self._bulk_buckets(ids)
         menu = QMenu(self)
         menu.addAction(
@@ -375,11 +376,11 @@ class QueueStateMixin:
         )
         menu.exec(global_pos)
 
-    def _bulk_set_priority(self, ids: List[str], level: str) -> None:
+    def _bulk_set_priority(self, ids: list[str], level: str) -> None:
         for item_id in ids:
             self.manager.set_item_priority(item_id, level)
 
-    def _bulk_retry(self, ids: List[str]) -> None:
+    def _bulk_retry(self, ids: list[str]) -> None:
         for item_id in list(ids):
             self.manager.retry_item(item_id)
 
@@ -514,8 +515,8 @@ class QueueStateMixin:
 
     def _edit_properties(self, item_id: str) -> None:
         """Address, referer, speed limit, connections and login for one download; saving restarts it."""
-        from ui.dialogs.logins import DownloadPropertiesDialog
         from core.net import logins as login_store
+        from ui.dialogs.logins import DownloadPropertiesDialog
         item = self.manager.get_item(item_id)
         if item is None:
             return
@@ -621,7 +622,7 @@ class QueueStateMixin:
                     lambda p=profile: self._retry_with(item_id, "cookies", p),
                 )
 
-    def _retry_with(self, item_id: str, kind: str, cookie_profile: Optional[dict] = None):
+    def _retry_with(self, item_id: str, kind: str, cookie_profile: dict | None = None):
         item = self.manager.get_item(item_id)
         if not item:
             return None

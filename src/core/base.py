@@ -3,24 +3,25 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 from __future__ import annotations
+
 import json
-from contextlib import contextmanager
-import sqlite3
 import logging
 import math
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any
 from urllib.parse import urlparse
-
 
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.
@@ -356,7 +357,7 @@ def mark_session_clean() -> None:
         logger.warning(f"Could not remove crash-recovery sentinel: {e}")
 
 
-def session_crashed_last_time() -> Optional[float]:
+def session_crashed_last_time() -> float | None:
     """Return the previous session's crash timestamp, or None if the
     previous session ended cleanly (or this is the first run)."""
     try:
@@ -654,24 +655,24 @@ def _coerce_bool(value: Any, fallback: bool) -> bool:
     return fallback
 
 
-def _field_fallback(base: Optional[dict], key: str, builtin_default: Any) -> Any:
+def _field_fallback(base: dict | None, key: str, builtin_default: Any) -> Any:
     if base is not None and key in base:
         return base[key]
     return builtin_default
 
 
-def _raw_or_fallback(raw: dict, base: Optional[dict], key: str, builtin_default: Any) -> Any:
+def _raw_or_fallback(raw: dict, base: dict | None, key: str, builtin_default: Any) -> Any:
     if key in raw:
         return raw[key]
     return _field_fallback(base, key, builtin_default)
 
 
-def _bool_field(raw: dict, base: Optional[dict], key: str, default: bool) -> bool:
+def _bool_field(raw: dict, base: dict | None, key: str, default: bool) -> bool:
     fallback = _field_fallback(base, key, default)
     return _coerce_bool(_raw_or_fallback(raw, base, key, default), fallback)
 
 
-def _str_field(raw: dict, base: Optional[dict], key: str, default: str, *,
+def _str_field(raw: dict, base: dict | None, key: str, default: str, *,
                allow_empty: bool = False) -> str:
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
@@ -680,12 +681,12 @@ def _str_field(raw: dict, base: Optional[dict], key: str, default: str, *,
     return fallback
 
 
-def _enum_field(raw: dict, base: Optional[dict], key: str, options, default: str) -> str:
+def _enum_field(raw: dict, base: dict | None, key: str, options, default: str) -> str:
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
     return value if value in options else fallback
 
-def _clip_time_field(raw: dict, base: Optional[dict], key: str, default: str) -> str:
+def _clip_time_field(raw: dict, base: dict | None, key: str, default: str) -> str:
     """M14: validate a stored clip-time string. Blank is always valid
     (means "no bound on this side"); anything else must parse via
     core.utils.parse_clip_time. Invalid values fall back to the previous
@@ -714,8 +715,8 @@ def _valid_hotkey(text: str) -> bool:
     return bool(re.fullmatch(r"[a-z0-9]|f([1-9]|1[0-2])", parts[-1]))
 
 
-def _int_field(raw: dict, base: Optional[dict], key: str, default: int, *,
-               min_val: Optional[int] = None, max_val: Optional[int] = None) -> int:
+def _int_field(raw: dict, base: dict | None, key: str, default: int, *,
+               min_val: int | None = None, max_val: int | None = None) -> int:
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -750,7 +751,7 @@ def _db_path() -> Path:
 _SCHEMA_READY: set = set()         # database files whose journal mode and tables were already set up in this process
 
 
-def _init_connection(conn: "sqlite3.Connection", write: bool, ready: bool = False) -> None:
+def _init_connection(conn: sqlite3.Connection, write: bool, ready: bool = False) -> None:
     if ready:
         conn.execute("PRAGMA synchronous=NORMAL")
         if write:
@@ -780,7 +781,7 @@ def _restrict_db_files(path: Path) -> None:
             pass
 
 
-def open_db(write: bool = False) -> "sqlite3.Connection":
+def open_db(write: bool = False) -> sqlite3.Connection:
     """A short-lived connection in autocommit mode: WAL, a busy timeout, the schema ensured.
 
     ``write=True`` takes the write lock up front (BEGIN IMMEDIATE) so concurrent writers queue behind the busy
@@ -790,7 +791,7 @@ def open_db(write: bool = False) -> "sqlite3.Connection":
     """
     path = _db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    last: Optional[Exception] = None
+    last: Exception | None = None
     for attempt in range(60):
         conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
         try:
@@ -873,8 +874,8 @@ def rebuild_database() -> dict:
     path = _db_path()
     if not path.exists():
         return {"ok": True, "kept_history": 0, "kept_settings": 0, "backup": "", "detail": "Nothing to rebuild"}
-    history_rows: List[Any] = []
-    kv_rows: List[Any] = []
+    history_rows: list[Any] = []
+    kv_rows: list[Any] = []
     try:
         old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
         try:
@@ -919,12 +920,12 @@ def _finish_legacy_moves(moves: list) -> None:
             pass
 
 
-def _import_legacy_json(conn, json_path: Path, key: str, moves: Optional[list] = None) -> Any:
+def _import_legacy_json(conn, json_path: Path, key: str, moves: list | None = None) -> Any:
     """First run after the upgrade (inside a write session): read the old JSON file once, keep it as ``.migrated``."""
     if conn.execute("SELECT 1 FROM kv WHERE key=?", (key,)).fetchone():
         return None
     try:
-        with open(json_path, "r", encoding="utf-8-sig") as f:
+        with open(json_path, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         data = None
@@ -1003,7 +1004,7 @@ def _history_row(entry: dict) -> tuple:
             str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
 
 
-def _import_history_legacy(conn, moves: Optional[list] = None) -> None:
+def _import_history_legacy(conn, moves: list | None = None) -> None:
     legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported", moves)
     if isinstance(legacy, list):
         conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
@@ -1064,7 +1065,7 @@ def append_history(entry: dict) -> bool:
 
 def load_ignored_urls() -> list:
     try:
-        with open(IGNORED_URLS_PATH, "r", encoding="utf-8-sig") as f:
+        with open(IGNORED_URLS_PATH, encoding="utf-8-sig") as f:
             data = json.load(f)
         return [u for u in data if isinstance(u, str)] if isinstance(data, list) else []
     except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -1077,7 +1078,7 @@ def save_ignored_urls(urls: list) -> bool:
 
 def load_url_rules() -> dict:
     try:
-        with open(URL_RULES_PATH, "r", encoding="utf-8-sig") as file:
+        with open(URL_RULES_PATH, encoding="utf-8-sig") as file:
             data = json.load(file)
         if not isinstance(data, dict):
             return {"allowlist": [], "blocklist": []}
@@ -1107,7 +1108,7 @@ _unsafe_option_warned: set = set()
 
 
 def _json_safe_options(options: dict, item_title: str = "", item_id: str = "") -> dict:
-    safe: Dict[str, Any] = {}
+    safe: dict[str, Any] = {}
     for key, value in options.items():
         if key == "download_ranges":
             try:
@@ -1226,7 +1227,7 @@ def _scrub_download_settings(settings: Any) -> dict:
 
 def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
     skipped_private = 0
-    state: Dict[str, Any] = {
+    state: dict[str, Any] = {
         "schema_version": QUEUE_STATE_SCHEMA_VERSION,
         "timestamp": time.time(),
         "items": {},
@@ -1366,7 +1367,7 @@ def _store_queue_state(state: dict) -> bool:
         return False
 
 
-def load_queue_state() -> Optional[dict]:
+def load_queue_state() -> dict | None:
     try:
         if not _flag_set("queue_state_imported"):
             moves: list = []
@@ -1397,7 +1398,7 @@ def clear_queue_state() -> None:
 # Cookie profiles
 # ======================================================================
 
-def normalize_cookie_profile(profile: Any) -> Optional[dict]:
+def normalize_cookie_profile(profile: Any) -> dict | None:
     if not isinstance(profile, dict):
         return None
     profile_id = profile.get("id")
@@ -1419,7 +1420,7 @@ def normalize_cookie_profile(profile: Any) -> Optional[dict]:
 
 def load_cookie_profiles() -> list:
     try:
-        with open(COOKIE_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
+        with open(COOKIE_PROFILES_PATH, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
@@ -1444,7 +1445,7 @@ def save_cookie_profiles(profiles: list) -> bool:
 # Download profiles
 # ======================================================================
 
-def normalize_download_profile(profile: Any) -> Optional[dict]:
+def normalize_download_profile(profile: Any) -> dict | None:
     if not isinstance(profile, dict):
         return None
     profile_id = profile.get("id")
@@ -1471,7 +1472,7 @@ def normalize_download_profile(profile: Any) -> Optional[dict]:
 
 def load_download_profiles() -> list:
     try:
-        with open(DOWNLOAD_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
+        with open(DOWNLOAD_PROFILES_PATH, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return []
@@ -1511,7 +1512,7 @@ def get_default_stats() -> dict:
 
 def load_stats() -> dict:
     try:
-        with open(STATS_PATH, "r", encoding="utf-8-sig") as f:
+        with open(STATS_PATH, encoding="utf-8-sig") as f:
             raw = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return get_default_stats()
@@ -1701,7 +1702,7 @@ def migrate_settings(raw: dict) -> dict:
 
 def load_settings() -> dict:
     try:
-        with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as f:
             raw = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
@@ -1710,8 +1711,8 @@ def load_settings() -> dict:
     return validate_settings(migrate_settings(raw))
 
 
-def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
-    validated: Dict[str, Any] = {}
+def validate_settings(raw: dict, base: dict | None = None) -> dict:
+    validated: dict[str, Any] = {}
     validated["schema_version"] = SETTINGS_SCHEMA_VERSION
 
     validated["folder"] = _str_field(
@@ -2342,7 +2343,7 @@ def _int(value, low: int, high: int, default: int) -> int:
         return default
 
 
-def normalize_subscription(raw) -> Optional[dict]:
+def normalize_subscription(raw) -> dict | None:
     """A clean copy of ``raw`` or None if it isn't a usable subscription
     (needs an http(s) URL). Bad field values fall back to defaults."""
     if not isinstance(raw, dict):
@@ -2382,7 +2383,7 @@ def normalize_subscription(raw) -> Optional[dict]:
     return sub
 
 
-def normalize_subscriptions(raw) -> List[dict]:
+def normalize_subscriptions(raw) -> list[dict]:
     if not isinstance(raw, list):
         return []
     out, ids = [], set()
@@ -2397,21 +2398,21 @@ def normalize_subscriptions(raw) -> List[dict]:
     return out
 
 
-def load_subscriptions() -> List[dict]:
+def load_subscriptions() -> list[dict]:
     import json
     try:
-        with open(SUBSCRIPTIONS_PATH, "r", encoding="utf-8-sig") as handle:
+        with open(SUBSCRIPTIONS_PATH, encoding="utf-8-sig") as handle:
             return normalize_subscriptions(json.load(handle))
     except (OSError, ValueError):
         return []
 
 
-def save_subscriptions(subs: List[dict]) -> bool:
+def save_subscriptions(subs: list[dict]) -> bool:
     from core.base import _atomic_write_json
     return _atomic_write_json(SUBSCRIPTIONS_PATH, normalize_subscriptions(subs))
 
 
-def is_due(sub: dict, now: Optional[float] = None) -> bool:
+def is_due(sub: dict, now: float | None = None) -> bool:
     if not sub.get("enabled", True):
         return False
     now = time.time() if now is None else now
@@ -2424,7 +2425,7 @@ def is_due(sub: dict, now: Optional[float] = None) -> bool:
     return now - last >= wait
 
 
-def _keywords(text: str) -> List[str]:
+def _keywords(text: str) -> list[str]:
     return [p.strip().lower() for p in (text or "").replace(";", ",").split(",") if p.strip()]
 
 
@@ -2445,7 +2446,7 @@ def passes_filters(sub: dict, entry: dict) -> bool:
     return True
 
 
-def apply_check(sub: dict, entries: List[dict], now: Optional[float] = None) -> Tuple[dict, List[dict]]:
+def apply_check(sub: dict, entries: list[dict], now: float | None = None) -> tuple[dict, list[dict]]:
     """Fold one feed fetch into ``sub``. ``entries`` are newest-first dicts
     with ``id``, ``url`` and optionally ``title`` / ``duration``. Returns
     ``(updated copy, newly pending entries)``; the input is not modified."""
@@ -2481,14 +2482,14 @@ def apply_check(sub: dict, entries: List[dict], now: Optional[float] = None) -> 
     return sub, added
 
 
-def record_error(sub: dict, message: str, now: Optional[float] = None) -> dict:
+def record_error(sub: dict, message: str, now: float | None = None) -> dict:
     sub = dict(sub)
     sub["last_checked"] = time.time() if now is None else now
     sub["last_error"] = (message or "Check failed")[:300]
     return sub
 
 
-def _flatten(entries, depth: int = 0) -> List[dict]:
+def _flatten(entries, depth: int = 0) -> list[dict]:
     out = []
     for entry in entries or []:
         if not isinstance(entry, dict):
@@ -2503,10 +2504,11 @@ def _flatten(entries, depth: int = 0) -> List[dict]:
     return out
 
 
-def fetch_feed(url: str, cookie_opts: Optional[dict] = None, limit: int = FETCH_LIMIT) -> dict:
+def fetch_feed(url: str, cookie_opts: dict | None = None, limit: int = FETCH_LIMIT) -> dict:
     """Fetch the newest entries of a channel / playlist (network).
     Returns ``{"title": str, "entries": [...]}`` or raises on failure."""
     import yt_dlp
+
     from core.utils import QuietLogger, resolve_entry_url, resolve_optional_ydl_extras
     opts = {
         "quiet": True, "no_warnings": True, "logger": QuietLogger(),
@@ -2526,9 +2528,9 @@ def fetch_feed(url: str, cookie_opts: Optional[dict] = None, limit: int = FETCH_
     return {"title": info.get("title") or "", "entries": entries}
 
 
-def check_subscription(sub: dict, cookie_opts: Optional[dict] = None,
-                       fetch: Optional[Callable] = None,
-                       now: Optional[float] = None) -> Tuple[dict, List[dict]]:
+def check_subscription(sub: dict, cookie_opts: dict | None = None,
+                       fetch: Callable | None = None,
+                       now: float | None = None) -> tuple[dict, list[dict]]:
     """Fetch and fold in one subscription. Never raises: a failed fetch
     comes back as the subscription with ``last_error`` set and no new items.
     ``fetch`` is injectable for tests."""
@@ -2548,7 +2550,7 @@ _USER_KEYS = ("name", "url", "enabled", "interval_hours", "mode", "include", "ex
               "min_minutes", "max_minutes", "backfill")
 
 
-def merge_user_edits(current: List[dict], edited: List[dict]) -> List[dict]:
+def merge_user_edits(current: list[dict], edited: list[dict]) -> list[dict]:
     """Combine the list the user edited in the dialog with the live list.
 
     Checks run in the background while the dialog is open, so the live list
@@ -2593,7 +2595,7 @@ def load_site_profiles() -> dict:
     yields {} rather than raising, so a hand-edited or truncated file
     can't prevent the app from starting."""
     try:
-        with open(SITE_PROFILES_PATH, "r", encoding="utf-8-sig") as f:
+        with open(SITE_PROFILES_PATH, encoding="utf-8-sig") as f:
             data = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {}
@@ -2622,7 +2624,7 @@ def save_site_profiles(profiles: dict) -> bool:
     return _atomic_write_json(SITE_PROFILES_PATH, clean)
 
 
-def _resolve_profile(profile_id: str) -> Optional[dict]:
+def _resolve_profile(profile_id: str) -> dict | None:
     """Return the profile dict for a stored id, or None."""
     if not profile_id:
         return None
@@ -2634,7 +2636,7 @@ def _resolve_profile(profile_id: str) -> Optional[dict]:
     )
 
 
-def site_profile_for_url(url: str) -> Optional[dict]:
+def site_profile_for_url(url: str) -> dict | None:
     """Return the site profile that applies to `url`, or None.
 
     Match order:
@@ -2664,7 +2666,7 @@ def site_profile_for_url(url: str) -> Optional[dict]:
     return None
 
 
-def set_site_profile(url_or_host: str, profile_id: Optional[str]) -> bool:
+def set_site_profile(url_or_host: str, profile_id: str | None) -> bool:
     """Set (or clear, when profile_id is falsy) the default profile for
     the host of `url_or_host`."""
     host = _normalize_host(url_or_host) or (url_or_host or "").strip().lower()
@@ -2677,177 +2679,173 @@ def set_site_profile(url_or_host: str, profile_id: Optional[str]) -> bool:
         profiles.pop(host, None)
     return save_site_profiles(profiles)
 
-from core.theme.design_tokens import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    SPACE,
-    RADIUS,
-    QSS_PILL,
-    FONT_PT,
-    TYPE_SCALE,
-    ELEVATION,
-    MOTION_MS,
-    MOTION_EASING,
-    STATE_OPACITY,
-    motion_ms,
-    elevation,
-    with_alpha,
-)
-
-from core.downloads.bandwidth_schedule import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    _HHMM_RE,
-    is_hhmm,
-    _parse_hhmm,
-    _DAY_NAMES,
-    parse_days,
-    format_days,
-    _time_in_range,
-    current_schedule,
-    per_site_request_delay,
-    per_site_limit,
-)
-
-from core.theme.dynamic_color import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    DEFAULT_SEED,
-    SEED_PRESETS,
-    VARIANTS,
-    CONTRASTS,
-    _HEX,
-    DynamicColorUnavailable,
-    normalize_hex,
-    available,
-    _scheme_class,
-    _hex,
-    _mix,
-    _ROLE_MAP,
-    _one,
-    build_palettes,
-    _cached,
-    overlay,
-    windows_accent,
-    _read_hkcu_dword,
-    wallpaper_path,
-    _read_hkcu_string,
-    seed_from_pixels,
-    _bucket_saturation,
-    contrast_ratio,
-)
-
-from core.constants import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    COOKIE_SOURCE_OPTIONS,
-    MIN_ARIA2C_CONNECTIONS,
-    MAX_ARIA2C_CONNECTIONS,
-    DEFAULT_ARIA2C_CONNECTIONS,
-    DEFAULT_MAX_CONCURRENT_DOWNLOADS,
-    MIN_CONCURRENT_DOWNLOADS,
-    MAX_CONCURRENT_DOWNLOADS_CAP,
+from core.constants import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     _SOURCE_ROOT,
-    _bundle_root,
-    APP_ICON_PATH,
-    _resolve_app_data_dir,
-    APP_DATA_DIR,
-    _is_portable,
-    IS_PORTABLE,
-    CONFIG_PATH,
-    API_TOKEN_PATH,
-    CONFIG_BACKUP_PATH,
-    HISTORY_PATH,
-    QUEUE_STATE_PATH,
-    STATS_PATH,
-    LOG_PATH,
-    COOKIE_PROFILES_PATH,
-    DOWNLOAD_PROFILES_PATH,
-    SITE_PROFILES_PATH,
-    IGNORED_URLS_PATH,
-    SUBSCRIPTIONS_PATH,
-    URL_RULES_PATH,
-    DEFAULT_STALL_TIMEOUT_SECONDS,
-    DEFAULT_BANDWIDTH_SCHEDULES,
-    DEFAULT_PER_SITE_SPEED_LIMITS,
-    COMPLETION_ACTIONS,
-    DEFAULT_COMPLETION_ACTION,
-    DEFAULT_COMPLETION_ACTION_DELAY_SECONDS,
-    WEBHOOK_EVENTS,
-    DEFAULT_WEBHOOK_EVENTS,
-    MIN_YTDLP_VERSION,
-    MIN_FFMPEG_MAJOR_VERSION,
-    DEFAULT_DOWNLOAD_ARCHIVE_PATH,
-    QUEUE_STATE_SCHEMA_VERSION,
-    COOKIE_PROFILES_SCHEMA_VERSION,
-    DOWNLOAD_PROFILES_SCHEMA_VERSION,
-    PRIVATE_DOWNLOAD_DIR_NAME,
-    BROWSER_LOGIN_COOKIES_DIR,
-    SAFE_TO_OPEN_EXTENSIONS,
-    BROWSER_LOGIN_QUICK_SITES,
-    COOKIE_PROFILE_SOURCE_OPTIONS,
-    COOKIE_PROFILE_FILE_OPTION,
-    COOKIE_PROFILE_BROWSER_MAP,
-    APP_NAME,
-    __version__,
-    SETTINGS_SCHEMA_VERSION,
-    APP_UPDATE_REPO,
-    PLACEHOLDER_APP_UPDATE_REPOS,
-    app_update_repo_is_placeholder,
-    APP_UPDATE_CHANNELS,
-    APP_UPDATE_CHECK_INTERVAL_SECONDS,
-    VIDEO_QUALITY_PRESETS,
-    AUDIO_FORMAT_OPTIONS,
-    AUDIO_FORMAT_CODEC,
-    VCODEC_LABELS,
-    VCODEC_SELECTOR_PREFIX,
     ACODEC_LABELS,
     ACODEC_SELECTOR_PREFIX,
-    AUDIO_FORMATS_WITH_BITRATE,
-    AUDIO_FORMAT_FAMILY,
+    API_TOKEN_PATH,
+    APP_DATA_DIR,
+    APP_ICON_PATH,
+    APP_NAME,
+    APP_UPDATE_CHANNELS,
+    APP_UPDATE_CHECK_INTERVAL_SECONDS,
+    APP_UPDATE_REPO,
     AUDIO_BITRATES,
-    MP3_QUALITIES,
-    CONTAINER_OPTIONS,
-    URL_SCAN_DEBOUNCE_MS,
-    MAX_PLAYLIST_ENTRIES_TO_QUEUE,
-    URL_CACHE_TTL_SECONDS,
-    PLAYLIST_DRY_RUN_THRESHOLD,
-    FILENAME_TEMPLATES,
+    AUDIO_FORMAT_CODEC,
+    AUDIO_FORMAT_FAMILY,
+    AUDIO_FORMAT_OPTIONS,
+    AUDIO_FORMATS_WITH_BITRATE,
     AUX_SUBFOLDERS,
-    FILENAME_FORMAT_OPTIONS,
-    SPEED_LIMIT_OPTIONS,
-    SPEED_LIMIT_MAP,
-    QUALITY_PRESETS,
+    BROWSER_LOGIN_COOKIES_DIR,
+    BROWSER_LOGIN_QUICK_SITES,
     BUILTIN_DOWNLOAD_PROFILES,
-    QUALITY_PRESET_MAP,
-    LEGACY_QUALITY_PRESET_ALIASES,
-    normalize_quality_preset,
-    FOLDER_STRUCTURE_OPTIONS,
-    VERIFY_SCOPE_OPTIONS,
-    VIRUS_SCAN_OPTIONS,
+    COMMON_LANGUAGES,
+    COMPLETION_ACTIONS,
+    CONFIG_BACKUP_PATH,
+    CONFIG_PATH,
+    CONTAINER_OPTIONS,
     CONTENT_CATEGORIES,
+    COOKIE_PROFILE_BROWSER_MAP,
+    COOKIE_PROFILE_FILE_OPTION,
+    COOKIE_PROFILE_SOURCE_OPTIONS,
+    COOKIE_PROFILES_PATH,
+    COOKIE_PROFILES_SCHEMA_VERSION,
+    COOKIE_SOURCE_OPTIONS,
+    DEFAULT_ARIA2C_CONNECTIONS,
+    DEFAULT_BANDWIDTH_SCHEDULES,
     DEFAULT_CATEGORY_FOLDERS,
-    SUBTITLE_FORMAT_OPTIONS,
+    DEFAULT_COMPLETION_ACTION,
+    DEFAULT_COMPLETION_ACTION_DELAY_SECONDS,
+    DEFAULT_DOWNLOAD_ARCHIVE_PATH,
+    DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+    DEFAULT_PER_SITE_SPEED_LIMITS,
+    DEFAULT_STALL_TIMEOUT_SECONDS,
+    DEFAULT_WEBHOOK_EVENTS,
+    DOWNLOAD_PROFILES_PATH,
+    DOWNLOAD_PROFILES_SCHEMA_VERSION,
+    ERROR_CATEGORIES,
+    FILENAME_FORMAT_OPTIONS,
+    FILENAME_TEMPLATES,
+    FOLDER_STRUCTURE_OPTIONS,
+    HISTORY_PATH,
+    HISTORY_SEARCH_DEBOUNCE_MS,
+    IGNORED_URLS_PATH,
+    IS_PORTABLE,
+    LANGUAGE_NAMES,
+    LEGACY_QUALITY_PRESET_ALIASES,
+    LOG_PATH,
+    MAX_ARIA2C_CONNECTIONS,
+    MAX_CONCURRENT_DOWNLOADS_CAP,
+    MAX_PLAYLIST_ENTRIES_TO_QUEUE,
+    MIN_ARIA2C_CONNECTIONS,
+    MIN_CONCURRENT_DOWNLOADS,
+    MIN_FFMPEG_MAJOR_VERSION,
+    MIN_FREE_DISK_BYTES,
+    MIN_YTDLP_VERSION,
+    MP3_QUALITIES,
+    PLACEHOLDER_APP_UPDATE_REPOS,
+    PLAYLIST_DRY_RUN_THRESHOLD,
     PRIORITY_LEVELS,
     PRIORITY_RANK,
+    PRIVATE_DOWNLOAD_DIR_NAME,
+    QUALITY_PRESET_MAP,
+    QUALITY_PRESETS,
+    QUEUE_FILTER_DEBOUNCE_MS,
+    QUEUE_STATE_PATH,
+    QUEUE_STATE_SCHEMA_VERSION,
     RETRY_BACKOFF_BASE_SECONDS,
     RETRY_BACKOFF_MAX_SECONDS,
     RETRY_CATEGORY_KEYS,
     RETRY_POLICY_KEYS,
-    QUEUE_FILTER_DEBOUNCE_MS,
-    HISTORY_SEARCH_DEBOUNCE_MS,
-    MIN_FREE_DISK_BYTES,
+    SAFE_TO_OPEN_EXTENSIONS,
+    SETTINGS_SCHEMA_VERSION,
+    SITE_PROFILES_PATH,
+    SPEED_LIMIT_MAP,
+    SPEED_LIMIT_OPTIONS,
+    SPONSORBLOCK_PRESET_MAP,
+    SPONSORBLOCK_PRESETS,
+    STATS_PATH,
+    SUBSCRIPTIONS_PATH,
+    SUBTITLE_DELIVERY_MODES,
+    SUBTITLE_FORMAT_OPTIONS,
+    THEMES,
+    THUMBNAIL_FORMAT_OPTIONS,
+    TRANSIENT_ERROR_TYPES,
+    UNDO_BAR_HIDE_MS,
+    URL_CACHE_TTL_SECONDS,
+    URL_RULES_PATH,
+    URL_SCAN_DEBOUNCE_MS,
+    VALID_QUEUE_STATUSES,
+    VCODEC_LABELS,
+    VCODEC_SELECTOR_PREFIX,
+    VERIFY_SCOPE_OPTIONS,
+    VIDEO_QUALITY_PRESETS,
+    VIRUS_SCAN_OPTIONS,
     WATCH_FOLDER_POLL_MS,
     WATCH_FOLDER_URL_RE,
-    UNDO_BAR_HIDE_MS,
-    THUMBNAIL_FORMAT_OPTIONS,
-    SUBTITLE_DELIVERY_MODES,
-    SPONSORBLOCK_PRESETS,
-    SPONSORBLOCK_PRESET_MAP,
-    COMMON_LANGUAGES,
-    LANGUAGE_NAMES,
-    ERROR_CATEGORIES,
-    TRANSIENT_ERROR_TYPES,
-    VALID_QUEUE_STATUSES,
-    THEMES,
+    WEBHOOK_EVENTS,
+    __version__,
+    _bundle_root,
+    _is_portable,
+    _resolve_app_data_dir,
+    app_update_repo_is_placeholder,
+    normalize_quality_preset,
 )
-
-from core.events import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.downloads.bandwidth_schedule import (  # noqa: E402,F401 (moved out of this file; still importable from here)
+    _DAY_NAMES,
+    _HHMM_RE,
+    _parse_hhmm,
+    _time_in_range,
+    current_schedule,
+    format_days,
+    is_hhmm,
+    parse_days,
+    per_site_limit,
+    per_site_request_delay,
+)
+from core.events import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     Event,
+    OneShotTimer,
+    PeriodicTimer,
     Scheduler,
     SynchronousScheduler,
-    PeriodicTimer,
-    OneShotTimer,
+)
+from core.theme.design_tokens import (  # noqa: E402,F401 (moved out of this file; still importable from here)
+    ELEVATION,
+    FONT_PT,
+    MOTION_EASING,
+    MOTION_MS,
+    QSS_PILL,
+    RADIUS,
+    SPACE,
+    STATE_OPACITY,
+    TYPE_SCALE,
+    elevation,
+    motion_ms,
+    with_alpha,
+)
+from core.theme.dynamic_color import (  # noqa: E402,F401 (moved out of this file; still importable from here)
+    _HEX,
+    _ROLE_MAP,
+    CONTRASTS,
+    DEFAULT_SEED,
+    SEED_PRESETS,
+    VARIANTS,
+    DynamicColorUnavailable,
+    _bucket_saturation,
+    _cached,
+    _hex,
+    _mix,
+    _one,
+    _read_hkcu_dword,
+    _read_hkcu_string,
+    _scheme_class,
+    available,
+    build_palettes,
+    contrast_ratio,
+    normalize_hex,
+    overlay,
+    seed_from_pixels,
+    wallpaper_path,
+    windows_accent,
 )

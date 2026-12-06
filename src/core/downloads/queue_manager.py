@@ -3,6 +3,7 @@
 Merged from separate modules; each section keeps its original name in the banner."""
 
 from __future__ import annotations
+
 import copy
 import glob
 import itertools
@@ -12,40 +13,41 @@ import re
 import shutil
 import threading
 import time
-import yt_dlp
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any
 from urllib.parse import urlparse
-from core.utils import DIRECT, classify_url, direct_filename
+
+import yt_dlp
+
 from core.base import (
+    DEFAULT_QUEUE,
+    ERROR_CATEGORIES,
+    MAX_CONCURRENT_DOWNLOADS_CAP,
+    MIN_FREE_DISK_BYTES,
+    PRIORITY_RANK,
+    RETRY_BACKOFF_BASE_SECONDS,
+    RETRY_CATEGORY_KEYS,
+    Event,
+    OneShotTimer,
+    PeriodicTimer,
+    Scheduler,
+    SynchronousScheduler,
     _history_safe_options,
     _scrub_download_settings,
     clear_queue_state,
-    ERROR_CATEGORIES,
-    Event,
-    DEFAULT_QUEUE,
     load_queue_settings,
     load_queue_state,
     normalize_queue_name,
     normalize_queue_settings,
     save_queue_settings,
-    MAX_CONCURRENT_DOWNLOADS_CAP,
-    MIN_FREE_DISK_BYTES,
-    OneShotTimer,
-    PeriodicTimer,
-    PRIORITY_RANK,
-    RETRY_BACKOFF_BASE_SECONDS,
-    RETRY_CATEGORY_KEYS,
     save_queue_state,
-    Scheduler,
-    SynchronousScheduler,
     tr,
 )
 from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker, heavy_pool, run_in_background
-from core.utils import categorize_error, sanitize_filename
-
+from core.utils import DIRECT, categorize_error, classify_url, direct_filename, sanitize_filename
 
 # ============================================================================
 # queue_manager - Queue engine (no UI): item/group lifecycle, scheduling, concurrency
@@ -74,7 +76,7 @@ _WEEKDAY_NAMES = {
 }
 
 
-def queue_window_open(spec: dict, now: Optional[datetime] = None) -> bool:
+def queue_window_open(spec: dict, now: datetime | None = None) -> bool:
     """Is this named queue allowed to start downloads at ``now``? (Paused is checked by the caller.)
 
     With no start or end the queue is always open. A start after the end means the window crosses midnight;
@@ -107,7 +109,7 @@ def queue_window_open(spec: dict, now: Optional[datetime] = None) -> bool:
     return (today in days and minutes >= begin) or (yesterday in days and minutes < finish)
 
 
-def _parse_schedule(raw: str) -> "Tuple[Optional[Tuple[int, int]], Optional[Set[int]], str]":
+def _parse_schedule(raw: str) -> tuple[tuple[int, int] | None, set[int] | None, str]:
     """Parse a scheduled-start string.
 
     Returns (time, weekdays, normalized):
@@ -150,8 +152,8 @@ def _parse_schedule(raw: str) -> "Tuple[Optional[Tuple[int, int]], Optional[Set[
 
 
 def _compute_next_fire(hh: int, mm: int,
-                       weekdays: Optional[Set[int]],
-                       after: Optional[datetime] = None) -> datetime:
+                       weekdays: set[int] | None,
+                       after: datetime | None = None) -> datetime:
     """Next datetime strictly after `after` (default: now) that
     matches `hh:mm` and (if weekdays is not None) falls on one of those
     weekday indices.
@@ -227,7 +229,7 @@ def _normalized_domain(url: str) -> str:
     return host
 
 
-def _requested_video_format_id(selector: str) -> Optional[str]:
+def _requested_video_format_id(selector: str) -> str | None:
     """Item 6: extract the specific video format_id the user asked for
     from a yt-dlp format selector, if any.
 
@@ -269,7 +271,7 @@ def _requested_video_format_id(selector: str) -> Optional[str]:
 # Private mode's contract is "no trace"; the log is a trace. The log
 # line still fires - it's useful for diagnosing failures - but the
 # identifying payload is replaced.
-def _log_safe(item: Optional[dict], value: str) -> str:
+def _log_safe(item: dict | None, value: str) -> str:
     """Return `value` for public items, "<private>" for private ones.
     For None or an empty dict, returns `value` unchanged (defensive
     call sites where the item may already have been popped)."""
@@ -283,7 +285,7 @@ class QueueManager :
     #: by running code — but tests and documentation can read it
     #: without constructing a full manager, which pulls in QTimers
     #: that need a QApplication to start.
-    DEFAULT_RETRY_POLICY: Dict[str, Any] = {
+    DEFAULT_RETRY_POLICY: dict[str, Any] = {
         "max_retries": 3, "retry_network": True, "retry_http": True,
         "retry_timeout": True, "retry_extraction": True, "retry_fragments": True,
         "retry_postprocessing": False, "retry_stalled": True,
@@ -291,7 +293,7 @@ class QueueManager :
         "retry_delay_schedule": "", "resume_partial_downloads": True,
     }
 
-    def __init__(self, scheduler: Optional[Scheduler] = None):
+    def __init__(self, scheduler: Scheduler | None = None):
         super().__init__()
         self.scheduler: Scheduler = scheduler or SynchronousScheduler()
 
@@ -321,19 +323,19 @@ class QueueManager :
         # Shutdown coordination.
         self._inflight_done_cond = threading.Condition()
 
-        self.queue_items: Dict[str, Dict[str, Any]] = {}
-        self.pending_ids: Deque[str] = deque()
+        self.queue_items: dict[str, dict[str, Any]] = {}
+        self.pending_ids: deque[str] = deque()
         self.active_count = 0
-        self.active_by_domain: Dict[str, int] = {}
-        self.cancel_events: Dict[str, threading.Event] = {}
-        self.pause_flags: Dict[str, bool] = {}
+        self.active_by_domain: dict[str, int] = {}
+        self.cancel_events: dict[str, threading.Event] = {}
+        self.pause_flags: dict[str, bool] = {}
         self._id_counter = itertools.count(1)
-        self._reserved_titles: Dict[str, Set[str]] = {}
+        self._reserved_titles: dict[str, set[str]] = {}
         self._groups = GroupTracker(self.queue_items, self.cancel_item, self.remove_item)
 
         self.max_concurrent = 2
         self.max_concurrent_per_domain = 2
-        self.queue_settings: Dict[str, dict] = {}     # named queues: limit, pause switch and weekly window
+        self.queue_settings: dict[str, dict] = {}     # named queues: limit, pause switch and weekly window
         self.scheduled_start = ""  # "HH:MM" or ""
         # Absolute datetime at which the schedule should fire, or None
         # when no schedule is armed. Computed by set_scheduled_start()
@@ -343,7 +345,7 @@ class QueueManager :
         # - a purely time-of-day comparison ("now.time() >= 22:00", or
         # the previous 12-hour lookback window) can't tell the
         # difference between "yesterday's 22:00" and "tonight's 22:00".
-        self._schedule_target: Optional[datetime] = None
+        self._schedule_target: datetime | None = None
         # Global "hold the whole queue" flag, set by pause_all() and
         # cleared by resume_all(). While True, _try_start_next() refuses
         # to pull anything off pending_ids, so pausing the last active
@@ -359,8 +361,8 @@ class QueueManager :
         # `scheduled_start` so the re-arm path can recompute the next
         # fire without re-parsing. None when no recurring rule is set
         # (one-shot, blank, or invalid).
-        self._schedule_time: Optional[Tuple[int, int]] = None
-        self._schedule_weekdays: Optional[Set[int]] = None
+        self._schedule_time: tuple[int, int] | None = None
+        self._schedule_weekdays: set[int] | None = None
         # Item 43: independent from `queue_paused`. Set by main.py when
         # the OS reports a metered connection and the user opted into
         # pausing on metered. `resume_all` clears it because the user
@@ -380,8 +382,8 @@ class QueueManager :
         # set_scheduled_start doesn't spam), and the user-facing
         # notification fires once per distinct bad value that is
         # actually holding queued work back (see _try_start_next).
-        self._last_invalid_schedule: Optional[str] = None
-        self._last_invalid_schedule_notified: Optional[str] = None
+        self._last_invalid_schedule: str | None = None
+        self._last_invalid_schedule_notified: str | None = None
         self.max_retries = 3
         # Copy the class-level default so per-instance mutations don't
         # leak across managers. The class attribute itself stays the
@@ -397,13 +399,13 @@ class QueueManager :
         self.verification_rules_provider = None
         # Virus scan of finished downloads (core/processing/scanner.py). Same pattern: a provider reads the live settings.
         self.scan_rules = {"mode": "Risky files", "delete": False}
-        self.scan_rules_provider: Optional[Callable[[], Any]] = None
+        self.scan_rules_provider: Callable[[], Any] | None = None
         # Guards shared by every kind of download.
         self.min_free_bytes = MIN_FREE_DISK_BYTES      # reserve; 0 turns the disk check off
         self.duplicate_policy = "allow"                # "skip" refuses a repeat (the window asks the user instead)
         self.history_cache_seconds = 5.0               # how long the duplicate check reuses one read of the history
-        self._history_cache: Optional[Tuple[Any, float, List[Any]]] = None
-        self.history_provider: Optional[Callable[[], Any]] = None                   # () -> list of history entries, for the duplicate check
+        self._history_cache: tuple[Any, float, list[Any]] | None = None
+        self.history_provider: Callable[[], Any] | None = None                   # () -> list of history entries, for the duplicate check
         self.guard_settings_provider = None            # () -> {"min_free_space_mb", "duplicate_action"}; the window supplies live settings
         self.site_rules_provider = None                # () -> list of site rules; None reads the saved file
         # M27.2: optional zero-arg callable returning the user's
@@ -422,7 +424,7 @@ class QueueManager :
         # affect an already-running download.
         self.speed_limit_provider = None
         self.proxy_pool = None        # a ProxyPool when the proxy box holds several proxies
-        self._live_limits: Dict[str, Optional[int]] = {}
+        self._live_limits: dict[str, int | None] = {}
         # Item 8: stalled-download detection.
         # stall_timeout_provider is the preferred way to read the
         # user's configured timeout - it's consulted on every tick, so
@@ -457,27 +459,27 @@ class QueueManager :
 
         # Keep worker objects alive until their signals fire (see
         # workers.py's _inflight_jobs for why this is necessary).
-        self._inflight_workers: Dict[str, DownloadWorker] = {}
+        self._inflight_workers: dict[str, DownloadWorker] = {}
         # Domain recorded at worker-start time, kept until the worker
         # reports finished/paused. _on_finished/_on_paused decrement
         # active_by_domain using THIS, not the queue_items entry: the
         # entry can be gone (see remove_item's deferred-removal path)
         # and relying on it would leak the per-domain slot forever,
         # silently stalling every future download from that site.
-        self._inflight_domains: Dict[str, str] = {}
+        self._inflight_domains: dict[str, str] = {}
         # Verification abort events, keyed by item_id, alive only while
         # the item's status is "Verifying". Set by cancel_item /
         # pause_item / remove_item / shutdown so the running ffmpeg
         # decode terminates within ~250ms. See _on_verified for how the
         # result is routed back into the item's terminal state.
-        self._verification_aborts: Dict[str, threading.Event] = {}
+        self._verification_aborts: dict[str, threading.Event] = {}
         # M9: single-shot QTimers for pending auto-retries, keyed by
         # item_id. Replaces the previous QTimer.singleShot call, whose
         # handle we couldn't keep - so cancel_item / remove_item had no
         # way to stop an in-flight retry. A "Failed" item with an
         # entry here is not a terminal state; it's a scheduled one, and
         # Cancel must be able to reach it.
-        self._retry_timers: Dict[str, OneShotTimer] = {}
+        self._retry_timers: dict[str, OneShotTimer] = {}
     # ==================================================================
     # Configuration
     # ==================================================================
@@ -487,7 +489,7 @@ class QueueManager :
         self._try_start_next()
 
     # --- named queues ---------------------------------------------------------------------------
-    def queue_names(self) -> List[str]:
+    def queue_names(self) -> list[str]:
         names = {DEFAULT_QUEUE, *self.queue_settings}
         names.update(item.get("queue", DEFAULT_QUEUE) for item in self.queue_items.values())
         return sorted(names, key=lambda n: (n != DEFAULT_QUEUE, n.lower()))
@@ -510,7 +512,7 @@ class QueueManager :
         self._try_start_next()
         return True
 
-    def queue_summary(self) -> List[dict]:
+    def queue_summary(self) -> list[dict]:
         """One row per queue: name, settings, how many items are waiting and downloading, and whether it may start now."""
         rows = []
         for name in self.queue_names():
@@ -524,7 +526,7 @@ class QueueManager :
             })
         return rows
 
-    def _queue_may_start(self, name: str, running: Dict[str, int]) -> bool:
+    def _queue_may_start(self, name: str, running: dict[str, int]) -> bool:
         spec = self.queue_settings.get(name)
         if not spec:
             return True
@@ -585,7 +587,7 @@ class QueueManager :
             from core.net.proxy_pool import mask_proxy
             self.log.emit(f"Proxy for this download: {mask_proxy(chosen)}")
 
-    def _live_speed_limit(self, url: str) -> Optional[int]:
+    def _live_speed_limit(self, url: str) -> int | None:
         """Called from a running worker's thread every few seconds. The provider reads widgets, so it runs on the
         scheduler's thread; the worker gets the answer from the previous round (a few seconds behind)."""
         self.scheduler.post(self._refresh_live_speed_limit, url)
@@ -1040,7 +1042,7 @@ class QueueManager :
     # ==================================================================
 
     def reserve_unique_title(self, folder: Path, outtmpl: str, title: str,
-                              avoid_overwrite: bool) -> Tuple[str, Optional[str]]:
+                              avoid_overwrite: bool) -> tuple[str, str | None]:
         """If avoid_overwrite is on and a file matching this title already
         exists in folder (any extension), rewrite outtmpl to
         "<title> (1).<ext>" etc. Also checks/updates an in-memory
@@ -1096,7 +1098,7 @@ class QueueManager :
                 return outtmpl.replace("%(title)s", candidate), candidate
             counter += 1
 
-    def release_reserved_title(self, folder: Optional[str], title: Optional[str]) -> None:
+    def release_reserved_title(self, folder: str | None, title: str | None) -> None:
         if not folder or not title:
             return
         reserved = self._reserved_titles.get(folder)
@@ -1105,7 +1107,7 @@ class QueueManager :
             if not reserved:
                 self._reserved_titles.pop(folder, None)
 
-    def add_reservation(self, folder: Optional[str], title: Optional[str]) -> None:
+    def add_reservation(self, folder: str | None, title: str | None) -> None:
         """Re-claim a title (used when undoing a removal / retrying, to
         keep the same reservation across the remove+re-enqueue)."""
         if folder and title:
@@ -1140,7 +1142,7 @@ class QueueManager :
             for item in self.queue_items.values()
         )
 
-    def queued_item_for_video_id(self, video_id: Optional[str]) -> Optional[dict]:
+    def queued_item_for_video_id(self, video_id: str | None) -> dict | None:
         if not video_id:
             return None
         return next((
@@ -1156,7 +1158,7 @@ class QueueManager :
             safe_title = sanitize_filename(title or "untitled")
         return safe_title in self._reserved_titles.get(str(folder), set())
 
-    def reserve_unique_output_template(self, folder: Path, outtmpl: str) -> Tuple[str, str]:
+    def reserve_unique_output_template(self, folder: Path, outtmpl: str) -> tuple[str, str]:
         template_path = Path(outtmpl)
         is_absolute = template_path.is_absolute()
         full_path = template_path if is_absolute else folder / template_path
@@ -1181,7 +1183,7 @@ class QueueManager :
         raise RuntimeError("unreachable")        # itertools.count never ends
 
     @staticmethod
-    def existing_files_for_title(folder: Path, outtmpl: str, title: str) -> List[Path]:
+    def existing_files_for_title(folder: Path, outtmpl: str, title: str) -> list[Path]:
         if "%(title)s" not in outtmpl:
             return []
         try:
@@ -1202,16 +1204,16 @@ class QueueManager :
             matches.append(path)
         return sorted(matches)
 
-    def enqueue(self, url: str, options: dict, title: Optional[str] = None,
-                folder: Optional[str] = None, group_id: Optional[str] = None,
-                website: Optional[str] = None, reserved_folder: Optional[str] = None,
-                reserved_title: Optional[str] = None, priority: Optional[str] = None,
-                retry_count: int = 0, group_title: Optional[str] = None,
-                group_total_hint: Optional[int] = None, private: bool = False, queue: Optional[str] = None,
-                auto_start: bool = True, video_id: Optional[str] = None,
-                download_settings: Optional[dict] = None,
-                retry_policy: Optional[dict] = None,
-                estimated_size_bytes: Optional[int] = None) -> str:
+    def enqueue(self, url: str, options: dict, title: str | None = None,
+                folder: str | None = None, group_id: str | None = None,
+                website: str | None = None, reserved_folder: str | None = None,
+                reserved_title: str | None = None, priority: str | None = None,
+                retry_count: int = 0, group_title: str | None = None,
+                group_total_hint: int | None = None, private: bool = False, queue: str | None = None,
+                auto_start: bool = True, video_id: str | None = None,
+                download_settings: dict | None = None,
+                retry_policy: dict | None = None,
+                estimated_size_bytes: int | None = None) -> str:
         from core.net.logins import adopt_url_credentials
         url = adopt_url_credentials(url)         # user:pass@ in an address goes to the login store, not the queue file
         options = dict(options or {})
@@ -1377,7 +1379,7 @@ class QueueManager :
         if "duplicate_action" in values:
             self.duplicate_policy = "allow" if values["duplicate_action"] == "Allow" else "skip"
 
-    def _site_rule(self, url: str) -> Optional[dict]:
+    def _site_rule(self, url: str) -> dict | None:
         from core.downloads import siterules
         try:
             rules = self.site_rules_provider() if self.site_rules_provider else None
@@ -1402,11 +1404,11 @@ class QueueManager :
         self._history_cache = (provider, now, history)
         return history
 
-    def _duplicate_reason(self, url: str, folder: Optional[str], options: dict) -> str:
+    def _duplicate_reason(self, url: str, folder: str | None, options: dict) -> str:
         from core.downloads import guards
         return guards.find_duplicate(url, "", "", self.queue_items, self._history_snapshot())
 
-    def _free_disk_bytes(self, folder: str) -> Optional[int]:
+    def _free_disk_bytes(self, folder: str) -> int | None:
         path = Path(folder)
         while not path.exists():
             if path.parent == path:
@@ -1675,7 +1677,7 @@ class QueueManager :
                 order[i],
             ))
 
-            running_by_queue: Dict[str, int] = {}
+            running_by_queue: dict[str, int] = {}
             for other in self.queue_items.values():
                 if other.get("status") == "Downloading":
                     running_by_queue[other.get("queue", DEFAULT_QUEUE)] = running_by_queue.get(other.get("queue", DEFAULT_QUEUE), 0) + 1
@@ -2163,7 +2165,7 @@ class QueueManager :
         # failure so the auto-retry logic kicks in. The .part file is
         # kept (continuedl is still on), so the retry resumes rather
         # than restarting from byte 0.
-        stall_category: Optional[str] = None
+        stall_category: str | None = None
         if canceled and item.pop("_stall_kill_pending", False):
             success = False
             canceled = False
@@ -2375,7 +2377,7 @@ class QueueManager :
 
     def _complete_download(self, item_id: str, success: bool, error_message: str,
                            canceled: bool, duration: float,
-                           *, category_override: Optional[str] = None) -> None:
+                           *, category_override: str | None = None) -> None:
         """Finalize a download attempt.
 
         `category_override`, when set, replaces whatever categorize_error
@@ -2712,7 +2714,7 @@ class QueueManager :
     def _run_post_download_actions(self, item_id: str, item: dict) -> None:
         """Rules first (convert / remux / move), then the command, so the
         command sees the file where it finally ended up."""
-        rules: List[Any] = []
+        rules: list[Any] = []
         provider = self.post_download_rules_provider
         if provider is not None:
             try:
@@ -2850,7 +2852,7 @@ class QueueManager :
     # Item actions
     # ==================================================================
 
-    def get_item(self, item_id: str) -> Optional[dict]:
+    def get_item(self, item_id: str) -> dict | None:
         return self.queue_items.get(item_id)
 
     def apply_session_options(self, item_id: str, session_options: dict) -> None:
@@ -2890,10 +2892,10 @@ class QueueManager :
         item["options"].update(session_options)
         self.item_changed.emit(item_id)
 
-    def get_group(self, group_id: str) -> Optional[dict]:
+    def get_group(self, group_id: str) -> dict | None:
         return self._groups.get(group_id)
 
-    def _group_title_for(self, group_id: Optional[str]) -> Optional[str]:
+    def _group_title_for(self, group_id: str | None) -> str | None:
         """Looks up the current title of a group, so callers about to
         remove an item can remember it across the removal. Needed because
         removing the *last* child of a group tears the group down
@@ -3352,8 +3354,8 @@ class QueueManager :
         # all we need, and it's the common case for anything that got
         # far enough along to have a file_path set.
         known_path = item.get("file_path")
-        base_pattern: Optional[str] = None
-        folder_path: Optional[Path] = None
+        base_pattern: str | None = None
+        folder_path: Path | None = None
 
         if isinstance(known_path, str) and known_path:
             known = Path(known_path)
@@ -3420,7 +3422,7 @@ class QueueManager :
         if base_pattern.endswith(".*"):
             roots.append(base_pattern[:-2])
 
-        candidates: Set[Path] = set()
+        candidates: set[Path] = set()
         for root in roots:
             for suffix in partial_suffixes:
                 try:
@@ -3467,7 +3469,7 @@ class QueueManager :
         self.log.emit(f"Deleted downloaded file: {path}")
         return True
 
-    def remove_item(self, item_id: str, keep_partials: bool = False) -> Optional[dict]:
+    def remove_item(self, item_id: str, keep_partials: bool = False) -> dict | None:
         """Removes the item and returns a snapshot dict (for undo), or
         None if it didn't exist.
 
@@ -3512,7 +3514,7 @@ class QueueManager :
 
         return self._remove_item_impl(item_id, keep_partials)
 
-    def _remove_item_impl(self, item_id: str, keep_partials: bool = False) -> Optional[dict]:
+    def _remove_item_impl(self, item_id: str, keep_partials: bool = False) -> dict | None:
         """The unconditional removal path. Callers must have already
         decided this item is safe to remove right now (not Downloading,
         or the worker has already stopped and _on_finished/_on_paused
@@ -3567,7 +3569,7 @@ class QueueManager :
 
     EDITABLE_STATUSES_EXCLUDED = ("Downloading", "Verifying", "Done")
 
-    def edit_item(self, item_id: str, url: Optional[str] = None, option_overrides: Optional[dict] = None) -> Optional[str]:
+    def edit_item(self, item_id: str, url: str | None = None, option_overrides: dict | None = None) -> str | None:
         """Change an item's address and/or options, then start it again (a partial file is kept, so a refreshed
         link for the same file resumes). Returns the new item id, or None when the item is running, finished or gone."""
         item = self.queue_items.get(item_id)
@@ -3576,8 +3578,8 @@ class QueueManager :
         return self.retry_item(item_id, option_overrides=option_overrides, new_url=url, keep_partial=True)
 
     def retry_item(self, item_id: str, is_auto: bool = False,
-                   option_overrides: Optional[dict] = None, new_url: Optional[str] = None,
-                   keep_partial: Optional[bool] = None) -> Optional[str]:
+                   option_overrides: dict | None = None, new_url: str | None = None,
+                   keep_partial: bool | None = None) -> str | None:
         """Re-enqueues a fresh copy of this item, preserving every
         per-item attribute that enqueue() understands.
 
@@ -3652,8 +3654,8 @@ class QueueManager :
         self.scheduler.post(self._try_start_next)
         return new_id
 
-    def redownload_item(self, item_id: str, new_options: dict, reserved_folder: Optional[str],
-                         reserved_title: Optional[str]) -> Optional[str]:
+    def redownload_item(self, item_id: str, new_options: dict, reserved_folder: str | None,
+                         reserved_title: str | None) -> str | None:
         """Same shape of fix as retry_item - see its docstring. Priority,
         private and the group title have to be read off the old item (and
         the group, before it's torn down) and forwarded explicitly, or a
@@ -3713,7 +3715,7 @@ class QueueManager :
         self.queue_reordered.emit()
         return True
 
-    def get_pending_order(self) -> List[str]:
+    def get_pending_order(self) -> list[str]:
         return list(self.pending_ids)
 
     # ==================================================================
@@ -3812,7 +3814,7 @@ class QueueManager :
         self._try_start_next()
         return len(targets) + len(in_flight_pausing)
 
-    def cancel_all(self) -> Tuple[int, int]:
+    def cancel_all(self) -> tuple[int, int]:
         """Cancel every item that has something to cancel.
 
         Covers every non-terminal state - Downloading, Verifying,
@@ -3835,15 +3837,15 @@ class QueueManager :
                 removed += 1
         return active, removed
 
-    def failed_by_reason(self) -> Dict[str, List[str]]:
+    def failed_by_reason(self) -> dict[str, list[str]]:
         """Failed item ids grouped by their error category (an empty key means the reason is not known)."""
-        groups: Dict[str, List[str]] = {}
+        groups: dict[str, list[str]] = {}
         for item_id, item in self.queue_items.items():
             if item["status"] == "Failed":
                 groups.setdefault(str(item.get("error_category") or ""), []).append(item_id)
         return groups
 
-    def retry_all_failed(self, category: Optional[str] = None) -> int:
+    def retry_all_failed(self, category: str | None = None) -> int:
         """Retry every failed download, or only those whose error category is ``category`` ("" = unknown)."""
         failed_ids = [i for i, it in self.queue_items.items()
                       if it["status"] == "Failed"
@@ -3852,7 +3854,7 @@ class QueueManager :
             self.retry_item(item_id)
         return len(failed_ids)
 
-    def ids_with_status(self, *statuses: str) -> List[str]:
+    def ids_with_status(self, *statuses: str) -> list[str]:
         return [i for i, it in self.queue_items.items() if it["status"] in statuses]
 
     def cancel_group(self, group_id: str) -> None:
@@ -3861,7 +3863,7 @@ class QueueManager :
     def clear_group_finished(self, group_id: str) -> None:
         self._groups.clear_finished(group_id)
 
-    def remove_group(self, group_id: str) -> List[dict]:
+    def remove_group(self, group_id: str) -> list[dict]:
         return self._groups.remove_group(group_id)
 
     # ==================================================================
@@ -3927,7 +3929,7 @@ class QueueManager :
         pct = (done / total * 100) if total else 0
         return {"done": done, "total": total, "downloading": downloading, "queued": queued, "pct": pct}
 
-    def queue_total_eta(self) -> Optional[int]:
+    def queue_total_eta(self) -> int | None:
         active = [item for item in self.queue_items.values() if item["status"] == "Downloading"]
         queued_count = sum(item["status"] == "Queued" for item in self.queue_items.values())
         active_etas = [item["eta"] for item in active if isinstance(item.get("eta"), (int, float)) and math.isfinite(item["eta"])]
@@ -3952,7 +3954,7 @@ class QueueManager :
         queued_eta = math.ceil(queued_count * average_duration / max(1, self.max_concurrent))
         return math.ceil(active_eta or 0) + queued_eta
 
-    def group_summary(self, group_id: str) -> Optional[dict]:
+    def group_summary(self, group_id: str) -> dict | None:
         return self._groups.summary(group_id)
 
     # ==================================================================
@@ -3964,7 +3966,7 @@ class QueueManager :
         return bool(save_queue_state(self.queue_items, list(self.pending_ids)))
 
     @staticmethod
-    def load_saved_state() -> Optional[dict]:
+    def load_saved_state() -> dict | None:
         return load_queue_state()
 
     @staticmethod
@@ -3995,7 +3997,7 @@ class QueueManager :
                         pp["categories"] = set(value)
         return options
 
-    def restore_state(self, state: dict, on_item_restored=None) -> Tuple[int, int]:
+    def restore_state(self, state: dict, on_item_restored=None) -> tuple[int, int]:
         """Re-enqueues items from a saved state dict (see
         persistence.save_queue_state's shape), preserving order and
         priority. Returns ``(restored_count, skipped_private_count)``.
@@ -4231,9 +4233,9 @@ def build_download_job(panel, folder, base_outtmpl: str, retry_policy: dict, url
     if classify_url(url) == DIRECT:
         return build_direct_job(panel, folder, retry_policy, url, website)
     from core.utils import (
-        resolve_optional_ydl_extras,
         build_aria2c_ydl_options,
         parse_custom_headers,
+        resolve_optional_ydl_extras,
     )
     options = {
         **resolve_optional_ydl_extras(),
@@ -4309,7 +4311,7 @@ class SettingsPanel:
     getters, so the headless runner and the GUI build identical yt-dlp options.
     """
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: dict | None = None):
         from core.base import validate_settings
         self.s: dict = dict(validate_settings(dict(settings or {})))
 
@@ -4431,7 +4433,7 @@ class ThreadScheduler(Scheduler):
 
     def __init__(self):
         import queue
-        self._q: "queue.Queue" = queue.Queue()
+        self._q: queue.Queue = queue.Queue()
         self._thread = threading.Thread(target=self._loop, name="mdu-core", daemon=True)
         self._thread.start()
 
@@ -4473,14 +4475,16 @@ class ThreadScheduler(Scheduler):
         self._q.put(None)
 
 
-from core.net.metalink import MetalinkError, is_metalink_url  # noqa: E402
 import logging as _logging  # noqa: E402
+
+from core.net.metalink import MetalinkError, is_metalink_url  # noqa: E402
+
 LOG_ML = _logging.getLogger("MediaDownloader")
 
 
 def apply_api_extras(job, sha256: str = "", queue: str = "", find_checksum: bool = False,
-                     mirrors: Optional[List[str]] = None, allow_duplicates: bool = False,
-                     headers: Optional[dict] = None) -> None:
+                     mirrors: list[str] | None = None, allow_duplicates: bool = False,
+                     headers: dict | None = None) -> None:
     """The optional per-link settings the local API and browser extension can send, applied to one new job.
 
     ``headers`` holds ``referer``, ``user_agent`` and ``cookie`` from the browser that started the download, so a file
@@ -4512,15 +4516,15 @@ def apply_api_extras(job, sha256: str = "", queue: str = "", find_checksum: bool
 class HeadlessCore:
     """The whole download core without Qt: a queue manager, a dispatcher thread and the saved settings."""
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: dict | None = None):
         from core.base import load_settings
         self.scheduler = ThreadScheduler()
         self.manager = QueueManager(scheduler=self.scheduler)
         self.manager.load_queue_settings()
         self.panel = SettingsPanel(load_settings() if settings is None else settings)
         self.manager.set_retry_policy(self.panel.retry_policy())
-        from core.downloads import guards
         from core.base import load_history
+        from core.downloads import guards
         settings = self.panel.current_settings_dict()
         self.manager.min_free_bytes = guards.reserve_bytes(settings.get("min_free_space_mb", guards.DEFAULT_RESERVE_MB))
         self.manager.duplicate_policy = "skip" if settings.get("duplicate_action", "Ask") != "Allow" else "allow"
@@ -4532,15 +4536,15 @@ class HeadlessCore:
                 "delete": bool(self.panel.current_settings_dict().get("virus_scan_delete", False))}
         except ImportError:               # libtorrent is not installed: no torrents, nothing to scan
             pass
-        self.last_duplicates: List[tuple] = []
+        self.last_duplicates: list[tuple] = []
         self.manager.duplicate_skipped.connect(lambda url, reason: self.last_duplicates.append((url, reason)))
 
     def default_folder(self) -> Path:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
 
-    def add_urls(self, urls: List[str], folder: Optional[str] = None, website: str = "API", sha256: str = "",
-                 queue: str = "", find_checksum: bool = False, mirrors: Optional[List[str]] = None,
-                 allow_duplicates: bool = False, headers: Optional[dict] = None) -> List[str]:
+    def add_urls(self, urls: list[str], folder: str | None = None, website: str = "API", sha256: str = "",
+                 queue: str = "", find_checksum: bool = False, mirrors: list[str] | None = None,
+                 allow_duplicates: bool = False, headers: dict | None = None) -> list[str]:
         target = Path(folder).expanduser() if folder else self.default_folder()
         target.mkdir(parents=True, exist_ok=True)
         explicit_folder = bool(folder)
@@ -4585,18 +4589,18 @@ class HeadlessCore:
 
 
 # --- facade: everything that moved out of this file is re-exported here ---
-from core.downloads.output_paths import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    unique_output_path,
-)
-from core.downloads.job_files import (      # noqa: E402,F401 (moved out of this file; still importable from here)
-    JOB_FILE_SCHEMA_VERSION,
-    export_job_file,
-    MAX_JOB_FILE_BYTES,
-    import_job_file,
-)
-from core.downloads.download_job import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.downloads.download_job import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     DownloadJob,
 )
-from core.downloads.group_tracker import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.downloads.group_tracker import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     GroupTracker,
+)
+from core.downloads.job_files import (  # noqa: E402,F401 (moved out of this file; still importable from here)
+    JOB_FILE_SCHEMA_VERSION,
+    MAX_JOB_FILE_BYTES,
+    export_job_file,
+    import_job_file,
+)
+from core.downloads.output_paths import (  # noqa: E402,F401 (moved out of this file; still importable from here)
+    unique_output_path,
 )

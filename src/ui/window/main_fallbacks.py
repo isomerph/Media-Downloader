@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMessageBox,
 )
+
 from core.base import (
     tr,
 )
@@ -176,8 +177,9 @@ class FallbacksMixin:
             wins over filters, so a filter mismatch has no effect.
         """
         from core.utils import (
-            available_fps_values, available_vcodec_labels,
             available_acodec_labels,
+            available_fps_values,
+            available_vcodec_labels,
         )
 
         to_skip: set = set()

@@ -2,9 +2,10 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
-from ui.toolkit import kit as ui_kit
 import platform
 import sys
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,18 +23,18 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from datetime import datetime
-from typing import Optional
-from ui.system.tools import run_in_background
+
 from core.base import (
-    __version__,
     APP_NAME,
+    __version__,
     tr,
 )
 from core.utils import (
     run_diagnostic_checks,
 )
 from ui.dialogs.dialogs_common import _REPAIR_HINTS, _guarded, _muted
+from ui.system.tools import run_in_background
+from ui.toolkit import kit as ui_kit
 
 
 class DependencyDialog(QDialog):
@@ -50,8 +51,8 @@ class DependencyDialog(QDialog):
         "aria2c test", "Deno test", "Download folder",
     )
 
-    def __init__(self, folder: str, proxy: str = "", cookie_opts: Optional[dict] = None,
-                 parent: Optional[QWidget] = None, startup: bool = False):
+    def __init__(self, folder: str, proxy: str = "", cookie_opts: dict | None = None,
+                 parent: QWidget | None = None, startup: bool = False):
         super().__init__(parent)
         self.folder = folder
         self.proxy = proxy
@@ -248,7 +249,7 @@ class SupportedSitesDialog(QDialog):
     promises when it labels its action "View supported sites".
     """
 
-    def __init__(self, parent: Optional[QWidget] = None,
+    def __init__(self, parent: QWidget | None = None,
                  initial_filter: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Supported Sites", "Dialogs"))
@@ -409,7 +410,7 @@ class SupportedSitesDialog(QDialog):
             QApplication.clipboard().setText(row["url_pattern"])
 
 
-def show_about_dialog(parent: Optional[QWidget] = None) -> None:
+def show_about_dialog(parent: QWidget | None = None) -> None:
     
     QMessageBox.information(
         parent, tr("About {app_name}", "Dialogs").format(app_name=APP_NAME),
@@ -428,7 +429,7 @@ def show_about_dialog(parent: Optional[QWidget] = None) -> None:
         ),
     )
 
-def show_shortcuts_dialog(parent: Optional[QWidget] = None) -> None:
+def show_shortcuts_dialog(parent: QWidget | None = None) -> None:
     QMessageBox.information(
         parent, tr("Keyboard Shortcuts", "Dialogs"),
         tr(

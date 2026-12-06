@@ -14,20 +14,24 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
+import csv
+import os
 import shutil
+import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest import mock
+from unittest.mock import MagicMock, patch
+
 from PySide6.QtWidgets import QApplication
+
+from ui.toolkit import kit as motion
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-from unittest.mock import MagicMock
-import os, sys, csv
-from unittest import mock
-from ui.toolkit import kit as motion
 
 app = None
 
@@ -69,6 +73,7 @@ class DialogEscapeTests(unittest.TestCase):
 
     def test_idle_dialog_closes_without_prompt(self):
         from PySide6.QtWidgets import QMessageBox
+
         from ui.system.tools import AudioProcessingDialog
         d = AudioProcessingDialog()
         self.addCleanup(d.deleteLater)
@@ -220,8 +225,9 @@ class QueueHistoryDialogTests(unittest.TestCase):
         fake.manager.retry_item.assert_not_called()
 
     def test_retry_with_menu_lists_proxy_and_cookie_entries(self):
-        from ui.queue_view import lists as qw
         from PySide6.QtWidgets import QMenu
+
+        from ui.queue_view import lists as qw
         fake = MagicMock()
         menu = QMenu()
         profiles = [{"name": "Work", "source": "Browser", "browser": "firefox"}]
@@ -240,8 +246,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
                          ["Best available quality", "Audio only"])
 
     def test_link_card_failure_shows_reason_and_fix(self):
-        from ui.queue_view.lists import LinkCard
         from core.utils import categorize_error
+        from ui.queue_view.lists import LinkCard
         card = LinkCard("https://example.com/x")
         self.addCleanup(card.deleteLater)
         msg = next(m for m in ("Unable to extract video data", "ERROR: Unable to extract uploader id",
@@ -261,8 +267,8 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertEqual(card.title_label.text(), "T")
 
     def test_link_card_pulses_only_while_checking(self):
-        from ui.toolkit import kit as motion
         from ui.queue_view.lists import LinkCard
+        from ui.toolkit import kit as motion
         card = LinkCard("https://e.com/p")
         self.addCleanup(card.deleteLater)
         os.environ["MD_REDUCED_MOTION"] = "0"
@@ -284,10 +290,11 @@ class QueueHistoryDialogTests(unittest.TestCase):
             motion.reset_cache()
 
     def test_arrow_keys_move_focus_between_cards(self):
-        from ui.queue_view.lists import LinkCard
-        from PySide6.QtWidgets import QWidget, QVBoxLayout
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+        from ui.queue_view.lists import LinkCard
         host = QWidget()
         self.addCleanup(host.deleteLater)
         lay = QVBoxLayout(host)
@@ -355,9 +362,10 @@ class QueueHistoryDialogTests(unittest.TestCase):
         self.assertNotIn("Resume", joined)
 
     def test_queue_enter_and_ctrl_r_shortcuts(self):
-        from ui.queue_view import lists as qw
         from PySide6.QtCore import QEvent, Qt
         from PySide6.QtGui import QKeyEvent
+
+        from ui.queue_view import lists as qw
         fake = MagicMock()
         fake._selected_item_ids.return_value = ["f"]
         fake.manager.get_item.return_value = {"status": "Failed"}
@@ -377,8 +385,9 @@ class QueueHistoryDialogTests(unittest.TestCase):
             opener.assert_called_once_with("/x.mp4")
 
     def test_copy_metadata_keeps_typed_values(self):
-        from ui.dialogs import media_tools_dialog as mtd
         from PySide6.QtWidgets import QFileDialog
+
+        from ui.dialogs import media_tools_dialog as mtd
         d = mtd.MetadataEditorDialog()
         self.addCleanup(d.deleteLater)
         captured = {}
@@ -446,6 +455,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
 
     def test_notice_when_active_kept(self):
         from unittest.mock import MagicMock
+
         from ui.queue_view import lists as qw
         w = MagicMock()
         items = {"a": {"status": "Downloading"}, "b": {"status": "Downloading"}}
@@ -487,6 +497,7 @@ class PostRulesDialogAndHistoryTests(unittest.TestCase):
     def test_saved_searches_store_and_restore_the_history_filters(self):
         import tempfile
         from pathlib import Path
+
         from core.downloads import services
         from ui.queue_view.lists import HistoryWidget
         path = Path(tempfile.mkdtemp()) / "saved.json"
@@ -537,8 +548,8 @@ class SubscriptionsDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_add_edit_remove_and_merge(self):
+        from core.base import merge_user_edits, new_subscription
         from ui.dialogs.dialogs import SubscriptionsDialog, describe_status
-        from core.base import new_subscription, merge_user_edits
         existing = new_subscription("https://example.com/c", "One")
         existing["pending"] = [{"id": "x", "url": "https://example.com/x", "title": ""}]
         dialog = SubscriptionsDialog([existing], default_url="https://example.com/new")
@@ -562,7 +573,7 @@ class SubscriptionsDialogTests(unittest.TestCase):
         self.assertIn("Not checked yet", describe_status(existing))
 
     def test_changing_url_resets_state(self):
-        from core.base import new_subscription, merge_user_edits
+        from core.base import merge_user_edits, new_subscription
         old = new_subscription("https://example.com/a", "A")
         old.update(initialized=True, seen=["1"], pending=[{"id": "1", "url": "https://example.com/1", "title": ""}])
         edited = dict(old, url="https://example.com/b")
@@ -687,8 +698,11 @@ class LibraryWidgetTests(unittest.TestCase):
         self.assertFalse(os.path.exists(rows[0]["file_path"]))
 
     def test_storage_dialog_lists_and_deletes_duplicate_copies(self):
-        import shutil, tempfile
+        import shutil
+        import tempfile
+
         from PySide6.QtCore import Qt
+
         from ui.queue_view.lists import StorageDashboardDialog
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -711,6 +725,7 @@ class LibraryWidgetTests(unittest.TestCase):
 
     def test_storage_dialog_shows_a_bar_per_month(self):
         from datetime import datetime
+
         from core.downloads import services
         from ui.queue_view.lists import StorageDashboardDialog
         rows = [{"status": "Completed", "date": "2026-11-03 10:00:00", "size_bytes": 1000},

@@ -14,17 +14,19 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()
 
 import unittest
 from unittest.mock import patch
-from main_patch import main_patch
+
 from PySide6.QtWidgets import QApplication, QMessageBox
+
+from core.utils import DIRECT_EXTENSIONS, FILE_KIND_LABELS, check_direct_link, link_file_kind
+from main_patch import main_patch
+from ui.toolkit import kit as motion
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as motion
-
-from core.utils import link_file_kind, check_direct_link, FILE_KIND_LABELS, DIRECT_EXTENSIONS
 
 app = None
 

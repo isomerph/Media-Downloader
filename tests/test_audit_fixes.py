@@ -18,12 +18,10 @@ for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from core.processing import archives
-from core.system import associations
-from core import base
-from core.system import integration
+from core import base, utils
 from core.downloads import services
-from core import utils
+from core.processing import archives
+from core.system import associations, integration
 from core.system.integration import ApiServer, ApiService, _Handler
 from test_default_manager import FakeRegistry
 from test_integration import FakeBackend
@@ -350,9 +348,9 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(normalize_url("http://x/y?utm_source=a&id=1"), normalize_url("http://x/y?id=1"))
 
     def test_u1_a_bad_port_is_not_an_exception(self):
+        from core.base import SynchronousScheduler
         from core.downloads.guards import normalize_url
         from core.downloads.queue_manager import QueueManager
-        from core.base import SynchronousScheduler
         self.assertEqual(normalize_url("http://h:99999/x"), "http://h:99999/x")
         manager = QueueManager(scheduler=SynchronousScheduler())
         manager.duplicate_policy = "skip"
@@ -361,8 +359,9 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(utils.classify_url("http://[::1/x"), utils.MEDIA)
 
     def test_t3_base32_and_hex_magnets_are_the_same_download(self):
-        from core.downloads.guards import normalize_url
         import base64
+
+        from core.downloads.guards import normalize_url
         raw = bytes(range(20))
         self.assertEqual(normalize_url("magnet:?xt=urn:btih:" + raw.hex()),
                          normalize_url("magnet:?xt=urn:btih:" + base64.b32encode(raw).decode()))
@@ -459,7 +458,9 @@ class MediaOptionTests(unittest.TestCase):
         self.assertEqual(result.options["merge_output_format"], "mkv")
 
     def test_site_in_a_file_name_is_not_expanded_twice(self):
-        import sys, tempfile
+        import sys
+        import tempfile
+
         from core.processing import media
         out = Path(tempfile.mkdtemp()) / "out.txt"
         target = out.parent / "x{site}y.txt"
@@ -472,7 +473,7 @@ class MediaOptionTests(unittest.TestCase):
 
 class LastRoundTests(unittest.TestCase):
     def test_hotkey_callback_error_does_not_escape(self):
-        from ui.system.hotkey import GlobalHotkey, WM_HOTKEY
+        from ui.system.hotkey import WM_HOTKEY, GlobalHotkey
         def boom():
             raise RuntimeError("x")
         key = GlobalHotkey(boom, api=object())
@@ -482,6 +483,7 @@ class LastRoundTests(unittest.TestCase):
     def test_logins_dialog_survives_an_unwritable_file(self):
         import tempfile
         from unittest import mock
+
         from ui.dialogs.logins import SiteLoginsDialog
         blocker = Path(tempfile.mkdtemp()) / "file"
         blocker.write_text("x")
@@ -494,6 +496,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_imported_history_is_never_offered_for_deletion(self):
         import tempfile
+
         from core.downloads import services
         victim = Path(tempfile.mkdtemp()) / "keep.pdf"
         victim.write_bytes(b"x" * 100)
@@ -503,6 +506,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_cleanup_ignores_files_outside_the_saved_folder(self):
         import tempfile
+
         from core.downloads import services
         root = Path(tempfile.mkdtemp())
         (root / "dl").mkdir()
@@ -515,7 +519,9 @@ class LastRoundTests(unittest.TestCase):
         self.assertEqual([entry["file_path"] for entry, _ in rows], [str(inside)])
 
     def test_duplicate_finder_compares_content_not_names_or_sizes(self):
-        import os, tempfile
+        import os
+        import tempfile
+
         from core.downloads import services
         root = Path(tempfile.mkdtemp())
         same = os.urandom(3 * 1024 * 1024)
@@ -533,6 +539,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_ytdlp_update_rolls_back_when_the_new_version_does_not_start(self):
         from types import SimpleNamespace as R
+
         from core.utils import update_ytdlp_with_rollback
 
         def runner(script):
@@ -560,6 +567,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_serve_and_desktop_share_one_lock(self):
         import tempfile
+
         from core.system.integration import acquire_process_lock
         path = Path(tempfile.mkdtemp()) / "mdu_serve.lock"
         first = acquire_process_lock(path)
@@ -575,6 +583,7 @@ if __name__ == "__main__":
 class NetworkPathOpenerTests(unittest.TestCase):
     def test_openers_ignore_network_paths(self):
         from unittest.mock import patch
+
         from core import utils
         with patch.object(utils.subprocess, "run") as run, patch.object(utils, "_open_with_default_handler") as opener:
             for bad in ("\\\\server\\share\\a.mp4", "//server/share/a.mp4", "smb://h/a.mp4", "http://x/a.mp4"):
@@ -588,6 +597,7 @@ class NetworkPathOpenerTests(unittest.TestCase):
 class BatchScriptCommandTests(unittest.TestCase):
     def test_batch_script_refuses_shell_characters_in_file_name(self):
         from unittest.mock import patch
+
         from core import utils
         with patch.object(utils.os, "name", "nt"), patch.object(utils.subprocess, "run") as run:
             ok, message = utils.run_post_download_command("hook.cmd {file}", "a & calc.mp4")
@@ -601,6 +611,7 @@ class RedirectToInternalTests(unittest.TestCase):
         import urllib.error
         import urllib.request
         from unittest.mock import patch
+
         from core.net import netpolicy
         handler = netpolicy._SameHostCredentialsRedirect()
         req = urllib.request.Request("http://example.test/a")
@@ -624,6 +635,7 @@ class UpdateUnpackCapTests(unittest.TestCase):
         import zipfile
         from pathlib import Path
         from unittest.mock import patch
+
         from core import utils
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
@@ -656,8 +668,8 @@ class UpdateUnpackCapTests(unittest.TestCase):
 class FtpProbeProxyTests(unittest.TestCase):
     def test_ftp_probe_is_skipped_when_a_proxy_is_set(self):
         from unittest.mock import patch
-        from core.net import link_router
-        from core.net import netpolicy
+
+        from core.net import link_router, netpolicy
         before = netpolicy.default_proxy()
         netpolicy.set_default_proxy("http://127.0.0.1:9")
         self.addCleanup(netpolicy.set_default_proxy, before)
@@ -672,6 +684,7 @@ class PreviewPeerCheckTests(unittest.TestCase):
         import http.server
         import threading
         from unittest.mock import patch
+
         from core import utils
 
         class Handler(http.server.BaseHTTPRequestHandler):

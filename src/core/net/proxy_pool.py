@@ -2,7 +2,7 @@
 import re
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 ALLOWED_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5h")
@@ -19,7 +19,7 @@ def _valid_proxy(url: str) -> bool:
         return False
 
 
-def parse_proxy_list(text) -> Tuple[List[str], List[str]]:
+def parse_proxy_list(text) -> tuple[list[str], list[str]]:
     """Split ``text`` (commas, semicolons, spaces or new lines between entries) into (usable, rejected) proxies.
 
     A usable proxy is ``scheme://[user:password@]host:port`` with a proxy scheme (http, https, socks4, socks5, ...).
@@ -27,8 +27,8 @@ def parse_proxy_list(text) -> Tuple[List[str], List[str]]:
     host, a port out of range) is returned as rejected so the caller can say so."""
     if not isinstance(text, str):
         return [], []
-    good: List[str] = []
-    bad: List[str] = []
+    good: list[str] = []
+    bad: list[str] = []
     for token in re.split(r"[,;\s]+", text.strip()):
         if not token:
             continue
@@ -61,19 +61,19 @@ class ProxyPool:
     When every proxy is cooling down the one that failed longest ago is used: a download never silently goes out
     without a proxy, because that would reveal the real address the proxy was meant to hide."""
 
-    def __init__(self, proxies: List[str], cooldown: float = COOLDOWN_SECONDS,
+    def __init__(self, proxies: list[str], cooldown: float = COOLDOWN_SECONDS,
                  clock: Callable[[], float] = time.monotonic):
-        self.proxies: List[str] = list(dict.fromkeys(proxies))[:MAX_PROXIES]
+        self.proxies: list[str] = list(dict.fromkeys(proxies))[:MAX_PROXIES]
         self.cooldown = cooldown
         self._clock = clock
         self._next = 0
-        self._failed_at: Dict[str, float] = {}      # proxy -> time of its last failure
+        self._failed_at: dict[str, float] = {}      # proxy -> time of its last failure
         self._lock = threading.Lock()
 
     def __bool__(self) -> bool:
         return bool(self.proxies)
 
-    def pick(self) -> Optional[str]:
+    def pick(self) -> str | None:
         with self._lock:
             if not self.proxies:
                 return None
@@ -90,18 +90,18 @@ class ProxyPool:
             self._next = (self.proxies.index(oldest) + 1) % count
             return oldest
 
-    def report_failure(self, proxy: Optional[str]) -> None:
+    def report_failure(self, proxy: str | None) -> None:
         if proxy in self.proxies:
             with self._lock:
                 self._failed_at[proxy] = self._clock()
 
-    def report_success(self, proxy: Optional[str]) -> None:
+    def report_success(self, proxy: str | None) -> None:
         if proxy is None:
             return
         with self._lock:
             self._failed_at.pop(proxy, None)
 
-    def healthy(self) -> List[str]:
+    def healthy(self) -> list[str]:
         with self._lock:
             now = self._clock()
             return [p for p in self.proxies

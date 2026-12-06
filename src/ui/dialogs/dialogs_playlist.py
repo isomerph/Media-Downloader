@@ -4,6 +4,9 @@ Split out of dialogs_basic.py; everything here is still importable from dialogs_
 
 import json
 import math
+from datetime import datetime
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -27,10 +30,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from datetime import datetime
-from pathlib import Path
-from typing import Optional
-from ui.system.tools import run_in_background
+
 from core.base import (
     tr,
 )
@@ -40,6 +40,7 @@ from core.utils import (
     format_selector_for_row,
 )
 from ui.dialogs.dialogs_common import _guarded, _muted, _number_sort_key
+from ui.system.tools import run_in_background
 
 
 class _SortableTableItem(QTableWidgetItem):
@@ -85,12 +86,12 @@ class FormatExplorerDialog(QDialog):
         "Channels", "Sample rate", "HDR", "Container",
     ]
 
-    def __init__(self, formats: list, parent: Optional[QWidget] = None):
+    def __init__(self, formats: list, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Explore Formats", "Dialogs"))
         self.resize(720, 480)
         self._all_rows = build_format_explorer_rows(formats)
-        self._chosen_selector: Optional[str] = None
+        self._chosen_selector: str | None = None
 
         layout = QVBoxLayout(self)
         layout.addWidget(_muted(tr(
@@ -197,7 +198,7 @@ class FormatExplorerDialog(QDialog):
     def _apply_filters(self, *_args) -> None:
         any_label = tr("Any", "Dialogs")
 
-        def selected(combo: QComboBox) -> Optional[str]:
+        def selected(combo: QComboBox) -> str | None:
             text = combo.currentText()
             return None if text == any_label else text
 
@@ -288,14 +289,16 @@ class FormatExplorerDialog(QDialog):
         self._chosen_selector = format_selector_for_row(row)
         self.accept()
 
-    def chosen_selector(self) -> Optional[str]:
+    def chosen_selector(self) -> str | None:
         return self._chosen_selector
 
 
-from core.downloads.playlist_selection import playlist_entry_date as _playlist_entry_date  # noqa: E402,F401  (logic lives in core)
+from core.downloads.playlist_selection import (
+    playlist_entry_date as _playlist_entry_date,  # noqa: E402,F401  (logic lives in core)
+)
 
 
-def _playlist_entry_duration(entry: dict) -> Optional[float]:
+def _playlist_entry_duration(entry: dict) -> float | None:
     value = entry.get("duration")
     try:
         duration = float(value)
@@ -304,7 +307,7 @@ def _playlist_entry_duration(entry: dict) -> Optional[float]:
     return duration if math.isfinite(duration) and duration >= 0 else None
 
 
-def _playlist_duration_text(seconds: Optional[float]) -> str:
+def _playlist_duration_text(seconds: float | None) -> str:
     if seconds is None or not math.isfinite(seconds):
         return tr("Unknown", "Dialogs")
     total = int(seconds)
@@ -313,7 +316,9 @@ def _playlist_duration_text(seconds: Optional[float]) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
-from core.downloads.playlist_selection import playlist_entry_failed as _playlist_entry_failed  # noqa: E402,F401  (logic lives in core)
+from core.downloads.playlist_selection import (
+    playlist_entry_failed as _playlist_entry_failed,  # noqa: E402,F401  (logic lives in core)
+)
 
 
 def _playlist_entry_key(entry: dict, index: int) -> str:
@@ -328,9 +333,9 @@ class PlaylistDownloadDialog(QDialog):
     """Choose the selected video, a custom subset, a range, or the full playlist."""
 
     def __init__(self, title: str, total_entries: int, selected_title: str = "",
-                 entries: Optional[list] = None, parent: Optional[QWidget] = None,
+                 entries: list | None = None, parent: QWidget | None = None,
                  is_channel: bool = False, url: str = "",
-                 cookie_opts: Optional[dict] = None):
+                 cookie_opts: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Playlist download", "Dialogs"))
         self.resize(760, 760)
@@ -935,7 +940,7 @@ class PlaylistDownloadDialog(QDialog):
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as config_file:
+            with open(path, encoding="utf-8") as config_file:
                 config = json.load(config_file)
             if not isinstance(config, dict) or config.get("schema_version") != 1:
                 raise ValueError(tr("Unsupported playlist configuration file.", "Dialogs"))
@@ -1103,7 +1108,7 @@ class SearchSitesDialog(QDialog):
     everywhere" entry.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Search sites", "Dialogs"))
         self.resize(480, 220)

@@ -14,42 +14,24 @@
 
 import _testkit
 
-
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 
 import io
-
-
 import json
-
-
 import os
-
-
 import sys
-
-
 import tempfile
-
-
 import unittest
 import unittest.mock
-
-
 import urllib.error
-
-
 import urllib.request
-
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 
-from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
-
-
 from core.system import integration as mcp_server
+from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 
 
 class ResolveFolderSafetyTests(unittest.TestCase):
@@ -301,10 +283,7 @@ class GuiThreadTests(unittest.TestCase):
 
 
 import struct
-
-
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -316,13 +295,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 
 from core.system import integration as bi
-
-
 from core.system import integration as nh
-
-
-
-
 from core.system.integration import ApiClient
 
 
@@ -508,10 +481,7 @@ class InstallTests(unittest.TestCase):
 
 
 import shutil
-
-
 import time
-
 
 HERE = Path(__file__).resolve().parent
 
@@ -525,7 +495,6 @@ for p in (ROOT_browser_extension / "src",):
 
 
 import re
-
 
 ROOT_extension_package = Path(__file__).resolve().parent.parent
 
@@ -590,34 +559,17 @@ for _p in (_HERE.parent / "src", _HERE):
 
 
 from contextlib import redirect_stderr
-
-
 from unittest.mock import patch
 
-
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-
-from ui.toolkit import kit as theme
-
-
-from ui.toolkit import kit as ui_kit
-
-
-from PySide6.QtCore import Qt
-
-
-from PySide6.QtTest import QTest
-
-
-from ui.toolkit import kit as motion
-
-
 from core import utils as cs
-
-
 from core.processing import media as ro
-
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -676,8 +628,8 @@ class CliHelperTests(unittest.TestCase):
 
 class CliRunTests(unittest.TestCase):
     def _run(self, argv, settings=None):
-        from ui import main
         from core.downloads.queue_manager import SettingsPanel as OptionsPanel
+        from ui import main
         calls = []
         real = OptionsPanel.current_settings_dict
 
@@ -898,17 +850,13 @@ class PostRulesSettingsTests(unittest.TestCase):
 
 import subprocess
 
-
 for p in (HERE.parent / "src", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 
 from core.downloads.queue_manager import HeadlessCore, SettingsPanel, build_download_job
-
-
 from test_direct_files import DATA, Server
-
 
 SETTINGS = [
     {},
@@ -925,6 +873,7 @@ SETTINGS = [
 class ParityTests(unittest.TestCase):
     def test_options_match_the_window_panel(self):
         from PySide6.QtWidgets import QApplication
+
         from ui.pages.panels import OptionsPanel
         QApplication.instance() or QApplication([])
         for settings in SETTINGS:
@@ -1000,16 +949,13 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(err.getvalue().count("--sha256 needs 64 hexadecimal digits"), 2)
 
     def test_importing_the_core_never_loads_qt(self):
-        code = ("import sys; sys.path[:0]=[%r]; import core.downloads.queue_manager, core.system.integration;"
-                "print('PySide6' in sys.modules)") % (str(HERE.parent / "src"),)
+        code = (f"import sys; sys.path[:0]=[{str(HERE.parent / 'src')!r}]; import core.downloads.queue_manager, core.system.integration;"
+                "print('PySide6' in sys.modules)")
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "False", out.stderr)
 
 
 import http.client
-
-
-
 
 from core.net import webconsole  # noqa: E402
 
@@ -1108,7 +1054,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 from core.system import integration  # noqa: E402
-
 
 DOWN = RuntimeError("Media Downloader is not reachable. Open the app and enable Local API in Settings. (refused)")
 
@@ -1279,6 +1224,7 @@ class DuplicateApiTests(unittest.TestCase):
         import shutil as _sh
         import tempfile as _tf
         from unittest.mock import patch as _patch
+
         from core.downloads.queue_manager import HeadlessCore
         folder = _tf.mkdtemp()
         self.addCleanup(_sh.rmtree, folder, True)
@@ -1333,6 +1279,7 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
 class TokenFileAclTests(unittest.TestCase):
     def test_windows_runs_icacls_on_the_new_token_file(self):
         from unittest.mock import patch
+
         from core.system import integration
         with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
                 patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \

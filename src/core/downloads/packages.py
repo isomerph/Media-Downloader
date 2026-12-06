@@ -1,14 +1,13 @@
 """Packages: a batch of links that gets a name, its own folder and one group in the queue (no Qt)."""
 import re
 from pathlib import Path
-from typing import Optional
 
 MAX_PACKAGE_NAME = 80
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
-def clean_package_name(text: Optional[str]) -> str:
+def clean_package_name(text: str | None) -> str:
     """A name that is safe as a folder name on every system, or "" when nothing usable is left.
 
     Path separators, reserved characters and control characters become spaces; dots and spaces at the ends are
@@ -26,7 +25,7 @@ def clean_package_name(text: Optional[str]) -> str:
     return name
 
 
-def package_folder(base, name: Optional[str]) -> Path:
+def package_folder(base, name: str | None) -> Path:
     """``base`` with the package's folder added; ``base`` itself when the name is empty."""
     base = Path(base)
     cleaned = clean_package_name(name)

@@ -8,15 +8,18 @@ both the animated and the reduced-motion paths are covered.
 import os
 import sys
 import unittest
-from PySide6.QtGui import QColor
 from pathlib import Path
 from unittest.mock import patch
+
+from PySide6.QtGui import QColor
+
 from main_patch import main_patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import Qt
@@ -28,8 +31,7 @@ from ui.toolkit import kit as motion
 from ui.toolkit import kit as surfaces
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-from ui.toolkit.kit import ButtonEffects
-from ui.toolkit.kit import NavItemDelegate, NavRailDelegate, NavRailList
+from ui.toolkit.kit import ButtonEffects, NavItemDelegate, NavRailDelegate, NavRailList
 
 app = None
 _window = None
@@ -655,6 +657,7 @@ class ReducedMotionTests(unittest.TestCase):
 class FirstRunWizardTests(unittest.TestCase):
     def test_setup_check_rows(self):
         import tempfile
+
         from ui.dialogs.dialogs import setup_check_lines
         rows = setup_check_lines(tempfile.gettempdir(), "/usr/bin/ffmpeg")
         self.assertEqual([r[0] for r in rows], ["ok", "ok"])

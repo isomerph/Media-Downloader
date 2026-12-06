@@ -2,21 +2,19 @@
 
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 from urllib.parse import unquote, urlparse
+
+from core.downloads.direct_download import LOG, Cancelled, DirectDownloader, DownloadError
+from core.downloads.workers import DownloadSignals, LiveSpeedFollower
 from core.net.logins import auth_headers_for, strip_url_credentials
 from core.utils import (
     NetworkPolicy,
     cookie_header_for,
     find_sidecar_checksum,
 )
-
-
-
-from core.downloads.direct_download import Cancelled, DirectDownloader, DownloadError, LOG
-from core.downloads.workers import DownloadSignals, LiveSpeedFollower
-
 
 # ============================================================================
 # direct_worker - Queue worker for plain-file downloads.
@@ -28,8 +26,8 @@ _THROTTLE_SECONDS = 0.2
 _WATCH_INTERVAL = 0.1
 
 
-def page_link_refresher(page_url: str, options: Optional[dict] = None, cookie: str = "",
-                        download_url: str = "") -> Optional[Callable[[str], Optional[str]]]:
+def page_link_refresher(page_url: str, options: dict | None = None, cookie: str = "",
+                        download_url: str = "") -> Callable[[str], str | None] | None:
     """A function that gets a fresh address for the same file from the page the link came from, or None.
 
     Signed links often expire while a big file is still downloading. The page that offered the file (the referrer)
@@ -39,7 +37,7 @@ def page_link_refresher(page_url: str, options: Optional[dict] = None, cookie: s
     if not (page_url or "").lower().startswith(("http://", "https://")):
         return None
 
-    def refresh(refused: str) -> Optional[str]:
+    def refresh(refused: str) -> str | None:
         from core.net.grabber import grab_page
         wanted = unquote(Path(urlparse(refused).path).name).lower()
         if not wanted:
@@ -70,8 +68,8 @@ class DirectWorker:
         self._started = 0.0
         self._peak = 0.0
         # Set by the queue manager: asks for the speed limit that applies right now (see LiveSpeedFollower).
-        self.speed_limit_getter: Optional[Callable[[], Optional[int]]] = None
-        self._follower: Optional[LiveSpeedFollower] = None
+        self.speed_limit_getter: Callable[[], int | None] | None = None
+        self._follower: LiveSpeedFollower | None = None
         self._engine: Any = None
 
     # The engine only knows one "stop" event; a watcher folds cancel and pause into it.
@@ -146,7 +144,7 @@ class DirectWorker:
                 try:
                     from core.net.ftp import FtpDownloader, is_ftp_url
                     engine = FtpDownloader if is_ftp_url(candidate) else DirectDownloader
-                    extra: Dict[str, Any] = {"expected_hash": opts.get("direct_hash") or ""} if engine is FtpDownloader else {}
+                    extra: dict[str, Any] = {"expected_hash": opts.get("direct_hash") or ""} if engine is FtpDownloader else {}
                     if engine is DirectDownloader:
                         extra = {"expected_hash": opts.get("direct_hash") or "", "patience": float(opts.get("direct_patience", DEFAULT_PATIENCE)),
                                  "refresh_url": page_link_refresher(attempt_headers.get("Referer", ""), opts,

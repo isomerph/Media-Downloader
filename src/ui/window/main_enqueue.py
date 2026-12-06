@@ -3,19 +3,19 @@
 Split out of main_window_parts.py so no single file holds the whole window."""
 
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMessageBox,
 )
-from ui.pages.panels import PlaylistPicker, VideoTabWidget
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
     MAX_PLAYLIST_ENTRIES_TO_QUEUE,
     tr,
 )
-from core.net.metalink import MetalinkError, is_metalink_url
 from core.downloads.queue_manager import DownloadJob, build_direct_job, build_metalink_jobs, site_folder
+from core.net.metalink import MetalinkError, is_metalink_url
 from core.utils import (
     check_folder_writable,
     estimate_playlist_total_size,
@@ -23,6 +23,7 @@ from core.utils import (
     resolve_outtmpl_for_entry,
     resolve_playlist_folder,
 )
+from ui.pages.panels import PlaylistPicker, VideoTabWidget
 
 
 class EnqueueMixin:
@@ -30,8 +31,8 @@ class EnqueueMixin:
 
     def _open_site_grabber(self, start_url: str = "") -> None:
         """List the files a web page links to; the ticked ones go into the link box like pasted links."""
-        from ui.dialogs.grabber import SiteGrabberDialog
         from core.utils import parse_custom_headers
+        from ui.dialogs.grabber import SiteGrabberDialog
         panel = self.options_panel
         headers = {}
         if panel.user_agent():
@@ -508,8 +509,8 @@ class EnqueueMixin:
 
     def _enqueue_playlist_group(self, tab: VideoTabWidget, result: dict, base_folder: Path,
                                  private: bool = False,
-                                 selected_range: Optional[tuple] = None,
-                                 naming_template: Optional[str] = None) -> int:
+                                 selected_range: tuple | None = None,
+                                 naming_template: str | None = None) -> int:
         entries = result.get("entries") or []
         start, end = selected_range or (1, len(entries))
         if start > 1 or end < len(entries):
@@ -659,8 +660,8 @@ class EnqueueMixin:
 
     def _enqueue_selected_playlist_entries(self, tab: VideoTabWidget, result: dict, base_folder: Path,
                                            private: bool = False,
-                                           selected_entries: Optional[list] = None,
-                                           naming_template: Optional[str] = None) -> int:
+                                           selected_entries: list | None = None,
+                                           naming_template: str | None = None) -> int:
         entries = list(selected_entries or [])
         if not entries:
             return 0
@@ -788,7 +789,7 @@ class EnqueueMixin:
 
     def _enqueue_selected_playlist_video(self, tab: VideoTabWidget, result: dict,
                                          base_folder: Path, private: bool = False,
-                                         naming_template: Optional[str] = None) -> int:
+                                         naming_template: str | None = None) -> int:
         choice = self._pending_playlist_choices.get(tab.url, {})
         entry = choice.get("entry")
         video_url = resolve_entry_url(entry) if entry else None

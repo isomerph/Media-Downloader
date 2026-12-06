@@ -1,11 +1,11 @@
 """Constants, enums and static configuration for Media Downloader Ultra (split out of core.base)."""
 
 from __future__ import annotations
+
 import os
 import re
 import sys
 from pathlib import Path
-
 
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.

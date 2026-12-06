@@ -2,10 +2,11 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-from ui.toolkit import kit as ui_kit
 import os
 import time
 import uuid
+from urllib.parse import urlparse
+
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -18,12 +19,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
-from urllib.parse import urlparse
+
 from core.base import (
-    COOKIE_PROFILE_FILE_OPTION,
     BROWSER_LOGIN_COOKIES_DIR,
     BROWSER_LOGIN_QUICK_SITES,
+    COOKIE_PROFILE_FILE_OPTION,
     load_cookie_profiles,
     save_cookie_profiles,
     tr,
@@ -32,7 +32,7 @@ from core.utils import (
     sanitize_filename,
     write_netscape_cookiefile,
 )
-
+from ui.toolkit import kit as ui_kit
 
 # Item 17: palette-driven success color, replacing the hardcoded
 # #146C2E. Imported as a module so theme_changed() can be connected
@@ -81,13 +81,13 @@ class LoginBrowserDialog(QDialog):
     it as a reusable profile.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Log In & Save Cookies", "LoginBrowser"))
         self.resize(900, 700)
 
-        from PySide6.QtWebEngineWidgets import QWebEngineView
         from PySide6.QtWebEngineCore import QWebEngineProfile
+        from PySide6.QtWebEngineWidgets import QWebEngineView
 
         # An off-the-record profile: QWebEngineProfile(parent) with no
         # storage name keeps cookies and cache in memory only, and
@@ -114,7 +114,7 @@ class LoginBrowserDialog(QDialog):
         # Tracks the current site's domain and how many cookies have
         # landed for it - a "you're probably logged in" heuristic (see
         # _maybe_flag_login_success). Never blocks Save either way.
-        self._target_domain: Optional[str] = None
+        self._target_domain: str | None = None
         self._target_domain_cookie_count = 0
         self._login_flagged = False
 

@@ -9,39 +9,21 @@
 import contextlib
 import hashlib
 import io
-
-
 import os
-
-
 import shutil
-
-
 import sys
-
-
 import tempfile
-
-
 import time
-from types import SimpleNamespace
-
-
 import unittest
 import unittest.mock
-
-
 from datetime import datetime
-
-
 from pathlib import Path
-
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 from core.downloads import torrent as T  # noqa: E402
-
 
 LOCAL = dict(dht=False, lsd=False, upnp=False, natpmp=False, use_ipv6=False, network_interface="127.0.0.1",
              listen_port=0, resume_save_seconds=10)
@@ -752,12 +734,10 @@ class EngineTests(unittest.TestCase):
 
 import json
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 from core.system.integration import ApiBackend, ApiService  # noqa: E402
-
 
 TOKEN = "t" * 32
 
@@ -952,25 +932,18 @@ class WithoutLibtorrentTests(unittest.TestCase):
 
 
 from unittest.mock import patch
-from main_patch import main_patch
-
 
 import _testkit  # noqa: E402
-
+from main_patch import main_patch
 
 _testkit.install_quiet_qt_handler()
 
 
 from PySide6.QtCore import Qt  # noqa: E402
-
-
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QSplitter  # noqa: E402
 
-
-from ui.toolkit import kit  # noqa: E402
-
-
 from ui.pages import torrents as ui  # noqa: E402
+from ui.toolkit import kit  # noqa: E402
 
 
 def dispose(test, widget):

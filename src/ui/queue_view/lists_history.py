@@ -2,16 +2,13 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-from ui.queue_view.lists_history_card import (
-    HistoryCard,
-)
-
 import csv
 import math
-from ui.toolkit import kit as ui_kit
 import os
 import time
 import uuid
+from pathlib import Path
+
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -40,24 +37,28 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Dict, List, Optional
-from ui.system.tools import run_in_background
-from core.downloads import services as library
-from core.downloads import services as library_thumbs
+
 from core.base import (
     HISTORY_SEARCH_DEBOUNCE_MS,
     load_history,
     save_history,
     tr,
 )
-from core.processing.media import _csv_safe_cell
+from core.downloads import services as library
+from core.downloads import services as library_thumbs
 from core.downloads.services import heavy_pool
+from core.processing.media import _csv_safe_cell
 from core.utils import (
     format_size,
     open_file,
     open_folder,
 )
+from ui.queue_view.lists_history_card import (
+    HistoryCard,
+)
+from ui.system.tools import run_in_background
+from ui.toolkit import kit as ui_kit
+
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 class _FacadeProxy:
@@ -155,7 +156,7 @@ def _reverify_paths(paths: list) -> list:
 class VerificationHistoryDialog(QDialog):
     """Every recorded verification check for one history entry, newest first."""
 
-    def __init__(self, entry: dict, parent: Optional[QWidget] = None):
+    def __init__(self, entry: dict, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Verification history", "HistoryWidget"))
         self.resize(760, 380)
@@ -229,9 +230,9 @@ class HistoryWidget(QWidget):
     GRID_ICON = QSize(176, 100)
     MAX_THUMB_JOBS = 3
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.history: List[dict] = load_history()
+        self.history: list[dict] = load_history()
         # Entries written by older versions may lack an id (or share one);
         # every id-based action would then hit all of them at once.
         seen_ids = set()
@@ -242,8 +243,8 @@ class HistoryWidget(QWidget):
                 _entry["id"] = _eid
             seen_ids.add(_eid)
         self._reverifying_ids: set = set()
-        self._cards: Dict[str, HistoryCard] = {}
-        self._selected_entry_id: Optional[str] = None
+        self._cards: dict[str, HistoryCard] = {}
+        self._selected_entry_id: str | None = None
         self._view_mode: str = self.VIEW_CARDS
         self._build()
         self._refresh()
@@ -600,7 +601,7 @@ class HistoryWidget(QWidget):
         normalized = normalize_url(url)
         return any(normalize_url(h.get("url", "")) == normalized for h in self.history if h.get("url"))
 
-    def _visible_rows(self) -> List[dict]:
+    def _visible_rows(self) -> list[dict]:
         return library.filter_entries(
             self.history,
             query=self.search_edit.text(),
@@ -657,7 +658,7 @@ class HistoryWidget(QWidget):
             else tr("{shown} of {total}", "HistoryWidget").format(shown=shown, total=total)
         )
 
-    def _refresh_content_state(self, rows: Optional[List[dict]] = None) -> None:
+    def _refresh_content_state(self, rows: list[dict] | None = None) -> None:
         """Switch the content stack between empty / cards / tree.
 
         `rows` is an optional pre-filtered result from _refresh; when
@@ -691,7 +692,7 @@ class HistoryWidget(QWidget):
             )
             self.clear_filters_button.setVisible(False)
 
-    def _populate_tree(self, rows: List[dict]) -> None:
+    def _populate_tree(self, rows: list[dict]) -> None:
         self.tree.clear()
         palette = ui_kit.palette()
         for entry in rows:
@@ -738,7 +739,7 @@ class HistoryWidget(QWidget):
             item.setData(0, Qt.UserRole, entry.get("id", ""))
             self.tree.addTopLevelItem(item)
 
-    def _rebuild_cards(self, rows: List[dict]) -> None:
+    def _rebuild_cards(self, rows: list[dict]) -> None:
         # Remove existing cards.
         for card in list(self._cards.values()):
             self._cards_layout.removeWidget(card)
@@ -798,7 +799,7 @@ class HistoryWidget(QWidget):
             for search in searches:
                 remove.addAction(search["name"], lambda _=False, n=search["name"]: self._delete_saved_search(n))
 
-    def _save_current_search(self, name: Optional[str] = None) -> None:
+    def _save_current_search(self, name: str | None = None) -> None:
         if not name:
             name, accepted = QInputDialog.getText(self, tr("Save search", "HistoryWidget"),
                                                   tr("Name for these filters:", "HistoryWidget"))
@@ -832,19 +833,19 @@ class HistoryWidget(QWidget):
     # Selection helpers
     # ------------------------------------------------------------------
 
-    def _entry_for_item(self, item: QTreeWidgetItem) -> Optional[dict]:
+    def _entry_for_item(self, item: QTreeWidgetItem) -> dict | None:
         entry_id = item.data(0, Qt.UserRole)
         return next((h for h in self.history if h.get("id") == entry_id), None)
 
-    def _entry_by_id(self, entry_id: str) -> Optional[dict]:
+    def _entry_by_id(self, entry_id: str) -> dict | None:
         return next((h for h in self.history if h.get("id") == entry_id), None)
 
-    def _set_selected_entry(self, entry_id: Optional[str]) -> None:
+    def _set_selected_entry(self, entry_id: str | None) -> None:
         self._selected_entry_id = entry_id
         for eid, card in self._cards.items():
             card.set_selected(eid == entry_id)
 
-    def _selected_entries(self) -> List[dict]:
+    def _selected_entries(self) -> list[dict]:
         if self._view_mode == self.VIEW_GRID:
             return [e for e in (self._entry_by_id(i.data(Qt.UserRole)) for i in self.grid.selectedItems()) if e]
         if self._view_mode == self.VIEW_CARDS:
@@ -1317,7 +1318,7 @@ class HistoryWidget(QWidget):
             self._placeholder_icon = QIcon(pixmap)
         return self._placeholder_icon
 
-    def _populate_grid(self, rows: List[dict]) -> None:
+    def _populate_grid(self, rows: list[dict]) -> None:
         self.grid.clear()
         selected = self._selected_entry_id
         for entry in rows:
@@ -1365,7 +1366,7 @@ class HistoryWidget(QWidget):
                 pool=heavy_pool,
             )
 
-    def _on_thumbnail_ready(self, entry: dict, result: Optional[dict]) -> None:
+    def _on_thumbnail_ready(self, entry: dict, result: dict | None) -> None:
         self._thumb_active = max(0, self._thumb_active - 1)
         if result:
             changed = False
@@ -1385,7 +1386,7 @@ class HistoryWidget(QWidget):
                 self._set_grid_icon(entry.get("id"), result["path"])
         self._pump_thumbnails()
 
-    def _set_grid_icon(self, entry_id: Optional[str], image_path: str) -> None:
+    def _set_grid_icon(self, entry_id: str | None, image_path: str) -> None:
         try:
             for index in range(self.grid.count()):
                 item = self.grid.item(index)

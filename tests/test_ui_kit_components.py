@@ -16,6 +16,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -587,6 +588,7 @@ class TeardownRobustnessTests(unittest.TestCase):
     def test_overlay_filter_survives_missing_button(self):
         from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QPushButton
+
         from ui.toolkit.kit import StateLayerOverlay
         button = QPushButton("hello world")
         button.resize(200, 40)
@@ -596,6 +598,7 @@ class TeardownRobustnessTests(unittest.TestCase):
 
     def test_tween_tick_after_owner_gone(self):
         from PySide6.QtCore import QObject
+
         from ui.toolkit.kit import Tween
         owner = QObject()
         tween = Tween(owner, 0.0, lambda: None)

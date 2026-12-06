@@ -5,7 +5,6 @@ import re
 import time
 import urllib.request
 from dataclasses import dataclass, field
-from typing import List, Optional
 from urllib.parse import urlsplit
 
 MAX_BYTES = 2 * 1024 * 1024
@@ -27,10 +26,10 @@ class MetalinkError(Exception):
 @dataclass
 class MetalinkFile:
     name: str
-    size: Optional[int] = None
+    size: int | None = None
     sha256: str = ""
     other_hash: str = ""                       # "sha1:<hex>" (or sha512, sha384, md5) when no SHA-256 is given
-    urls: List[str] = field(default_factory=list)       # best first
+    urls: list[str] = field(default_factory=list)       # best first
 
 
 def is_metalink_url(url: str) -> bool:
@@ -70,7 +69,7 @@ def _find(node, name: str):
     return None
 
 
-def parse_metalink(data) -> List[MetalinkFile]:
+def parse_metalink(data) -> list[MetalinkFile]:
     """The files in a Metalink document. Raises MetalinkError when it is not one."""
     import xml.etree.ElementTree as ET
     raw = data if isinstance(data, bytes) else str(data).encode("utf-8")
@@ -91,14 +90,14 @@ def parse_metalink(data) -> List[MetalinkFile]:
     scan.StartDoctypeDeclHandler = refuse
     try:
         scan.Parse(raw, True)
-        root = ET.fromstring(raw)
+        root = ET.fromstring(raw)  # noqa: S314 (the expat pass above refused entities and doctypes)
     except (ET.ParseError, expat.ExpatError) as exc:
         raise MetalinkError(f"Not a valid Metalink file: {exc}") from exc
     if _local(root.tag) != "metalink":
         raise MetalinkError("Not a Metalink file.")
     # Version 3 says so in its "version" attribute or its namespace; anything else is read as version 4.
     version4 = "metalinker" not in root.tag and not str(root.get("version") or "").strip().startswith("3")
-    out: List[MetalinkFile] = []
+    out: list[MetalinkFile] = []
     taken: set = set()
     for node in root.iter():
         if _local(node.tag) != "file":
@@ -160,7 +159,7 @@ def parse_metalink(data) -> List[MetalinkFile]:
     return out
 
 
-def fetch_metalink(url: str, policy=None, headers: Optional[dict] = None, timeout: float = 20.0) -> List[MetalinkFile]:
+def fetch_metalink(url: str, policy=None, headers: dict | None = None, timeout: float = 20.0) -> list[MetalinkFile]:
     from core.utils import NetworkPolicy
     opener = (policy or NetworkPolicy()).opener()
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 MediaDownloaderUltra", **(headers or {})})

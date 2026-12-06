@@ -1,5 +1,6 @@
 """One tab in the per-URL QTabWidget: shows the link-check result, lets (split out of panels.py)."""
 
+
 from PySide6.QtCore import (
     Signal,
 )
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
+
 from core.base import (
     tr,
 )
@@ -33,11 +34,7 @@ from core.utils import (
     pick_quality_for_target,
     translated_error_text,
 )
-
-
-
 from ui.pages.options_panel import _muted
-
 
 # ============================================================================
 # video_tab - One tab in the per-URL QTabWidget: shows the link-check result, lets
@@ -50,15 +47,15 @@ class VideoTabWidget(QWidget):
     # quality_combo <<ComboboxSelected>> binding).
     quality_selected = Signal()
 
-    def __init__(self, url: str, parent: Optional[QWidget] = None):
+    def __init__(self, url: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.url = url
         self.label_prefix = "Video"
-        self.check_result: Optional[dict] = None
+        self.check_result: dict | None = None
         self.video_format_map: dict = {}
         self.audio_format_map: dict = {}
-        self.preset_format_selector: Optional[str] = None
-        self.video_bitrate_limit: Optional[int] = None
+        self.preset_format_selector: str | None = None
+        self.video_bitrate_limit: int | None = None
         # Logical (not rendered) state: True iff the Simple-mode FPS/codec
         # filter row should contribute to the format selector. Tracked
         # explicitly because isVisible() is False for any widget that
@@ -335,7 +332,7 @@ class VideoTabWidget(QWidget):
         self.update_size_estimate(media_type, advanced_formats)
         return True
 
-    def apply_preset_format_selector(self, selector: Optional[str]) -> bool:
+    def apply_preset_format_selector(self, selector: str | None) -> bool:
         """Store a raw format-selector override for this tab (from a
         Quick Preset, the Format Explorer, or the custom-selector box),
         used in place of whatever the dropdown says when options are
@@ -348,7 +345,7 @@ class VideoTabWidget(QWidget):
         self.preset_format_selector = selector
         return True
 
-    def _sync_custom_selector_text(self, selector: Optional[str]) -> None:
+    def _sync_custom_selector_text(self, selector: str | None) -> None:
         """Keeps the visible text box in sync when preset_format_selector
         is set some other way (a Quick Preset, the Format Explorer) -
         otherwise picking a preset from the menu would silently leave
@@ -413,7 +410,7 @@ class VideoTabWidget(QWidget):
         if dlg.exec() and dlg.chosen_selector():
             self.apply_preset_format_selector(dlg.chosen_selector())
 
-    def estimate_size_bytes(self, media_type: str, advanced_formats: bool) -> Optional[int]:
+    def estimate_size_bytes(self, media_type: str, advanced_formats: bool) -> int | None:
         """Raw byte estimate matching what update_size_estimate renders.
 
         Single source of truth for the estimate: the size label and the

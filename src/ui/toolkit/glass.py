@@ -12,16 +12,15 @@ solid tonal surfaces so lists stay readable.
 from __future__ import annotations
 
 import time
-from typing import Dict, Optional
 
-from PySide6.QtCore import QRectF, Qt, Signal, QObject
+from PySide6.QtCore import QObject, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame, QGraphicsDropShadowEffect, QWidget
 
 from ui.toolkit import kit
 
 # Strength levels. "bold" is the default: the translucency is plainly visible.
-STRENGTHS: Dict[str, Dict[str, float]] = {
+STRENGTHS: dict[str, dict[str, float]] = {
     "subtle": {"tint_top": 0.80, "tint_bottom": 0.72, "border": 0.10, "highlight": 0.06, "shadow": 0.18},
     "balanced": {"tint_top": 0.66, "tint_bottom": 0.54, "border": 0.16, "highlight": 0.10, "shadow": 0.26},
     "bold": {"tint_top": 0.52, "tint_bottom": 0.38, "border": 0.24, "highlight": 0.16, "shadow": 0.34},
@@ -33,7 +32,7 @@ class _Options(QObject):
     changed = Signal()
 
 
-_options: Optional[_Options] = None
+_options: _Options | None = None
 _strength = DEFAULT_STRENGTH
 _reduced = False
 _HC_SECONDS = 2.0                                   # how long the OS answer for "high contrast" is reused
@@ -93,7 +92,7 @@ def _alpha(color: QColor, value: float) -> QColor:
     return color
 
 
-def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[str, object]:
+def tokens(palette: dict | None = None, name: str | None = None) -> dict[str, object]:
     """Glass colours for a palette: tint, border, highlight and shadow, with alpha applied."""
     p = palette or kit.pal()
     s = STRENGTHS[name or _strength]
@@ -112,8 +111,8 @@ def tokens(palette: Optional[dict] = None, name: Optional[str] = None) -> Dict[s
             "solid_border": QColor(p["outline_variant"])}
 
 
-def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: Optional[dict] = None,
-                solid: Optional[bool] = None, floor: float = 0.0) -> None:
+def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: dict | None = None,
+                solid: bool | None = None, floor: float = 0.0) -> None:
     """Draw one glass panel into ``rect``. ``solid`` forces the reduced-transparency look.
 
     ``floor`` is the least opacity the tint may have: dialogs pass about 0.85 so
@@ -124,8 +123,8 @@ def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: Optiona
     paint_glass_path(painter, path, inner, palette, solid, floor)
 
 
-def paint_glass_path(painter: QPainter, path: QPainterPath, inner: QRectF, palette: Optional[dict] = None,
-                     solid: Optional[bool] = None, floor: float = 0.0) -> None:
+def paint_glass_path(painter: QPainter, path: QPainterPath, inner: QRectF, palette: dict | None = None,
+                     solid: bool | None = None, floor: float = 0.0) -> None:
     """Glass fill, top highlight and hairline border for any closed ``path`` inside ``inner``."""
     t = tokens(palette)
     for key in ("tint_top", "tint_bottom"):
@@ -168,12 +167,12 @@ def paint_glass_path(painter: QPainter, path: QPainterPath, inner: QRectF, palet
 class GlassFrame(QFrame):
     """A frame that paints itself as glass. Children are normal widgets; leave their backgrounds transparent."""
 
-    def __init__(self, parent: Optional[QWidget] = None, radius: float = 20.0, shadow: bool = False) -> None:
+    def __init__(self, parent: QWidget | None = None, radius: float = 20.0, shadow: bool = False) -> None:
         super().__init__(parent)
         self._radius = float(radius)
         self.setAttribute(Qt.WA_StyledBackground, False)
         self.setAutoFillBackground(False)
-        self._shadow: Optional[QGraphicsDropShadowEffect] = None
+        self._shadow: QGraphicsDropShadowEffect | None = None
         if shadow:
             self.set_shadow(True)
         # Bound methods of this widget: Qt drops the connections when it is deleted (a lambda would outlive it).

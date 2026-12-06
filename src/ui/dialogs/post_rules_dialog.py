@@ -2,6 +2,7 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -21,19 +22,18 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import List, Optional
+
 from core.base import (
     tr,
 )
 from core.processing.media import (
     AUDIO_FORMATS,
-    default_rule,
     MAX_RULES,
+    POST_RULE_CONTAINERS,
+    default_rule,
     normalize_rule,
     normalize_rules,
-    POST_RULE_CONTAINERS,
 )
-
 
 _KIND_LABELS = (("audio", "Audio files"), ("video", "Video files"), ("any", "Audio or video"), ("archive", "Archives (zip, tar)"))
 _ACTION_LABELS = (
@@ -50,11 +50,11 @@ class PostRulesDialog(QDialog):
     """Add, edit, reorder and switch off rules. ``rules()`` returns the
     normalised list after the dialog is accepted."""
 
-    def __init__(self, rules: Optional[List[dict]] = None, parent: Optional[QWidget] = None):
+    def __init__(self, rules: list[dict] | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("After-download rules", "Dialogs"))
         self.resize(760, 480)
-        self._rules: List[dict] = normalize_rules(rules or [])
+        self._rules: list[dict] = normalize_rules(rules or [])
         self._loading = False
 
         outer = QVBoxLayout(self)
@@ -191,7 +191,7 @@ class PostRulesDialog(QDialog):
         self._refresh_list(select=0)
 
     # -- public -----------------------------------------------------------
-    def rules(self) -> List[dict]:
+    def rules(self) -> list[dict]:
         return normalize_rules(self._rules)
 
     # -- list handling ----------------------------------------------------

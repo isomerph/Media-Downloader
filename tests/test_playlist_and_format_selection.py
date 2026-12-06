@@ -14,23 +14,26 @@ for _p in (_HERE.parent / "src", _HERE):
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
+import json
 import shutil
 import tempfile
 import time
 import unittest
+from datetime import UTC
 from unittest.mock import patch
+
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+
+from core.downloads import format_choice as fc
+from core.downloads import playlist_selection as ps
 from main_patch import main_patch
-from PySide6.QtWidgets import QApplication
+from ui.toolkit import kit as motion
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
-import json
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QDialog, QMessageBox
-from ui.toolkit import kit as motion
-from core.downloads import playlist_selection as ps
-from core.downloads import format_choice as fc
 
 app = None
 
@@ -510,9 +513,11 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from unittest.mock import patch
+
         from PySide6.QtWidgets import QMessageBox
-        from ui.toolkit.kit import ButtonEffects
+
         from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         from ui import main
@@ -608,14 +613,16 @@ class PlaylistSelectionFixTests(unittest.TestCase):
 
     def test_timestamp_date_is_utc(self):
         """The date comes from UTC, whatever the machine's zone is (simulated, so it also runs on Windows)."""
-        from datetime import datetime as real_datetime, timedelta, timezone
+        from datetime import datetime as real_datetime
+        from datetime import timedelta
+
         from core.downloads import playlist_selection as ps
 
         class Auckland(real_datetime):               # a machine in UTC+13: naive local conversions shift the date
             @classmethod
             def fromtimestamp(cls, ts, tz=None):
                 if tz is None:
-                    return real_datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None) + timedelta(hours=13)
+                    return real_datetime.fromtimestamp(ts, UTC).replace(tzinfo=None) + timedelta(hours=13)
                 return real_datetime.fromtimestamp(ts, tz)
         with patch.object(ps, "datetime", Auckland):
             self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")   # 23:59:59 UTC on 31 Dec

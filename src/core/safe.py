@@ -8,7 +8,7 @@ reads such a value goes through these helpers instead of a bare ``int()``/``floa
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Any
 
 
 def finite_float(value: Any, default: float = 0.0) -> float:
@@ -25,7 +25,7 @@ def clamp_pct(value: Any) -> float:
     return max(0.0, min(100.0, finite_float(value)))
 
 
-def safe_int(value: Any, default: int = 0, minimum: Optional[int] = None, maximum: Optional[int] = None) -> int:
+def safe_int(value: Any, default: int = 0, minimum: int | None = None, maximum: int | None = None) -> int:
     """int(value) for ints, floats and digit strings; ``default`` for anything else. Optional limits are applied.
 
     A real 0 stays 0 (the old ``int(value or default)`` pattern turned it into ``default``).

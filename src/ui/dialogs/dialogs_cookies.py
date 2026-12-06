@@ -4,6 +4,8 @@ Split out of dialogs_basic.py; everything here is still importable from dialogs_
 
 import time
 import uuid
+from pathlib import Path
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -20,12 +22,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
-    COOKIE_PROFILE_FILE_OPTION,
     BROWSER_LOGIN_COOKIES_DIR,
     COOKIE_PROFILE_BROWSER_MAP,
+    COOKIE_PROFILE_FILE_OPTION,
     COOKIE_PROFILE_SOURCE_OPTIONS,
     load_cookie_profiles,
     load_download_profiles,
@@ -47,7 +48,7 @@ class CookieProfileEditDialog(QDialog):
     can be saved and reused across sessions/sites instead of re-entered
     every time."""
 
-    def __init__(self, profile: Optional[dict] = None, parent: Optional[QWidget] = None):
+    def __init__(self, profile: dict | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Edit Cookie Profile", "Dialogs") if profile else tr("New Cookie Profile", "Dialogs"))
         self.setMinimumWidth(380)
@@ -137,7 +138,7 @@ class CookieProfilesDialog(QDialog):
 
     profiles_changed = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Cookie Profiles", "Dialogs"))
         self.resize(420, 380)
@@ -195,7 +196,7 @@ class CookieProfilesDialog(QDialog):
             item.setData(Qt.UserRole, profile.get("id"))
             self.list_widget.addItem(item)
 
-    def _selected_profile(self) -> Optional[dict]:
+    def _selected_profile(self) -> dict | None:
         item = self.list_widget.currentItem()
         if not item:
             return None
@@ -287,7 +288,7 @@ class CookieProfilesDialog(QDialog):
 class DownloadProfilesDialog(QDialog):
     """Rename or remove saved download profiles."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Download Profiles", "Dialogs"))
         self.resize(420, 360)

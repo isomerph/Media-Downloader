@@ -4,14 +4,15 @@ Split out of core/processing/media.py; everything here is still importable from 
 
 import math
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
-from core.base import tr
+from typing import Any
 from urllib.parse import urlparse
-from core.utils import preview_url
 
+from core.base import tr
+from core.utils import preview_url
 
 SELECTION_MODES = ("video", "selected", "range", "all")
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
@@ -35,13 +36,13 @@ def entry_date(entry: dict) -> str:
     timestamp = entry.get("release_timestamp") or entry.get("timestamp")
     if timestamp is not None:
         try:
-            return datetime.fromtimestamp(float(timestamp), tz=timezone.utc).strftime("%Y%m%d")
+            return datetime.fromtimestamp(float(timestamp), tz=UTC).strftime("%Y%m%d")
         except (OSError, OverflowError, TypeError, ValueError):
             return ""
     return ""
 
 
-def entry_duration(entry: dict) -> Optional[float]:
+def entry_duration(entry: dict) -> float | None:
     try:
         duration = float(entry.get("duration") or "x")
     except (TypeError, ValueError):
@@ -49,7 +50,7 @@ def entry_duration(entry: dict) -> Optional[float]:
     return duration if math.isfinite(duration) and duration >= 0 else None
 
 
-def duration_text(seconds: Optional[float]) -> str:
+def duration_text(seconds: float | None) -> str:
     """'3:05' or '1:02:03'; 'Unknown' when seconds is None."""
     if seconds is None:
         return tr("Unknown", "Dialogs")
@@ -84,7 +85,7 @@ def date_display(value: str) -> str:
     return value
 
 
-def entry_failed(entry: Optional[dict]) -> bool:
+def entry_failed(entry: dict | None) -> bool:
     if not isinstance(entry, dict):
         return True
     return (
@@ -104,7 +105,7 @@ def entry_key(entry: dict, index: int) -> str:
     return f"index:{index}"
 
 
-def downloaded_indexes(entries: List[dict], known_ids=(), known_urls=()) -> List[int]:
+def downloaded_indexes(entries: list[dict], known_ids=(), known_urls=()) -> list[int]:
     """Positions of entries already present in the download history.
 
     ``known_ids`` are video ids and ``known_urls`` already-normalised URLs
@@ -130,7 +131,7 @@ def entry_title(entry: dict, index: int) -> str:
     return str(entry.get("title") or entry.get("id") or f"Item {index}")
 
 
-def entry_thumbnail_url(entry: dict, wanted_width: int = 240) -> Optional[str]:
+def entry_thumbnail_url(entry: dict, wanted_width: int = 240) -> str | None:
     """Best thumbnail URL for a flat playlist entry: the smallest one that is at
     least `wanted_width` wide, else the largest available, else entry['thumbnail']."""
     candidates = []
@@ -150,7 +151,7 @@ def entry_thumbnail_url(entry: dict, wanted_width: int = 240) -> Optional[str]:
     return str(url) if url else None
 
 
-def fetch_thumbnail_bytes(url: str, proxy: str = "", timeout: float = 8.0) -> Optional[bytes]:
+def fetch_thumbnail_bytes(url: str, proxy: str = "", timeout: float = 8.0) -> bytes | None:
     """Download one thumbnail. Returns None on any failure.
 
     Only http(s) URLs are fetched (thumbnail URLs come from extractor metadata,
@@ -225,7 +226,7 @@ def validate_filters(filters: PlaylistFilters, total: int) -> None:
         raise ValueError(tr("The first index must not exceed the last index.", "Dialogs"))
 
 
-def matching_indexes(entries: List[dict], filters: PlaylistFilters) -> List[int]:
+def matching_indexes(entries: list[dict], filters: PlaylistFilters) -> list[int]:
     """Zero-based positions of the entries that satisfy every filled-in filter."""
     validate_filters(filters, len(entries))
     date_from, date_to = filters.date_from.strip(), filters.date_to.strip()
@@ -265,7 +266,7 @@ def search_haystack(entry: dict, index: int) -> str:
     )).lower()
 
 
-def failed_indexes(entries: List[dict]) -> List[int]:
+def failed_indexes(entries: list[dict]) -> list[int]:
     return [i for i, entry in enumerate(entries) if entry_failed(entry)]
 
 
@@ -273,7 +274,7 @@ def failed_indexes(entries: List[dict]) -> List[int]:
 # Statistics
 # ---------------------------------------------------------------------------
 
-def summarize(entries: List[dict], selected: Iterable[int] = ()) -> dict:
+def summarize(entries: list[dict], selected: Iterable[int] = ()) -> dict:
     """Numbers for the header and footer.
 
     total_seconds / selected_seconds are sums over entries whose duration is
@@ -319,15 +320,15 @@ def validate_naming_template(template: str) -> str:
     return cleaned
 
 
-def build_choice(mode: str, *, total: int, selected_entries: Optional[list] = None,
-                 start: int = 1, end: Optional[int] = None, naming_template: str = "",
+def build_choice(mode: str, *, total: int, selected_entries: list | None = None,
+                 start: int = 1, end: int | None = None, naming_template: str = "",
                  reverse_order: bool = False) -> dict:
     """The dict PlaylistDownloadDialog.choice() returns, so the caller does not
     care which dialog produced it."""
     if mode not in SELECTION_MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "video":
-        choice: Dict[str, Any] = {"mode": "video"}
+        choice: dict[str, Any] = {"mode": "video"}
     elif mode == "selected":
         entries = [e for e in (selected_entries or []) if e]
         if not entries:
@@ -361,7 +362,7 @@ CONFIG_TEXT_KEYS = (
 
 
 def build_config(*, playlist_title: str, mode: str, range_start: int, range_end: int,
-                 selected_keys: List[str], texts: dict, reverse_order: bool) -> dict:
+                 selected_keys: list[str], texts: dict, reverse_order: bool) -> dict:
     config = {
         "schema_version": 1,
         "playlist_title": playlist_title,
@@ -416,7 +417,7 @@ def parse_config(config, total: int) -> dict:
     }
 
 
-def playlist_entry_failed(entry: Optional[dict]) -> bool:
+def playlist_entry_failed(entry: dict | None) -> bool:
     if not isinstance(entry, dict):
         return True
     failure_states = {
@@ -454,8 +455,8 @@ def preview_url_batch(urls: list, proxy: str = "") -> list:
     # L23: parallelize — each URL's expansion is I/O-bound; running
     # them sequentially made a 20-URL paste take ~20 s. Four workers
     # is a compromise between throughput and hammering the same host.
-    from concurrent.futures import ThreadPoolExecutor
     import threading
+    from concurrent.futures import ThreadPoolExecutor
     per_host: dict = {}
     guard = threading.Lock()
 

@@ -2,6 +2,7 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
+
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -18,8 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
-from ui.system.tools import run_in_background
+
 from core.base import (
     load_ignored_urls,
     load_url_rules,
@@ -27,6 +27,7 @@ from core.base import (
     save_url_rules,
     tr,
 )
+from core.downloads.playlist_selection import preview_url_batch as _preview_url_batch
 from core.utils import (
     detect_url_type,
     normalize_host_rule,
@@ -34,11 +35,11 @@ from core.utils import (
     validate_url,
 )
 from ui.dialogs.dialogs_common import _guarded, _muted
-from core.downloads.playlist_selection import preview_url_batch as _preview_url_batch
+from ui.system.tools import run_in_background
 
 
 class URLPreviewDialog(QDialog):
-    def __init__(self, urls: list, parent: Optional[QWidget] = None, proxy: str = ""):
+    def __init__(self, urls: list, parent: QWidget | None = None, proxy: str = ""):
         super().__init__(parent)
         self.setWindowTitle(tr("URL Preview", "Dialogs"))
         self.resize(900, 480)
@@ -122,7 +123,7 @@ class URLPreviewDialog(QDialog):
 class URLRulesDialog(QDialog):
     rules_changed = Signal(dict)
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("URL Allowlist and Blocklist", "Dialogs"))
         self.resize(560, 620)
@@ -186,7 +187,7 @@ class IgnoredLinksDialog(QDialog):
 
     ignored_changed = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Ignored Links", "Dialogs"))
         self.resize(480, 380)

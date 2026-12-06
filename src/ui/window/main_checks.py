@@ -2,26 +2,27 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-from ui.window.main_helpers import (
-    _NAV_ITEMS,
-)
-
 import time
+
 from PySide6.QtCore import QTimer
+
+from core import utils as command_search
+from core.base import (
+    tr,
+)
+from core.processing import media as format_choice
+from core.processing import media as raw_options
+from core.utils import (
+    categorize_error,
+)
 from ui.dialogs.dialogs import (
     format_summary_text,
     show_shortcuts_dialog,
 )
 from ui.pages.panels import RawOptionsDialog
 from ui.system.tools import AppearanceDialog
-from core.processing import media as raw_options
-from core.processing import media as format_choice
-from core import utils as command_search
-from core.base import (
-    tr,
-)
-from core.utils import (
-    categorize_error,
+from ui.window.main_helpers import (
+    _NAV_ITEMS,
 )
 
 

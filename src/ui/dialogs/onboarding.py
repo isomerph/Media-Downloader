@@ -2,9 +2,7 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-from ui.dialogs.dialogs_basic import (
-    _muted,
-)
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -19,12 +17,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
-    __version__,
     APP_NAME,
+    __version__,
     tr,
+)
+from ui.dialogs.dialogs_basic import (
+    _muted,
 )
 
 
@@ -231,7 +231,7 @@ class FirstRunWizard(QDialog):
         return result
 
 
-def run_first_run_wizard(parent=None) -> Optional[dict]:
+def run_first_run_wizard(parent=None) -> dict | None:
     """Show the wizard modally. Returns the settings dict on Finish, or
     None if the user cancelled / closed the dialog."""
     wizard = FirstRunWizard(parent)
@@ -305,7 +305,7 @@ class WhatsNewDialog(QDialog):
         self.finished.connect(self.deleteLater)
 
 
-def maybe_show_whats_new(settings: dict, parent=None) -> Optional[str]:
+def maybe_show_whats_new(settings: dict, parent=None) -> str | None:
     """Item 5: show the What's New dialog if this is an update to a
     version with release notes.
 

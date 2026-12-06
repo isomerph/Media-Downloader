@@ -2,6 +2,8 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -12,8 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
     tr,
 )
@@ -38,9 +39,9 @@ class StorageCleanupDialog(QDialog):
     """
 
     def __init__(self, folder: str, queue_manager,
-                 history: Optional[list] = None,
+                 history: list | None = None,
                  on_changed=None,
-                 parent: Optional[QWidget] = None):
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self.folder = folder
         self.queue_manager = queue_manager
@@ -53,7 +54,7 @@ class StorageCleanupDialog(QDialog):
         self._partial_count = 0
         self._oldest_entries: list = []
 
-        from core.utils import free_disk_bytes, format_size  # local import
+        from core.utils import format_size, free_disk_bytes  # local import
         self._format_size = format_size
         self._free_disk_bytes = free_disk_bytes
 

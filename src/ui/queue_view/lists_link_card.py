@@ -2,8 +2,7 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as motion
+
 from PySide6.QtCore import QPropertyAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -13,8 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
-from ui.toolkit.kit import focus_sibling_card
-from typing import Optional
+
 from core.base import (
     tr,
 )
@@ -26,6 +24,10 @@ from core.utils import (
     format_upload_date,
     translated_error_text,
 )
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import focus_sibling_card
+
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 class _FacadeProxy:
@@ -242,8 +244,8 @@ class LinkCard(QFrame):
         self.warning_label.setVisible(False)
         self.warning_label.setText("")
 
-    def set_result(self, result: Optional[dict], format_summary: str = "",
-                   warnings: Optional[list] = None) -> None:
+    def set_result(self, result: dict | None, format_summary: str = "",
+                   warnings: list | None = None) -> None:
         """Populates the card from a check_link_status() result.
 
         `warnings` (PART 2): a list of short warning strings rendered as

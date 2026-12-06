@@ -1,5 +1,7 @@
 """Download-options panel: media type, quality, container, subtitles, (split out of panels.py)."""
 
+from pathlib import Path
+
 from PySide6.QtCore import (
     Qt,
     Signal,
@@ -25,8 +27,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
     AUDIO_BITRATES,
     AUDIO_FORMAT_OPTIONS,
@@ -37,7 +38,6 @@ from core.base import (
     FILENAME_FORMAT_OPTIONS,
     FILENAME_TEMPLATES,
     FOLDER_STRUCTURE_OPTIONS,
-    load_cookie_profiles,
     MAX_ARIA2C_CONNECTIONS,
     MIN_ARIA2C_CONNECTIONS,
     QUALITY_PRESET_MAP,
@@ -47,9 +47,10 @@ from core.base import (
     SUBTITLE_DELIVERY_MODES,
     SUBTITLE_FORMAT_OPTIONS,
     THUMBNAIL_FORMAT_OPTIONS,
-    tr,
     VERIFY_SCOPE_OPTIONS,
     VIDEO_QUALITY_PRESETS,
+    load_cookie_profiles,
+    tr,
 )
 from core.utils import (
     cookie_options_from_profile,
@@ -57,10 +58,6 @@ from core.utils import (
     format_language_list,
     parse_language_list,
 )
-
-
-
-
 
 # ============================================================================
 # options_panel - Download-options panel: media type, quality, container, subtitles,
@@ -91,9 +88,9 @@ class OptionsPanel(QGroupBox):
     quality_preset_applied = Signal(object)
     retry_policy_changed = Signal(dict)
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(tr("Format", "OptionsPanel"), parent)
-        self._collapsed_frame: Optional[QWidget] = None
+        self._collapsed_frame: QWidget | None = None
         self._build()
         self._apply_help_tooltips()
         self._on_filename_format_changed()
@@ -1486,7 +1483,7 @@ class OptionsPanel(QGroupBox):
         """Item 1: user's max download size in MB, or 0 for no cap."""
         return self.max_size_spin.value()
 
-    def max_size_bytes(self) -> Optional[int]:
+    def max_size_bytes(self) -> int | None:
         """Item 1: user's max download size in bytes, or None for no cap."""
         mb = self.max_size_spin.value()
         return mb * 1024 * 1024 if mb > 0 else None
@@ -1746,13 +1743,13 @@ class OptionsPanel(QGroupBox):
         """True when the user typed at least one subtitle language."""
         return bool(self.sub_lang_edit.text().strip())
 
-    def build_media_options(self, quality_value: str, audio_formats: Optional[list] = None,
-                             audio_format_id: Optional[str] = None,
-                             video_format_info: Optional[dict] = None,
-                             format_selector_override: Optional[str] = None,
-                             fps: Optional[int] = None, vcodec: Optional[str] = None,
-                             acodec: Optional[str] = None,
-                             max_vbr: Optional[int] = None) -> dict:
+    def build_media_options(self, quality_value: str, audio_formats: list | None = None,
+                             audio_format_id: str | None = None,
+                             video_format_info: dict | None = None,
+                             format_selector_override: str | None = None,
+                             fps: int | None = None, vcodec: str | None = None,
+                             acodec: str | None = None,
+                             max_vbr: int | None = None) -> dict:
         # Logic lives in core.downloads.services so the Qt Quick UI shares it.
         from core.downloads.services import build_media_options
         return build_media_options(

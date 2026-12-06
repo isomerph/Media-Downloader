@@ -3,27 +3,28 @@
 Split out of main.py so no single file holds the whole window."""
 
 import datetime
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QVBoxLayout,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QLineEdit,
-    QFileDialog,
-    QGroupBox,
-    QMessageBox,
     QCheckBox,
     QComboBox,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
     QSpinBox,
+    QVBoxLayout,
 )
 
 from core.base import repair_lazy_imports
+
 repair_lazy_imports()
 
 from core.base import tr
-
-from ui.window.main_support import (_muted)
+from ui.window.main_support import _muted
 
 
 class SettingsMixin:

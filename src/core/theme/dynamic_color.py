@@ -1,20 +1,18 @@
 """Dynamic colour: palettes derived from a seed colour. Qt-free (split out of core.base)."""
 
 from __future__ import annotations
+
 import colorsys
 import functools
 import re
 import sys
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
-
-
-
+from collections.abc import Callable, Iterable, Sequence
 
 DEFAULT_SEED = "#6750A4"
 
 
 
-SEED_PRESETS: Tuple[Tuple[str, str], ...] = (
+SEED_PRESETS: tuple[tuple[str, str], ...] = (
     ("Violet", "#6750A4"), ("Blue", "#1A73E8"), ("Teal", "#00796B"), ("Green", "#2E7D32"),
     ("Lime", "#7C8B00"), ("Amber", "#B26A00"), ("Orange", "#D2531F"), ("Rose", "#C2185B"),
     ("Red", "#C62828"), ("Slate", "#546E7A"),
@@ -22,14 +20,14 @@ SEED_PRESETS: Tuple[Tuple[str, str], ...] = (
 
 
 
-VARIANTS: Tuple[Tuple[str, str], ...] = (
+VARIANTS: tuple[tuple[str, str], ...] = (
     ("tonal_spot", "Calm"), ("vibrant", "Vibrant"), ("expressive", "Expressive"),
     ("fruit_salad", "Playful"), ("neutral", "Neutral"), ("monochrome", "Mono"),
 )
 
 
 
-CONTRASTS: Tuple[Tuple[float, str], ...] = ((0.0, "Standard"), (0.5, "Medium"), (1.0, "High"))
+CONTRASTS: tuple[tuple[float, str], ...] = ((0.0, "Standard"), (0.5, "Medium"), (1.0, "High"))
 
 
 
@@ -42,7 +40,7 @@ class DynamicColorUnavailable(RuntimeError):
 
 
 
-def normalize_hex(value, default: Optional[str] = DEFAULT_SEED) -> Optional[str]:
+def normalize_hex(value, default: str | None = DEFAULT_SEED) -> str | None:
     """'1a73e8' / '#1A73E8' -> '#1A73E8'; anything else -> default."""
     match = _HEX.match(str(value or "").strip())
     return "#" + match.group(1).upper() if match else default
@@ -74,15 +72,14 @@ def _scheme_class(variant: str):
 
 
 def _hex(argb: int) -> str:
-    return "#{:06X}".format(argb & 0xFFFFFF)
+    return f"#{argb & 0xFFFFFF:06X}"
 
 
 
 def _mix(a: str, b: str, t: float) -> str:
     ra, ga, ba = (int(a[i:i + 2], 16) for i in (1, 3, 5))
     rb, gb, bb = (int(b[i:i + 2], 16) for i in (1, 3, 5))
-    return "#{:02X}{:02X}{:02X}".format(
-        round(ra + (rb - ra) * t), round(ga + (gb - ga) * t), round(ba + (bb - ba) * t))
+    return f"#{round(ra + (rb - ra) * t):02X}{round(ga + (gb - ga) * t):02X}{round(ba + (bb - ba) * t):02X}"
 
 
 
@@ -110,7 +107,7 @@ _ROLE_MAP = {
 
 
 
-def _one(seed: str, dark: bool, variant: str, contrast: float) -> Dict[str, str]:
+def _one(seed: str, dark: bool, variant: str, contrast: float) -> dict[str, str]:
     from materialyoucolor.dynamiccolor.material_dynamic_colors import MaterialDynamicColors
     from materialyoucolor.hct import Hct
     scheme = _scheme_class(variant)(Hct.from_int(0xFF000000 | int(seed[1:], 16)), dark, float(contrast))
@@ -124,7 +121,7 @@ def _one(seed: str, dark: bool, variant: str, contrast: float) -> Dict[str, str]
 
 
 def build_palettes(seed: str = DEFAULT_SEED, variant: str = "tonal_spot",
-                   contrast: float = 0.0) -> Dict[str, Dict[str, str]]:
+                   contrast: float = 0.0) -> dict[str, dict[str, str]]:
     """{'light': {...}, 'dark': {...}} keyed like core.base.THEMES (partial:
     semantic colours such as success / warning are not included)."""
     if not available():
@@ -137,21 +134,21 @@ def build_palettes(seed: str = DEFAULT_SEED, variant: str = "tonal_spot",
 
 
 @functools.lru_cache(maxsize=32)
-def _cached(seed: str, variant: str, contrast: float) -> Dict[str, Dict[str, str]]:
+def _cached(seed: str, variant: str, contrast: float) -> dict[str, dict[str, str]]:
     """Generating a palette takes ~0.1 s; theme switches and dialog previews repeat the same inputs."""
     return {"light": _one(seed, False, variant, contrast), "dark": _one(seed, True, variant, contrast)}
 
 
 
-def overlay(base: Dict[str, Dict[str, str]], seed: str, variant: str = "tonal_spot",
-            contrast: float = 0.0) -> Dict[str, Dict[str, str]]:
+def overlay(base: dict[str, dict[str, str]], seed: str, variant: str = "tonal_spot",
+            contrast: float = 0.0) -> dict[str, dict[str, str]]:
     """New themes dict: `base` with the generated colours laid over it."""
     generated = build_palettes(seed, variant, contrast)
     return {name: {**palette, **generated.get(name, {})} for name, palette in base.items()}
 
 
 
-def windows_accent(read: Optional[Callable[[str, str], Optional[int]]] = None) -> Optional[str]:
+def windows_accent(read: Callable[[str, str], int | None] | None = None) -> str | None:
     """The Windows accent colour as '#RRGGBB', or None (not Windows / unreadable).
     `read(key_path, value_name)` returns the DWORD or None; injected in tests."""
     if read is None:
@@ -169,12 +166,12 @@ def windows_accent(read: Optional[Callable[[str, str], Optional[int]]] = None) -
             r, g, b = value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF
         else:
             r, g, b = (value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF
-        return "#{:02X}{:02X}{:02X}".format(r, g, b)
+        return f"#{r:02X}{g:02X}{b:02X}"
     return None
 
 
 
-def _read_hkcu_dword(path: str, name: str) -> Optional[int]:
+def _read_hkcu_dword(path: str, name: str) -> int | None:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
@@ -185,7 +182,7 @@ def _read_hkcu_dword(path: str, name: str) -> Optional[int]:
 
 
 
-def wallpaper_path(read_string: Optional[Callable[[str, str], Optional[str]]] = None) -> Optional[str]:
+def wallpaper_path(read_string: Callable[[str, str], str | None] | None = None) -> str | None:
     if read_string is None:
         if not sys.platform.startswith("win"):
             return None
@@ -195,7 +192,7 @@ def wallpaper_path(read_string: Optional[Callable[[str, str], Optional[str]]] = 
 
 
 
-def _read_hkcu_string(path: str, name: str) -> Optional[str]:
+def _read_hkcu_string(path: str, name: str) -> str | None:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
@@ -206,11 +203,11 @@ def _read_hkcu_string(path: str, name: str) -> Optional[str]:
 
 
 
-def seed_from_pixels(pixels: Iterable[Sequence[int]]) -> Optional[str]:
+def seed_from_pixels(pixels: Iterable[Sequence[int]]) -> str | None:
     """Pick a pleasant seed from image pixels (r, g, b): colours are bucketed and
     scored by population x saturation, ignoring near-grey, near-black and
     near-white pixels. None when the image has no usable colour."""
-    buckets: Dict[Tuple[int, int, int], List[float]] = {}
+    buckets: dict[tuple[int, int, int], list[float]] = {}
     for pixel in pixels:
         r, g, b = pixel[0], pixel[1], pixel[2]
         h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
@@ -226,7 +223,7 @@ def seed_from_pixels(pixels: Iterable[Sequence[int]]) -> Optional[str]:
         return None
     best = max(buckets.values(), key=lambda e: e[0] * (0.4 + _bucket_saturation(e)))
     n = best[0]
-    return "#{:02X}{:02X}{:02X}".format(round(best[1] / n), round(best[2] / n), round(best[3] / n))
+    return f"#{round(best[1] / n):02X}{round(best[2] / n):02X}{round(best[3] / n):02X}"
 
 
 

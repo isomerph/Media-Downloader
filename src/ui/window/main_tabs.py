@@ -2,32 +2,31 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-from ui.window.main_helpers import (
-    _MAX_THUMBNAIL_BYTES,
-)
-
 import time
+
 from PySide6.QtGui import QPixmap
-from ui.dialogs.dialogs import (
-    format_summary_text,
-)
-from ui.queue_view.lists import LinkCard
-from ui.pages.panels import VideoTabWidget
-from ui.system.tools import run_in_background
-from typing import Optional
+
 from core.base import (
-    tr,
     URL_CACHE_TTL_SECONDS,
     URL_SCAN_DEBOUNCE_MS,
+    tr,
 )
+from core.net.thumbnails import fetch_thumbnail_bytes
 from core.utils import (
     check_link_auto,
     checksums_from_text,
     format_size,
     site_support_hint,
 )
-
-from core.net.thumbnails import fetch_thumbnail_bytes
+from ui.dialogs.dialogs import (
+    format_summary_text,
+)
+from ui.pages.panels import VideoTabWidget
+from ui.queue_view.lists import LinkCard
+from ui.system.tools import run_in_background
+from ui.window.main_helpers import (
+    _MAX_THUMBNAIL_BYTES,
+)
 
 
 class TabsMixin:
@@ -162,7 +161,7 @@ class TabsMixin:
                 "error",
             )
 
-    def _selected_tab(self) -> Optional[VideoTabWidget]:
+    def _selected_tab(self) -> VideoTabWidget | None:
         if self._selected_url is None:
             return None
         return self.video_tabs.get(self._selected_url)
@@ -209,7 +208,7 @@ class TabsMixin:
     # File mode: every link is a plain file (zip, iso, installer...)
     # ------------------------------------------------------------------
 
-    def _links_are_all_files(self) -> Optional[bool]:
+    def _links_are_all_files(self) -> bool | None:
         """True when every checked link is a plain file, False when any is media (or there are none),
         None while a check is still running (so the window keeps whatever mode it is in)."""
         tabs = list(self.video_tabs.values())
@@ -316,7 +315,7 @@ class TabsMixin:
             run_in_background(self._fetch_thumbnail_bytes, thumb, proxy, on_done=done,
                               on_error=lambda _e, u=video_url: done(None, u))
 
-    def _on_thumbnail_ready(self, url: str, data, epoch: Optional[int] = None) -> None:
+    def _on_thumbnail_ready(self, url: str, data, epoch: int | None = None) -> None:
         if epoch is not None and epoch != self._thumbnail_epoch:
             return
         self._thumbnail_pending.discard(url)
@@ -347,7 +346,7 @@ class TabsMixin:
             queue_widget.apply_thumbnail(url, pixmap)
 
     def _fetch_thumbnail_bytes(self, thumb_url: str,
-                               proxy: str = "") -> Optional[bytes]:
+                               proxy: str = "") -> bytes | None:
         """Downloads a thumbnail on a worker thread (see core.net.thumbnails). None on any failure; must not read
         any Qt widget."""
         return fetch_thumbnail_bytes(thumb_url, proxy, _MAX_THUMBNAIL_BYTES)
@@ -464,7 +463,9 @@ class TabsMixin:
         fps, vcodec, acodec = tab.friendly_filters()
         formats = result.get("formats", [])
         from core.utils import (
-            available_fps_values, available_vcodec_labels, available_acodec_labels,
+            available_acodec_labels,
+            available_fps_values,
+            available_vcodec_labels,
         )
         # Each check produces a short user-facing label for the banner.
         # Unlike the previous log-only version, a mismatch now surfaces

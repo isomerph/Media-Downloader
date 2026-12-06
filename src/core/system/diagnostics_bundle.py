@@ -10,12 +10,8 @@ import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Tuple
+
 from core.base import tr
-
-
-
-
 
 # ============================================================================
 # diagnostics_bundle - PART 2: create a redacted diagnostic bundle for support / bug reports.
@@ -141,7 +137,7 @@ def describe_bundle_contents(settings: dict, queue_items: dict) -> str:
 
 
 def create_bundle(destination: str, settings: dict,
-                  queue_items: Optional[dict] = None) -> tuple:
+                  queue_items: dict | None = None) -> tuple:
     """Write the diagnostic bundle to `destination`. Returns (ok, message)."""
     queue_items = queue_items or {}
     tmp = f"{destination}.{os.getpid()}.tmp"
@@ -202,10 +198,10 @@ def summarize_dependency_results(results: list) -> str:
     return ", ".join(parts)
 
 
-def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str, str]]:
+def setup_check_lines(folder: str, ffmpeg_path: str | None) -> list[tuple[str, str]]:
     """(level, message) rows for the wizard's last page. ``level`` is
     "ok" or "warn". Pure so it can be tested without a window."""
-    rows: List[Tuple[str, str]] = []
+    rows: list[tuple[str, str]] = []
     folder = (folder or "").strip()
     target = Path(folder) if folder else None
     probe = target
@@ -228,7 +224,7 @@ def setup_check_lines(folder: str, ffmpeg_path: Optional[str]) -> List[Tuple[str
     return rows
 
 
-def describe_status(sub: dict, now: Optional[float] = None) -> str:
+def describe_status(sub: dict, now: float | None = None) -> str:
     """One line: when it last ran, what's waiting, or what went wrong."""
     now = time.time() if now is None else now
     parts = []

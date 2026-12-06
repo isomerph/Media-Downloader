@@ -10,20 +10,11 @@
 
 
 import sys
-
-
 import threading
-
-
 import unittest
 import unittest.mock
-
-
 from http.server import BaseHTTPRequestHandler
-
-
 from pathlib import Path
-
 
 HERE = Path(__file__).resolve().parent
 
@@ -34,13 +25,8 @@ for p in (HERE.parent / "src", HERE):
 
 
 from _testkit import QuietThreadingHTTPServer, make_launcher
-
-
 from core.net import grabber
-
-
 from core.net.grabber import GrabError, extract_links, filter_links, grab_page, kind_counts, probe_sizes
-
 
 PAGE = """<html><head><base href="/files/"><link rel="alternate" href="feed.xml"></head><body>
 <a href="Ubuntu.ISO" title="The ISO">Ubuntu <b>desktop</b></a>
@@ -198,10 +184,7 @@ class NetworkTests(unittest.TestCase):
 
 
 import os
-
-
 import time
-
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -219,28 +202,18 @@ for _p in (_HERE.parent / "src", _HERE):
 
 import _testkit
 
-
 _testkit.install_quiet_qt_handler()
 
 
 from unittest.mock import patch
-from main_patch import main_patch
-
 
 from PySide6.QtCore import Qt
-
-
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-
-from ui.toolkit import kit as theme
-
-
-from ui.toolkit import kit as ui_kit
-
-
+from main_patch import main_patch
 from ui.toolkit import kit as motion
-
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -273,7 +246,7 @@ class Handler_grabber_ui(BaseHTTPRequestHandler):
         if self.path == "/page":
             port = self.server.server_address[1]
             body = ('<a href="/f/one.zip">One</a><a href="/f/two.iso">Two</a><a href="/f/notes.pdf">Notes</a>'
-                    '<a href="/about.html">About</a><a href="http://localhost:%d/f/x.zip">Elsewhere</a>' % port).encode()
+                    f'<a href="/about.html">About</a><a href="http://localhost:{port}/f/x.zip">Elsewhere</a>').encode()
             ctype = "text/html"
         elif self.path.startswith("/f/"):
             body, ctype = b"x" * 500, "application/octet-stream"
@@ -454,23 +427,13 @@ class WindowEntryTests(unittest.TestCase):
         self.assertEqual(w.url_text.toPlainText(), "https://site.example/downloads/")
 
 
+import shutil
 import tempfile
 
-
-import shutil
-
-
-from core.net import logins as L
-
-
 from core.base import SynchronousScheduler
-
-
 from core.downloads.queue_manager import QueueManager
-
-
 from core.downloads.services import DIRECT_KIND
-
+from core.net import logins as L
 
 DATA = os.urandom(150_000)
 
@@ -781,10 +744,10 @@ class PropertiesDialogTests(Base):
 
 class QueueEntryTests(Base):
     def _widget(self):
-        from ui.queue_view.lists import QueueWidget
+        import core.base as base
         from core.base import SynchronousScheduler
         from core.downloads.queue_manager import QueueManager
-        import core.base as base
+        from ui.queue_view.lists import QueueWidget
         patcher = patch.object(base, "HISTORY_PATH", self.tmp / "history.json")
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -847,16 +810,15 @@ class QueueEntryTests(Base):
 
 
 import zipfile
-
-
 from unittest import mock
-
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
-from core.processing import archives
-from core.processing import media  # noqa: E402
+from core.processing import (
+    archives,
+    media,  # noqa: E402
+)
 
 
 def touch(folder, *names):
@@ -1101,7 +1063,6 @@ class RuleTests(unittest.TestCase):
 
 from core.processing import scanner as S
 
-
 MARKER = b"EICAR-FAKE-TEST-MARKER"
 
 
@@ -1318,6 +1279,7 @@ if __name__ == "__main__":
 class SevenZipListingPrecheckTests(unittest.TestCase):
     def test_traversal_in_listing_is_refused_before_extraction(self):
         from unittest.mock import patch
+
         from core.processing import archives
         listing = "Path = ok.txt\nSize = 3\n\nPath = ../../evil.txt\nSize = 3\n"
         with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, listing)):
@@ -1326,6 +1288,7 @@ class SevenZipListingPrecheckTests(unittest.TestCase):
 
     def test_clean_listing_passes(self):
         from unittest.mock import patch
+
         from core.processing import archives
         with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, "Path = a/b.txt\nSize = 3\n")):
             archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)

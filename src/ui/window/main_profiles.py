@@ -2,28 +2,28 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-from ui.window.main_update import (
-    _ascii_digits,
-)
-
-import uuid
 import math
+import uuid
+
 from PySide6.QtWidgets import (
     QInputDialog,
     QMessageBox,
+)
+
+from core.base import (
+    QUALITY_PRESET_MAP,
+    QUALITY_PRESETS,
+    load_download_profiles,
+    normalize_quality_preset,
+    save_download_profiles,
+    tr,
 )
 from ui.dialogs.dialogs import (
     FormatDialog,
 )
 from ui.pages.panels import VideoTabWidget
-from typing import Optional
-from core.base import (
-    load_download_profiles,
-    normalize_quality_preset,
-    QUALITY_PRESET_MAP,
-    QUALITY_PRESETS,
-    save_download_profiles,
-    tr,
+from ui.window.main_update import (
+    _ascii_digits,
 )
 
 
@@ -528,7 +528,7 @@ class ProfilesMixin:
         self.log(tr("Applied the selected format to {count} other link(s).", "MainWindow").format(count=applied))
         self._refresh_format_summary()
 
-    def _apply_quality_preset_to_all(self, selector: Optional[str]) -> None:
+    def _apply_quality_preset_to_all(self, selector: str | None) -> None:
         preset_name = self.options_panel.quality_preset_combo.currentText()
         if selector is None:
             self.media_type_combo.setCurrentIndex(self.media_type_combo.findData("audio"))

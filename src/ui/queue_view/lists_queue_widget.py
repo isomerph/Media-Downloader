@@ -6,8 +6,9 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QWidget,
 )
-from ui.queue_view.lists_queue_build import QueueBuildMixin
+
 from ui.queue_view.lists_queue_actions import QueueActionsMixin
+from ui.queue_view.lists_queue_build import QueueBuildMixin
 from ui.queue_view.lists_queue_state import QueueStateMixin
 
 

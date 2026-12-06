@@ -20,7 +20,6 @@ import os
 import sys
 import threading
 import time
-from typing import List, Optional, Tuple
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from core.base import APP_DATA_DIR
@@ -36,7 +35,7 @@ class LoginError(OSError):
 
 # ----- password protection --------------------------------------------------------------------------------
 
-def _dpapi(data: bytes, protect: bool) -> Optional[bytes]:
+def _dpapi(data: bytes, protect: bool) -> bytes | None:
     if sys.platform != "win32":
         return None
     try:
@@ -122,7 +121,7 @@ def host_matches(pattern: str, host: str) -> bool:
     return pattern == host
 
 
-def _stored(path=None) -> List[dict]:
+def _stored(path=None) -> list[dict]:
     """The saved entries as they are in the file (passwords still protected), host names normalised."""
     target = path or LOGINS_PATH
     with _lock:
@@ -147,13 +146,13 @@ def _stored(path=None) -> List[dict]:
         return [dict(entry) for entry in entries]
 
 
-def load_logins(path=None) -> List[dict]:
+def load_logins(path=None) -> list[dict]:
     """Saved logins as [{"host", "username", "password"}] with the password revealed."""
     return [{"host": e["host"], "username": e["username"], "password": reveal_password(e["password"])}
             for e in _stored(path)]
 
 
-def _write_stored(entries: List[dict], path=None) -> None:
+def _write_stored(entries: list[dict], path=None) -> None:
     target = path or LOGINS_PATH
     with _lock:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -185,7 +184,7 @@ def _write_stored(entries: List[dict], path=None) -> None:
         _cache.pop(str(target), None)
 
 
-def save_logins(logins: List[dict], path=None) -> None:
+def save_logins(logins: list[dict], path=None) -> None:
     payload = [{"host": l["host"], "username": l["username"], "password": protect_password(l.get("password") or "")}
                for l in logins if l.get("host") and l.get("username") is not None]
     _write_stored(payload, path)
@@ -216,7 +215,7 @@ def remove_login(host: str, path=None) -> bool:
         return True
 
 
-def login_for(url: str, path=None) -> Optional[Tuple[str, str]]:
+def login_for(url: str, path=None) -> tuple[str, str] | None:
     """(username, password) for ``url``: credentials written in the address win, then the most specific saved login."""
     clean, user, password = split_url_credentials(url)
     host = urlsplit(clean).hostname or ""
@@ -237,7 +236,7 @@ def login_for(url: str, path=None) -> Optional[Tuple[str, str]]:
 
 # ----- URLs and headers -------------------------------------------------------------------------------------
 
-def split_url_credentials(url: str) -> Tuple[str, Optional[str], Optional[str]]:
+def split_url_credentials(url: str) -> tuple[str, str | None, str | None]:
     """``https://user:pw@host/f`` -> (``https://host/f``, "user", "pw"). No credentials: (url, None, None)."""
     try:
         parts = urlsplit(url)
@@ -263,7 +262,7 @@ def with_url_credentials(url: str, username: str, password: str = "") -> str:
 
 
 def basic_auth_header(username: str, password: str) -> str:
-    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
     return "Basic " + token
 
 

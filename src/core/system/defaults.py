@@ -6,12 +6,10 @@ another program owns except to report it."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
 
-from core.system import associations
-from core.system import autostart
-from core.system import integration
+from core.system import associations, autostart, integration
 
 EXTENSION_FRESH_SECONDS = 14 * 24 * 3600
 NAG_INTERVAL_SECONDS = 24 * 3600
@@ -26,12 +24,12 @@ class Check:
     fixable: bool = True        # False when only the user can fix it (e.g. install the extension)
 
 
-def collect(settings: Optional[dict] = None, reg=None, now: Optional[float] = None,
-            host: Optional[Dict[str, bool]] = None, extension_seen: Optional[float] = -1.0) -> List[Check]:
+def collect(settings: dict | None = None, reg=None, now: float | None = None,
+            host: dict[str, bool] | None = None, extension_seen: float | None = -1.0) -> list[Check]:
     settings = settings or {}
     now = time.time() if now is None else now
     assoc = associations.status(reg)
-    rows: List[Check] = []
+    rows: list[Check] = []
     for key, label in associations.labels():
         rows.append(Check(key, label, bool(assoc.get(key)),
                           "" if assoc.get(key) else "Another program (or nobody) opens these."))
@@ -59,14 +57,14 @@ def collect(settings: Optional[dict] = None, reg=None, now: Optional[float] = No
     return rows
 
 
-def summary(rows: List[Check]) -> str:
+def summary(rows: list[Check]) -> str:
     bad = [r for r in rows if not r.ok]
     return "All set." if not bad else f"{len(bad)} of {len(rows)} things need attention."
 
 
-def apply_fixes(settings: dict, install_app_dir, reg=None, host_installer: Optional[Callable] = None) -> Dict[str, str]:
+def apply_fixes(settings: dict, install_app_dir, reg=None, host_installer: Callable | None = None) -> dict[str, str]:
     """Do everything we are allowed to do. Returns ``{item: error text}`` for anything that failed."""
-    errors: Dict[str, str] = {}
+    errors: dict[str, str] = {}
     try:
         associations.register(reg)
     except OSError as exc:
@@ -87,9 +85,9 @@ def apply_fixes(settings: dict, install_app_dir, reg=None, host_installer: Optio
     return errors
 
 
-def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Optional[Callable] = None) -> List[str]:
+def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Callable | None = None) -> list[str]:
     """Silent fix-up for what is ours and stale. Returns what was repaired. Never re-claims a type the user gave away."""
-    done: List[str] = []
+    done: list[str] = []
     if not settings.get("default_setup_done"):
         return done
     if associations.repair(reg):
@@ -111,7 +109,7 @@ def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Optio
     return done
 
 
-def should_nag(settings: dict, rows: List[Check], now: Optional[float] = None) -> bool:
+def should_nag(settings: dict, rows: list[Check], now: float | None = None) -> bool:
     """At most once a day, and only for things we could fix, after the user has once chosen to make us the default."""
     now = time.time() if now is None else now
     if not settings.get("default_setup_done"):

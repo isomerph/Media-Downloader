@@ -40,126 +40,138 @@ if __name__ == "__main__" and sys.argv[1:2] and (sys.argv[1].startswith("--") or
     from core.system.integration import cli_main
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))
 
+import datetime
 import time
 from pathlib import Path
-from typing import Dict, Optional
-import datetime
-from ui.pages.panels import SimpleFormatPicker, make_level_switch
-from ui.pages.panels import run_palette
-from ui.system.tools import AppearanceManager
-from core.processing import media as raw_options
+from typing import Optional
 
-from PySide6.QtCore import QByteArray, Qt, QTimer, QSize, QRect, QLockFile
+from PySide6.QtCore import QByteArray, QLockFile, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
-    QMainWindow,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QScrollArea,
-    QLabel,
-    QPushButton,
-    QTextEdit,
-    QLineEdit,
-    QFileDialog,
-    QGridLayout,
-    QGroupBox,
-    QTabWidget,
-    QMessageBox,
     QCheckBox,
     QComboBox,
-    QMenu,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QSystemTrayIcon,
-    QStyle,
-    QFrame,
-    QToolButton,
-    QDialog,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
     QSpinBox,
-)
-from PySide6.QtGui import (
-    QAction, QIcon, QPainter, QColor, QPixmap, QFont,
-    QShortcut, QKeySequence,
+    QStyle,
+    QSystemTrayIcon,
+    QTabWidget,
+    QTextEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 from core.base import repair_lazy_imports
+from core.processing import media as raw_options
+from ui.pages.panels import SimpleFormatPicker, make_level_switch, run_palette
+from ui.system.tools import AppearanceManager
+
 repair_lazy_imports()
 
 from core.base import (
-    APP_NAME,
-    __version__,
     APP_ICON_PATH,
+    APP_NAME,
+    APP_UPDATE_CHANNELS,
     LOG_PATH,
+    MAX_CONCURRENT_DOWNLOADS_CAP,
+    MIN_CONCURRENT_DOWNLOADS,
     PLAYLIST_DRY_RUN_THRESHOLD,
     QUALITY_PRESETS,
-    APP_UPDATE_CHANNELS,
-    SPEED_LIMIT_OPTIONS,
-    MIN_CONCURRENT_DOWNLOADS,
-    MAX_CONCURRENT_DOWNLOADS_CAP,
     RETRY_POLICY_KEYS,
-)
-from core.base import (
-    load_settings,
-    save_settings,
-    logger,
+    SPEED_LIMIT_OPTIONS,
+    __version__,
     backup_config,
+    check_subscription,
+    is_due,
     load_ignored_urls,
-    save_ignored_urls,
+    load_settings,
+    load_subscriptions,
     load_url_rules,
+    logger,
+    merge_user_edits,
+    save_ignored_urls,
+    save_settings,
+    save_subscriptions,
     settings_diff,
+    tr,
 )
-from ui.toolkit import kit as ui_kit
-from ui.toolkit import kit as icons
-from ui.toolkit.kit import NavRailDelegate, NavRailList
-from ui.toolkit.kit import FadeStack, install_menu_style
-from ui.queue_view.lists import LinkCard, _confirm_plain, _safe_pct
+from core.downloads.queue_manager import DownloadJob, QueueManager
 from core.utils import (
-    normalize_url,
     format_size,
     free_disk_bytes,
-    space_shortfall,
-    run_dependency_checks,
+    normalize_url,
     parse_custom_headers,
+    run_dependency_checks,
+    space_shortfall,
 )
-from ui.system.tools import run_in_background
-from core.base import (
-    check_subscription, is_due, load_subscriptions, merge_user_edits, save_subscriptions,
-)
-from ui.pages.panels import OptionsPanel
-from ui.pages.panels import VideoTabWidget
-from core.downloads.queue_manager import QueueManager
-from ui.queue_view.lists import QueueWidget
-from ui.queue_view.lists import HistoryWidget
-from ui.dialogs.dialogs import AdvancedOptionsDialog
 from ui.dialogs.dialogs import (
+    AdvancedOptionsDialog,
     DependencyDialog,
-    show_about_dialog,
-    show_shortcuts_dialog,
-    summarize_dependency_results,
     IgnoredLinksDialog,
     URLPreviewDialog,
     URLRulesDialog,
+    show_about_dialog,
+    show_shortcuts_dialog,
+    summarize_dependency_results,
 )
-from ui.toolkit.kit import UrlDropTextEdit, _extract_urls_from_mime
-from core.base import tr
-from ui.window.main_parts import DownloaderWindowParts, _NAV_ITEMS, _extract_mdu_scheme_url
-
+from ui.pages.panels import OptionsPanel, VideoTabWidget
+from ui.queue_view.lists import HistoryWidget, LinkCard, QueueWidget, _confirm_plain, _safe_pct
+from ui.system.tools import run_in_background
+from ui.toolkit import kit as icons
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import (
+    FadeStack,
+    NavRailDelegate,
+    NavRailList,
+    UrlDropTextEdit,
+    _extract_urls_from_mime,
+    install_menu_style,
+)
+from ui.window.main_parts import _NAV_ITEMS, DownloaderWindowParts, _extract_mdu_scheme_url
 from ui.window.main_support import (  # noqa: F401  (re-exported: other modules and tests use these names from main)
-    _MAX_URL_FILE_BYTES, _find_app_icon_path, _muted, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, _clone_safe_options,
+    _MAX_URL_FILE_BYTES,
+    DEFAULT_WINDOW_SIZE,
+    MIN_WINDOW_SIZE,
+    _clone_safe_options,
+    _find_app_icon_path,
+    _muted,
 )
-from core.downloads.queue_manager import DownloadJob
-from ui.window.main_win_dialogs import TOAST_AVAILABLE  # noqa: F401
-
+from ui.window.main_win_dialogs import (
+    TOAST_AVAILABLE,  # noqa: F401
+    DialogsMixin,
+)
 from ui.window.main_win_dropzone import DropZoneMixin
-from ui.window.main_win_shell import ShellMixin
-from ui.window.main_win_pages import PagesMixin
+from ui.window.main_win_events import EventsMixin
 from ui.window.main_win_links import LinksMixin
+from ui.window.main_win_misc import MiscMixin
+from ui.window.main_win_pages import PagesMixin
 from ui.window.main_win_queue import QueueMixin
 from ui.window.main_win_settings import SettingsMixin
-from ui.window.main_win_dialogs import DialogsMixin
-from ui.window.main_win_events import EventsMixin
-from ui.window.main_win_misc import MiscMixin
+from ui.window.main_win_shell import ShellMixin
 
 
 class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueMixin, SettingsMixin, DialogsMixin, EventsMixin, MiscMixin, QMainWindow, DownloaderWindowParts):
@@ -179,9 +191,7 @@ def _cli_main(argv: list) -> int:
 def _unregister_defaults() -> int:
     """Run by the uninstaller: take back everything the app wrote for default-app handling, the autostart entry
     and the browser hand-off registration. Best effort; never opens a window."""
-    from core.system import associations
-    from core.system import autostart
-    from core.system import integration
+    from core.system import associations, autostart, integration
     for step in (associations.unregister, lambda: autostart.set_enabled(False), integration.uninstall):
         try:
             step()
@@ -259,7 +269,7 @@ def main() -> None:
     if _app_icon_path is not None:
         app.setWindowIcon(QIcon(str(_app_icon_path)))
 
-    from core.base import CONFIG_PATH, APP_DATA_DIR, IS_PORTABLE
+    from core.base import APP_DATA_DIR, CONFIG_PATH, IS_PORTABLE
     # Item 55: portable mode needs its data directory to exist before
     # the single-instance lock file (which lives in it) can be created.
     # In normal mode `Path.home()` always exists, so mkdir(exist_ok=True)

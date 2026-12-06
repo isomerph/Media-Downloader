@@ -6,14 +6,11 @@ import subprocess
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
+
 from core.base import (
     APP_DATA_DIR,
 )
-
-
-
-
 
 # ============================================================================
 # library_thumbs - Thumbnails and quick media facts for the library grid (Qt-free).
@@ -35,7 +32,7 @@ def is_local_media_path(file_path) -> bool:
     return os.path.isabs(file_path)
 
 
-def thumb_path_for(file_path: str, directory: Optional[Path] = None) -> Optional[Path]:
+def thumb_path_for(file_path: str, directory: Path | None = None) -> Path | None:
     """Cache location for ``file_path``; changes when the file changes."""
     if not is_local_media_path(file_path):
         return None
@@ -44,7 +41,7 @@ def thumb_path_for(file_path: str, directory: Optional[Path] = None) -> Optional
     except OSError:
         return None
     key = f"{os.path.normcase(os.path.abspath(file_path))}|{stat.st_size}|{int(stat.st_mtime)}"
-    digest = hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:20]
+    digest = hashlib.sha1(key.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:20]
     return (directory or THUMB_DIR) / f"{digest}.jpg"
 
 
@@ -58,7 +55,7 @@ def probe_facts(file_path: str) -> dict:
     ffprobe again for files that have not changed."""
     try:
         stat = os.stat(file_path)
-        key: Optional[tuple] = (os.path.abspath(file_path), stat.st_size, stat.st_mtime_ns)
+        key: tuple | None = (os.path.abspath(file_path), stat.st_size, stat.st_mtime_ns)
     except (OSError, ValueError):
         key = None
     if key is not None and key in _PROBE_CACHE:
@@ -75,7 +72,7 @@ def probe_facts(file_path: str) -> dict:
 def _probe_facts_uncached(file_path: str) -> dict:
     from core.processing.media import find_ffprobe
     exe = find_ffprobe()
-    facts: Dict[str, Any] = {"duration": None, "kind": None}
+    facts: dict[str, Any] = {"duration": None, "kind": None}
     if not exe or not is_local_media_path(file_path):
         return facts
     from core.utils import _subprocess_creation_flags
@@ -103,7 +100,7 @@ def _probe_facts_uncached(file_path: str) -> dict:
     return facts
 
 
-def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
+def make_thumbnail(file_path: str, dest: Path, duration: float | None = None,
                    width: int = THUMB_WIDTH) -> bool:
     """Write a JPEG frame (or the cover art of an audio file) to ``dest``."""
     from core.utils import find_ffmpeg
@@ -135,7 +132,7 @@ def make_thumbnail(file_path: str, dest: Path, duration: Optional[float] = None,
     return False
 
 
-def prune_cache(directory: Optional[Path] = None, keep: int = MAX_CACHE_FILES) -> int:
+def prune_cache(directory: Path | None = None, keep: int = MAX_CACHE_FILES) -> int:
     folder = directory or THUMB_DIR
     try:
         files = sorted(folder.glob("*.jpg"), key=lambda p: p.stat().st_mtime)
@@ -151,7 +148,7 @@ def prune_cache(directory: Optional[Path] = None, keep: int = MAX_CACHE_FILES) -
     return removed
 
 
-def ensure_thumbnail(file_path: str, directory: Optional[Path] = None) -> dict:
+def ensure_thumbnail(file_path: str, directory: Path | None = None) -> dict:
     """Worker-thread job: probe once and make the thumbnail if missing.
     Returns {"path": str|None, "duration", "kind"}."""
     dest = thumb_path_for(file_path, directory)

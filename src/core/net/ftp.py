@@ -9,15 +9,22 @@ from __future__ import annotations
 import ftplib
 import hashlib
 import os
-import socket
 import ssl
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from core.downloads.services import (PART_SUFFIX, Cancelled, DownloadError, Result, _RateLimiter, safe_filename,
-                           unique_path)
+from core.downloads.services import (
+    PART_SUFFIX,
+    Cancelled,
+    DownloadError,
+    Result,
+    _RateLimiter,
+    safe_filename,
+    unique_path,
+)
 
 FTP_SCHEMES = ("ftp", "ftps")
 BLOCK = 64 * 1024
@@ -54,8 +61,8 @@ def split_ftp_url(url: str) -> dict:
 
 
 class FtpDownloader:
-    def __init__(self, url: str, folder, filename: Optional[str] = None, timeout: float = 20.0, retries: int = 5,
-                 speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None, cancel=None,
+    def __init__(self, url: str, folder, filename: str | None = None, timeout: float = 20.0, retries: int = 5,
+                 speed_limit: int = 0, progress: Callable[[dict], None] | None = None, cancel=None,
                  expected_sha256: str = "", backoff: float = 1.0, policy: Any = None, overwrite: bool = False,
                  expected_hash: str = "", **_ignored):
         import threading
@@ -79,9 +86,9 @@ class FtpDownloader:
         info = self.info
         ftp: ftplib.FTP
         if info["tls"]:
-            ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=self.timeout)
+            ftp = ftplib.FTP_TLS(context=ssl.create_default_context(), timeout=self.timeout)  # noqa: S321 (FTPS)
         else:
-            ftp = ftplib.FTP(timeout=self.timeout)
+            ftp = ftplib.FTP(timeout=self.timeout)  # noqa: S321 (the link is an ftp:// one; the user chose plain FTP)
         try:
             ftp.connect(info["host"], info["port"])
             ftp.login(info["user"], info["password"])
@@ -111,7 +118,7 @@ class FtpDownloader:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _report(self, state: str, started: float, total: Optional[int]) -> None:
+    def _report(self, state: str, started: float, total: int | None) -> None:
         if not self.progress:
             return
         now = time.monotonic()
@@ -169,7 +176,7 @@ class FtpDownloader:
                 if text.startswith(("550", "553")):
                     raise DownloadError(f"The file is not on the FTP server or cannot be read: {text}") from exc
                 raise DownloadError(f"The FTP server said: {text}") from exc
-            except (OSError, EOFError, ftplib.Error, ssl.SSLError, socket.timeout) as exc:
+            except (TimeoutError, OSError, EOFError, ftplib.Error, ssl.SSLError) as exc:
                 attempt += 1
                 if attempt > self.retries:
                     raise DownloadError(f"The FTP connection failed: {exc}") from exc
@@ -206,7 +213,7 @@ class FtpDownloader:
                 raise Cancelled("Download cancelled")
             time.sleep(0.05)
 
-    def _transfer(self, ftp: ftplib.FTP, part: Path, have: int, total: Optional[int], started: float) -> None:
+    def _transfer(self, ftp: ftplib.FTP, part: Path, have: int, total: int | None, started: float) -> None:
         last = 0.0
         with open(part, "ab" if have else "wb") as out:
             def on_block(block: bytes) -> None:

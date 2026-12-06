@@ -1,21 +1,19 @@
 """Playlist/group bookkeeping for QueueManager, split out so grouped-download (split out of queue_manager.py)."""
 
 from __future__ import annotations
-from typing import Any, Callable, Dict, List, Optional
 
-
-
-
+from collections.abc import Callable
+from typing import Any
 
 # ============================================================================
 # group_tracker - Playlist/group bookkeeping for QueueManager, split out so grouped-download
 # ============================================================================
 
 class GroupTracker:
-    def __init__(self, queue_items: Dict[str, Dict[str, Any]],
+    def __init__(self, queue_items: dict[str, dict[str, Any]],
                  cancel_item_fn: Callable[[str], None],
-                 remove_item_fn: Callable[[str], Optional[dict]]):
-        self._groups: Dict[str, Dict[str, Any]] = {}
+                 remove_item_fn: Callable[[str], dict | None]):
+        self._groups: dict[str, dict[str, Any]] = {}
         self._queue_items = queue_items
         self._cancel_item = cancel_item_fn
         self._remove_item = remove_item_fn
@@ -27,7 +25,7 @@ class GroupTracker:
         existing = self._groups.get(group_id)
         is_new = existing is None
         if existing is None:
-            group: Dict[str, Any] = {"title": default_title, "child_ids": []}
+            group: dict[str, Any] = {"title": default_title, "child_ids": []}
             self._groups[group_id] = group
         else:
             group = existing
@@ -35,7 +33,7 @@ class GroupTracker:
             group["child_ids"].append(item_id)
         return is_new
 
-    def remove_child(self, item_id: str, group_id: str) -> Optional[str]:
+    def remove_child(self, item_id: str, group_id: str) -> str | None:
         """Removes item_id from group_id. Returns "removed" if the group
         is now empty and was deleted, "changed" if children remain, or
         None if group_id isn't tracked."""
@@ -51,7 +49,7 @@ class GroupTracker:
             return "removed"
         return "changed"
 
-    def get(self, group_id: str) -> Optional[dict]:
+    def get(self, group_id: str) -> dict | None:
         return self._groups.get(group_id)
 
     def cancel_group(self, group_id: str) -> None:
@@ -91,7 +89,7 @@ class GroupTracker:
             if item and item["status"] in ("Done", "Failed", "Canceled"):
                 self._remove_item(child_id)
 
-    def remove_group(self, group_id: str) -> List[dict]:
+    def remove_group(self, group_id: str) -> list[dict]:
         group = self._groups.get(group_id)
         if not group:
             return []
@@ -102,7 +100,7 @@ class GroupTracker:
                 removed.append(snap)
         return removed
 
-    def summary(self, group_id: str) -> Optional[dict]:
+    def summary(self, group_id: str) -> dict | None:
         group = self._groups.get(group_id)
         if not group:
             return None

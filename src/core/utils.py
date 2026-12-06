@@ -15,11 +15,11 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-import yt_dlp
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
+import yt_dlp
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -216,7 +216,7 @@ def _binary_search_dirs() -> list:
     return dirs
 
 
-def _find_binary(name: str) -> Optional[str]:
+def _find_binary(name: str) -> str | None:
     """Find an executable called `name` in the search list or on PATH.
     Tries both `name` and `name.exe` on Windows; returns the full path
     of the first hit, or None."""
@@ -235,7 +235,7 @@ def _find_binary(name: str) -> Optional[str]:
 
     return shutil.which(name)
 
-def _bundled_binary(name: str) -> Optional[str]:
+def _bundled_binary(name: str) -> str | None:
     """Path to a bundled or user-supplied executable, or None.
 
     Delegates to _find_binary, which searches the project's bin/, the
@@ -246,14 +246,14 @@ def _bundled_binary(name: str) -> Optional[str]:
     return _find_binary(name)
 
 
-def find_bundled_ffmpeg() -> Optional[str]:
+def find_bundled_ffmpeg() -> str | None:
     return _bundled_binary("ffmpeg")
 
 
-def find_bundled_ffprobe() -> Optional[str]:
+def find_bundled_ffprobe() -> str | None:
     return _bundled_binary("ffprobe")
 
-def find_ffmpeg() -> Optional[str]:
+def find_ffmpeg() -> str | None:
     """Locate an ffmpeg binary - bundled copy first, then PATH.
 
     Same precedence as find_aria2c(): a bundled/portable binary beats
@@ -271,12 +271,12 @@ def find_ffmpeg() -> Optional[str]:
         return bundled
     return shutil.which("ffmpeg")
 
-def find_bundled_deno() -> Optional[str]:
+def find_bundled_deno() -> str | None:
     """Path to a Deno executable (bundled or on PATH), or None."""
     return _bundled_binary("deno")
 
 
-def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: int = 120) -> Tuple[bool, str]:
+def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: int = 120) -> tuple[bool, str]:
     """``pip install -U yt-dlp``, then check the new copy still starts; if it does not, put ``previous`` back.
 
     Returns (ok, text): on success the text is pip's error tail (empty); on failure it explains what happened,
@@ -311,7 +311,7 @@ def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: in
                    f"({(back.stderr or '').strip()[-200:]}). {detail}").strip()
 
 
-def find_bundled_ytdlp() -> Optional[str]:
+def find_bundled_ytdlp() -> str | None:
     """Path to a bundled yt-dlp executable in bin/, or None if bin/
     doesn't exist or the executable isn't in it.
 
@@ -327,7 +327,7 @@ def find_bundled_ytdlp() -> Optional[str]:
     return _bundled_binary("yt-dlp")
 
 def resolve_optional_ydl_extras() -> dict:
-    extras: Dict[str, Any] = {}
+    extras: dict[str, Any] = {}
     # Hand yt-dlp the directory containing the ffmpeg we actually found
     # - which may be ~/Downloads/bin/, or the project's bin/, or a
     # system path, depending on which search entry matched. Passing
@@ -343,7 +343,7 @@ def resolve_optional_ydl_extras() -> dict:
     return extras
 
 
-def find_bundled_aria2c() -> Optional[str]:
+def find_bundled_aria2c() -> str | None:
     """Path to an aria2c executable, or None.
 
     Delegates to _bundled_binary, which searches the project's bin/,
@@ -355,7 +355,7 @@ def find_bundled_aria2c() -> Optional[str]:
     dropped into ~/Downloads was never found."""
     return _bundled_binary("aria2c")
 
-def find_aria2c() -> Optional[str]:
+def find_aria2c() -> str | None:
     """Bundled copy takes priority over whatever's on PATH, matching
     find_bundled_ffmpeg()'s precedence."""
     bundled = find_bundled_aria2c()
@@ -511,7 +511,7 @@ def open_folder(path: str) -> None:
     except Exception:  # noqa: BLE001
         pass
 
-def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> Tuple[bool, str]:
+def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> tuple[bool, str]:
     """Safe primitive for the (currently unused - see settings key
     "post_download_command") idea of running a user-supplied command
     after a download finishes.
@@ -583,7 +583,7 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9\-_\u00a1-\uffff]+$")
 
 
-def validate_url(url: str) -> Tuple[bool, str]:
+def validate_url(url: str) -> tuple[bool, str]:
     """Stricter than the original app's version, which accepted almost
     any non-empty string by unconditionally prepending https:// and
     only checking that urlparse() produced a non-empty netloc - that
@@ -766,7 +766,7 @@ _RANGE_RE = re.compile(r"^(\d+)-(\d+)(?::(\d+))?$")
 _LETTER_RE = re.compile(r"^([A-Za-z])-([A-Za-z])(?::(\d+))?$")
 
 
-def _pattern_values(body: str) -> Optional[list]:
+def _pattern_values(body: str) -> list | None:
     """The values one ``[...]`` group stands for, or None when it is not a pattern (an IPv6 host, say)."""
     match = _RANGE_RE.match(body)
     if match:
@@ -821,7 +821,7 @@ def expand_url_pattern(url: str, limit: int = PATTERN_LIMIT) -> list:
 
 
 def extract_urls_from_text(text: str) -> list:
-    urls: List[str] = []
+    urls: list[str] = []
     seen = set()
     for match in _URL_IN_TEXT_RE.findall(text or ""):
         base = match.rstrip(".,;:!?")
@@ -857,7 +857,7 @@ def checksums_from_text(text: str) -> dict:
     return found
 
 
-def normalize_host_rule(value: str) -> Optional[str]:
+def normalize_host_rule(value: str) -> str | None:
     raw = (value or "").strip().lower()
     if not raw:
         return None
@@ -888,7 +888,7 @@ def url_matches_host_rules(url: str, allowlist: list, blocklist: list) -> bool:
     return not allowlist or matches(allowlist)
 
 
-def detect_url_type(url: str, info: Optional[dict] = None) -> str:
+def detect_url_type(url: str, info: dict | None = None) -> str:
     info = info or {}
     live_status = str(info.get("live_status") or "").lower()
     if info.get("is_live") or live_status == "is_live":
@@ -1078,7 +1078,7 @@ def _build_preview_opener(proxy: str = ""):
         def https_open(self, req):
             return self.do_open(_PeerCheckedHTTPS, req)
 
-    handlers: List[Any] = [_SafeRedirectHandler()]
+    handlers: list[Any] = [_SafeRedirectHandler()]
     if not proxy:           # with a proxy the peer is the proxy itself; the address check ran on the URL
         handlers += [_HTTPHandler(), _HTTPSHandler()]
     if proxy:
@@ -1410,7 +1410,7 @@ def _diagnostic_result(name: str, check, required: bool = True) -> dict:
         return {"name": name, "ok": False, "detail": clean_error_text(str(error)), "required": required}
 
 
-def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
+def _probe_url(url: str, opener=None, timeout: float = 6.0) -> tuple[bool, str]:
     request = urllib.request.Request(
         url, method="GET", headers={"User-Agent": "MediaDownloader-Diagnostics/1.0", "Range": "bytes=0-0"},
     )
@@ -1438,7 +1438,7 @@ def _probe_url(url: str, opener=None, timeout: float = 6.0) -> Tuple[bool, str]:
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
         return False, clean_error_text(str(error))
 
-def _check_binary_version(binary: Optional[str], args: list, label: str) -> Tuple[bool, str]:
+def _check_binary_version(binary: str | None, args: list, label: str) -> tuple[bool, str]:
     if not binary:
         return False, f"{label} executable not found"
     try:
@@ -1454,9 +1454,9 @@ def _check_binary_version(binary: Optional[str], args: list, label: str) -> Tupl
     return result.returncode == 0, detail[:300]
 
 
-def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: Optional[dict] = None,
+def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: dict | None = None,
                           website_url: str = "https://www.youtube.com/",
-                          selected_tests: Optional[list] = None) -> list:
+                          selected_tests: list | None = None) -> list:
     cookie_opts = cookie_opts or {}
     selected = set(selected_tests) if selected_tests is not None else None
     results = []
@@ -1590,7 +1590,7 @@ _ENTRY_URL_TEMPLATES = {
 }
 
 
-def resolve_entry_url(entry: dict) -> Optional[str]:
+def resolve_entry_url(entry: dict) -> str | None:
     for key in ("webpage_url", "url", "original_url"):
         val = entry.get(key)
         if val and str(val).startswith(("http://", "https://")):
@@ -1725,8 +1725,8 @@ def parse_custom_headers(text: str) -> dict:
 
 
 
-def space_shortfall(needed_bytes: Optional[int], free_bytes: Optional[int],
-                    margin: float = 0.05) -> Optional[int]:
+def space_shortfall(needed_bytes: int | None, free_bytes: int | None,
+                    margin: float = 0.05) -> int | None:
     """How many bytes short the destination is, or None when everything
     fits (or either figure is unknown). ``margin`` keeps a little headroom
     because size estimates are rough and partial files, thumbnails and
@@ -1737,7 +1737,7 @@ def space_shortfall(needed_bytes: Optional[int], free_bytes: Optional[int],
     return required - free_bytes if required > free_bytes else None
 
 
-def free_disk_bytes(folder) -> Optional[int]:
+def free_disk_bytes(folder) -> int | None:
     """Shared with queue_manager.DownloadManager._free_disk_bytes (which
     keeps its own copy to avoid a circular import) - walks up to the
     nearest existing ancestor directory in case `folder` itself doesn't
@@ -1890,9 +1890,8 @@ def cookie_options_from_profile(profile: dict) -> dict:
 
 
 
-from core.formatting import format_size      # noqa: E402,F401 (used inside this module)
-from core.history.error_classify import _IPV4_RE, categorize_error      # noqa: E402,F401 (used inside this module)
-
+from core.formatting import format_size  # noqa: E402,F401 (used inside this module)
+from core.history.error_classify import _IPV4_RE, categorize_error  # noqa: E402,F401 (used inside this module)
 
 # Code that moved to its own module is still reachable as core.utils.<name>. The lookup is lazy because those
 # modules import from this one (a plain import here would be circular).

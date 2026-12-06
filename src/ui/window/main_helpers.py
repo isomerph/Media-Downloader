@@ -10,13 +10,13 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QVBoxLayout,
 )
+
 from core.base import (
     tr,
 )
-
-
-from core.net.link_router import extract_mdu_scheme_url as _extract_mdu_scheme_url  # noqa: E402,F401  (logic lives in core)
-
+from core.net.link_router import (
+    extract_mdu_scheme_url as _extract_mdu_scheme_url,  # noqa: E402,F401  (logic lives in core)
+)
 
 # Phase 2: sidebar nav model. (key, icon_name, translated_label) rows.
 # Kept as one module constant so _build_sidebar and _build_ui agree on

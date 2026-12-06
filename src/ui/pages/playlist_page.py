@@ -2,7 +2,9 @@
 
 import json
 import time
-from ui.toolkit import kit as ui_kit
+from collections import OrderedDict
+from collections.abc import Callable
+
 from PySide6.QtCore import (
     QAbstractListModel,
     QModelIndex,
@@ -27,17 +29,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from collections import OrderedDict
-from ui.toolkit.kit import color, ExpressiveDialog, FadeStack, pal, Segmented, Switch, TextField
-from typing import Callable, List, Optional
-from core.processing import media as ps
+
 from core.base import (
     tr,
 )
-
-
-
-
+from core.processing import media as ps
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import ExpressiveDialog, FadeStack, Segmented, Switch, TextField, color, pal
 
 # ============================================================================
 # playlist_page - Playlist picker (Part 4).
@@ -83,15 +81,15 @@ class ThumbnailCache(QObject):
     MAX_ITEMS = 240
     MAX_ACTIVE = 4
 
-    def __init__(self, proxy: str = "", parent: Optional[QObject] = None,
-                 runner: Optional[Callable] = None, fetch: Optional[Callable] = None):
+    def __init__(self, proxy: str = "", parent: QObject | None = None,
+                 runner: Callable | None = None, fetch: Callable | None = None):
         super().__init__(parent)
         self._proxy = proxy
-        self._items: "OrderedDict[str, QPixmap]" = OrderedDict()
+        self._items: OrderedDict[str, QPixmap] = OrderedDict()
         self._failed: dict = {}                      # url -> when it failed; retried after a minute
         self._scaled: dict = {}
         self._active = set()
-        self._queue: List[str] = []
+        self._queue: list[str] = []
         self._runner = runner or _run_background
         self._fetch = fetch or ps.fetch_thumbnail_bytes
         self._closed = False
@@ -100,13 +98,13 @@ class ThumbnailCache(QObject):
         self._closed = True
         self._queue.clear()
 
-    def get(self, url: str) -> Optional[QPixmap]:
+    def get(self, url: str) -> QPixmap | None:
         pixmap = self._items.get(url)
         if pixmap is not None:
             self._items.move_to_end(url)
         return pixmap
 
-    def scaled(self, url: Optional[str], width: int, height: int) -> Optional[QPixmap]:
+    def scaled(self, url: str | None, width: int, height: int) -> QPixmap | None:
         """The cached picture scaled to fill width x height, scaled once and reused on every repaint."""
         pixmap = self._items.get(url) if url else None
         if pixmap is None or pixmap.isNull():
@@ -120,7 +118,7 @@ class ThumbnailCache(QObject):
                 self._scaled.pop(next(iter(self._scaled)))
         return result
 
-    def request(self, url: Optional[str]) -> Optional[QPixmap]:
+    def request(self, url: str | None) -> QPixmap | None:
         if not url or self._closed:
             return None
         pixmap = self.get(url)
@@ -172,10 +170,10 @@ class ThumbnailCache(QObject):
 class EntryModel(QAbstractListModel):
     selectionChanged = Signal()
 
-    def __init__(self, entries: Optional[list] = None, parent: Optional[QObject] = None):
+    def __init__(self, entries: list | None = None, parent: QObject | None = None):
         super().__init__(parent)
         self._entries: list = []
-        self._haystacks: List[str] = []
+        self._haystacks: list[str] = []
         self._checked = set()
         self.set_entries(entries or [])
 
@@ -244,13 +242,13 @@ class EntryModel(QAbstractListModel):
     def is_checked(self, row: int) -> bool:
         return row in self._checked
 
-    def checked_rows(self) -> List[int]:
+    def checked_rows(self) -> list[int]:
         return sorted(self._checked)
 
     def checked_entries(self) -> list:
         return [self._entries[r] for r in self.checked_rows()]
 
-    def checked_keys(self) -> List[str]:
+    def checked_keys(self) -> list[str]:
         return [ps.entry_key(self._entries[r], r + 1) for r in self.checked_rows()]
 
     def check_keys(self, keys) -> None:
@@ -265,10 +263,10 @@ class EntryModel(QAbstractListModel):
 class SearchProxy(QSortFilterProxyModel):
     """Title search plus an optional allow-list of source rows (the filters)."""
 
-    def __init__(self, parent: Optional[QObject] = None):
+    def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._needle = ""
-        self._allowed: Optional[set] = None
+        self._allowed: set | None = None
 
     def set_needle(self, text: str) -> None:
         self._needle = (text or "").strip().lower()
@@ -293,7 +291,7 @@ class SearchProxy(QSortFilterProxyModel):
             return True
         return self._needle in self.sourceModel().index(row).data(ROLE_HAYSTACK)
 
-    def source_rows(self) -> List[int]:
+    def source_rows(self) -> list[int]:
         return [self.mapToSource(self.index(i, 0)).row() for i in range(self.rowCount())]
 
 
@@ -302,7 +300,7 @@ class EntryDelegate(QStyledItemDelegate):
     THUMB_W, THUMB_H = 112, 63
     BOX = 20
 
-    def __init__(self, cache: Optional[ThumbnailCache] = None, parent: Optional[QObject] = None):
+    def __init__(self, cache: ThumbnailCache | None = None, parent: QObject | None = None):
         super().__init__(parent)
         self.cache = cache
 
@@ -418,7 +416,7 @@ class EntryDelegate(QStyledItemDelegate):
 class EntryView(QListView):
     """Click toggles; Shift+click extends from the last toggled row; Space toggles."""
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.setUniformItemSizes(True)
         self.setMouseTracking(True)
@@ -480,9 +478,9 @@ class PlaylistPicker(ExpressiveDialog):
     MODES = ("video", "selected", "range", "all")
 
     def __init__(self, title: str, total_entries: int, selected_title: str = "",
-                 entries: Optional[list] = None, parent: Optional[QWidget] = None,
-                 is_channel: bool = False, url: str = "", cookie_opts: Optional[dict] = None,
-                 proxy: str = "", thumbnail_cache: Optional[ThumbnailCache] = None,
+                 entries: list | None = None, parent: QWidget | None = None,
+                 is_channel: bool = False, url: str = "", cookie_opts: dict | None = None,
+                 proxy: str = "", thumbnail_cache: ThumbnailCache | None = None,
                  known_ids=(), known_urls=()):
         super().__init__(parent, tr("Download from playlist", "Dialogs"), width=780, icon="list-video")
         # Ids and normalised URLs already in the download history, so
@@ -516,7 +514,7 @@ class PlaylistPicker(ExpressiveDialog):
         self.subtitle.setWordWrap(True)
         body.addWidget(self.subtitle)
 
-        self.channel_tabs: Optional[Segmented] = None
+        self.channel_tabs: Segmented | None = None
         if is_channel:
             self.channel_tabs = Segmented([
                 ("videos", _tr_dialogs("Videos")), ("shorts", _tr_dialogs("Shorts")), ("streams", _tr_dialogs("Live")),
@@ -662,7 +660,7 @@ class PlaylistPicker(ExpressiveDialog):
         self._refresh_new_only_button()
         return page
 
-    def _downloaded_rows(self) -> List[int]:
+    def _downloaded_rows(self) -> list[int]:
         return ps.downloaded_indexes(self.model.entries, self._known_ids, self._known_urls)
 
     def _select_new_only(self) -> None:
@@ -949,7 +947,7 @@ class PlaylistPicker(ExpressiveDialog):
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8") as handle:
+            with open(path, encoding="utf-8") as handle:
                 config = json.load(handle)
             saved = config.get("playlist_title", "") if isinstance(config, dict) else ""
             if isinstance(saved, str) and saved and saved != self.playlist_title:

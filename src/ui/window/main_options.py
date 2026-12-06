@@ -3,23 +3,24 @@
 Split out of main_window_parts.py so no single file holds the whole window."""
 
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QMessageBox,
 )
-from ui.dialogs.dialogs import (
-    BandwidthScheduleDialog,
-)
-from ui.pages.panels import VideoTabWidget
-from pathlib import Path
-from typing import Optional
+
 from core.base import (
     tr,
 )
 from core.utils import (
     normalize_url,
 )
+from ui.dialogs.dialogs import (
+    BandwidthScheduleDialog,
+)
+from ui.pages.panels import VideoTabWidget
 
 
 class OptionsMixin:
@@ -212,7 +213,7 @@ class OptionsMixin:
             if entry.get("status") == "Completed" and entry.get("url")
         }
 
-    def _history_duplicate(self, url: str, video_id: Optional[str]) -> Optional[dict]:
+    def _history_duplicate(self, url: str, video_id: str | None) -> dict | None:
         normalized = normalize_url(url)
         return next((
             entry for entry in reversed(self.history_widget.history)
@@ -222,7 +223,7 @@ class OptionsMixin:
             )
         ), None)
 
-    def _duplicate_action(self, url: str, video_id: Optional[str], title: str,
+    def _duplicate_action(self, url: str, video_id: str | None, title: str,
                           folder: Path, outtmpl: str, allow_overwrite: bool = True) -> str:
         # L22: if the user already chose "Skip all" or "Download all
         # anyway" earlier in this batch, honour it silently.
@@ -322,9 +323,9 @@ class OptionsMixin:
         return outtmpl
 
     def _build_download_options(self, tab: VideoTabWidget, folder: Path,
-                                title_override: Optional[str] = None,
+                                title_override: str | None = None,
                                 duplicate_action: str = "download",
-                                outtmpl_override: Optional[str] = None):
+                                outtmpl_override: str | None = None):
         title = title_override or (tab.check_result["info"].get("title", "") if tab.check_result else "")
         base_outtmpl = outtmpl_override or self.options_panel.current_outtmpl()
         if duplicate_action == "overwrite":
@@ -455,7 +456,7 @@ class OptionsMixin:
             return delay_ms, delay_ms
         return None, None
 
-    def _current_speed_limit(self, url: str = "") -> Optional[int]:
+    def _current_speed_limit(self, url: str = "") -> int | None:
         """Composite speed-limit provider: per-site override first,
         then time-of-day schedule, then the manual limit."""
         # 1. Per-site override (Phase 5 item 2).

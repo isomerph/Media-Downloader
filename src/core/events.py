@@ -1,10 +1,11 @@
 """Event, Scheduler and Timer: Qt-free signalling and a single-thread task queue (split out of core.base)."""
 
 from __future__ import annotations
+
 import logging
 import threading
-from typing import Any, Callable, List
-
+from collections.abc import Callable
+from typing import Any
 
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.
@@ -19,7 +20,7 @@ class Event:
     __slots__ = ("_callbacks", "_lock")
 
     def __init__(self) -> None:
-        self._callbacks: List[Callable[..., Any]] = []
+        self._callbacks: list[Callable[..., Any]] = []
         self._lock = threading.Lock()
 
     def connect(self, fn: Callable[..., Any]) -> None:
@@ -68,7 +69,7 @@ class PeriodicTimer:
         self._fn = fn
         self._scheduler = scheduler
         self._stop = threading.Event()
-        self._thread: "threading.Thread | None" = None
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive() and not self._stop.is_set():
@@ -122,7 +123,7 @@ class OneShotTimer:
         self._fn = fn
         self._scheduler = scheduler
         self._stop = threading.Event()
-        self._thread: "threading.Thread | None" = None
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         # V5: each run gets its own stop event. Re-using one shared event
@@ -158,7 +159,7 @@ class OneShotTimer:
     def deleteLater(self) -> None:  # noqa: N802
         self.stop()
 
-    def _run(self, stop: "threading.Event") -> None:
+    def _run(self, stop: threading.Event) -> None:
         if stop.wait(self._delay):
             return
         try:

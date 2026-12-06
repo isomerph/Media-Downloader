@@ -3,13 +3,16 @@ import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from main_patch import main_patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit  # noqa: E402
+
 _testkit.install_quiet_qt_handler()
 
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget  # noqa: E402
+
 from ui.toolkit import kit  # noqa: E402
 
 app = None
@@ -66,6 +69,7 @@ class MainWindowAccessibilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
+
         from ui import main
         kit.ButtonEffects.install(app)
         kit.install_menu_style(app)

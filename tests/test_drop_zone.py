@@ -17,8 +17,8 @@ from PySide6.QtCore import QMimeData, QPoint, QUrl  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from core.downloads.dropped import MAX_ITEMS, items_from_dropped, magnets_in_text  # noqa: E402
-from ui.system.drop_zone import DropZone, mime_parts, visible_position  # noqa: E402
 from main_patch import main_patch  # noqa: E402
+from ui.system.drop_zone import DropZone, mime_parts, visible_position  # noqa: E402
 
 BTIH = "a" * 40
 

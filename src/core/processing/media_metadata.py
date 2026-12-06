@@ -6,9 +6,9 @@ import os
 import re
 import subprocess
 from pathlib import Path
+
 from core.base import tr
 from core.utils import _subprocess_creation_flags, find_ffmpeg
-
 
 METADATA_FIELDS = (
     ("title", "title", "Title"),

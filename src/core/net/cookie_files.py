@@ -5,11 +5,10 @@ import os
 import platform
 import re
 from pathlib import Path
-from typing import Optional
+
 from core.base import (
     PRIVATE_DOWNLOAD_DIR_NAME,
 )
-
 
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
@@ -167,7 +166,7 @@ def read_netscape_cookiefile(path: str) -> list:
     (and logged) like any other unreadable row, the same as a truncated
     or hand-edited cookies.txt someone might have pointed a profile at."""
     cookies = []
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for line_no, line in enumerate(f, start=1):
             line = line.rstrip("\n").rstrip("\r")
             if not line:
@@ -205,7 +204,7 @@ def read_netscape_cookiefile(path: str) -> list:
 
 
 
-def cookie_profile_expiry_info(profile: dict) -> Optional[dict]:
+def cookie_profile_expiry_info(profile: dict) -> dict | None:
     """Best-effort expiry summary for a saved cookie profile, used by
     CookieProfilesDialog to warn "this profile's cookies expired on X"
     instead of the user only finding out when downloads mysteriously

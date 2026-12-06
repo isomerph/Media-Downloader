@@ -1,5 +1,6 @@
 """Link Info dialog: a read-only technical breakdown of a checked link (split out of panels.py)."""
 
+
 from PySide6.QtCore import (
     Qt,
 )
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from typing import Optional
+
 from core.base import (
     tr,
 )
@@ -29,11 +30,7 @@ from core.utils import (
     format_size,
     format_upload_date,
 )
-
-
-
 from ui.pages.options_panel import _muted
-
 
 # ============================================================================
 # link_info_dialog - Link Info dialog: a read-only technical breakdown of a checked link.
@@ -60,7 +57,7 @@ def _kbps(value) -> str:
 class LinkInfoDialog(QDialog):
     """Read-only view of everything the extractor reported for a link."""
 
-    def __init__(self, url: str, result: dict, parent: Optional[QWidget] = None):
+    def __init__(self, url: str, result: dict, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Link info", "LinkInfoDialog"))
         self.resize(940, 640)

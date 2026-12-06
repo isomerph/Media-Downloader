@@ -14,13 +14,13 @@ import json
 import re
 import threading
 import time
-import uuid
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
-from xml.parsers import expat
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
 from urllib.parse import urlsplit
+from xml.parsers import expat
 
 from core.base import APP_DATA_DIR, _atomic_write_json
 
@@ -45,7 +45,7 @@ def _text(element) -> str:
     return (element.text or "").strip() if element is not None else ""
 
 
-def parse_feed(data: bytes) -> List[dict]:
+def parse_feed(data: bytes) -> list[dict]:
     """Items of an RSS 2.0 or Atom feed as [{"id", "title", "link"}]; ``link`` is a magnet link or a .torrent address
     (an item with neither is left out). Feeds that declare entities are refused (they can blow up memory)."""
     if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_FEED_BYTES:
@@ -60,7 +60,7 @@ def parse_feed(data: bytes) -> List[dict]:
     scan.EntityDeclHandler = refuse
     try:
         scan.Parse(data, True)
-        root = ET.fromstring(data)
+        root = ET.fromstring(data)  # noqa: S314 (the expat pass above refused entities and doctypes)
     except (ET.ParseError, expat.ExpatError) as exc:
         raise FeedError(f"This is not a valid feed: {exc}")
     items = []
@@ -148,7 +148,7 @@ def fetch_feed(url: str) -> bytes:
     return data
 
 
-def clean_feed(raw) -> Optional[dict]:
+def clean_feed(raw) -> dict | None:
     if not isinstance(raw, dict):
         return None
     url = str(raw.get("url") or "").strip()[:2000]
@@ -173,7 +173,7 @@ def clean_feed(raw) -> Optional[dict]:
     }
 
 
-def load_feeds(path: Optional[Path] = None) -> List[dict]:
+def load_feeds(path: Path | None = None) -> list[dict]:
     with _lock:
         try:
             data = json.loads((path or RSS_PATH).read_text(encoding="utf-8"))
@@ -183,7 +183,7 @@ def load_feeds(path: Optional[Path] = None) -> List[dict]:
     return _unique_ids([f for f in (clean_feed(x) for x in (feeds or [])) if f][:MAX_FEEDS])
 
 
-def _unique_ids(feeds: List[dict]) -> List[dict]:
+def _unique_ids(feeds: list[dict]) -> list[dict]:
     """Two feeds with one id (a hand-edited file) would be merged when state is saved; the later one gets a new id."""
     used = set()
     for feed in feeds:
@@ -193,18 +193,18 @@ def _unique_ids(feeds: List[dict]) -> List[dict]:
     return feeds
 
 
-def save_feeds(feeds: List[dict], path: Optional[Path] = None) -> bool:
+def save_feeds(feeds: list[dict], path: Path | None = None) -> bool:
     cleaned = _unique_ids([f for f in (clean_feed(x) for x in feeds) if f][:MAX_FEEDS])
     with _lock:
         return _atomic_write_json(path or RSS_PATH, {"version": 1, "feeds": cleaned})
 
 
-def due(feed: dict, now: Optional[float] = None) -> bool:
+def due(feed: dict, now: float | None = None) -> bool:
     now = time.time() if now is None else now
     return bool(feed.get("enabled")) and now - float(feed.get("last_checked") or 0) >= int(feed["interval_min"]) * 60
 
 
-def check_feed(feed: dict, fetch: Callable[[str], bytes] = fetch_feed, now: Optional[float] = None) -> List[dict]:
+def check_feed(feed: dict, fetch: Callable[[str], bytes] = fetch_feed, now: float | None = None) -> list[dict]:
     """Read one feed. Returns the new matching items; updates ``feed`` (seen list, time, last error) in place."""
     feed["last_checked"] = time.time() if now is None else now
     try:
@@ -227,8 +227,8 @@ def check_feed(feed: dict, fetch: Callable[[str], bytes] = fetch_feed, now: Opti
     return fresh
 
 
-def check_due(feeds: List[dict], fetch: Callable[[str], bytes] = fetch_feed,
-              now: Optional[float] = None) -> List[Tuple[dict, List[dict]]]:
+def check_due(feeds: list[dict], fetch: Callable[[str], bytes] = fetch_feed,
+              now: float | None = None) -> list[tuple[dict, list[dict]]]:
     """Check every feed that is due; returns [(feed, new items)] for the ones that have something."""
     out = []
     for feed in feeds:
@@ -239,7 +239,7 @@ def check_due(feeds: List[dict], fetch: Callable[[str], bytes] = fetch_feed,
     return out
 
 
-def forget_items(feed_id: str, item_ids: List[str], path: Optional[Path] = None) -> bool:
+def forget_items(feed_id: str, item_ids: list[str], path: Path | None = None) -> bool:
     """Take items out of a feed's seen list (they could not be added), so the next check offers them again."""
     wanted = {str(i)[:500] for i in item_ids}
     if not wanted:
@@ -253,7 +253,7 @@ def forget_items(feed_id: str, item_ids: List[str], path: Optional[Path] = None)
     return False
 
 
-def save_state(checked: List[dict], path: Optional[Path] = None) -> bool:
+def save_state(checked: list[dict], path: Path | None = None) -> bool:
     """Write back what a check learned (seen items, time, error) without undoing edits made meanwhile."""
     with _lock:                              # one lock across read and write: an edit cannot slip in between
         latest = {f["id"]: f for f in load_feeds(path)}

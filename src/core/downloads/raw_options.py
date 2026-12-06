@@ -4,8 +4,6 @@ Split out of core/processing/media.py; everything here is still importable from 
 
 import shlex
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple
-
 
 # Flags that execute programs, load other configuration or pick files we manage.
 DENIED_FLAGS = {
@@ -74,8 +72,8 @@ _BLOCKED_POSTPROCESSORS = {"Exec"}
 @dataclass
 class RawOptions:
     options: dict = field(default_factory=dict)
-    errors: List[str] = field(default_factory=list)       # make the text invalid
-    warnings: List[str] = field(default_factory=list)     # parsed, but something was dropped
+    errors: list[str] = field(default_factory=list)       # make the text invalid
+    warnings: list[str] = field(default_factory=list)     # parsed, but something was dropped
 
     @property
     def ok(self) -> bool:
@@ -86,9 +84,9 @@ class RawOptions:
         return len(self.options)
 
 
-def _tokens(text: str) -> Tuple[List[str], List[str]]:
-    tokens: List[str] = []
-    errors: List[str] = []
+def _tokens(text: str) -> tuple[list[str], list[str]]:
+    tokens: list[str] = []
+    errors: list[str] = []
     for number, line in enumerate((text or "").splitlines(), 1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -104,7 +102,7 @@ def _flag_name(token: str) -> str:
     return token.split("=", 1)[0] if token.startswith("--") else token
 
 
-def _canonical_tokens(tokens: List[str]) -> List[str]:
+def _canonical_tokens(tokens: list[str]) -> list[str]:
     """yt-dlp accepts any unambiguous start of a long flag (``--config-loc`` for ``--config-locations``). Spell every
     long flag in full first, so the block list below sees the real name and cannot be walked around."""
     try:
@@ -115,7 +113,7 @@ def _canonical_tokens(tokens: List[str]) -> List[str]:
         return tokens
     out = []
     for token in tokens:
-        if token.startswith("--") and token != "--":
+        if token.startswith("--") and token != "--":  # noqa: S105 (a command-line token, not a secret)
             name, equals, value = token.partition("=")
             try:
                 name = match(name)
@@ -195,7 +193,7 @@ def parse(text: str) -> RawOptions:
         return result
 
     base = _baseline()
-    kept: Dict[str, object] = {}
+    kept: dict[str, object] = {}
     for key, value in parsed.ydl_opts.items():
         if key == "postprocessors":
             continue

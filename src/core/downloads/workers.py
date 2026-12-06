@@ -5,28 +5,27 @@ import re
 import subprocess
 import threading
 import time
-import yt_dlp
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Optional, Tuple
+from typing import Any
 from urllib.parse import urlparse
+
+import yt_dlp
+
 from core.base import (
     Event,
     Scheduler,
 )
 from core.net.logins import login_for
 from core.utils import (
-    _subprocess_creation_flags,
-    CancelledError,
-    clean_error_text,
     HOST_LIMITER,
+    CancelledError,
     PauseException,
     QuietLogger,
+    _subprocess_creation_flags,
+    clean_error_text,
 )
-
-
-
-
 
 # ============================================================================
 # workers - Background work primitives, Qt-free.
@@ -40,7 +39,7 @@ from core.utils import (
 # Aria2cFD), only the per-byte aria2c progress adapter is unavailable.
 # Aria2cProgressFD becomes None so callers can skip the install step.
 try:
-    from yt_dlp.downloader.external import Aria2cFD, _BY_NAME
+    from yt_dlp.downloader.external import _BY_NAME, Aria2cFD
     _ARIA2_ADAPTER_AVAILABLE = True
 except ImportError:
     Aria2cFD = None  # type: ignore[assignment,misc]
@@ -87,7 +86,7 @@ _SIZE_UNITS = {
 }
 
 
-def parse_aria2c_progress(line: str) -> Optional[dict]:
+def parse_aria2c_progress(line: str) -> dict | None:
     """Parse one aria2 console-readout line into byte/s progress values."""
     match = _ARIA2_PROGRESS_RE.search(_ANSI_ESCAPE_RE.sub("", line))
     if not match:
@@ -395,10 +394,10 @@ class _FunctionTask:
 
 
 def run_in_background(fn: Callable, *args,
-                       on_done: Optional[Callable] = None,
-                       on_error: Optional[Callable[[str], None]] = None,
-                       pool: Optional[ThreadPoolExecutor] = None,
-                       scheduler: Optional[Scheduler] = None,
+                       on_done: Callable | None = None,
+                       on_error: Callable[[str], None] | None = None,
+                       pool: ThreadPoolExecutor | None = None,
+                       scheduler: Scheduler | None = None,
                        **kwargs) -> _FunctionTask:
     """Run `fn(*args, **kwargs)` on a background thread.
 
@@ -408,11 +407,11 @@ def run_in_background(fn: Callable, *args,
     the worker thread, which is correct for callers that don't have an
     event loop to return to."""
     if scheduler is not None and on_done is not None:
-        _done: Optional[Callable[..., Any]] = lambda r: scheduler.post(on_done, r)  # noqa: E731
+        _done: Callable[..., Any] | None = lambda r: scheduler.post(on_done, r)  # noqa: E731
     else:
         _done = on_done
     if scheduler is not None and on_error is not None:
-        _err: Optional[Callable[..., Any]] = lambda e: scheduler.post(on_error, e)  # noqa: E731
+        _err: Callable[..., Any] | None = lambda e: scheduler.post(on_error, e)  # noqa: E731
     else:
         _err = on_error
     task = _FunctionTask(fn, *args, on_done=_done, on_error=_err, **kwargs)
@@ -498,12 +497,12 @@ class LiveSpeedFollower:
 
     CHECK_SECONDS = 10.0
 
-    def __init__(self, getter: Callable[[], Optional[int]], initial: Optional[int] = None,
+    def __init__(self, getter: Callable[[], int | None], initial: int | None = None,
                  clock: Callable[[], float] = time.monotonic):
         self._getter, self._clock = getter, clock
-        self.limit: Optional[int] = int(initial) if initial else None
+        self.limit: int | None = int(initial) if initial else None
         self._last_check = clock()
-        self._bucket: Optional[Tuple[float, int]] = None      # (time, bytes) when the lowered limit began
+        self._bucket: tuple[float, int] | None = None      # (time, bytes) when the lowered limit began
 
     def check(self, downloaded: int) -> bool:
         """Ask for the current limit. True when it changed."""
@@ -553,12 +552,12 @@ class DownloadWorker:
         self.signals = DownloadSignals()
         self._last_progress_update = 0.0
         self._progress_throttle_seconds = 0.2
-        self._download_started_at: Optional[float] = None
+        self._download_started_at: float | None = None
         self._peak_speed = 0.0
         # Set by the queue manager: asks for the speed limit that applies right now (see LiveSpeedFollower).
-        self.speed_limit_getter: Optional[Callable[[], Optional[int]]] = None
+        self.speed_limit_getter: Callable[[], int | None] | None = None
         self._ydl: Any = None
-        self._follower: Optional[LiveSpeedFollower] = None
+        self._follower: LiveSpeedFollower | None = None
 
     def _follow_speed_limit(self, downloaded: int) -> None:
         if self.speed_limit_getter is None:

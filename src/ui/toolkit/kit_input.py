@@ -1,4 +1,6 @@
 """Kit pieces with no theme dependency: flow layout, URL drop box, nav delegate (split from kit.py)."""
+from pathlib import Path
+
 from PySide6.QtCore import (
     QPoint,
     QRect,
@@ -13,13 +15,12 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtWidgets import (
-    QPlainTextEdit,
     QLayout,
+    QPlainTextEdit,
     QStyledItemDelegate,
     QStyleOptionViewItem,
 )
-from pathlib import Path
-from typing import Dict, List
+
 from core.utils import extract_urls_from_text, normalize_url, validate_url
 
 
@@ -45,7 +46,7 @@ class NavItemDelegate(QStyledItemDelegate):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._badges: Dict[int, int] = {}
+        self._badges: dict[int, int] = {}
         self._badge_bg = "#6750A4"
         self._badge_fg = "#FFFFFF"
 
@@ -134,8 +135,8 @@ def _read_text_file_safely(path: str, max_bytes: int = 1024 * 1024) -> str:
         return ""
 
 
-def _extract_urls_from_mime(mime) -> List[str]:
-    urls: List[str] = []
+def _extract_urls_from_mime(mime) -> list[str]:
+    urls: list[str] = []
     if mime.hasUrls():
         for qurl in mime.urls():
             if qurl.isLocalFile() and Path(qurl.toLocalFile()).suffix.lower() == ".txt":
@@ -213,7 +214,7 @@ class UrlDropTextEdit(QPlainTextEdit):
         event.acceptProposedAction()
         self.add_urls(urls)
 
-    def add_urls(self, urls: List[str]) -> int:
+    def add_urls(self, urls: list[str]) -> int:
         """Append ``urls`` not already present, one per line. Returns how
         many were added. Shared by this box's own drop handler and the
         main window's drop-anywhere handler."""

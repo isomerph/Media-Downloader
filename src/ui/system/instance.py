@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from typing import List, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -20,7 +19,7 @@ RAISE = "--raise"          # sent when the second launch has nothing to add: jus
 
 def socket_name(data_dir: str) -> str:
     """One name per data folder, so a portable copy and an installed copy do not talk to each other."""
-    return "mdu-" + hashlib.sha1(str(data_dir).encode("utf-8", "replace")).hexdigest()[:16]
+    return "mdu-" + hashlib.sha1(str(data_dir).encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:16]
 
 
 class InstanceServer(QObject):
@@ -28,7 +27,7 @@ class InstanceServer(QObject):
 
     received = Signal(list)
 
-    def __init__(self, name: str, parent: Optional[QObject] = None, idle_ms: int = IDLE_MS) -> None:
+    def __init__(self, name: str, parent: QObject | None = None, idle_ms: int = IDLE_MS) -> None:
         super().__init__(parent)
         self._idle_ms = idle_ms
         self._server = QLocalServer(self)
@@ -85,7 +84,7 @@ class InstanceServer(QObject):
         self._server.close()
 
 
-def send_to_running(name: str, args: List[str], timeout_ms: int = 1500, attempts: int = 1, pause_ms: int = 500) -> bool:
+def send_to_running(name: str, args: list[str], timeout_ms: int = 1500, attempts: int = 1, pause_ms: int = 500) -> bool:
     """True when a running copy accepted the arguments. With ``attempts`` above 1 it tries again after ``pause_ms``,
     for a copy that is still starting up (it holds the lock before it is listening) or is busy for a moment."""
     for attempt in range(max(1, attempts)):
@@ -96,7 +95,7 @@ def send_to_running(name: str, args: List[str], timeout_ms: int = 1500, attempts
     return False
 
 
-def _send_once(name: str, args: List[str], timeout_ms: int) -> bool:
+def _send_once(name: str, args: list[str], timeout_ms: int) -> bool:
     sock = QLocalSocket()
     sock.connectToServer(name)
     if not sock.waitForConnected(timeout_ms):

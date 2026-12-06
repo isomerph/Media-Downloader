@@ -181,9 +181,9 @@ def make_launcher(directory, name: str, python_source: str) -> Path:
     script.write_text(python_source)
     if os.name == "nt":
         launcher = directory / (name + ".cmd")
-        launcher.write_text('@"%s" "%s" %%*\r\n' % (sys.executable, script))
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n')
     else:
         launcher = directory / name
-        launcher.write_text('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, script))
+        launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
         launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IRUSR)
     return launcher
