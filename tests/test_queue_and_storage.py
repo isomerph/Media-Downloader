@@ -163,7 +163,7 @@ class TimerAndJobTests(unittest.TestCase):
         from core.base import OneShotTimer
         from core.base import SynchronousScheduler
         t = OneShotTimer(0.01, lambda: 1 / 0, SynchronousScheduler())
-        with self.assertLogs("core.base", "ERROR"):
+        with self.assertLogs("core.events", "ERROR"):
             t.start(); time.sleep(0.2)
 
     def test_job_files(self):
@@ -547,7 +547,7 @@ class PersistenceTests(TmpPaths):
         from core.base import Event
         ev = Event(); got = []
         ev.connect(lambda: 1 / 0); ev.connect(lambda: got.append(1))
-        with self.assertLogs("core.base", "ERROR"):
+        with self.assertLogs("core.events", "ERROR"):
             ev.emit()
         self.assertEqual(got, [1])
         from core.media import _stream_bit_depth

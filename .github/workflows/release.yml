@@ -1,6 +1,6 @@
 name: Release
 
-# Publish a release by pushing a tag such as v1.0.0. The tag must match __version__ in src/core/base.py.
+# Publish a release by pushing a tag such as v1.0.0. The tag must match __version__ in src/core/constants.py.
 on:
   push:
     tags: ["v*"]
