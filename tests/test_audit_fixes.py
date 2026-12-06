@@ -639,7 +639,7 @@ class UpdateUnpackCapTests(unittest.TestCase):
                 return Resp(data)
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(utils, "build_proxy_opener", return_value=Opener()), \
-                patch.object(utils, "_MAX_UPDATE_UNPACKED_BYTES", 10):
+                patch("core.app_update._MAX_UPDATE_UNPACKED_BYTES", 10):
             ok, message = utils.download_and_apply_app_update(
                 "https://github.com/o/r/releases/download/v1/a.zip", tmp,
                 expected_sha256=hashlib.sha256(data).hexdigest())
