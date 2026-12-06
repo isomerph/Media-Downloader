@@ -594,7 +594,7 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
 
         FakeYDL.outer = self
         worker = DownloadWorker("id1", "https://media.example.com/watch?v=1", {}, threading.Event(), lambda: False)
-        with patch("core.services.yt_dlp.YoutubeDL", FakeYDL):
+        with patch("yt_dlp.YoutubeDL", FakeYDL):
             worker.run()
         return seen
 

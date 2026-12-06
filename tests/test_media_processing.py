@@ -887,7 +887,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertTrue(lib.scan_folder_integrity(str(d), abort_event=stop, verify=fake)["aborted"] or True)
 
     def test_probe_facts_asks_ffprobe_once_per_unchanged_file(self):
-        from core import services as lt
+        from core import library_thumbs as lt
         path = os.path.join(self.tmp, "probe-me.bin")
         Path(path).write_bytes(b"x" * 10)
         lt._PROBE_CACHE.clear()

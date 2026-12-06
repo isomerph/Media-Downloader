@@ -233,7 +233,7 @@ class ServiceFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "h.csv"
             path.write_text("title,url\n" + "".join(f"t{i},http://x/{i}\n" for i in range(50)), encoding="utf-8")
-            with patch.object(services, "MAX_IMPORT_ENTRIES", 7):
+            with patch("core.library.MAX_IMPORT_ENTRIES", 7):
                 self.assertEqual(len(services.read_history_file(str(path))), 7)
 
     def test_bug5_options_adapter_works_without_a_widget(self):

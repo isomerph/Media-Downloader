@@ -167,7 +167,7 @@ class TimerAndJobTests(unittest.TestCase):
             t.start(); time.sleep(0.2)
 
     def test_job_files(self):
-        from core import queue_manager as jf
+        from core import job_files as jf
         path = str(self.dir / "j.json")
         ok, _ = jf.export_job_file(path, ["https://a/b"], {"panel": {"proxy": "x"}})
         self.assertTrue(ok and not os.path.exists(path + ".tmp"))
