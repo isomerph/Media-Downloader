@@ -16,6 +16,7 @@ import threading
 
 
 import unittest
+import unittest.mock
 
 
 from http.server import BaseHTTPRequestHandler
@@ -527,6 +528,18 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(list(L.auth_headers_for("https://h.test/x", self.path)), ["Authorization"])
         self.assertEqual(L.auth_headers_for("https://other.test/x", self.path), {})
 
+    def test_the_password_is_not_sent_over_plain_http_to_a_public_host(self):
+        L.set_login("h.test", "u", "p", self.path)
+        self.assertEqual(L.auth_headers_for("http://h.test/x", self.path), {})
+        L.set_login("nas.local", "u", "p", self.path)
+        L.set_login("192.168.1.20", "u", "p", self.path)
+        L.set_login("localhost", "u", "p", self.path)
+        L.set_login("8.8.8.8", "u", "p", self.path)
+        for url in ("http://nas.local/x", "http://192.168.1.20/x", "http://localhost:8080/x"):
+            self.assertEqual(list(L.auth_headers_for(url, self.path)), ["Authorization"], url)
+        self.assertEqual(L.auth_headers_for("http://8.8.8.8/x", self.path), {})
+        self.assertEqual(L.auth_headers_for("ftp://h.test/x", self.path), {})
+
     def test_damaged_file_is_ignored(self):
         self.path.write_text("not json")
         self.assertEqual(L.load_logins(self.path), [])
@@ -935,6 +948,38 @@ class ExtractTests_archives(unittest.TestCase):
             archives.extract_set(z, self.out)
         self.assertFalse((self.dir / "evil.txt").exists())
 
+    def test_zip_that_would_not_fit_on_the_disk_is_refused_before_writing(self):
+        z = self.dir / "bomb.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("big.bin", "x" * 1000)
+        room = archives.DISK_MARGIN + 10                    # 10 bytes of room beyond the safety margin
+        with unittest.mock.patch("core.archives.shutil.disk_usage", return_value=unittest.mock.Mock(free=room)):
+            with self.assertRaises(archives.ArchiveError) as caught:
+                archives.extract_set(z, self.out)
+        self.assertIn("free", str(caught.exception))
+        self.assertFalse((self.out / "big.bin").exists())
+
+    def test_archive_with_too_many_files_is_refused(self):
+        z = self.dir / "many.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            for i in range(5):
+                f.writestr(f"f{i}.txt", "x")
+        with unittest.mock.patch.object(archives, "MAX_MEMBERS", 3):
+            with self.assertRaises(archives.ArchiveError):
+                archives.extract_set(z, self.out)
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_7z_with_a_path_that_climbs_out_is_refused_before_extracting(self):
+        import py7zr
+        arc = self.dir / "evil.7z"
+        src = self.dir / "src.txt"
+        src.write_text("x")
+        with py7zr.SevenZipFile(arc, "w") as a:
+            a.write(src, "../evil.txt")
+        with self.assertRaises(archives.ArchiveError):
+            archives.extract_set(arc, self.out)
+        self.assertFalse((self.dir / "evil.txt").exists())
+
     def test_7z_with_py7zr_and_passwords(self):
         import py7zr
         src = self.dir / "f.txt"
@@ -1267,3 +1312,19 @@ def setUpModule():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SevenZipListingPrecheckTests(unittest.TestCase):
+    def test_traversal_in_listing_is_refused_before_extraction(self):
+        from unittest.mock import patch
+        from core import archives
+        listing = "Path = ok.txt\nSize = 3\n\nPath = ../../evil.txt\nSize = 3\n"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, listing)):
+            with self.assertRaises(archives.ArchiveError):
+                archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)
+
+    def test_clean_listing_passes(self):
+        from unittest.mock import patch
+        from core import archives
+        with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, "Path = a/b.txt\nSize = 3\n")):
+            archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)

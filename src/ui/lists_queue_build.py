@@ -74,10 +74,9 @@ class QueueBuildMixin:
         layout.setSpacing(8)
 
         # -- Toolbar: summary + labelled limits + folder / clear ----------
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        toolbar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         self.summary_label = _muted(tr("Nothing queued yet", "QueueWidget"))
-        toolbar.addWidget(self.summary_label, 1)
+        toolbar.addWidget(self.summary_label)
 
         toolbar.addWidget(QLabel(tr("Parallel:", "QueueWidget")))
         self.concurrency_spin = QSpinBox()
@@ -137,7 +136,7 @@ class QueueBuildMixin:
 
         # -- Schedule row -------------------------------------------------
         self.schedule_settings_widget = QWidget()
-        schedule_row = QHBoxLayout(self.schedule_settings_widget)
+        schedule_row = ui_kit.FlowLayout(self.schedule_settings_widget, h_spacing=8, v_spacing=6)
         schedule_row.setContentsMargins(0, 0, 0, 0)
         schedule_row.addWidget(QLabel(tr("Start at:", "QueueWidget")))
         self.scheduled_start_edit = QLineEdit()
@@ -162,7 +161,6 @@ class QueueBuildMixin:
         self.scheduled_start_edit.editingFinished.connect(self._on_schedule_editing_finished)
         schedule_row.addWidget(self.scheduled_start_edit)
         schedule_row.addWidget(_muted(tr("HH:MM (optional) - leave blank to start immediately", "QueueWidget")))
-        schedule_row.addStretch(1)
         self.queues_btn = QPushButton(tr("Queues...", "QueueWidget"))
         self.queues_btn.setToolTip(tr("Named queues with their own limit, pause switch and time window.", "QueueWidget"))
         self.queues_btn.clicked.connect(self._edit_queues)
@@ -171,7 +169,7 @@ class QueueBuildMixin:
 
         # -- Notification settings -----------------------------------------
         self.notify_settings_widget = QWidget()
-        notify_row = QHBoxLayout(self.notify_settings_widget)
+        notify_row = ui_kit.FlowLayout(self.notify_settings_widget, h_spacing=12, v_spacing=6)
         notify_row.setContentsMargins(0, 0, 0, 0)
         self.notify_on_complete_check = QCheckBox(tr("Notify when a download completes", "QueueWidget"))
         self.notify_on_complete_check.setChecked(self.manager.notify_on_complete)
@@ -183,11 +181,10 @@ class QueueBuildMixin:
         self.notify_all_done_check.setEnabled(self.manager.notify_on_complete)
         self.notify_all_done_check.toggled.connect(self._on_notify_settings_changed)
         notify_row.addWidget(self.notify_all_done_check)
-        notify_row.addStretch(1)
         layout.addWidget(self.notify_settings_widget)
 
         # -- Bulk actions + view toggle ------------------------------------
-        bulk = QHBoxLayout()
+        bulk = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)
         pause_all_btn = ui_kit.icon_button("pause", tr("Pause All", "QueueWidget"), self._pause_all)
         bulk.addWidget(pause_all_btn)
         resume_all_btn = ui_kit.icon_button("play", tr("Resume All", "QueueWidget"), self._resume_all)
@@ -220,7 +217,6 @@ class QueueBuildMixin:
         )
         more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
-        bulk.addStretch(1)
 
         # Cards / Table toggle. QButtonGroup keeps them mutually exclusive.
         self.view_toggle = QWidget()

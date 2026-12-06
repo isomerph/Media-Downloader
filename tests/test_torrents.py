@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 
 import unittest
+import unittest.mock
 
 
 from datetime import datetime
@@ -155,6 +156,48 @@ RSS_SAMPLE = b"""<?xml version="1.0"?><rss version="2.0"><channel>
 </channel></rss>""" % (b"ab" * 20)
 ATOM_SAMPLE = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Atom one</title><id>a1</id>
 <link href="https://y.example/one.torrent"/></entry></feed>"""
+
+
+class ProxyIsHonouredTests(unittest.TestCase):
+    """RSS polling and .torrent fetching use the proxy chosen in the options panel instead of connecting directly."""
+
+    def setUp(self):
+        from core import netpolicy
+        self.netpolicy = netpolicy
+        self.addCleanup(netpolicy.set_default_proxy, "")
+
+    def opener_used(self, call):
+        import urllib.request
+        seen = {}
+
+        def fake_open(opener, request, *args, **kwargs):
+            seen["proxies"] = [h.proxies for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
+            raise OSError("stop here")
+
+        with unittest.mock.patch.object(urllib.request.OpenerDirector, "open", fake_open):
+            try:
+                call()
+            except Exception:  # noqa: BLE001
+                pass
+        return seen.get("proxies")
+
+    def test_feed_requests_go_through_the_proxy(self):
+        from core import rss
+        self.netpolicy.set_default_proxy("http://127.0.0.1:9")
+        self.assertEqual(self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss")),
+                         [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
+
+    def test_torrent_file_requests_go_through_the_proxy(self):
+        self.netpolicy.set_default_proxy("http://127.0.0.1:9")
+        engine = T.TorrentEngine.__new__(T.TorrentEngine)
+        self.assertEqual(self.opener_used(lambda: engine._fetch_torrent("https://t.example/a.torrent")),
+                         [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
+
+    def test_no_proxy_means_no_proxy_handler(self):
+        from core import rss
+        self.netpolicy.set_default_proxy("")
+        used = self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss"))
+        self.assertNotIn({"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}, used)    # only the system's own
 
 
 class RssCoreTests(unittest.TestCase):
@@ -332,6 +375,26 @@ class EngineTests(unittest.TestCase):
         got = read_when_flushed(self.tmp / "dl" / "share" / "a.bin", self.payload)
         self.assertEqual(hashlib.sha256(got).hexdigest(), hashlib.sha256(self.payload).hexdigest())
         self.assertTrue(any(e["type"] == "finished" for e in leech.events()))
+
+    def test_files_the_user_skipped_are_not_scanned_or_counted_for_disk_space(self):
+        leech = self.engine("leech")
+        ident = leech.add(str(self.torrent), str(self.tmp / "dl"), file_priorities=[4, 0], paused=True)
+        handle = leech._handles[ident]
+        paths = [Path(p).name for p in leech._file_paths(handle)]
+        self.assertEqual(paths, ["a.bin"])
+        sizes = {Path(f["path"]).name: f["size"] for f in leech.detail(ident)["files"]}
+        seen = {}
+        from core import guards
+        original = guards.space_problem
+
+        def spy(folder, needed, reserve):
+            seen["needed"] = needed
+            return original(folder, needed, reserve)
+
+        with unittest.mock.patch.object(guards, "space_problem", spy):
+            other = self.engine("other")
+            other.add(str(self.torrent), str(self.tmp / "dl2"), file_priorities=[0, 4], paused=True)
+        self.assertEqual(seen["needed"], sizes["b.bin"])
 
     def test_skipped_file_is_not_downloaded(self):
         seed, _ = self.seeder()
@@ -656,6 +719,36 @@ class EngineTests(unittest.TestCase):
         row = wait_for([second], ident, {"Seeding", "Completed"}, engine=second)
         self.assertEqual(row["progress"], 100.0)
 
+    def test_a_torrent_finished_in_an_earlier_session_does_not_announce_itself_again(self):
+        first = T.TorrentEngine(self.tmp / "again", LOCAL)
+        ident = first.add(str(self.torrent), str(self.src.parent))
+        # Downloaded earlier: pretend the finish was recorded in a previous session.
+        wait_for([first], ident, {"Seeding", "Completed"}, engine=first)
+        first._meta.setdefault(ident, {})["completed_on"] = int(time.time()) - 3600
+        first._save_meta()
+        first.shutdown(5.0)
+        second = self.engine("again")
+        wait_for([second], ident, {"Seeding", "Completed"}, engine=second)
+        time.sleep(1.5)
+        self.assertFalse([e for e in second.events() if e["type"] == "finished"])
+
+
+    def test_incomplete_folder_is_used_then_files_move_to_the_save_folder(self):
+        seed, _sid = self.seeder()
+        incomplete = self.tmp / "partial"
+        leech = self.engine("leech", incomplete_path=str(incomplete))
+        final = self.tmp / "final"
+        ident = leech.add(str(self.torrent), str(final))
+        self.assertEqual(leech._meta[ident]["incomplete"], str(incomplete.resolve()))
+        leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
+        wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
+        deadline = time.time() + 15
+        while time.time() < deadline and not (final / "share" / "a.bin").exists():
+            time.sleep(0.2)
+        self.assertEqual(leech._meta[ident]["incomplete"], "")
+        got = read_when_flushed(final / "share" / "a.bin", self.payload)
+        self.assertEqual(got, self.payload)
+
 
 import json
 
@@ -871,7 +964,7 @@ _testkit.install_quiet_qt_handler()
 from PySide6.QtCore import Qt  # noqa: E402
 
 
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QSplitter  # noqa: E402
 
 
 import kit  # noqa: E402
@@ -956,6 +1049,20 @@ class PageTests(unittest.TestCase):
     def select(self, row=0):
         self.page.table.selectRow(row)
         QApplication.processEvents()
+
+    def test_the_details_divider_resizes_smoothly_and_never_collapses(self):
+        self.page.resize(1000, 700)
+        self.page.show()
+        QApplication.processEvents()
+        split = self.page.findChild(QSplitter, "torrentSplit")
+        self.assertFalse(split.childrenCollapsible())
+        for position in (0, 100, 250, 400, 690):
+            split.moveSplitter(position, 1)
+            top, bottom = split.sizes()
+            self.assertGreaterEqual(top, 100)
+            self.assertGreaterEqual(bottom, 100)
+        split.moveSplitter(250, 1)
+        self.assertAlmostEqual(split.sizes()[0], 250, delta=2)
 
     def test_filter_chips_drive_the_filter_and_follow_it(self):
         self.add(label="docs")

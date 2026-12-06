@@ -152,10 +152,12 @@ class UpdateCheckMixin:
         import yt_dlp
         current = getattr(yt_dlp.version, "__version__", "unknown")
 
+        proxy = self.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
+
         def worker():
             import json
             from core.utils import build_proxy_opener
-            opener = build_proxy_opener(self.options_panel.proxy())
+            opener = build_proxy_opener(proxy)
             with opener.open("https://pypi.org/pypi/yt-dlp/json", timeout=8) as resp:
                 return json.load(resp).get("info", {}).get("version")
 
@@ -521,12 +523,13 @@ class UpdateCheckMixin:
 
         channel = self.settings.get("app_update_channel", "Stable")
         current = __version__
+        proxy = self.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
 
         def worker():
             # check_app_update returns a typed result dict instead of
             # Optional[dict] (M4) - the run_in_background on_error path
             # is reserved for genuinely unexpected exceptions.
-            return check_app_update(current, channel, proxy=self.options_panel.proxy())
+            return check_app_update(current, channel, proxy=proxy)
 
         def on_done(result):
             # L26: fire on_success only when the check actually
@@ -643,9 +646,8 @@ class UpdateCheckMixin:
 
         clicked = box.clickedButton()
         if clicked is view_btn:
-            import webbrowser
             if release.get("html_url"):
-                webbrowser.open(release["html_url"])
+                self._open_url_in_browser(release["html_url"])         # only http(s) addresses reach the system
         elif install_btn is not None and clicked is install_btn:
             self._run_app_update(release["asset_url"], release.get("expected_sha256"))
 
@@ -698,11 +700,12 @@ class UpdateCheckMixin:
         # into _MEIPASS on a one-file build would vanish with the
         # temp extraction directory before the user reopened the app.
         app_dir = get_app_install_dir()
+        proxy = self.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
 
         def worker():
             return download_and_apply_app_update(
                 asset_url, app_dir, expected_sha256,
-                proxy=self.options_panel.proxy(),
+                proxy=proxy,
             )
 
         def on_done(result):

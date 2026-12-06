@@ -85,7 +85,7 @@ class FallbacksMixin:
                 to_skip.add(url)
                 continue
 
-            def sort_key(f):
+            def sort_key(f, wanted_height=wanted_height, wanted_codec_prefix=wanted_codec_prefix):
                 h = height_of(f)
                 same_h = 0 if (wanted_height and h == wanted_height) else 1
                 if wanted_height:

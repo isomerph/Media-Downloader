@@ -2784,6 +2784,7 @@ class QueueManager :
             run_post_download_command, command, file_path, 60.0,
             on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
             pool=heavy_pool,
+            scheduler=self.scheduler,                # the log line is written on the event thread, like the rest
         )
 
     def _on_post_download_command_done(self, title: str, result) -> None:
@@ -4876,6 +4877,10 @@ class HeadlessCore:
         return done.wait(timeout or None)
 
     def shutdown(self) -> None:
-        self.scheduler.stop()
+        """Stop active downloads and let the worker pool drain, save the queue, then stop the scheduler."""
+        try:
+            self.manager.shutdown()
+        finally:
+            self.scheduler.stop()
 
 

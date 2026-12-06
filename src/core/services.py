@@ -1268,6 +1268,8 @@ class DirectDownloader:
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        if final.exists() and not self.overwrite:     # another download took this name while this one was running
+            final = unique_path(final)
         os.replace(part, final)
         state_path.unlink(missing_ok=True)
         self._report("done", started, probe.size or size)
@@ -2754,8 +2756,31 @@ def thumb_path_for(file_path: str, directory: Optional[Path] = None) -> Optional
     return (directory or THUMB_DIR) / f"{digest}.jpg"
 
 
+_PROBE_CACHE: "OrderedDict[tuple, dict]" = OrderedDict()
+_PROBE_CACHE_SIZE = 512
+
+
 def probe_facts(file_path: str) -> dict:
-    """{"duration": seconds|None, "kind": "video"|"audio"|None} via ffprobe."""
+    """{"duration": seconds|None, "kind": "video"|"audio"|None} via ffprobe.
+    Remembered by file path, size and modification time, so scrolling a long library again does not start
+    ffprobe again for files that have not changed."""
+    try:
+        stat = os.stat(file_path)
+        key: Optional[tuple] = (os.path.abspath(file_path), stat.st_size, stat.st_mtime_ns)
+    except (OSError, ValueError):
+        key = None
+    if key is not None and key in _PROBE_CACHE:
+        _PROBE_CACHE.move_to_end(key)
+        return dict(_PROBE_CACHE[key])
+    facts = _probe_facts_uncached(file_path)
+    if key is not None and (facts["duration"] is not None or facts["kind"] is not None):
+        _PROBE_CACHE[key] = dict(facts)
+        while len(_PROBE_CACHE) > _PROBE_CACHE_SIZE:
+            _PROBE_CACHE.popitem(last=False)
+    return facts
+
+
+def _probe_facts_uncached(file_path: str) -> dict:
     from core.media import find_ffprobe
     exe = find_ffprobe()
     facts: Dict[str, Any] = {"duration": None, "kind": None}

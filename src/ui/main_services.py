@@ -33,6 +33,9 @@ from core.utils import (
 )
 
 
+WATCH_FOLDER_SETTLE_SECONDS = 2.0
+
+
 class ServicesMixin:
     """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all."""
 
@@ -510,7 +513,7 @@ class ServicesMixin:
         import json
         import urllib.error
         import urllib.request
-        from core.utils import build_proxy_opener
+        from core.netpolicy import NetworkPolicy
         try:
             data = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(
@@ -522,7 +525,7 @@ class ServicesMixin:
                     "User-Agent": f"{APP_NAME.replace(' ', '-')}/{__version__}",
                 },
             )
-            opener = build_proxy_opener(proxy)
+            opener = NetworkPolicy.from_options({"proxy": proxy}).opener()      # refuses a redirect onto an internal address
             with opener.open(req, timeout=10) as resp:
                 return True, getattr(resp, "status", 200)
         except urllib.error.HTTPError as error:
@@ -696,6 +699,8 @@ class ServicesMixin:
                 continue
             if self._watch_folder_seen.get(str(path)) == mtime:
                 continue
+            if time.time() - mtime < WATCH_FOLDER_SETTLE_SECONDS:
+                continue                       # still being written: read it on a later poll, once it has settled
             try:
                 # R-DoS: cap the read at 1 MB, same as the drop handler
                 # (url_drop_text_edit._read_text_file_safely). A 1 GB

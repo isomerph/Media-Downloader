@@ -441,7 +441,7 @@ class SecondRoundTests(unittest.TestCase):
 class MediaOptionTests(unittest.TestCase):
     def test_abbreviated_and_exec_flags_are_denied(self):
         from core import media
-        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x",
+        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x", "--netrc-location /x",
                      "--downloader x", "--external-downloader x", "--write-pages", "--cache-dir /tmp"):
             result = media.parse(flag)
             self.assertTrue(result.errors, flag)
@@ -565,3 +565,96 @@ class LastRoundTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkPathOpenerTests(unittest.TestCase):
+    def test_openers_ignore_network_paths(self):
+        from unittest.mock import patch
+        from core import utils
+        with patch.object(utils.subprocess, "run") as run, patch.object(utils, "_open_with_default_handler") as opener:
+            for bad in ("\\\\server\\share\\a.mp4", "//server/share/a.mp4", "smb://h/a.mp4", "http://x/a.mp4"):
+                utils.reveal_file(bad)
+                utils.open_file(bad)
+                utils.open_folder(bad)
+        run.assert_not_called()
+        opener.assert_not_called()
+
+
+class BatchScriptCommandTests(unittest.TestCase):
+    def test_batch_script_refuses_shell_characters_in_file_name(self):
+        from unittest.mock import patch
+        from core import utils
+        with patch.object(utils.os, "name", "nt"), patch.object(utils.subprocess, "run") as run:
+            ok, message = utils.run_post_download_command("hook.cmd {file}", "a & calc.mp4")
+        self.assertFalse(ok)
+        self.assertIn("Refused", message)
+        run.assert_not_called()
+
+
+class RedirectToInternalTests(unittest.TestCase):
+    def test_public_host_cannot_redirect_to_loopback(self):
+        import urllib.error
+        import urllib.request
+        from unittest.mock import patch
+        from core import netpolicy
+        handler = netpolicy._SameHostCredentialsRedirect()
+        req = urllib.request.Request("http://example.test/a")
+        with patch.object(netpolicy, "_host_is_internal", side_effect=lambda h: h == "127.0.0.1"):
+            with self.assertRaises(urllib.error.URLError):
+                handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
+            handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.test/file")
+
+    def test_internal_checks(self):
+        from core import netpolicy
+        self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))
+        self.assertTrue(netpolicy._host_is_internal("169.254.169.254"))
+        self.assertFalse(netpolicy._host_is_internal("8.8.8.8"))
+
+
+class UpdateUnpackCapTests(unittest.TestCase):
+    def test_oversized_unpack_is_refused_before_anything_is_written(self):
+        import hashlib
+        import io
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from core import utils
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("app/file.txt", "x" * 100)
+        data = buf.getvalue()
+
+        class Resp(io.BytesIO):
+            headers = {"Content-Length": str(len(data))}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        class Opener:
+            def open(self, url, timeout=0):
+                return Resp(data)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(utils, "build_proxy_opener", return_value=Opener()), \
+                patch.object(utils, "_MAX_UPDATE_UNPACKED_BYTES", 10):
+            ok, message = utils.download_and_apply_app_update(
+                "https://github.com/o/r/releases/download/v1/a.zip", tmp,
+                expected_sha256=hashlib.sha256(data).hexdigest())
+            self.assertFalse(ok)
+            self.assertIn("unpacks", message)
+            self.assertFalse((Path(tmp) / "file.txt").exists())
+
+
+class FtpProbeProxyTests(unittest.TestCase):
+    def test_ftp_probe_is_skipped_when_a_proxy_is_set(self):
+        from unittest.mock import patch
+        from core import link_router, netpolicy
+        before = netpolicy.default_proxy()
+        netpolicy.set_default_proxy("http://127.0.0.1:9")
+        self.addCleanup(netpolicy.set_default_proxy, before)
+        with patch("core.ftp.FtpDownloader") as ftp:
+            self.assertIsNone(link_router._ftp_size("ftp://example.com/a.bin"))
+        ftp.assert_not_called()

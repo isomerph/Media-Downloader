@@ -52,6 +52,43 @@ from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_t
 from core import integration as mcp_server
 
 
+class ResolveFolderSafetyTests(unittest.TestCase):
+    """A client (extension, phone, AI tool) may not aim a download at a place that is dangerous to write to."""
+
+    def setUp(self):
+        self.base = os.path.join(tempfile.gettempdir(), "mdu-base")
+
+    def resolve(self, text):
+        return mcp_server.resolve_folder(text, self.base)
+
+    def test_a_relative_folder_lands_under_the_base(self):
+        self.assertEqual(self.resolve("movies"), os.path.normpath(os.path.join(self.base, "movies")))
+
+    def test_a_relative_folder_cannot_climb_out_of_the_base(self):
+        for text in ("..", "../x", "a/../../x"):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_network_and_device_paths_are_refused(self):
+        for text in ("\\\\attacker.example\\share", "//attacker.example/share", "\\\\?\\C:\\x"):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_folders_that_run_code_or_hold_keys_are_refused(self):
+        home = os.path.expanduser("~")
+        for text in (os.path.join(home, ".ssh"), os.path.join(home, ".config", "autostart", "x"),
+                     os.path.join(home, "Library", "LaunchAgents")):
+            with self.assertRaises(mcp_server.ApiError, msg=text):
+                self.resolve(text)
+
+    def test_an_ordinary_absolute_folder_is_still_allowed(self):
+        folder = os.path.join(tempfile.gettempdir(), "mdu-elsewhere")
+        self.assertEqual(self.resolve(folder), os.path.normpath(folder))
+
+    def test_no_folder_means_none_given(self):
+        self.assertEqual(self.resolve("  "), "")
+
+
 class FakeManager:
     def __init__(self):
         self.queue_items = {"item1": {"status": "Queued", "title": "A", "url": "https://x.test/a", "secret": object()},
@@ -921,6 +958,17 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(len(files), 1, files)
         self.assertEqual(files[0].read_bytes(), DATA)
 
+    def test_shutdown_stops_the_manager_and_the_scheduler(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        core = HeadlessCore({"folder": str(tmp)})
+        calls = []
+        core.manager.shutdown = lambda *a, **k: calls.append("manager") or True
+        original_stop = core.scheduler.stop
+        core.scheduler.stop = lambda: calls.append("scheduler") or original_stop()
+        core.shutdown()
+        self.assertEqual(calls, ["manager", "scheduler"])
+
     def _download_with_hash(self, expected):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -1251,3 +1299,47 @@ class DuplicateApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import threading
+
+
+class StopWhileRequestInFlightTests(unittest.TestCase):
+    def test_stop_returns_even_if_a_handler_is_stuck(self):
+        """A request thread waiting on the GUI (GuiInvoker) must not make the server's stop() wait for it."""
+        import http.client
+        release = threading.Event()
+
+        class Stuck(Backend):
+            def add_urls(self, *args, **kwargs):
+                release.wait(30)
+                return []
+
+        server = ApiServer(ApiService(Stuck(), TOKEN), port=0)
+        server.start()
+        conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+        self.addCleanup(conn.close)
+        self.addCleanup(release.set)
+        threading.Thread(target=lambda: conn.request(
+            "POST", "/v1/downloads", body=b'{"urls":["https://example.com/a"]}',
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}), daemon=True).start()
+        time.sleep(0.5)
+        done = threading.Event()
+        threading.Thread(target=lambda: (server.stop(), done.set()), daemon=True).start()
+        self.assertTrue(done.wait(5), "stop() blocked on an in-flight request")
+        release.set()
+        time.sleep(0.3)
+
+
+class TokenFileAclTests(unittest.TestCase):
+    def test_windows_runs_icacls_on_the_new_token_file(self):
+        from unittest.mock import patch
+        from core import integration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
+                patch.object(integration.subprocess, "run") as run:
+            integration.load_or_create_token(Path(tmp) / "token")
+        args = run.call_args[0][0]
+        self.assertEqual(args[0], "icacls")
+        self.assertIn("/inheritance:r", args)
+        self.assertIn("PC\\me:(F)", args)

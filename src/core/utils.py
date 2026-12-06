@@ -703,6 +703,11 @@ def clean_error_text(text: str) -> str:
     return _ANSI_RE.sub("", text).strip()
 
 
+def _is_network_path(path: str) -> bool:
+    """UNC shares, URLs and device paths: opening one would contact a server somebody else chose."""
+    return "\x00" in path or "://" in path or path.startswith(("\\\\", "//"))
+
+
 def reveal_file(path: str) -> None:
     """Show a file in the OS's file manager, without executing it.
 
@@ -719,7 +724,7 @@ def reveal_file(path: str) -> None:
     On Linux: `xdg-open <containing folder>` (no standard "select"
     verb across file managers)."""
     path = (path or "").strip()
-    if not path:
+    if not path or _is_network_path(path):
         return
     target = os.path.abspath(path)
     if os.path.isfile(target):
@@ -784,7 +789,7 @@ def open_file(path: str) -> None:
     from core.base import SAFE_TO_OPEN_EXTENSIONS
 
     path = (path or "").strip()
-    if not path or not os.path.isfile(path):
+    if not path or _is_network_path(path) or not os.path.isfile(path):
         return
     extension = os.path.splitext(path)[1].lower()
     if extension not in SAFE_TO_OPEN_EXTENSIONS:
@@ -802,7 +807,7 @@ def open_folder(path: str) -> None:
     a file. This now delegates to reveal_file for file paths, and only
     opens the path directly when it's a folder."""
     path = (path or "").strip()
-    if not path:
+    if not path or _is_network_path(path):
         return
     if os.path.isfile(path):
         reveal_file(path)
@@ -860,6 +865,12 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
         return False, "Empty command."
 
     args = [file_path if a == "{file}" else a for a in args]
+
+    # Windows runs .bat/.cmd through cmd.exe, which re-parses the arguments: a file name with & | ^ % ! or
+    # quotes would then run extra commands even without shell=True.
+    if os.name == "nt" and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd") \
+            and any(ch in a for a in args[1:] for ch in '&|<>^%!"\r\n'):
+        return False, "Refused: the file name has characters that a batch script would treat as commands."
 
     try:
         result = subprocess.run(
@@ -1784,15 +1795,14 @@ def check_app_update(current_version: str, channel: str, repo: Optional[str] = N
                         ),
                     }
 
-        if channel == "Stable" and asset_url and expected_sha256 is None:
+        if asset_url and expected_sha256 is None:
             return {
                 "status": "error",
                 "error": (
-                    "The latest Stable release doesn't publish a "
+                    f"The latest {channel} release doesn't publish a "
                     "checksum sidecar (<asset>.sha256), so the download "
-                    "cannot be verified. Switch to the Beta channel to "
-                    "install unverified, or wait for a release with a "
-                    "sidecar."
+                    "cannot be verified and was not installed. Wait for "
+                    "a release that includes one."
                 ),
             }
 
@@ -2086,6 +2096,12 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
     try:
         with zipfile.ZipFile(tmp_path) as zf:
             names = zf.namelist()
+            if len(names) > _MAX_UPDATE_MEMBERS or sum(i.file_size for i in zf.infolist()) > _MAX_UPDATE_UNPACKED_BYTES:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return False, "Update aborted: the package unpacks to far more than expected. No files were changed."
             # Only consider well-formed entries when detecting the
             # release zip's top-level wrapper folder (if any) - an
             # escaping entry (../evil.py) has no common prefix with the
@@ -2231,6 +2247,8 @@ _PENDING_UPDATE_FILENAME = "_pending_update.json"
 # hostile response, and either way the right move is to refuse
 # rather than let the download fill the disk.
 _MAX_UPDATE_BYTES = 500 * 1024 * 1024
+_MAX_UPDATE_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024
+_MAX_UPDATE_MEMBERS = 50_000
 
 
 def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:

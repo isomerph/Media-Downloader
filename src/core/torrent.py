@@ -462,6 +462,7 @@ class TorrentEngine:
         self.settings = normalize_settings(settings)
         self._lock = threading.RLock()
         self._meta: Dict[str, dict] = {}
+        self._started_at = int(time.time())
         self._events: List[dict] = []
         self._handles: Dict[str, Any] = {}
         self._last_resume = time.monotonic()
@@ -596,11 +597,25 @@ class TorrentEngine:
             params.save_path = str(save)
             if params.ti is not None:            # a .torrent file: the size is known before anything is stored
                 from core import guards
-                problem = guards.space_problem(save, int(params.ti.total_size()), guards.reserve_bytes(self.settings["min_free_space_mb"]))
+                needed = int(params.ti.total_size())
+                if file_priorities:                  # only the files that will be downloaded need room
+                    selected = self._expand_priorities(params.ti, file_priorities)
+                    sizes = params.ti.layout()
+                    needed = sum(int(sizes.file_size(i)) for i, priority in enumerate(selected) if priority > 0)
+                problem = guards.space_problem(save, needed, guards.reserve_bytes(self.settings["min_free_space_mb"]))
                 if problem:
                     raise TorrentError(problem)
+            incomplete = ""
             if self.settings["incomplete_path"]:
-                Path(self.settings["incomplete_path"]).mkdir(parents=True, exist_ok=True)
+                # Files are written here while the torrent downloads and moved to ``save`` when it finishes.
+                folder = self._absolute(self.settings["incomplete_path"])
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    raise TorrentError(f"Cannot use the folder for incomplete torrents {folder}: {exc}")
+                if folder != save:
+                    incomplete = str(folder)
+                    params.save_path = incomplete
             params.storage_mode = (lt.storage_mode_t.storage_mode_allocate if self.settings["preallocate"]
                                    else lt.storage_mode_t.storage_mode_sparse)
             flags = params.flags | lt.torrent_flags.auto_managed
@@ -648,7 +663,7 @@ class TorrentEngine:
                 "label": label, "added_on": int(time.time()), "force_start": bool(force_start),
                 "ratio_limit": USE_GLOBAL, "seed_time_limit": USE_GLOBAL,
                 "source": source if isinstance(source, str) and is_magnet(source) else "",
-                "save_path": str(save),
+                "save_path": str(save), "incomplete": incomplete,
             })
             if wait_for_choice:
                 self._meta[ident]["await_files"] = True
@@ -726,8 +741,8 @@ class TorrentEngine:
 
     def _fetch_torrent(self, url: str) -> bytes:
         try:
-            from core.utils import NetworkPolicy
-            opener = NetworkPolicy.from_options({}).opener()
+            from core.netpolicy import NetworkPolicy, default_proxy
+            opener = NetworkPolicy.from_options({"proxy": default_proxy()}).opener()
         except Exception:  # noqa: BLE001 - fall back to the plain opener
             opener = urllib.request.build_opener()
         try:
@@ -1333,9 +1348,22 @@ class TorrentEngine:
             except OSError:
                 pass
         elif kind == "torrent_finished_alert":
+            # libtorrent also posts this when a torrent that finished in an earlier session is loaded again and found
+            # complete. That is not news: no notification, History entry or scan on every launch.
+            if ident and self._finished_before(ident, handle):
+                return
             self._event("finished", ident, _attr(alert, "torrent_name"))
             if ident and ident in self._handles:
-                self._meta.setdefault(ident, {})["completed_on"] = int(time.time())
+                meta = self._meta.setdefault(ident, {})
+                meta["completed_on"] = int(time.time())
+                final = meta.get("incomplete") and meta.get("save_path")
+                if final:
+                    try:
+                        handle.move_storage(str(final))      # out of the folder for unfinished torrents
+                    except RuntimeError:
+                        pass
+                    meta["incomplete"] = ""
+                self._save_meta()
                 handle.save_resume_data(lt.torrent_handle.save_info_dict)
                 self._start_scan(ident, handle)
         elif kind == "metadata_received_alert" and ident:
@@ -1415,7 +1443,13 @@ class TorrentEngine:
             return []
         root = handle.status().save_path
         files = info.layout()
-        return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())]
+        try:
+            wanted = list(handle.get_file_priorities())
+        except Exception:  # noqa: BLE001
+            wanted = []
+        # A file the user chose not to download is never on disk; scanning it would report "removed by your antivirus".
+        return [str(Path(root) / files.file_path(i)) for i in range(files.num_files())
+                if i >= len(wanted) or wanted[i] > 0]
 
     def _start_scan(self, ident: str, handle) -> None:
         provider = self.scan_rules_provider
@@ -1464,12 +1498,23 @@ class TorrentEngine:
         with self._lock:
             meta = self._meta.setdefault(ident, {})
             meta["scan_status"], meta["scan_detail"] = result["status"], result["detail"]
+            self._save_meta()
             handle = self._handles.get(ident)
             if result["status"] == "infected":
                 if handle is not None and handle.is_valid():
                     handle.unset_flags(lt.torrent_flags.auto_managed)
                     handle.pause()
                 self._event("virus", ident, result["detail"])
+
+    def _finished_before(self, ident: str, handle: Any) -> bool:
+        """True when this torrent was already complete before the current session started."""
+        if self._meta.get(ident, {}).get("completed_on"):
+            return True
+        try:
+            done = int(handle.status(0).completed_time or 0)
+        except Exception:  # noqa: BLE001
+            return False
+        return 0 < done < self._started_at - 5
 
     def _enforce_seeding_limits(self) -> None:
         s = self.settings
@@ -1562,7 +1607,7 @@ class TorrentEngine:
                 continue
             try:
                 params = lt.parse_magnet_uri(source)
-                params.save_path = str(meta.get("save_path") or self._absolute(self.settings["save_path"] or ""))
+                params.save_path = str(meta.get("incomplete") or meta.get("save_path") or self._absolute(self.settings["save_path"] or ""))
                 params.flags = (params.flags | lt.torrent_flags.auto_managed) & ~lt.torrent_flags.duplicate_is_error
                 handle = self.session.add_torrent(params)
                 self._handles[info_hash_of(handle)] = handle

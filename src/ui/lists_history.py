@@ -300,7 +300,7 @@ class HistoryWidget(QWidget):
         toolbar.addWidget(self.view_toggle)
         layout.addLayout(toolbar)
 
-        actions_row = QHBoxLayout()
+        actions_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         download_btn = QPushButton(tr("Download again", "HistoryWidget"))
         download_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
         download_btn.clicked.connect(self._redownload_selected)
@@ -328,7 +328,6 @@ class HistoryWidget(QWidget):
         more_menu.addAction(tr("Clear history", "HistoryWidget"), self._clear_history)
         more_btn.setMenu(more_menu)
         actions_row.addWidget(more_btn)
-        actions_row.addStretch(1)
         layout.addLayout(actions_row)
 
         filter_row = QHBoxLayout()
@@ -344,7 +343,7 @@ class HistoryWidget(QWidget):
         filter_row.addWidget(self.search_edit, 1)
         layout.addLayout(filter_row)
 
-        filters_row = QHBoxLayout()
+        filters_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         status_label = QLabel(tr("Status", "HistoryWidget"))
         filters_row.addWidget(status_label)
         self.status_filter = QComboBox()
@@ -364,10 +363,9 @@ class HistoryWidget(QWidget):
         self.site_filter.currentIndexChanged.connect(self._refresh)
         site_label.setBuddy(self.site_filter)
         filters_row.addWidget(self.site_filter)
-        filters_row.addStretch(1)
         layout.addLayout(filters_row)
 
-        library_row = QHBoxLayout()
+        library_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         self.kind_filter = QComboBox()
         self.kind_filter.setAccessibleName(tr("Type", "HistoryWidget"))
         self.kind_filter.addItem(tr("Any type", "HistoryWidget"), None)
@@ -416,7 +414,6 @@ class HistoryWidget(QWidget):
         self.saved_btn.setMenu(self.saved_menu)
         self._saved_path = None                              # tests point this at a temporary file
         library_row.addWidget(self.saved_btn)
-        library_row.addStretch(1)
         layout.addLayout(library_row)
 
         # -- Content stack: empty / cards / tree -------------------------

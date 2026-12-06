@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-PAIRING_DAYS = 30
+PAIRING_DAYS = 7
 TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{16,64}")
 
 # What a paired device may call: (method, route pattern)
