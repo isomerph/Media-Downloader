@@ -1,0 +1,165 @@
+# Upgrade plan (second external review, December 2026)
+
+Two more reviews of the `unstable` branch (snapshot `dcef25c`) were checked claim by claim against the code on
+`unstable` after the folder reorganisation (paths below are the new ones). Status words:
+
+- **confirmed**: the code does what the review says.
+- **partly**: true with a qualification, written out.
+- **already done**: fixed in an earlier pass, or never a bug.
+
+Items are ordered by priority: data loss and wrong results first, then security hardening, then maintainability and
+features. Each item gets its own small commit and a test. Effort: S (hours), M (a day), L (several days).
+
+## Priority 0: wrong results or lost data
+
+### 1. Concurrent direct and FTP downloads can share a `.part` and resume file (confirmed, M)
+
+`core/downloads/direct_download.py` picks `final` with `unique_path()`, which only looks for a finished file, then
+derives `video.zip.part` and `video.zip.mdu` from it. The queue reserves output names for yt-dlp jobs
+(`QueueManager.reserve_unique_title`) but direct and FTP jobs never call it. Two jobs for `video.zip` that start before
+either finishes use the same partial file and state file and corrupt each other. `core/net/ftp.py` does the same.
+
+Plan:
+- Reserve the final name when the job is created or started, for direct, FTP, Metalink and torrent-to-web jobs, using
+  the same reservation set as media jobs; release it on finish, cancel or failure.
+- Make the reservation also claim the `.part` and `.mdu` names, so a leftover state file from another job is never adopted.
+- Test: two jobs, same folder and name, started together; assert two distinct finals, two distinct parts, correct contents.
+
+### 2. Archive extraction budgets are uneven (confirmed, M)
+
+What exists: ZIP and py7zr have path, member-count, size and free-space checks; `7z l -slt` pre-checks run before
+7-Zip. What is missing:
+- TAR: `core/processing/post_rules._safe_extract` checks paths only (no member count, total size or free-space check).
+  `archives._extract_tar` delegates to it.
+- Standalone `.gz`/`.bz2`/`.xz`: `archives._extract_single` copies with `shutil.copyfileobj`; no size cap, no free-space
+  check, no cancellation.
+- `unrar` is run with no listing pre-check.
+- `_precheck_listing` fails open: if listing errors or returns an unexpected code it returns silently and extraction
+  proceeds. (Intentional for password-protected listings, but it should refuse when the failure is not a password one.)
+- `post_rules._safe_extract` ZIP branch has no budget either.
+
+Plan: one streaming extractor with total-bytes, per-file, member-count and free-space limits, a cancel check between
+chunks, and cleanup of partial output; route ZIP, TAR, single-stream and the post-rule extractor through it. Add a
+listing pre-check for `unrar` (`unrar lt`), and make the 7-Zip pre-check refuse unless the failure is a password one.
+Tests: a decompression bomb for each format, a cancel in the middle of a `.gz`, a failing listing.
+
+### 3. Torrent virus scan can stay "running" after shutdown (confirmed, S-M)
+
+`core/downloads/torrent.py` `_scan_files` returns on `self._closed` without updating `scan_status`, so the saved meta
+keeps `running` for a scan that no longer exists. The scanner subprocess also gets no abort event.
+
+Plan: states pending, running, done, interrupted, failed; a per-scan `threading.Event` passed to `scan_file`; on shutdown
+set it and mark `interrupted`; on restore re-queue interrupted scans. Test: shut down mid-scan with a fake scanner.
+
+### 4. Resume state is not checked for a clean partition (confirmed, S)
+
+`DirectDownloader._load_state` checks bounds and that lengths add up, but not that segments are contiguous. An overlap
+plus a gap passes, and a preallocated file would then be finalised with missing data.
+
+Plan: sort by start; require the first start 0, each start equal to the previous end, last end equal to the size;
+otherwise discard the state and start over. Test: overlapping and gapped state files.
+
+## Priority 1: security hardening
+
+### 5. `resolve_folder` does not resolve symlinks (confirmed, S)
+
+`core/system/integration.py`: for a relative folder the candidate is `base_dir / text`, which is absolute, so it is only
+`normpath`-ed, never `resolve()`-d. A symlink inside Downloads pointing outside passes the containment check.
+(Correction to the review: paired phones cannot send a folder at all, only URLs. Only the full API token and MCP can.)
+
+Plan: `resolve()` both candidate and base before the containment check and before the sensitive-folder check. Keep
+absolute folders allowed for the full-access API. Decision for you: should the full API and MCP also be limited to
+folders under Downloads unless a setting allows more? Default proposed: no change.
+
+### 6. Windows `.bat`/`.cmd` in post-rule commands (confirmed, S)
+
+`core/utils.run_post_download_command` refuses shell metacharacters for batch files; `post_rules._run_command` (a
+separate runner with `{file}`, `{name}`, `{site}` substitution) does not. It uses `shell=False`, but Windows runs
+`.bat`/`.cmd` through `cmd.exe`, which re-parses the arguments.
+
+Plan: share one runner (this also removes a duplicate); refuse substituted values with `& | < > ^ % ! "` when the target
+is `.bat`/`.cmd` on Windows. Test with the platform mocked.
+
+### 7. Archive passwords appear on the command line (confirmed, M)
+
+`7z ... -p<password>` and `unrar -p<password>` are visible to other local users in the process list. Plan: for 7-Zip,
+feed the password through stdin at its prompt (check this per version); for `unrar`, same with `-p` and stdin. If a
+tool cannot, keep the argument and say so in `SECURITY.md`.
+
+### 8. Windows token ACL: result not checked, existing token not rechecked (confirmed, S)
+
+`_restrict_to_current_user` ignores `icacls`'s return code, and `load_or_create_token` returns an existing token before
+applying it. Plan: apply on every load, check the exit code, log a visible warning in Diagnostics when it fails.
+Windows-only behaviour is tested with mocks here; it needs a run on a real Windows machine.
+
+### 9. LAN access over plain HTTP (confirmed, L)
+
+The app already says "unencrypted" next to the pairing code. What is left is real encryption. Plan: optional HTTPS with
+a self-signed certificate created on first use, its fingerprint shown in the pairing dialog and the QR code so the
+phone can pin it. Own PR.
+
+### 10. Actual-peer validation for normal downloads (confirmed, M-L)
+
+Only the preview opener checks the connected address (`core/utils._refuse_unsafe_peer`). `NetworkPolicy` opens
+connections without that check, so DNS rebinding between the redirect check and the connect is possible. LAN and NAS
+downloads must keep working, so the rule is the existing one: refuse public to internal, allow internal to internal and
+direct user-entered internal URLs; apply it at connect time. Highest value for URLs arriving through the API or MCP.
+
+### 11. `HeadlessCore` does not save or restore the queue (confirmed, M)
+
+`HeadlessCore` loads settings but never calls `QueueManager.restore_state()`/`save_state()`. A server-only run loses its
+queue on restart. Plan: restore on start, save on change and on shutdown, behind an option so Docker users can choose.
+
+## Priority 2: improvements, no immediate risk
+
+| # | Item | Status | Plan |
+|---|------|--------|------|
+| 12 | Signed update manifests | confirmed (checksum is required on every channel, but comes from the same release) | Ed25519 signature over a release manifest; public key in the app; offline signing key. Needs the release workflow and your key. |
+| 13 | OS keyring for saved logins on macOS/Linux | confirmed (Base64 plus file mode 0600; DPAPI on Windows) | `keyring` as an optional dependency, with migration and export/delete behaviour. |
+| 14 | Direct downloader "temporary-file collisions" | same as item 1 | n/a |
+| 15 | HTTP and HTTPS treated as the same link (`core/downloads/guards.py` normalisation) | confirmed, probably intentional (duplicate warning) | Keep; document it. Revisit only if someone reports a wrong duplicate warning. |
+| 16 | `ensure_thumbnail` probes before checking the thumbnail file | partly (LRU cache makes it cheap) | Check `dest.is_file()` first when the caller does not need facts. |
+| 17 | History filtering and pagination in SQL; statistics JSON rewritten per completion | confirmed, no measured problem | Measure with a large history first; then SQL queries with `LIMIT`. |
+| 18 | Per-download security report | new idea | Show why a link or file was blocked or flagged. |
+
+## Priority 3: maintainability (small, behaviour-preserving steps)
+
+Current sizes after the split: `ui/toolkit/kit.py` 4,946 lines, `core/downloads/queue_manager.py` about 4,600,
+`ui/pages/torrents.py` 2,169, `core/downloads/torrent.py` 1,979, `core/utils.py` about 2,050, `core/base.py` 2,854,
+`ui/pages/options_panel.py` 1,763.
+
+1. Split `kit.py` along its banners (theme, icons, motion, accessibility, widgets, notifications), same technique as before.
+2. Split `QueueManager` into scheduler, retry, verification, scanning and persistence modules; the class stays the coordinator.
+3. Split persistence, subscriptions and site profiles out of `base.py`.
+4. Split `torrents.py` (dialogs, delegates, details tab) and `options_panel.py` (one module per settings group).
+5. Typed models (dataclasses or `TypedDict`) for queue state in place of loose dicts.
+6. Replace the 22-mixin `DownloaderWindow` with composed controllers, one mixin at a time.
+7. Remove duplicate helpers: post-command runners (see item 6), ffmpeg discovery, `siterules`.
+8. Run `ruff format` once, as its own commit, when no other branches are open.
+
+## Priority 4: features (not bugs; pick by value)
+
+Already present, so not on the list: command palette (Ctrl+K), torrent tracker/peer/limit controls, per-download speed
+graph and segment map, drop zone, library grid, multi-link selection in the extension, accessible names.
+
+Worth doing, roughly by value: Python plugin interface (roadmap item 13), SFTP, translation catalogues and a language
+selector, live web console over SSE, aggregate queue speed graph, send all open tabs and a quality selector in the
+extension, hardware-encoder profiles (NVENC, Quick Sync, VAAPI) with software fallback, unified RSS for video and
+torrents, JavaScript-rendered and recursive site grabbing, background media-processing queue. A visual crop and trim
+editor is large and does not improve reliability; leave it last.
+
+## Claims in the reviews that are already handled
+
+Shutdown deadlock (not reproducible; `stop()` does not join request threads, covered by a test), updater reading Qt
+widgets from threads, post-download command scheduler, headless `shutdown()`, `file_relocated` signal, torrent
+`incomplete_path`, disk check and scan using file priorities, `scan_status` metadata save, Windows audio path
+comparison, extension cookie format and magnet double-trigger, SQLite schema set up once per file, history already in
+SQLite, Basic auth only over HTTPS, MCP action allow-list, UNC paths in file opening, update size and member limits,
+checksum required on every update channel, Metalink entity guard, unsafe release URLs, `netrc_location` denied, proxy
+use for RSS and `.torrent` fetches, watch-folder settle delay and read limit.
+
+## Suggested order of work
+
+1. Items 1, 4 and 3 (download correctness; small, with tests). 2. Item 2 (archives). 3. Items 5, 6, 8 (small security fixes).
+4. Item 11 (headless persistence). 5. Items 7, 10, 9 (larger security changes, own PRs). 6. Items 12 and 13 (need your decisions and key).
+7. Priority 3 refactors one module per commit. 8. Features by your choice.
