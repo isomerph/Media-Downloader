@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from core.base import SynchronousScheduler  # noqa: E402
-from core.queue_manager import QueueManager  # noqa: E402
-from core.services import DirectWorker, DownloadWorker, LiveSpeedFollower, _RateLimiter  # noqa: E402
+from core.downloads.queue_manager import QueueManager  # noqa: E402
+from core.downloads.services import DirectWorker, DownloadWorker, LiveSpeedFollower, _RateLimiter  # noqa: E402
 
 
 class FakeClock:

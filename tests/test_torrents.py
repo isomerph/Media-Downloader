@@ -40,7 +40,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
-from core import torrent as T  # noqa: E402
+from core.downloads import torrent as T  # noqa: E402
 
 
 LOCAL = dict(dht=False, lsd=False, upnp=False, natpmp=False, use_ipv6=False, network_interface="127.0.0.1",
@@ -162,7 +162,7 @@ class ProxyIsHonouredTests(unittest.TestCase):
     """RSS polling and .torrent fetching use the proxy chosen in the options panel instead of connecting directly."""
 
     def setUp(self):
-        from core import netpolicy
+        from core.net import netpolicy
         self.netpolicy = netpolicy
         self.addCleanup(netpolicy.set_default_proxy, "")
 
@@ -182,7 +182,7 @@ class ProxyIsHonouredTests(unittest.TestCase):
         return seen.get("proxies")
 
     def test_feed_requests_go_through_the_proxy(self):
-        from core import rss
+        from core.net import rss
         self.netpolicy.set_default_proxy("http://127.0.0.1:9")
         self.assertEqual(self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss")),
                          [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
@@ -194,7 +194,7 @@ class ProxyIsHonouredTests(unittest.TestCase):
                          [{"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}])
 
     def test_no_proxy_means_no_proxy_handler(self):
-        from core import rss
+        from core.net import rss
         self.netpolicy.set_default_proxy("")
         used = self.opener_used(lambda: rss.fetch_feed("https://feeds.example/rss"))
         self.assertNotIn({"http": "http://127.0.0.1:9", "https": "http://127.0.0.1:9"}, used)    # only the system's own
@@ -202,7 +202,7 @@ class ProxyIsHonouredTests(unittest.TestCase):
 
 class RssCoreTests(unittest.TestCase):
     def setUp(self):
-        from core import rss
+        from core.net import rss
         self.rss = rss
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -384,7 +384,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(paths, ["a.bin"])
         sizes = {Path(f["path"]).name: f["size"] for f in leech.detail(ident)["files"]}
         seen = {}
-        from core import guards
+        from core.downloads import guards
         original = guards.space_problem
 
         def spy(folder, needed, reserve):
@@ -600,19 +600,19 @@ class EngineTests(unittest.TestCase):
 
     def test_a_torrent_that_cannot_fit_is_refused_and_a_full_drive_pauses_then_resumes(self):
         e = self.engine("space", min_free_space_mb=1)
-        with patch("core.guards.free_bytes", return_value=2 * 1024 * 1024):      # 2 MB free, reserve 1 MB, torrent 2.5 MB
+        with patch("core.downloads.guards.free_bytes", return_value=2 * 1024 * 1024):      # 2 MB free, reserve 1 MB, torrent 2.5 MB
             with self.assertRaises(T.TorrentError) as ctx:
                 e.add(str(self.torrent), str(self.tmp / "dl"))
         self.assertIn("needs about", str(ctx.exception))
         ident = e.add(str(self.torrent), str(self.tmp / "dl2"))
         e._last_disk_check = 0.0
-        with patch("core.guards.free_bytes", return_value=1024):
+        with patch("core.downloads.guards.free_bytes", return_value=1024):
             e.tick()
         row = next(t for t in e.torrents() if t["id"] == ident)
         self.assertTrue(row["paused"] and row["waiting_for_disk"])
         self.assertTrue(any(ev["type"] == "low_disk" for ev in e.events()))
         e._last_disk_check = 0.0
-        with patch("core.guards.free_bytes", return_value=10 * 1024 ** 3):
+        with patch("core.downloads.guards.free_bytes", return_value=10 * 1024 ** 3):
             e.tick()
         row = next(t for t in e.torrents() if t["id"] == ident)
         self.assertFalse(row["paused"] or row["waiting_for_disk"])
@@ -621,7 +621,7 @@ class EngineTests(unittest.TestCase):
         e = self.engine("nospace", min_free_space_mb=0)
         ident = e.add(str(self.torrent), str(self.tmp / "dl"))
         e._last_disk_check = 0.0
-        with patch("core.guards.free_bytes", return_value=1):
+        with patch("core.downloads.guards.free_bytes", return_value=1):
             e.tick()
         self.assertFalse(next(t for t in e.torrents() if t["id"] == ident)["paused"])
 
@@ -631,7 +631,7 @@ class EngineTests(unittest.TestCase):
         leech.scan_rules_provider = lambda: {"mode": "All files", **rules}
         fake = SimpleNamespace(kind="clamav", path="x", label="FakeScan")
         ident = leech.add(str(self.torrent), str(self.tmp / "dl"))
-        with patch("core.scanner.find_scanner", return_value=fake), patch("core.scanner.scan_file", return_value=verdict):
+        with patch("core.processing.scanner.find_scanner", return_value=fake), patch("core.processing.scanner.scan_file", return_value=verdict):
             leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
             wait_for([leech, seed], ident, {"Seeding", "Completed", "Paused"}, timeout=40.0, engine=leech)
             deadline = time.time() + 10
@@ -666,7 +666,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(row["scan_status"], "")
 
     def test_a_site_rule_sets_folder_for_a_torrent_link(self):
-        from core import siterules
+        from core.downloads import siterules
         e = self.engine("rule")
         with patch.object(siterules, "load_rules", return_value=[{"host": "t.test", "folder": str(self.tmp / "ruled")}]):
             self.assertEqual(siterules.rule_for("https://t.test/x.torrent")["folder"], str(self.tmp / "ruled"))
@@ -756,7 +756,7 @@ import json
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-from core.integration import ApiBackend, ApiService  # noqa: E402
+from core.system.integration import ApiBackend, ApiService  # noqa: E402
 
 
 TOKEN = "t" * 32
@@ -899,7 +899,7 @@ class TorrentCliTests(unittest.TestCase):
         self.info = T.create_torrent(str(src), str(self.torrent))
 
     def run_cli(self, args_list, source):
-        from core import integration
+        from core.system import integration
         args = integration.build_parser().parse_args(args_list)
         hub = T.TorrentHub(self.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(self.tmp / "dl")})
         err = io.StringIO()
@@ -925,7 +925,7 @@ class TorrentCliTests(unittest.TestCase):
         self.assertIn("not valid", self.cli_stderr)
 
     def test_arguments_are_recognised(self):
-        from core import integration
+        from core.system import integration
         self.assertTrue(integration._is_torrent_arg("magnet:?xt=urn:btih:" + "a" * 40))
         self.assertTrue(integration._is_torrent_arg(str(self.torrent)))
         self.assertFalse(integration._is_torrent_arg("https://example.com/video"))
@@ -967,10 +967,10 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QSplitter  # noqa: E402
 
 
-import kit  # noqa: E402
+from ui.toolkit import kit  # noqa: E402
 
 
-import torrents as ui  # noqa: E402
+from ui.pages import torrents as ui  # noqa: E402
 
 
 def dispose(test, widget):
@@ -1194,7 +1194,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(dlg.options()["folder"], "E:/mine")
 
     def test_rss_check_adds_new_matching_torrents_from_a_background_thread(self):
-        from core import rss
+        from core.net import rss
         path = self.tmp / "rss.json"
         rss.save_feeds([{"id": "f1", "url": "https://f.example/rss", "name": "Shows", "label": "tv", "include": "1080p",
                          "add_existing": True}], path)
@@ -1209,7 +1209,7 @@ class PageTests(unittest.TestCase):
         self.assertTrue(rss.load_feeds(path)[0]["seen"])                  # remembered, so it is not added again
 
     def test_rss_dialog_adds_edits_and_removes_feeds(self):
-        from core import rss
+        from core.net import rss
         path = self.tmp / "dialog.json"
         dlg = dispose(self, ui.RssDialog(None, None, path))
 
@@ -1405,7 +1405,7 @@ class PageTests(unittest.TestCase):
         dlg.created.connect(lambda info, seed: got.append((info, seed)))
         dlg.path_edit.setText(str(self.tmp / "share"))
         dlg.version_combo.setCurrentIndex(dlg.version_combo.findData("v1"))
-        with patch("torrents.QFileDialog.getSaveFileName", return_value=(str(out), "")):
+        with patch("ui.pages.torrents.QFileDialog.getSaveFileName", return_value=(str(out), "")):
             dlg._create()
             deadline = time.time() + 20
             while not got and time.time() < deadline:
@@ -1420,16 +1420,16 @@ class PageTests(unittest.TestCase):
 class MainWindowWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import main
+        from ui import main
         kit.ButtonEffects.install(QApplication.instance())
         kit.install_menu_style(QApplication.instance())
         cls.tmp = Path(tempfile.mkdtemp())
         cls.hub = T.TorrentHub(cls.tmp / "eng", {**LOCAL_torrent_api, "save_path": str(cls.tmp / "dl")})
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
+            patch("ui.queue_view.lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True), main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
-            patch("core.torrent.hub", return_value=cls.hub),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.torrent.hub", return_value=cls.hub),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:

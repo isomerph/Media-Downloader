@@ -7,18 +7,17 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "ui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit  # noqa: E402
 
 _testkit.install_quiet_qt_handler()
 
 from core.base import SynchronousScheduler  # noqa: E402
-from core.progress_view import (  # noqa: E402
+from core.downloads.progress_view import (  # noqa: E402
     MAX_SEGMENTS, SPEED_HISTORY_MAX, clean_segments, push_speed, segment_cells, segment_rows, speed_summary,
 )
-from core.queue_manager import QueueManager  # noqa: E402
-from core.services import DirectDownloader, _Segment  # noqa: E402
+from core.downloads.queue_manager import QueueManager  # noqa: E402
+from core.downloads.services import DirectDownloader, _Segment  # noqa: E402
 
 NAN, INF = float("nan"), float("inf")
 
@@ -107,7 +106,7 @@ class WidgetTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_widgets_draw_real_and_junk_data(self):
-        from progress_graphs import SegmentMap, SpeedGraph
+        from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
         graph, seg_map = SpeedGraph(), SegmentMap()
         graph.resize(300, 80)
         seg_map.resize(300, 60)
@@ -121,7 +120,7 @@ class WidgetTests(unittest.TestCase):
         self.assertLessEqual(seg_map.maximumHeight(), 18 + 10 * seg_map.MAX_ROWS)
 
     def test_the_description_is_readable_by_screen_readers(self):
-        from progress_graphs import SpeedGraph
+        from ui.queue_view.progress_graphs import SpeedGraph
         graph = SpeedGraph()
         graph.set_data([1000.0, 2000.0, 3000.0])
         self.assertIn("3", graph.accessibleDescription())
@@ -135,7 +134,7 @@ class DetailPanelTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_selected_download_shows_graph_and_map_only_when_it_has_data(self):
-        from lists import QueueWidget
+        from ui.queue_view.lists import QueueWidget
         manager = QueueManager(scheduler=SynchronousScheduler())
         widget = QueueWidget(manager, lambda: False)
         item_id = manager.enqueue("https://example.com/f", {}, "T", "/tmp", auto_start=False)

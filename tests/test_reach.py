@@ -9,7 +9,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -22,11 +22,13 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication, QWidget
-import kit as theme
-import kit as ui_kit
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
-from core import integration, pairing, privacy
-from core.integration import ApiService
+from core.system import integration
+from core.net import pairing
+from core.system import privacy
+from core.system.integration import ApiService
 from test_integration import FakeBackend
 
 ROOT = _HERE.parent
@@ -168,7 +170,7 @@ class RealServerTests(unittest.TestCase):
 
 class ConsolePageTests(unittest.TestCase):
     def test_page_reads_the_pairing_token_from_the_link_and_hides_it(self):
-        from core.webconsole import CSP, PAGE, _SCRIPT, _hash
+        from core.net.webconsole import CSP, PAGE, _SCRIPT, _hash
         self.assertIn("location.hash", _SCRIPT)
         self.assertIn("history.replaceState", _SCRIPT)
         self.assertIn(_hash(_SCRIPT), CSP, "the script hash must match or browsers block the page")
@@ -236,7 +238,7 @@ class PrivacyTests(unittest.TestCase):
 
 class DialogTests(unittest.TestCase):
     def test_pair_dialog_needs_network_access_then_shows_a_code(self):
-        from reach_dialogs import PairDialog
+        from ui.dialogs.reach_dialogs import PairDialog
         calls = []
         book = pairing.PairingBook()
         dialog = PairDialog(book, 8765, False, lambda on: calls.append(on) or "", None, addresses=["192.168.1.20"])
@@ -254,7 +256,7 @@ class DialogTests(unittest.TestCase):
         self.assertIsNone(dialog.qr.matrix)
 
     def test_pair_dialog_without_segno_shows_the_address_as_text(self):
-        from reach_dialogs import PairDialog
+        from ui.dialogs.reach_dialogs import PairDialog
         dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
         self.addCleanup(dialog.deleteLater)
         with patch.object(pairing, "qr_matrix", return_value=None):
@@ -263,7 +265,7 @@ class DialogTests(unittest.TestCase):
         self.assertIn("segno", dialog.url_label.text())
 
     def test_pair_dialog_reverts_the_switch_when_the_server_cannot_start(self):
-        from reach_dialogs import PairDialog
+        from ui.dialogs.reach_dialogs import PairDialog
         dialog = PairDialog(pairing.PairingBook(), 8765, False, lambda on: "port busy", None, addresses=["10.0.0.5"])
         self.addCleanup(dialog.deleteLater)
         dialog.lan_check.setChecked(True)
@@ -271,14 +273,14 @@ class DialogTests(unittest.TestCase):
         self.assertIn("port busy", dialog.note.text())
 
     def test_pair_dialog_without_an_address_cannot_make_a_code(self):
-        from reach_dialogs import PairDialog
+        from ui.dialogs.reach_dialogs import PairDialog
         dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=[])
         self.addCleanup(dialog.deleteLater)
         self.assertFalse(dialog.new_btn.isEnabled())
         self.assertIn("No network address", dialog.note.text())
 
     def test_privacy_dialog_lists_permissions_and_statistics(self):
-        from reach_dialogs import PrivacyDialog
+        from ui.dialogs.reach_dialogs import PrivacyDialog
         dialog = PrivacyDialog(ROOT / "extension" / "manifest.json",
                                {"total_downloads": 2, "successful": 1, "failed": 1, "total_bytes": 1024 * 1024},
                                Path(tempfile.gettempdir()))
@@ -288,7 +290,7 @@ class DialogTests(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_new_widgets_have_accessible_names(self):
-        from reach_dialogs import PairDialog, PrivacyDialog
+        from ui.dialogs.reach_dialogs import PairDialog, PrivacyDialog
         pair = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
         priv = PrivacyDialog(ROOT / "extension" / "manifest.json", {}, Path(tempfile.gettempdir()))
         self.addCleanup(pair.deleteLater)
@@ -301,7 +303,7 @@ class DialogTests(unittest.TestCase):
 
 class ControllerTests(unittest.TestCase):
     def make(self, **settings):
-        from tools import ApiController
+        from ui.system.tools import ApiController
 
         class Window(QWidget):
             pass
@@ -309,7 +311,7 @@ class ControllerTests(unittest.TestCase):
         window.settings = settings
         self.addCleanup(window.deleteLater)
         tmp = tempfile.mkdtemp()
-        with patch("qt_bridge.API_TOKEN_PATH", Path(tmp) / "token"):
+        with patch("ui.system.qt_bridge.API_TOKEN_PATH", Path(tmp) / "token"):
             controller = ApiController(window)
         self.addCleanup(controller.stop)
         return controller

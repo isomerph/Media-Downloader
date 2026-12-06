@@ -822,7 +822,7 @@ VERIFY_SCOPE_OPTIONS = ["All media", "Video only", "Audio only"]
 
 
 
-VIRUS_SCAN_OPTIONS = ["Risky files", "All files", "Off"]      # keep in step with core/scanner.py
+VIRUS_SCAN_OPTIONS = ["Risky files", "All files", "Off"]      # keep in step with core/processing/scanner.py
 
 
 

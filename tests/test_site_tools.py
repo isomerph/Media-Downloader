@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
+for p in (HERE.parent / "src", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
@@ -36,10 +36,10 @@ for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
 from _testkit import QuietThreadingHTTPServer, make_launcher
 
 
-from core import grabber
+from core.net import grabber
 
 
-from core.grabber import GrabError, extract_links, filter_links, grab_page, kind_counts, probe_sizes
+from core.net.grabber import GrabError, extract_links, filter_links, grab_page, kind_counts, probe_sizes
 
 
 PAGE = """<html><head><base href="/files/"><link rel="alternate" href="feed.xml"></head><body>
@@ -212,7 +212,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 _HERE = Path(__file__).resolve().parent
 
 
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -233,13 +233,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 
-import kit as theme
+from ui.toolkit import kit as theme
 
 
-import kit as ui_kit
+from ui.toolkit import kit as ui_kit
 
 
-import kit as motion
+from ui.toolkit import kit as motion
 
 
 app = None
@@ -306,7 +306,7 @@ class DialogTests(unittest.TestCase):
         cls.server.server_close()
 
     def make(self, url=None):
-        from grabber import SiteGrabberDialog
+        from ui.dialogs.grabber import SiteGrabberDialog
         dialog = SiteGrabberDialog(url or self.base + "/page")
         self.addCleanup(dialog.deleteLater)
         self.addCleanup(dialog.close)
@@ -389,19 +389,19 @@ class DialogTests(unittest.TestCase):
 class WindowEntryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from kit import ButtonEffects
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
-            patch("main_update.run_in_background", lambda *a, **k: None),
-            patch("main_services.run_in_background", lambda *a, **k: None),
-            patch("main_tabs.run_in_background", lambda *a, **k: None),
+            patch("ui.window.main_update.run_in_background", lambda *a, **k: None),
+            patch("ui.window.main_services.run_in_background", lambda *a, **k: None),
+            patch("ui.window.main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
             p.start()
@@ -422,7 +422,7 @@ class WindowEntryTests(unittest.TestCase):
         w = self.win
         texts = [a.text() for a in w._url_tools_btn.menu().actions()]
         self.assertIn("Grab links from a page...", texts)
-        import grabber
+        from ui.dialogs import grabber
         w.url_text.setPlainText("https://keep.example/me.zip")
         links = ["http://h/a.zip", "http://h/b.zip"]
 
@@ -438,7 +438,7 @@ class WindowEntryTests(unittest.TestCase):
 
     def test_dialog_starts_with_the_single_link_in_the_box(self):
         w = self.win
-        import grabber
+        from ui.dialogs import grabber
         w.url_text.setPlainText("https://site.example/downloads/")
         seen = {}
 
@@ -460,16 +460,16 @@ import tempfile
 import shutil
 
 
-from core import logins as L
+from core.net import logins as L
 
 
 from core.base import SynchronousScheduler
 
 
-from core.queue_manager import QueueManager
+from core.downloads.queue_manager import QueueManager
 
 
-from core.services import DIRECT_KIND
+from core.downloads.services import DIRECT_KIND
 
 
 DATA = os.urandom(150_000)
@@ -486,7 +486,7 @@ def wait_for(predicate, timeout=20.0):
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
-        self.path = Path(tempfile.mkdtemp()) / "logins.json"
+        self.path = Path(tempfile.mkdtemp()) / "ui.dialogs.logins.json"
         self.addCleanup(shutil.rmtree, self.path.parent, True)
 
     def test_round_trip_and_the_file_does_not_hold_the_password_in_clear(self):
@@ -613,7 +613,7 @@ class DownloadTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        store = patch.object(L, "LOGINS_PATH", self.tmp / "logins.json")
+        store = patch.object(L, "LOGINS_PATH", self.tmp / "ui.dialogs.logins.json")
         store.start()
         self.addCleanup(store.stop)
         self.server = AuthServer()
@@ -699,7 +699,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.path = self.tmp / "logins.json"
+        self.path = self.tmp / "ui.dialogs.logins.json"
         patcher = patch.object(L, "LOGINS_PATH", self.path)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -712,7 +712,7 @@ class Base(unittest.TestCase):
 
 class SiteLoginsDialogTests(Base):
     def test_add_edit_and_remove(self):
-        from logins import SiteLoginsDialog
+        from ui.dialogs.logins import SiteLoginsDialog
         d = self.keep(SiteLoginsDialog(path=self.path))
         d.host_edit.setText("files.example.com"); d.user_edit.setText("bob"); d.password_edit.setText("s3cret")
         d.save_btn.click()
@@ -729,7 +729,7 @@ class SiteLoginsDialogTests(Base):
         self.assertEqual(L.load_logins(self.path), [])
 
     def test_empty_entries_are_not_saved_and_names_exist(self):
-        from logins import SiteLoginsDialog
+        from ui.dialogs.logins import SiteLoginsDialog
         d = self.keep(SiteLoginsDialog(path=self.path))
         d.save_btn.click()
         self.assertEqual(L.load_logins(self.path), [])
@@ -742,7 +742,7 @@ class PropertiesDialogTests(Base):
                         "direct_connections": 6, "ratelimit": 2048 * 1024}}
 
     def test_starts_with_the_item_values_and_returns_only_what_changed_in_form(self):
-        from logins import DownloadPropertiesDialog
+        from ui.dialogs.logins import DownloadPropertiesDialog
         d = self.keep(DownloadPropertiesDialog(self.ITEM))
         self.assertEqual(d.url_edit.text(), self.ITEM["url"])
         self.assertEqual(d.referer_edit.text(), "https://old/")
@@ -764,14 +764,14 @@ class PropertiesDialogTests(Base):
         self.assertEqual(values["login"], ("files.example.com", "bob", "pw"))
 
     def test_a_media_item_has_no_connection_setting(self):
-        from logins import DownloadPropertiesDialog
+        from ui.dialogs.logins import DownloadPropertiesDialog
         d = self.keep(DownloadPropertiesDialog({"url": "https://y/watch?v=1", "options": {}}))
         self.assertFalse(d.connections_spin.isEnabled())
         self.assertNotIn("direct_connections", d.values()["overrides"])
         self.assertEqual(ui_kit.audit_accessibility(d), [])
 
     def test_note_tells_whether_a_login_is_saved(self):
-        from logins import DownloadPropertiesDialog
+        from ui.dialogs.logins import DownloadPropertiesDialog
         L.set_login("files.example.com", "amy", "x")
         d = self.keep(DownloadPropertiesDialog(self.ITEM))
         self.assertIn("amy", d.login_note.text())
@@ -781,9 +781,9 @@ class PropertiesDialogTests(Base):
 
 class QueueEntryTests(Base):
     def _widget(self):
-        from lists import QueueWidget
+        from ui.queue_view.lists import QueueWidget
         from core.base import SynchronousScheduler
-        from core.queue_manager import QueueManager
+        from core.downloads.queue_manager import QueueManager
         import core.base as base
         patcher = patch.object(base, "HISTORY_PATH", self.tmp / "history.json")
         patcher.start()
@@ -810,7 +810,7 @@ class QueueEntryTests(Base):
             def exec(self, *a):
                 seen.append([x.text() for x in self.actions()])
 
-        with patch("lists_queue_state.QMenu", Spy):
+        with patch("ui.queue_view.lists_queue_state.QMenu", Spy):
             widget._show_item_menu(item_id, QPoint(0, 0))
             manager.queue_items[item_id]["status"] = "Downloading"
             widget._show_item_menu(item_id, QPoint(0, 0))
@@ -823,8 +823,8 @@ class QueueEntryTests(Base):
                                   "a.zip", str(self.tmp), queue="Later")
         values = {"url": "https://h.test/fresh/a.zip", "overrides": {"ratelimit": 1024 * 1024},
                   "login": ("h.test", "bob", "pw")}
-        with patch("logins.DownloadPropertiesDialog.exec", return_value=1), \
-                patch("logins.DownloadPropertiesDialog.values", return_value=values):
+        with patch("ui.dialogs.logins.DownloadPropertiesDialog.exec", return_value=1), \
+                patch("ui.dialogs.logins.DownloadPropertiesDialog.values", return_value=values):
             widget._edit_properties(item_id)
         self.assertEqual(L.login_for("https://h.test/x"), ("bob", "pw"))
         self.assertIsNone(manager.get_item(item_id))
@@ -838,7 +838,7 @@ class QueueEntryTests(Base):
         manager, widget = self._widget()
         item_id = manager.enqueue("https://h.test/a.zip", {"_job_kind": "direct", "direct_folder": str(self.tmp)},
                                   "a.zip", str(self.tmp), queue="Later")
-        with patch("logins.DownloadPropertiesDialog.exec", return_value=0):
+        with patch("ui.dialogs.logins.DownloadPropertiesDialog.exec", return_value=0):
             widget._edit_properties(item_id)
         self.assertIsNotNone(manager.get_item(item_id))
         self.assertEqual(L.load_logins(self.path), [])
@@ -855,7 +855,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
-from core import archives, media  # noqa: E402
+from core.processing import archives
+from core.processing import media  # noqa: E402
 
 
 def touch(folder, *names):
@@ -953,7 +954,7 @@ class ExtractTests_archives(unittest.TestCase):
         with zipfile.ZipFile(z, "w") as f:
             f.writestr("big.bin", "x" * 1000)
         room = archives.DISK_MARGIN + 10                    # 10 bytes of room beyond the safety margin
-        with unittest.mock.patch("core.archives.shutil.disk_usage", return_value=unittest.mock.Mock(free=room)):
+        with unittest.mock.patch("core.processing.archives.shutil.disk_usage", return_value=unittest.mock.Mock(free=room)):
             with self.assertRaises(archives.ArchiveError) as caught:
                 archives.extract_set(z, self.out)
         self.assertIn("free", str(caught.exception))
@@ -1098,7 +1099,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(self.rule(passwords=" a \n a \nb")["passwords"], "a\nb")
 
 
-from core import scanner as S
+from core.processing import scanner as S
 
 
 MARKER = b"EICAR-FAKE-TEST-MARKER"
@@ -1272,7 +1273,7 @@ class QueueHookTests(unittest.TestCase):
         self.assertIn("deleted", item["scan_detail"])
 
     def test_after_download_rules_do_not_run_on_an_infected_file(self):
-        from core import post_rules
+        from core.processing import post_rules
         self.manager.set_post_download_rules_provider(lambda: [{"name": "x", "kind": "any", "action": "convert_audio"}])
         with patch.object(post_rules, "_apply_one", side_effect=AssertionError("a rule ran on an infected file")):
             item = self.run_download("bad.zip")
@@ -1317,7 +1318,7 @@ if __name__ == "__main__":
 class SevenZipListingPrecheckTests(unittest.TestCase):
     def test_traversal_in_listing_is_refused_before_extraction(self):
         from unittest.mock import patch
-        from core import archives
+        from core.processing import archives
         listing = "Path = ok.txt\nSize = 3\n\nPath = ../../evil.txt\nSize = 3\n"
         with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, listing)):
             with self.assertRaises(archives.ArchiveError):
@@ -1325,6 +1326,6 @@ class SevenZipListingPrecheckTests(unittest.TestCase):
 
     def test_clean_listing_passes(self):
         from unittest.mock import patch
-        from core import archives
+        from core.processing import archives
         with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, "Path = a/b.txt\nSize = 3\n")):
             archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)

@@ -12,7 +12,7 @@ sys.path.insert(0, str(SRC))
 
 import core.utils as u  # noqa: E402
 from core.base import validate_settings  # noqa: E402
-from core.queue_manager import import_job_file  # noqa: E402
+from core.downloads.queue_manager import import_job_file  # noqa: E402
 
 NASTY_NUMBERS = [None, True, 0, -1, 1, 10 ** 30, -10 ** 30, 1e308, -1e308, float("nan"), float("inf"), -float("inf"),
                  "", "nan", "inf", "abc", "1e999", "²", "٣", "9" * 400, "-0", " 12 ", "1,5", [], {}, [1], {"a": 1}]

@@ -83,7 +83,7 @@ python main.py --cli --url URL --dry-run
 ## Run headless with the web console or Docker
 
 ```
-python src/core/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
+python src/core/system/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
 ```
 
 Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: edit the token in `docker-compose.yml`, then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker files have not been built or run yet.

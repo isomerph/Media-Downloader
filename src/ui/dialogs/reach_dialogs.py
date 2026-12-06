@@ -1,0 +1,186 @@
+"""Phase 4 windows: "Send from phone" (pairing code and QR) and "Privacy and statistics" (all local)."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextEdit,
+                               QVBoxLayout, QWidget)
+
+from core.net import pairing
+from core.system import privacy
+from core.base import tr
+
+
+class QrWidget(QWidget):
+    """Draws a QR matrix in black on white, always with a white margin so phones can read it in dark mode too."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.matrix: Optional[List[List[bool]]] = None
+        self.setMinimumSize(QSize(220, 220))
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setAccessibleName(tr("QR code", "MainWindow"))
+
+    def set_matrix(self, matrix: Optional[List[List[bool]]], description: str = "") -> None:
+        self.matrix = matrix
+        self.setAccessibleDescription(description)
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#ffffff"))
+        if not self.matrix:
+            return
+        n = len(self.matrix)
+        cell = max(1, min(self.width(), self.height()) // n)
+        offset_x, offset_y = (self.width() - cell * n) // 2, (self.height() - cell * n) // 2
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#000000"))
+        for y, row in enumerate(self.matrix):
+            for x, dark in enumerate(row):
+                if dark:
+                    painter.drawRect(offset_x + x * cell, offset_y + y * cell, cell, cell)
+
+
+class PairDialog(QDialog):
+    """``set_lan(bool)`` switches network access on or off and returns an error text or ``""``."""
+
+    def __init__(self, book: "pairing.PairingBook", port: int, lan_on: bool, set_lan: Callable[[bool], str],
+                 parent: Optional[QWidget] = None, addresses: Optional[List[str]] = None):
+        super().__init__(parent)
+        self.book, self.port, self._set_lan = book, port, set_lan
+        self.addresses = pairing.lan_addresses() if addresses is None else addresses
+        self.url = ""
+        self.setWindowTitle(tr("Send from phone", "MainWindow"))
+        self.setMinimumWidth(420)
+        col = QVBoxLayout(self)
+        intro = QLabel(tr("Scan the code with your phone's camera while it is on the same Wi-Fi. The page that opens lets you send links to this PC and pause or resume downloads. Nothing else.", "MainWindow"))
+        intro.setWordWrap(True)
+        col.addWidget(intro)
+        self.lan_check = QCheckBox(tr("Let phones and other computers on my network connect", "MainWindow"))
+        self.lan_check.setChecked(lan_on)
+        self.lan_check.toggled.connect(self._lan_toggled)
+        col.addWidget(self.lan_check)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        self.note.setProperty("role", "caption")
+        col.addWidget(self.note)
+        self.qr = QrWidget()
+        col.addWidget(self.qr, 0, Qt.AlignHCenter)
+        self.url_label = QLabel()
+        self.url_label.setWordWrap(True)
+        self.url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        col.addWidget(self.url_label)
+        row = QHBoxLayout()
+        self.new_btn = QPushButton(tr("New code", "MainWindow"))
+        self.new_btn.clicked.connect(self.new_code)
+        self.forget_btn = QPushButton(tr("Forget all devices", "MainWindow"))
+        self.forget_btn.clicked.connect(self.forget_all)
+        close = QPushButton(tr("Close", "MainWindow"))
+        close.clicked.connect(self.accept)
+        row.addWidget(self.new_btn)
+        row.addWidget(self.forget_btn)
+        row.addStretch(1)
+        row.addWidget(close)
+        col.addLayout(row)
+        self._sync()
+
+    def _sync(self) -> None:
+        on = self.lan_check.isChecked()
+        self.new_btn.setEnabled(on and bool(self.addresses))
+        if not on:
+            self.note.setText(tr("Network access is off. Switch it on to make a code. Windows may ask whether to allow the app through its firewall: allow it on private networks only.", "MainWindow"))
+        elif not self.addresses:
+            self.note.setText(tr("No network address was found. Connect to Wi-Fi or a cable and reopen this window.", "MainWindow"))
+        else:
+            n = self.book.count()
+            self.note.setText(tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.", "MainWindow").format(n=n, days=pairing.PAIRING_DAYS))
+
+    def _lan_toggled(self, on: bool) -> None:
+        error = self._set_lan(on)
+        if error:
+            blocker = self.lan_check.blockSignals(True)
+            self.lan_check.setChecked(not on)
+            self.lan_check.blockSignals(blocker)
+            self.note.setText(error)
+            return
+        if not on:
+            self.qr.set_matrix(None)
+            self.url_label.setText("")
+            self.url = ""
+        self._sync()
+
+    def new_code(self) -> str:
+        token = self.book.create()
+        self.url = pairing.pairing_url(self.addresses[0], self.port, token) if self.addresses else ""
+        matrix = pairing.qr_matrix(self.url) if self.url else None
+        self.qr.set_matrix(matrix, tr("Opens the phone page for this computer", "MainWindow"))
+        if matrix is None and self.url:
+            self.url_label.setText(self.url + "\n" + tr("(Install the 'segno' package to show a QR code; type this address on the phone instead.)", "MainWindow"))
+        else:
+            self.url_label.setText(self.url)
+        self._sync()
+        return self.url
+
+    def forget_all(self) -> int:
+        count = self.book.revoke_all()
+        self.qr.set_matrix(None)
+        self.url_label.setText("")
+        self.url = ""
+        self._sync()
+        return count
+
+
+class PrivacyDialog(QDialog):
+    """The privacy text, every extension permission in plain words, and the local statistics."""
+
+    def __init__(self, manifest_path: Path, stats: dict, data_folder: Path, parent: Optional[QWidget] = None,
+                 open_folder: Optional[Callable[[Path], object]] = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Privacy and statistics", "MainWindow"))
+        self.setMinimumSize(560, 520)
+        col = QVBoxLayout(self)
+        self.text = QTextEdit()
+        self.text.setReadOnly(True)
+        self.text.setAccessibleName(tr("Privacy and statistics", "MainWindow"))
+        self.text.setPlainText(self.build_text(manifest_path, stats, data_folder))
+        col.addWidget(self.text)
+        row = QHBoxLayout()
+        self.folder_btn = QPushButton(tr("Open data folder", "MainWindow"))
+        self.folder_btn.clicked.connect(lambda: (open_folder or _open_folder)(data_folder))
+        close = QPushButton(tr("Close", "MainWindow"))
+        close.clicked.connect(self.accept)
+        row.addWidget(self.folder_btn)
+        row.addStretch(1)
+        row.addWidget(close)
+        col.addLayout(row)
+
+    @staticmethod
+    def build_text(manifest_path: Path, stats: dict, data_folder: Path) -> str:
+        try:
+            s = privacy.summarize(stats)
+        except (TypeError, ValueError, AttributeError):
+            s = privacy.summarize(None)
+        lines = [tr("PRIVACY", "MainWindow"), privacy.PRIVACY_TEXT, "", tr("BROWSER EXTENSION PERMISSIONS", "MainWindow")]
+        try:
+            for row in privacy.extension_permissions(manifest_path):
+                lines.append(f"- {row['permission']} ({row['kind']}): {row['words']}")
+        except (OSError, ValueError, TypeError, AttributeError):
+            lines.append(tr("The extension folder was not found.", "MainWindow"))
+        lines += ["", tr("YOUR STATISTICS (counted on this computer, never sent)", "MainWindow"),
+                  tr("Downloads: {t} ({ok} finished, {bad} failed)", "MainWindow").format(t=s["total"], ok=s["successful"], bad=s["failed"])]
+        if s["success_rate"] is not None:
+            lines.append(tr("Success rate: {r}%", "MainWindow").format(r=s["success_rate"]))
+        lines.append(tr("Downloaded in total: {b}", "MainWindow").format(b=privacy.human_bytes(s["bytes"])))
+        for site, count in s["top_sites"]:
+            lines.append(f"  {site}: {count}")
+        lines += ["", tr("Everything the app keeps is in: {p}", "MainWindow").format(p=data_folder)]
+        return "\n".join(lines)
+
+
+def _open_folder(path: Path) -> None:
+    from core.utils import open_folder
+    open_folder(str(path))

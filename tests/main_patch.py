@@ -8,7 +8,8 @@ import sys
 from unittest.mock import MagicMock, patch
 
 _UI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
-_NAMES = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(_UI, "main*.py")))
+_NAMES = ["ui.main"] + sorted(
+    "ui.window." + os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(_UI, "window", "main*.py")))
 
 
 class main_patch:

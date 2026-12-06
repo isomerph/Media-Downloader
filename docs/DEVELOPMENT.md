@@ -72,34 +72,34 @@ The large modules are being split by responsibility; code that moved out of `cor
 | --- | --- |
 | `core/base.py` | constants, settings, the SQLite store for history and queue (with integrity check and rebuild), i18n, schedules, timers, subscriptions, site profiles, named-queue settings |
 | `core/utils.py` | URL, file and formatting helpers, yt-dlp option building, update checks |
-| `core/url_ops.py`, `filename_preview.py`, `error_display.py`, `error_actions.py`, `command_search.py` | pasted-link rules, output-name preview, error text, retry actions, command palette ranking |
-| `core/link_router.py`, `core/netpolicy.py` | media-versus-file link routing and plain-file checks; the shared network policy and per-host limiter |
+| `core/net/url_ops.py`, `filename_preview.py`, `error_display.py`, `error_actions.py`, `command_search.py` | pasted-link rules, output-name preview, error text, retry actions, command palette ranking |
+| `core/net/link_router.py`, `core/net/netpolicy.py` | media-versus-file link routing and plain-file checks; the shared network policy and per-host limiter |
 | `core/safe.py` | helpers for reading numbers that may be junk (NaN, infinity, odd digits) |
-| `core/media.py` | re-exports the media modules below so `from core.media import ...` keeps working |
-| `core/audio_processing.py`, `video_processing.py` | ffmpeg audio and video processing |
-| `core/media_probe.py`, `media_verify.py`, `media_metadata.py`, `media_duplicates.py` | probing, verification, metadata writing, duplicate finding |
-| `core/post_rules.py`, `format_choice.py`, `playlist_selection.py`, `raw_options.py`, `queue_report.py` | after-download rules, format choice, playlist selection, raw yt-dlp options, queue reports |
-| `core/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
-| `core/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
-| `core/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
-| `ui/main.py`, `ui/main_win_*.py`, `ui/main_parts.py`, `ui/main_*.py` | the main window, assembled from mixins (queue, clipboard, watch folder, webhooks, update checks); `main_support.py` has the shared helpers |
-| `ui/glass.py` | glass surfaces and the reduce-transparency switch |
-| `ui/kit.py`, `ui/kit_input.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
-| `ui/lists.py` | queue and history lists and cards |
-| `ui/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
-| `ui/panels.py` | options panel, playlist page, video tab, command palette |
-| `core/torrent.py` | BitTorrent engine on libtorrent (no Qt): torrents, settings table, torrent creation, fast-resume |
-| `ui/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
-| `core/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
-| `ui/grabber.py` | Site grabber dialog |
-| `core/webconsole.py` | Browser console served by the API |
-| `core/ftp.py` | FTP and FTPS downloads |
-| `core/metalink.py` | Metalink parsing (mirrors and checksums) |
-| `core/archives.py` | Multi-part, 7z/RAR and password archive extraction |
-| `core/presets.py` | colour presets (full palettes) for the Appearance dialog |
-| `core/guards.py` | duplicate detection and the free-disk check, used by every download type |
-| `core/siterules.py` | per-site rules (folder, queue, priority, speed limit, scan) |
-| `core/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |
-| `core/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |
-| `ui/logins.py` | Site logins dialog and the per-download Properties dialog |
-| `ui/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
+| `core/processing/media.py` | re-exports the media modules below so `from core.processing.media import ...` keeps working |
+| `core/processing/audio_processing.py`, `video_processing.py` | ffmpeg audio and video processing |
+| `core/processing/media_probe.py`, `media_verify.py`, `media_metadata.py`, `media_duplicates.py` | probing, verification, metadata writing, duplicate finding |
+| `core/processing/post_rules.py`, `format_choice.py`, `playlist_selection.py`, `raw_options.py`, `queue_report.py` | after-download rules, format choice, playlist selection, raw yt-dlp options, queue reports |
+| `core/downloads/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
+| `core/downloads/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
+| `core/system/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
+| `ui/main.py`, `ui/main_win_*.py`, `ui/window/main_parts.py`, `ui/main_*.py` | the main window, assembled from mixins (queue, clipboard, watch folder, webhooks, update checks); `main_support.py` has the shared helpers |
+| `ui/toolkit/glass.py` | glass surfaces and the reduce-transparency switch |
+| `ui/toolkit/kit.py`, `ui/toolkit/kit_input.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
+| `ui/queue_view/lists.py` | queue and history lists and cards |
+| `ui/dialogs/dialogs/dialogs/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
+| `ui/pages/panels.py` | options panel, playlist page, video tab, command palette |
+| `core/downloads/torrent.py` | BitTorrent engine on libtorrent (no Qt): torrents, settings table, torrent creation, fast-resume |
+| `ui/pages/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
+| `core/net/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
+| `ui/dialogs/dialogs/dialogs/grabber.py` | Site grabber dialog |
+| `core/net/webconsole.py` | Browser console served by the API |
+| `core/net/ftp.py` | FTP and FTPS downloads |
+| `core/net/metalink.py` | Metalink parsing (mirrors and checksums) |
+| `core/processing/archives.py` | Multi-part, 7z/RAR and password archive extraction |
+| `core/theme/presets.py` | colour presets (full palettes) for the Appearance dialog |
+| `core/downloads/guards.py` | duplicate detection and the free-disk check, used by every download type |
+| `core/downloads/siterules.py` | per-site rules (folder, queue, priority, speed limit, scan) |
+| `core/processing/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |
+| `core/net/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |
+| `ui/dialogs/dialogs/dialogs/logins.py` | Site logins dialog and the per-download Properties dialog |
+| `ui/system/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |

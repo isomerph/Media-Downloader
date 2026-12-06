@@ -9,7 +9,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -19,13 +19,13 @@ _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/
 import unittest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-import kit as motion
-import kit as theme
-import kit as ui_kit
-from kit import CardProgress, CountUpLabel, StatusChip, format_number, parse_number, tone_colors, tone_for_status
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import CardProgress, CountUpLabel, StatusChip, format_number, parse_number, tone_colors, tone_for_status
 from unittest.mock import patch
 from main_patch import main_patch
-from core import dynamic_color as dc
+from core.theme import dynamic_color as dc
 from core.base import THEMES
 
 app = None
@@ -169,7 +169,7 @@ class NumberFormatTests(unittest.TestCase):
 
 class StatusWiringTests(unittest.TestCase):
     def test_queue_card_uses_new_widgets(self):
-        from lists import QueueItemCard
+        from ui.queue_view.lists import QueueItemCard
         card = QueueItemCard("x")
         self.addCleanup(card.deleteLater)
         card.update_from_item({"status": "Downloading", "title": "T", "percentage": 42})
@@ -187,7 +187,7 @@ class StatusWiringTests(unittest.TestCase):
         self.assertIn("Failed", card.status_chip.text())
 
     def test_kpi_card_counts(self):
-        from tools import KpiCard
+        from ui.system.tools import KpiCard
         kpi = KpiCard("Downloads")
         self.addCleanup(kpi.deleteLater)
         kpi.set_value("1,204")
@@ -278,7 +278,7 @@ class DynamicColourTests(unittest.TestCase):
 
 class EffectTests(unittest.TestCase):
     def setUp(self):
-        import tools as appearance
+        from ui.system import tools as appearance
         self.fx = appearance.WindowEffects
         self.calls = []
         self._saved = (self.fx.dwm_set, self.fx.extend, self.fx.build_getter)
@@ -290,7 +290,7 @@ class EffectTests(unittest.TestCase):
         self.fx.build_getter = staticmethod(lambda: n)
 
     def test_colorref_is_bgr(self):
-        import tools as appearance
+        from ui.system import tools as appearance
         self.assertEqual(appearance.colorref("#112233"), 0x332211)
         self.assertEqual(appearance.colorref("junk"), 0)
 
@@ -309,7 +309,7 @@ class EffectTests(unittest.TestCase):
         self.assertTrue(self.fx.support()["backdrop"])
 
     def test_material_on_new_build(self):
-        import tools as a
+        from ui.system import tools as a
         self.build(22631)
         for material, value in (("mica", 2), ("mica_alt", 4), ("acrylic", 3), ("none", 1), ("bogus", 1)):
             self.calls.clear()
@@ -318,7 +318,7 @@ class EffectTests(unittest.TestCase):
             self.assertIn(("extend", material in ("mica", "mica_alt", "acrylic")), self.calls)
 
     def test_material_on_first_win11_build_uses_legacy_flag(self):
-        import tools as a
+        from ui.system import tools as a
         self.build(22000)
         self.fx.set_material(1, "mica")
         self.assertIn((a.DWMWA_MICA_EFFECT, 1), self.calls)
@@ -333,7 +333,7 @@ class EffectTests(unittest.TestCase):
         self.assertFalse(self.fx.material_supported())
 
     def test_titlebar_sets_dark_and_colours_by_build(self):
-        import tools as a
+        from ui.system import tools as a
         self.build(19045)
         self.assertTrue(self.fx.set_titlebar(1, True, "#101010", "#FFFFFF", "#202020"))
         self.assertEqual(self.calls, [(a.DWMWA_USE_IMMERSIVE_DARK_MODE, 1)])
@@ -348,7 +348,7 @@ class EffectTests(unittest.TestCase):
         self.assertIn((a.DWMWA_CAPTION_COLOR, 0xFFFFFFFF), self.calls)
 
     def test_old_dark_attribute_fallback(self):
-        import tools as a
+        from ui.system import tools as a
         self.build(18000)
         results = iter([False, True])
         self.fx.dwm_set = staticmethod(lambda h, attr, v: (self.calls.append(attr), next(results))[1])
@@ -356,7 +356,7 @@ class EffectTests(unittest.TestCase):
         self.assertEqual(self.calls, [a.DWMWA_USE_IMMERSIVE_DARK_MODE, a.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD])
 
     def test_corners(self):
-        import tools as a
+        from ui.system import tools as a
         self.build(22631)
         self.fx.set_corners(1, True)
         self.assertEqual(self.calls, [(a.DWMWA_WINDOW_CORNER_PREFERENCE, 2)])
@@ -366,14 +366,14 @@ class EffectTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_real_calls_are_safe_off_windows(self):
-        import tools as a
+        from ui.system import tools as a
         self.assertFalse(a._dwm_set(1, 20, 1))
         self.assertFalse(a._extend_frame(1, True))
         if sys.platform != "win32":
             self.assertEqual(a.windows_build(), 0)
 
     def test_overlay_qss(self):
-        import tools as a
+        from ui.system import tools as a
         qss = a.mica_overlay(THEMES["light"], "mica")
         self.assertIn("QMainWindow", qss)
         self.assertIn("transparent", qss)
@@ -385,17 +385,17 @@ class DynamicColourWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -413,7 +413,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         cls.win.close()
 
     def setUp(self):
-        import tools as appearance
+        from ui.system import tools as appearance
         self.win.settings.update(appearance.DEFAULTS)
         self.win._apply_theme(False)
         self.fx = appearance.WindowEffects
@@ -426,12 +426,12 @@ class DynamicColourWindowTests(unittest.TestCase):
     def tearDown(self):
         for n, v in zip(("dwm_set", "extend", "build_getter"), self._saved):
             setattr(self.fx, n, v)
-        import tools as appearance
+        from ui.system import tools as appearance
         self.win.settings.update(appearance.DEFAULTS)
         self.win._apply_theme(False)
 
     def test_default_is_untouched_builtin_palette(self):
-        import tools as appearance
+        from ui.system import tools as appearance
         self.win._apply_theme(False)
         self.assertEqual(THEMES["light"], appearance._BASE_THEMES["light"])
         self.assertEqual(self.win.appearance.material(), "none")
@@ -478,7 +478,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.assertEqual(w.appearance.unavailable_reason, "")
 
     def test_material_applies_dwm_and_overlay_only_when_supported(self):
-        import appearance as a
+        from ui.toolkit import appearance as a
         w = self.win
         w.settings["window_material"] = "mica"
         w._apply_theme(False)
@@ -493,7 +493,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.assertFalse(w.testAttribute(a.Qt.WA_TranslucentBackground))
 
     def test_titlebar_follows_theme_and_switch(self):
-        import tools as a
+        from ui.system import tools as a
         w = self.win
         w._apply_theme(True)
         self.assertIn((a.DWMWA_USE_IMMERSIVE_DARK_MODE, 1), self.calls)
@@ -524,7 +524,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         motion.reset_cache()
         try:
             self.win._apply_theme(True)
-            from tools import _ThemeVeil
+            from ui.system.tools import _ThemeVeil
             self.assertTrue(self.win.findChildren(_ThemeVeil))
             from PySide6.QtTest import QTest
             # Poll instead of one fixed wait: on a loaded machine the fade
@@ -540,7 +540,7 @@ class DynamicColourWindowTests(unittest.TestCase):
             self.win._apply_theme(False)
 
     def test_dialog_previews_live_and_cancel_restores(self):
-        from tools import AppearanceDialog
+        from ui.system.tools import AppearanceDialog
         w = self.win
         before = dict(THEMES["light"])
         d = AppearanceDialog(w.appearance, w)
@@ -567,7 +567,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.assertEqual(THEMES["light"], before)
 
     def test_preview_burst_is_merged_into_one_restyle(self):
-        from tools import AppearanceDialog
+        from ui.system.tools import AppearanceDialog
         d = AppearanceDialog(self.win.appearance, self.win)
         self.addCleanup(d.deleteLater)
         with patch.object(self.win, "_apply_theme") as apply:
@@ -580,7 +580,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         d.reject()
 
     def test_change_repaints_instantly_without_restyling(self):
-        from tools import AppearanceDialog
+        from ui.system.tools import AppearanceDialog
         from PySide6.QtWidgets import QApplication
         d = AppearanceDialog(self.win.appearance, self.win)
         self.addCleanup(d.deleteLater)
@@ -604,7 +604,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.win.appearance.set("accent_source", "default")
 
     def test_dialog_save_keeps_and_reset_defaults(self):
-        from tools import AppearanceDialog, DEFAULTS
+        from ui.system.tools import AppearanceDialog, DEFAULTS
         w = self.win
         d = AppearanceDialog(w.appearance, w)
         self.addCleanup(d.deleteLater)
@@ -621,7 +621,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         d2.accept()
 
     def test_dialog_disables_material_when_unsupported(self):
-        from tools import AppearanceDialog
+        from ui.system.tools import AppearanceDialog
         self.fx.build_getter = staticmethod(lambda: 19045)
         d = AppearanceDialog(self.win.appearance, self.win)
         self.addCleanup(d.deleteLater)
@@ -660,7 +660,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         ids = [c.id for c in self.win._build_commands()]
         self.assertIn("appearance", ids)
         self.assertTrue(hasattr(self.win, "effects_btn"))
-        from tools import AppearanceDialog
+        from ui.system.tools import AppearanceDialog
         with patch.object(AppearanceDialog, "exec", return_value=0) as run:
             self.win._open_appearance_dialog()
             run.assert_called_once()
@@ -688,7 +688,7 @@ if __name__ == "__main__":
 
 class PresetAndGlassTests(unittest.TestCase):
     def test_every_preset_has_every_theme_key_and_readable_text(self):
-        from core import presets
+        from core.theme import presets
         from core.base import THEMES
         for ident, info in presets.PRESETS.items():
             palette = info["palette"]
@@ -697,7 +697,7 @@ class PresetAndGlassTests(unittest.TestCase):
             self.assertGreaterEqual(presets.contrast(palette["accent_fg"], palette["accent"]), 3.9, ident)
 
     def test_apply_preset_only_changes_its_own_mode_and_ignores_unknown_ids(self):
-        from core import presets
+        from core.theme import presets
         from core.base import THEMES
         out = presets.apply_preset(THEMES, "obsidian")
         self.assertEqual(out["dark"]["bg"], "#0F1117")
@@ -715,8 +715,8 @@ class PresetAndGlassTests(unittest.TestCase):
     def test_glass_paints_and_reduced_transparency_is_solid(self):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QImage, QPainter
-        import glass
-        from core import presets
+        from ui.toolkit import glass
+        from core.theme import presets
         pal = presets.PRESETS["expressive"]["palette"]
         def draw(solid):
             img = QImage(100, 60, QImage.Format_ARGB32)
@@ -733,7 +733,7 @@ class PresetAndGlassTests(unittest.TestCase):
 class GlassNavPillTests(unittest.TestCase):
     def test_pill_is_translucent_with_glass_and_solid_without(self):
         from PySide6.QtWidgets import QListWidgetItem
-        import glass
+        from ui.toolkit import glass
         rail = ui_kit.NavRailList()
         rail.setItemDelegate(ui_kit.NavRailDelegate(rail))
         rail.setFrameShape(rail.Shape.NoFrame)
@@ -761,8 +761,8 @@ class GlassNavPillTests(unittest.TestCase):
 
 class GlassAddBoxStyleTests(unittest.TestCase):
     def test_add_box_is_glass_or_solid_and_cards_use_tonal_surfaces(self):
-        import glass
-        from core import presets
+        from ui.toolkit import glass
+        from core.theme import presets
         pal = presets.PRESETS["obsidian"]["palette"]
         try:
             glass.set_reduce_transparency(False)
@@ -781,8 +781,8 @@ class GlassFloorAndOverlayStyleTests(unittest.TestCase):
     def test_floor_keeps_dialog_glass_opaque_enough(self):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QImage, QPainter
-        import glass
-        from core import presets
+        from ui.toolkit import glass
+        from core.theme import presets
         pal = presets.PRESETS["expressive"]["palette"]
         glass.set_strength("bold")
         def alpha_over_black(floor):
@@ -795,8 +795,8 @@ class GlassFloorAndOverlayStyleTests(unittest.TestCase):
         self.assertGreater(alpha_over_black(0.9), alpha_over_black(0.0) + 40)
 
     def test_toasts_and_menus_get_glass_styles(self):
-        import glass
-        from core import presets
+        from ui.toolkit import glass
+        from core.theme import presets
         css = glass.glass_qss(presets.PRESETS["obsidian"]["palette"], True)
         self.assertIn('QFrame[toast="true"]', css)
         self.assertIn("QMenu", css)

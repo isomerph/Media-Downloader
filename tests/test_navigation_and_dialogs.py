@@ -15,7 +15,6 @@ from main_patch import main_patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "ui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
@@ -25,12 +24,12 @@ from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMenu, QMessageBox, QWidget
 
-import kit as motion
-import kit as surfaces
-import kit as theme
-import kit as ui_kit
-from kit import ButtonEffects
-from kit import NavItemDelegate, NavRailDelegate, NavRailList
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as surfaces
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
+from ui.toolkit.kit import ButtonEffects
+from ui.toolkit.kit import NavItemDelegate, NavRailDelegate, NavRailList
 
 app = None
 _window = None
@@ -59,13 +58,13 @@ def setUpModule():
     ButtonEffects.install(app)
     surfaces.install_menu_style(app)
     _reduced()
-    import main
+    from ui import main
     _patchers = [
-        patch("lists_history.save_history", return_value=True),
+        patch("ui.queue_view.lists_history.save_history", return_value=True),
         main_patch("load_settings", return_value={}),
         main_patch("save_settings", return_value=True),
         main_patch("backup_config", return_value=None),
-        patch("core.queue_manager.save_queue_state", return_value=True),
+        patch("core.downloads.queue_manager.save_queue_state", return_value=True),
         patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
     ]
     for p in _patchers:
@@ -656,7 +655,7 @@ class ReducedMotionTests(unittest.TestCase):
 class FirstRunWizardTests(unittest.TestCase):
     def test_setup_check_rows(self):
         import tempfile
-        from dialogs import setup_check_lines
+        from ui.dialogs.dialogs import setup_check_lines
         rows = setup_check_lines(tempfile.gettempdir(), "/usr/bin/ffmpeg")
         self.assertEqual([r[0] for r in rows], ["ok", "ok"])
         rows = setup_check_lines(os.path.join(tempfile.gettempdir(), "new", "sub"), None)
@@ -665,7 +664,7 @@ class FirstRunWizardTests(unittest.TestCase):
         self.assertEqual(setup_check_lines("", "x")[0][0], "warn")
 
     def test_wizard_has_tour_page_with_check(self):
-        from dialogs import FirstRunWizard
+        from ui.dialogs.dialogs import FirstRunWizard
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual(w.pages.count(), w.TOTAL_STEPS)

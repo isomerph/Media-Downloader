@@ -70,23 +70,23 @@ if BIN_DIR.is_dir():
 # see it. Without the plyer entry, desktop notifications silently fail
 # in the built exe.
 hiddenimports = [
-    "libtorrent",          # BitTorrent engine (core/torrent.py imports it inside a try, so it is not found by analysis)
-    "core.torrent",
+    "libtorrent",          # BitTorrent engine (core/downloads/torrent.py imports it inside a try, so it is not found by analysis)
+    "core.downloads.torrent",
     # Split out of core/utils.py and loaded lazily by name (core.utils.__getattr__), so PyInstaller cannot see them.
-    "core.url_ops",
-    "core.filename_preview",
-    "core.error_display",
-    "core.error_actions",
-    "core.command_search",
-    "core.link_router",
+    "core.net.url_ops",
+    "core.downloads.filename_preview",
+    "core.history.error_display",
+    "core.history.error_actions",
+    "core.history.command_search",
+    "core.net.link_router",
     "core.formatting",
-    "core.format_selection",
-    "core.app_update",
-    "core.error_classify",
-    "core.content_category",
-    "core.extractor_info",
-    "core.cookie_files",
-    "core.netpolicy",
+    "core.downloads.format_selection",
+    "core.system.app_update",
+    "core.history.error_classify",
+    "core.processing.content_category",
+    "core.history.extractor_info",
+    "core.net.cookie_files",
+    "core.net.netpolicy",
     "mutagen",
     "mutagen.mp4",
     "mutagen.id3",
@@ -105,7 +105,7 @@ else:
 # --- Analysis (shared by both executables) ------------------------------
 a = Analysis(
     [str(SRC / "ui" / "main.py")],
-    pathex=[str(SRC), str(SRC / "ui")],
+    pathex=[str(SRC)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

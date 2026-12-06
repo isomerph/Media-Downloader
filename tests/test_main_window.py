@@ -10,7 +10,7 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -23,11 +23,11 @@ import unittest
 from unittest.mock import patch
 from main_patch import main_patch
 from PySide6.QtWidgets import QApplication
-import kit as theme
-import kit as ui_kit
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 from unittest.mock import MagicMock
-import kit as motion
-from core import media as ro
+from ui.toolkit import kit as motion
+from core.processing import media as ro
 
 app = None
 
@@ -64,7 +64,7 @@ class LinkAndFileHandlerTests(unittest.TestCase):
     CMD = '"C:\\Apps\\MediaDownloaderUltra.exe" "%1"'
 
     def test_register_claims_every_free_type_and_lists_the_app_in_default_apps(self):
-        from core import associations as a
+        from core.system import associations as a
         reg = FakeRegistry()
         result = a.register(reg, self.CMD)
         self.assertEqual(result, {"magnet": True, "mdu": True, "torrent": True})
@@ -76,7 +76,7 @@ class LinkAndFileHandlerTests(unittest.TestCase):
         self.assertEqual(reg.get(a.REGISTERED_APPS, a.APP_KEY), a.CAPABILITIES)
 
     def test_another_programs_choice_is_not_overwritten(self):
-        from core import associations as a
+        from core.system import associations as a
         reg = FakeRegistry({r"Software\Classes\magnet\shell\open\command": {"": '"C:\\Other\\client.exe" "%1"'},
                             r"Software\Classes\.torrent": {"": "OtherClient.torrent"}})
         result = a.register(reg, self.CMD)
@@ -87,7 +87,7 @@ class LinkAndFileHandlerTests(unittest.TestCase):
         self.assertEqual(reg.get(a.CAPABILITIES + r"\UrlAssociations", "magnet"), a.PROG_URL)
 
     def test_register_is_repeatable_and_unregister_removes_only_what_it_added(self):
-        from core import associations as a
+        from core.system import associations as a
         reg = FakeRegistry({r"Software\Classes\magnet\shell\open\command": {"": '"C:\\Other\\client.exe" "%1"'}})
         a.register(reg, self.CMD)
         a.register(reg, self.CMD)
@@ -98,13 +98,13 @@ class LinkAndFileHandlerTests(unittest.TestCase):
         self.assertFalse([k for k in reg.keys if a.APP_KEY in k], reg.keys)
 
     def test_the_command_quotes_paths_with_spaces(self):
-        from core import associations as a
+        from core.system import associations as a
         command = a.open_command(Path("C:/My Apps/media downloader/src/ui/main.py"))
         self.assertTrue(command.endswith('main.py" "%1"'), command)
         self.assertEqual(command.count('"'), 6)            # interpreter, script, %1
 
     def test_default_apps_link_names_the_app(self):
-        from core import associations as a
+        from core.system import associations as a
         self.assertIn("registeredAppUser=" + a.APP_KEY, a.default_apps_uri())
 
 
@@ -113,7 +113,7 @@ class SecondLaunchTests(unittest.TestCase):
         """A real second process, as when a magnet link is clicked while the app is open."""
         import subprocess
         import time
-        import instance
+        from ui.system import instance
         name = instance.socket_name(tempfile.mkdtemp())
         server = instance.InstanceServer(name)
         self.addCleanup(server.close)
@@ -121,10 +121,10 @@ class SecondLaunchTests(unittest.TestCase):
         got = []
         server.received.connect(got.append)
         src = Path(__file__).resolve().parents[1] / "src"
-        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/ui']\n"
+        code = ("import sys; sys.path[:0] = [sys.argv[1]]\n"
                 "from PySide6.QtCore import QCoreApplication\n"
                 "app = QCoreApplication([])\n"
-                "import instance\n"
+                "from ui.system import instance\n"
                 "print(instance.send_to_running(sys.argv[2], ['magnet:?xt=urn:btih:abc']))\n")
         proc = subprocess.Popen([sys.executable, "-c", code, str(src), name], stdout=subprocess.PIPE, text=True)
         end = time.monotonic() + 30
@@ -139,13 +139,13 @@ class SecondLaunchTests(unittest.TestCase):
         """The lock is taken before the listener exists: the second launch must retry, not give up and lose the link."""
         import subprocess
         import time
-        import instance
+        from ui.system import instance
         name = instance.socket_name(tempfile.mkdtemp())
         src = Path(__file__).resolve().parents[1] / "src"
-        code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/ui']\n"
+        code = ("import sys; sys.path[:0] = [sys.argv[1]]\n"
                 "from PySide6.QtCore import QCoreApplication\n"
                 "app = QCoreApplication([])\n"
-                "import instance\n"
+                "from ui.system import instance\n"
                 "print(instance.send_to_running(sys.argv[2], ['magnet:?xt=urn:btih:late'], timeout_ms=300, attempts=40, pause_ms=100))\n")
         proc = subprocess.Popen([sys.executable, "-c", code, str(src), name], stdout=subprocess.PIPE, text=True)
         start, server, got = time.monotonic(), None, []
@@ -163,7 +163,7 @@ class SecondLaunchTests(unittest.TestCase):
 
     def test_a_connection_that_goes_quiet_is_closed_and_split_messages_still_work(self):
         import time
-        import instance
+        from ui.system import instance
         from PySide6.QtNetwork import QLocalSocket
         name = instance.socket_name(tempfile.mkdtemp())
         server = instance.InstanceServer(name, idle_ms=300)
@@ -191,11 +191,11 @@ class SecondLaunchTests(unittest.TestCase):
         self.assertEqual(got, [["magnet:?xt=urn:btih:split"]])
 
     def test_nothing_is_listening_means_the_launch_carries_on(self):
-        import instance
+        from ui.system import instance
         self.assertFalse(instance.send_to_running(instance.socket_name(tempfile.mkdtemp()), ["x"], timeout_ms=200))
 
     def test_different_data_folders_use_different_sockets(self):
-        import instance
+        from ui.system import instance
         self.assertNotEqual(instance.socket_name("a"), instance.socket_name("b"))
 
 
@@ -205,7 +205,7 @@ class ApiHonoursUrlRulesTests(unittest.TestCase):
     def make_backend(self, allowed):
         from unittest.mock import MagicMock
 
-        from tools import WindowBackend
+        from ui.system.tools import WindowBackend
         window = MagicMock()
         window._url_allowed.side_effect = lambda url: url in allowed
         window.options_panel.current_settings_dict.return_value = {}
@@ -213,7 +213,7 @@ class ApiHonoursUrlRulesTests(unittest.TestCase):
         return WindowBackend(window), window
 
     def test_a_blocked_address_is_refused(self):
-        from core.integration import ApiError
+        from core.system.integration import ApiError
         backend, _window = self.make_backend(allowed=set())
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ApiError) as caught:
@@ -224,8 +224,8 @@ class ApiHonoursUrlRulesTests(unittest.TestCase):
         backend, window = self.make_backend(allowed={"https://ok.test/a.mp4"})
         queued = []
         with tempfile.TemporaryDirectory() as tmp, \
-             patch("core.queue_manager.build_download_job", side_effect=lambda panel, target, base, retry, url, src: queued.append(url) or unittest.mock.MagicMock(enqueue_with=lambda m, auto_start: "id-" + url)), \
-             patch("core.queue_manager.apply_api_extras"):
+             patch("core.downloads.queue_manager.build_download_job", side_effect=lambda panel, target, base, retry, url, src: queued.append(url) or unittest.mock.MagicMock(enqueue_with=lambda m, auto_start: "id-" + url)), \
+             patch("core.downloads.queue_manager.apply_api_extras"):
             ids = backend.add_urls(["https://ok.test/a.mp4", "https://blocked.test/b.mp4"], tmp)
         self.assertEqual(queued, ["https://ok.test/a.mp4"])
         self.assertEqual(ids, ["id-https://ok.test/a.mp4"])
@@ -236,17 +236,17 @@ class MainWindowLayoutTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
         ]
         for p in cls.patchers:
             p.start()
@@ -303,17 +303,17 @@ class MainWindowBaseFolderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -343,8 +343,8 @@ class MainWindowBaseFolderTests(unittest.TestCase):
             handler.assert_called_once_with(["https://example.com/v"])
 
     def test_links_and_files_row_shows_which_types_belong_to_this_app(self):
-        with patch("core.associations.supported", return_value=True), \
-                patch("core.associations.status", return_value={"magnet": True, "mdu": False, "torrent": True}):
+        with patch("core.system.associations.supported", return_value=True), \
+                patch("core.system.associations.status", return_value={"magnet": True, "mdu": False, "torrent": True}):
             self.win._refresh_associations()
         text = self.win.assoc_status_label.text()
         self.assertIn("\u2713 Magnet links", text)
@@ -401,8 +401,8 @@ class MainWindowBaseFolderTests(unittest.TestCase):
 
 class TorrentActivityTests(unittest.TestCase):
     def _window(self):
-        import main
-        for p in (patch("lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
+        from ui import main
+        for p in (patch("ui.queue_view.lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
                   main_patch("save_settings", return_value=True), main_patch("backup_config", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
@@ -433,13 +433,13 @@ class ShutdownMarkerTests(unittest.TestCase):
     def _close(self, saved):
         from PySide6.QtGui import QCloseEvent
         from PySide6.QtWidgets import QMessageBox
-        import main
+        from ui import main
         patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=saved),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=saved),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in patchers:
@@ -463,17 +463,17 @@ class SettingsImportWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -498,7 +498,7 @@ class SettingsImportWindowTests(unittest.TestCase):
         site = values.pop("save_site_profiles", True)
         stack = [patch(f"core.base.{name}", return_value=v) for name, v in values.items()]
         stack.append(patch("core.base.save_site_profiles", return_value=site))
-        stack.append(patch("main_exports.save_download_profiles",
+        stack.append(patch("ui.window.main_exports.save_download_profiles",
                            return_value=values["save_download_profiles"]))
         stack.append(patch.object(self.win, "_apply_window_level_settings"))
         for p in stack:
@@ -554,17 +554,17 @@ class MainWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -659,18 +659,18 @@ class MainWindowBatch8Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.main = main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -685,7 +685,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
         cls.win.close()
 
     def test_import_reactivates_raw_options_and_ui_level(self):
-        from core import media as raw_options
+        from core.processing import media as raw_options
         win = self.win
         settings = win._current_settings_dict()
         settings["raw_ydl_options"] = "--no-mtime"
@@ -760,7 +760,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
 
 class MainWindowLinkTests(unittest.TestCase):
     def test_skip_removes_line(self):
-        src = Path(__import__("main_fallbacks").__file__).read_text(encoding="utf-8")
+        src = Path(__import__("ui.window.main_fallbacks", fromlist=["x"]).__file__).read_text(encoding="utf-8")
         self.assertIn("if line.strip() not in to_skip", src)
 
 
@@ -768,18 +768,18 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import kit as surfaces
-        from kit import ButtonEffects
+        from ui.toolkit import kit as surfaces
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
-        import main
+        from ui import main
         cls.saved = []
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", side_effect=lambda s: cls.saved.append(s) or True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for pt in cls.patchers:
@@ -802,7 +802,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         ids = [c.id for c in cmds]
         self.assertEqual(len(ids), len(set(ids)))
         for needed in ("go.download", "go.queue", "go.history", "go.tools", "go.settings",
-                       "level.simple", "level.advanced", "kit.toggle", "raw.options", "shortcuts"):
+                       "level.simple", "level.advanced", "ui.toolkit.kit.toggle", "raw.options", "shortcuts"):
             self.assertIn(needed, ids)
         self.assertTrue(all(c.run for c in cmds))
 
@@ -829,7 +829,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
             run.assert_called_once()
 
     def test_raw_options_saved_and_applied(self):
-        from panels import RawOptionsDialog
+        from ui.pages.panels import RawOptionsDialog
         with patch.object(RawOptionsDialog, "exec", lambda self: (self.editor.setPlainText("--limit-rate 3M"), 1)[1]):
             self.win._open_raw_options()
         self.assertEqual(self.win.settings["raw_ydl_options"], "--limit-rate 3M")
@@ -837,7 +837,7 @@ class PaletteAndRawOptionWindowTests(unittest.TestCase):
         self.assertEqual(built["ratelimit"], 3 * 1024 * 1024)
 
     def test_raw_options_cancel_changes_nothing(self):
-        from panels import RawOptionsDialog
+        from ui.pages.panels import RawOptionsDialog
         before = self.win.settings.get("raw_ydl_options", "")
         with patch.object(RawOptionsDialog, "exec", lambda self: (self.editor.setPlainText("--limit-rate 9M"), 0)[1]):
             self.win._open_raw_options()
@@ -994,7 +994,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             self.assertTrue(getattr(panel, name).toolTip(), name)
 
     def test_density_setting_shrinks_padding_and_persists(self):
-        import kit as theme
+        from ui.toolkit import kit as theme
         from core.base import validate_settings
         qss = "QPushButton {\n    padding: 10px 20px;\n    padding-right: 28px;\n}\nQLabel { padding: 0 0 8px 0; }\n"
         self.assertEqual(theme.apply_density(qss, "comfortable"), qss)
@@ -1084,7 +1084,7 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         fake = MagicMock()
         fake.exec.return_value = True
         fake.rules.return_value = [{"name": "r", "enabled": True}]
-        with patch("dialogs.PostRulesDialog", return_value=fake), \
+        with patch("ui.dialogs.dialogs.PostRulesDialog", return_value=fake), \
                 patch.object(win, "_save_settings_now") as save:
             win._open_post_rules()
         self.assertEqual(win.settings["post_download_rules"], [{"name": "r", "enabled": True}])
@@ -1196,14 +1196,14 @@ class SafetySettingsMirrorTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import main
+        from ui import main
         from PySide6.QtWidgets import QMessageBox
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:

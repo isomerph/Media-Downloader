@@ -14,12 +14,17 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from core import archives, associations, base, integration, services, utils
-from core.integration import ApiServer, ApiService, _Handler
+from core.processing import archives
+from core.system import associations
+from core import base
+from core.system import integration
+from core.downloads import services
+from core import utils
+from core.system.integration import ApiServer, ApiService, _Handler
 from test_default_manager import FakeRegistry
 from test_integration import FakeBackend
 
@@ -233,7 +238,7 @@ class ServiceFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "h.csv"
             path.write_text("title,url\n" + "".join(f"t{i},http://x/{i}\n" for i in range(50)), encoding="utf-8")
-            with patch("core.library.MAX_IMPORT_ENTRIES", 7):
+            with patch("core.history.library.MAX_IMPORT_ENTRIES", 7):
                 self.assertEqual(len(services.read_history_file(str(path))), 7)
 
     def test_bug5_options_adapter_works_without_a_widget(self):
@@ -273,7 +278,7 @@ class DialogFixTests(unittest.TestCase):
         __import__("_testkit")                      # offscreen Qt and import paths
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
-        import dialogs
+        from ui.dialogs import dialogs
         cls.dialogs = dialogs
 
     def _drop(self, dialog):
@@ -299,7 +304,7 @@ class DialogFixTests(unittest.TestCase):
         def fake_run(fn, *args, **kwargs):
             seen.append(kwargs)
 
-        with tempfile.TemporaryDirectory() as tmp, patch("dialogs_deps_sites.run_in_background", fake_run):
+        with tempfile.TemporaryDirectory() as tmp, patch("ui.dialogs.dialogs_deps_sites.run_in_background", fake_run):
             dialog = self.dialogs.DependencyDialog(tmp)
             self.assertIn("on_error", seen[-1])
             self.assertFalse(dialog.recheck_btn.isEnabled())
@@ -312,7 +317,7 @@ class DialogFixTests(unittest.TestCase):
 
     def test_item8_a_finished_worker_does_not_touch_a_closed_dialog(self):
         seen = []
-        with patch("dialogs_urls.run_in_background", lambda fn, *a, **k: seen.append(k)):
+        with patch("ui.dialogs.dialogs_urls.run_in_background", lambda fn, *a, **k: seen.append(k)):
             dialog = self.dialogs.URLPreviewDialog(["http://example.invalid/a"])
         self.assertIn("on_error", seen[-1])               # item 13
         self._drop(dialog)
@@ -339,14 +344,14 @@ class DialogFixTests(unittest.TestCase):
 
 class SecondRoundTests(unittest.TestCase):
     def test_g1_query_keys_that_only_start_like_tracking_ones_are_kept(self):
-        from core.guards import normalize_url
+        from core.downloads.guards import normalize_url
         self.assertNotEqual(normalize_url("http://x/y?size=1"), normalize_url("http://x/y?size=2"))
         self.assertNotEqual(normalize_url("http://x/y?sid=1"), normalize_url("http://x/y?sid=2"))
         self.assertEqual(normalize_url("http://x/y?utm_source=a&id=1"), normalize_url("http://x/y?id=1"))
 
     def test_u1_a_bad_port_is_not_an_exception(self):
-        from core.guards import normalize_url
-        from core.queue_manager import QueueManager
+        from core.downloads.guards import normalize_url
+        from core.downloads.queue_manager import QueueManager
         from core.base import SynchronousScheduler
         self.assertEqual(normalize_url("http://h:99999/x"), "http://h:99999/x")
         manager = QueueManager(scheduler=SynchronousScheduler())
@@ -356,14 +361,14 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(utils.classify_url("http://[::1/x"), utils.MEDIA)
 
     def test_t3_base32_and_hex_magnets_are_the_same_download(self):
-        from core.guards import normalize_url
+        from core.downloads.guards import normalize_url
         import base64
         raw = bytes(range(20))
         self.assertEqual(normalize_url("magnet:?xt=urn:btih:" + raw.hex()),
                          normalize_url("magnet:?xt=urn:btih:" + base64.b32encode(raw).decode()))
 
     def test_m1_utf16_metalink_cannot_smuggle_an_entity_past_the_check(self):
-        from core import metalink
+        from core.net import metalink
         xml = ('<?xml version="1.0"?><!DOCTYPE metalink [<!ENTITY a "AAAA">]>'
                '<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="&a;.bin"><url>http://x/a</url></file></metalink>')
         for data in (xml.encode("utf-8"), xml.encode("utf-16")):
@@ -373,7 +378,7 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(metalink.parse_metalink(b"\xef\xbb\xbf" + plain)[0].name, "a.bin")
 
     def test_f7_ftp_never_replaces_a_finished_file_when_overwrite_is_off(self):
-        from core.ftp import FtpDownloader
+        from core.net.ftp import FtpDownloader
 
         class Fake:
             def size(self, path):
@@ -395,10 +400,10 @@ class SecondRoundTests(unittest.TestCase):
             self.assertEqual((folder / "a.bin").read_bytes(), b"KEEP!")
             self.assertNotEqual(result.path.name, "a.bin")
             self.assertEqual(result.path.read_bytes(), b"NEWNW")
-        self.assertFalse(__import__("core.ftp", fromlist=["x"]).is_ftp_url("http://[::1/x"))
+        self.assertFalse(__import__("core.net.ftp", fromlist=["x"]).is_ftp_url("http://[::1/x"))
 
     def test_q1_a_running_direct_downloads_part_file_is_not_an_orphan(self):
-        from core.queue_manager import QueueManager
+        from core.downloads.queue_manager import QueueManager
 
         class Fake:
             pass
@@ -415,7 +420,7 @@ class SecondRoundTests(unittest.TestCase):
             self.assertEqual(names, ["stranger.zip.part"])
 
     def test_lg1_saved_logins_file_is_owner_only_from_the_start(self):
-        from core import logins
+        from core.net import logins
         if os.name == "nt":
             self.skipTest("permission bits are not meaningful on Windows")
         with tempfile.TemporaryDirectory() as tmp:
@@ -428,11 +433,11 @@ class SecondRoundTests(unittest.TestCase):
             self.assertEqual(logins.load_logins(path)[0]["password"], "p")
 
     def test_t6_a_lone_ipv6_address_is_a_block_list_entry(self):
-        from core.torrent import parse_ip_filter
+        from core.downloads.torrent import parse_ip_filter
         self.assertEqual(parse_ip_filter("::1\n10.0.0.1"), [("::1", "::1"), ("10.0.0.1", "10.0.0.1")])
 
     def test_s1_more_launchers_count_as_risky(self):
-        from core.scanner import should_scan
+        from core.processing.scanner import should_scan
         for name in ("a.url", "a.sh", "a.py", "a.msp"):
             self.assertTrue(should_scan({"mode": "Risky files"}, name), name)
         self.assertFalse(should_scan({"mode": "Risky files"}, "a.mp4"))
@@ -440,7 +445,7 @@ class SecondRoundTests(unittest.TestCase):
 
 class MediaOptionTests(unittest.TestCase):
     def test_abbreviated_and_exec_flags_are_denied(self):
-        from core import media
+        from core.processing import media
         for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x", "--netrc-location /x",
                      "--downloader x", "--external-downloader x", "--write-pages", "--cache-dir /tmp"):
             result = media.parse(flag)
@@ -448,14 +453,14 @@ class MediaOptionTests(unittest.TestCase):
             self.assertFalse(result.options, flag)
 
     def test_normal_flags_still_pass(self):
-        from core import media
+        from core.processing import media
         result = media.parse("--merge-output-format mkv --embed-metadata")
         self.assertFalse(result.errors)
         self.assertEqual(result.options["merge_output_format"], "mkv")
 
     def test_site_in_a_file_name_is_not_expanded_twice(self):
         import sys, tempfile
-        from core import media
+        from core.processing import media
         out = Path(tempfile.mkdtemp()) / "out.txt"
         target = out.parent / "x{site}y.txt"
         target.write_text("")
@@ -467,20 +472,20 @@ class MediaOptionTests(unittest.TestCase):
 
 class LastRoundTests(unittest.TestCase):
     def test_hotkey_callback_error_does_not_escape(self):
-        from hotkey import GlobalHotkey, WM_HOTKEY
+        from ui.system.hotkey import GlobalHotkey, WM_HOTKEY
         def boom():
             raise RuntimeError("x")
         key = GlobalHotkey(boom, api=object())
-        with self.assertLogs("hotkey", level="ERROR"):
+        with self.assertLogs("ui.system.hotkey", level="ERROR"):
             self.assertTrue(key.handle_message(WM_HOTKEY, key.HOTKEY_ID))
 
     def test_logins_dialog_survives_an_unwritable_file(self):
         import tempfile
         from unittest import mock
-        from logins import SiteLoginsDialog
+        from ui.dialogs.logins import SiteLoginsDialog
         blocker = Path(tempfile.mkdtemp()) / "file"
         blocker.write_text("x")
-        dialog = SiteLoginsDialog(path=blocker / "logins.json")      # its parent is a file, so saving fails
+        dialog = SiteLoginsDialog(path=blocker / "ui.dialogs.logins.json")      # its parent is a file, so saving fails
         dialog.host_edit.setText("a.example.com")
         dialog.user_edit.setText("u")
         with mock.patch("PySide6.QtWidgets.QMessageBox.warning") as warned:
@@ -489,7 +494,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_imported_history_is_never_offered_for_deletion(self):
         import tempfile
-        from core import services
+        from core.downloads import services
         victim = Path(tempfile.mkdtemp()) / "keep.pdf"
         victim.write_bytes(b"x" * 100)
         base = {"title": "t", "status": "Completed", "date": "2020-01-01 10:00:00", "file_path": str(victim)}
@@ -498,7 +503,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_cleanup_ignores_files_outside_the_saved_folder(self):
         import tempfile
-        from core import services
+        from core.downloads import services
         root = Path(tempfile.mkdtemp())
         (root / "dl").mkdir()
         inside, outside = root / "dl" / "a.mp4", root / "other.pdf"
@@ -511,7 +516,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_duplicate_finder_compares_content_not_names_or_sizes(self):
         import os, tempfile
-        from core import services
+        from core.downloads import services
         root = Path(tempfile.mkdtemp())
         same = os.urandom(3 * 1024 * 1024)
         tweaked = bytearray(same)
@@ -555,7 +560,7 @@ class LastRoundTests(unittest.TestCase):
 
     def test_serve_and_desktop_share_one_lock(self):
         import tempfile
-        from core.integration import acquire_process_lock
+        from core.system.integration import acquire_process_lock
         path = Path(tempfile.mkdtemp()) / "mdu_serve.lock"
         first = acquire_process_lock(path)
         self.assertIsNotNone(first)
@@ -596,7 +601,7 @@ class RedirectToInternalTests(unittest.TestCase):
         import urllib.error
         import urllib.request
         from unittest.mock import patch
-        from core import netpolicy
+        from core.net import netpolicy
         handler = netpolicy._SameHostCredentialsRedirect()
         req = urllib.request.Request("http://example.test/a")
         with patch.object(netpolicy, "_host_is_internal", side_effect=lambda h: h == "127.0.0.1"):
@@ -605,7 +610,7 @@ class RedirectToInternalTests(unittest.TestCase):
             handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.test/file")
 
     def test_internal_checks(self):
-        from core import netpolicy
+        from core.net import netpolicy
         self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))
         self.assertTrue(netpolicy._host_is_internal("169.254.169.254"))
         self.assertFalse(netpolicy._host_is_internal("8.8.8.8"))
@@ -639,7 +644,7 @@ class UpdateUnpackCapTests(unittest.TestCase):
                 return Resp(data)
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(utils, "build_proxy_opener", return_value=Opener()), \
-                patch("core.app_update._MAX_UPDATE_UNPACKED_BYTES", 10):
+                patch("core.system.app_update._MAX_UPDATE_UNPACKED_BYTES", 10):
             ok, message = utils.download_and_apply_app_update(
                 "https://github.com/o/r/releases/download/v1/a.zip", tmp,
                 expected_sha256=hashlib.sha256(data).hexdigest())
@@ -651,11 +656,12 @@ class UpdateUnpackCapTests(unittest.TestCase):
 class FtpProbeProxyTests(unittest.TestCase):
     def test_ftp_probe_is_skipped_when_a_proxy_is_set(self):
         from unittest.mock import patch
-        from core import link_router, netpolicy
+        from core.net import link_router
+        from core.net import netpolicy
         before = netpolicy.default_proxy()
         netpolicy.set_default_proxy("http://127.0.0.1:9")
         self.addCleanup(netpolicy.set_default_proxy, before)
-        with patch("core.ftp.FtpDownloader") as ftp:
+        with patch("core.net.ftp.FtpDownloader") as ftp:
             self.assertIsNone(link_router._ftp_size("ftp://example.com/a.bin"))
         ftp.assert_not_called()
 

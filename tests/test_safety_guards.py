@@ -70,7 +70,7 @@ class SourceGuardTests(unittest.TestCase):
         self.assertEqual(bad, [], "str.isdigit() accepts characters int() rejects; add .isascii() or use ascii_digits()")
 
     # Static QMessageBox.question/warning/information/critical calls whose text is built at run time render it as
-    # rich text. New code should use ui/lists._confirm_plain or a QMessageBox with setTextFormat(Qt.PlainText).
+    # rich text. New code should use ui/queue_view/lists._confirm_plain or a QMessageBox with setTextFormat(Qt.PlainText).
     # This number may only go down; lower it when call sites are converted.
     DYNAMIC_STATIC_MESSAGE_BOXES = 187
 

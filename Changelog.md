@@ -79,7 +79,7 @@ loosely: practical releases use date-based versions in the pattern
 - 🔒 Redirects on link checks stay on the same host, so credentials are not forwarded elsewhere.
 - 🛠️ Link checks now use the configured proxy, and direct file links are checked by a lightweight probe, which fixes a freeze when adding some file links.
 - 🛠️ Declining the completion action now actually turns it off; the "checking" counter no longer drifts when tabs are removed or finish late.
-- 🛠️ Site Grabber: `core/grabber.py` and `ui/grabber.py` had been swapped; restored so the grabber tests and imports work.
+- 🛠️ Site Grabber: `core/net/grabber.py` and `ui/dialogs/grabber.py` had been swapped; restored so the grabber tests and imports work.
 - 🛠️ Version parsing of numeric prereleases, filenames with reserved names plus extensions, URL range patterns with no parts, a malformed pending-update marker, and non-numeric `vbr`/height format values no longer crash.
 - 🛠️ Skip-list removal also matches links embedded in a line; toast messages render as plain text; the folder integrity dialog stops its scan on Esc.
 
@@ -117,7 +117,7 @@ loosely: practical releases use date-based versions in the pattern
 - Days in a rule that cannot be understood are rejected in the dialog; in a settings file they drop that rule rather than running it every day.
 
 ### Code structure (no behaviour change)
-- 🧩 The large UI files are split into smaller modules, each behind a facade that keeps the old import names: `ui/main.py` (eight `main_win_*` mixins), `ui/main_parts.py` (ten `main_*` mixins), `ui/dialogs.py`, `ui/dialogs_basic.py` (seven `dialogs_*` modules), `ui/lists.py`, `ui/lists_queue.py`, plus `core/utils.py` and `core/media.py`. `ui/kit_input.py` holds the widgets that do not depend on the theme.
+- 🧩 The large UI files are split into smaller modules, each behind a facade that keeps the old import names: `ui/main.py` (eight `main_win_*` mixins), `ui/window/main_parts.py` (ten `main_*` mixins), `ui/dialogs/dialogs.py`, `ui/dialogs/dialogs_basic.py` (seven `dialogs_*` modules), `ui/queue_view/lists.py`, `ui/queue_view/lists_queue.py`, plus `core/utils.py` and `core/processing/media.py`. `ui/toolkit/kit_input.py` holds the widgets that do not depend on the theme.
 - 🧱 Logic with no GUI in it moved from the UI into core: system dark-mode detection, thumbnail download, `mdu://` link parsing, safe cloning of history options, dependency and setup status text, and playlist entry checks.
 - 🧪 `tests/main_patch.py` patches a name in every main-window module; `tests/test_core_extracted.py` covers the moved logic without Qt.
 
@@ -193,14 +193,14 @@ loosely: practical releases use date-based versions in the pattern
 - Not changed: the window keeps the native title bar. A custom frameless bar would lose Windows snap layouts and the Mica title bar already coloured to match.
 
 ### Redesign part 1 and 2: colour presets and glass
-- ✨ Six colour presets (Obsidian + Indigo, Graphite + Teal, Midnight + Cyan, Warm Stone, Material 3 Expressive, Porcelain light) in `core/presets.py`; choose one under Appearance > Colour > Preset. A preset replaces the dark or light theme it was made for.
-- ✨ Glass surfaces (`ui/glass.py`): translucent rail and top bar with a hairline highlight border; strength Subtle / Balanced / Bold (Bold by default) and a "Reduce transparency" switch, which also turns on in Windows high contrast. The real blur still comes from the Mica/Acrylic window material, so it only shows on Windows 11.
+- ✨ Six colour presets (Obsidian + Indigo, Graphite + Teal, Midnight + Cyan, Warm Stone, Material 3 Expressive, Porcelain light) in `core/theme/presets.py`; choose one under Appearance > Colour > Preset. A preset replaces the dark or light theme it was made for.
+- ✨ Glass surfaces (`ui/toolkit/glass.py`): translucent rail and top bar with a hairline highlight border; strength Subtle / Balanced / Bold (Bold by default) and a "Reduce transparency" switch, which also turns on in Windows high contrast. The real blur still comes from the Mica/Acrylic window material, so it only shows on Windows 11.
 - 🧪 Tests for presets, the new settings and glass painting. Not yet seen on Windows.
 
 ### Duplicates, site rules, disk guard and scan badge (all download types)
-- ✨ Duplicate detection (`core/guards.py`): a link already in the queue, in history, or whose file exists is skipped. Window setting "When a link is already known" (skip and tell me / skip silently / download again). API: a repeat is rejected unless `allow_duplicates: true`; CLI: `--allow-duplicates`. Torrents are matched by info hash and reported as already added.
+- ✨ Duplicate detection (`core/downloads/guards.py`): a link already in the queue, in history, or whose file exists is skipped. Window setting "When a link is already known" (skip and tell me / skip silently / download again). API: a repeat is rejected unless `allow_duplicates: true`; CLI: `--allow-duplicates`. Torrents are matched by info hash and reported as already added.
 - ⚠️ Behaviour change: the CLI and headless service now skip repeats by default.
-- ✨ Site rules (File > Site rules, `core/siterules.py`): per site a folder, queue, priority, speed limit and scan override, applied to yt-dlp, plain files, FTP, Metalink and torrent links. A folder given on the command line wins.
+- ✨ Site rules (File > Site rules, `core/downloads/siterules.py`): per site a folder, queue, priority, speed limit and scan override, applied to yt-dlp, plain files, FTP, Metalink and torrent links. A folder given on the command line wins.
 - ✨ Free-disk guard: setting "Keep this much disk free" (500 MB by default, 0 turns it off). Queue items wait when they will not fit; torrents refuse a .torrent that cannot fit and pause or resume as space changes.
 - ✨ Finished torrents are virus-scanned like other downloads; the queue shows "Scanned, clean" and the torrent General tab shows the scan state.
 - 🧪 New tests for guards, site rules, duplicate API handling and the torrent behaviours.
@@ -220,7 +220,7 @@ loosely: practical releases use date-based versions in the pattern
 - 🛠️ Removed accidentally committed `.whl` files (they stay in git history).
 
 ### FTP/FTPS and Metalink
-- ✨ `ftp://` and `ftps://` (explicit TLS) file links download through the direct engine (`core/ftp.py`): anonymous or login from the address or Site logins, resume, speed limit, checksum, cancel. FTP folder addresses and SFTP are not supported. FTP cannot use a proxy, so a download with a proxy set fails with a clear message instead of bypassing it.
+- ✨ `ftp://` and `ftps://` (explicit TLS) file links download through the direct engine (`core/net/ftp.py`): anonymous or login from the address or Site logins, resume, speed limit, checksum, cancel. FTP folder addresses and SFTP are not supported. FTP cannot use a proxy, so a download with a proxy set fails with a clear message instead of bypassing it.
 - ✨ Metalink (`.meta4` and `.metalink` 3.0): a link expands into one download per file, with the best mirror first, the others as automatic fallbacks, the SHA-256 verified and the listed file name used. Works from the window, the API and the CLI. Other hash types (SHA-1, MD5) are not verified.
 - 📚 README: Python 3.11 to 3.13 (3.11 for yt-dlp, 3.13 for libtorrent).
 
@@ -355,7 +355,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ### 🧲 BitTorrent engine (stage 1 of 3)
 
-- ✅ `src/core/torrent.py`: a torrent client on libtorrent 2.1 with no Qt. Magnet links, .torrent files and links to them; per-file priorities (skip, low, normal, high, max); sequential download; trackers (add, remove, replace), peers (list, add, ban), web seeds; per-torrent speed, connection and upload-slot limits; seeding ratio and time limits (global or per torrent) with pause or remove on reaching them; queue limits (downloads, seeds, total, checking) and queue order; force start; recheck and re-announce; move data; labels; export .torrent and magnet; torrent creation (piece size, private flag, trackers, web seeds, comment); fast-resume so a restart carries on.
+- ✅ `src/core/downloads/torrent.py`: a torrent client on libtorrent 2.1 with no Qt. Magnet links, .torrent files and links to them; per-file priorities (skip, low, normal, high, max); sequential download; trackers (add, remove, replace), peers (list, add, ban), web seeds; per-torrent speed, connection and upload-slot limits; seeding ratio and time limits (global or per torrent) with pause or remove on reaching them; queue limits (downloads, seeds, total, checking) and queue order; force start; recheck and re-announce; move data; labels; export .torrent and magnet; torrent creation (piece size, private flag, trackers, web seeds, comment); fast-resume so a restart carries on.
 - ✅ About 75 settings in one table (download, connection, speed, BitTorrent, advanced) for the coming settings dialog: ports, UPnP/NAT-PMP, listen interface binding, proxy types, DHT/PEX/LSD, encryption, anonymous mode, TCP/uTP, alternative speed limits with a weekly window, IP filter file and ban list, disk and hashing threads, timeouts and more.
 - ✅ `tests/test_torrent_engine.py`: 19 tests, including a real transfer between two engines on this computer with a checksum comparison.
 - ⚠️ Needs the `libtorrent` package (added to `requirements.txt`, build spec updated). The app still starts without it. Not yet connected to the queue, API or window, and not yet run on Windows.
@@ -382,7 +382,7 @@ loosely: practical releases use date-based versions in the pattern
 
 - 🔄 `src/core` is now 6 modules (`base`, `utils`, `media`, `queue_manager`, `services`, `integration`) and `src/ui` is 8 (`kit`, `lists`, `dialogs`, `panels`, `tools`, `main`, `main_parts`, plus the entry point), each a few thousand lines with banner comments marking the old module boundaries. See the table in README.md.
 - 🔄 `main.py` (8,700 lines) is split into `main.py` and `main_parts.py` (a mixin class plus the update checker). Methods that tests patch by name stay in `main.py`.
-- 🔄 The MCP server now starts with `python src/core/integration.py mcp` (was `core/mcp_server.py`); update your MCP client config. The browser native host is unchanged (`main.py --native-host`).
+- 🔄 The MCP server now starts with `python src/core/system/integration.py mcp` (was `core/mcp_server.py`); update your MCP client config. The browser native host is unchanged (`main.py --native-host`).
 - 🐛 Two helpers that existed twice (`find_ffmpeg`, `format_count`) are now single definitions.
 - 🔄 Everything under `ui` now imports flat (`from tools import ...`), so no module can be loaded twice under two names.
 
@@ -407,8 +407,8 @@ loosely: practical releases use date-based versions in the pattern
 ### 🖥️ Headless core (no Qt)
 
 - ✨ The download core now runs with no Qt at all: `HeadlessCore` (queue manager, a single dispatcher thread, saved settings) and `SettingsPanel`, which answers the same questions as the options panel straight from the settings file.
-- ✨ `python src/core/integration.py serve [--port N]` runs the local API with no window (same token file, same routes). `python src/core/integration.py cli ...` is the same batch CLI as `--cli`.
-- 🔄 `main.py --cli/--url/--urls-file` now exits before PySide6 is imported, so a server or a scheduled task needs no display and no Qt install. Job building (`build_download_job`, `build_direct_job`) moved from `ui/tools.py` into `core/queue_manager.py`.
+- ✨ `python src/core/system/integration.py serve [--port N]` runs the local API with no window (same token file, same routes). `python src/core/system/integration.py cli ...` is the same batch CLI as `--cli`.
+- 🔄 `main.py --cli/--url/--urls-file` now exits before PySide6 is imported, so a server or a scheduled task needs no display and no Qt install. Job building (`build_download_job`, `build_direct_job`) moved from `ui/system/tools.py` into `core/downloads/queue_manager.py`.
 - ✨ The headless API server writes finished downloads to the history file. (The batch CLI still does not; it reports results on stderr and by exit code.)
 - 🧪 `tests/test_headless.py`: options built from settings match the window panel's for six settings sets; a file downloads end to end through the headless core; importing the core never loads Qt.
 
@@ -421,15 +421,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ### ⬇️ Direct files in the queue (engine stage 2)
 
-- ✨ Plain files (archives, installers, disk images, documents) now download through our own segmented engine as a normal queue item: progress, pause/resume, cancel, retry, history, speed limit and per-domain cap all work like any other download. New `core/direct_worker.py` has the same interface as the yt-dlp worker, so `QueueManager` starts either kind.
-- ✨ Link routing (`core/link_router.py`): a link goes to the direct engine only when its path ends in a known file extension and no yt-dlp site extractor claims it. Everything else still goes to yt-dlp. The CLI and the local API use this automatically.
+- ✨ Plain files (archives, installers, disk images, documents) now download through our own segmented engine as a normal queue item: progress, pause/resume, cancel, retry, history, speed limit and per-domain cap all work like any other download. New `core/downloads/direct_worker.py` has the same interface as the yt-dlp worker, so `QueueManager` starts either kind.
+- ✨ Link routing (`core/net/link_router.py`): a link goes to the direct engine only when its path ends in a known file extension and no yt-dlp site extractor claims it. Everything else still goes to yt-dlp. The CLI and the local API use this automatically.
 - ✨ Finished direct files are marked verified (SHA-256 when one was given, size always) so the media verifier is not run on archives.
 - 🔄 `ui/job_builder.py` gained `build_direct_job`; credentials-bearing headers (`Cookie`, `Authorization`) are never stored in the queue file for direct jobs.
 - 🧪 New `tests/test_direct_queue.py` (11 tests: routing, completion, checksum, cancel, pause/resume, errors).
 
 ### ⬇️ Direct-file download engine (stage 1)
 
-- **`core/direct_download.py`** (Qt-free): plain http(s) downloads with several connections and **work stealing** (an idle
+- **`core/downloads/direct_download.py`** (Qt-free): plain http(s) downloads with several connections and **work stealing** (an idle
   connection splits the largest remaining part, so every connection stays busy to the last byte), **crash-safe resume**
   (progress in `<file>.mdu`, reused only if the server still reports the same size and ETag/Last-Modified), automatic
   one-connection fallback when a server ignores Range, `429`/`503` back-off that lowers the connection count, retries with

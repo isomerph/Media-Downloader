@@ -6,7 +6,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from core import link_router, playlist_selection, services, system_theme, thumbnails  # noqa: E402
+from core.net import link_router
+from core.downloads import playlist_selection
+from core.downloads import services
+from core.theme import system_theme
+from core.net import thumbnails  # noqa: E402
 
 
 class CoreExtractedTests(unittest.TestCase):

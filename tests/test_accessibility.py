@@ -10,7 +10,7 @@ import _testkit  # noqa: E402
 _testkit.install_quiet_qt_handler()
 
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget  # noqa: E402
-import kit  # noqa: E402
+from ui.toolkit import kit  # noqa: E402
 
 app = None
 
@@ -66,15 +66,15 @@ class MainWindowAccessibilityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QMessageBox
-        import main
+        from ui import main
         kit.ButtonEffects.install(app)
         kit.install_menu_style(app)
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -95,7 +95,7 @@ class MainWindowAccessibilityTests(unittest.TestCase):
         self.assertEqual([describe(w) for w in left], [])
 
     def test_queues_dialog_controls_have_names(self):
-        import dialogs
+        from ui.dialogs import dialogs
         dlg = dialogs.QueuesDialog({"Default": {}}, self.win) if "parent" not in dialogs.QueuesDialog.__init__.__code__.co_varnames else dialogs.QueuesDialog({"Default": {}}, parent=self.win)
         left = kit.audit_accessibility(dlg)
         self.assertEqual([describe(w) for w in left], [])

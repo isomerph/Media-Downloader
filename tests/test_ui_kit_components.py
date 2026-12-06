@@ -24,17 +24,17 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QToolButton, QWidget
 
 import core.base
-import ui.kit
-from ui.kit import ChipGroup, ElevatedCard, FilterChip, Segmented, Skeleton, Switch, TextField, WavyProgress
+import ui.toolkit.kit
+from ui.toolkit.kit import ChipGroup, ElevatedCard, FilterChip, Segmented, Skeleton, Switch, TextField, WavyProgress
 
 _app = QApplication.instance() or QApplication([])
-_app.setStyleSheet(ui.kit.build_stylesheet("light"))
-ui.kit.set_theme("light")
+_app.setStyleSheet(ui.toolkit.kit.build_stylesheet("light"))
+ui.toolkit.kit.set_theme("light")
 
 
 def _reduced(on: bool):
     os.environ["MD_REDUCED_MOTION"] = "1" if on else "0"
-    ui.kit.reset_cache()
+    ui.toolkit.kit.reset_cache()
 
 
 def _pump(ms: int = 0):
@@ -70,7 +70,7 @@ class MotionTests(unittest.TestCase):
     def test_reduced_motion_makes_tween_instant(self):
         _reduced(True)
         calls = []
-        tween = ui.kit.Tween(None, 0.0, lambda: calls.append(1))
+        tween = ui.toolkit.kit.Tween(None, 0.0, lambda: calls.append(1))
         tween.to(1.0)
         self.assertEqual(tween.value, 1.0)
         self.assertTrue(calls)
@@ -78,7 +78,7 @@ class MotionTests(unittest.TestCase):
 
     def test_tween_animates_and_reaches_target_when_motion_is_on(self):
         _reduced(False)
-        tween = ui.kit.Tween(None, 0.0, None, "fast")
+        tween = ui.toolkit.kit.Tween(None, 0.0, None, "fast")
         tween.to(1.0)
         self.assertTrue(tween.running)
         self.assertEqual(tween.target, 1.0)
@@ -87,7 +87,7 @@ class MotionTests(unittest.TestCase):
 
     def test_retarget_starts_from_current_value(self):
         _reduced(False)
-        tween = ui.kit.Tween(None, 0.0, None, "standard")
+        tween = ui.toolkit.kit.Tween(None, 0.0, None, "standard")
         tween.to(1.0)
         _pump(80)
         mid = tween.value
@@ -99,16 +99,16 @@ class MotionTests(unittest.TestCase):
 
     def test_jump_does_not_animate(self):
         _reduced(False)
-        tween = ui.kit.Tween(None, 0.0)
+        tween = ui.toolkit.kit.Tween(None, 0.0)
         tween.jump(0.7)
         self.assertEqual(tween.value, 0.7)
         self.assertFalse(tween.running)
 
     def test_env_override_wins(self):
         os.environ["MD_REDUCED_MOTION"] = "1"
-        self.assertTrue(ui.kit.reduced())
+        self.assertTrue(ui.toolkit.kit.reduced())
         os.environ["MD_REDUCED_MOTION"] = "0"
-        self.assertFalse(ui.kit.reduced())
+        self.assertFalse(ui.toolkit.kit.reduced())
 
 
 class ButtonEffectsTests(unittest.TestCase):
@@ -123,43 +123,43 @@ class ButtonEffectsTests(unittest.TestCase):
         self.host.close()
 
     def test_overlay_is_attached_on_show(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.host.show()
         _pump()
-        overlays = self.button.findChildren(ui.kit.StateLayerOverlay)
+        overlays = self.button.findChildren(ui.toolkit.kit.StateLayerOverlay)
         self.assertEqual(len(overlays), 1)
 
     def test_overlay_attached_only_once(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.host.show()
         self.button.hide()
         self.button.show()
         _pump()
-        self.assertEqual(len(self.button.findChildren(ui.kit.StateLayerOverlay)), 1)
+        self.assertEqual(len(self.button.findChildren(ui.toolkit.kit.StateLayerOverlay)), 1)
 
     def test_opt_out_property(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.button.setProperty("fx", False)
         self.host.show()
         _pump()
-        self.assertEqual(self.button.findChildren(ui.kit.StateLayerOverlay), [])
+        self.assertEqual(self.button.findChildren(ui.toolkit.kit.StateLayerOverlay), [])
 
     def test_tool_buttons_get_overlay_and_tiny_ones_do_not(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         tool = QToolButton(self.host)
         tool.resize(40, 32)
         tiny = QToolButton(self.host)
         tiny.resize(12, 12)
         self.host.show()
         _pump()
-        self.assertEqual(len(tool.findChildren(ui.kit.StateLayerOverlay)), 1)
-        self.assertEqual(tiny.findChildren(ui.kit.StateLayerOverlay), [])
+        self.assertEqual(len(tool.findChildren(ui.toolkit.kit.StateLayerOverlay)), 1)
+        self.assertEqual(tiny.findChildren(ui.toolkit.kit.StateLayerOverlay), [])
 
     def test_overlay_ignores_the_mouse_and_covers_the_button(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.host.show()
         _pump()
-        overlay = self.button.findChild(ui.kit.StateLayerOverlay)
+        overlay = self.button.findChild(ui.toolkit.kit.StateLayerOverlay)
         self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
         self.assertEqual(overlay.geometry(), self.button.rect())
         self.button.resize(150, 44)
@@ -167,7 +167,7 @@ class ButtonEffectsTests(unittest.TestCase):
         self.assertEqual(overlay.geometry(), self.button.rect())
 
     def test_clicks_still_reach_the_button(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         clicked = []
         self.button.clicked.connect(lambda: clicked.append(1))
         self.host.show()
@@ -176,10 +176,10 @@ class ButtonEffectsTests(unittest.TestCase):
         self.assertEqual(clicked, [1])
 
     def test_hover_and_press_drive_the_state_layers(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.host.show()
         _pump()
-        overlay = self.button.findChild(ui.kit.StateLayerOverlay)
+        overlay = self.button.findChild(ui.toolkit.kit.StateLayerOverlay)
         _app.sendEvent(self.button, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
         self.assertEqual(overlay._hover.value, 1.0)
         _app.sendEvent(self.button, QEvent(QEvent.Leave))
@@ -190,20 +190,20 @@ class ButtonEffectsTests(unittest.TestCase):
         self.assertEqual(overlay._press.value, 1.0)
 
     def test_disabled_button_shows_no_state_layer(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.button.setEnabled(False)
         self.host.show()
         _pump()
-        overlay = self.button.findChild(ui.kit.StateLayerOverlay)
+        overlay = self.button.findChild(ui.toolkit.kit.StateLayerOverlay)
         _app.sendEvent(self.button, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
         pixmap = overlay.grab()
         self.assertTrue(pixmap.toImage().pixelColor(5, 5).alpha() == 0)
 
     def test_ripple_starts_only_when_motion_is_on(self):
-        ui.kit.ButtonEffects.install(_app)
+        ui.toolkit.kit.ButtonEffects.install(_app)
         self.host.show()
         _pump()
-        overlay = self.button.findChild(ui.kit.StateLayerOverlay)
+        overlay = self.button.findChild(ui.toolkit.kit.StateLayerOverlay)
         press = QMouseEvent(QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
                             Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
         _app.sendEvent(self.button, press)
@@ -283,9 +283,9 @@ class SegmentedTests(unittest.TestCase):
 
     def test_renders_in_both_themes(self):
         for name in ("light", "dark"):
-            ui.kit.set_theme(name)
+            ui.toolkit.kit.set_theme(name)
             self.assertFalse(self.seg.grab().isNull())
-        ui.kit.set_theme("light")
+        ui.toolkit.kit.set_theme("light")
 
     def test_highlight_slides_when_motion_is_on(self):
         _reduced(False)
@@ -474,9 +474,9 @@ class TextFieldTests(unittest.TestCase):
         field.set_error("Nope")
         field.resize(field.sizeHint())
         for name in ("light", "dark"):
-            ui.kit.set_theme(name)
+            ui.toolkit.kit.set_theme(name)
             self.assertFalse(field.grab().isNull())
-        ui.kit.set_theme("light")
+        ui.toolkit.kit.set_theme("light")
 
 
 class WavyProgressTests(unittest.TestCase):
@@ -566,8 +566,8 @@ class SkeletonAndCardTests(unittest.TestCase):
     def test_shadow_recolors_on_theme_change(self):
         card = ElevatedCard()
         before = card.graphicsEffect().color().alpha()
-        ui.kit.set_theme("dark")
-        ui.kit.set_theme("light")
+        ui.toolkit.kit.set_theme("dark")
+        ui.toolkit.kit.set_theme("light")
         self.assertEqual(card.graphicsEffect().color().alpha(), before)
 
 
@@ -581,13 +581,13 @@ class ThemeIntegrationTests(unittest.TestCase):
                 self.assertIn(role, palette, f"{name}: {role}")
 
     def test_elevated_card_rule_in_stylesheet(self):
-        self.assertIn('[elevated="true"]', ui.kit.build_stylesheet("light"))
+        self.assertIn('[elevated="true"]', ui.toolkit.kit.build_stylesheet("light"))
 
 class TeardownRobustnessTests(unittest.TestCase):
     def test_overlay_filter_survives_missing_button(self):
         from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QPushButton
-        from kit import StateLayerOverlay
+        from ui.toolkit.kit import StateLayerOverlay
         button = QPushButton("hello world")
         button.resize(200, 40)
         overlay = StateLayerOverlay(button)
@@ -596,7 +596,7 @@ class TeardownRobustnessTests(unittest.TestCase):
 
     def test_tween_tick_after_owner_gone(self):
         from PySide6.QtCore import QObject
-        from kit import Tween
+        from ui.toolkit.kit import Tween
         owner = QObject()
         tween = Tween(owner, 0.0, lambda: None)
         tween._anim.valueChanged.emit(0.5)
@@ -612,7 +612,7 @@ class ShapeConsistencyTests(unittest.TestCase):
         app = QApplication.instance()
         old = app.styleSheet()
         try:
-            app.setStyleSheet(ui.kit.apply_density(ui.kit.build_stylesheet("dark"), "compact"))
+            app.setStyleSheet(ui.toolkit.kit.apply_density(ui.toolkit.kit.build_stylesheet("dark"), "compact"))
             for kind in (QPushButton, QToolButton):
                 button = kind()
                 button.setText("Download again")
@@ -628,7 +628,7 @@ class ShapeConsistencyTests(unittest.TestCase):
         seg.setFocus(Qt.TabFocusReason)
         QApplication.processEvents()
         image = seg.grab().toImage()
-        accent = QColor(ui.kit.pal()["accent"])
+        accent = QColor(ui.toolkit.kit.pal()["accent"])
         mid = image.height() // 2
         ratio = image.devicePixelRatio()
         # The ring is two logical pixels wide: both of the outermost columns carry the accent colour.
@@ -638,7 +638,7 @@ class ShapeConsistencyTests(unittest.TestCase):
         seg.close()
 
     def test_translucent_main_window_clears_what_it_painted_before(self):
-        import main as main_module
+        from ui import main as main_module
         self.assertIn("CompositionMode_Source", __import__("inspect").getsource(main_module.DownloaderWindow.paintEvent))
 
 

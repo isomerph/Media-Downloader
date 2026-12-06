@@ -5,7 +5,7 @@ Importing this module (``import _testkit``) does these things as side effects:
 * sets ``QT_QPA_PLATFORM=offscreen`` unless it is already set, so no test opens a visible window;
 * silences the cosmetic Qt warnings (fonts, propagateSizeHints, window opacity) and forwards every other
   Qt message to stderr unchanged;
-* puts ``src/`` and ``src/ui/`` on ``sys.path`` and makes ``ui.<name>`` the same module object as ``<name>``.
+* puts ``src/`` on ``sys.path``.
 
 It also provides:
 
@@ -69,53 +69,17 @@ install_quiet_qt_handler()
 # ---------------------------------------------------------------------------
 # Import paths (shared by every test)
 #
-# The app imports in two styles: UI siblings flat (`import motion`) and the
-# rest as packages (`core.utils`, `ui.tools`). A test may use either style
-# for UI modules. This block makes that safe:
-#   * src/ and src/ui/ are on sys.path, so both styles resolve;
-#   * `ui.<name>` is aliased to the very same module object as `<name>`, so
-#     `ui.kit.reset_cache()` resets the module the widgets actually use and
-#     there is never a second copy of a module (two themes, two schedulers...).
+# The app is two packages, `core` (no Qt) and `ui`, both under src/. Every module is imported by its full
+# dotted name (`core.net.netpolicy`, `ui.toolkit.kit`), so there is only ever one copy of a module.
 # ---------------------------------------------------------------------------
 
-import importlib
-import importlib.abc
-import importlib.util
 import os as _os
 
 _TESTS = _os.path.dirname(_os.path.abspath(__file__))
 _SRC = _os.path.join(_os.path.dirname(_TESTS), "src")
-_UI = _os.path.join(_SRC, "ui")
-for _p in (_TESTS, _UI, _SRC):
+for _p in (_TESTS, _SRC):
     if _p not in sys.path:
         sys.path.insert(0, _p)
-
-
-class _UiAliasLoader(importlib.abc.Loader):
-    def __init__(self, flat_name):
-        self._flat = flat_name
-
-    def create_module(self, spec):
-        return importlib.import_module(self._flat)
-
-    def exec_module(self, module):
-        pass
-
-
-class _UiAliasFinder(importlib.abc.MetaPathFinder):
-    """Resolve `ui.<name>` to the already-importable flat module `<name>`."""
-
-    def find_spec(self, fullname, path=None, target=None):
-        if not fullname.startswith("ui.") or fullname.count(".") != 1:
-            return None
-        flat = fullname.split(".", 1)[1]
-        if not _os.path.isfile(_os.path.join(_UI, flat + ".py")):
-            return None
-        return importlib.util.spec_from_loader(fullname, _UiAliasLoader(flat))
-
-
-if not any(isinstance(f, _UiAliasFinder) for f in sys.meta_path):
-    sys.meta_path.insert(0, _UiAliasFinder())
 
 
 # The FTP test server logs every login and transfer; those lines are noise in a test run.
@@ -158,7 +122,7 @@ import stat
 import unittest
 from pathlib import Path
 
-from core.media import find_ffprobe  # noqa: E402
+from core.processing.media import find_ffprobe  # noqa: E402
 from core.utils import find_ffmpeg  # noqa: E402
 
 FFMPEG = find_ffmpeg()

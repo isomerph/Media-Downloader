@@ -8,42 +8,25 @@ manager, history, menu bar, and settings import/export.
 import os
 import sys
 
-# Bootstrap: ensure BOTH this file's directory (`src/ui/`) and its
-# parent (`src/`) are on sys.path before any project-local import.
-#
-# Why both: main.py mixes three import styles that each need a
-# different sys.path root -
-#   * `import theme` / `from options_panel import ...`  -> needs src/ui/
-#   * `from core.utils import ...` / `from core import *` -> needs src/
-#   * `from tools import ...` -> needs src/ui/
-#
-# When this file is run as `python src/ui/main.py`, Python puts
-# `src/ui/` on sys.path[0] but NOT `src/`, so `import core` fails with
-# ModuleNotFoundError. Prepending `src/` fixes that. Conversely, running
-# as `python -m ui.main` from `src/` puts `src/` on sys.path but NOT
-# `src/ui/`, so `import theme` would fail; prepending `src/ui/` fixes
-# that case too. Being explicit about both makes the entry point
-# launch-mode-agnostic.
-#
-# Idempotent: the `if ... not in sys.path` guard means importing this
-# module twice (e.g. as `__main__` and then as `ui.main`) doesn't
-# duplicate the entries.
+# Bootstrap: put `src/` (the folder holding the `core` and `ui` packages) on sys.path, so the file works whether it is
+# started as `python src/ui/main.py` (Python then puts `src/ui/` first, not `src/`) or as `python -m ui.main` from `src/`.
+# `src/ui/` itself is taken off the path again: every module is imported by its package name (`ui.toolkit.kit`), and
+# a second route to the same file would load it twice.
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.dirname(_HERE)
-if _HERE not in sys.path:
-    sys.path.insert(0, _HERE)
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
 if "--native-host" in sys.argv[1:]:
     # Started by the browser extension: speak native messaging on stdin/stdout. Done before the heavy
     # imports below so the browser gets an answer quickly, and no Qt is loaded.
-    from core.integration import native_host_main as _native_host_main
+    from core.system.integration import native_host_main as _native_host_main
     sys.exit(_native_host_main())
 
 if "--serve" in sys.argv[1:]:
     # Started by the native host when the app is closed: the headless service (API + queue), no window, no Qt.
-    from core.integration import serve_main as _serve_main
+    from core.system.integration import serve_main as _serve_main
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
 
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
@@ -54,17 +37,17 @@ if __name__ == "__main__" and sys.argv[1:2] and (sys.argv[1].startswith("--") or
     # Only when the command line STARTS with a flag. A link or file handed over by Windows ("%1") comes first, so a
     # quote inside it that splits into extra arguments can never switch the app into headless mode.
     # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
-    from core.integration import cli_main
+    from core.system.integration import cli_main
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))
 
 import time
 from pathlib import Path
 from typing import Dict, Optional
 import datetime
-from panels import SimpleFormatPicker, make_level_switch
-from panels import run_palette
-from tools import AppearanceManager
-from core import media as raw_options
+from ui.pages.panels import SimpleFormatPicker, make_level_switch
+from ui.pages.panels import run_palette
+from ui.system.tools import AppearanceManager
+from core.processing import media as raw_options
 
 from PySide6.QtCore import QByteArray, Qt, QTimer, QSize, QRect, QLockFile
 from PySide6.QtWidgets import (
@@ -126,11 +109,11 @@ from core.base import (
     load_url_rules,
     settings_diff,
 )
-import kit as ui_kit
-import kit as icons
-from kit import NavRailDelegate, NavRailList
-from kit import FadeStack, install_menu_style
-from lists import LinkCard, _confirm_plain, _safe_pct
+from ui.toolkit import kit as ui_kit
+from ui.toolkit import kit as icons
+from ui.toolkit.kit import NavRailDelegate, NavRailList
+from ui.toolkit.kit import FadeStack, install_menu_style
+from ui.queue_view.lists import LinkCard, _confirm_plain, _safe_pct
 from core.utils import (
     normalize_url,
     format_size,
@@ -139,17 +122,17 @@ from core.utils import (
     run_dependency_checks,
     parse_custom_headers,
 )
-from tools import run_in_background
+from ui.system.tools import run_in_background
 from core.base import (
     check_subscription, is_due, load_subscriptions, merge_user_edits, save_subscriptions,
 )
-from panels import OptionsPanel
-from panels import VideoTabWidget
-from core.queue_manager import QueueManager
-from lists import QueueWidget
-from lists import HistoryWidget
-from dialogs import AdvancedOptionsDialog
-from dialogs import (
+from ui.pages.panels import OptionsPanel
+from ui.pages.panels import VideoTabWidget
+from core.downloads.queue_manager import QueueManager
+from ui.queue_view.lists import QueueWidget
+from ui.queue_view.lists import HistoryWidget
+from ui.dialogs.dialogs import AdvancedOptionsDialog
+from ui.dialogs.dialogs import (
     DependencyDialog,
     show_about_dialog,
     show_shortcuts_dialog,
@@ -158,25 +141,25 @@ from dialogs import (
     URLPreviewDialog,
     URLRulesDialog,
 )
-from kit import UrlDropTextEdit, _extract_urls_from_mime
+from ui.toolkit.kit import UrlDropTextEdit, _extract_urls_from_mime
 from core.base import tr
-from main_parts import DownloaderWindowParts, _NAV_ITEMS, _extract_mdu_scheme_url
+from ui.window.main_parts import DownloaderWindowParts, _NAV_ITEMS, _extract_mdu_scheme_url
 
-from main_support import (  # noqa: F401  (re-exported: other modules and tests use these names from main)
+from ui.window.main_support import (  # noqa: F401  (re-exported: other modules and tests use these names from main)
     _MAX_URL_FILE_BYTES, _find_app_icon_path, _muted, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, _clone_safe_options,
 )
-from core.queue_manager import DownloadJob
-from main_win_dialogs import TOAST_AVAILABLE  # noqa: F401
+from core.downloads.queue_manager import DownloadJob
+from ui.window.main_win_dialogs import TOAST_AVAILABLE  # noqa: F401
 
-from main_win_dropzone import DropZoneMixin
-from main_win_shell import ShellMixin
-from main_win_pages import PagesMixin
-from main_win_links import LinksMixin
-from main_win_queue import QueueMixin
-from main_win_settings import SettingsMixin
-from main_win_dialogs import DialogsMixin
-from main_win_events import EventsMixin
-from main_win_misc import MiscMixin
+from ui.window.main_win_dropzone import DropZoneMixin
+from ui.window.main_win_shell import ShellMixin
+from ui.window.main_win_pages import PagesMixin
+from ui.window.main_win_links import LinksMixin
+from ui.window.main_win_queue import QueueMixin
+from ui.window.main_win_settings import SettingsMixin
+from ui.window.main_win_dialogs import DialogsMixin
+from ui.window.main_win_events import EventsMixin
+from ui.window.main_win_misc import MiscMixin
 
 
 class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueMixin, SettingsMixin, DialogsMixin, EventsMixin, MiscMixin, QMainWindow, DownloaderWindowParts):
@@ -188,15 +171,17 @@ class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueM
 
 
 def _cli_main(argv: list) -> int:
-    """Headless batch download (no Qt at all); see ``core.integration.cli_main``."""
-    from core.integration import cli_main
+    """Headless batch download (no Qt at all); see ``core.system.integration.cli_main``."""
+    from core.system.integration import cli_main
     return cli_main(argv)
 
 
 def _unregister_defaults() -> int:
     """Run by the uninstaller: take back everything the app wrote for default-app handling, the autostart entry
     and the browser hand-off registration. Best effort; never opens a window."""
-    from core import associations, autostart, integration
+    from core.system import associations
+    from core.system import autostart
+    from core.system import integration
     for step in (associations.unregister, lambda: autostart.set_enabled(False), integration.uninstall):
         try:
             step()
@@ -255,11 +240,11 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    from tools import install_qt_translator
+    from ui.system.tools import install_qt_translator
     install_qt_translator()
     # Material-style hover / press / focus layers and a click ripple on every
     # button, with no change to any button's size, style rules or behaviour.
-    from kit import ButtonEffects, install_accessibility_namer
+    from ui.toolkit.kit import ButtonEffects, install_accessibility_namer
     ButtonEffects.install(app)
     install_accessibility_namer(app)
     install_menu_style(app)
@@ -315,7 +300,7 @@ def main() -> None:
     # post-crash recovery.
     if not instance_lock.tryLock(1000):
         # A magnet link, .torrent file or browser hand-off started this copy: give it to the running one.
-        from instance import send_to_running, socket_name
+        from ui.system.instance import send_to_running, socket_name
         if "--background" in sys.argv[1:]:
             return          # started by Windows at sign-in while a copy is already running: nothing to do
         # The running copy takes the lock before it starts listening, so try again for a few seconds.
@@ -335,7 +320,7 @@ def main() -> None:
         return
     _ = instance_lock
     # The headless server (--serve) takes this same lock, so the two can never run on one data folder together.
-    from core.integration import acquire_process_lock
+    from core.system.integration import acquire_process_lock
     serve_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
     if serve_lock is None:
         QMessageBox.critical(
@@ -361,7 +346,7 @@ def main() -> None:
     first_run = not CONFIG_PATH.exists()
     wizard_make_default = False
     if first_run:
-        from dialogs import run_first_run_wizard
+        from ui.dialogs.dialogs import run_first_run_wizard
         result = run_first_run_wizard()
         if result is None:
             return
@@ -379,7 +364,7 @@ def main() -> None:
             settings_for_whats_new["last_seen_version"] = __version__
             save_settings(settings_for_whats_new)
     else:
-        from dialogs import maybe_show_whats_new
+        from ui.dialogs.dialogs import maybe_show_whats_new
         shown_version = maybe_show_whats_new(load_settings())
         if shown_version:
             settings_for_whats_new = load_settings()
@@ -423,7 +408,7 @@ def main() -> None:
     cli_args = [a for a in sys.argv[1:] if a and a != "--background"]
     if cli_args:
         QTimer.singleShot(100, lambda: window._handle_cli_args(cli_args))
-    from instance import InstanceServer, socket_name
+    from ui.system.instance import InstanceServer, socket_name
     instance_server = InstanceServer(socket_name(str(APP_DATA_DIR)), window)
     if not instance_server.listening:
         import logging

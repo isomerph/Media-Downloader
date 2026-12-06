@@ -704,7 +704,7 @@ def _clip_time_field(raw: dict, base: Optional[dict], key: str, default: str) ->
     return value
 
 def _valid_hotkey(text: str) -> bool:
-    """Same rule as ui/hotkey.parse_hotkey (kept here because core must not import the UI): one or more of Ctrl,
+    """Same rule as ui/system/hotkey.parse_hotkey (kept here because core must not import the UI): one or more of Ctrl,
     Alt, Shift, Win, at least one of Ctrl/Alt/Win, then a letter, digit or F1-F12."""
     parts = [p.strip().lower() for p in text.split("+") if p.strip()]
     if len(parts) < 2 or not (set(parts[:-1]) <= {"ctrl", "control", "alt", "shift", "win"}):
@@ -1756,11 +1756,11 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
         # Part 5: Simple shows resolution + container only; Advanced shows everything.
     validated["ui_level"] = _enum_field(raw, base, "ui_level", ("simple", "advanced"), "simple")
-    # Part 6: free-text yt-dlp flags added to every download (parsed by core.media).
+    # Part 6: free-text yt-dlp flags added to every download (parsed by core.processing.media).
     validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
-    # Part 8: dynamic colour and window effects (see ui/appearance.py).
+    # Part 8: dynamic colour and window effects (see ui/toolkit/appearance.py).
     validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper", "preset"), "default")
-    from core.presets import DEFAULT_PRESET, preset_ids
+    from core.theme.presets import DEFAULT_PRESET, preset_ids
     validated["theme_preset"] = _enum_field(raw, base, "theme_preset", tuple(preset_ids()), DEFAULT_PRESET)
     validated["glass_strength"] = _enum_field(raw, base, "glass_strength", ("subtle", "balanced", "bold"), "bold")
     validated["reduce_transparency"] = _bool_field(raw, base, "reduce_transparency", False)
@@ -2006,7 +2006,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     validated["post_download_command"] = _str_field(
         raw, base, "post_download_command", "", allow_empty=True,
     )
-    from core.media import normalize_rules
+    from core.processing.media import normalize_rules
     validated["post_download_rules"] = normalize_rules(
         raw["post_download_rules"] if "post_download_rules" in raw
         else (base or {}).get("post_download_rules", [])
@@ -2033,7 +2033,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
         and all(isinstance(v, int) and not isinstance(v, bool) and -100_000 <= v <= 100_000 for v in _zone_pos)
         else None
     )
-    # Local REST API / MCP bridge: opt-in, loopback only (see core/integration.py).
+    # Local REST API / MCP bridge: opt-in, loopback only (see core/system/integration.py).
     validated["api_enabled"] = _bool_field(raw, base, "api_enabled", False)
     validated["start_app_for_browser"] = _bool_field(raw, base, "start_app_for_browser", False)
     hotkey = _str_field(raw, base, "global_hotkey", "", allow_empty=True).strip()
@@ -2047,7 +2047,7 @@ def validate_settings(raw: dict, base: Optional[dict] = None) -> dict:
     # upgrading.
     validated["pause_on_metered"] = _bool_field(raw, base, "pause_on_metered", False)
     validated["pause_on_battery"] = _bool_field(raw, base, "pause_on_battery", False)    # hold the queue on battery power
-    # Default-download-manager setup (core/defaults.py): what the user chose, and when we last reminded them.
+    # Default-download-manager setup (core/system/defaults.py): what the user chose, and when we last reminded them.
     validated["start_with_windows"] = _bool_field(raw, base, "start_with_windows", False)
     validated["default_setup_done"] = _bool_field(raw, base, "default_setup_done", False)
     validated["defaults_last_nag"] = _int_field(raw, base, "defaults_last_nag", 0, min_val=0)
@@ -2677,7 +2677,7 @@ def set_site_profile(url_or_host: str, profile_id: Optional[str]) -> bool:
         profiles.pop(host, None)
     return save_site_profiles(profiles)
 
-from core.design_tokens import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.theme.design_tokens import (      # noqa: E402,F401 (moved out of this file; still importable from here)
     SPACE,
     RADIUS,
     QSS_PILL,
@@ -2692,7 +2692,7 @@ from core.design_tokens import (      # noqa: E402,F401 (moved out of this file;
     with_alpha,
 )
 
-from core.bandwidth_schedule import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.downloads.bandwidth_schedule import (      # noqa: E402,F401 (moved out of this file; still importable from here)
     _HHMM_RE,
     is_hhmm,
     _parse_hhmm,
@@ -2705,7 +2705,7 @@ from core.bandwidth_schedule import (      # noqa: E402,F401 (moved out of this 
     per_site_limit,
 )
 
-from core.dynamic_color import (      # noqa: E402,F401 (moved out of this file; still importable from here)
+from core.theme.dynamic_color import (      # noqa: E402,F401 (moved out of this file; still importable from here)
     DEFAULT_SEED,
     SEED_PRESETS,
     VARIANTS,

@@ -22,4 +22,4 @@ EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8765/v1/health', timeout=4)" || exit 1
 
 # Set MDU_API_TOKEN (16+ characters) and MDU_ALLOWED_HOSTS (the name or IP you open it by) in compose or `docker run -e`.
-CMD ["python", "src/core/integration.py", "serve"]
+CMD ["python", "src/core/system/integration.py", "serve"]
