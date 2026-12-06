@@ -309,7 +309,7 @@ class ControllerTests(unittest.TestCase):
         window.settings = settings
         self.addCleanup(window.deleteLater)
         tmp = tempfile.mkdtemp()
-        with patch("tools.API_TOKEN_PATH", Path(tmp) / "token"):
+        with patch("qt_bridge.API_TOKEN_PATH", Path(tmp) / "token"):
             controller = ApiController(window)
         self.addCleanup(controller.stop)
         return controller

@@ -478,7 +478,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.assertEqual(w.appearance.unavailable_reason, "")
 
     def test_material_applies_dwm_and_overlay_only_when_supported(self):
-        import tools as a
+        import appearance as a
         w = self.win
         w.settings["window_material"] = "mica"
         w._apply_theme(False)

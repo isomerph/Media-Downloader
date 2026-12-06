@@ -88,7 +88,7 @@ class StaleResultTests(unittest.TestCase):
         self.file.write_bytes(b"x")
 
     def test_old_probe_result_is_dropped_after_the_path_changes(self):
-        import tools as mtd
+        import media_tools_dialog as mtd
         captured = []
         with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
             d = mtd.FFprobeDialog()
@@ -108,7 +108,7 @@ class StaleResultTests(unittest.TestCase):
             self.assertTrue(d.export_button.isEnabled())
 
     def test_old_duplicate_scan_is_dropped_after_the_folder_changes(self):
-        import tools as mtd
+        import media_tools_dialog as mtd
         captured = []
         with patch.object(mtd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append(kw)):
             d = mtd.DuplicateFilesDialog()
@@ -137,7 +137,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.files.append(str(p))
 
     def test_estimate_never_probes_on_the_ui_thread(self):
-        import tools as vpd
+        import video_processing_dialog as vpd
         captured = []
         with patch.object(vpd, "probe_video_info") as probe, \
                 patch.object(vpd, "run_in_background", side_effect=lambda fn, *a, **kw: captured.append((fn, a, kw))):
@@ -156,7 +156,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.assertEqual(len(captured), 1)
 
     def test_batch_label_says_first_file(self):
-        import tools as vpd
+        import video_processing_dialog as vpd
         with patch.object(vpd, "run_in_background"):
             d = vpd.VideoProcessingDialog()
             self.addCleanup(d.deleteLater)
@@ -167,7 +167,7 @@ class VideoDialogProbeTests(unittest.TestCase):
             self.assertIn("first file", d.estimate_label.text())
 
     def test_quality_warning_checks_every_file(self):
-        import tools as vpd
+        import video_processing_dialog as vpd
         with patch.object(vpd, "run_in_background"):
             d = vpd.VideoProcessingDialog()
             self.addCleanup(d.deleteLater)
@@ -192,7 +192,7 @@ class ModuleIdentityTests(unittest.TestCase):
 
     def test_gallery_and_history(self):
         ui_dir = Path(__file__).resolve().parent.parent / "src" / "ui"
-        self.assertIn("install_menu_style(app)", (ui_dir / "tools.py").read_text(encoding="utf-8"))
+        self.assertIn("install_menu_style(app)", (ui_dir / "ui_gallery.py").read_text(encoding="utf-8"))
         self.assertIn('tr("Export history", "HistoryWidget"), "download_history.csv"',
                       (ui_dir / "lists_history.py").read_text(encoding="utf-8"))
 
@@ -385,7 +385,7 @@ class QueueHistoryDialogTests(unittest.TestCase):
             opener.assert_called_once_with("/x.mp4")
 
     def test_copy_metadata_keeps_typed_values(self):
-        import tools as mtd
+        import media_tools_dialog as mtd
         from PySide6.QtWidgets import QFileDialog
         d = mtd.MetadataEditorDialog()
         self.addCleanup(d.deleteLater)
