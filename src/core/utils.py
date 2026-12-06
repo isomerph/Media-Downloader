@@ -19,10 +19,6 @@ import yt_dlp
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
-from core.base import (
-    ERROR_CATEGORIES,
-    PRIVATE_DOWNLOAD_DIR_NAME,
-)
 
 
 # ============================================================================
@@ -33,309 +29,13 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-# Matched against the whole error message before categorization, so a
-# user's own filename or a URL embedded in the error can't supply the
-# trigger word that decides the category. Before M1, "Error opening
-# input file /home/user/My Network Video.mp4" was classified as a
-# network error because of the word "Network" in the filename, and
-# "blocked.example.com/some/url" would have matched region's bare
-# "blocked" pattern. Runs on the un-lowercased text so path letters
-# still match; the caller lowercases afterwards.
-_CLASSIFY_STRIP_RE = re.compile(
-    r"[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s\"']+"        # any URL scheme
-    r"|[A-Za-z]:[\\/][^\s\"']*"                    # Windows drive path
-    r"|\\\\[^\s\"']+"                              # UNC \\server\share\...
-    r"|/(?:[^\s/\"':]+/)+[^\s/\"':]*"             # POSIX multi-segment path
-)
 
 
-def _sanitize_for_classification(text: str) -> str:
-    return _CLASSIFY_STRIP_RE.sub(" <path> ", text or "")
 
 
-# Ordered classification rules for categorize_error(): (category_key,
-# retryable, patterns).
-#
-# Kept here rather than in constants.ERROR_CATEGORIES because getting
-# the *matching* wrong is a behavioural bug - wrong advice shown to the
-# user, wrong auto-retry decisions for the queue - not a translation or
-# presentation concern. constants still supplies the user-facing title/
-# icon/suggestion text for each category, so strings stay in one place;
-# see the fallback lookup at the top of categorize_error for how the
-# two are combined.
-#
-# Order matters (first match wins), and every pattern below is anchored
-# to at least one diagnostic word - a bare "network", "removed" or
-# "blocked" would swallow half the other categories, which is exactly
-# what M1 was. The tests in test_utils.py (test_categorize_error_*) are
-# table-driven against this table's expectations and exist to keep that
-# from regressing.
-_CATEGORY_RULES: Tuple[Tuple[str, bool, Tuple[str, ...]], ...] = (
-    # -- Disk: fail-fast, non-retryable. Only match write-side failures;
-    # "permission denied" alone is too broad (it's also how some network
-    # fetches fail, and it appears in file paths the sanitizer misses).
-    ("disk", False, (
-        "no space left on device", "disk full", "not enough space",
-        "read-only file system",
-    )),
-
-    # -- Proxy: the proxy itself refused or could not be reached. Before "login" and "network" so a proxy that is down is not
-    # blamed on the site. Retried with the next proxy when several are configured.
-    ("proxy", True, (
-        "unable to connect to proxy", "cannot connect to proxy", "proxyerror", "proxy error",
-        "tunnel connection failed", "proxy authentication required", "proxy server",
-        "socks5 proxy", "sockserror", "proxyconnectionerror",
-    )),
-
-    # -- Age-restricted: content that exists but is gated behind an
-    # age-check. Must come BEFORE "login" because YouTube's message
-    # ("Sign in to confirm your age") contains "sign in to confirm",
-    # which the login rule would otherwise swallow and misclassify.
-    ("age_restricted", False, (
-        "age-restricted", "age restricted", "age-gated", "age gated",
-        "inappropriate for some users", "confirm your age",
-        "you must be 18", "18 or older",
-    )),
-
-    # -- DRM: the file exists but the site won't let yt-dlp download
-    # it without a decryption path it doesn't have. Non-retryable -
-    # retrying won't produce a licence. Distinct from "login" because
-    # the fix is different (find a non-DRM source), not "provide
-    # cookies".
-    ("drm", False, (
-        "protected by drm", "drm-protected", "drm protected",
-        "widevine", "playready",
-        "encrypted media", "digital rights management",
-    )),
-
-    # -- Expired URL: signed URLs whose token has timed out. Non-
-    # retryable with the same URL; the user must re-check the link to
-    # get a fresh token. Patterns are specific enough not to catch
-    # "certificate has expired" (network) or "subscription has
-    # expired" (login).
-    ("expired_url", False, (
-        "url has expired", "link has expired", "video has expired",
-        "session has expired", "token has expired",
-        "signature has expired",
-    )),
-
-    # -- Login: 401-style content-auth failures. Distinct from region -
-    # "sign in to confirm you're not a bot" and "this video is private"
-    # both mean "authenticate", not "you're in the wrong country".
-    ("login", False, (
-        "login required", "sign in to confirm", "sign in to view",
-        "authentication required", "private video", "members-only",
-        "members only", "this video is private", "you need to log in",
-        "cookies are required",
-    )),
-
-    # -- Region: geo-restrictions. Placed before "unavailable" because
-    # the messages almost always contain "not available in your country",
-    # which unavailable's older bare "not available" pattern used to
-    # swallow.
-    ("region", False, (
-        "not available in your country", "not available in your region",
-        "not available in your location", "blocked in your country",
-        "blocked in your region", "geo-restricted", "geo restricted",
-        "geoblocked", "geo-blocked",
-    )),
-
-    # -- Unavailable: content gone, copyright, or 404-as-content. Every
-    # pattern requires more than a bare word, so a filename like
-    # "removed-video.mp4" no longer matches and a copyright block is no
-    # longer misclassified as region.
-    ("unavailable", False, (
-        "video unavailable", "has been removed", "video was removed",
-        "video is no longer available", "this video is not available",
-        "this video has been deleted", "video does not exist",
-        "no longer available", "blocked on copyright grounds",
-        "copyright grounds", "removed for violating",
-        "removed by the uploader",
-        "account associated with this video has been terminated",
-    )),
-
-    # -- Unsupported: shapes yt-dlp has no extractor for at all. NOT the
-    # same as "user picked an unavailable format" - that's the "format"
-    # rule below, which is user-actionable by picking a different
-    # resolution.
-    ("unsupported", False, (
-        "unsupported url", "unsupported site", "no suitable extractor",
-        "is not a valid url", "not supported",
-    )),
-
-    # -- Format: the chosen format/quality isn't offered by the source.
-    # Its own category because the fix is "pick a different format",
-    # and retrying with an identical selector will fail identically.
-    # Non-retryable for that reason. Uses _EXTRA_CATEGORY_META below,
-    # not constants.ERROR_CATEGORIES.
-    ("format", False, (
-        "requested format is not available", "requested format not available",
-        "no video formats found matching", "no formats found matching",
-        "format not available",
-    )),
-
-    # -- Postprocessing pipeline: before ffmpeg so its own messages
-    # aren't swallowed by the more generic ffmpeg patterns. Transient
-    # (a retry re-runs the postprocessor from the downloaded file).
-    ("postprocessing", True, (
-        "postprocessing:", "postprocessing failed",
-        "post-processor", "postprocessor",
-    )),
-
-    # -- FFmpeg / postprocessor binary failures. The "error opening
-    # input file" family are ffmpeg's own strings when its arg parser
-    # rejects the downloaded file - non-retryable, because the same
-    # input will fail the same way. This rule must come before the
-    # network rule so "/home/user/My Network Video.mp4" (whose filename
-    # contains "network") is classified by the error string, not by the
-    # file's name.
-    ("ffmpeg", False, (
-        "ffmpeg not found", "ffprobe not found",
-        "error opening input file", "error opening input files",
-        "invalid data found when processing input",
-        "moov atom not found", "could not find codec parameters",
-        "conversion failed", "remux failed", "merge failed",
-    )),
-
-    # -- Fragment / DASH / HLS chunk failures: transient by nature.
-    #
-    # These are regexes (see the docstring on the matcher loop inside
-    # categorize_error). Real yt-dlp messages embed the fragment index:
-    #
-    #   "fragment 12 not found, unable to continue"      (dash.py)
-    #   "Unable to download fragment 5: HTTP Error 503"  (fragment.py)
-    #   "Fragment 12 failed to download"
-    #
-    # so the previous literal patterns ("fragment not found",
-    # "fragment download failed") only ever matched a message that
-    # yt-dlp doesn't actually produce. Every real fragment failure
-    # fell through to "unknown" (retryable=False), which is why the
-    # queue never auto-retried them despite the rule being flagged
-    # retryable=True right here.
-    #
-    # The two regexes below cover the variants with and without an
-    # embedded number; the middle two stay as literal fallbacks for
-    # messages that happen to use those exact word orders.
-    ("fragment", True, (
-        r"fragment(?:\s+\d+)?\s+(?:not found|failed)",
-        r"(?:unable|failed) to download fragment",
-        "fragment download failed",
-        "dash fragment", "hls fragment",
-        "segment not found",
-    )),
-
-    # -- Stalled: our own synthetic error text from
-    # queue_manager._check_for_stalls. Matched only against the exact
-    # phrasing we emit, so a yt-dlp error that happens to contain the
-    # word "stall" doesn't get misclassified. Placed BEFORE the
-    # generic "timeout" and "network" rules because a stall is a
-    # distinct retry decision from either of those.
-    ("stalled", True, (
-        "download stalled for more than",
-    )),
-
-    # -- Timeout: transient.
-    ("timeout", True, (
-        "timed out", "timeout", "time-out",
-    )),
-
-    # -- Rate limit: 429 is technically an HTTP error but deserves its
-    # own category so the suggestion ("wait before retrying") differs
-    # from the generic "retrying may succeed". Placed before the "http"
-    # rules so it wins.
-    ("rate_limit", True, (
-        "http error 429", "http status 429",
-        "too many requests",
-        "rate limit", "rate-limit", "rate limited", "rate-limited",
-    )),
-
-    # -- HTTP, split by status class. 4xx client errors (except 408 and
-    # 429) are permanent: retrying an identical request with an
-    # identical session will produce the same 401/403/404, so the queue
-    # no longer burns retry attempts (and network bandwidth) on them.
-    # The old single http rule flagged every one as retryable and, for
-    # 403 in particular, was silently duplicating an entry that also
-    # lived in extraction's pattern list.
-    ("http", False, (
-        "http error 400", "http error 401", "http error 403",
-        "http error 404", "http error 405", "http error 410",
-        "http error 451",
-        "http status 400", "http status 401", "http status 403",
-        "http status 404", "http status 410",
-    )),
-    ("http", True, (
-        "http error 408", "http error 429",
-        "http error 500", "http error 502", "http error 503",
-        "http error 504", "http error 521", "http error 522",
-        "http error 523", "http error 524",
-        "http status 408", "http status 429", "http status 500",
-        "http status 502", "http status 503", "http status 504",
-        "too many requests",
-    )),
-
-    # -- Network: transport-level failures. Every pattern requires a
-    # diagnostic word next to "network"/"connection" so a filename like
-    # "My Network Video.mp4" or a URL like "/region/..." can't land
-    # here by accident (the sanitizer also removes those, but being
-    # conservative here is cheap). This is where DNS failures now live:
-    # "Temporary failure in name resolution" used to fall all the way
-    # through to Unknown because the old patterns only knew the literal
-    # word "dns", and Unknown is non-retryable.
-    ("network", True, (
-        "network is unreachable", "network error", "network failure",
-        "network connection",
-        "connection reset", "connection refused", "connection aborted",
-        "connection error", "broken pipe",
-        "name or service not known", "temporary failure in name resolution",
-        "nodename nor servname provided", "getaddrinfo",
-        "name resolution",
-        "ssl certificate", "certificate verify failed",
-        "sslerror", "tlsv1 alert", "certificate has expired",
-    )),
-
-    # -- Extraction: generic yt-dlp extractor fallbacks. Retryable
-    # because most extraction failures here really are transient (page
-    # changed, signature rotated, ad-hoc API hiccup). The old version
-    # mixed "format", "403" and "429" into this list, which is how a
-    # failed format selection and a 403 got here instead of the more
-    # specific rules above.
-    ("extraction", True, (
-        "unable to extract", "failed to extract", "unable to parse",
-        "failed to parse", "unable to download webpage",
-        "unable to download video data", "manifest",
-        "could not find player config",
-    )),
-)
 
 
-# Metadata for categories that exist only in this file (not in
-# constants.ERROR_CATEGORIES). Kept minimal and specific to the one
-# extra category the M1 fix introduces.
-_EXTRA_CATEGORY_META = {
-    "proxy": {
-        "icon": "\U0001f6e1",
-        "title": "Proxy Problem",
-        "suggestion": (
-            "The proxy refused the connection or could not be reached. Check its address, user name and password "
-            "with Test proxy. With several proxies listed, the next download uses another one."
-        ),
-    },
-    "format": {
-        "icon": "\U0001f6a7",
-        "title": "Format Not Available",
-        "suggestion": (
-            "The chosen format or resolution isn't offered by this source. "
-            "Try a different resolution or format in the tab's dropdown, or "
-            "switch on Advanced formats to see what's actually available."
-        ),
-    },
-}
 
-_UNKNOWN_ERROR_META = {
-    "icon": "\u2753",
-    "title": "Unknown Error",
-    "suggestion": "An unexpected error occurred. Check the log for details.",
-}
 
 
 def _find_source_root(start: Path) -> Path:
@@ -878,66 +578,8 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
     return True, ""
 
 
-def categorize_error(error_message: str) -> dict:
-    """Map a yt-dlp/FFmpeg error message to a user-facing category.
-
-    Classification is driven by _CATEGORY_RULES (ordered, first match
-    wins) rather than constants.ERROR_CATEGORIES' pattern list: getting
-    the matching wrong is a behavioural bug - wrong advice shown to the
-    user, wrong auto-retry decision for the queue - not a presentation
-    concern, so the patterns belong next to the matcher. The category's
-    title/icon/suggestion text still comes from the constants table so
-    user-facing strings live in one place.
-
-    The message is URL- and path-stripped before matching (see
-    _sanitize_for_classification) because a user's own filename or a
-    URL embedded in the error can otherwise supply the trigger word
-    that decides the category - "My Network Video.mp4" was the original
-    report's example, and any domain containing "blocked" or "region"
-    was a latent version of the same bug."""
-    text = _sanitize_for_classification(error_message or "").lower()
-
-    for category, retryable, patterns in _CATEGORY_RULES:
-        for pattern in patterns:
-            # Patterns are regular expressions, not literal substrings.
-            # The fragment rule below is the reason: real yt-dlp
-            # messages embed the fragment index ("fragment 12 not
-            # found, unable to continue", "unable to download fragment
-            # 5", "Fragment 12 failed to download"), so a literal
-            # "fragment not found" pattern never matched the common
-            # case and those errors fell through to "unknown", which is
-            # non-retryable - the queue silently stopped auto-retrying
-            # the one class of transient failure it exists to retry.
-            #
-            # Every other pattern in the table is unaffected: none of
-            # them contain regex metacharacters, so re.search(pattern,
-            # text) behaves identically to pattern in text for them.
-            # If a future rule needs a literal "." or "(" it must
-            # re.escape() it - the tests in test_utils.py's
-            # CategorizeErrorTests are what catch that class of typo.
-            if re.search(pattern, text):
-                # A rule whose category has no metadata is a bug in this
-                # table, but categorize_error runs while handling an
-                # already-failed download - degrade to the unknown-error
-                # display rather than raising a second failure on the
-                # failure path.
-                meta = (
-                    ERROR_CATEGORIES.get(category)
-                    or _EXTRA_CATEGORY_META.get(category)
-                    or _UNKNOWN_ERROR_META
-                )
-                return {
-                    "icon": meta["icon"],
-                    "title": meta["title"],
-                    "suggestion": meta["suggestion"],
-                    "category": category,
-                    "retryable": retryable,
-                }
-    return {**_UNKNOWN_ERROR_META, "category": "unknown", "retryable": False}
 
 
-_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
-_IPV6_BRACKETED_INNER_RE = re.compile(r"^[0-9a-fA-F:]+$")
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9\-_\u00a1-\uffff]+$")
 
 
@@ -1625,216 +1267,16 @@ def sanitize_filename(name: str) -> str:
 
 
 
-def resolve_private_folder(base_folder: Path) -> Path:
-    """Private/incognito downloads go in a dedicated hidden subfolder of
-    the normal download folder rather than mixing into it, so a quick
-    glance at the regular folder doesn't reveal anything. On Unix a
-    leading dot already hides it from default file-manager/`ls` views;
-    on Windows the dot alone does nothing, so the folder's Windows
-    "hidden" attribute is also set (best-effort - failure to set the
-    attribute doesn't block the download, it just leaves the folder
-    visible like a normal one)."""
-    folder = base_folder / PRIVATE_DOWNLOAD_DIR_NAME
-    folder.mkdir(parents=True, exist_ok=True)
-    if platform.system() == "Windows":
-        _set_windows_hidden_attribute(folder)
-    return folder
 
 
-def _set_windows_hidden_attribute(path: Path) -> None:
-    try:
-        import ctypes
-        FILE_ATTRIBUTE_HIDDEN = 0x02
-        ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_HIDDEN)
-    except Exception:  # noqa: BLE001 - best-effort only, never blocks a download
-        pass
 
 
-def write_netscape_cookiefile(cookies: list, path: str) -> None:
-    """Writes cookies in the Netscape cookies.txt format yt-dlp's
-    --cookies / cookiefile option expects. Each cookie is a plain dict
-    (not a Qt type) so this is independently testable and reusable from
-    anywhere - browser_login.py converts QNetworkCookie objects to this
-    shape before calling in.
-
-    Expected keys per cookie: domain, path, secure (bool), expiry (unix
-    timestamp int, 0/None for a session cookie), name, value.
-
-    SECURITY: this file contains live session credentials for whatever
-    site the cookies belong to - anyone who can read it can act as the
-    logged-in user. It's written with the process' default file
-    permissions (typically world/group-readable on POSIX), so we lock
-    it down to the owner only right after writing, best-effort: a
-    permissions failure here shouldn't block the save, since the file
-    still works for its intended purpose without it, just less safely.
-    """
-    lines = ["# Netscape HTTP Cookie File", ""]
-    skipped = 0
-    for c in cookies:
-        domain = c.get("domain", "")
-        http_only = bool(c.get("http_only"))
-        path_ = c.get("path") or "/"
-        secure = "TRUE" if c.get("secure") else "FALSE"
-        try:
-            expiry = int(c.get("expiry") or 0)
-        except (TypeError, ValueError, OverflowError):  # inf/nan/junk -> session cookie
-            expiry = 0
-        name = c.get("name", "")
-        value = c.get("value", "")
-
-        # M17: reject any field containing a tab, newline, or carriage
-        # return. The Netscape format is tab-separated with newline-
-        # separated rows, so a tab or newline inside a cookie value
-        # would corrupt the file for every cookie after it (and, in
-        # the value case, could inject a fake cookie row). Real
-        # cookies can't contain these characters per RFC 6265; anything
-        # that does is malformed input, and skipping it is strictly
-        # better than writing a corrupt file.
-        if any("\t" in f or "\n" in f or "\r" in f
-               for f in (domain, path_, name, value)):
-            skipped += 1
-            continue
-
-        # M17: emit the "#HttpOnly_" prefix that yt-dlp and browsers
-        # use for HttpOnly cookies, so a cookie read back from a file
-        # we wrote round-trips through read_netscape_cookiefile below.
-        domain_line = f"#HttpOnly_{domain}" if http_only else domain
-
-        include_subdomains = "TRUE" if domain.startswith(".") else "FALSE"
-        lines.append("\t".join([
-            domain_line, include_subdomains, path_, secure,
-            str(expiry), name, value,
-        ]))
-
-    if skipped:
-        logging.getLogger("MediaDownloader").warning(
-            f"Skipped {skipped} malformed cookie(s) while writing {path}"
-        )
-    # Create the file with mode 0o600 atomically, rather than opening
-    # it with the process umask (typically 0o644 → world-readable) and
-    # chmod-ing afterwards. The file already contains live cookie
-    # data by the time the first byte is written, so any window where
-    # it exists with the default permissions is a window where another
-    # user on the same machine could read the session.
-    #
-    # os.open(O_CREAT, 0o600) is also subject to the umask on POSIX,
-    # but umask can only *narrow* the mode, never widen it - so the
-    # result is 0o600 or stricter, never 0o644. The chmod below stays
-    # as a belt-and-braces no-op for the POSIX case and the only
-    # mechanism available on Windows (where the mode argument is
-    # largely ignored and ACLs are the real story).
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-    except Exception:
-        # If os.fdopen itself raised (rare), it never took ownership
-        # of the fd; close it here so we don't leak it. If the write
-        # inside the with-block raised, fdopen has already closed the
-        # fd and this becomes a harmless double-close that we swallow.
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        raise
-    _restrict_to_owner(path)
 
 
-def _restrict_to_owner(path: str) -> None:
-    """Best-effort lock-down of a sensitive file (cookies, saved
-    credentials) to owner-read/write only. No-op on failure - Windows'
-    permission model doesn't map onto POSIX chmod bits the same way,
-    and NTFS ACL surgery isn't worth the complexity for this; POSIX
-    (Linux/macOS, the common case for this app) gets real protection."""
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
 
 
-def read_netscape_cookiefile(path: str) -> list:
-    """Inverse of write_netscape_cookiefile(). Originally test/tooling-only
-    (yt-dlp reads the file directly, not this app), but cookie_profile_expiry_info()
-    now also uses it to read back a saved profile's cookies for the
-    "this profile's cookies expired on X" check in CookieProfilesDialog -
-    so unlike a pure test helper, a malformed line here can no longer be
-    allowed to blow up with an uncaught exception; it's just skipped
-    (and logged) like any other unreadable row, the same as a truncated
-    or hand-edited cookies.txt someone might have pointed a profile at."""
-    cookies = []
-    with open(path, "r", encoding="utf-8") as f:
-        for line_no, line in enumerate(f, start=1):
-            line = line.rstrip("\n").rstrip("\r")
-            if not line:
-                continue
-
-            # M17: handle the "#HttpOnly_" prefix yt-dlp and browsers
-            # write for HttpOnly cookies. Treating these as comments
-            # (the previous behaviour) dropped every HttpOnly cookie
-            # from the parsed set - including the session cookies the
-            # profile most likely exists to preserve.
-            http_only = False
-            if line.startswith("#HttpOnly_"):
-                http_only = True
-                line = line[len("#HttpOnly_"):]
-            elif line.startswith("#"):
-                continue
-
-            parts = line.split("\t")
-            if len(parts) != 7:
-                continue
-            domain, include_subdomains, path_, secure, expiry, name, value = parts
-            try:
-                expiry_int = int(expiry)
-            except ValueError:
-                logging.getLogger("MediaDownloader").warning(
-                    f"Skipping malformed cookie line {line_no} in {path}: bad expiry {expiry!r}"
-                )
-                continue
-            cookies.append({
-                "domain": domain, "path": path_, "secure": secure == "TRUE",
-                "expiry": expiry_int, "name": name, "value": value,
-                "http_only": http_only,
-            })
-    return cookies
 
 
-def cookie_profile_expiry_info(profile: dict) -> Optional[dict]:
-    """Best-effort expiry summary for a saved cookie profile, used by
-    CookieProfilesDialog to warn "this profile's cookies expired on X"
-    instead of the user only finding out when downloads mysteriously
-    start failing with a login-required error.
-
-    Only "Cookies file..." profiles carry an inspectable expiry - a
-    cookiesfrombrowser profile reads live from the browser's own cookie
-    store at download time, so there's nothing fixed to report here.
-
-    Returns None when there's nothing to say (browser-sourced profile,
-    unreadable/missing file, or a file with no persistent cookies -
-    session-only cookies are expiry=0 and are excluded, since a 0 isn't
-    "expired", it's "not time-limited"). Otherwise returns:
-        {"expired": bool, "earliest_expiry": int (unix ts)}
-    where earliest_expiry is the soonest expiration among any of the
-    profile's persistent cookies (the whole session typically breaks
-    once its *first* required cookie expires, not its last).
-    """
-    if not profile or profile.get("source") != "Cookies file...":
-        return None
-    path = profile.get("file_path")
-    if not path or not os.path.isfile(path):
-        return None
-    try:
-        cookies = read_netscape_cookiefile(path)
-    except (OSError, UnicodeDecodeError):
-        return None
-
-    expiries = [c["expiry"] for c in cookies if c.get("expiry")]
-    if not expiries:
-        return None
-
-    import time as _time
-    earliest = min(expiries)
-    return {"expired": earliest <= _time.time(), "earliest_expiry": earliest}
 
 
 def check_yt_dlp() -> tuple:
@@ -2409,218 +1851,14 @@ def cookie_options_from_profile(profile: dict) -> dict:
 # Item 51: content categorisation
 # ---------------------------------------------------------------------------
 
-# Keyword sets used by detect_content_category() when the extractor
-# doesn't report an explicit category. Deliberately small and
-# lowercase - a false positive just routes a download to "Other"
-# instead of "Music", which is recoverable; a false negative is not.
-# The extractor's own `categories`/`category` field is preferred when
-# available.
-# C1: keyword lists are matched with \b word-boundary regexes, not
-# substring `in`. The old substring match scored false positives on:
-#
-#   "ost"    in "Most popular tips", "Post office hours"
-#   "single" in "Single player game"
-#   "ep."    in "step." (as part of "step by step")
-#
-# Substring matching meant a cooking video called "Most popular tips"
-# went to the Music folder. Word-boundary matching eliminates the
-# inside-a-word cases ("Most", "Post", "step") without needing to
-# enumerate every affix.
-#
-# "single" is additionally dropped entirely: even \bsingle\b matches
-# "Single player game", which is not a music signal at all. The loss
-# is that a title like "Taylor Swift - new single" no longer
-# auto-classifies as music unless another keyword fires; a false
-# negative (goes to "Other" folder) is much cheaper than a false
-# positive (a game review goes to the Music folder).
-#
-# Trailing spaces / periods in the old list ("learn ", "ep.",
-# " feat. ") were there to prevent substring matches; word
-# boundaries handle that more precisely, so those are now bare
-# words. "feat." and "ft." both match with \bfeat\b / \bft\b
-# (word char followed by non-word period or space is a boundary).
-# C5: "ep" and "ft" used to be bare keywords here. Bare word-boundary
-# matching made both fire in contexts where the word is a completely
-# different thing:
-#
-#   * "ep"  matches "New EP" (a music release) and "Debut EP", routing
-#           them to Podcasts. Podcast episode-number titles use a
-#           different shape ("Ep. 42", "Ep 12") - a bare "ep" is far
-#           more likely to be a music EP.
-#   * "ft"  matches "6 ft tall shelf" (a measurement), routing it to
-#           Music. Featuring credits use a period ("ft. Drake") or the
-#           spelled-out "feat" - a bare "ft" with no period is far
-#           more likely to be a feet measurement.
-#
-# Both are now matched via the contextual patterns below instead of
-# via this tuple. The "feat" keyword here still covers spelled-out
-# featuring credits ("feat. Drake", "feat Drake"), and the "episode"
-# keyword still covers spelled-out episode titles.
-_MUSIC_KEYWORDS = (
-    "official audio", "official video", "music video", "lyric video",
-    "lyrics video", "feat", "remix", "remastered",
-    "album", "soundtrack", "ost",
-)
-_PODCAST_KEYWORDS = (
-    "episode", "podcast", "interview", "talk show", "conversation",
-)
-_TUTORIAL_KEYWORDS = (
-    "how to", "tutorial", "guide", "walkthrough", "step by step",
-    "masterclass", "course", "lesson", "learn", "explainer",
-)
-
-# Contextual patterns for words that are too ambiguous to match on
-# their own. Each pattern is applied to the RAW (non-lowercased)
-# title, because two of them rely on case to disambiguate.
-#
-#   * `\bft\.[\s(]+[A-Z]` — featuring credit. Requires the period
-#     (distinguishes "Artist ft. Drake" from "6 ft tall") AND a
-#     following capital letter (the featured artist's name,
-#     distinguished from a lowercase measurement adjective such as
-#     "tall"). "6 Ft. Tall Shelf" (title-case measurement) is the
-#     one residual false positive this pattern still permits; it is
-#     far rarer than lowercase "6 ft tall" and the consequence
-#     (misfiled into Music/) is minor. "Artist ft. drake" (all
-#     lowercase) falls through, but so does any case-stripped
-#     measurement, so at least one of the two competing interpretations
-#     is always chosen consistently.
-#
-#   * `\bnew\s+single\b(?!...)` — music-release phrasing. The
-#     negative lookahead filters out the game-context false
-#     positive ("new single player mode", "new single game") that
-#     was the reason C2 dropped bare "single" in the first place.
-#
-#   * `\(\s*single\s*\)` — parenthesised music tag ("Song (Single)",
-#     "Track ( single )"). Parenthesised tags are essentially never
-#     used for game genres, so this needs no lookahead.
-_CONTEXTUAL_MUSIC_PATTERNS = (
-    re.compile(r"\bft\.[\s(]+[A-Z]"),
-    re.compile(
-        r"\bnew\s+single\b"
-        r"(?!\s*-?\s*(?:player|mode|game|track|piece|family|story|"
-        r"unit|lane|row|home|room|core|thread|task|page|file|"
-        r"source|seat|sign|line))",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\(\s*single\s*\)", re.IGNORECASE),
-)
-
-# Podcast episode-number pattern. Requires a digit after the "ep" or
-# "ep." so it matches "Ep. 42", "ep 12", "EP 5" but not "New EP",
-# "Debut EP", "step. by step" (which wouldn't match anyway).
-_CONTEXTUAL_PODCAST_PATTERNS = (
-    re.compile(r"\b[Ee][Pp]\.?\s*\d"),
-)
 
 
-def _contextual_match(raw_title: str, patterns: tuple) -> bool:
-    """True when any of the compiled regex `patterns` matches
-    `raw_title`. Used for the ambiguous keywords handled above,
-    where matching the *shape* the word appears in is what
-    distinguishes the correct category from a false positive."""
-    for pattern in patterns:
-        if pattern.search(raw_title):
-            return True
-    return False
 
 
-def detect_content_category(info: Optional[dict]) -> str:
-    """Return one of CONTENT_CATEGORIES ("music", "podcast",
-    "tutorial", "other") for a yt-dlp info dict.
-
-    Preference order:
-
-      1. The extractor's own `categories` / `category` field - the
-         most reliable signal because the site itself declared it.
-      2. Title-based keyword match for music and tutorials. These
-         keywords are strong: "Official music video" almost never
-         appears in a podcast.
-      3. Duration heuristic for podcasts: a >=30-minute video without
-         music/tutorial keywords and with "episode" / "podcast" in the
-         title is a podcast. A >=30-minute video with no other signal
-         is more likely a podcast than anything else - the alternative
-         is "other", which is what a first-time user would prefer to
-         see when they've watched a 45-minute interview.
-      4. "other" as the catch-all.
-
-    Never raises. Returns "other" for None or empty input.
-    """
-    if not info:
-        return "other"
-    # Extractor-reported category wins outright.
-    raw_category = (
-        info.get("categories") or info.get("category") or ""
-    )
-    if isinstance(raw_category, list):
-        category_text = " ".join(str(c) for c in raw_category).lower()
-    else:
-        category_text = str(raw_category).lower()
-
-    if category_text:
-        if "music" in category_text:
-            return "music"
-        if "podcast" in category_text:
-            return "podcast"
-        if "education" in category_text or "tutorial" in category_text:
-            return "tutorial"
-
-    # Contextual patterns need the original case to distinguish, e.g.,
-    # "ft. Drake" (featuring credit) from "ft. tall" (measurement), so
-    # keep both the raw title and a lowercased version.
-    raw_title = str(info.get("title") or "")
-    title = raw_title.lower()
-    if title:
-        if (_keyword_match(title, _MUSIC_KEYWORDS)
-                or _contextual_match(raw_title, _CONTEXTUAL_MUSIC_PATTERNS)):
-            return "music"
-        if _keyword_match(title, _TUTORIAL_KEYWORDS):
-            return "tutorial"
-        if (_keyword_match(title, _PODCAST_KEYWORDS)
-                or _contextual_match(raw_title, _CONTEXTUAL_PODCAST_PATTERNS)):
-            return "podcast"
-
-    # C2: a bare long duration is NOT a podcast signal. A 2-hour
-    # movie, documentary, or livestream used to fall into this branch
-    # and land under Podcasts/. Only classify as podcast when there's
-    # an additional hint beyond duration - a podcast-related word in
-    # the title (already checked above), the uploader, the channel,
-    # or the beginning of the description. Otherwise the file goes
-    # to Other/ where the user can move it (or rename their Other
-    # folder in Settings → Downloads) without an unexpected trip
-    # through the Podcasts/ folder first.
-    try:
-        duration = float(info.get("duration") or 0)
-    except (TypeError, ValueError):
-        duration = 0.0
-    if duration >= 1800:  # 30 minutes
-        # Cheap concatenation of the three fields a podcast would
-        # plausibly name itself in. Description is capped so a huge
-        # metadata blob doesn't dominate the match cost.
-        combined = " ".join([
-            str(info.get("uploader") or ""),
-            str(info.get("channel") or ""),
-            str(info.get("description") or "")[:200],
-        ]).lower()
-        if combined and _keyword_match(
-            combined, ("podcast", "episode", "radio show", "talk show"),
-        ):
-            return "podcast"
-
-    return "other"
 
 
-def _keyword_match(text: str, keywords: tuple) -> bool:
-    """Case-insensitive word-boundary match for any keyword.
 
-    Callers pass already-lowercased text. Each keyword is compiled as
-    \\b<keyword>\\b, so "ost" matches "The OST" but not "Most" or
-    "Post". Multi-word phrases work: "how to" matches "How to bake"
-    but not "show total".
-    """
-    for kw in keywords:
-        if re.search(r"\b" + re.escape(kw) + r"\b", text):
-            return True
-    return False
+
 
 
 
@@ -2634,222 +1872,60 @@ def _keyword_match(text: str, keywords: tuple) -> bool:
 # without having to run yt-dlp against the URL a second time.
 # ---------------------------------------------------------------------------
 
-# Cached after the first successful walk. yt-dlp's extractor package
-# takes ~500ms–2s to import cold; the set can't change without restarting
-# the app (the update flow's own dialog requires a restart), so a plain
-# process-lifetime cache is correct.
-_EXTRACTOR_CACHE: Optional[list] = None
-
-# Best-effort hostname extraction from a yt-dlp _VALID_URL pattern.
-# Matches sequences shaped like `sub\.domain\.tld` or `sub.domain.tld`
-# (each label separated by an escaped or literal dot) and picks the
-# longest, on the theory that the primary domain appears longer than
-# auxiliary hosts like www. or m. — which is true for the vast
-# majority of yt-dlp patterns. Non-matches (patterns with no dotted
-# hostname at all) yield "", and callers treat "" as "unknown host,
-# skip the host-based diagnostic."
-_EXTRACTOR_HOSTNAME_RE = re.compile(
-    r"(?:[a-z0-9-]+(?:\\.|\.))+[a-z]{2,}",
-    re.IGNORECASE,
-)
 
 
 
-def _extractor_hostname(url_pattern: str) -> str:
-    """Best-effort hostname from a yt-dlp _VALID_URL regex. Returns ""
-    for patterns that don't embed a recognizable host (rare — mostly
-    extractors keyed off an ID-only pattern)."""
-    if not url_pattern:
-        return ""
-    matches = _EXTRACTOR_HOSTNAME_RE.findall(url_pattern)
-    if not matches:
-        return ""
-    best = max(matches, key=len).replace("\\.", ".").lower()
-    # The regex only matches [a-z0-9-] + dots, so there's no path tail
-    # to strip. Return the whole match.
-    return best
 
 
-def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
-    """Sorted list of dicts describing every working yt-dlp extractor.
-
-    Each dict has: name, description, url_pattern (string), hostname
-    (best-effort inferred from url_pattern; "" when unknown).
-
-    Cached process-wide after the first call. The first call imports
-    yt-dlp's entire extractor package (several hundred modules) and
-    takes ~500ms–2s. Callers must therefore run this on a worker
-    thread — SupportedSitesDialog wraps it in run_in_background for
-    exactly that reason.
-
-    `force_refresh=True` bypasses the cache; intended for tests, not
-    for any production code path.
-
-    Stderr from the enumeration is filtered to drop one specific
-    yt-dlp diagnostic: ``YoutubeClipIE`` (a legacy lazy-loaded
-    extractor) doesn't define ``WORKING`` at the lazy-wrapper level,
-    so yt-dlp prints "Falling back to normal extractor since lazy
-    extractor YoutubeClipIE does not have attribute WORKING; please
-    report this issue on github.com/yt-dlp". That message is a note to
-    the yt-dlp maintainers, not something this app can fix, and it
-    pollutes test output and the developer console every time the
-    Supported Sites dialog opens. Everything else from stderr is
-    re-emitted unchanged so real diagnostics aren't lost."""
-    global _EXTRACTOR_CACHE
-    if _EXTRACTOR_CACHE is not None and not force_refresh:
-        return _EXTRACTOR_CACHE
-    import sys
-    from contextlib import redirect_stderr
-    from io import StringIO
-
-    import yt_dlp.extractor  # local: first call is heavy, defer it
-    extractors = []
-    _stderr_capture = StringIO()
-    try:
-        with redirect_stderr(_stderr_capture):
-            for extractor_class in yt_dlp.extractor.gen_extractor_classes():
-                # Skip extractors marked as broken in this yt-dlp version —
-                # they'd match a URL but fail extraction, and showing them
-                # as "supported" would be misleading.
-                #
-                # Accessing `.WORKING` on a lazy-loaded extractor triggers
-                # yt-dlp's own fallback path (which loads the real class and
-                # prints the warning we're filtering). That's exactly what
-                # we want here — the real class's WORKING value is more
-                # accurate than the lazy wrapper's default — so no change
-                # to the check, just to its stderr noise.
-                if not getattr(extractor_class, "WORKING", True):
-                    continue
-                # X1: this whole block must sit inside the for loop so it
-                # runs once per extractor. Before the fix the block was
-                # dedented out (still inside `with`, but outside `for`),
-                # so it ran exactly once on the last extractor - the
-                # Supported Sites dialog showed 1 entry instead of ~1,750,
-                # and every enqueue/library-helper test that relies on
-                # the extractor list matched only "generic".
-                name = (
-                    getattr(extractor_class, "IE_NAME", "")
-                    or getattr(extractor_class, "__name__", "")
-                )
-                description = getattr(extractor_class, "IE_DESC", "") or ""
-                valid_url = getattr(extractor_class, "_VALID_URL", "") or ""
-                # _VALID_URL is usually a string but occasionally a tuple of
-                # alternative patterns; join them so the dialog can display
-                # and copy one blob.
-                if isinstance(valid_url, (list, tuple)):
-                    valid_url = " | ".join(str(p) for p in valid_url)
-                else:
-                    valid_url = str(valid_url)
-                extractors.append({
-                    "name": name,
-                    "description": description if isinstance(description, str) else "",
-                    "url_pattern": valid_url,
-                    "hostname": _extractor_hostname(valid_url),
-                })
-    finally:
-        _captured = _stderr_capture.getvalue()
-        if _captured:
-            _kept = [
-                line for line in _captured.splitlines()
-                if "does not have attribute WORKING" not in line
-            ]
-            if _kept:
-                try:
-                    sys.stderr.write("\n".join(_kept) + "\n")
-                    sys.stderr.flush()
-                except Exception:  # noqa: BLE001 - never let stderr re-emission crash the extractor walk
-                    pass
-
-    extractors.sort(key=lambda e: e["name"].lower())
-    _EXTRACTOR_CACHE = extractors
-    return extractors
 
 
-def extractors_for_host(hostname: str, extractors: Optional[list] = None) -> list:
-    """Every extractor whose inferred hostname is `hostname` or a
-    subdomain of it. `extractors` may be a pre-fetched list (from a
-    cached call to list_yt_dlp_extractors) or None (fetch fresh — the
-    first call is heavy, so callers on the GUI thread should pass a
-    cached list)."""
-    if not hostname:
-        return []
-    if extractors is None:
-        extractors = list_yt_dlp_extractors()
-    normalized = hostname.lower().strip(".").rstrip(".")
-    if normalized.startswith("www."):
-        normalized = normalized[4:]
-    matches = []
-    for extractor in extractors:
-        extractor_host = (extractor.get("hostname") or "").strip(".")
-        if not extractor_host:
-            continue
-        if normalized == extractor_host or normalized.endswith("." + extractor_host):
-            matches.append(extractor)
-    return matches
 
 
-# Short user-facing hint per categorize_error category. Only the
-# categories a user can meaningfully act on have entries; anything else
-# falls through to "" (no hint appended to the card, no banner
-# beyond the existing error message).
-_SITE_SUPPORT_HINTS = {
-    "unsupported": (
-        "yt-dlp has no specific extractor for this URL. "
-        "Browse the full list under Tools \u2192 Supported Sites to "
-        "check whether the site is supported at all."
-    ),
-    "login": (
-        "This link requires a login. Save cookies for the site via "
-        "the cookie profile manager, then pick the profile in "
-        "Advanced options \u2192 Authentication."
-    ),
-    "region": (
-        "This content is blocked in your region. A VPN or proxy may "
-        "help \u2014 configure one in Advanced options \u2192 Network."
-    ),
-    "unavailable": (
-        "The video has been removed or made private. Re-check the "
-        "URL, or try a different source."
-    ),
-}
 
 
-def site_support_hint(url: str, error_message: str) -> str:
-    """One-line user-facing diagnostic for a failed link check, or ""
-    when the failure isn't one of the categories users can act on.
 
-    Used by the Download page to augment the raw yt-dlp error text
-    with an explanation of *why* the site is failing and *what to do
-    about it*. The hostname is only used for the "unsupported" case:
-    we mention it so the user can see the exact host they pasted,
-    which catches typos and unsupported-regional-variants that look
-    right at a glance."""
-    category = categorize_error(error_message or "").get("category")
-    hint = _SITE_SUPPORT_HINTS.get(category or "", "")
-    if not hint:
-        return ""
-    if category == "unsupported":
-        try:
-            host = (urlparse(url).hostname or "").lower()
-        except (ValueError, AttributeError):
-            host = ""
-        if host.startswith("www."):
-            host = host[4:]
-        if host:
-            return (
-                f"yt-dlp has no specific extractor for {host}. "
-                f"Browse the full list under Tools \u2192 Supported "
-                f"Sites to check whether the site is supported at all."
-            )
-    return hint
+
+
+
+
 
 
 from core.formatting import format_size      # noqa: E402,F401 (used inside this module)
+from core.error_classify import _IPV4_RE, categorize_error      # noqa: E402,F401 (used inside this module)
 
 
 # Code that moved to its own module is still reachable as core.utils.<name>. The lookup is lazy because those
 # modules import from this one (a plain import here would be circular).
 _MOVED = {
+    "resolve_private_folder": "core.cookie_files",
+    "_set_windows_hidden_attribute": "core.cookie_files",
+    "write_netscape_cookiefile": "core.cookie_files",
+    "_restrict_to_owner": "core.cookie_files",
+    "read_netscape_cookiefile": "core.cookie_files",
+    "cookie_profile_expiry_info": "core.cookie_files",
+    "_EXTRACTOR_CACHE": "core.extractor_info",
+    "_EXTRACTOR_HOSTNAME_RE": "core.extractor_info",
+    "_extractor_hostname": "core.extractor_info",
+    "list_yt_dlp_extractors": "core.extractor_info",
+    "extractors_for_host": "core.extractor_info",
+    "_SITE_SUPPORT_HINTS": "core.extractor_info",
+    "site_support_hint": "core.extractor_info",
+    "_MUSIC_KEYWORDS": "core.content_category",
+    "_PODCAST_KEYWORDS": "core.content_category",
+    "_TUTORIAL_KEYWORDS": "core.content_category",
+    "_CONTEXTUAL_MUSIC_PATTERNS": "core.content_category",
+    "_CONTEXTUAL_PODCAST_PATTERNS": "core.content_category",
+    "_contextual_match": "core.content_category",
+    "detect_content_category": "core.content_category",
+    "_keyword_match": "core.content_category",
+    "_CLASSIFY_STRIP_RE": "core.error_classify",
+    "_sanitize_for_classification": "core.error_classify",
+    "_CATEGORY_RULES": "core.error_classify",
+    "_EXTRA_CATEGORY_META": "core.error_classify",
+    "_UNKNOWN_ERROR_META": "core.error_classify",
+    "categorize_error": "core.error_classify",
+    "_IPV4_RE": "core.error_classify",
+    "_IPV6_BRACKETED_INNER_RE": "core.error_classify",
     "_PRERELEASE_RANK": "core.app_update",
     "_FINAL_RANK": "core.app_update",
     "parse_version": "core.app_update",
