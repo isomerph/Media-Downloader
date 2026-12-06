@@ -3,6 +3,7 @@
 The URL rules, filename preview, error text, retry actions, command search, link router and network policy live in
 their own modules (see _MOVED below); they are still importable from here for existing callers."""
 
+import http.client
 import ipaddress
 import locale
 import math
@@ -1390,6 +1391,18 @@ def _is_public_http_url(url: str) -> tuple:
     return True, ""
 
 
+def _refuse_unsafe_peer(sock) -> None:
+    """Check the address the socket really connected to: a name that changed its answer between the check and the
+    connection (DNS rebinding) cannot reach an internal host this way."""
+    try:
+        peer = ipaddress.ip_address(sock.getpeername()[0])
+    except (OSError, ValueError, IndexError, AttributeError):
+        return
+    if _is_unsafe_ip(peer):
+        sock.close()
+        raise urllib.error.URLError(f"refused a connection to an internal address ({peer})")
+
+
 def _build_preview_opener(proxy: str = ""):
     """L23: preview-only opener with SSRF guards. Every redirect hop is
     checked; the total chain is capped at 5 (urllib's default is 10).
@@ -1418,7 +1431,27 @@ def _build_preview_opener(proxy: str = ""):
                 )
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+    class _PeerCheckedHTTP(http.client.HTTPConnection):
+        def connect(self):
+            super().connect()
+            _refuse_unsafe_peer(self.sock)
+
+    class _PeerCheckedHTTPS(http.client.HTTPSConnection):
+        def connect(self):
+            super().connect()
+            _refuse_unsafe_peer(self.sock)
+
+    class _HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(_PeerCheckedHTTP, req)
+
+    class _HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(_PeerCheckedHTTPS, req)
+
     handlers: List[Any] = [_SafeRedirectHandler()]
+    if not proxy:           # with a proxy the peer is the proxy itself; the address check ran on the URL
+        handlers += [_HTTPHandler(), _HTTPSHandler()]
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     return urllib.request.build_opener(*handlers)

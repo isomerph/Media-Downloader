@@ -658,3 +658,38 @@ class FtpProbeProxyTests(unittest.TestCase):
         with patch("core.ftp.FtpDownloader") as ftp:
             self.assertIsNone(link_router._ftp_size("ftp://example.com/a.bin"))
         ftp.assert_not_called()
+
+
+class PreviewPeerCheckTests(unittest.TestCase):
+    def test_preview_refuses_a_connection_that_lands_on_loopback(self):
+        """A public-looking name that resolves to 127.0.0.1 after the up-front check is still refused."""
+        import http.server
+        import threading
+        from unittest.mock import patch
+        from core import utils
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                Handler.hit = True
+                self.send_response(200)
+                self.end_headers()
+            do_GET = do_HEAD
+
+            def log_message(self, *a):
+                pass
+
+        Handler.hit = False
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://rebind.example:{server.server_address[1]}/x"
+        import socket
+        orig = socket.getaddrinfo
+
+        def fake(host, *a, **k):
+            return orig("127.0.0.1", *a, **k) if host == "rebind.example" else orig(host, *a, **k)
+        with patch.object(utils, "_is_public_http_url", return_value=(True, "")), patch.object(socket, "getaddrinfo", fake):
+            result = utils.expand_url_redirect(url, timeout=3)
+        self.assertEqual(result, url)
+        self.assertFalse(Handler.hit, "the request reached the loopback server")
