@@ -261,8 +261,8 @@ class PlaylistPickerTests(PickerBase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text("{not json", encoding="utf-8")
-            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("panels.QMessageBox.critical") as crit:
+            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("PySide6.QtWidgets.QMessageBox.critical") as crit:
                 p._load_configuration()
                 crit.assert_called_once()
 
@@ -273,12 +273,12 @@ class PlaylistPickerTests(PickerBase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text(json.dumps(cfg), encoding="utf-8")
-            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("panels.QMessageBox.question", return_value=QMessageBox.No):
+            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.No):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "video")
-            with patch("panels.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("panels.QMessageBox.question", return_value=QMessageBox.Yes):
+            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
+                 patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "all")
 
@@ -322,7 +322,7 @@ class ChannelTabTests(PickerBase):
     def test_switch_success_replaces_entries(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         new = make_entries(3)
-        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": True, "entries": new})), \
              patch("core.utils.build_channel_tab_url", return_value="u"):
             p.channel_tabs.setValue("shorts")
@@ -332,10 +332,10 @@ class ChannelTabTests(PickerBase):
 
     def test_switch_failure_reverts(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
-        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": False, "error": "nope"})), \
              patch("core.utils.build_channel_tab_url", return_value="u"), \
-             patch("panels.QMessageBox.warning") as warn:
+             patch("PySide6.QtWidgets.QMessageBox.warning") as warn:
             p.channel_tabs.setValue("streams")
         warn.assert_called_once()
         self.assertEqual(p.channel_tabs.value(), "videos")
@@ -345,7 +345,7 @@ class ChannelTabTests(PickerBase):
     def test_video_mode_falls_back_when_not_in_new_tab(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         other = [{"id": "z", "title": "Zed"}]
-        with patch("panels._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
+        with patch("playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
                    on_done({"valid": True, "entries": other})), \
              patch("core.utils.build_channel_tab_url", return_value="u"):
             p.channel_tabs.setValue("shorts")
