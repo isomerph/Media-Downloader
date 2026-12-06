@@ -77,3 +77,24 @@ incomplete folder; extension holds the browser download while the app is asked.
 **Still open (each is its own change):** OS keyring on macOS/Linux; DNS-rebinding pinning and the SSRF check for the
 site grabber and yt-dlp; SQL-backed history and stats; splitting the large modules and the mixin window; removing
 the duplicated helpers; Ruff `I`/`UP`/`S`; all of Phase 5.
+
+## Module split (third pass)
+
+Split along each file's own section banners; the old file stays as a thin hub that re-exports every name, so
+`from core.utils import X`, `from core.base import X`, `from core.services import X`, `from tools import X` and
+`from panels import X` still work.
+
+- `core/utils.py` 4,703 -> about 2,000 lines: `formatting`, `format_selection`, `app_update`, `error_classify`,
+  `content_category`, `extractor_info`, `cookie_files`.
+- `core/base.py`: `constants`, `events`, `design_tokens`, `bandwidth_schedule`, `dynamic_color`.
+- `core/services.py` 3,500 -> 190 lines: `workers`, `direct_download`, `direct_worker`, `download_service`,
+  `library`, `library_thumbs`, `stats_analytics`, `comprehensive_export`, `diagnostics_bundle`.
+- `core/queue_manager.py`: `group_tracker`, `download_job`, `job_files`, `output_paths` (the `QueueManager` class and
+  `headless` stay together).
+- `ui/tools.py` 4,400 -> 290 lines: `stats_dashboard`, `appearance`, `ui_gallery`, `qt_bridge`, and the video, audio
+  and media-tools dialogs. `ui/panels.py` 3,900 -> 46 lines: `options_panel`, `playlist_page`, `video_tab`,
+  `link_info_dialog`, `simple_panel`, `command_palette`.
+
+Not split: `ui/kit.py` (its sections share module-level aliases and need a hand-made order), the `QueueManager`
+class (one 3,900-line class: splitting it means mixins or composition), `core/torrent.py`, `core/base.py` persistence
+(tests patch its paths on `core.base`).
