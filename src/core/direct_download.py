@@ -1,0 +1,636 @@
+"""Direct-file download engine (Qt-free, standard library only) (split out of services.py)."""
+
+import hashlib
+import http.client
+import json
+import logging
+import os
+import re
+import socket
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from email.message import Message
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+from urllib.parse import unquote, urlparse
+from core.utils import (
+    HOST_LIMITER,
+    HostLimiter,
+    NetworkPolicy,
+)
+
+
+
+
+
+# ============================================================================
+# direct_download - Direct-file download engine (Qt-free, standard library only).
+# ============================================================================
+
+LOG = logging.getLogger("MediaDownloader")
+CHUNK = 64 * 1024
+MIN_SEGMENT = 1024 * 1024
+MAX_CONNECTIONS = 16
+STATE_SUFFIX, PART_SUFFIX = ".mdu", ".part"
+_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
+class DownloadError(Exception):
+    pass
+
+
+class Cancelled(DownloadError):
+    pass
+
+
+class NoRangeSupport(DownloadError):
+    pass
+
+
+@dataclass
+class Probe:
+    url: str                      # final URL after redirects
+    size: Optional[int]
+    ranges: bool
+    filename: str
+    etag: str = ""
+    last_modified: str = ""
+
+
+@dataclass
+class Result:
+    path: Path
+    size: int
+    sha256: str
+    resumed: bool
+    connections_used: int
+
+
+_INVISIBLE_RE = re.compile("[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+
+
+def safe_filename(name: str, default: str = "download") -> str:
+    name = unquote(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = _INVISIBLE_RE.sub("", name)             # direction overrides and zero-width marks can fake an extension
+    name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip(" .")
+    if not name or name.split(".")[0].lower() in _RESERVED:
+        return default if not name else "_" + name
+    if len(name) > 200:                              # shorten the stem, never the extension
+        stem, dot, ext = name.rpartition(".")
+        if dot and 0 < len(ext) <= 20:
+            name = stem[:200 - len(ext) - 1].rstrip(" .") + "." + ext
+        else:
+            name = name[:200]
+    return name
+
+
+def filename_from_headers(content_disposition: str, url: str) -> str:
+    if content_disposition:
+        msg = Message()
+        msg["content-disposition"] = content_disposition
+        fname = msg.get_filename()
+        m = re.search(r"filename\*\s*=\s*([^']*)'[^']*'([^;]+)", content_disposition, re.I)
+        if m:
+            try:
+                fname = unquote(m.group(2), encoding=m.group(1) or "utf-8")
+            except LookupError:
+                fname = unquote(m.group(2))
+        if fname:
+            return safe_filename(fname.replace("%", "%25"))      # already decoded: keep a literal %41
+    return safe_filename(urlparse(url).path)
+
+
+def unique_path(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for i in range(1, 10000):
+        cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
+        if not cand.exists():
+            return cand
+    raise DownloadError("Could not find a free file name")
+
+
+class _Segment:
+    __slots__ = ("start", "end", "pos", "active")
+
+    def __init__(self, start: int, end: int, pos: Optional[int] = None):
+        self.start, self.end, self.pos, self.active = start, end, start if pos is None else pos, False
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.end - self.pos)
+
+
+class _RateLimiter:
+    def __init__(self, bytes_per_sec: int):
+        self.rate, self._next, self._lock = max(0, int(bytes_per_sec)), 0.0, threading.Lock()
+
+    def set_rate(self, bytes_per_sec: Optional[int]) -> None:
+        with self._lock:
+            self.rate = max(0, int(bytes_per_sec or 0))
+            self._next = 0.0
+
+    def wait(self, nbytes: int, cancel: threading.Event) -> None:
+        if not self.rate:
+            return
+        with self._lock:
+            now = time.monotonic()
+            self._next = max(self._next, now) + nbytes / self.rate
+            delay = self._next - now - 1.0          # allow a one-second burst
+        while delay > 0 and not cancel.is_set():
+            time.sleep(min(delay, 0.1))
+            delay -= 0.1
+
+
+class DirectDownloader:
+    def __init__(self, url: str, folder, filename: Optional[str] = None, connections: int = 8,
+                 headers: Optional[Dict[str, str]] = None, timeout: float = 20.0, retries: int = 5,
+                 speed_limit: int = 0, progress: Optional[Callable[[dict], None]] = None,
+                 cancel: Optional[threading.Event] = None, expected_sha256: str = "",
+                 min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
+                 policy: Optional[NetworkPolicy] = None, host_limiter: Optional[HostLimiter] = None,
+                 patience: float = 0.0, refresh_url: Optional[Callable[[str], Optional[str]]] = None,
+                 expected_hash: str = ""):
+        if urlparse(url).scheme not in ("http", "https"):
+            raise DownloadError("Only http(s) links are supported")
+        self.url, self.folder = url, Path(folder)
+        self._origin = urlparse(url).netloc.lower()       # where the user's cookies are allowed to go
+        self._origin_scheme = urlparse(url).scheme.lower()
+        self.policy = policy or NetworkPolicy()
+        self.host_limiter = host_limiter or HOST_LIMITER
+        self.host = (urlparse(url).hostname or "").lower()
+        self._opener = self.policy.opener()
+        self.filename = safe_filename(filename) if filename else None
+        self.connections = max(1, min(MAX_CONNECTIONS, int(connections)))
+        self.headers = {k: v for k, v in (headers or {}).items() if k.lower() not in ("range", "host")}
+        self.headers.setdefault("User-Agent", "Mozilla/5.0 MediaDownloaderUltra")
+        self.timeout, self.retries, self.backoff = timeout, retries, backoff
+        self.limiter = _RateLimiter(speed_limit)
+        self.progress, self.cancel = progress, cancel or threading.Event()
+        self.expected_sha256 = expected_sha256.lower().strip()
+        self.expected_hash = (expected_hash or "").lower().strip()        # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
+        self.min_segment, self.overwrite = max(1, int(min_segment)), overwrite
+        self._lock = threading.Lock()
+        self._segments: List[_Segment] = []
+        self._downloaded = 0
+        self._cap = self.connections               # lowered when the server pushes back
+        self._active = 0
+        self._peak = 0
+        self._error: Optional[Exception] = None
+        self._no_range = False
+        self._speed_marks: List = []
+        # How long a lost connection (sleep, Wi-Fi switch, router restart) is waited out before giving up.
+        # 0 keeps the old behaviour: only the retry count matters.
+        self.patience = max(0.0, float(patience))
+        # Called with the address that was refused (HTTP 401/403/404/410 in the middle of a download) to get a fresh
+        # one for the same file, e.g. when a signed link expires.
+        self.refresh_url = refresh_url
+        self._refreshes = 0
+        self._refresh_lock = threading.Lock()
+
+    # ---- probing -------------------------------------------------------------------------------------------
+    def _open(self, extra: Optional[Dict[str, str]] = None, method: str = "GET"):
+        headers = {**self.headers, **(extra or {})}
+        now = urlparse(self.url)
+        if now.netloc.lower() != self._origin or (self._origin_scheme == "https" and now.scheme.lower() != "https"):
+            # after a redirect to another server, or from https down to http: no cookies, no login
+            headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
+        req = urllib.request.Request(self.url, headers=headers, method=method)
+        return self._opener.open(req, timeout=self.timeout)
+
+    def probe(self) -> Probe:
+        """Size, Range support and file name. Tries HEAD, then a 1-byte ranged GET."""
+        info: Optional[Probe] = None
+        try:
+            with self._open(method="HEAD") as r:
+                length = r.headers.get("Content-Length")
+                info = Probe(r.geturl(), int(length) if length and length.isascii() and length.isdigit() else None,
+                             "bytes" in (r.headers.get("Accept-Ranges") or "").lower(),
+                             filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
+                             r.headers.get("ETag", ""), r.headers.get("Last-Modified", ""))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+        if info is None or info.size is None or not info.ranges:
+            try:
+                with self._open({"Range": "bytes=0-0"}) as r:
+                    total = None
+                    cr = r.headers.get("Content-Range", "")
+                    m = re.match(r"bytes\s+\d+-\d+/(\d+)", cr)
+                    if r.status == 206 and m:
+                        total, ranges = int(m.group(1)), True
+                    else:
+                        length = r.headers.get("Content-Length")
+                        total = int(length) if length and length.isascii() and length.isdigit() else None
+                        ranges = False
+                    info = Probe(r.geturl(), total, ranges,
+                                 filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
+                                 r.headers.get("ETag", ""), r.headers.get("Last-Modified", ""))
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                raise DownloadError(f"The server answered HTTP {exc.code}")
+            except (urllib.error.URLError, OSError) as exc:
+                raise DownloadError(f"Could not reach the server: {exc}")
+        return info
+
+    # ---- state file ----------------------------------------------------------------------------------------
+    def _save_state(self, state_path: Path, probe: Probe) -> None:
+        with self._lock:
+            segs = [[s.start, s.end, s.pos] for s in self._segments]
+        tmp = state_path.with_suffix(STATE_SUFFIX + ".tmp")
+        try:
+            tmp.write_text(json.dumps({"url": self.url, "size": probe.size, "etag": probe.etag,
+                                       "last_modified": probe.last_modified, "segments": segs}), encoding="utf-8")
+            os.replace(tmp, state_path)
+        except OSError as exc:
+            LOG.debug("Could not save resume state: %s", exc)
+
+    @staticmethod
+    def _load_state(state_path: Path, part: Path, probe: Probe) -> Optional[List[_Segment]]:
+        try:
+            st = json.loads(state_path.read_text(encoding="utf-8"))
+            if (st["size"] != probe.size or (st.get("etag") or "") != probe.etag
+                    or (st.get("last_modified") or "") != probe.last_modified
+                    or not part.is_file() or part.stat().st_size != probe.size):
+                return None
+            segs = [_Segment(int(a), int(b), int(c)) for a, b, c in st["segments"]]
+            ok = all(0 <= s.start <= s.pos <= s.end <= probe.size for s in segs)
+            ok = ok and sum(s.end - s.start for s in segs) == probe.size
+            return segs if ok else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    # ---- segment bookkeeping -------------------------------------------------------------------------------
+    def _plan(self, size: int) -> List[_Segment]:
+        n = max(1, min(self.connections, size // self.min_segment or 1))
+        step = -(-size // n)
+        return [_Segment(i * step, min(size, (i + 1) * step)) for i in range(n) if i * step < size]
+
+    def _claim(self) -> Optional[_Segment]:
+        """An idle segment, else half of the biggest running one (work stealing)."""
+        with self._lock:
+            for s in self._segments:
+                if not s.active and s.remaining > 0:
+                    s.active = True
+                    return s
+            busiest = max((s for s in self._segments if s.active), key=lambda s: s.remaining, default=None)
+            if busiest and busiest.remaining >= 2 * self.min_segment:
+                mid = busiest.pos + busiest.remaining // 2
+                new = _Segment(mid, busiest.end)
+                busiest.end = mid
+                new.active = True
+                self._segments.append(new)
+                return new
+        return None
+
+    # ---- workers ---------------------------------------------------------------------------------------------
+    @staticmethod
+    def _is_network_trouble(exc: BaseException) -> bool:
+        """A lost or reset connection, as opposed to the server answering with an error."""
+        if isinstance(exc, urllib.error.HTTPError):
+            return False
+        return isinstance(exc, (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout,
+                                socket.gaierror, http.client.HTTPException))
+
+    def _worker(self, part: Path) -> None:
+        failures = 0
+        down_since: Optional[float] = None
+        trouble = 0
+        try:
+            fh = open(part, "r+b")
+        except OSError as exc:
+            self._fail(DownloadError(f"Could not open the file: {exc}"))
+            return
+        with fh:
+            while not self.cancel.is_set() and self._error is None:
+                with self._lock:
+                    if self._active > self._cap:       # server asked us to slow down: retire this connection
+                        return
+                seg = self._claim()
+                if seg is None:
+                    return
+                try:
+                    self._fetch(seg, fh)
+                    failures = 0
+                    down_since, trouble = None, 0
+                except NoRangeSupport:
+                    self._no_range = True
+                    self._fail(NoRangeSupport("Server ignored the Range header"))
+                    return
+                except (urllib.error.URLError, OSError, ConnectionError, TimeoutError, DownloadError,
+                        http.client.HTTPException) as exc:
+                    with self._lock:
+                        seg.active = False
+                    if isinstance(exc, DownloadError) and not isinstance(exc, _Retry):
+                        self._fail(exc)
+                        return
+                    if isinstance(exc, ssl.SSLCertVerificationError) or \
+                            isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                        self._fail(DownloadError(f"The site's security certificate was refused: {exc}"))
+                        return
+                    if self.patience > 0 and self._is_network_trouble(exc):
+                        # Offline is not a failed attempt: keep trying with a growing pause until the patience runs out.
+                        now = time.monotonic()
+                        down_since = down_since if down_since is not None else now
+                        if now - down_since > self.patience:
+                            self._fail(DownloadError(f"No connection for {int(self.patience)} seconds: {exc}"))
+                            return
+                        trouble += 1
+                        self._sleep(min(15.0, max(self.backoff, 0.01) * 2 ** min(trouble, 5)))
+                        continue
+                    failures += 1
+                    if isinstance(exc, _Retry) and exc.lower_cap:
+                        with self._lock:
+                            self._cap = max(1, min(self._cap, self._active) - 1)
+                    if failures > self.retries:
+                        self._fail(DownloadError(f"Too many failed attempts: {exc}"))
+                        return
+                    self._sleep(getattr(exc, "delay", None) or min(30.0, self.backoff * 2 ** (failures - 1)))
+                else:
+                    with self._lock:
+                        seg.active = False
+
+    def _sleep(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not self.cancel.is_set():
+            time.sleep(0.05)
+
+    def _fail(self, exc: Exception) -> None:
+        with self._lock:
+            if self._error is None:
+                self._error = exc
+
+    def _refresh(self, refused: str) -> bool:
+        """Ask for a fresh address after the server refused ``refused``. One caller at a time; True when it changed."""
+        if self.refresh_url is None:
+            return False
+        with self._refresh_lock:
+            if self.url != refused:
+                return True                       # another connection already got a new address
+            if self._refreshes >= 3:
+                return False
+            self._refreshes += 1
+            try:
+                fresh = self.refresh_url(refused)
+            except Exception:  # noqa: BLE001 - a broken resolver just means "no new link"
+                LOG.debug("link refresh failed", exc_info=True)
+                return False
+            if not fresh or fresh == refused or urlparse(fresh).scheme not in ("http", "https"):
+                return False
+            old = self.url
+            self.url = fresh
+            try:
+                size = self.probe().size
+            except DownloadError:
+                size = None
+            expected = sum(x.end - x.start for x in self._segments)
+            if size is not None and expected and size != expected:
+                self.url = old                    # a different file: do not mix its bytes into this one
+                return False
+            return True
+
+    def _fetch(self, seg: _Segment, fh) -> None:
+        if seg.remaining <= 0:
+            return
+        used = self.url
+        try:
+            resp = self._open({"Range": f"bytes={seg.pos}-{seg.end - 1}"})
+        except urllib.error.HTTPError as exc:
+            code, retry_after = exc.code, exc.headers.get("Retry-After", "")
+            exc.close()
+            if code in (401, 403, 404, 410) and self._refresh(used):
+                raise _Retry("The link expired; using a fresh one")
+            if code in (429, 503):
+                self.host_limiter.penalize(self.host)
+                try:
+                    delay = min(60.0, float(retry_after))
+                except ValueError:
+                    delay = None
+                raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay)
+            if code == 416 and seg.remaining <= 0:
+                return
+            if code >= 500:
+                raise _Retry(f"HTTP {code}")
+            raise DownloadError(f"The server answered HTTP {code}")
+        with resp:
+            if resp.status != 206:
+                raise NoRangeSupport()
+            m = re.match(r"bytes\s+(\d+)-", resp.headers.get("Content-Range", ""))
+            if not m or int(m.group(1)) != seg.pos:
+                raise _Retry("Server returned a different range")
+            while not self.cancel.is_set():
+                with self._lock:
+                    want = seg.end - seg.pos
+                if want <= 0:
+                    return                              # another connection took over the tail
+                data = resp.read(min(CHUNK, want))
+                if not data:
+                    if seg.remaining > 0:
+                        raise _Retry("Connection closed early")
+                    return
+                self.limiter.wait(len(data), self.cancel)
+                with self._lock:
+                    n = min(len(data), seg.end - seg.pos)
+                    pos = seg.pos
+                if n <= 0:
+                    return
+                try:
+                    fh.seek(pos)
+                    fh.write(data[:n])
+                except OSError as exc:
+                    raise DownloadError(f"Could not write to the disk: {exc}. Check the free space and the folder.") from exc
+                with self._lock:
+                    n = min(n, max(0, seg.end - seg.pos))      # the tail may have been handed to another connection
+                    seg.pos += n
+                    self._downloaded += n
+
+    # ---- single-stream fallback ---------------------------------------------------------------------------------
+    def _single_stream(self, part: Path, probe: Probe) -> None:
+        self._segments = [_Segment(0, probe.size or 0)]
+        with self._open() as resp, open(part, "wb") as fh:
+            while not self.cancel.is_set():
+                data = resp.read(CHUNK)
+                if not data:
+                    break
+                self.limiter.wait(len(data), self.cancel)
+                fh.write(data)
+                with self._lock:
+                    self._downloaded += len(data)
+                    self._segments[0].pos = self._downloaded
+        if probe.size is None:
+            self._segments[0].end = self._downloaded
+
+    # ---- run -------------------------------------------------------------------------------------------------------
+    def run(self) -> Result:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        probe = self.probe()
+        name = self.filename or probe.filename
+        final = self.folder / name
+        if final.exists() and not self.overwrite:
+            final = unique_path(final)
+        part = final.with_name(final.name + PART_SUFFIX)
+        state_path = final.with_name(final.name + STATE_SUFFIX)
+        # A previous run may have used the un-numbered name; look for its state under the plain name first.
+        plain = self.folder / name
+        for cand_final in (plain, final):
+            if cand_final.exists() and not self.overwrite:
+                continue                       # never resume onto (and later replace) a finished file we must keep
+            cp, cs = cand_final.with_name(cand_final.name + PART_SUFFIX), cand_final.with_name(cand_final.name + STATE_SUFFIX)
+            if cs.exists() and probe.size and self._load_state(cs, cp, probe):
+                final, part, state_path = cand_final, cp, cs
+                break
+        resumed = False
+        started = time.monotonic()
+        if probe.size and probe.ranges:
+            segs = self._load_state(state_path, part, probe)
+            resumed = segs is not None
+            if segs is None:
+                with open(part, "wb") as fh:
+                    fh.truncate(probe.size)
+                segs = self._plan(probe.size)
+            self._segments = segs
+            self._downloaded = sum(s.pos - s.start for s in segs)
+            self.url = probe.url
+            self._run_segments(part, state_path, probe)
+            if self._no_range:
+                self._error, self._downloaded = None, 0
+                self._single_stream(part, probe)
+        else:
+            self.url = probe.url
+            self._single_stream(part, probe)
+        if self.cancel.is_set():
+            if probe.size and probe.ranges:
+                self._save_state(state_path, probe)
+            raise Cancelled("Download cancelled")
+        if self._error is not None:
+            if probe.size and probe.ranges:
+                self._save_state(state_path, probe)
+            raise self._error
+        size = part.stat().st_size
+        if probe.size is not None and size != probe.size:
+            part.unlink(missing_ok=True)                 # otherwise the saved state says "complete" and every retry fails the same way
+            state_path.unlink(missing_ok=True)
+            raise DownloadError(f"Size mismatch: got {size} bytes, expected {probe.size}")
+        digest = self._sha256(part)
+        if self.expected_sha256 and digest != self.expected_sha256.strip().lower():
+            part.unlink(missing_ok=True)
+            state_path.unlink(missing_ok=True)
+            raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        algo, _, wanted = self.expected_hash.strip().lower().partition(":")
+        wanted = wanted.strip()
+        if wanted and algo in ("sha1", "sha384", "sha512", "md5") and self._digest(part, algo) != wanted:
+            part.unlink(missing_ok=True)
+            state_path.unlink(missing_ok=True)
+            raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        if final.exists() and not self.overwrite:     # another download took this name while this one was running
+            final = unique_path(final)
+        os.replace(part, final)
+        state_path.unlink(missing_ok=True)
+        self._report("done", started, probe.size or size)
+        return Result(final, size, digest, resumed, self._peak or 1)
+
+    def _run_segments(self, part: Path, state_path: Path, probe: Probe) -> None:
+        threads: List[threading.Thread] = []
+        restarts = 0
+        started, last_save = time.monotonic(), time.monotonic()
+
+        def spawn():
+            t = threading.Thread(target=self._counted_worker, args=(part,), daemon=True)
+            threads.append(t)
+            t.start()
+        for _ in range(min(self.connections, max(1, len([s for s in self._segments if s.remaining > 0])))):
+            spawn()
+        while True:
+            alive = [t for t in threads if t.is_alive()]
+            if not alive:
+                # Every connection retired at once (a busy server lowered the cap) while parts were still missing:
+                # start one more, which is always allowed, instead of giving up. Bounded so a real fault still ends.
+                with self._lock:
+                    missing = any(s.remaining > 0 for s in self._segments)
+                if missing and self._error is None and not self.cancel.is_set() and restarts < 200:
+                    restarts += 1
+                    spawn()
+                    time.sleep(0.05)
+                    continue
+                break
+            # keep the connection count at the cap while there is still something to steal
+            with self._lock:
+                need = self._cap - self._active
+                work_left = any(s.remaining > 0 and not s.active for s in self._segments) or \
+                    any(s.active and s.remaining >= 2 * self.min_segment for s in self._segments)
+            if need > 0 and work_left and self._error is None and not self.cancel.is_set():
+                for _ in range(max(0, min(need, self._cap - len(alive)))):
+                    spawn()
+            time.sleep(0.1)
+            now = time.monotonic()
+            if now - last_save >= 1.0:
+                self._save_state(state_path, probe)
+                last_save = now
+            self._report("downloading", started, probe.size)
+        # a worker that failed leaves bytes undone with no one to do them
+        with self._lock:
+            unfinished = any(s.remaining > 0 for s in self._segments)
+        if unfinished and self._error is None and not self.cancel.is_set():
+            self._fail(DownloadError("The download stopped before every part arrived"))
+
+    def _counted_worker(self, part: Path) -> None:
+        # The first connection of a file is always allowed; extra ones must fit under the server's shared cap.
+        with self._lock:                       # reserve the slot in the same step as the "am I first" test
+            first = self._active == 0
+            self._active += 1
+        if not self.host_limiter.try_acquire(self.host, force=first):
+            with self._lock:
+                self._active -= 1
+            return
+        with self._lock:
+            self._peak = max(self._peak, self._active)
+        try:
+            self._worker(part)
+        finally:
+            with self._lock:
+                self._active -= 1
+            self.host_limiter.release(self.host)
+
+    # ---- reporting / checksum ----------------------------------------------------------------------------------
+    def _report(self, state: str, started: float, total: Optional[int]) -> None:
+        if not self.progress:
+            return
+        now = time.monotonic()
+        with self._lock:
+            done, active = self._downloaded, self._active
+            segments = [[s.start, s.pos, s.end] for s in self._segments[:256]]
+        self._speed_marks = [(t, b) for t, b in self._speed_marks if now - t <= 3.0] + [(now, done)]
+        t0, b0 = self._speed_marks[0]
+        speed = (done - b0) / (now - t0) if now > t0 else 0.0
+        eta = int((total - done) / speed) if total and speed > 1 else None
+        try:
+            self.progress({"state": state, "downloaded": done, "total": total, "speed": speed, "eta": eta,
+                           "connections": active, "segments": segments})
+        except Exception:  # noqa: BLE001 - a broken callback must not kill the download
+            LOG.debug("progress callback failed", exc_info=True)
+
+    @staticmethod
+    def _digest(path: Path, algo: str) -> str:
+        h = hashlib.new(algo)
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(block)
+        return h.hexdigest()
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(block)
+        return h.hexdigest()
+
+
+class _Retry(DownloadError):
+    def __init__(self, text: str, lower_cap: bool = False, delay: Optional[float] = None):
+        super().__init__(text)
+        self.lower_cap, self.delay = lower_cap, delay

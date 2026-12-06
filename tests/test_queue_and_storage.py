@@ -429,7 +429,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn(r"C:\Users\<user>\Videos\clip.mp4", out)
 
     def test_bundle_contains_only_redacted_logs(self):
-        from core import services as db
+        from core import diagnostics_bundle as db
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         log = d / "app.log"
@@ -483,7 +483,7 @@ class PersistenceTests(TmpPaths):
         out = persistence.scrub_settings_for_export({
             "raw_ydl_options": "--password x", "watch_folder_path": r"C:\Users\bob\w", "theme": "dark"})
         self.assertEqual(out, {"theme": "dark"})
-        from core import services as db
+        from core import diagnostics_bundle as db
         src = Path(db.__file__).read_text(encoding="utf-8")
         self.assertIn("os.path.basename(_ff)", src)
         with patch("core.utils.find_ffmpeg", return_value=r"/home/bob/tools/ffmpeg"):
