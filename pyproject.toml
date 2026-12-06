@@ -42,7 +42,7 @@ dependencies = [
     "pyside6-webengine==6.12.1.140",
     "pywin32-ctypes==0.2.3",
     "pywinstyles==1.8",
-    "rapidfuzz==3.14.6",
+    "rapidfuzz==3.14.7",
     "requests==2.34.2",
     "segno==1.6.6",
     "setuptools==84.2.1",
@@ -57,7 +57,7 @@ dependencies = [
 [dependency-groups]
 # Build and test tooling: installed by `uv sync` (the default group) but not part of the app's own requirements.
 dev = [
-    "playwright==1.65.2",
+    "playwright==1.65.3",
     "pyinstaller==6.22.3",
     "pyinstaller-hooks-contrib==2026.10",
 ]
