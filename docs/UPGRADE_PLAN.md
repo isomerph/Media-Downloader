@@ -7,6 +7,10 @@ Two more reviews of the `unstable` branch (snapshot `dcef25c`) were checked clai
 - **partly**: true with a qualification, written out.
 - **already done**: fixed in an earlier pass, or never a bug.
 
+**Progress:** items 1 to 11 are done (see each item). Open: 12 (needs your signing key), 13 (needs design decisions),
+17 and 18 (measure first), 16 (decided: no change, the function returns the probe facts, which the cache makes cheap),
+and the maintainability and feature lists below.
+
 Items are ordered by priority: data loss and wrong results first, then security hardening, then maintainability and
 features. Each item gets its own small commit and a test. Effort: S (hours), M (a day), L (several days).
 
@@ -146,7 +150,7 @@ starts empty. One-shot CLI runs leave the saved queue alone. Tests: `HeadlessRun
 | 13 | OS keyring for saved logins on macOS/Linux | confirmed (Base64 plus file mode 0600; DPAPI on Windows) | `keyring` as an optional dependency, with migration and export/delete behaviour. |
 | 14 | Direct downloader "temporary-file collisions" | same as item 1 | n/a |
 | 15 | HTTP and HTTPS treated as the same link (`core/downloads/guards.py` normalisation) | confirmed, probably intentional (duplicate warning) | Keep; document it. Revisit only if someone reports a wrong duplicate warning. |
-| 16 | `ensure_thumbnail` probes before checking the thumbnail file | partly (LRU cache makes it cheap) | Check `dest.is_file()` first when the caller does not need facts. |
+| 16 | `ensure_thumbnail` probes before checking the thumbnail file | partly (LRU cache makes it cheap); no change: the function returns the probe facts to every caller | none |
 | 17 | History filtering and pagination in SQL; statistics JSON rewritten per completion | confirmed, no measured problem | Measure with a large history first; then SQL queries with `LIMIT`. |
 | 18 | Per-download security report | new idea | Show why a link or file was blocked or flagged. |
 
