@@ -511,6 +511,17 @@ def open_folder(path: str) -> None:
     except Exception:  # noqa: BLE001
         pass
 
+_BATCH_DANGEROUS = '&|<>^%!"\r\n'
+
+
+def batch_args_unsafe(args: list[str]) -> bool:
+    """True when ``args`` would run a Windows ``.bat``/``.cmd`` script with an argument that ``cmd.exe`` would treat as
+    commands: it re-parses the command line even without shell=True, so a file name with & | ^ % ! or quotes could
+    run extra commands. Always False elsewhere."""
+    return bool(os.name == "nt" and args and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd")
+                and any(ch in a for a in args[1:] for ch in _BATCH_DANGEROUS))
+
+
 def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> tuple[bool, str]:
     """Safe primitive for the (currently unused - see settings key
     "post_download_command") idea of running a user-supplied command
@@ -556,8 +567,7 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
 
     # Windows runs .bat/.cmd through cmd.exe, which re-parses the arguments: a file name with & | ^ % ! or
     # quotes would then run extra commands even without shell=True.
-    if os.name == "nt" and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd") \
-            and any(ch in a for a in args[1:] for ch in '&|<>^%!"\r\n'):
+    if batch_args_unsafe(args):
         return False, "Refused: the file name has characters that a batch script would treat as commands."
 
     try:

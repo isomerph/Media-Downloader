@@ -72,23 +72,25 @@ otherwise discard the state and start over. Test: overlapping and gapped state f
 
 ## Priority 1: security hardening
 
-### 5. `resolve_folder` does not resolve symlinks (confirmed, S)
+### 5. `resolve_folder` does not resolve symlinks (confirmed, S) — DONE
 
 `core/system/integration.py`: for a relative folder the candidate is `base_dir / text`, which is absolute, so it is only
 `normpath`-ed, never `resolve()`-d. A symlink inside Downloads pointing outside passes the containment check.
 (Correction to the review: paired phones cannot send a folder at all, only URLs. Only the full API token and MCP can.)
 
-Plan: `resolve()` both candidate and base before the containment check and before the sensitive-folder check. Keep
+Done: `realpath` of the candidate and of the base is used for the containment, network-path, Startup and protected-folder
+checks (the returned path is unchanged). Tests: `ResolveFolderSymlinkTests`. Original plan: `resolve()` both candidate and base before the containment check and before the sensitive-folder check. Keep
 absolute folders allowed for the full-access API. Decision for you: should the full API and MCP also be limited to
 folders under Downloads unless a setting allows more? Default proposed: no change.
 
-### 6. Windows `.bat`/`.cmd` in post-rule commands (confirmed, S)
+### 6. Windows `.bat`/`.cmd` in post-rule commands (confirmed, S) — DONE
 
 `core/utils.run_post_download_command` refuses shell metacharacters for batch files; `post_rules._run_command` (a
 separate runner with `{file}`, `{name}`, `{site}` substitution) does not. It uses `shell=False`, but Windows runs
 `.bat`/`.cmd` through `cmd.exe`, which re-parses the arguments.
 
-Plan: share one runner (this also removes a duplicate); refuse substituted values with `& | < > ^ % ! "` when the target
+Done: the check moved to one shared helper, `core.utils.batch_args_unsafe`, used by both runners; the two runners
+themselves are still separate (merging them stays on the maintainability list). Tests: `PostRuleBatchCommandTests`. Original plan: share one runner (this also removes a duplicate); refuse substituted values with `& | < > ^ % ! "` when the target
 is `.bat`/`.cmd` on Windows. Test with the platform mocked.
 
 ### 7. Archive passwords appear on the command line (confirmed, M)
@@ -97,10 +99,12 @@ is `.bat`/`.cmd` on Windows. Test with the platform mocked.
 feed the password through stdin at its prompt (check this per version); for `unrar`, same with `-p` and stdin. If a
 tool cannot, keep the argument and say so in `SECURITY.md`.
 
-### 8. Windows token ACL: result not checked, existing token not rechecked (confirmed, S)
+### 8. Windows token ACL: result not checked, existing token not rechecked (confirmed, S) — DONE (needs a check on real Windows)
 
 `_restrict_to_current_user` ignores `icacls`'s return code, and `load_or_create_token` returns an existing token before
-applying it. Plan: apply on every load, check the exit code, log a visible warning in Diagnostics when it fails.
+applying it. Done: `_restrict_to_current_user` returns whether it worked and logs a warning for a failed `icacls` (non-zero exit, missing
+user name, error); `load_or_create_token` applies it to an existing token once per run, retrying after a failure. Original
+plan: apply on every load, check the exit code, log a visible warning in Diagnostics when it fails.
 Windows-only behaviour is tested with mocks here; it needs a run on a real Windows machine.
 
 ### 9. LAN access over plain HTTP (confirmed, L)

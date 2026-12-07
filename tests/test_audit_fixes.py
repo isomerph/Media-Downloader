@@ -606,6 +606,34 @@ class BatchScriptCommandTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class PostRuleBatchCommandTests(unittest.TestCase):
+    def test_rule_command_refuses_shell_characters_for_a_batch_script_on_windows(self):
+        from pathlib import PurePosixPath
+        from unittest.mock import patch
+
+        from core.processing import post_rules
+        with patch.object(post_rules.os, "name", "nt"), patch.object(post_rules, "Path", PurePosixPath), \
+                patch.object(post_rules.subprocess, "Popen") as popen:
+            result = post_rules._run_command({"command": "hook.cmd {file}"}, "/x/a & calc.mp4", "", None)
+        self.assertFalse(result["ok"])
+        self.assertIn("Refused", result["error"])
+        popen.assert_not_called()
+
+    def test_rule_command_with_a_plain_name_still_runs(self):
+        from pathlib import PurePosixPath
+        from unittest.mock import MagicMock, patch
+
+        from core.processing import post_rules
+        proc = MagicMock()
+        proc.communicate.return_value = ("done", None)
+        proc.returncode = 0
+        with patch.object(post_rules.os, "name", "nt"), patch.object(post_rules, "Path", PurePosixPath), \
+                patch.object(post_rules.subprocess, "Popen", return_value=proc) as popen:
+            result = post_rules._run_command({"command": "hook.cmd {file}"}, "/x/movie.mp4", "", None)
+        popen.assert_called_once()
+        self.assertTrue(result["ok"])
+
+
 class RedirectToInternalTests(unittest.TestCase):
     def test_public_host_cannot_redirect_to_loopback(self):
         import urllib.error

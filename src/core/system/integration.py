@@ -39,27 +39,42 @@ _PUBLIC_ITEM_KEYS = ("status", "title", "url", "folder", "website", "progress", 
                      "error", "priority", "queue", "file_path", "group_id")
 
 
-def _restrict_to_current_user(path: Path) -> None:
-    """Windows ignores the 0o600 mode, so remove the inherited permissions and keep only this user (best effort)."""
+_ACL_DONE: set[str] = set()
+
+
+def _restrict_to_current_user(path: Path) -> bool:
+    """Windows ignores the 0o600 mode, so remove the inherited permissions and keep only this user.
+    True when the file is protected (always on other systems); a failure is logged, not raised."""
     if sys.platform != "win32":
-        return
+        return True
     user = os.environ.get("USERNAME", "")
     if not user:
-        return
+        LOG.warning("Could not restrict %s to the current user: no user name is known", path)
+        return False
     try:
         domain = os.environ.get("USERDOMAIN", "")
         who = f"{domain}\\{user}" if domain else user
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{who}:(F)"],
-                       capture_output=True, timeout=15, check=False, creationflags=0x08000000)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"{who}:(F)"],
+                              capture_output=True, timeout=15, check=False, creationflags=0x08000000)
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOG.warning("Could not restrict %s to the current user: %s", path, exc)
+        return False
+    if done.returncode != 0:
+        LOG.warning("icacls could not restrict %s to the current user (exit code %s)", path, done.returncode)
+        return False
+    return True
 
 
 def load_or_create_token(path: Path) -> str:
-    """Return the saved token, creating a new random one on first use."""
+    """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
+    applied to a token that already exists too (once per run), in case an older version left it readable."""
     try:
         token = Path(path).read_text(encoding="utf-8").strip()
         if len(token) >= 24:
+            key = os.path.normcase(str(path))
+            if sys.platform == "win32" and key not in _ACL_DONE:
+                if _restrict_to_current_user(Path(path)):
+                    _ACL_DONE.add(key)
             return token
     except OSError:
         pass
@@ -153,18 +168,27 @@ def resolve_folder(folder: str | None, base: str = "") -> str:
     if relative:
         path = base_dir / text
     resolved = os.path.normpath(str(path if path.is_absolute() else path.resolve()))
-    if resolved.startswith(("\\\\", "//")):
-        raise ApiError(400, "Network and device paths cannot be used as a save folder")
+    # Links are followed for every check below: a folder link inside Downloads that points at ~/.ssh, a network share
+    # or anywhere else is judged by where it leads, not by how its path reads.
+    real = os.path.realpath(resolved)
+    for candidate in (resolved, real):
+        if candidate.startswith(("\\\\", "//")):
+            raise ApiError(400, "Network and device paths cannot be used as a save folder")
     if relative:
-        root = os.path.normpath(str(base_dir if base_dir.is_absolute() else base_dir.resolve()))
-        if os.path.normcase(os.path.commonpath([os.path.normcase(resolved), os.path.normcase(root)])) != os.path.normcase(root):
+        root = os.path.realpath(base_dir)
+        try:
+            inside = os.path.normcase(os.path.commonpath([os.path.normcase(real), os.path.normcase(root)])) == os.path.normcase(root)
+        except ValueError:                         # another drive
+            inside = False
+        if not inside:
             raise ApiError(400, "A relative folder must stay inside the download folder")
-    parts = [p.lower() for p in re.split(r"[\\/]+", resolved)]
-    for i in range(len(parts) - 2):
-        if tuple(parts[i:i + 3]) == _STARTUP_PARTS:
-            raise ApiError(400, "Files cannot be saved to the Windows Startup folder")
-    if any(part in _SENSITIVE_PARTS for part in parts):
-        raise ApiError(400, "That folder is protected: a file saved there could run later or expose keys")
+    for candidate in (resolved, real):
+        parts = [p.lower() for p in re.split(r"[\\/]+", candidate)]
+        for i in range(len(parts) - 2):
+            if tuple(parts[i:i + 3]) == _STARTUP_PARTS:
+                raise ApiError(400, "Files cannot be saved to the Windows Startup folder")
+        if any(part in _SENSITIVE_PARTS for part in parts):
+            raise ApiError(400, "That folder is protected: a file saved there could run later or expose keys")
     return resolved
 
 

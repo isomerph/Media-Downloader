@@ -233,6 +233,10 @@ def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
         part = part.strip('"') if os.name == "nt" else part
         # one pass, so a file name that itself contains "{site}" is not substituted a second time
         args.append(re.sub(r"\{(file|folder|name|site)\}", lambda m: values[m.group(1)], part))
+    from core.utils import batch_args_unsafe
+    if batch_args_unsafe(args):
+        return {"ok": False, "output_path": path,
+                "error": "Refused: the file name has characters that a batch script would treat as commands."}
     try:
         proc = subprocess.Popen(args, cwd=str(src.parent), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace")

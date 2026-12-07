@@ -71,6 +71,42 @@ class ResolveFolderSafetyTests(unittest.TestCase):
         self.assertEqual(self.resolve("  "), "")
 
 
+class ResolveFolderSymlinkTests(unittest.TestCase):
+    """A link inside the download folder is judged by where it leads."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.base = os.path.join(self.tmp, "Downloads")
+        self.outside = os.path.join(self.tmp, "Documents")
+        os.makedirs(self.base)
+        os.makedirs(self.outside)
+        try:
+            os.symlink(self.outside, os.path.join(self.base, "out_link"), target_is_directory=True)
+            os.symlink(os.path.join(self.base, "real"), os.path.join(self.base, "in_link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        os.makedirs(os.path.join(self.base, "real"))
+
+    def test_a_link_that_leaves_the_base_is_refused(self):
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("out_link/new", self.base)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("out_link", self.base)
+
+    def test_a_link_that_stays_inside_is_allowed(self):
+        self.assertTrue(mcp_server.resolve_folder("in_link/sub", self.base).endswith(os.path.join("in_link", "sub")))
+
+    def test_a_link_to_a_protected_folder_is_refused(self):
+        ssh = os.path.join(self.tmp, ".ssh")
+        os.makedirs(ssh)
+        os.symlink(ssh, os.path.join(self.base, "keys"), target_is_directory=True)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("keys", self.base)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder(os.path.join(self.base, "keys"), self.base)
+
+
 class FakeManager:
     def __init__(self):
         self.queue_items = {"item1": {"status": "Queued", "title": "A", "url": "https://x.test/a", "secret": object()},
@@ -1289,3 +1325,28 @@ class TokenFileAclTests(unittest.TestCase):
         self.assertEqual(args[0], "icacls")
         self.assertIn("/inheritance:r", args)
         self.assertIn("PC\\me:(F)", args)
+
+    def test_an_existing_token_gets_its_permissions_applied_once_and_failures_are_reported(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from core.system import integration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
+                patch.object(integration.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            path = Path(tmp) / "token"
+            path.write_text("x" * 40, encoding="utf-8")
+            integration._ACL_DONE.clear()
+            self.assertEqual(integration.load_or_create_token(path), "x" * 40)
+            integration.load_or_create_token(path)
+            self.assertEqual(run.call_count, 1)              # once per run, not per call
+            integration._ACL_DONE.clear()
+            run.return_value = SimpleNamespace(returncode=5)
+            with self.assertLogs(integration.LOG, "WARNING") as logs:
+                integration.load_or_create_token(path)
+            self.assertIn("exit code 5", logs.output[0])
+            run.reset_mock()
+            integration.load_or_create_token(path)           # a failed attempt is tried again
+            self.assertEqual(run.call_count, 1)
+        integration._ACL_DONE.clear()
+
