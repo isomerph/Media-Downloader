@@ -372,8 +372,8 @@ class WindowEntryTests(unittest.TestCase):
             main_patch("backup_config", return_value=None),
             patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
-            patch("ui.window.main_update.run_in_background", lambda *a, **k: None),
-            patch("ui.window.main_services.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.update.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.services.run_in_background", lambda *a, **k: None),
             patch("ui.window.main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
@@ -614,7 +614,9 @@ class DownloadTests(unittest.TestCase):
         item_id = self.add(f"http://u:pw@{host}/secret.bin")
         item = self.manager.get_item(item_id)
         self.assertNotIn("pw@", item["url"])
-        self.assertNotIn("pw", str(item["options"]))
+        # the folder is a random temp name that can contain "pw" by chance, so leave it out of the check
+        options = {k: v for k, v in item["options"].items() if k != "direct_folder"}
+        self.assertNotIn("pw", str(options))
         self.assertEqual(L.login_for("http://127.0.0.1/"), ("u", "pw"))
         self.assertTrue(self.finished(item_id))
         self.assertIn(self.status(item_id), ("Done", "Completed", "Finished"))

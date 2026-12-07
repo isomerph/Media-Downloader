@@ -102,8 +102,8 @@ class WindowFileModeTests(unittest.TestCase):
             patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
             # No real checks: the tests hand each tab its result.
-            patch("ui.window.main_update.run_in_background", lambda *a, **k: None),
-            patch("ui.window.main_services.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.update.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.services.run_in_background", lambda *a, **k: None),
             patch("ui.window.main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:

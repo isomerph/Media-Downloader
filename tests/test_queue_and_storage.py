@@ -410,7 +410,7 @@ class UpdateCheckerTests(unittest.TestCase):
         return module.UpdateCheckMixin
 
     def test_timezone_aware_timestamp_does_not_raise(self):
-        from ui.window import main_update as update_checker
+        from ui.window.controllers import update as update_checker
         stamp = datetime.now(UTC).isoformat()           # recent, with +00:00
         for name, key in (("_maybe_auto_check_ytdlp_update", "last_ytdlp_update_check"),
                           ("_maybe_auto_check_app_update", "last_app_update_check")):
@@ -419,8 +419,7 @@ class UpdateCheckerTests(unittest.TestCase):
             fake._auto_update_action.isChecked.return_value = True
             fake._auto_app_update_action.isChecked.return_value = True
             with patch.object(update_checker, "app_update_repo_configured", return_value=True, create=True):
-                getattr(update_checker.UpdateCheckerMixin if hasattr(update_checker, "UpdateCheckerMixin")
-                        else self._mixin(update_checker), name)(fake)    # must not raise TypeError
+                getattr(update_checker.UpdateController(fake), name)()    # must not raise TypeError
 
 
 class PersistenceTests(TmpPaths):

@@ -507,7 +507,7 @@ class SettingsImportWindowTests(unittest.TestCase):
         site = values.pop("save_site_profiles", True)
         stack = [patch(f"core.base.{name}", return_value=v) for name, v in values.items()]
         stack.append(patch("core.base.save_site_profiles", return_value=site))
-        stack.append(patch("ui.window.main_exports.save_download_profiles",
+        stack.append(patch("ui.window.controllers.exports.save_download_profiles",
                            return_value=values["save_download_profiles"]))
         stack.append(patch.object(self.win, "_apply_window_level_settings"))
         for p in stack:

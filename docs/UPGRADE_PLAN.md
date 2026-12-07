@@ -166,7 +166,7 @@ Current sizes after the split: `ui/toolkit/kit.py` 4,946 lines, `core/downloads/
 3. Split persistence, subscriptions and site profiles out of `base.py`.
 4. Split `torrents.py` (dialogs, delegates, details tab) and `options_panel.py` (one module per settings group).
 5. Typed models (dataclasses or `TypedDict`) for queue state in place of loose dicts.
-6. Replace the 22-mixin `DownloaderWindow` with composed controllers, one mixin at a time.
+6. IN PROGRESS: window mixins become controllers (`ui/window/controllers/`). Done: `UpdateController` (update), `ExportsController` (exports), `ChecksController` (checks), `ServicesController` (services: API, LAN, hotkey, clipboard, watch folder, metered, battery). Each old mixin is a thin forwarder (`window._update`, `_exports`, `_checks`, `_services` create the controller on first use), so callers, menus and signal connections are unchanged. The window's own attributes are still read as `self._w.<name>` (state has not moved yet). `tests/test_controllers.py` checks that every forwarder reaches its controller. Not converted (many shared attributes, mostly UI building): the `main_win_*` mixins, `tabs`, `profiles`, `options`, `enqueue`, `completion`, `theme`, `fallbacks`.
 7. Remove duplicate helpers: post-command runners (see item 6), ffmpeg discovery, `siterules`.
 8. Run `ruff format` once, as its own commit, when no other branches are open.
 
