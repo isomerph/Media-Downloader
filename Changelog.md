@@ -32,6 +32,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Reliability and security (second review)
+- Two direct or FTP downloads of the same file name no longer share a `.part` and resume file.
+- Resume files must cover the whole file exactly, or the download starts again.
+- Torrent virus scans stop at shutdown and show "scan interrupted" instead of staying "running".
+- Archives: TAR, single `.gz/.bz2/.xz` and RAR now have the same size, count, listing and cancel checks as ZIP and 7z.
+- The API's relative-folder check follows symlinks; post-rule commands get the Windows batch-file guard; the token file's
+  Windows permissions are checked and applied to an existing token.
+- The headless server (`serve`) resumes the queue of its last run and saves it every 30 seconds; `--no-restore` starts empty.
+
 ### Code layout and lint
 - `src/core/` and `src/ui/` are sorted into subpackages (`core.net`, `core.downloads`, `core.processing`, `core.system`,
   `core.history`, `core.theme`; `ui.window`, `ui.dialogs`, `ui.pages`, `ui.queue_view`, `ui.toolkit`, `ui.system`).

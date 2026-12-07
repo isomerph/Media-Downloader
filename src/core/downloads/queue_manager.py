@@ -4516,8 +4516,15 @@ def apply_api_extras(job, sha256: str = "", queue: str = "", find_checksum: bool
 class HeadlessCore:
     """The whole download core without Qt: a queue manager, a dispatcher thread and the saved settings."""
 
-    def __init__(self, settings: dict | None = None):
+    AUTOSAVE_SECONDS = 30.0
+
+    def __init__(self, settings: dict | None = None, persist: bool = False, restore: bool = True):
+        """``persist=True`` (the long-running server) restores the queue the last run saved, saves it every
+        ``AUTOSAVE_SECONDS`` and again at shutdown, like the window does (``restore=False`` starts empty). One-shot runs
+        leave the saved queue alone."""
         from core.base import load_settings
+        self.persist = persist
+        self._autosave_stop = threading.Event()
         self.scheduler = ThreadScheduler()
         self.manager = QueueManager(scheduler=self.scheduler)
         self.manager.load_queue_settings()
@@ -4538,6 +4545,55 @@ class HeadlessCore:
             pass
         self.last_duplicates: list[tuple] = []
         self.manager.duplicate_skipped.connect(lambda url, reason: self.last_duplicates.append((url, reason)))
+        self.restored_count = 0
+        if persist and restore:
+            self.restored_count = self._restore_queue()
+        if persist:
+            threading.Thread(target=self._autosave_loop, name="mdu-queue-autosave", daemon=True).start()
+
+    def _session_options(self) -> dict:
+        """What the window re-applies to a restored item: the credentials and headers the saved file leaves out."""
+        from core.utils import parse_custom_headers
+        options: dict = {}
+        if self.panel.proxy():
+            options["proxy"] = self.panel.proxy()
+        headers = parse_custom_headers(self.panel.custom_headers())
+        if self.panel.user_agent():
+            headers["User-Agent"] = self.panel.user_agent()
+        if self.panel.referer():
+            headers["Referer"] = self.panel.referer()
+        if headers:
+            options["http_headers"] = headers
+        return options
+
+    def _restore_queue(self) -> int:
+        state = QueueManager.load_saved_state()
+        if not state or not state.get("items"):
+            return 0
+        session = self._session_options()
+        result: list[tuple[int, int]] = []
+
+        def restore():
+            result.append(self.manager.restore_state(
+                state, on_item_restored=lambda item_id: self.manager.apply_session_options(item_id, session)))
+        self.scheduler.call(restore)
+        QueueManager.clear_saved_state()
+        restored, skipped = result[0] if result else (0, 0)
+        LOG_ML.info("Restored %d download(s) from the last run (%d could not be resumed)", restored, skipped)
+        return restored
+
+    def save_queue(self) -> bool:
+        """Write the queue file now (from the dispatcher thread, which owns the queue)."""
+        saved: list[bool] = []
+        self.scheduler.call(lambda: saved.append(self.manager.save_state()))
+        return bool(saved and saved[0])
+
+    def _autosave_loop(self) -> None:
+        while not self._autosave_stop.wait(self.AUTOSAVE_SECONDS):
+            try:
+                self.save_queue()
+            except Exception as exc:  # noqa: BLE001 - a failed save must not stop the next one
+                LOG_ML.warning("Could not save the queue: %s", exc)
 
     def default_folder(self) -> Path:
         return Path(self.panel.current_settings_dict().get("folder") or Path.home() / "Downloads").expanduser()
@@ -4582,8 +4638,11 @@ class HeadlessCore:
 
     def shutdown(self) -> None:
         """Stop active downloads and let the worker pool drain, save the queue, then stop the scheduler."""
+        self._autosave_stop.set()
         try:
             self.manager.shutdown()
+            if self.persist and not self.save_queue():
+                LOG_ML.warning("The queue could not be saved at shutdown")
         finally:
             self.scheduler.stop()
 

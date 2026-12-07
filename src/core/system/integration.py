@@ -1623,6 +1623,9 @@ def serve_main(argv: list) -> int:
                          "comma separated; * accepts any)")
     ap.add_argument("--download-dir", default=os.environ.get("MDU_DOWNLOAD_DIR", ""),
                     help="default save folder for added links (env MDU_DOWNLOAD_DIR)")
+    ap.add_argument("--no-restore", action="store_true", default=bool(os.environ.get("MDU_NO_RESTORE")),
+                    help="start with an empty queue instead of resuming the one saved by the last run "
+                         "(env MDU_NO_RESTORE)")
     args = ap.parse_args(argv)
     allowed_hosts = list(args.allowed_host) + [h for h in os.environ.get("MDU_ALLOWED_HOSTS", "").split(",") if h.strip()]
     allowed_hosts = [h.strip() for h in allowed_hosts]
@@ -1639,7 +1642,7 @@ def serve_main(argv: list) -> int:
     from core.downloads import services as library
     from core.downloads.queue_manager import HeadlessCore
     configure_logging()
-    core = HeadlessCore()
+    core = HeadlessCore(persist=True, restore=not args.no_restore)
 
     core.manager.history_entry.connect(lambda entry: append_history(dict(entry)))
 

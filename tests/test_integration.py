@@ -953,6 +953,62 @@ class HeadlessRunTests(unittest.TestCase):
         core.shutdown()
         self.assertEqual(calls, ["manager", "scheduler"])
 
+    def _persistent_core(self, settings, state=None, **kw):
+        from unittest.mock import patch
+
+        from core.downloads import queue_manager as qm
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        patches = [patch.object(qm.QueueManager, "load_saved_state", staticmethod(lambda: state)),
+                   patch.object(qm.QueueManager, "clear_saved_state", staticmethod(lambda: self.cleared.append(1))),
+                   patch.object(qm.QueueManager, "restore_state", autospec=True,
+                                side_effect=lambda mgr, st, on_item_restored=None: (on_item_restored("a"), (1, 0))[1]),
+                   patch.object(qm.QueueManager, "apply_session_options", autospec=True,
+                                side_effect=lambda mgr, item_id, opts: self.applied.append((item_id, opts))),
+                   patch.object(qm.QueueManager, "save_state", autospec=True,
+                                side_effect=lambda mgr: self.saves.append(1) or True)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return qm.HeadlessCore({"folder": str(tmp), **settings}, persist=True, **kw)
+
+    def test_the_server_restores_and_saves_its_queue(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
+        core = self._persistent_core({"proxy": "http://proxy.test:3128", "user_agent": "UA/1"}, state)
+        self.assertEqual(core.restored_count, 1)
+        self.assertEqual(self.cleared, [1])
+        self.assertEqual(self.applied[0][0], "a")
+        self.assertEqual(self.applied[0][1]["proxy"], "http://proxy.test:3128")
+        self.assertEqual(self.applied[0][1]["http_headers"]["User-Agent"], "UA/1")
+        core.shutdown()
+        self.assertGreaterEqual(len(self.saves), 1)         # saved once more when stopping
+
+    def test_restore_can_be_switched_off_and_a_plain_core_never_saves(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}}
+        core = self._persistent_core({}, state, restore=False)
+        self.assertEqual((core.restored_count, self.applied), (0, []))
+        core.shutdown()
+        self.saves.clear()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        plain = HeadlessCore({"folder": str(tmp)})
+        plain.shutdown()
+        self.assertEqual(self.saves, [])
+
+    def test_the_queue_is_saved_on_a_timer(self):
+        from core.downloads import queue_manager as qm
+        self.cleared, self.applied, self.saves = [], [], []
+        from unittest.mock import patch
+        with patch.object(qm.HeadlessCore, "AUTOSAVE_SECONDS", 0.05):
+            core = self._persistent_core({})
+            self.addCleanup(core.shutdown)
+            end = time.monotonic() + 5
+            while not self.saves and time.monotonic() < end:
+                time.sleep(0.05)
+        self.assertTrue(self.saves)
+
     def _download_with_hash(self, expected):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)

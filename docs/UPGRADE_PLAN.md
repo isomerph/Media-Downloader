@@ -120,10 +120,12 @@ connections without that check, so DNS rebinding between the redirect check and 
 downloads must keep working, so the rule is the existing one: refuse public to internal, allow internal to internal and
 direct user-entered internal URLs; apply it at connect time. Highest value for URLs arriving through the API or MCP.
 
-### 11. `HeadlessCore` does not save or restore the queue (confirmed, M)
+### 11. `HeadlessCore` does not save or restore the queue (confirmed, M) — DONE
 
 `HeadlessCore` loads settings but never calls `QueueManager.restore_state()`/`save_state()`. A server-only run loses its
-queue on restart. Plan: restore on start, save on change and on shutdown, behind an option so Docker users can choose.
+queue on restart. Done: `HeadlessCore(persist=True)` (used by `serve`) restores the saved queue at start (re-applying proxy, user agent and
+headers like the window does), saves every 30 s and after the drain at shutdown; `serve --no-restore` (or `MDU_NO_RESTORE`)
+starts empty. One-shot CLI runs leave the saved queue alone. Tests: `HeadlessRunTests`. Original plan: restore on start, save on change and on shutdown, behind an option so Docker users can choose.
 
 ## Priority 2: improvements, no immediate risk
 
