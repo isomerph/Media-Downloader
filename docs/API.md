@@ -35,12 +35,12 @@ Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host 
 
 ## MCP (AI assistants)
 
-`python src/core/integration.py mcp` speaks MCP over stdio and forwards to this API (the app must be running with the API
+`python src/core/system/integration.py mcp` speaks MCP over stdio and forwards to this API (the app must be running with the API
 on). It reads the token from the app's data folder, or from `MDU_API_TOKEN`; `MDU_API_URL` / `MDU_API_PORT` override the
 address.
 
 ```json
-{"mcpServers": {"media-downloader": {"command": "python", "args": ["C:/path/to/src/core/integration.py", "mcp"]}}}
+{"mcpServers": {"media-downloader": {"command": "python", "args": ["C:/path/to/src/core/system/integration.py", "mcp"]}}}
 ```
 
 Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,
@@ -50,7 +50,7 @@ Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `res
 ## Running without a window
 
 ```
-python src/core/integration.py serve --port 8765
+python src/core/system/integration.py serve --port 8765
 ```
 
-Starts the same API with no Qt and no display (token file and routes unchanged). `python src/core/integration.py cli --url <link> --folder <dir>` runs the batch CLI the same way.
+Starts the same API with no Qt and no display (token file and routes unchanged). `python src/core/system/integration.py cli --url <link> --folder <dir>` runs the batch CLI the same way.

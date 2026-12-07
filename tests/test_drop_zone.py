@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "ui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit  # noqa: E402
 
@@ -17,9 +16,9 @@ _testkit.install_quiet_qt_handler()
 from PySide6.QtCore import QMimeData, QPoint, QUrl  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from core.dropped import MAX_ITEMS, items_from_dropped, magnets_in_text  # noqa: E402
-from drop_zone import DropZone, mime_parts, visible_position  # noqa: E402
+from core.downloads.dropped import MAX_ITEMS, items_from_dropped, magnets_in_text  # noqa: E402
 from main_patch import main_patch  # noqa: E402
+from ui.system.drop_zone import DropZone, mime_parts, visible_position  # noqa: E402
 
 BTIH = "a" * 40
 
@@ -130,13 +129,13 @@ class WindowWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
         ]
         for p in cls.patchers:
             p.start()

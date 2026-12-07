@@ -43,7 +43,7 @@ branch, one small commit per item, each with a test, and merges to `main` in bat
 - `open_db` re-runs setup on every connection. **partly** (short-lived connections are deliberate; the schema step can be skipped after the first run)
 - History and stats held as large JSON blobs; move to indexed SQL. Larger change.
 - Watch folder polling on the GUI thread. **open**
-- `from unittest.mock import patch` at the top of `ui/tools.py`. **confirmed**
+- `from unittest.mock import patch` at the top of `ui/system/tools.py`. **confirmed**
 
 ## Phase 4: structure
 
@@ -65,7 +65,7 @@ verified self-update.
 caps; 1.4 proxy for RSS, `.torrent` and FTP probing (skipped when a proxy is set); 1.6 partly (redirect onto an
 internal address is refused for direct downloads and webhooks); 1.7 DPAPI prototypes and a Windows ACL for the token
 file; all of Phase 2 except the two notes below; `ensure_thumbnail` (the probe is cached); `open_db` schema once per
-file; watch-folder settle delay; `ui/tools.py` import; Ruff bugbear on; build tools in a dev group; torrents'
+file; watch-folder settle delay; `ui/system/tools.py` import; Ruff bugbear on; build tools in a dev group; torrents'
 incomplete folder; extension holds the browser download while the app is asked.
 
 **Checked and not a bug (or smaller than reported):**
@@ -77,3 +77,43 @@ incomplete folder; extension holds the browser download while the app is asked.
 **Still open (each is its own change):** OS keyring on macOS/Linux; DNS-rebinding pinning and the SSRF check for the
 site grabber and yt-dlp; SQL-backed history and stats; splitting the large modules and the mixin window; removing
 the duplicated helpers; Ruff `I`/`UP`/`S`; all of Phase 5.
+
+## Module split (third pass)
+
+Split along each file's own section banners; the old file stays as a thin hub that re-exports every name, so
+`from core.utils import X`, `from core.base import X`, `from core.downloads.services import X`, `from tools import X` and
+`from panels import X` still work.
+
+- `core/utils.py` 4,703 -> about 2,000 lines: `formatting`, `format_selection`, `app_update`, `error_classify`,
+  `content_category`, `extractor_info`, `cookie_files`.
+- `core/base.py`: `constants`, `events`, `design_tokens`, `bandwidth_schedule`, `dynamic_color`.
+- `core/downloads/services.py` 3,500 -> 190 lines: `workers`, `direct_download`, `direct_worker`, `download_service`,
+  `library`, `library_thumbs`, `stats_analytics`, `comprehensive_export`, `diagnostics_bundle`.
+- `core/downloads/queue_manager.py`: `group_tracker`, `download_job`, `job_files`, `output_paths` (the `QueueManager` class and
+  `headless` stay together).
+- `ui/system/tools.py` 4,400 -> 290 lines: `stats_dashboard`, `appearance`, `ui_gallery`, `qt_bridge`, and the video, audio
+  and media-tools dialogs. `ui/pages/panels.py` 3,900 -> 46 lines: `options_panel`, `playlist_page`, `video_tab`,
+  `link_info_dialog`, `simple_panel`, `command_palette`.
+
+Not split: `ui/toolkit/kit.py` (its sections share module-level aliases and need a hand-made order), the `QueueManager`
+class (one 3,900-line class: splitting it means mixins or composition), `core/downloads/torrent.py`, `core/base.py` persistence
+(tests patch its paths on `core.base`).
+
+## Folder layout (fourth pass)
+
+`src/core/` and `src/ui/` were flat folders of 70 and 80 modules. Both are now packages with subpackages, and every
+module is imported by its full name (`from core.net import netpolicy`, `from ui.toolkit import kit`). `src/ui/` is no
+longer put on `sys.path`.
+
+- `core/`: `base`, `utils`, `constants`, `events`, `formatting`, `safe` (the foundation), plus
+  `net/` (network policy, proxies, FTP, Metalink, RSS, grabber, link routing, pairing, web console, logins, cookie files),
+  `downloads/` (queue manager, jobs, direct and torrent engines, services, guards, packages, site rules, schedules),
+  `processing/` (media, audio and video processing, probing, post-download rules, archives, scanner),
+  `system/` (integration, autostart, associations, defaults, app update, diagnostics, privacy, comprehensive export),
+  `history/` (library, statistics, error classification, extractor info, command search), `theme/` (tokens, dynamic
+  colour, presets, system theme).
+- `ui/`: `main.py` (entry point), `window/` (main window and its mixins), `dialogs/`, `pages/` (download page panels,
+  torrents, statistics), `queue_view/` (queue, history, library lists), `toolkit/` (kit, glass, appearance, gallery),
+  `system/` (Qt bridge, tools hub, hotkey, single instance, drop zone).
+- Moved with `git mv`, so history follows the files. Packaging, CI, the release script, tests and docs use the new paths.
+

@@ -9,22 +9,24 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()
 
 import unittest
 from unittest.mock import patch
-from main_patch import main_patch
-from PySide6.QtWidgets import QApplication, QMessageBox
-import kit as theme
-import kit as ui_kit
-import kit as motion
 
-from core.utils import link_file_kind, check_direct_link, FILE_KIND_LABELS, DIRECT_EXTENSIONS
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from core.utils import DIRECT_EXTENSIONS, FILE_KIND_LABELS, check_direct_link, link_file_kind
+from main_patch import main_patch
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -89,20 +91,20 @@ MEDIA_RESULT = {"valid": True, "is_playlist": False, "url_type": "video", "forma
 class WindowFileModeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from kit import ButtonEffects
+        from ui.toolkit.kit import ButtonEffects
         ButtonEffects.install(app)
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
             # No real checks: the tests hand each tab its result.
-            patch("main_update.run_in_background", lambda *a, **k: None),
-            patch("main_services.run_in_background", lambda *a, **k: None),
-            patch("main_tabs.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.update.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.services.run_in_background", lambda *a, **k: None),
+            patch("ui.window.main_tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
             p.start()

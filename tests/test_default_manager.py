@@ -9,11 +9,12 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 import _testkit
+
 _testkit.install_quiet_qt_handler()
 
 import json
@@ -23,10 +24,10 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
-import kit as theme
-import kit as ui_kit
 
-from core import associations, autostart, defaults, integration
+from core.system import associations, autostart, defaults, integration
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 ROOT = _HERE.parent
 app = None
@@ -235,7 +236,7 @@ class ExtensionSeenTests(unittest.TestCase):
 
 class SetupDialogTests(unittest.TestCase):
     def test_dialog_shows_the_checklist_and_the_button_fixes_it(self):
-        from setup_dialog import DefaultSetupDialog
+        from ui.dialogs.setup_dialog import DefaultSetupDialog
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         reg, settings, saved = FakeRegistry(), {}, []
@@ -302,7 +303,7 @@ class PackagingTests(unittest.TestCase):
 
 class HotkeyTests(unittest.TestCase):
     def test_parse_accepts_normal_combinations_only(self):
-        from hotkey import MOD_ALT, MOD_CONTROL, MOD_SHIFT, parse_hotkey
+        from ui.system.hotkey import MOD_ALT, MOD_CONTROL, MOD_SHIFT, parse_hotkey
         self.assertEqual(parse_hotkey("Ctrl+Alt+D"), (MOD_CONTROL | MOD_ALT, ord("D")))
         self.assertEqual(parse_hotkey("ctrl + shift + f5"), (MOD_CONTROL | MOD_SHIFT, 0x74))
         self.assertEqual(parse_hotkey("Alt+7"), (MOD_ALT, ord("7")))
@@ -311,14 +312,14 @@ class HotkeyTests(unittest.TestCase):
 
     def test_settings_validation_matches_the_parser(self):
         from core.base import validate_settings
-        from hotkey import parse_hotkey
+        from ui.system.hotkey import parse_hotkey
         for text in ("Ctrl+Alt+D", "Win+F2", "Shift+D", "nonsense", "", "Ctrl+Alt+F13"):
             kept = validate_settings({"global_hotkey": text})["global_hotkey"]
             self.assertEqual(bool(kept), parse_hotkey(text) is not None and bool(text), text)
         self.assertEqual(validate_settings({})["global_hotkey"], "", "off by default")
 
     def test_register_reports_a_taken_combination_and_never_claims_success(self):
-        from hotkey import GlobalHotkey
+        from ui.system.hotkey import GlobalHotkey
 
         class Api:
             def __init__(self, ok):
@@ -350,7 +351,7 @@ class HotkeyTests(unittest.TestCase):
         self.assertEqual(hotkey.active, "")
 
     def test_register_says_so_when_not_on_windows(self):
-        from hotkey import GlobalHotkey
+        from ui.system.hotkey import GlobalHotkey
         if sys.platform == "win32":
             return
         self.assertIn("Windows only", GlobalHotkey(lambda: None).register("Ctrl+Alt+D"))
@@ -422,7 +423,7 @@ class RollbackTests(unittest.TestCase):
 
 class FirstRunTests(unittest.TestCase):
     def test_three_screens_and_nothing_else_is_asked(self):
-        from dialogs import FirstRunWizard
+        from ui.dialogs.dialogs import FirstRunWizard
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual((w.TOTAL_STEPS, w.pages.count()), (3, 3))
@@ -438,7 +439,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertIs(result["minimize_to_tray"], True)
 
     def test_make_default_is_offered_only_where_it_works(self):
-        from dialogs import FirstRunWizard
+        from ui.dialogs.dialogs import FirstRunWizard
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual(w.default_check.isEnabled(), associations.supported())

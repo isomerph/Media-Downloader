@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from core import autostart, integration, netpolicy  # noqa: E402
+from core.net import netpolicy  # noqa: E402
+from core.system import autostart, integration
 
 
 class NativeHostFiles(unittest.TestCase):

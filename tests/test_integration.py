@@ -14,42 +14,24 @@
 
 import _testkit
 
-
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 
 import io
-
-
 import json
-
-
 import os
-
-
 import sys
-
-
 import tempfile
-
-
 import unittest
 import unittest.mock
-
-
 import urllib.error
-
-
 import urllib.request
-
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 
-from core.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
-
-
-from core import integration as mcp_server
+from core.system import integration as mcp_server
+from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 
 
 class ResolveFolderSafetyTests(unittest.TestCase):
@@ -87,6 +69,42 @@ class ResolveFolderSafetyTests(unittest.TestCase):
 
     def test_no_folder_means_none_given(self):
         self.assertEqual(self.resolve("  "), "")
+
+
+class ResolveFolderSymlinkTests(unittest.TestCase):
+    """A link inside the download folder is judged by where it leads."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.base = os.path.join(self.tmp, "Downloads")
+        self.outside = os.path.join(self.tmp, "Documents")
+        os.makedirs(self.base)
+        os.makedirs(self.outside)
+        try:
+            os.symlink(self.outside, os.path.join(self.base, "out_link"), target_is_directory=True)
+            os.symlink(os.path.join(self.base, "real"), os.path.join(self.base, "in_link"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks are not available here")
+        os.makedirs(os.path.join(self.base, "real"))
+
+    def test_a_link_that_leaves_the_base_is_refused(self):
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("out_link/new", self.base)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("out_link", self.base)
+
+    def test_a_link_that_stays_inside_is_allowed(self):
+        self.assertTrue(mcp_server.resolve_folder("in_link/sub", self.base).endswith(os.path.join("in_link", "sub")))
+
+    def test_a_link_to_a_protected_folder_is_refused(self):
+        ssh = os.path.join(self.tmp, ".ssh")
+        os.makedirs(ssh)
+        os.symlink(ssh, os.path.join(self.base, "keys"), target_is_directory=True)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder("keys", self.base)
+        with self.assertRaises(mcp_server.ApiError):
+            mcp_server.resolve_folder(os.path.join(self.base, "keys"), self.base)
 
 
 class FakeManager:
@@ -184,7 +202,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.s.handle("POST", "/v1/downloads", GOOD, b"not json")[0], 400)
 
     def test_public_item_says_whether_it_is_a_file_or_a_media_download(self):
-        from core.integration import public_item
+        from core.system.integration import public_item
         self.assertEqual(public_item("1", {"status": "Queued", "options": {"_job_kind": "direct"}})["kind"], "file")
         self.assertEqual(public_item("2", {"status": "Queued", "options": {}})["kind"], "media")
         self.assertNotIn("options", public_item("3", {"options": {"proxy": "http://secret"}}))
@@ -286,10 +304,9 @@ class GuiThreadTests(unittest.TestCase):
         import threading
         import time
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "ui")]
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
-        from tools import GuiInvoker
+        from ui.system.tools import GuiInvoker
         inv = GuiInvoker()
         out = []
         t = threading.Thread(target=lambda: out.append(inv(lambda: threading.current_thread() is threading.main_thread())))
@@ -302,10 +319,7 @@ class GuiThreadTests(unittest.TestCase):
 
 
 import struct
-
-
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -316,15 +330,9 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 
-from core import integration as bi
-
-
-from core import integration as nh
-
-
-
-
-from core.integration import ApiClient
+from core.system import integration as bi
+from core.system import integration as nh
+from core.system.integration import ApiClient
 
 
 def frame(obj):
@@ -394,7 +402,7 @@ class RequestHeaderTests(unittest.TestCase):
         self.assertEqual(sent[0]["headers"], {"cookie": "a=b"})
 
     def test_apply_api_extras_keeps_the_cookie_out_of_saved_options(self):
-        from core.queue_manager import DIRECT_KIND, apply_api_extras
+        from core.downloads.queue_manager import DIRECT_KIND, apply_api_extras
 
         class Job:
             options = {"_job_kind": DIRECT_KIND, "direct_headers": {"Accept": "*/*"}}
@@ -509,10 +517,7 @@ class InstallTests(unittest.TestCase):
 
 
 import shutil
-
-
 import time
-
 
 HERE = Path(__file__).resolve().parent
 
@@ -520,13 +525,12 @@ HERE = Path(__file__).resolve().parent
 ROOT_browser_extension = HERE.parent
 
 
-for p in (ROOT_browser_extension / "src", ROOT_browser_extension / "src" / "ui"):
+for p in (ROOT_browser_extension / "src",):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 
 import re
-
 
 ROOT_extension_package = Path(__file__).resolve().parent.parent
 
@@ -572,7 +576,7 @@ class ManifestTests(unittest.TestCase):
             self.assertIn(f"`{permission}`", listing, f"{permission} needs a store justification")
 
     def test_extension_id_matches_the_registered_host(self):
-        from core.integration import chromium_extension_id
+        from core.system.integration import chromium_extension_id
         self.assertRegex(chromium_extension_id(), r"^[a-p]{32}$")
 
 
@@ -585,40 +589,23 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 _HERE = Path(__file__).resolve().parent
 
 
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 
 from contextlib import redirect_stderr
-
-
 from unittest.mock import patch
 
-
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-
-import kit as theme
-
-
-import kit as ui_kit
-
-
-from PySide6.QtCore import Qt
-
-
-from PySide6.QtTest import QTest
-
-
-import kit as motion
-
-
 from core import utils as cs
-
-
-from core import media as ro
-
+from core.processing import media as ro
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -643,7 +630,7 @@ CMDS = [
 
 class CliHelperTests(unittest.TestCase):
     def test_negative_timeout_is_rejected_zero_and_positive_accepted(self):
-        from core.integration import build_parser
+        from core.system.integration import build_parser
         parser = build_parser()
         self.assertEqual(parser.parse_args(["--timeout", "0"]).timeout, 0)
         self.assertEqual(parser.parse_args(["--timeout", "30"]).timeout, 30)
@@ -651,7 +638,7 @@ class CliHelperTests(unittest.TestCase):
             parser.parse_args(["--timeout", "-1"])
 
     def test_find_profile_by_id_and_name(self):
-        from core.integration import find_profile
+        from core.system.integration import find_profile
         custom = [{"id": "custom:1", "name": "Mine"}]
         builtin = {"archive": {"name": "Archive MKV"}}
         self.assertEqual(find_profile("custom:1", "", custom, builtin), (custom[0], ""))
@@ -661,14 +648,14 @@ class CliHelperTests(unittest.TestCase):
         self.assertEqual(find_profile("", "", custom, builtin), (None, ""))
 
     def test_unknown_profile_gives_a_warning_not_silence(self):
-        from core.integration import find_profile
+        from core.system.integration import find_profile
         for pid, name in (("custom:zzz", ""), ("builtin:nope", ""), ("", "typo")):
             profile, warning = find_profile(pid, name, [], {})
             self.assertIsNone(profile)
             self.assertIn("no download profile", warning)
 
     def test_exit_codes(self):
-        from core.integration import exit_code
+        from core.system.integration import exit_code
         self.assertEqual(exit_code([], False), 0)
         self.assertEqual(exit_code(["x"], False), 1)
         self.assertEqual(exit_code([], True), 3)        # timeout with nothing failed yet
@@ -677,8 +664,8 @@ class CliHelperTests(unittest.TestCase):
 
 class CliRunTests(unittest.TestCase):
     def _run(self, argv, settings=None):
-        import main
-        from core.queue_manager import SettingsPanel as OptionsPanel
+        from core.downloads.queue_manager import SettingsPanel as OptionsPanel
+        from ui import main
         calls = []
         real = OptionsPanel.current_settings_dict
 
@@ -720,7 +707,7 @@ class RawOptionFlagTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_short_flag_clusters(self):
-        from core import media as ro
+        from core.processing import media as ro
         for denied in ("-xU", "-xs", "-xa /etc/hostname", "-xF", "-Uabc"):
             self.assertTrue(ro.parse(denied).errors, denied)
         for fine in ("-fbest", "-f best", "-x", "-qx", "--format best"):
@@ -829,7 +816,7 @@ class RawOptionsTests(unittest.TestCase):
 
 class PaletteAndRawOptionDialogTests(unittest.TestCase):
     def test_palette_filter_navigate_accept(self):
-        from panels import CommandPalette
+        from ui.pages.panels import CommandPalette
         p = CommandPalette(CMDS, ["theme"])
         self.addCleanup(p.deleteLater)
         self.assertEqual(p.visible_ids()[0], "theme")
@@ -840,7 +827,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(p.chosen().id, "go.download")
 
     def test_palette_keyboard_via_event_filter(self):
-        from panels import CommandPalette
+        from ui.pages.panels import CommandPalette
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.show()
@@ -850,7 +837,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(p.chosen().id, "go.download")
 
     def test_palette_no_match_and_accept_does_nothing(self):
-        from panels import CommandPalette
+        from ui.pages.panels import CommandPalette
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.search.setText("qqqq")
@@ -859,7 +846,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertIsNone(p.chosen())
 
     def test_run_palette_runs_after_close_and_tracks_recent(self):
-        import panels as command_palette
+        from ui.pages import panels as command_palette
         ran = []
         cmds = [cs.Command("a", "Alpha", run=lambda: ran.append("a")), cs.Command("b", "Beta")]
         recent = ["b"]
@@ -873,7 +860,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
         self.assertEqual(ran, ["a"])
 
     def test_raw_dialog_validation_gates_save(self):
-        from panels import RawOptionsDialog
+        from ui.pages.panels import RawOptionsDialog
         d = RawOptionsDialog("--limit-rate 1M")
         self.addCleanup(d.deleteLater)
         self.assertTrue(d.save_button.isEnabled())
@@ -899,17 +886,13 @@ class PostRulesSettingsTests(unittest.TestCase):
 
 import subprocess
 
-
-for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
+for p in (HERE.parent / "src", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 
-from core.queue_manager import HeadlessCore, SettingsPanel, build_download_job
-
-
+from core.downloads.queue_manager import HeadlessCore, SettingsPanel, build_download_job
 from test_direct_files import DATA, Server
-
 
 SETTINGS = [
     {},
@@ -926,7 +909,8 @@ SETTINGS = [
 class ParityTests(unittest.TestCase):
     def test_options_match_the_window_panel(self):
         from PySide6.QtWidgets import QApplication
-        from panels import OptionsPanel
+
+        from ui.pages.panels import OptionsPanel
         QApplication.instance() or QApplication([])
         for settings in SETTINGS:
             with self.subTest(settings=settings):
@@ -969,6 +953,62 @@ class HeadlessRunTests(unittest.TestCase):
         core.shutdown()
         self.assertEqual(calls, ["manager", "scheduler"])
 
+    def _persistent_core(self, settings, state=None, **kw):
+        from unittest.mock import patch
+
+        from core.downloads import queue_manager as qm
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        patches = [patch.object(qm.QueueManager, "load_saved_state", staticmethod(lambda: state)),
+                   patch.object(qm.QueueManager, "clear_saved_state", staticmethod(lambda: self.cleared.append(1))),
+                   patch.object(qm.QueueManager, "restore_state", autospec=True,
+                                side_effect=lambda mgr, st, on_item_restored=None: (on_item_restored("a"), (1, 0))[1]),
+                   patch.object(qm.QueueManager, "apply_session_options", autospec=True,
+                                side_effect=lambda mgr, item_id, opts: self.applied.append((item_id, opts))),
+                   patch.object(qm.QueueManager, "save_state", autospec=True,
+                                side_effect=lambda mgr: self.saves.append(1) or True)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return qm.HeadlessCore({"folder": str(tmp), **settings}, persist=True, **kw)
+
+    def test_the_server_restores_and_saves_its_queue(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
+        core = self._persistent_core({"proxy": "http://proxy.test:3128", "user_agent": "UA/1"}, state)
+        self.assertEqual(core.restored_count, 1)
+        self.assertEqual(self.cleared, [1])
+        self.assertEqual(self.applied[0][0], "a")
+        self.assertEqual(self.applied[0][1]["proxy"], "http://proxy.test:3128")
+        self.assertEqual(self.applied[0][1]["http_headers"]["User-Agent"], "UA/1")
+        core.shutdown()
+        self.assertGreaterEqual(len(self.saves), 1)         # saved once more when stopping
+
+    def test_restore_can_be_switched_off_and_a_plain_core_never_saves(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}}
+        core = self._persistent_core({}, state, restore=False)
+        self.assertEqual((core.restored_count, self.applied), (0, []))
+        core.shutdown()
+        self.saves.clear()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        plain = HeadlessCore({"folder": str(tmp)})
+        plain.shutdown()
+        self.assertEqual(self.saves, [])
+
+    def test_the_queue_is_saved_on_a_timer(self):
+        from core.downloads import queue_manager as qm
+        self.cleared, self.applied, self.saves = [], [], []
+        from unittest.mock import patch
+        with patch.object(qm.HeadlessCore, "AUTOSAVE_SECONDS", 0.05):
+            core = self._persistent_core({})
+            self.addCleanup(core.shutdown)
+            end = time.monotonic() + 5
+            while not self.saves and time.monotonic() < end:
+                time.sleep(0.05)
+        self.assertTrue(self.saves)
+
     def _download_with_hash(self, expected):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -992,7 +1032,7 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(self._download_with_hash("0" * 64)["status"], "Failed")
 
     def test_cli_rejects_a_bad_sha256(self):
-        from core.integration import cli_main
+        from core.system.integration import cli_main
         err = io.StringIO()
         with redirect_stderr(err):
             self.assertEqual(cli_main(["--url", "https://x.test/a.bin", "--sha256", "nothex", "--dry-run"]), 2)
@@ -1001,18 +1041,15 @@ class HeadlessRunTests(unittest.TestCase):
         self.assertEqual(err.getvalue().count("--sha256 needs 64 hexadecimal digits"), 2)
 
     def test_importing_the_core_never_loads_qt(self):
-        code = ("import sys; sys.path[:0]=[%r, %r]; import core.queue_manager, core.integration;"
-                "print('PySide6' in sys.modules)") % (str(HERE.parent / "src"), str(HERE.parent / "src" / "ui"))
+        code = (f"import sys; sys.path[:0]=[{str(HERE.parent / 'src')!r}]; import core.downloads.queue_manager, core.system.integration;"
+                "print('PySide6' in sys.modules)")
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "False", out.stderr)
 
 
 import http.client
 
-
-
-
-from core import webconsole  # noqa: E402
+from core.net import webconsole  # noqa: E402
 
 
 class FakeManager_web_console:
@@ -1108,8 +1145,7 @@ class ConsoleTests(unittest.TestCase):
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
-from core import integration  # noqa: E402
-
+from core.system import integration  # noqa: E402
 
 DOWN = RuntimeError("Media Downloader is not reachable. Open the app and enable Local API in Settings. (refused)")
 
@@ -1230,8 +1266,8 @@ class NoHiddenHeadlessModeTests(unittest.TestCase):
     def test_importing_every_ui_module_leaves_the_platform_alone(self):
         code = (
             "import os, sys\n"
-            f"sys.path[:0] = [{str(ROOT_extension_package / 'src')!r}, {str(ROOT_extension_package / 'src' / 'ui')!r}]\n"
-            "import main, tools, panels, lists, dialogs, main_parts, kit\n"
+            f"sys.path[:0] = [{str(ROOT_extension_package / 'src')!r}]\n"
+            "import ui.main, ui.system.tools, ui.pages.panels, ui.queue_view.lists, ui.dialogs.dialogs, ui.window.main_parts, ui.toolkit.kit\n"
             "print('PLATFORM=' + repr(os.environ.get('QT_QPA_PLATFORM')))\n"
         )
         env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
@@ -1280,7 +1316,8 @@ class DuplicateApiTests(unittest.TestCase):
         import shutil as _sh
         import tempfile as _tf
         from unittest.mock import patch as _patch
-        from core.queue_manager import HeadlessCore
+
+        from core.downloads.queue_manager import HeadlessCore
         folder = _tf.mkdtemp()
         self.addCleanup(_sh.rmtree, folder, True)
         with _patch("core.base.load_history", return_value=[]):
@@ -1334,7 +1371,8 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
 class TokenFileAclTests(unittest.TestCase):
     def test_windows_runs_icacls_on_the_new_token_file(self):
         from unittest.mock import patch
-        from core import integration
+
+        from core.system import integration
         with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
                 patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
                 patch.object(integration.subprocess, "run") as run:
@@ -1343,3 +1381,28 @@ class TokenFileAclTests(unittest.TestCase):
         self.assertEqual(args[0], "icacls")
         self.assertIn("/inheritance:r", args)
         self.assertIn("PC\\me:(F)", args)
+
+    def test_an_existing_token_gets_its_permissions_applied_once_and_failures_are_reported(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from core.system import integration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
+                patch.object(integration.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+            path = Path(tmp) / "token"
+            path.write_text("x" * 40, encoding="utf-8")
+            integration._ACL_DONE.clear()
+            self.assertEqual(integration.load_or_create_token(path), "x" * 40)
+            integration.load_or_create_token(path)
+            self.assertEqual(run.call_count, 1)              # once per run, not per call
+            integration._ACL_DONE.clear()
+            run.return_value = SimpleNamespace(returncode=5)
+            with self.assertLogs(integration.LOG, "WARNING") as logs:
+                integration.load_or_create_token(path)
+            self.assertIn("exit code 5", logs.output[0])
+            run.reset_mock()
+            integration.load_or_create_token(path)           # a failed attempt is tried again
+            self.assertEqual(run.call_count, 1)
+        integration._ACL_DONE.clear()
+

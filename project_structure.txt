@@ -46,77 +46,206 @@
 |   +-- installer.iss
 |   +-- make_winget_manifest.py
 +-- src
+|   +-- .mypy_cache
+|   |   +-- 3.13
+|   |   |   +-- cache.0.db
+|   |   |   +-- cache.1.db
+|   |   |   +-- cache.10.db
+|   |   |   +-- cache.11.db
+|   |   |   +-- cache.12.db
+|   |   |   +-- cache.13.db
+|   |   |   +-- cache.14.db
+|   |   |   +-- cache.15.db
+|   |   |   +-- cache.2.db
+|   |   |   +-- cache.3.db
+|   |   |   +-- cache.4.db
+|   |   |   +-- cache.5.db
+|   |   |   +-- cache.6.db
+|   |   |   +-- cache.7.db
+|   |   |   +-- cache.8.db
+|   |   |   +-- cache.9.db
+|   |   +-- .gitignore
+|   |   +-- CACHEDIR.TAG
 |   +-- core
+|   |   +-- downloads
+|   |   |   +-- __init__.py
+|   |   |   +-- bandwidth_schedule.py
+|   |   |   +-- direct_download.py
+|   |   |   +-- direct_worker.py
+|   |   |   +-- download_job.py
+|   |   |   +-- download_service.py
+|   |   |   +-- dropped.py
+|   |   |   +-- filename_preview.py
+|   |   |   +-- format_choice.py
+|   |   |   +-- format_selection.py
+|   |   |   +-- group_tracker.py
+|   |   |   +-- guards.py
+|   |   |   +-- job_files.py
+|   |   |   +-- output_paths.py
+|   |   |   +-- packages.py
+|   |   |   +-- playlist_selection.py
+|   |   |   +-- progress_view.py
+|   |   |   +-- queue_manager.py
+|   |   |   +-- queue_report.py
+|   |   |   +-- raw_options.py
+|   |   |   +-- services.py
+|   |   |   +-- siterules.py
+|   |   |   +-- torrent.py
+|   |   |   +-- workers.py
+|   |   +-- history
+|   |   |   +-- __init__.py
+|   |   |   +-- command_search.py
+|   |   |   +-- error_actions.py
+|   |   |   +-- error_classify.py
+|   |   |   +-- error_display.py
+|   |   |   +-- extractor_info.py
+|   |   |   +-- library.py
+|   |   |   +-- library_thumbs.py
+|   |   |   +-- stats_analytics.py
+|   |   +-- net
+|   |   |   +-- __init__.py
+|   |   |   +-- cookie_files.py
+|   |   |   +-- ftp.py
+|   |   |   +-- grabber.py
+|   |   |   +-- link_router.py
+|   |   |   +-- logins.py
+|   |   |   +-- metalink.py
+|   |   |   +-- netpolicy.py
+|   |   |   +-- pairing.py
+|   |   |   +-- proxy_pool.py
+|   |   |   +-- rss.py
+|   |   |   +-- thumbnails.py
+|   |   |   +-- url_ops.py
+|   |   |   +-- webconsole.py
+|   |   +-- processing
+|   |   |   +-- __init__.py
+|   |   |   +-- archives.py
+|   |   |   +-- audio_processing.py
+|   |   |   +-- content_category.py
+|   |   |   +-- media.py
+|   |   |   +-- media_duplicates.py
+|   |   |   +-- media_metadata.py
+|   |   |   +-- media_probe.py
+|   |   |   +-- media_verify.py
+|   |   |   +-- post_rules.py
+|   |   |   +-- scanner.py
+|   |   |   +-- video_processing.py
+|   |   +-- system
+|   |   |   +-- __init__.py
+|   |   |   +-- app_update.py
+|   |   |   +-- associations.py
+|   |   |   +-- autostart.py
+|   |   |   +-- comprehensive_export.py
+|   |   |   +-- defaults.py
+|   |   |   +-- diagnostics_bundle.py
+|   |   |   +-- integration.py
+|   |   |   +-- privacy.py
+|   |   +-- theme
+|   |   |   +-- __init__.py
+|   |   |   +-- design_tokens.py
+|   |   |   +-- dynamic_color.py
+|   |   |   +-- presets.py
+|   |   |   +-- system_theme.py
+|   |   +-- __init__.py
 |   |   +-- base.py
-|   |   +-- grabber.py
-|   |   +-- glass.py
-|   |   +-- integration.py
-|   |   +-- associations.py
-|   |   +-- autostart.py
-|   |   +-- defaults.py
-|   |   +-- pairing.py
-|   |   +-- privacy.py
-|   |   +-- webconsole.py
-|   |   +-- ftp.py
-|   |   +-- metalink.py
-|   |   +-- archives.py
-|   |   +-- scanner.py
-|   |   +-- guards.py
-|   |   +-- presets.py
-|   |   +-- siterules.py
-|   |   +-- logins.py
-|   |   +-- media.py
-|   |   +-- audio_processing.py
-|   |   +-- video_processing.py
-|   |   +-- media_probe.py
-|   |   +-- media_verify.py
-|   |   +-- media_metadata.py
-|   |   +-- media_duplicates.py
-|   |   +-- post_rules.py
-|   |   +-- format_choice.py
-|   |   +-- playlist_selection.py
-|   |   +-- raw_options.py
-|   |   +-- queue_report.py
-|   |   +-- queue_manager.py
-|   |   +-- services.py
-|   |   +-- torrent.py
-|   |   +-- utils.py
-|   |   +-- url_ops.py
-|   |   +-- filename_preview.py
-|   |   +-- error_display.py
-|   |   +-- error_actions.py
-|   |   +-- command_search.py
-|   |   +-- link_router.py
-|   |   +-- netpolicy.py
+|   |   +-- constants.py
+|   |   +-- events.py
+|   |   +-- formatting.py
 |   |   +-- safe.py
+|   |   +-- utils.py
 |   +-- ui
-|   |   +-- dialogs.py
-|   |   +-- dialogs_basic.py
-|   |   +-- onboarding.py
-|   |   +-- browser_login.py
-|   |   +-- subscriptions_dialog.py
-|   |   +-- post_rules_dialog.py
-|   |   +-- queues_dialog.py
-|   |   +-- advanced_options_dialog.py
-|   |   +-- format_dialog.py
-|   |   +-- grabber.py
-|   |   +-- kit.py
-|   |   +-- instance.py
-|   |   +-- hotkey.py
-|   |   +-- reach_dialogs.py
-|   |   +-- setup_dialog.py
-|   |   +-- lists.py
-|   |   +-- lists_queue.py
-|   |   +-- lists_history.py
-|   |   +-- lists_history_card.py
-|   |   +-- lists_link_card.py
-|   |   +-- lists_library.py
-|   |   +-- logins.py
+|   |   +-- dialogs
+|   |   |   +-- __init__.py
+|   |   |   +-- advanced_options_dialog.py
+|   |   |   +-- audio_processing_dialog.py
+|   |   |   +-- browser_login.py
+|   |   |   +-- dialogs.py
+|   |   |   +-- dialogs_basic.py
+|   |   |   +-- dialogs_common.py
+|   |   |   +-- dialogs_cookies.py
+|   |   |   +-- dialogs_deps_sites.py
+|   |   |   +-- dialogs_playlist.py
+|   |   |   +-- dialogs_schedule.py
+|   |   |   +-- dialogs_storage.py
+|   |   |   +-- dialogs_urls.py
+|   |   |   +-- format_dialog.py
+|   |   |   +-- grabber.py
+|   |   |   +-- link_info_dialog.py
+|   |   |   +-- logins.py
+|   |   |   +-- media_tools_dialog.py
+|   |   |   +-- onboarding.py
+|   |   |   +-- post_rules_dialog.py
+|   |   |   +-- queues_dialog.py
+|   |   |   +-- reach_dialogs.py
+|   |   |   +-- setup_dialog.py
+|   |   |   +-- subscriptions_dialog.py
+|   |   |   +-- video_processing_dialog.py
+|   |   +-- pages
+|   |   |   +-- __init__.py
+|   |   |   +-- command_palette.py
+|   |   |   +-- options_panel.py
+|   |   |   +-- panels.py
+|   |   |   +-- playlist_page.py
+|   |   |   +-- simple_panel.py
+|   |   |   +-- stats_dashboard.py
+|   |   |   +-- torrents.py
+|   |   |   +-- video_tab.py
+|   |   +-- queue_view
+|   |   |   +-- __init__.py
+|   |   |   +-- lists.py
+|   |   |   +-- lists_history.py
+|   |   |   +-- lists_history_card.py
+|   |   |   +-- lists_library.py
+|   |   |   +-- lists_link_card.py
+|   |   |   +-- lists_queue.py
+|   |   |   +-- lists_queue_actions.py
+|   |   |   +-- lists_queue_build.py
+|   |   |   +-- lists_queue_cards.py
+|   |   |   +-- lists_queue_state.py
+|   |   |   +-- lists_queue_widget.py
+|   |   |   +-- progress_graphs.py
+|   |   +-- system
+|   |   |   +-- __init__.py
+|   |   |   +-- drop_zone.py
+|   |   |   +-- hotkey.py
+|   |   |   +-- instance.py
+|   |   |   +-- qt_bridge.py
+|   |   |   +-- tools.py
+|   |   +-- toolkit
+|   |   |   +-- __init__.py
+|   |   |   +-- appearance.py
+|   |   |   +-- glass.py
+|   |   |   +-- kit.py
+|   |   |   +-- kit_input.py
+|   |   |   +-- ui_gallery.py
+|   |   +-- window
+|   |   |   +-- __init__.py
+|   |   |   +-- main_checks.py
+|   |   |   +-- main_completion.py
+|   |   |   +-- main_enqueue.py
+|   |   |   +-- main_exports.py
+|   |   |   +-- main_fallbacks.py
+|   |   |   +-- main_helpers.py
+|   |   |   +-- main_options.py
+|   |   |   +-- main_parts.py
+|   |   |   +-- main_profiles.py
+|   |   |   +-- main_services.py
+|   |   |   +-- main_support.py
+|   |   |   +-- main_tabs.py
+|   |   |   +-- main_theme.py
+|   |   |   +-- main_update.py
+|   |   |   +-- main_win_dialogs.py
+|   |   |   +-- main_win_dropzone.py
+|   |   |   +-- main_win_events.py
+|   |   |   +-- main_win_links.py
+|   |   |   +-- main_win_misc.py
+|   |   |   +-- main_win_pages.py
+|   |   |   +-- main_win_queue.py
+|   |   |   +-- main_win_settings.py
+|   |   |   +-- main_win_shell.py
+|   |   |   +-- main_window_parts.py
+|   |   +-- __init__.py
 |   |   +-- main.py
-|   |   +-- main_parts.py
-|   |   +-- panels.py
-|   |   +-- tools.py
-|   |   +-- torrents.py
 +-- tests
 |   +-- _testkit.py
 |   +-- test_accessibility.py
@@ -145,7 +274,7 @@
 +-- ROADMAP.md
 
 
-ui/main_parts.py is a facade over: main_update, main_helpers, main_window_parts and the mixins
+ui/window/main_parts.py is a facade over: main_update, main_helpers, main_window_parts and the mixins
 main_services, main_exports, main_theme, main_tabs, main_checks, main_profiles, main_options,
 main_completion, main_fallbacks, main_enqueue.
 
@@ -153,18 +282,18 @@ ui/main.py keeps the DownloaderWindow class definition, the entry point and the 
 main_win_shell, main_win_pages, main_win_links, main_win_queue, main_win_settings, main_win_dialogs, main_win_events
 and main_win_misc; shared helpers are in main_support. tests/main_patch.py patches a name in every main* module.
 
-Logic moved out of the UI into core (no Qt): core/system_theme.py, core/thumbnails.py, and functions in
-core/services.py (clone_safe_options, summarize_dependency_results, setup_check_lines, describe_status),
-core/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core/link_router.py
-(extract_mdu_scheme_url). The UI keeps its old names as imports. ui/kit_input.py holds kit's theme-independent widgets.
+Logic moved out of the UI into core (no Qt): core/theme/system_theme.py, core/net/thumbnails.py, and functions in
+core/downloads/services.py (clone_safe_options, summarize_dependency_results, setup_check_lines, describe_status),
+core/downloads/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core/net/link_router.py
+(extract_mdu_scheme_url). The UI keeps its old names as imports. ui/toolkit/kit_input.py holds kit's theme-independent widgets.
 
-ui/dialogs_basic.py is a facade over dialogs_common, dialogs_deps_sites, dialogs_playlist, dialogs_schedule,
+ui/dialogs/dialogs_basic.py is a facade over dialogs_common, dialogs_deps_sites, dialogs_playlist, dialogs_schedule,
 dialogs_urls, dialogs_storage and dialogs_cookies.
 
-ui/lists_queue.py is a facade over lists_queue_cards (item card, group header, status text) and lists_queue_widget,
+ui/queue_view/lists_queue.py is a facade over lists_queue_cards (item card, group header, status text) and lists_queue_widget,
 whose QueueWidget is assembled from the mixins lists_queue_build, lists_queue_actions and lists_queue_state
 (signals stay on QueueWidget itself).
 
-Drop zone: ui/drop_zone.py (the widget), ui/main_win_dropzone.py (window wiring), core/dropped.py (what a drop becomes).
-Packages: core/packages.py. Proxy list: core/proxy_pool.py.
-Detail panel graphs: core/progress_view.py (data) and ui/progress_graphs.py (drawing).
+Drop zone: ui/system/drop_zone.py (the widget), ui/window/main_win_dropzone.py (window wiring), core/downloads/dropped.py (what a drop becomes).
+Packages: core/downloads/packages.py. Proxy list: core/net/proxy_pool.py.
+Detail panel graphs: core/downloads/progress_view.py (data) and ui/queue_view/progress_graphs.py (drawing).

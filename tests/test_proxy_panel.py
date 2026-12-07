@@ -6,7 +6,6 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "ui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit  # noqa: E402
 
@@ -14,7 +13,7 @@ _testkit.install_quiet_qt_handler()
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from panels import OptionsPanel  # noqa: E402
+from ui.pages.panels import OptionsPanel  # noqa: E402
 
 
 class ProxyBoxTests(unittest.TestCase):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from core.packages import MAX_PACKAGE_NAME, clean_package_name, package_folder  # noqa: E402
+from core.downloads.packages import MAX_PACKAGE_NAME, clean_package_name, package_folder  # noqa: E402
 
 
 class PackageNameTests(unittest.TestCase):

@@ -11,46 +11,24 @@
 
 
 import hashlib
-
-
+import json
 import os
-
-
 import re
-
-
 import shutil
-
-
 import sys
-
-
 import tempfile
-
-
 import threading
-
-
 import time
-
-
 import unittest
-
-
 from http.server import BaseHTTPRequestHandler
-
-
-from _testkit import QuietThreadingHTTPServer
-
-
 from pathlib import Path
 
+from _testkit import QuietThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
 
-from core import services as dd
-
+from core.downloads import services as dd
 
 DATA = os.urandom(5 * 1024 * 1024 + 123)
 
@@ -281,6 +259,57 @@ class EngineTests(Base):
             dd.DirectDownloader("http://127.0.0.1:1/x", self.tmp).run()
 
 
+class ResumeStateValidationTests(Base):
+    def _state(self, segments, size=100):
+        part, state = self.tmp / "f.part", self.tmp / "f.mdu"
+        part.write_bytes(b"\0" * size)
+        state.write_text(json.dumps({"size": size, "etag": "e", "last_modified": "", "segments": segments}))
+        probe = dd.Probe(url="http://x/f", size=size, ranges=True, etag="e", last_modified="", filename="f")
+        return dd.DirectDownloader._load_state(state, part, probe)
+
+    def test_a_clean_partition_is_accepted_in_any_order(self):
+        self.assertIsNotNone(self._state([[50, 100, 50], [0, 50, 10]]))
+
+    def test_an_overlap_with_a_compensating_gap_is_refused(self):
+        self.assertIsNone(self._state([[0, 60, 0], [50, 90, 50]]))
+
+    def test_a_gap_or_a_short_cover_is_refused(self):
+        self.assertIsNone(self._state([[0, 40, 0], [60, 100, 60]]))
+        self.assertIsNone(self._state([[10, 100, 10]]))
+
+
+class ConcurrentSameNameTests(Base):
+    def test_claim_output_numbers_a_name_another_running_download_holds(self):
+        first = dd.claim_output(self.tmp / "video.zip")
+        self.addCleanup(dd.release_output, first)
+        second = dd.claim_output(self.tmp / "video.zip")
+        self.addCleanup(dd.release_output, second)
+        self.assertEqual((first.name, second.name), ("video.zip", "video (1).zip"))
+        dd.release_output(first)
+        self.assertEqual(dd.claim_output(self.tmp / "video.zip").name, "video.zip")
+
+    def test_two_running_downloads_of_one_name_keep_separate_part_files(self):
+        s = self.serve(slow=0.002)
+        results, errors = [], []
+
+        def go():
+            try:
+                results.append(self.dl(s, connections=2).run())
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=go) for _ in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(60)
+        self.assertEqual(errors, [])
+        self.assertEqual(len({r.path for r in results}), 2)
+        for r in results:
+            self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
+
+
 class ResumeTests(Base):
     def test_cancel_then_resume_finishes_without_refetching_everything(self):
         s = self.serve(slow=0.003)
@@ -346,21 +375,15 @@ class HelperTests(unittest.TestCase):
 HERE = Path(__file__).resolve().parent
 
 
-for p in (HERE.parent / "src", HERE.parent / "src" / "ui", HERE):
+for p in (HERE.parent / "src", HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 
-from core.utils import DIRECT, MEDIA, classify_url, direct_filename, file_extension
-
-
-from core.services import DIRECT_KIND
-
-
-from core.queue_manager import QueueManager
-
-
 from core.base import SynchronousScheduler
+from core.downloads.queue_manager import QueueManager
+from core.downloads.services import DIRECT_KIND
+from core.utils import DIRECT, MEDIA, classify_url, direct_filename, file_extension
 
 
 def wait_for(predicate, timeout=20.0):
@@ -441,7 +464,8 @@ class QueueTests(unittest.TestCase):
     def test_media_operations_never_touch_a_plain_file(self):
         """Audio/video rules, remux, conversion and media verification must leave a zip or iso alone."""
         from unittest.mock import patch
-        from core import post_rules
+
+        from core.processing import post_rules
         rules = [
             {"name": "any", "kind": "any", "action": "convert_audio"},
             {"name": "audio", "kind": "audio", "action": "convert_audio"},
@@ -450,7 +474,7 @@ class QueueTests(unittest.TestCase):
         self.manager.set_post_download_rules_provider(lambda: rules)
         s = self.serve()
         with patch.object(post_rules, "_apply_one", side_effect=AssertionError("a media rule ran on a plain file")) as applied, \
-                patch("core.queue_manager._verify_downloaded_media",
+                patch("core.downloads.completion._verify_downloaded_media",
                       side_effect=AssertionError("media verification ran on a plain file")) as verified:
             item_id = self.add(s.url)
             self.assertTrue(wait_for(lambda: self.status(item_id) in ("Done", "Completed", "Finished")),
@@ -462,7 +486,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(Path(item["file_path"]).read_bytes(), DATA)
 
     def test_rule_kinds_never_match_archives_or_disc_images(self):
-        from core.media import rule_matches
+        from core.processing.media import rule_matches
         for name in ("a.zip", "b.iso", "c.exe", "d.pdf"):
             for kind in ("any", "audio", "video"):
                 self.assertFalse(rule_matches({"kind": kind}, name, actual_kind=None), (name, kind))
@@ -564,7 +588,7 @@ class NetworkPolicyTests(unittest.TestCase):
 
 class DirectJobProxyTests(unittest.TestCase):
     def test_proxy_setting_reaches_direct_jobs(self):
-        from core.queue_manager import SettingsPanel, build_direct_job
+        from core.downloads.queue_manager import SettingsPanel, build_direct_job
         panel = SettingsPanel({"proxy": "http://127.0.0.1:3128"})
         job = build_direct_job(panel, "/f", {}, "https://x.test/a.zip")
         self.assertEqual(NetworkPolicy.from_options(job.options).proxy, "http://127.0.0.1:3128")
@@ -581,7 +605,8 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
     def _run(self, behaviour):
         import threading
         from unittest.mock import patch
-        from core.services import DownloadWorker
+
+        from core.downloads.services import DownloadWorker
         seen = {}
 
         class FakeYDL:
@@ -594,7 +619,7 @@ class YtDlpJobsShareTheCapTests(unittest.TestCase):
 
         FakeYDL.outer = self
         worker = DownloadWorker("id1", "https://media.example.com/watch?v=1", {}, threading.Event(), lambda: False)
-        with patch("core.services.yt_dlp.YoutubeDL", FakeYDL):
+        with patch("yt_dlp.YoutubeDL", FakeYDL):
             worker.run()
         return seen
 
@@ -707,7 +732,7 @@ class RecoveryTests(Base):
 
     def test_the_page_refresher_matches_by_file_name_and_sends_the_cookie_only_to_its_own_site(self):
         seen = []
-        import core.grabber as grabber
+        import core.net.grabber as grabber
         real = grabber.grab_page
 
         def fake(url, options=None, timeout=15.0, headers=None):
@@ -790,7 +815,8 @@ class LoggedInDirectDownloadTests(unittest.TestCase):
 
     def _run(self, path, extra=None, cookies=True):
         import threading
-        from core.services import DirectWorker
+
+        from core.downloads.services import DirectWorker
         url = f"http://127.0.0.1:{self.main.server_address[1]}{path}"
         out = self.tmp / "out"
         out.mkdir(exist_ok=True)
@@ -844,8 +870,9 @@ class PerSiteProxyTests(unittest.TestCase):
         import shutil
         import tempfile
         from unittest.mock import patch
+
         from core import base
-        from core.queue_manager import SettingsPanel, build_direct_job
+        from core.downloads.queue_manager import SettingsPanel, build_direct_job
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "profiles.json").write_text(json.dumps([
@@ -864,8 +891,7 @@ class PerSiteProxyTests(unittest.TestCase):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-from core.services import DirectWorker  # noqa: E402
-
+from core.downloads.services import DirectWorker  # noqa: E402
 
 GOOD = b"g" * 4096
 
@@ -939,12 +965,10 @@ class MirrorTests(unittest.TestCase):
 
 from http.server import ThreadingHTTPServer
 
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 from core.utils import find_sidecar_checksum, parse_checksum_text  # noqa: E402
-
 
 BODY = b"hello sidecar"
 
@@ -1007,22 +1031,14 @@ class FindTests(unittest.TestCase):
         self.assertEqual(find_sidecar_checksum(self.base + "/none.bin"), "")
 
 
-from core import metalink  # noqa: E402
-
-
-from core.ftp import FtpDownloader, is_ftp_url, split_ftp_url  # noqa: E402
-
-
-from core.services import Cancelled, DownloadError  # noqa: E402
-
-
-from core.utils import check_direct_link, extract_urls_from_text  # noqa: E402
-
-
 from pyftpdlib.authorizers import DummyAuthorizer
 from pyftpdlib.handlers import FTPHandler
 from pyftpdlib.servers import ThreadedFTPServer
 
+from core.downloads.services import Cancelled, DownloadError  # noqa: E402
+from core.net import metalink  # noqa: E402
+from core.net.ftp import FtpDownloader, is_ftp_url, split_ftp_url  # noqa: E402
+from core.utils import check_direct_link, extract_urls_from_text  # noqa: E402
 
 DATA_ftp_metalink = os.urandom(1024 * 1024 + 77)
 
@@ -1218,7 +1234,7 @@ class MetalinkTests(unittest.TestCase):
         self.assertEqual(classify_url("https://h/x.meta4", lambda u: False), DIRECT)
 
     def test_jobs_carry_mirrors_checksum_and_name(self):
-        from core.queue_manager import build_metalink_jobs
+        from core.downloads.queue_manager import build_metalink_jobs
 
         class Panel:
             def user_agent(self): return ""
@@ -1242,14 +1258,17 @@ class MetalinkTests(unittest.TestCase):
 
 
 from unittest.mock import patch
+
+from core.net import link_router
+from core.utils import (
+    PATTERN_LIMIT,
+    check_link_smart,
+    expand_url_pattern,
+    extract_url_candidates,
+    has_url_pattern,
+    probe_file_link,
+)
 from main_patch import main_patch
-
-
-from core import link_router
-
-
-from core.utils import (PATTERN_LIMIT, check_link_smart, expand_url_pattern, extract_url_candidates, has_url_pattern,
-                        probe_file_link)
 
 
 class PatternTests(unittest.TestCase):
@@ -1375,15 +1394,12 @@ class ProbeTests(unittest.TestCase):
 
 import _testkit
 
-
 _testkit.install_quiet_qt_handler()
 
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-
-import kit as theme
-
+from ui.toolkit import kit as theme
 
 app = None
 
@@ -1407,13 +1423,13 @@ class _Handler(BaseHTTPRequestHandler):
 class WindowLinkRoutingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import main
+        from ui import main
         cls.patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in cls.patchers:
@@ -1454,7 +1470,7 @@ class WindowLinkRoutingTests(unittest.TestCase):
         self.assertEqual(result["size_bytes"], 1234)
         self.assertEqual(result["info"]["title"], "archive.zip")
         queued = []
-        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+        with patch("core.downloads.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
             self.win._add_all_to_queue()
         self.assertEqual(len(queued), 1)
         job = queued[0]
@@ -1474,7 +1490,7 @@ class WindowLinkRoutingTests(unittest.TestCase):
         self.win._scan_urls()
         self._wait_for_check(url)
         queued = []
-        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+        with patch("core.downloads.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
             self.win._add_all_to_queue()
         self.assertEqual(queued[0].options["direct_sha256"], digest)
         self.win.url_text.setPlainText("")
@@ -1491,7 +1507,7 @@ class WindowLinkRoutingTests(unittest.TestCase):
             self._wait_for_check(url)
         self.win.package_edit.setText("  My: pack/../ ")
         queued = []
-        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+        with patch("core.downloads.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
             self.win._add_all_to_queue()
         self.assertEqual(len(queued), 2)
         self.assertEqual({job.group_title for job in queued}, {"My pack"})
@@ -1513,7 +1529,7 @@ class WindowLinkRoutingTests(unittest.TestCase):
         self._wait_for_check(url)
         self.win.package_edit.clear()
         queued = []
-        with patch("core.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
+        with patch("core.downloads.queue_manager.DownloadJob.enqueue_with", lambda job, manager, **kw: queued.append(job)):
             self.win._add_all_to_queue()
         self.assertIsNone(queued[0].group_id)
         self.assertEqual(queued[0].options["direct_folder"], str(folder))

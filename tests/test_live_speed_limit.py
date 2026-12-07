@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from core.base import SynchronousScheduler  # noqa: E402
-from core.queue_manager import QueueManager  # noqa: E402
-from core.services import DirectWorker, DownloadWorker, LiveSpeedFollower, _RateLimiter  # noqa: E402
+from core.downloads.queue_manager import QueueManager  # noqa: E402
+from core.downloads.services import DirectWorker, DownloadWorker, LiveSpeedFollower, _RateLimiter  # noqa: E402
 
 
 class FakeClock:
@@ -161,6 +161,7 @@ class ScheduleDaysTests(unittest.TestCase):
 
     def test_current_schedule_honours_days(self):
         from datetime import datetime
+
         from core.base import current_schedule
         rule = [{"start": "09:00", "end": "17:00", "limit_kbps": 100, "days": [0, 1, 2, 3, 4]}]
         monday = datetime(2026, 12, 7, 12, 0)          # a Monday
@@ -170,6 +171,7 @@ class ScheduleDaysTests(unittest.TestCase):
 
     def test_overnight_window_belongs_to_the_day_it_started(self):
         from datetime import datetime
+
         from core.base import current_schedule
         rule = [{"start": "22:00", "end": "06:00", "limit_kbps": 0, "days": [4]}]      # Friday night
         self.assertEqual(current_schedule(rule, datetime(2026, 12, 11, 23, 0)), (True, None))   # Fri 23:00
@@ -179,6 +181,7 @@ class ScheduleDaysTests(unittest.TestCase):
 
     def test_rule_without_days_still_runs_every_day(self):
         from datetime import datetime
+
         from core.base import current_schedule
         rule = [{"start": "00:00", "end": "00:00", "limit_kbps": 50}]
         self.assertEqual(current_schedule(rule, datetime(2026, 12, 13, 5, 0)), (True, 50 * 1024))

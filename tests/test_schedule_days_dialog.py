@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src" / "ui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit  # noqa: E402
 
@@ -15,7 +14,7 @@ _testkit.install_quiet_qt_handler()
 
 from PySide6.QtWidgets import QApplication, QMessageBox, QTableWidgetItem  # noqa: E402
 
-from dialogs_schedule import BandwidthScheduleDialog  # noqa: E402
+from ui.dialogs.dialogs_schedule import BandwidthScheduleDialog  # noqa: E402
 
 
 class ScheduleDaysDialogTests(unittest.TestCase):

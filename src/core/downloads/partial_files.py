@@ -1,0 +1,335 @@
+"""Orphaned and leftover download files: finding, deleting and clearing partials (split out of QueueManager)."""
+
+from __future__ import annotations
+
+import glob
+import re
+from pathlib import Path
+
+import yt_dlp
+
+from core.utils import sanitize_filename
+
+
+class PartialFiles:
+    """Orphaned and leftover download files: finding, deleting and clearing partials (split out of QueueManager)."""
+
+    def __init__(self, manager):
+        self._m = manager
+
+    def cleanup_partial_files(self, item_id: str) -> None:
+        """Public entry point for the queue-widget's "Clean Up Partial
+        Files" action. Safe to call on any item; the underlying helper
+        is a no-op when there's no anchor to work from."""
+        item = self._m.queue_items.get(item_id)
+        if item is None:
+            return
+        self._clear_partial_download_files(item)
+
+    def find_orphaned_partials(self, folder: str) -> list:
+        """Item 12: find .part / .ytdl / .aria2 files in `folder` that
+        don't belong to any queue item.
+
+        Ownership is determined the same way
+        _clear_partial_download_files determines it, just in bulk:
+        each item contributes its recorded file_path (with partial
+        suffixes attached) and its title-anchored outtmpl matches.
+        Any partial file on disk that no item claims is considered
+        orphaned.
+
+        Safety: if an item's outtmpl has no %(title)s anchor and no
+        file_path is recorded, that item contributes nothing to the
+        owned set - which means files that would have belonged to it
+        are never flagged as orphaned. That's the right failure mode:
+        leaving a stray .part behind is recoverable, but deleting a
+        live download's partial is not.
+
+        Returns a sorted list of Path objects. Non-recursive: only
+        scans the immediate folder, matching the safety scope of
+        _clear_partial_download_files (which never touches anything
+        outside the item's own folder either)."""
+        folder_path = Path(folder).resolve()
+        if not folder_path.is_dir():
+            return []
+
+        owned: set = set()
+
+        for item in self._m.queue_items.values():
+            # Path-based ownership: file_path + partial suffixes.
+            fp = item.get("file_path")
+            if fp:
+                try:
+                    fp_resolved = Path(fp).resolve()
+                except OSError:
+                    fp_resolved = None
+                if fp_resolved is not None:
+                    for suffix in (".part", ".ytdl", ".aria2"):
+                        owned.add(str(fp_resolved) + suffix)
+                    try:
+                        for match in fp_resolved.parent.glob(
+                            glob.escape(fp_resolved.name) + ".part-Frag*",
+                        ):
+                            try:
+                                owned.add(str(match.resolve()))
+                            except OSError:
+                                pass
+                    except (OSError, ValueError):
+                        pass
+
+            # A direct download writes "<name>.part" before it has any recorded file_path; while it is still
+            # active, that file is not an orphan, whatever number was added to the name.
+            if (item.get("options") or {}).get("_job_kind") == "direct" and item.get("status") not in (
+                    "Done", "Failed", "Canceled"):
+                name = str((item.get("options") or {}).get("direct_filename") or item.get("title") or "")
+                stem = Path(name).stem
+                where = Path(item.get("folder") or folder_path)
+                if stem:
+                    try:
+                        for match in where.glob(glob.escape(stem) + "*.part"):
+                            owned.add(str(match.resolve()))
+                    except (OSError, ValueError):
+                        pass
+            # Outtmpl-based ownership: expand the pattern, match siblings.
+            outtmpl = (item.get("options") or {}).get("outtmpl")
+            if isinstance(outtmpl, dict):
+                outtmpl = outtmpl.get("default")
+            if not isinstance(outtmpl, str) or "%(title)s" not in outtmpl:
+                continue
+            try:
+                safe_title = yt_dlp.utils.sanitize_filename(
+                    item.get("title") or "untitled", restricted=False,
+                )
+            except Exception:
+                safe_title = sanitize_filename(item.get("title") or "untitled")
+
+            wildcard = "__YTDLP_GLOB_WILDCARD__"
+            pattern = outtmpl.replace("%(title)s", safe_title)
+            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
+            pattern = glob.escape(pattern).replace(wildcard, "*")
+
+            pattern_path = Path(pattern)
+            if pattern_path.is_absolute():
+                search_root = pattern_path.parent
+                base_pattern = pattern_path.name
+            else:
+                item_folder = item.get("folder")
+                search_root = Path(item_folder) if item_folder else folder_path
+                base_pattern = pattern_path.name
+
+            # Refuse a pattern that's nothing but wildcards - the same
+            # belt-and-braces guard _clear_partial_download_files uses.
+            if not re.search(r"[A-Za-z0-9]", base_pattern):
+                continue
+
+            for suffix in (
+                ".part", ".part.*", ".ytdl", ".aria2",
+                ".part-Frag*", ".part-Frag*.ytdl",
+            ):
+                try:
+                    for match in search_root.glob(base_pattern + suffix):
+                        try:
+                            owned.add(str(match.resolve()))
+                        except OSError:
+                            pass
+                except (OSError, ValueError):
+                    continue
+
+        # Scan the target folder for partials.
+        candidates: set = set()
+        for suffix in ("*.part", "*.ytdl", "*.aria2", "*.part-Frag*"):
+            try:
+                candidates.update(folder_path.glob(suffix))
+            except (OSError, ValueError):
+                continue
+
+        orphaned = []
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            if not resolved.is_file():
+                continue
+            if str(resolved) in owned:
+                continue
+            orphaned.append(resolved)
+        return sorted(orphaned)
+
+    def delete_orphaned_partials(self, paths: list) -> tuple:
+        """Item 12: delete the given orphaned partial files. Returns
+        (deleted_count, error_messages). Errors are non-fatal - one
+        locked file shouldn't stop the rest of the sweep."""
+        deleted = 0
+        errors: list = []
+        for p in paths:
+            try:
+                if p.is_file():
+                    p.unlink()
+                    deleted += 1
+            except OSError as e:
+                errors.append(f"{p}: {e}")
+        return deleted, errors
+
+    def _clear_partial_download_files(self, item: dict) -> None:
+        """Remove this item's leftover partial files from disk.
+
+        Called before re-starting an item so a fresh download doesn't
+        silently resume a corrupted .part that was left by the previous
+        attempt. Getting this wrong is worse than doing nothing, so the
+        function is deliberately conservative:
+
+          * It prefers the item's own recorded output path
+            (item["file_path"], set by _on_file_ready /
+            _on_postprocessor) whenever it's present. That's the exact
+            filename yt-dlp reported, so no template expansion or
+            wildcard inference is needed to identify it.
+
+          * It only falls back to expanding the output template when
+            the template contains %(title)s. That field is what anchors
+            the pattern to *this* item; without it, every other yt-dlp
+            field in the template becomes a wildcard and the resulting
+            pattern can match any file in the folder. The old
+            implementation did exactly that and would happily delete
+            every ".part" file in the directory when asked to restart
+            an item whose template was, say, "%(id)s.%(ext)s".
+
+          * Even with an anchor, it refuses to proceed if the derived
+            pattern contains no literal alphanumeric character. A
+            pattern like "*.*" or "*" is a signal that the anchor was
+            lost somewhere upstream - deleting on it would be
+            collateral damage with extra steps.
+
+          * Every candidate is resolved and checked to lie inside the
+            item's own folder (or the pattern's own parent, when the
+            template was absolute) before being unlinked, and only
+            regular files are removed. A template like
+            "../../%(title)s.%(ext)s" therefore can't reach outside
+            where it should.
+
+        A skipped cleanup is logged but not treated as an error: a
+        stale .part on disk is annoying, but deleting a stranger's
+        partial download because we guessed at a filename is not
+        recoverable."""
+        options = item.get("options") or {}
+        output_template = options.get("outtmpl")
+        if isinstance(output_template, dict):
+            output_template = output_template.get("default")
+
+        # Prefer the exact path yt-dlp reported. When present this is
+        # all we need, and it's the common case for anything that got
+        # far enough along to have a file_path set.
+        known_path = item.get("file_path")
+        base_pattern: str | None = None
+        folder_path: Path | None = None
+
+        if isinstance(known_path, str) and known_path:
+            known = Path(known_path)
+            base_pattern = known.name
+            folder_path = known.parent
+
+        if base_pattern is None:
+            if not isinstance(output_template, str) or "%(title)s" not in output_template:
+                # No usable anchor: nothing tells us which files on
+                # disk belong to this item. Leave them alone.
+                self._m.log.emit(
+                    "Not removing leftover partial files for "
+                    f"{item.get('title', 'item')!r}: no recorded output path, "
+                    "and its filename template has no %(title)s field to "
+                    "anchor a safe pattern on."
+                )
+                return
+
+            try:
+                safe_title = yt_dlp.utils.sanitize_filename(
+                    item.get("title") or "untitled", restricted=False,
+                )
+            except Exception:
+                safe_title = sanitize_filename(item.get("title") or "untitled")
+
+            wildcard = "__YTDLP_GLOB_WILDCARD__"
+            pattern = output_template.replace("%(title)s", safe_title)
+            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
+            pattern = glob.escape(pattern).replace(wildcard, "*")
+
+            pattern_path = Path(pattern)
+            base_pattern = pattern_path.name
+            if pattern_path.is_absolute():
+                folder_path = pattern_path.parent
+            else:
+                folder = item.get("folder")
+                folder_path = Path(folder) if isinstance(folder, str) and folder else Path.cwd()
+
+        # Refuse a pattern that's nothing but wildcards and punctuation.
+        # This is the belt to the %(title)s brace above: if a future
+        # edit lets an unanchored pattern through, this is the last
+        # line of defence before it becomes a `*.*` delete.
+        if not re.search(r"[A-Za-z0-9]", base_pattern or ""):
+            self._m.log.emit(
+                "Not removing leftover partial files for "
+                f"{item.get('title', 'item')!r}: derived pattern "
+                f"{base_pattern!r} has no literal characters and would "
+                "match every file in the folder."
+            )
+            return
+
+        if folder_path is None:
+            # Shouldn't happen given the branches above, but keep the
+            # contract honest rather than crashing.
+            return
+
+        partial_suffixes = (
+            ".part", ".part.*", ".ytdl", ".aria2", ".part-Frag*", ".part-Frag*.ytdl",
+        )
+        roots = [base_pattern]
+        # yt-dlp names partials "<final>.<ext>.part" and similar, so a
+        # ".*"-suffixed template pattern also needs the bare form
+        # ("<title>.part" without an extension) tried.
+        if base_pattern.endswith(".*"):
+            roots.append(base_pattern[:-2])
+
+        candidates: set[Path] = set()
+        for root in roots:
+            for suffix in partial_suffixes:
+                try:
+                    candidates.update(folder_path.glob(root + suffix))
+                except (OSError, ValueError):
+                    continue
+
+        try:
+            scope_resolved = folder_path.resolve()
+        except OSError:
+            return
+
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            # Scope guard: never touch anything that resolves outside
+            # the item's own folder. Path.resolve() collapses symlinks,
+            # so a candidate that points elsewhere is skipped rather
+            # than followed. `resolved == scope_resolved` is rejected
+            # too - we delete files, not the folder itself.
+            if resolved == scope_resolved or scope_resolved not in resolved.parents:
+                continue
+            try:
+                if resolved.is_file():
+                    resolved.unlink()
+            except OSError as error:
+                self._m.log.emit(f"Could not remove partial file {resolved}: {error}")
+
+    def delete_downloaded_file(self, item_id: str) -> bool:
+        item = self._m.queue_items.get(item_id)
+        if not item or item["status"] != "Done" or not item.get("file_path"):
+            return False
+        path = Path(item["file_path"])
+        try:
+            path.unlink()
+        except OSError as error:
+            self._m.log.emit(f"Could not delete {path}: {error}")
+            return False
+        item["file_path"] = None
+        item["file_size_bytes"] = 0
+        self._m.item_changed.emit(item_id)
+        self._m.log.emit(f"Deleted downloaded file: {path}")
+        return True

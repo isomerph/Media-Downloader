@@ -8,10 +8,7 @@
 
 
 import os
-
-
 import sys
-
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -21,60 +18,34 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 
 from pathlib import Path
 
-
 _HERE = Path(__file__).resolve().parent
 
 
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 
-from _testkit import FFMPEG, need_ffmpeg
-
-
 import _testkit
-
+from _testkit import FFMPEG, need_ffmpeg
 
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 
 import shutil
-
-
-import tempfile
-
-
 import subprocess
-
-
+import tempfile
+import threading
+import time
 import unittest
-
-
-from unittest.mock import patch
-from main_patch import main_patch
-
+from unittest.mock import MagicMock, patch
 
 from PySide6.QtWidgets import QApplication
 
-
-import kit as theme
-
-
-import kit as ui_kit
-
-
-import threading
-
-
-import time
-
-
-from unittest.mock import MagicMock
-
-
-import kit as motion
-
+from main_patch import main_patch
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -89,8 +60,8 @@ def _setup_core_queue_and_timers():
 
 class VerifyingRestoreTests(unittest.TestCase):
     def test_verifying_item_is_restored_as_queued(self):
-        from core.queue_manager import QueueManager
         from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
         manager = QueueManager(scheduler=SynchronousScheduler())
         self.addCleanup(manager.shutdown, 200)
         state = {"version": 1, "timestamp": 0, "pending_ids": [], "skipped_private": 0, "items": {
@@ -108,13 +79,14 @@ class SaveStateTests(unittest.TestCase):
     def _close(self, saved):
         from PySide6.QtGui import QCloseEvent
         from PySide6.QtWidgets import QMessageBox
-        import main
+
+        from ui import main
         patchers = [
-            patch("lists_history.save_history", return_value=True),
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.queue_manager.save_queue_state", return_value=saved),
+            patch("core.downloads.state_store.save_queue_state", return_value=saved),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in patchers:
@@ -128,12 +100,12 @@ class SaveStateTests(unittest.TestCase):
         return mark
 
     def test_save_state_reports_failure(self):
-        from core.queue_manager import QueueManager
         from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
         m = QueueManager(scheduler=SynchronousScheduler())
-        with patch("core.queue_manager.save_queue_state", return_value=False):
+        with patch("core.downloads.state_store.save_queue_state", return_value=False):
             self.assertFalse(m.save_state())
-        with patch("core.queue_manager.save_queue_state", return_value=True):
+        with patch("core.downloads.state_store.save_queue_state", return_value=True):
             self.assertTrue(m.save_state())
 
 
@@ -143,8 +115,7 @@ class TimerAndJobTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_oneshot_fires_once(self):
-        from core.base import OneShotTimer
-        from core.base import SynchronousScheduler
+        from core.base import OneShotTimer, SynchronousScheduler
         hits = []
         t = OneShotTimer(0.15, lambda: hits.append(1), SynchronousScheduler())
         t.start(); t.start()
@@ -160,14 +131,13 @@ class TimerAndJobTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_timer_errors_are_logged(self):
-        from core.base import OneShotTimer
-        from core.base import SynchronousScheduler
+        from core.base import OneShotTimer, SynchronousScheduler
         t = OneShotTimer(0.01, lambda: 1 / 0, SynchronousScheduler())
-        with self.assertLogs("core.base", "ERROR"):
+        with self.assertLogs("core.events", "ERROR"):
             t.start(); time.sleep(0.2)
 
     def test_job_files(self):
-        from core import queue_manager as jf
+        from core.downloads import job_files as jf
         path = str(self.dir / "j.json")
         ok, _ = jf.export_job_file(path, ["https://a/b"], {"panel": {"proxy": "x"}})
         self.assertTrue(ok and not os.path.exists(path + ".tmp"))
@@ -178,15 +148,15 @@ class TimerAndJobTests(unittest.TestCase):
         self.assertFalse(ok); self.assertIn("too large", msg)
 
     def test_latent_guards(self):
-        from core import media as fc, queue_manager as gt
+        from core.downloads import queue_manager as gt
+        from core.processing import media as fc
         self.assertFalse(fc._fits([], None, "not-a-container"))
         g = gt.GroupTracker({}, MagicMock(), MagicMock())
         g.add_child("g1", "a", "T"); g.add_child("g1", "a", "T")
         self.assertEqual(g._groups["g1"]["child_ids"], ["a"])
 
     def test_stop_from_own_callback(self):
-        from core.base import PeriodicTimer
-        from core.base import SynchronousScheduler
+        from core.base import PeriodicTimer, SynchronousScheduler
         holder = {}
         done = threading.Event()
         def cb():
@@ -198,7 +168,7 @@ class TimerAndJobTests(unittest.TestCase):
             time.sleep(0.2)
 
     def test_group_with_queued_children_is_not_failed(self):
-        from core.queue_manager import GroupTracker
+        from core.downloads.queue_manager import GroupTracker
         items = {"a": {"status": "Failed"}, "b": {"status": "Queued"}}
         g = GroupTracker(items, MagicMock(), MagicMock())
         g.add_child("g", "a", "T"); g.add_child("g", "b", "T")
@@ -218,7 +188,7 @@ class RetryWithTests(unittest.TestCase):
         self.assertEqual(fix_actions_for(None), [])
 
     def test_overrides(self):
-        from core.utils import retry_overrides, apply_overrides
+        from core.utils import apply_overrides, retry_overrides
         opts = {"format": "best[height<=480]", "format_sort": ["res"], "proxy": "http://p:1",
                 "cookiefile": "/old.txt"}
         out = apply_overrides(opts, retry_overrides("best_quality", opts))
@@ -236,8 +206,8 @@ class RetryWithTests(unittest.TestCase):
         self.assertEqual(opts["format"], "best[height<=480]")  # input untouched
 
     def test_manager_retry_applies_overrides_and_keeps_the_rest(self):
-        from core.queue_manager import QueueManager
         from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
         m = QueueManager(scheduler=SynchronousScheduler())
         m.set_queue_paused(True) if hasattr(m, "set_queue_paused") else None
         item_id = m.enqueue("https://example.com/v", {"format": "worst", "proxy": "x"},
@@ -253,9 +223,12 @@ class RetryWithTests(unittest.TestCase):
 
 class PostRulesQueueTests(unittest.TestCase):
     def test_rules_run_after_completion_and_relocate_the_file(self):
-        import shutil, tempfile, threading
-        from core.queue_manager import QueueManager
+        import shutil
+        import tempfile
+        import threading
+
         from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         src = os.path.join(tmp, "song.webm")
@@ -286,11 +259,11 @@ class PostRulesQueueTests(unittest.TestCase):
         self.assertFalse(os.path.exists(src))
 
     def test_no_rules_runs_only_the_command(self):
-        from core.queue_manager import QueueManager
         from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
         m = QueueManager(scheduler=SynchronousScheduler())
         calls = []
-        m._maybe_run_post_download_command = lambda item: calls.append(item["title"])
+        m._completion._maybe_run_post_download_command = lambda item: calls.append(item["title"])
         m._run_post_download_actions("x", {"title": "T", "file_path": "/nope.mp3"})
         self.assertEqual(calls, ["T"])
         m.set_post_download_rules_provider(lambda: "garbage")      # a bad provider value is ignored
@@ -298,29 +271,17 @@ class PostRulesQueueTests(unittest.TestCase):
         self.assertEqual(calls, ["T", "U"])
 
 
-from core import media as ps, media as fc, base as timer
-
-
-from core.base import SynchronousScheduler
-
-
 import json
-
-
+import os
+import sys
 import zipfile
-
-
-from datetime import datetime, timezone
-
-
-
+from datetime import UTC, datetime
 
 from core import base as persistence
-
-
-
-
-import os, sys
+from core import base as timer
+from core.base import SynchronousScheduler
+from core.processing import media as fc
+from core.processing import media as ps
 
 
 def _stored_queue_text(directory):
@@ -391,7 +352,7 @@ class UtilityGuardTests(unittest.TestCase):
             self.assertFalse(t.is_active())
 
     def test_analytics_limit_zero_is_empty_and_none_is_all(self):
-        from core import services as sa
+        from core.downloads import services as sa
         entries = [{"website": "a", "success": True, "format": "mp4"}, {"website": "b", "success": True, "format": "mkv"}]
         for fn in (sa.by_website, sa.by_format):
             self.assertEqual(fn(entries, 0), [])
@@ -399,7 +360,7 @@ class UtilityGuardTests(unittest.TestCase):
             self.assertEqual(len(fn(entries, 1)), 1)
 
     def test_gnome_animation_setting(self):
-        from kit import _gnome_animations_disabled
+        from ui.toolkit.kit import _gnome_animations_disabled
         self.assertTrue(_gnome_animations_disabled("false\n"))
         self.assertFalse(_gnome_animations_disabled("true\n"))
         self.assertFalse(_gnome_animations_disabled(""))
@@ -410,13 +371,13 @@ class UtilityGuardTests(unittest.TestCase):
         r = _normalize_stats({"history": [{"size": None, "duration": "x", "success": True}]})
         self.assertEqual(r["history"][0]["size"], 0)
         self.assertEqual(r["history"][0]["duration"], 0)
-        from core.services import kpis, website_stats
+        from core.downloads.services import kpis, website_stats
         kpis(r["history"]); website_stats(r["history"])
 
 
 class DiagnosticsTests(unittest.TestCase):
     def test_redaction(self):
-        from core.services import redact_log_text
+        from core.downloads.services import redact_log_text
         text = ("GET https://example.com/watch?v=abc&x=1 failed\n"
                 r"saved C:\Users\haide\Videos\clip.mp4" "\n"
                 "also /home/alice/Downloads/x.mp3 and /Users/bob/y")
@@ -429,7 +390,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn(r"C:\Users\<user>\Videos\clip.mp4", out)
 
     def test_bundle_contains_only_redacted_logs(self):
-        from core import services as db
+        from core.system import diagnostics_bundle as db
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         log = d / "app.log"
@@ -449,8 +410,8 @@ class UpdateCheckerTests(unittest.TestCase):
         return module.UpdateCheckMixin
 
     def test_timezone_aware_timestamp_does_not_raise(self):
-        import main_update as update_checker
-        stamp = datetime.now(timezone.utc).isoformat()           # recent, with +00:00
+        from ui.window.controllers import update as update_checker
+        stamp = datetime.now(UTC).isoformat()           # recent, with +00:00
         for name, key in (("_maybe_auto_check_ytdlp_update", "last_ytdlp_update_check"),
                           ("_maybe_auto_check_app_update", "last_app_update_check")):
             fake = MagicMock()
@@ -458,8 +419,7 @@ class UpdateCheckerTests(unittest.TestCase):
             fake._auto_update_action.isChecked.return_value = True
             fake._auto_app_update_action.isChecked.return_value = True
             with patch.object(update_checker, "app_update_repo_configured", return_value=True, create=True):
-                getattr(update_checker.UpdateCheckerMixin if hasattr(update_checker, "UpdateCheckerMixin")
-                        else self._mixin(update_checker), name)(fake)    # must not raise TypeError
+                getattr(update_checker.UpdateController(fake), name)()    # must not raise TypeError
 
 
 class PersistenceTests(TmpPaths):
@@ -483,7 +443,7 @@ class PersistenceTests(TmpPaths):
         out = persistence.scrub_settings_for_export({
             "raw_ydl_options": "--password x", "watch_folder_path": r"C:\Users\bob\w", "theme": "dark"})
         self.assertEqual(out, {"theme": "dark"})
-        from core import services as db
+        from core.system import diagnostics_bundle as db
         src = Path(db.__file__).read_text(encoding="utf-8")
         self.assertIn("os.path.basename(_ff)", src)
         with patch("core.utils.find_ffmpeg", return_value=r"/home/bob/tools/ffmpeg"):
@@ -504,13 +464,13 @@ class PersistenceTests(TmpPaths):
                                            "bandwidth_schedules": [{"start": "01:00", "end": "02:00", "limit_kbps": inf}]})
         self.assertEqual(v["per_site_speed_limits"], {})
         self.assertEqual(v["bandwidth_schedules"], [])
-        from core.media import duration_text
+        from core.processing.media import duration_text
         self.assertTrue(duration_text(inf))
         keep = persistence.validate_settings({"accent_contrast": "bad"}, base={"accent_contrast": 0.4})
         self.assertAlmostEqual(keep["accent_contrast"], 0.4)
 
     def test_profiles_export_scrub_and_merge(self):
-        from core import services as ce
+        from core.downloads import services as ce
         prof = {"id": "p1", "name": "One", "settings": {
             "proxy": "http://u:p@h:1", "post_download_command": "calc", "webhook_url": "https://hook/x",
             "raw_ydl_options": "--password x", "folder": r"C:\Users\bob", "media_type": "audio"}}
@@ -539,7 +499,7 @@ class PersistenceTests(TmpPaths):
             self.assertTrue(translated_error_title(cat), cat)
 
     def test_misc_guards(self):
-        from core.media import _csv_safe_cell
+        from core.processing.media import _csv_safe_cell
         self.assertTrue(_csv_safe_cell("\t=1+1").startswith("'"))
         self.assertTrue(_csv_safe_cell("\r=1").startswith("'"))
         (self.dir / "h.json").write_text(json.dumps([{"a": 1}, "x", None]), encoding="utf-8")
@@ -547,12 +507,12 @@ class PersistenceTests(TmpPaths):
         from core.base import Event
         ev = Event(); got = []
         ev.connect(lambda: 1 / 0); ev.connect(lambda: got.append(1))
-        with self.assertLogs("core.base", "ERROR"):
+        with self.assertLogs("core.events", "ERROR"):
             ev.emit()
         self.assertEqual(got, [1])
-        from core.media import _stream_bit_depth
+        from core.processing.media import _stream_bit_depth
         self.assertEqual(_stream_bit_depth({"pix_fmt": "yuvj420p"}), "8")
-        from core.services import export_all
+        from core.downloads.services import export_all
         bad = str(self.dir / "x.json")
         ok, _ = export_all({"theme": "dark"}, bad)
         self.assertTrue(ok and not os.path.exists(bad + ".tmp"))
@@ -564,7 +524,8 @@ class PersistenceFixTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_raw_option_secrets_not_persisted(self):
-        from core import base as persistence, media as raw_options
+        from core import base as persistence
+        from core.processing import media as raw_options
         opts = raw_options.parse(
             "--ap-username bob --ap-password hunter2 --geo-verification-proxy http://u:p@h:1 "
             "--extractor-args youtube:po_token=SECRET --extractor-args youtube:player_client=web").options
@@ -578,7 +539,7 @@ class PersistenceFixTests(unittest.TestCase):
         self.assertIn("player_client", text)          # harmless extractor args survive
 
     def test_aware_timestamp_does_not_crash_range_filter(self):
-        from core import services as sa
+        from core.downloads import services as sa
         e = [{"time": "2099-01-01T10:00:00+00:00", "success": True, "size": 1, "website": "a", "format": "mp4"}]
         self.assertEqual(len(sa.entries_in_range(e, 30)), 1)
 
@@ -595,7 +556,7 @@ class SubscriptionTests(unittest.TestCase):
             for i in ids]}
 
     def test_first_check_records_existing_without_announcing(self):
-        from core.base import new_subscription, check_subscription
+        from core.base import check_subscription, new_subscription
         sub = new_subscription("https://example.com/c/chan")
         sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("c", "b", "a"), now=100)
         self.assertEqual(added, [])
@@ -610,7 +571,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(sub["found_total"], 1)
 
     def test_backfill_takes_most_recent_on_first_check(self):
-        from core.base import new_subscription, check_subscription
+        from core.base import check_subscription, new_subscription
         sub = new_subscription("https://example.com/c")
         sub["backfill"] = 2
         sub, added = check_subscription(sub, fetch=lambda u, c: self._feed("e", "d", "c", "b"), now=1)
@@ -618,7 +579,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertEqual(len(sub["seen"]), 4)
 
     def test_filters_and_filtered_ids_stay_seen(self):
-        from core.base import new_subscription, check_subscription, passes_filters
+        from core.base import check_subscription, new_subscription, passes_filters
         sub = new_subscription("https://example.com/c")
         sub["initialized"] = True
         sub["include"] = "tutorial, guide"
@@ -637,7 +598,7 @@ class SubscriptionTests(unittest.TestCase):
         self.assertFalse(passes_filters({"min_minutes": 5}, {"title": "x", "duration": 60}))
 
     def test_errors_are_recorded_and_retried_sooner(self):
-        from core.base import new_subscription, check_subscription, is_due
+        from core.base import check_subscription, is_due, new_subscription
         sub = new_subscription("https://example.com/c")
         sub["interval_hours"] = 24
 
@@ -653,15 +614,17 @@ class SubscriptionTests(unittest.TestCase):
         self.assertTrue(is_due(ok, 5000 + 24 * 3600))
 
     def test_due_rules_and_disabled(self):
-        from core.base import new_subscription, is_due
+        from core.base import is_due, new_subscription
         sub = new_subscription("https://example.com/c")
         self.assertTrue(is_due(sub, 10))                       # never checked
         sub["enabled"] = False
         self.assertFalse(is_due(sub, 10 ** 9))
 
     def test_normalize_and_storage(self):
-        import tempfile, os
+        import os
+        import tempfile
         from unittest.mock import patch
+
         import core.base as subs
         self.assertIsNone(subs.normalize_subscription({"url": "ftp://x"}))
         self.assertIsNone(subs.normalize_subscription("x"))
@@ -688,10 +651,7 @@ class SubscriptionTests(unittest.TestCase):
 
 
 import gc
-
-
 import warnings
-
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -853,7 +813,8 @@ class DatabaseCliTests(unittest.TestCase):
     def test_db_check_and_rebuild_switches(self):
         import io
         from contextlib import redirect_stdout
-        from core.integration import cli_main
+
+        from core.system.integration import cli_main
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         with patch.object(base, "HISTORY_PATH", tmp / "history.json"):
@@ -870,8 +831,7 @@ class DatabaseCliTests(unittest.TestCase):
 
 from PySide6.QtWidgets import QDialog, QMenu
 
-
-from core.queue_manager import QueueManager, queue_window_open
+from core.downloads.queue_manager import QueueManager, queue_window_open
 
 
 def at(day_name_index, hhmm):
@@ -963,11 +923,11 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.m.queue_items[ids[1]]["status"], "Queued")
 
     def test_closed_window_holds_and_open_window_runs(self):
-        with patch("core.queue_manager.queue_window_open", return_value=False):
+        with patch("core.downloads.queue_manager.queue_window_open", return_value=False):
             self.m.set_queue_settings({"Night": {"start": "22:00", "end": "06:00"}})
             item = self._add(1, "Night")
             self.assertEqual(self.started, [])
-        with patch("core.queue_manager.queue_window_open", return_value=True):     # not the real clock
+        with patch("core.downloads.queue_manager.queue_window_open", return_value=True):     # not the real clock
             self.m._try_start_next()
         self.assertEqual(self.started, [item])
 
@@ -996,7 +956,7 @@ class ManagerTests(unittest.TestCase):
 
 class ApiTests(unittest.TestCase):
     def test_queues_can_be_read_and_replaced_and_downloads_carry_their_queue(self):
-        from core import integration as integ
+        from core.system import integration as integ
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         with patch.object(base, "HISTORY_PATH", tmp / "history.json"):
@@ -1038,7 +998,7 @@ class WindowTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_dialog_edits_and_returns_clean_settings(self):
-        from dialogs import QueuesDialog
+        from ui.dialogs.dialogs import QueuesDialog
         dialog = QueuesDialog({"Night": {"max_concurrent": 2, "paused": True, "days": "weekend", "start": "22:00", "end": "06:00"}})
         self.assertEqual(dialog.table.rowCount(), 2)                       # Default + Night
         self.assertEqual(dialog.table.item(0, 0).text(), "Default")
@@ -1057,17 +1017,17 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(dialog.table.item(0, 0).text(), "Default")       # the default queue cannot be removed
 
     def test_queues_button_saves_the_dialog_result(self):
-        from lists import QueueWidget
+        from ui.queue_view.lists import QueueWidget
         manager = QueueManager(scheduler=SynchronousScheduler())
         widget = QueueWidget(manager, lambda: False)
-        with patch("dialogs.QueuesDialog.exec", return_value=QDialog.Accepted), \
-                patch("dialogs.QueuesDialog.settings", return_value={"Later": {"paused": True}}), \
-                patch("core.queue_manager.save_queue_settings", return_value=True):
+        with patch("ui.dialogs.dialogs.QueuesDialog.exec", return_value=QDialog.Accepted), \
+                patch("ui.dialogs.dialogs.QueuesDialog.settings", return_value={"Later": {"paused": True}}), \
+                patch("core.downloads.queue_manager.save_queue_settings", return_value=True):
             widget.queues_btn.click()
         self.assertTrue(manager.queue_settings["Later"]["paused"])
 
     def test_retry_failed_by_reason_retries_only_that_group(self):
-        from lists import QueueWidget
+        from ui.queue_view.lists import QueueWidget
         manager = QueueManager(scheduler=SynchronousScheduler())
         ids = []
         for category in ("network", "network", "http", ""):
@@ -1087,7 +1047,7 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(manager.retry_all_failed(), 4)
 
     def test_move_to_queue_menu_lists_queues_and_moves_the_item(self):
-        from lists import QueueWidget
+        from ui.queue_view.lists import QueueWidget
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         with patch.object(base, "HISTORY_PATH", tmp / "history.json"):
@@ -1113,7 +1073,7 @@ class GuardsAndSiteRulesTests(unittest.TestCase):
     """Duplicate detection, disk-space reserve and per-site rules for queue downloads (item 8, 9, 11, 13)."""
 
     def setUp(self):
-        from core import guards, siterules
+        from core.downloads import guards, siterules
         self.guards, self.siterules = guards, siterules
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -1247,14 +1207,14 @@ class GuardsAndSiteRulesTests(unittest.TestCase):
         self.assertEqual(plain["queue"], "Default")
 
     def test_rule_folder_applies_to_built_jobs_unless_a_folder_was_chosen(self):
-        from core.queue_manager import site_folder
+        from core.downloads.queue_manager import site_folder
         with patch.object(self.siterules, "load_rules", return_value=[{"host": "h.test", "folder": str(self.tmp / "site")}]):
             self.assertEqual(site_folder("https://h.test/a.zip", self.tmp), self.tmp / "site")
             self.assertEqual(site_folder("https://h.test/a.zip", self.tmp, use_rules=False), self.tmp)
             self.assertEqual(site_folder("https://z.test/a.zip", self.tmp), self.tmp)
 
     def test_scan_override_never_skips_the_scan_and_always_forces_it(self):
-        from core import scanner
+        from core.processing import scanner
         item = {"file_path": str(self.tmp / "a.mp3"), "options": {"_scan": "never"}}
         self.m.scan_rules = {"mode": "All files", "delete": False}
         self.assertFalse(self.m._start_virus_scan("x", dict(item), "", False, 0.0))

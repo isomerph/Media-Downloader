@@ -36,7 +36,7 @@ class VersionCheck(unittest.TestCase):
     def _base(self, version):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "base.py"
+        path = Path(folder.name) / "constants.py"
         path.write_text(f'x = 1\n__version__ = "{version}"\n', encoding="utf-8")
         return path
 
@@ -48,7 +48,7 @@ class VersionCheck(unittest.TestCase):
         self.assertNotEqual(tools.check_version("v1", base), "")
 
     def test_real_source_has_a_version(self):
-        real = Path(__file__).resolve().parents[1] / "src" / "core" / "base.py"
+        real = Path(__file__).resolve().parents[1] / "src" / "core" / "constants.py"
         self.assertRegex(tools.version_of_source(real) or "", r"^\d+\.\d+\.\d+")
 
 

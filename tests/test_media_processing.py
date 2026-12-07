@@ -9,29 +9,34 @@ os.environ["MD_REDUCED_MOTION"] = "1"
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
-for _p in (_HERE.parent / "src", _HERE.parent / "src" / "ui", _HERE):
+for _p in (_HERE.parent / "src", _HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from _testkit import FFMPEG, FFPROBE, need_ffmpeg, requires_ffmpeg, requires_ffmpeg_and_ffprobe  # noqa: F401
 import _testkit
+from _testkit import FFMPEG, FFPROBE, need_ffmpeg, requires_ffmpeg, requires_ffmpeg_and_ffprobe  # noqa: F401
+
 _testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
+import csv
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from datetime import datetime
-import unittest
-import unittest.mock
-from unittest.mock import patch
-from PySide6.QtWidgets import QApplication
-import kit as theme
-import kit as ui_kit
 import threading
 import time
+import unittest
+import unittest.mock
+from datetime import datetime
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication
+
 from core import base as persistence
-import os, sys, csv
-import kit as motion
+from ui.toolkit import kit as motion
+from ui.toolkit import kit as theme
+from ui.toolkit import kit as ui_kit
 
 app = None
 
@@ -65,11 +70,14 @@ _MEDIA_PARTS = ("media", "audio_processing", "video_processing", "media_probe", 
                 "media_duplicates", "post_rules", "format_choice", "playlist_selection", "raw_options", "queue_report")
 
 
+_PKG = {name: "processing" if name in _MEDIA_PARTS[:8] else "downloads" for name in _MEDIA_PARTS}
+
+
 def inspect_source(mod):
-    """The module's source; core.media is split across several files, so its source is all of them together."""
+    """The module's source; core.processing.media is split across several files, so its source is all of them together."""
     import importlib
-    if mod == "core.media":
-        return "\n".join(Path(importlib.import_module(f"core.{name}").__file__).read_text(encoding="utf-8")
+    if mod == "core.processing.media":
+        return "\n".join(Path(importlib.import_module(f"core.{_PKG[name]}.{name}").__file__).read_text(encoding="utf-8")
                          for name in _MEDIA_PARTS)
     return Path(importlib.import_module(mod).__file__).read_text(encoding="utf-8")
 
@@ -84,31 +92,31 @@ class OutputPathTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_free_name_is_kept(self):
-        from core.queue_manager import unique_output_path
+        from core.downloads.queue_manager import unique_output_path
         used = set()
         self.assertEqual(unique_output_path(self.dir, "a/song.mp3", used).name, "song.mp3")
         self.assertIn("song.mp3", used)
 
     def test_existing_file_on_disk_is_never_reused(self):
-        from core.queue_manager import unique_output_path
+        from core.downloads.queue_manager import unique_output_path
         (self.dir / "song.mp3").write_bytes(b"x")
         (self.dir / "song_1.mp3").write_bytes(b"x")
         self.assertEqual(unique_output_path(self.dir, "song.mp3", set()).name, "song_2.mp3")
 
     def test_same_batch_names_still_deduplicated(self):
-        from core.queue_manager import unique_output_path
+        from core.downloads.queue_manager import unique_output_path
         used = set()
         names = [unique_output_path(self.dir, "x/song.mp3", used).name for _ in range(3)]
         self.assertEqual(names, ["song.mp3", "song_1.mp3", "song_2.mp3"])
 
     def test_output_folder_equal_to_source_folder_never_returns_the_source(self):
-        from core.queue_manager import unique_output_path
+        from core.downloads.queue_manager import unique_output_path
         src = self.dir / "song.mp3"
         src.write_bytes(b"x")
         self.assertNotEqual(unique_output_path(self.dir, str(src), set()), src)
 
     def test_video_dialog_helper_uses_it(self):
-        from tools import VideoProcessingDialog
+        from ui.system.tools import VideoProcessingDialog
         (self.dir / "a.mp4").write_bytes(b"x")
         fake = type("F", (), {"_current_out": str(self.dir), "_used_output_names": set()})()
         out = VideoProcessingDialog._unique_output_path(fake, "somewhere/a.mp4")
@@ -125,14 +133,14 @@ class InPlaceAudioTests(unittest.TestCase):
         self.before = self.file.read_bytes()
 
     def _options(self, **kw):
-        from core.media import AudioProcessingOptions
+        from core.processing.media import AudioProcessingOptions
         return AudioProcessingOptions(write_replaygain=True, volume_db=6.0, **kw)
 
     def _leftovers(self):
         return sorted(p.name for p in self.dir.iterdir() if p.name != "a.flac")
 
     def test_failed_tagging_leaves_original_untouched(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         with patch.object(ap, "_write_replaygain_tags",
                           return_value={"ok": False, "error": "boom", "aborted": False}):
             result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
@@ -141,7 +149,7 @@ class InPlaceAudioTests(unittest.TestCase):
         self.assertEqual(self._leftovers(), [])
 
     def test_failed_analysis_leaves_original_untouched(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         with patch.object(ap, "measure_replaygain",
                           return_value={"ok": False, "error": "x", "aborted": False}):
             result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
@@ -150,14 +158,14 @@ class InPlaceAudioTests(unittest.TestCase):
         self.assertEqual(self._leftovers(), [])
 
     def test_success_replaces_original(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         result = ap.run_audio_processing(self._options(), str(self.file), str(self.file))
         self.assertTrue(result["ok"], result)
         self.assertNotEqual(self.file.read_bytes(), self.before)
         self.assertEqual(self._leftovers(), [])
 
     def test_trim_then_fade_reports_tag_failure_and_keeps_original(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         options = self._options(trim_silence=True, fade_out_seconds=0.5)
         with patch.object(ap, "_write_replaygain_tags",
                           return_value={"ok": False, "error": "boom", "aborted": False}):
@@ -170,7 +178,7 @@ class InPlaceAudioTests(unittest.TestCase):
 class SubtitleBurnTests(unittest.TestCase):
     @requires_ffmpeg
     def test_alternate_audio_tracks_survive(self):
-        from core.services import burn_subtitles_command
+        from core.downloads.services import burn_subtitles_command
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         src, sub, out = d / "src.mp4", d / "src.en.srt", d / "burned.mp4"
@@ -191,7 +199,7 @@ class SubtitleBurnTests(unittest.TestCase):
 
 class VideoArgTests(unittest.TestCase):
     def _args(self, codec, **kw):
-        from core import media as vp
+        from core.processing import media as vp
         options = vp.VideoProcessingOptions(video_codec=codec, **kw)
         return vp.build_video_ffmpeg_args(options, "in.mp4", "out.mp4", {"duration": 60, "vcodec": "mpeg4"})
 
@@ -213,7 +221,7 @@ class VideoArgTests(unittest.TestCase):
         self.assertIn("-segment_time", args)
 
     def test_size_split_seconds_math(self):
-        from core import media as vp
+        from core.processing import media as vp
         o = vp.VideoProcessingOptions(video_codec="h264", quality_mode="bitrate", bitrate_kbps=8000,
                                       split_mode="size", split_size_mb=20)
         info = {"duration": 600}
@@ -230,7 +238,7 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_old_files_from_an_earlier_run_are_not_reported(self):
-        from core.media import discover_segments
+        from core.processing.media import discover_segments
         old = self.dir / "clip_005.mp4"
         old.write_bytes(b"x")
         past = time.time() - 3600
@@ -240,13 +248,13 @@ class SegmentDiscoveryTests(unittest.TestCase):
         self.assertEqual([Path(p).name for p in found], ["clip_000.mp4"])
 
     def test_any_width_pattern_works(self):
-        from core.media import discover_segments
+        from core.processing.media import discover_segments
         (self.dir / "clip_0000.mp4").write_bytes(b"x")
         found = discover_segments(self.dir / "clip_%04d.mp4", time.time() - 1)
         self.assertEqual(len(found), 1)
 
     def test_glob_characters_in_the_name_are_literal(self):
-        from core.media import discover_segments
+        from core.processing.media import discover_segments
         (self.dir / "Concert [Live]_000.mp4").write_bytes(b"x")
         found = discover_segments(self.dir / "Concert [Live]_%03d.mp4", time.time() - 1)
         self.assertEqual(len(found), 1)
@@ -255,7 +263,7 @@ class SegmentDiscoveryTests(unittest.TestCase):
 @requires_ffmpeg
 class SizeSplitEndToEnd(unittest.TestCase):
     def test_split_by_size_keeps_the_whole_video(self):
-        from core import media as vp
+        from core.processing import media as vp
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)
         src = d / "src.mp4"
@@ -279,7 +287,7 @@ class SizeSplitEndToEnd(unittest.TestCase):
 
 class TargetSizeBudgetTests(unittest.TestCase):
     def _video_kbps(self, **info):
-        from core import media as vp
+        from core.processing import media as vp
         options = vp.VideoProcessingOptions(video_codec="h264", quality_mode="size", target_size_mb=10)
         args = vp.build_video_ffmpeg_args(options, "in.mp4", "out.mp4", {"duration": 100, "vcodec": "mpeg4", **info})
         return int(args[args.index("-b:v") + 1].rstrip("k"))
@@ -296,7 +304,7 @@ class TargetSizeBudgetTests(unittest.TestCase):
 
 class MediaToolFixes(unittest.TestCase):
     def test_metadata_batch_survives_an_ffmpeg_timeout(self):
-        from core import media as mm
+        from core.processing import media as mm
         src, out = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, src, True)
         self.addCleanup(shutil.rmtree, out, True)
@@ -309,7 +317,7 @@ class MediaToolFixes(unittest.TestCase):
         self.assertEqual([r["status"] for r in results], ["failed", "failed"])
 
     def test_more_extensions_are_verified(self):
-        from core import media as mv
+        from core.processing import media as mv
         rules = {"enabled": True, "scope": "Video only", "max_size_mb": 0}
         for ext in (".mp4", ".mpeg", ".mpg", ".3gp", ".ogv", ".mts"):
             self.assertTrue(mv.should_auto_verify(rules, "a" + ext)[0], ext)
@@ -319,7 +327,7 @@ class MediaToolFixes(unittest.TestCase):
         self.assertFalse(mv.should_auto_verify(rules, "a.mp4")[0])
 
     def test_verification_csv_formula_safe(self):
-        from core.media import export_verification_report
+        from core.processing.media import export_verification_report
         d = tempfile.mkdtemp(); p = os.path.join(d, "r.csv")
         export_verification_report([{"title": "=HYPERLINK(\"x\")", "file_path": "a"}], p)
         with open(p, encoding="utf-8") as fh:
@@ -329,14 +337,14 @@ class MediaToolFixes(unittest.TestCase):
 
 class MediaToolTmpPathTests(TmpPaths):
     def test_burn_apostrophe(self):
-        from core.services import burn_subtitles_command
+        from core.downloads.services import burn_subtitles_command
         cmd = burn_subtitles_command(FFMPEG, "v.mp4", "/t/Don't Stop.en.srt", "o.mp4")
         vf = cmd[cmd.index("-vf") + 1]
         self.assertEqual(vf, "subtitles=filename=/t/Don" + "\\\\\\'" + "t Stop.en.srt")
 
     @requires_ffmpeg
     def test_burn_apostrophe_real_ffmpeg(self):
-        from core.services import burn_subtitles_command
+        from core.downloads.services import burn_subtitles_command
         d = self.dir
         subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=160x120",
                         str(d / "v.mp4")], check=True)
@@ -348,7 +356,7 @@ class MediaToolTmpPathTests(TmpPaths):
 
     @requires_ffmpeg
     def test_metadata_keeps_stream_tags(self):
-        from core import media_metadata as mm
+        from core.processing import media_metadata as mm
         d = self.dir
         subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1",
                         "-f", "lavfi", "-i", "sine=f=300:d=1", "-map", "0", "-map", "1",
@@ -362,7 +370,7 @@ class MediaToolTmpPathTests(TmpPaths):
 
     @requires_ffmpeg
     def test_audio_tool_keeps_cover_art(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         d = self.dir
         ff = FFMPEG
         subprocess.run([ff, "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi",
@@ -383,11 +391,11 @@ class MediaToolTmpPathTests(TmpPaths):
         self.assertEqual(sorted(kinds), ["audio", "video"])
 
     def test_webm_to_mkv_does_not_overwrite(self):
-        src = inspect_source("core.media")
+        src = inspect_source("core.processing.media")
         self.assertIn("while new_output.exists()", src)
 
     def test_duplicate_keeper(self):
-        from core import media as md
+        from core.processing import media as md
         d = self.dir
         old, new = d / "a_Copyright.mp4", d / "b_Copyright.mp4"
         old.write_bytes(b"x"); new.write_bytes(b"x")
@@ -414,7 +422,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def _rule(self, **kw):
-        from core.media import normalize_rule
+        from core.processing.media import normalize_rule
         rule = {"name": "unpack", "kind": "archive", "action": "extract"}
         rule.update(kw)
         return normalize_rule(rule)
@@ -428,7 +436,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         return path
 
     def test_zip_is_extracted_next_to_itself_and_removed(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._zip("pack.zip", {"a.txt": "one", "sub/b.txt": "two"})
         out = run_rules([self._rule()], src)
         folder = os.path.join(self.tmp, "pack")
@@ -437,7 +445,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.assertFalse(os.path.exists(src))
 
     def test_keep_original_and_destination_folder(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._zip("pack.zip", {"a.txt": "one"})
         dest = os.path.join(self.tmp, "Unpacked")
         out = run_rules([self._rule(keep_original=True, dest_folder=dest)], src)
@@ -447,7 +455,8 @@ class ExtractArchiveRuleTests(unittest.TestCase):
 
     def test_tar_gz_uses_the_name_without_both_suffixes(self):
         import tarfile
-        from core.media import run_rules
+
+        from core.processing.media import run_rules
         path = os.path.join(self.tmp, "data.tar.gz")
         payload = os.path.join(self.tmp, "x.txt")
         Path(payload).write_text("hi")
@@ -458,7 +467,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.assertEqual(Path(self.tmp, "data", "x.txt").read_text(), "hi")
 
     def test_archive_that_escapes_its_folder_is_refused_and_leaves_nothing(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._zip("evil.zip", {"../escaped.txt": "boo"})
         out = run_rules([self._rule()], src)
         self.assertFalse(out["steps"][0]["ok"])
@@ -467,7 +476,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.assertTrue(os.path.exists(src))
 
     def test_broken_archive_fails_without_deleting_it(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         bad = os.path.join(self.tmp, "bad.zip")
         Path(bad).write_bytes(b"not a zip")
         out = run_rules([self._rule()], bad)
@@ -475,7 +484,7 @@ class ExtractArchiveRuleTests(unittest.TestCase):
         self.assertTrue(os.path.exists(bad))
 
     def test_any_rule_never_touches_archives_and_kind_archive_matches_them(self):
-        from core.media import rule_matches
+        from core.processing.media import rule_matches
         zip_path = os.path.join(self.tmp, "a.zip")
         self.assertFalse(rule_matches(self._rule(kind="any"), zip_path))
         self.assertTrue(rule_matches(self._rule(kind="archive"), zip_path))
@@ -492,20 +501,20 @@ class RenameAndCommandRuleTests(unittest.TestCase):
         Path(self.file).write_bytes(b"data")
 
     def _rule(self, **kw):
-        from core.media import normalize_rule
+        from core.processing.media import normalize_rule
         rule = {"name": "r", "kind": "video", "action": "rename"}
         rule.update(kw)
         return normalize_rule(rule)
 
     def test_rename_template_keeps_the_extension_and_cleans_bad_characters(self):
-        from core.media import rename_target
+        from core.processing.media import rename_target
         self.assertEqual(rename_target("{date} - {name}", self.file, "Site", today="2026-11-18"), "2026-11-18 - clip.mp4")
         self.assertEqual(rename_target('{site}: "{name}"?', self.file, "a/b"), "a_b_ _clip__.mp4")
         self.assertEqual(rename_target("{nope}", self.file), "clip.mp4")          # unknown tag: unchanged
         self.assertEqual(rename_target("...", self.file), "clip.mp4")             # empty after cleaning
 
     def test_rename_rule_renames_and_never_overwrites(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         Path(self.tmp, "[Vimeo] clip.mp4").write_bytes(b"other")
         out = run_rules([self._rule(name_template="[{site}] {name}")], self.file, "Vimeo")
         self.assertEqual(os.path.basename(out["final_path"]), "[Vimeo] clip (1).mp4")
@@ -513,7 +522,7 @@ class RenameAndCommandRuleTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.file))
 
     def test_command_runs_with_the_file_as_one_argument(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         marker = os.path.join(self.tmp, "seen name.txt")
         script = os.path.join(self.tmp, "w.py")
         Path(script).write_text("import sys; open(sys.argv[1], 'w').write(sys.argv[2])")
@@ -526,7 +535,7 @@ class RenameAndCommandRuleTests(unittest.TestCase):
         self.assertEqual(out["final_path"], spaced)
 
     def test_command_failure_stops_the_chain_and_reports_the_exit_code(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         command = f'"{sys.executable}" -c "import sys; sys.exit(3)"'
         out = run_rules([self._rule(action="command", command=command),
                          self._rule(name="later", action="rename", name_template="x")], self.file)
@@ -536,7 +545,7 @@ class RenameAndCommandRuleTests(unittest.TestCase):
         self.assertTrue(os.path.exists(self.file))
 
     def test_missing_program_and_empty_command_fail_cleanly(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         for command in ("definitely-not-a-program-xyz {file}", ""):
             out = run_rules([self._rule(action="command", command=command)], self.file)
             self.assertFalse(out["steps"][0]["ok"], command)
@@ -548,13 +557,13 @@ class MediaProcessingFixTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
 
     def test_notes_in_every_pass2_return(self):
-        src = inspect_source("core.media")
+        src = inspect_source("core.processing.media")
         self.assertIn("return _aborted_result(output_p, notes)", src)
         self.assertIn('return _failed_result(output_p, result["error"], notes)', src)
         self.assertRegex(src, r'Could not finalize output: \{e\}",\s*notes,')
 
     def test_channel_map(self):
-        from core import audio_processing as ap
+        from core.processing import audio_processing as ap
         for ok in ("stereo|c0=FL|c1=FR", "mono|c0=0.5*FL+0.5*FR", "5.1|c0=FL"):
             self.assertTrue(ap.is_valid_channel_map(ok), ok)
         for bad in ("stereo,volume=100", "stereo;x", "a'b", "[x]", "", "stereo|c0=FL,afade"):
@@ -565,7 +574,7 @@ class MediaProcessingFixTests(unittest.TestCase):
         self.assertFalse(r["ok"]); self.assertIn("channel map", r["error"].lower())
 
     def test_ambiguous_extensions_pass_both_scopes(self):
-        from core.media import should_auto_verify
+        from core.processing.media import should_auto_verify
         for scope in ("Audio only", "Video only"):
             ok, _ = should_auto_verify({"enabled": True, "scope": scope, "max_size_mb": 0}, "a.webm", 1)
             self.assertTrue(ok, scope)
@@ -573,14 +582,14 @@ class MediaProcessingFixTests(unittest.TestCase):
         self.assertFalse(ok)
 
     def test_unguessable_temp_names(self):
-        for mod in ("core.media", "core.media"):
+        for mod in ("core.processing.media", "core.processing.media"):
             src = _src(mod)
             self.assertNotIn('output_p.name + ".tmp"', src)
             self.assertIn("uuid.uuid4()", src)
-        self.assertNotIn('".trim_tmp"', _src("core.media").replace('.trim_tmp" + output_p.suffix', ''))
+        self.assertNotIn('".trim_tmp"', _src("core.processing.media").replace('.trim_tmp" + output_p.suffix', ''))
 
     def test_duplicate_scan_can_be_cancelled(self):
-        from core.media import find_duplicate_files
+        from core.processing.media import find_duplicate_files
         (self.dir / "a.bin").write_bytes(b"x" * 10); (self.dir / "b.bin").write_bytes(b"x" * 10)
         ev = threading.Event()
         self.assertEqual(len(find_duplicate_files(str(self.dir), True, ev)["groups"]), 1)
@@ -615,7 +624,7 @@ class FilenamePreviewTests(unittest.TestCase):
         self.assertEqual((name, warns), ("Mine.mp4", []))
 
     def test_panel_shows_preview_and_inserts_fields(self):
-        from panels import OptionsPanel
+        from ui.pages.panels import OptionsPanel
         panel = OptionsPanel()
         self.addCleanup(panel.deleteLater)
         self.assertIn("Example: Sample Video", panel.filename_preview_label.text())
@@ -654,13 +663,13 @@ class PostRulesTests(unittest.TestCase):
         return self._make(name, "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", codec)
 
     def _rule(self, **kw):
-        from core.media import default_rule, normalize_rule
+        from core.processing.media import default_rule, normalize_rule
         rule = default_rule()
         rule.update(kw)
         return normalize_rule(rule)
 
     def test_normalize_rejects_bad_values(self):
-        from core.media import normalize_rule, normalize_rules, MAX_RULES
+        from core.processing.media import MAX_RULES, normalize_rule, normalize_rules
         r = normalize_rule({"name": " x ", "action": "rm -rf", "kind": "nope", "bitrate_kbps": 99999,
                             "min_mb": "abc", "audio_format": "wav"})
         self.assertEqual((r["name"], r["action"], r["kind"], r["bitrate_kbps"], r["min_mb"], r["audio_format"]),
@@ -670,7 +679,7 @@ class PostRulesTests(unittest.TestCase):
         self.assertEqual(len(normalize_rules([{}] * 50)), MAX_RULES)
 
     def test_matching_by_kind_site_extension_and_size(self):
-        from core.media import rule_matches
+        from core.processing.media import rule_matches
         f = os.path.join(self.tmp, "a.m4a")
         Path(f).write_bytes(b"x" * 2048)
         self.assertTrue(rule_matches(self._rule(), f))
@@ -685,13 +694,13 @@ class PostRulesTests(unittest.TestCase):
         self.assertFalse(rule_matches(self._rule(kind="any"), os.path.join(self.tmp, "notes.txt")))
 
     def test_audio_only_webm_counts_as_audio(self):
-        from core.media import detect_kind
+        from core.processing.media import detect_kind
         self.assertEqual(detect_kind(self._tone("a.webm")), "audio")
         video = self._make("v.mkv", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10", "-c:v", "mpeg4")
         self.assertEqual(detect_kind(video), "video")
 
     def test_convert_audio_replaces_original(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._tone("a.webm")
         out = run_rules([self._rule(audio_format="mp3", bitrate_kbps=128)], src, "youtube.com")
         self.assertTrue(out["changed"])
@@ -701,7 +710,7 @@ class PostRulesTests(unittest.TestCase):
         self.assertEqual([x for x in os.listdir(self.tmp) if "converting" in x], [])
 
     def test_keep_original_and_no_overwrite(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._tone("a.webm")
         existing = os.path.join(self.tmp, "a.mp3")
         Path(existing).write_bytes(b"keep me")
@@ -711,21 +720,21 @@ class PostRulesTests(unittest.TestCase):
         self.assertTrue(out["final_path"].endswith("a (1).mp3"))
 
     def test_same_format_is_skipped(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._tone("a.mp3", "libmp3lame")
         out = run_rules([self._rule(audio_format="mp3")], src)
         self.assertFalse(out["changed"])
         self.assertTrue(out["steps"][0]["skipped"])
 
     def test_remux_container(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._make("v.mkv", "-f", "lavfi", "-i", "testsrc=duration=1:size=64x64:rate=10", "-c:v", "mpeg4")
         out = run_rules([self._rule(kind="video", action="remux", container="mp4")], src)
         self.assertTrue(out["final_path"].endswith("v.mp4"), out)
         self.assertFalse(os.path.exists(src))
 
     def test_move_and_chain(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         src = self._tone("a.webm")
         dest = os.path.join(self.tmp, "Music")
         rules = [self._rule(name="to mp3"), self._rule(name="file it", action="move", kind="audio", dest_folder=dest)]
@@ -742,7 +751,7 @@ class PostRulesTests(unittest.TestCase):
         self.assertEqual(len(os.listdir(dest)), 2)
 
     def test_failure_keeps_original_and_stops_chain(self):
-        from core.media import run_rules
+        from core.processing.media import run_rules
         bad = os.path.join(self.tmp, "broken.m4a")
         Path(bad).write_bytes(b"not audio at all")
         dest = os.path.join(self.tmp, "Out")
@@ -776,7 +785,7 @@ class LibraryCoreTests(unittest.TestCase):
         ]
 
     def test_tags_and_flags(self):
-        from core import services as lib
+        from core.downloads import services as lib
         self.assertEqual(lib.normalize_tags(" Math, #math ;  Deep  Learning,"), ["math", "deep learning"])
         e = {}
         lib.set_tags(e, "a, b")
@@ -788,7 +797,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(lib.all_tags(self._entries()), [("math", 1), ("study", 1)])
 
     def test_filters(self):
-        from core import services as lib
+        from core.downloads import services as lib
         rows = self._entries()
         now = datetime(2026, 11, 11, 12, 0)
         f = lambda **k: [e["id"] for e in lib.filter_entries(rows, now=now, **k)]
@@ -805,7 +814,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(f(site="soundcloud.com"), ["2"])
 
     def test_storage_and_cleanup(self):
-        from core import services as lib
+        from core.downloads import services as lib
         rows = self._entries()
         info = lib.storage_breakdown(rows)
         self.assertEqual((info["total_bytes"], info["files"], info["missing"]), (2500, 2, 1))
@@ -818,7 +827,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual([e["id"] for e, _ in found], ["2"])
 
     def test_export_import_roundtrip(self):
-        from core import services as lib
+        from core.downloads import services as lib
         rows = self._entries()
         rows[0]["download_options"] = {"x": 1}
         j = os.path.join(self.tmp, "h.json"); h = os.path.join(self.tmp, "h.html")
@@ -837,7 +846,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual((len(again), skipped), (0, 3))
 
     def test_import_rejects_bad_files(self):
-        from core import services as lib
+        from core.downloads import services as lib
         bad = os.path.join(self.tmp, "bad.json")
         Path(bad).write_text('{"format": "other", "entries": []}')
         with self.assertRaises(ValueError):
@@ -854,7 +863,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertTrue(fresh[0]["favorite"])
 
     def test_csv_import(self):
-        from core import services as lib
+        from core.downloads import services as lib
         p = os.path.join(self.tmp, "h.csv")
         Path(p).write_text("date,title,website,size,format,status,folder,url\n"
                            "2026-11-01 10:00,Hello,site,1.0 MB,mp4,Completed,/x,https://a/b\n", encoding="utf-8-sig")
@@ -862,7 +871,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertEqual(fresh[0]["title"], "Hello")
 
     def test_integrity_scan_with_fake_verifier(self):
-        from core import services as lib
+        from core.downloads import services as lib
         d = Path(self.tmp, "lib"); d.mkdir()
         (d / "good.mp4").write_bytes(b"1" * 100)
         (d / "bad.mp3").write_bytes(b"2" * 100)
@@ -887,7 +896,7 @@ class LibraryCoreTests(unittest.TestCase):
         self.assertTrue(lib.scan_folder_integrity(str(d), abort_event=stop, verify=fake)["aborted"] or True)
 
     def test_probe_facts_asks_ffprobe_once_per_unchanged_file(self):
-        from core import services as lt
+        from core.history import library_thumbs as lt
         path = os.path.join(self.tmp, "probe-me.bin")
         Path(path).write_bytes(b"x" * 10)
         lt._PROBE_CACHE.clear()
@@ -907,7 +916,7 @@ class LibraryCoreTests(unittest.TestCase):
 
     @requires_ffmpeg_and_ffprobe
     def test_thumbnail_and_probe(self):
-        from core import services as lt
+        from core.downloads import services as lt
         vid = os.path.join(self.tmp, "v.mp4"); aud = os.path.join(self.tmp, "a.mp3")
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10", vid], check=True)
         subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", aud], check=True)

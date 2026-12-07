@@ -1,6 +1,6 @@
 """Helpers for the release workflow (run by .github/workflows/release.yml, tested in tests/test_release_tools.py).
 
-    python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/base.py
+    python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/constants.py
     python release_tools.py notes v0.2.0 [OUTPUT.md]    release notes taken from Changelog.md
     python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip and tar.gz files)
 """
@@ -84,7 +84,7 @@ def main(argv: list) -> int:
         return 2
     command = argv[1]
     if command == "check-version":
-        message = check_version(argv[2], ROOT / "src" / "core" / "base.py")
+        message = check_version(argv[2], ROOT / "src" / "core" / "constants.py")
         if message:
             print(f"::error::{message}")
             return 1

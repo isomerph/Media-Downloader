@@ -21,19 +21,18 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import List, Tuple
 
 TESTS = Path(__file__).resolve().parent
 FILE_TIMEOUT = 900          # seconds; the slowest file takes a few minutes
 
 
-def test_files(names: List[str]) -> List[Path]:
+def test_files(names: list[str]) -> list[Path]:
     if names:
         return [TESTS / (n if n.endswith(".py") else n + ".py") for n in names]
     return sorted(p for p in TESTS.glob("test_*.py") if p.name != "test_support.py")
 
 
-def run_file(path: Path, flags: List[str]) -> Tuple[bool, str, float]:
+def run_file(path: Path, flags: list[str]) -> tuple[bool, str, float]:
     """(passed, combined output, seconds) for one test file run as its own unittest process."""
     command = [sys.executable, *flags, "-m", "unittest", "discover", "-s", str(TESTS), "-p", path.name, "-v"]
     started = time.monotonic()
@@ -52,9 +51,9 @@ def run_file(path: Path, flags: List[str]) -> Tuple[bool, str, float]:
     return ok, output, time.monotonic() - started
 
 
-def main(argv: List[str]) -> int:
+def main(argv: list[str]) -> int:
     flags = ["-X", "dev"]
-    names: List[str] = []
+    names: list[str] = []
     args = list(argv[1:])
     while args:
         item = args.pop(0)
@@ -62,11 +61,11 @@ def main(argv: List[str]) -> int:
             flags = args.pop(0).split()
         else:
             names.append(item)
-    failed: List[str] = []
+    failed: list[str] = []
     total = 0
     started_all = time.monotonic()
     files = test_files(names)
-    flaky: List[str] = []
+    flaky: list[str] = []
     for path in files:
         ok, output, seconds = run_file(path, flags)
         if not ok:

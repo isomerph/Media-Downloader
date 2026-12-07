@@ -6,8 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from core.base import SynchronousScheduler  # noqa: E402
-from core.proxy_pool import MAX_PROXIES, ProxyPool, mask_proxy, parse_proxy_list  # noqa: E402
-from core.queue_manager import QueueManager  # noqa: E402
+from core.downloads.queue_manager import QueueManager  # noqa: E402
+from core.net.proxy_pool import MAX_PROXIES, ProxyPool, mask_proxy, parse_proxy_list  # noqa: E402
 from core.utils import categorize_error  # noqa: E402
 
 
