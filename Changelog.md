@@ -52,6 +52,9 @@ loosely: practical releases use date-based versions in the pattern
   Every module is imported by its full name; `src/ui/` is no longer on `sys.path`.
 - Ruff now also checks import order (`I`), modern syntax (`UP`, target Python 3.13) and security (`S`, with the rules that
   do not fit a download manager switched off and explained in `pyproject.toml`).
+- `ui/toolkit/kit.py` (4,946 lines) is split into `theme`, `fonts`, `icons`, `motion`, `accessibility`, `ui_kit`, `kit_base`,
+  `kit_widgets`, `surfaces`, `status_widgets`, `card_nav` and `sidebar_nav`; `kit.py` re-exports everything.
+- The Python 3.15 lazy-import repair runs once from `ui/__init__.py`; the five copies of the queue-view facade proxy are one.
 
 ### uv
 - 🔄 Dependencies are managed with uv (`pyproject.toml`, `uv.lock`, `.python-version`). CI installs with `uv sync --frozen`, Dependabot updates through the `uv` ecosystem, and the security audit reads `uv.lock`. `requirements.txt` and `requirements-dev.txt` are gone; `requirements-server.txt` stays for the Docker image.

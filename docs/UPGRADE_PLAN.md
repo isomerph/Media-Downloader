@@ -161,7 +161,7 @@ Current sizes after the split: `ui/toolkit/kit.py` 4,946 lines, `core/downloads/
 `ui/pages/options_panel.py` 1,763.
 
 0. DONE: lazy-import repair is called once (`ui/__init__.py`, `ui/main.py`, download workers) instead of in 10 window modules; the five queue-view `_FacadeProxy` copies are one `ui/queue_view/facade.py:FacadeProxy`. The `_MOVED` `__getattr__` in `core/utils.py` stays (compatibility facade). Not tested on a lazy-imports Python (3.15); CI runs 3.13.
-1. Split `kit.py` along its banners (theme, icons, motion, accessibility, widgets, notifications), same technique as before.
+1. DONE: `kit.py` (4,946 lines) is now a 168-line facade. The code is in `ui/toolkit/` `theme` (1,055), `fonts`, `icons` (734), `motion`, `accessibility`, `ui_kit` (690), `kit_base`, `kit_widgets` (985), `surfaces` (559), `status_widgets`, `card_nav`, `sidebar_nav`. Every old name still resolves through `kit`; the four module-level states (`_loaded`, `_cached_at`/`_cached_reduced`, `_state_object`/`_theme_name`, `_menu_styler`) each stayed with their only writer. The icon regeneration command (`python icons.py --regenerate`) moved into `icons.py`. One test now reads `_menu_styler` from `surfaces` directly, since a re-exported variable is a copy.
 2. Split `QueueManager` into scheduler, retry, verification, scanning and persistence modules; the class stays the coordinator.
 3. Split persistence, subscriptions and site profiles out of `base.py`.
 4. Split `torrents.py` (dialogs, delegates, details tab) and `options_panel.py` (one module per settings group).

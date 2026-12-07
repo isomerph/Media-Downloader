@@ -31,6 +31,7 @@ from ui.toolkit import kit as motion
 from ui.toolkit import kit as surfaces
 from ui.toolkit import kit as theme
 from ui.toolkit import kit as ui_kit
+from ui.toolkit import surfaces as surfaces_module
 from ui.toolkit.kit import ButtonEffects, NavItemDelegate, NavRailDelegate, NavRailList
 
 app = None
@@ -613,9 +614,10 @@ class MenuStyleTests(unittest.TestCase):
     def test_install_is_idempotent(self):
         surfaces.install_menu_style(app)
         surfaces.install_menu_style(app)
-        first = surfaces._menu_styler
+        first = surfaces_module._menu_styler
         surfaces.install_menu_style(app)
-        self.assertIs(first, surfaces._menu_styler)
+        self.assertIs(first, surfaces_module._menu_styler)
+        self.assertIsNotNone(first)
 
     def test_stylesheet_rounds_menus(self):
         self.assertIn("border-radius", theme.build_stylesheet("light").split("QMenu {")[1].split("}")[0])
