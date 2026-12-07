@@ -291,21 +291,55 @@ def _extract_zip(path: Path, target: Path, password: str) -> int:
     return _check_tree(target)
 
 
-def _extract_tar(path: Path, target: Path) -> int:
-    from core.processing.media import _safe_extract
-    return _safe_extract(path, target)
+def _extract_tar(path: Path, target: Path, abort_event: Any = None) -> int:
+    """A tarball (plain, gz, bz2 or xz). Names are checked, links and devices refused, the member count and the
+    declared size are held to the same budget as every other format, and the loop stops when the user cancels."""
+    import lzma
+    import tarfile
+    root = target.resolve()
+    try:
+        with tarfile.open(path) as tf:
+            members: list[tarfile.TarInfo] = []
+            total = 0
+            for member in tf:                                      # counted as it is read: a flood of entries stops early
+                if len(members) >= MAX_MEMBERS:
+                    raise ArchiveError(f"The archive holds more than the {MAX_MEMBERS:,} files allowed.")
+                if _unsafe_member(member.name, root) or member.issym() or member.islnk() or member.isdev():
+                    raise ArchiveError(f"Unsafe entry in archive: {member.name}")
+                members.append(member)
+                total += member.size if member.isfile() else 0
+            _check_budget(target, len(members), total)
+            for member in members:
+                if abort_event is not None and abort_event.is_set():
+                    raise ArchiveError("Canceled.")
+                tf.extract(member, target, filter="data")
+    except (tarfile.TarError, OSError, EOFError, lzma.LZMAError, zlib.error) as error:
+        raise ArchiveError(f"Could not read the archive: {error}") from error
+    return _check_tree(target)
 
 
-def _extract_single(path: Path, target: Path) -> int:
-    """A lone .gz / .bz2 / .xz file (not a tarball): decompress it with the standard library."""
+def _extract_single(path: Path, target: Path, abort_event: Any = None) -> int:
+    """A lone .gz / .bz2 / .xz file (not a tarball): decompress it with the standard library, stopping when the
+    output would not fit on the disk (with ``DISK_MARGIN`` to spare) or when the user cancels."""
     import bz2
     import gzip
     import lzma
     opener: Any = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}[path.suffix.lower()]
     name = Path(path.name[: -len(path.suffix)]).name or "file"
     try:
+        room = max(0, shutil.disk_usage(target).free - DISK_MARGIN)
+    except OSError:
+        room = None
+    written = 0
+    try:
         with opener(path, "rb") as src, open(target / name, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+            while chunk := src.read(1 << 20):
+                if abort_event is not None and abort_event.is_set():
+                    raise ArchiveError("Canceled.")
+                written += len(chunk)
+                if room is not None and written > room:
+                    raise ArchiveError(f"The file would unpack to more than the {room / 1e9:.1f} GB that is free here.")
+                dst.write(chunk)
     except (OSError, EOFError, lzma.LZMAError, zlib.error) as error:
         raise ArchiveError(f"Could not read the compressed file: {error}") from error
     return 1
@@ -375,16 +409,21 @@ def _classify_tool_failure(out: str) -> ArchiveError:
     return ArchiveError(f"The extractor failed: {tail[0].strip()[:200]}")
 
 
+def _listing_failed(code: int, out: str) -> None:
+    """A listing that failed is not a reason to extract blind: only "needs a password" (encrypted headers hide the
+    names; the extractor will ask) is let through. Anything else is refused with the tool's own message."""
+    error = _classify_tool_failure(out)
+    if not isinstance(error, NeedPassword):
+        raise error
+
+
 def _precheck_listing(seven: str, first: Path, target: Path, password: str, abort_event) -> None:
     """Read the member list with ``7z l -slt`` before anything is written: refuse unsafe names and an oversized
-    result. A listing that cannot be read (needs a password, unusual format) is left to the extractor."""
+    result. A listing that cannot be read is refused, unless the archive only needs a password."""
     args = [seven, "l", "-slt", "-ba"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
-    try:
-        code, out = _run_tool(args, abort_event, timeout=300.0)
-    except ArchiveError:
-        return
+    code, out = _run_tool(args, abort_event, timeout=300.0)
     if code not in (0, 1):
-        return
+        return _listing_failed(code, out)
     root = target.resolve()
     count, total = 0, 0
     for block in out.replace("\r", "").split("\n\n"):
@@ -402,6 +441,33 @@ def _precheck_listing(seven: str, first: Path, target: Path, password: str, abor
     _check_budget(target, count, total)
 
 
+def _precheck_unrar(unrar: str, first: Path, target: Path, password: str, abort_event) -> None:
+    """The same listing check for ``unrar`` (``lt`` prints "Name:", "Type:" and "Size:" lines per entry)."""
+    args = [unrar, "lt", "-idq", f"-p{password}" if password else "-p-", "--", str(first)]
+    code, out = _run_tool(args, abort_event, timeout=300.0)
+    if code not in (0, 1):
+        return _listing_failed(code, out)
+    root = target.resolve()
+    count, total, name, kind = 0, 0, "", ""
+    for line in out.replace("\r", "").split("\n") + ["Name: "]:           # the trailing marker closes the last entry
+        key, _, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if key == "Name":
+            if name:
+                count += 1
+                if kind.lower().startswith(("symlink", "hardlink", "junction")) or _unsafe_member(name.replace("\\", "/"), root):
+                    raise ArchiveError(f"Unsafe entry in archive: {name}")
+            name, kind = value, ""
+        elif key == "Type":
+            kind = value
+        elif key == "Size":
+            try:
+                total += int(value)
+            except ValueError:
+                pass
+    _check_budget(target, count, total)
+
+
 def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: str | None,
                   unrar: str | None) -> int:
     if seven:
@@ -409,6 +475,7 @@ def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: 
         # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
         args = [seven, "x", "-y", "-bd", f"-o{target}"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
     elif unrar and first.suffix.lower() == ".rar":
+        _precheck_unrar(unrar, first, target, password, abort_event)
         args = [unrar, "x", "-y", "-idq", f"-p{password}" if password else "-p-", "--", str(first),
                 str(target) + os.sep]
     else:
@@ -448,9 +515,9 @@ def extract_set(path, target: Path, passwords=(), abort_event=None) -> int:
                         _clear(target)
                         return _extract_tool(first, target, password, abort_event, seven, unrar)
                 if kind == "tar":
-                    return _extract_tar(first, target)
+                    return _extract_tar(first, target, abort_event)
                 if not aset.multipart and suffix in (".gz", ".bz2", ".xz"):
-                    return _extract_single(first, target)
+                    return _extract_single(first, target, abort_event)
                 if suffix == ".7z" and not aset.multipart and not seven:
                     try:
                         import importlib.util

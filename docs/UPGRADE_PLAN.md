@@ -28,7 +28,7 @@ Original plan:
 - Make the reservation also claim the `.part` and `.mdu` names, so a leftover state file from another job is never adopted.
 - Test: two jobs, same folder and name, started together; assert two distinct finals, two distinct parts, correct contents.
 
-### 2. Archive extraction budgets are uneven (confirmed, M)
+### 2. Archive extraction budgets are uneven (confirmed, M) — DONE
 
 What exists: ZIP and py7zr have path, member-count, size and free-space checks; `7z l -slt` pre-checks run before
 7-Zip. What is missing:
@@ -41,7 +41,13 @@ What exists: ZIP and py7zr have path, member-count, size and free-space checks; 
   proceeds. (Intentional for password-protected listings, but it should refuse when the failure is not a password one.)
 - `post_rules._safe_extract` ZIP branch has no budget either.
 
-Plan: one streaming extractor with total-bytes, per-file, member-count and free-space limits, a cancel check between
+Done (in `core/processing/archives.py`): TAR now counts members as it reads (stopping at `MAX_MEMBERS`), checks names,
+links and the declared size against the free-space budget, and checks for cancel between members; the single-stream
+`.gz/.bz2/.xz` path copies in chunks with a free-space cap and a cancel check; `unrar` gets a `lt` listing pre-check
+(names, links, size, member count); a 7-Zip listing that fails is refused unless the archive only needs a password; the
+duplicate `post_rules._safe_extract` was removed. Failed extractions already clear the target folder. Tests:
+`ArchiveBudgetTests`. Not done here: a per-file size cap (the free-space budget is the limit) and passwords on the
+command line (item 7). Original plan: one streaming extractor with total-bytes, per-file, member-count and free-space limits, a cancel check between
 chunks, and cleanup of partial output; route ZIP, TAR, single-stream and the post-rule extractor through it. Add a
 listing pre-check for `unrar` (`unrar lt`), and make the 7-Zip pre-check refuse unless the failure is a password one.
 Tests: a decompression bomb for each format, a cancel in the middle of a `.gz`, a failing listing.

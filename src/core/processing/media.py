@@ -179,7 +179,6 @@ from core.processing.post_rules import (
     _rename_file,
     _run_command,
     _run_ffmpeg,
-    _safe_extract,
     _split,
     _text,
     build_convert_args,

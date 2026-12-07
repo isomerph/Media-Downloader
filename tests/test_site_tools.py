@@ -1292,3 +1292,125 @@ class SevenZipListingPrecheckTests(unittest.TestCase):
         from core.processing import archives
         with tempfile.TemporaryDirectory() as tmp, patch.object(archives, "_run_tool", return_value=(0, "Path = a/b.txt\nSize = 3\n")):
             archives._precheck_listing("7z", Path(tmp) / "a.7z", Path(tmp) / "out", "", None)
+
+
+class ArchiveBudgetTests(unittest.TestCase):
+    """TAR, single-stream and listing checks share the budget, cancel and refuse-unsafe rules of the other formats."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+
+    def _tar(self, members, mode="w"):
+        import io
+        import tarfile
+        path = self.tmp / "a.tar"
+        with tarfile.open(path, mode) as tf:
+            for name, data in members:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        return path
+
+    def test_tar_extracts_and_counts(self):
+        from core.processing import archives
+        self.assertEqual(archives._extract_tar(self._tar([("a.txt", b"hi"), ("d/b.txt", b"yo")]), self.out), 2)
+        self.assertEqual((self.out / "d" / "b.txt").read_bytes(), b"yo")
+
+    def test_tar_traversal_is_refused_before_anything_is_written(self):
+        from core.processing import archives
+        path = self._tar([("ok.txt", b"1"), ("../evil.txt", b"2")])
+        with self.assertRaises(archives.ArchiveError):
+            archives._extract_tar(path, self.out)
+        self.assertEqual(list(self.out.iterdir()), [])
+
+    def test_tar_with_too_many_members_is_refused(self):
+        from unittest.mock import patch
+
+        from core.processing import archives
+        path = self._tar([(f"f{i}.txt", b"x") for i in range(5)])
+        with patch.object(archives, "MAX_MEMBERS", 3), self.assertRaises(archives.ArchiveError):
+            archives._extract_tar(path, self.out)
+
+    def test_tar_larger_than_the_free_space_is_refused(self):
+        from collections import namedtuple
+        from unittest.mock import patch
+
+        from core.processing import archives
+        usage = namedtuple("usage", "total used free")
+        path = self._tar([("big.bin", b"x" * 5000)])
+        with patch.object(archives.shutil, "disk_usage", return_value=usage(10, 5, 5)), \
+                self.assertRaises(archives.ArchiveError):
+            archives._extract_tar(path, self.out)
+
+    def test_tar_stops_when_cancelled(self):
+        import threading
+
+        from core.processing import archives
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(archives.ArchiveError):
+            archives._extract_tar(self._tar([("a.txt", b"hi")]), self.out, stop)
+
+    def test_single_gz_is_extracted(self):
+        import gzip
+
+        from core.processing import archives
+        src = self.tmp / "note.txt.gz"
+        src.write_bytes(gzip.compress(b"hello"))
+        self.assertEqual(archives._extract_single(src, self.out), 1)
+        self.assertEqual((self.out / "note.txt").read_bytes(), b"hello")
+
+    def test_single_gz_that_would_not_fit_is_stopped(self):
+        import gzip
+        from collections import namedtuple
+        from unittest.mock import patch
+
+        from core.processing import archives
+        usage = namedtuple("usage", "total used free")
+        src = self.tmp / "bomb.bin.gz"
+        src.write_bytes(gzip.compress(b"\0" * 4_000_000))
+        with patch.object(archives.shutil, "disk_usage", return_value=usage(10, 0, archives.DISK_MARGIN + 1_000_000)), \
+                self.assertRaises(archives.ArchiveError):
+            archives._extract_single(src, self.out)
+
+    def test_single_gz_stops_when_cancelled(self):
+        import gzip
+        import threading
+
+        from core.processing import archives
+        src = self.tmp / "x.bin.gz"
+        src.write_bytes(gzip.compress(b"abc" * 10))
+        stop = threading.Event()
+        stop.set()
+        with self.assertRaises(archives.ArchiveError):
+            archives._extract_single(src, self.out, stop)
+
+    def test_a_failed_seven_zip_listing_is_refused_unless_it_only_needs_a_password(self):
+        from unittest.mock import patch
+
+        from core.processing import archives
+        first = self.tmp / "a.7z"
+        with patch.object(archives, "_run_tool", return_value=(2, "ERROR: Cannot open the file as archive")):
+            with self.assertRaises(archives.ArchiveError):
+                archives._precheck_listing("7z", first, self.out, "", None)
+        with patch.object(archives, "_run_tool", return_value=(2, "ERROR: Wrong password")):
+            archives._precheck_listing("7z", first, self.out, "", None)
+
+    def test_unrar_listing_refuses_traversal_and_links(self):
+        from unittest.mock import patch
+
+        from core.processing import archives
+        first = self.tmp / "a.rar"
+        bad = "Name: ok.txt\nType: File\nSize: 3\n\nName: ../evil.txt\nType: File\nSize: 3\n"
+        link = "Name: l\nType: Symlink\nSize: 0\n"
+        good = "Name: a/b.txt\nType: File\nSize: 3\n"
+        for listing, ok in ((bad, False), (link, False), (good, True)):
+            with patch.object(archives, "_run_tool", return_value=(0, listing)):
+                if ok:
+                    archives._precheck_unrar("unrar", first, self.out, "", None)
+                else:
+                    with self.assertRaises(archives.ArchiveError):
+                        archives._precheck_unrar("unrar", first, self.out, "", None)

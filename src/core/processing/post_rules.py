@@ -183,38 +183,6 @@ def unique_path(path: Path) -> Path:
     return path.with_name(f"{path.stem} ({os.getpid()}){path.suffix}")
 
 
-def _safe_extract(archive: Path, target: Path) -> int:
-    """Unpack a zip or tar into ``target``; returns the number of files. Refuses any member that would land
-    outside ``target`` (absolute paths, ``..``, links pointing out), so a hostile archive cannot overwrite files."""
-    import tarfile
-    import zipfile
-    root = target.resolve()
-
-    def inside(name: str) -> bool:
-        return (root / name).resolve().is_relative_to(root)
-
-    count = 0
-    if zipfile.is_zipfile(archive):
-        with zipfile.ZipFile(archive) as zf:
-            zip_members = zf.infolist()
-            for info in zip_members:
-                if not inside(info.filename):
-                    raise ValueError(f"Unsafe path in archive: {info.filename}")
-            zf.extractall(target)  # noqa: S202 (names checked above)
-            count = sum(1 for info in zip_members if not info.is_dir())
-    elif tarfile.is_tarfile(archive):
-        with tarfile.open(archive) as tf:
-            tar_members = tf.getmembers()
-            for member in tar_members:
-                if not inside(member.name) or member.issym() or member.islnk() or member.isdev():
-                    raise ValueError(f"Unsafe entry in archive: {member.name}")
-            tf.extractall(target, members=tar_members, filter="data")
-            count = sum(1 for member in tar_members if member.isfile())
-    else:
-        raise ValueError("Not a zip or tar archive")
-    return count
-
-
 _BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
