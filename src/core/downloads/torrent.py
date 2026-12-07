@@ -473,6 +473,7 @@ class TorrentEngine:
         self.on_settings_changed: Callable[[dict[str, Any]], Any] | None = None          # (settings) -> None; the hub saves them
         self._alt_active = False
         self._closed = False
+        self._scan_abort = threading.Event()          # set at shutdown: running virus scans stop
         self._raw_torrent: bytes | None = None
         pack = self._pack()
         pack["alert_mask"] = int(lt.alert.category_t.error_notification | lt.alert.category_t.status_notification
@@ -1471,7 +1472,7 @@ class TorrentEngine:
         targets = [p for p in paths if should_scan(rules, p)]
         if not targets:
             return
-        meta["scan_status"] = "running"
+        meta["scan_status"], meta["scan_detail"] = "running", ""
         threading.Thread(target=self._scan_files, args=(ident, targets, bool(rules.get("delete"))),
                          name="mdu-torrent-scan", daemon=True).start()
 
@@ -1483,9 +1484,11 @@ class TorrentEngine:
         else:
             result = {"status": "clean", "detail": f"{len(targets)} file(s) scanned by {scanner.label}"}
             for path in targets:
-                if self._closed:
+                if self._scan_abort.is_set():
+                    return                           # shutdown() already saved the status as interrupted
+                one = scan_file(path, abort_event=self._scan_abort, scanner=scanner)
+                if self._scan_abort.is_set():
                     return
-                one = scan_file(path, scanner=scanner)
                 if one["status"] == "infected":
                     result = {"status": "infected", "detail": f"{Path(path).name}: {one.get('detail', '')}"}
                     if delete:
@@ -1506,6 +1509,18 @@ class TorrentEngine:
                     handle.unset_flags(lt.torrent_flags.auto_managed)
                     handle.pause()
                 self._event("virus", ident, result["detail"])
+
+    def rescan_interrupted(self) -> None:
+        """Start again the virus scans a previous session left unfinished (call once the scan rules are set)."""
+        with self._lock:
+            todo = [(i, h) for i, h in self._handles.items()
+                    if self._meta.get(i, {}).get("scan_status") == "interrupted" and h.is_valid()]
+        for ident, handle in todo:
+            try:
+                if handle.status().is_finished or handle.status().progress >= 1.0:
+                    self._start_scan(ident, handle)
+            except Exception:  # noqa: BLE001 - one broken handle must not stop the others
+                continue
 
     def _finished_before(self, ident: str, handle: Any) -> bool:
         """True when this torrent was already complete before the current session started."""
@@ -1569,6 +1584,9 @@ class TorrentEngine:
             self._meta = {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self._meta = {}
+        for meta in self._meta.values():
+            if meta.get("scan_status") == "running":          # the program ended (or crashed) mid-scan
+                meta["scan_status"], meta["scan_detail"] = "interrupted", "The scan was interrupted when the program closed."
 
     def _save_meta(self) -> None:
         try:
@@ -1621,6 +1639,10 @@ class TorrentEngine:
         with self._lock:
             if self._closed:
                 return
+            self._scan_abort.set()
+            for meta in self._meta.values():
+                if meta.get("scan_status") == "running":
+                    meta["scan_status"], meta["scan_detail"] = "interrupted", "The scan was interrupted when the program closed."
             pending = 0
             for handle in self._handles.values():
                 if handle.is_valid() and handle.status().has_metadata:
@@ -1855,6 +1877,7 @@ class TorrentHub:
                 self._stop.clear()
                 self._thread = threading.Thread(target=self._loop, name="mdu-torrents", daemon=True)
                 self._thread.start()
+                threading.Thread(target=self._engine.rescan_interrupted, name="mdu-torrent-rescan", daemon=True).start()
             return self._engine
 
     def running(self) -> bool:

@@ -1876,7 +1876,8 @@ class TorrentsPage(QWidget):
         put("ratio", f"{d['ratio']:.2f}")
         put("availability", f"{d['availability']:.2f}")
         scan_text = {"clean": tr("scanned, clean", "Torrents"), "infected": tr("scan flagged a file", "Torrents"),
-                     "running": tr("scanning...", "Torrents")}.get(d.get("scan_status", ""), "")
+                     "running": tr("scanning...", "Torrents"),
+                     "interrupted": tr("scan interrupted", "Torrents")}.get(d.get("scan_status", ""), "")
         if d.get("waiting_for_disk"):
             scan_text = tr("paused: low disk space", "Torrents")
         put("state", d["state"] + (f" ({scan_text})" if scan_text else ""))

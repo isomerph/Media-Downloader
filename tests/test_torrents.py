@@ -9,10 +9,12 @@
 import contextlib
 import hashlib
 import io
+import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -638,6 +640,37 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(row["paused"])
         self.assertTrue(any(ev["type"] == "virus" for ev in leech.events()))
 
+    def test_shutdown_during_a_scan_saves_it_as_interrupted_and_stops_the_scanner(self):
+        e = self.engine("scanstop")
+        started, stopped = threading.Event(), threading.Event()
+
+        def slow_scan(_path, abort_event=None, **_kw):
+            started.set()
+            if abort_event is not None and abort_event.wait(20):
+                stopped.set()
+            return {"status": "error", "detail": "aborted"}
+
+        fake = SimpleNamespace(kind="clamav", path="x", label="FakeScan")
+        e._meta["abc"] = {"scan_status": "running"}
+        with patch("core.processing.scanner.find_scanner", return_value=fake), \
+                patch("core.processing.scanner.scan_file", side_effect=slow_scan):
+            th = threading.Thread(target=e._scan_files, args=("abc", ["a", "b"], False))
+            th.start()
+            self.assertTrue(started.wait(10))
+            e.shutdown(timeout=1.0)
+            th.join(10)
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(th.is_alive())
+        self.assertEqual(e._meta["abc"]["scan_status"], "interrupted")
+        saved = json.loads(e._meta_path().read_text(encoding="utf-8"))
+        self.assertEqual(saved["abc"]["scan_status"], "interrupted")
+
+    def test_a_scan_left_running_by_a_crash_loads_as_interrupted(self):
+        e = self.engine("scancrash")
+        e._meta_path().write_text(json.dumps({"abc": {"scan_status": "running"}}), encoding="utf-8")
+        e._load_meta()
+        self.assertEqual(e._meta["abc"]["scan_status"], "interrupted")
+
     def test_scan_off_means_no_scan(self):
         seed, _ = self.seeder()
         leech = self.engine("noscan")
@@ -732,7 +765,6 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(got, self.payload)
 
 
-import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

@@ -46,12 +46,14 @@ chunks, and cleanup of partial output; route ZIP, TAR, single-stream and the pos
 listing pre-check for `unrar` (`unrar lt`), and make the 7-Zip pre-check refuse unless the failure is a password one.
 Tests: a decompression bomb for each format, a cancel in the middle of a `.gz`, a failing listing.
 
-### 3. Torrent virus scan can stay "running" after shutdown (confirmed, S-M)
+### 3. Torrent virus scan can stay "running" after shutdown (confirmed, S-M) — DONE
 
 `core/downloads/torrent.py` `_scan_files` returns on `self._closed` without updating `scan_status`, so the saved meta
 keeps `running` for a scan that no longer exists. The scanner subprocess also gets no abort event.
 
-Plan: states pending, running, done, interrupted, failed; a per-scan `threading.Event` passed to `scan_file`; on shutdown
+Done: `shutdown()` sets a scan-abort event (passed to `scan_file`) and saves running scans as `interrupted`; a scan left
+`running` by a crash loads as `interrupted`; `rescan_interrupted()` restarts them when the engine starts; the torrent
+state column shows "scan interrupted". Tests: two new ones in `test_torrents.py`. Original plan: states pending, running, done, interrupted, failed; a per-scan `threading.Event` passed to `scan_file`; on shutdown
 set it and mark `interrupted`; on restore re-queue interrupted scans. Test: shut down mid-scan with a fake scanner.
 
 ### 4. Resume state is not checked for a clean partition (confirmed, S) — DONE
