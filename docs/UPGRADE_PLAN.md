@@ -116,9 +116,13 @@ The app already says "unencrypted" next to the pairing code. What is left is rea
 a self-signed certificate created on first use, its fingerprint shown in the pairing dialog and the QR code so the
 phone can pin it. Own PR.
 
-### 10. Actual-peer validation for normal downloads (confirmed, M-L)
+### 10. Actual-peer validation for normal downloads (confirmed, M-L) — DONE (redirect case)
 
-Only the preview opener checks the connected address (`core/utils._refuse_unsafe_peer`). `NetworkPolicy` opens
+Done: a request that a public server redirected is marked, and `NetworkPolicy.opener()` checks the address the socket
+really connected to for marked requests (not when a proxy is used, where the peer is the proxy). Links the user typed,
+including LAN and NAS addresses, are not checked. Not covered: a URL that arrives by API/MCP and is a name that
+rebinds on its own, with no redirect involved (there is no check to race against, so there is nothing to compare to).
+Tests: in `RedirectToInternalTests`. Original description: only the preview opener checks the connected address (`core/utils._refuse_unsafe_peer`). `NetworkPolicy` opens
 connections without that check, so DNS rebinding between the redirect check and the connect is possible. LAN and NAS
 downloads must keep working, so the rule is the existing one: refuse public to internal, allow internal to internal and
 direct user-entered internal URLs; apply it at connect time. Highest value for URLs arriving through the API or MCP.

@@ -648,6 +648,53 @@ class RedirectToInternalTests(unittest.TestCase):
                 handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
             handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.test/file")
 
+    def test_a_redirect_from_a_public_host_is_marked_for_the_connect_time_check(self):
+        import urllib.request
+        from unittest.mock import patch
+
+        from core.net import netpolicy
+        handler = netpolicy._SameHostCredentialsRedirect()
+        req = urllib.request.Request("http://example.test/a")
+        with patch.object(netpolicy, "_host_is_internal", return_value=False):
+            hop = handler.redirect_request(req, None, 302, "Found", {}, "http://cdn.test/file")
+            self.assertTrue(hop._mdu_public_origin)
+            again = handler.redirect_request(hop, None, 302, "Found", {}, "http://cdn2.test/file")
+            self.assertTrue(again._mdu_public_origin)
+        with patch.object(netpolicy, "_host_is_internal", return_value=True):          # a LAN origin stays unchecked
+            lan = handler.redirect_request(urllib.request.Request("http://nas.lan/a"), None, 302, "Found", {},
+                                           "http://other.lan/b")
+            self.assertFalse(getattr(lan, "_mdu_public_origin", False))
+
+    def test_a_connection_that_reaches_an_internal_address_is_refused_after_a_public_redirect(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        from core.net import netpolicy
+
+        class Hello(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, *a):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Hello)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        opener = netpolicy.NetworkPolicy().opener()
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        with opener.open(urllib.request.Request(url), timeout=5) as resp:          # typed by the user: allowed
+            self.assertEqual(resp.read(), b"ok")
+        marked = urllib.request.Request(url)
+        marked._mdu_public_origin = True                                            # arrived through a public redirect
+        with self.assertRaises(urllib.error.URLError):
+            opener.open(marked, timeout=5)
+
     def test_internal_checks(self):
         from core.net import netpolicy
         self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))

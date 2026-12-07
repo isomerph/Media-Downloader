@@ -2,6 +2,7 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
+import http.client
 import sys
 import threading
 import urllib.error
@@ -103,6 +104,43 @@ def _host_is_internal(host: str) -> bool:
     return False
 
 
+def _refuse_internal_peer(sock) -> None:
+    """After connecting, look at the address the socket really reached. A name that answered "public" when the
+    redirect was checked and "internal" when it was connected (DNS rebinding) is refused here."""
+    try:
+        peer = sock.getpeername()[0]
+    except (OSError, IndexError, AttributeError):
+        return
+    if _host_is_internal(str(peer).split("%", 1)[0]):
+        sock.close()
+        raise urllib.error.URLError(f"refused a connection to an internal address ({peer})")
+
+
+class _PeerCheckedHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        _refuse_internal_peer(self.sock)
+
+
+class _PeerCheckedHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        _refuse_internal_peer(self.sock)
+
+
+class _PeerCheckedHTTPHandler(urllib.request.HTTPHandler):
+    """Connects as usual, but a request that a public server redirected here must not reach an internal address."""
+
+    def http_open(self, req):
+        return self.do_open(_PeerCheckedHTTP if getattr(req, "_mdu_public_origin", False) else http.client.HTTPConnection, req)
+
+
+class _PeerCheckedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PeerCheckedHTTPS if getattr(req, "_mdu_public_origin", False) else http.client.HTTPSConnection,
+                            req, context=self._context)
+
+
 def _make_redirect_handler():
 
     class SameHostCredentialsRedirect(urllib.request.HTTPRedirectHandler):
@@ -114,9 +152,11 @@ def _make_redirect_handler():
             origin, target = urlparse(req.full_url), urlparse(newurl)
             # A public server may not bounce a download onto the user's own machine or network (SSRF); a link the
             # user typed that already points inside the network is still fine.
-            if target.hostname != origin.hostname and not _host_is_internal(origin.hostname or "") \
-                    and _host_is_internal(target.hostname or ""):
+            came_from_public = getattr(req, "_mdu_public_origin", False) or not _host_is_internal(origin.hostname or "")
+            if target.hostname != origin.hostname and came_from_public and _host_is_internal(target.hostname or ""):
                 raise urllib.error.URLError(f"refused a redirect to an internal address ({target.hostname})")
+            if new is not None and came_from_public and target.hostname != origin.hostname:
+                new._mdu_public_origin = True       # checked again against the address the connection really reaches
             if new is not None and (target.netloc.lower() != origin.netloc.lower()
                                     or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")):
                 for name in list(new.headers):
@@ -197,9 +237,11 @@ class NetworkPolicy:
 
     def opener(self):
         """urllib opener that honours the proxy; used by the direct-file engine."""
-        handlers = [_SameHostCredentialsRedirect()]
+        handlers: list = [_SameHostCredentialsRedirect()]
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
+        else:                    # with a proxy the peer is the proxy itself, and the redirect check ran on the URL
+            handlers += [_PeerCheckedHTTPHandler(), _PeerCheckedHTTPSHandler()]
         return urllib.request.build_opener(*handlers)
 
 
