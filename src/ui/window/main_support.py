@@ -5,10 +5,6 @@ from PySide6.QtWidgets import (
     QLabel,
 )
 
-from core.base import repair_lazy_imports
-
-repair_lazy_imports()
-
 from core.base import (
     APP_ICON_PATH,
 )

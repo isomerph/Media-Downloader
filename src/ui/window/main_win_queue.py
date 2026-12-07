@@ -20,10 +20,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.base import repair_lazy_imports
-
-repair_lazy_imports()
-
 from core.base import (
     APP_NAME,
     APP_UPDATE_CHANNELS,

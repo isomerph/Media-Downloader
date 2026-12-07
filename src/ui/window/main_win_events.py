@@ -8,11 +8,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-from core.base import repair_lazy_imports
-from core.processing import media as raw_options
-
-repair_lazy_imports()
-
 from core.base import (
     RETRY_POLICY_KEYS,
     SPEED_LIMIT_OPTIONS,
@@ -20,6 +15,7 @@ from core.base import (
     tr,
 )
 from core.downloads.queue_manager import DownloadJob, QueueManager
+from core.processing import media as raw_options
 from core.utils import (
     run_dependency_checks,
 )

@@ -3,6 +3,7 @@
 Split out of main.py so no single file holds the whole window."""
 
 import datetime
+import os
 import time
 from pathlib import Path
 
@@ -22,12 +23,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-from core.base import repair_lazy_imports
-
-repair_lazy_imports()
-
-import os
 
 from core.base import (
     check_subscription,

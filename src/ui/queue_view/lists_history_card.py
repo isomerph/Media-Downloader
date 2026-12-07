@@ -15,19 +15,11 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from ui.queue_view.facade import FacadeProxy
 from ui.toolkit import kit as ui_kit
 
-
-# Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
-class _FacadeProxy:
-    """Former module names (e.g. icons.pixmap) resolve through the facade at call time."""
-
-    def __getattr__(self, name):
-        import importlib
-        return getattr(importlib.import_module("ui.queue_view.lists"), name)
-
-
-library_dialogs = _FacadeProxy()
+# Former module names resolve through the facade at call time.
+library_dialogs = FacadeProxy()
 
 
 def _status_pill_colors(status: str) -> tuple:

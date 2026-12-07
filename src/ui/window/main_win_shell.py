@@ -15,11 +15,6 @@ from PySide6.QtWidgets import (
     QApplication,
 )
 
-from core.base import repair_lazy_imports
-from ui.system.tools import AppearanceManager
-
-repair_lazy_imports()
-
 from core.base import (
     APP_NAME,
     SPEED_LIMIT_OPTIONS,
@@ -37,6 +32,7 @@ from ui.dialogs.dialogs import (
 )
 from ui.pages.panels import OptionsPanel, VideoTabWidget
 from ui.queue_view.lists import LinkCard
+from ui.system.tools import AppearanceManager
 from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import _extract_urls_from_mime
 from ui.window.main_parts import _NAV_ITEMS

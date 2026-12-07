@@ -8,7 +8,6 @@ from ui.queue_view.lists_queue_cards import (
     QueueGroupHeader,
     QueueItemCard,
     _confirm_plain,
-    _FacadeProxy,
     _group_status_display,
     _muted,
     _priority_display,

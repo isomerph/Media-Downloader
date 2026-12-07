@@ -2,17 +2,13 @@
 
 Split out of main.py so no single file holds the whole window."""
 
+import os
+
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QMessageBox,
 )
-
-from core.base import repair_lazy_imports
-
-repair_lazy_imports()
-
-import os
 
 from core.base import (
     LOG_PATH,

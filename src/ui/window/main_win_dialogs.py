@@ -26,11 +26,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from core.base import repair_lazy_imports
-from ui.pages.panels import run_palette
-
-repair_lazy_imports()
-
 from core.base import (
     APP_NAME,
     PLAYLIST_DRY_RUN_THRESHOLD,
@@ -51,6 +46,7 @@ from ui.dialogs.dialogs import (
     URLPreviewDialog,
     URLRulesDialog,
 )
+from ui.pages.panels import run_palette
 from ui.queue_view.lists import _confirm_plain, _safe_pct
 from ui.toolkit import kit as ui_kit
 from ui.window.main_support import _MAX_URL_FILE_BYTES, _find_app_icon_path

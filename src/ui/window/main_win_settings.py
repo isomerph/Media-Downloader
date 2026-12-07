@@ -19,10 +19,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from core.base import repair_lazy_imports
-
-repair_lazy_imports()
-
 from core.base import tr
 from ui.window.main_support import _muted
 

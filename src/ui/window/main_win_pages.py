@@ -31,26 +31,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.base import repair_lazy_imports
-from core.processing import media as raw_options
-from ui.pages.panels import SimpleFormatPicker, make_level_switch
-from ui.toolkit.kit import FlowLayout
-
-repair_lazy_imports()
-
 from core.base import (
     APP_NAME,
     QUALITY_PRESETS,
     tr,
 )
+from core.processing import media as raw_options
 from ui.dialogs.dialogs import (
     show_about_dialog,
     show_shortcuts_dialog,
 )
+from ui.pages.panels import SimpleFormatPicker, make_level_switch
 from ui.queue_view.lists import HistoryWidget, QueueWidget
 from ui.toolkit import kit as icons
 from ui.toolkit import kit as ui_kit
-from ui.toolkit.kit import FadeStack, NavRailDelegate, NavRailList, UrlDropTextEdit
+from ui.toolkit.kit import FadeStack, FlowLayout, NavRailDelegate, NavRailList, UrlDropTextEdit
 from ui.window.main_parts import _NAV_ITEMS
 from ui.window.main_support import _muted
 

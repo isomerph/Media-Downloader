@@ -160,6 +160,7 @@ Current sizes after the split: `ui/toolkit/kit.py` 4,946 lines, `core/downloads/
 `ui/pages/torrents.py` 2,169, `core/downloads/torrent.py` 1,979, `core/utils.py` about 2,050, `core/base.py` 2,854,
 `ui/pages/options_panel.py` 1,763.
 
+0. DONE: lazy-import repair is called once (`ui/__init__.py`, `ui/main.py`, download workers) instead of in 10 window modules; the five queue-view `_FacadeProxy` copies are one `ui/queue_view/facade.py:FacadeProxy`. The `_MOVED` `__getattr__` in `core/utils.py` stays (compatibility facade). Not tested on a lazy-imports Python (3.15); CI runs 3.13.
 1. Split `kit.py` along its banners (theme, icons, motion, accessibility, widgets, notifications), same technique as before.
 2. Split `QueueManager` into scheduler, retry, verification, scanning and persistence modules; the class stays the coordinator.
 3. Split persistence, subscriptions and site profiles out of `base.py`.
