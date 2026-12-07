@@ -11,6 +11,7 @@
 
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -256,6 +257,57 @@ class EngineTests(Base):
     def test_server_error_is_reported(self):
         with self.assertRaises(dd.DownloadError):
             dd.DirectDownloader("http://127.0.0.1:1/x", self.tmp).run()
+
+
+class ResumeStateValidationTests(Base):
+    def _state(self, segments, size=100):
+        part, state = self.tmp / "f.part", self.tmp / "f.mdu"
+        part.write_bytes(b"\0" * size)
+        state.write_text(json.dumps({"size": size, "etag": "e", "last_modified": "", "segments": segments}))
+        probe = dd.Probe(url="http://x/f", size=size, ranges=True, etag="e", last_modified="", filename="f")
+        return dd.DirectDownloader._load_state(state, part, probe)
+
+    def test_a_clean_partition_is_accepted_in_any_order(self):
+        self.assertIsNotNone(self._state([[50, 100, 50], [0, 50, 10]]))
+
+    def test_an_overlap_with_a_compensating_gap_is_refused(self):
+        self.assertIsNone(self._state([[0, 60, 0], [50, 90, 50]]))
+
+    def test_a_gap_or_a_short_cover_is_refused(self):
+        self.assertIsNone(self._state([[0, 40, 0], [60, 100, 60]]))
+        self.assertIsNone(self._state([[10, 100, 10]]))
+
+
+class ConcurrentSameNameTests(Base):
+    def test_claim_output_numbers_a_name_another_running_download_holds(self):
+        first = dd.claim_output(self.tmp / "video.zip")
+        self.addCleanup(dd.release_output, first)
+        second = dd.claim_output(self.tmp / "video.zip")
+        self.addCleanup(dd.release_output, second)
+        self.assertEqual((first.name, second.name), ("video.zip", "video (1).zip"))
+        dd.release_output(first)
+        self.assertEqual(dd.claim_output(self.tmp / "video.zip").name, "video.zip")
+
+    def test_two_running_downloads_of_one_name_keep_separate_part_files(self):
+        s = self.serve(slow=0.002)
+        results, errors = [], []
+
+        def go():
+            try:
+                results.append(self.dl(s, connections=2).run())
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=go) for _ in range(2)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(60)
+        self.assertEqual(errors, [])
+        self.assertEqual(len({r.path for r in results}), 2)
+        for r in results:
+            self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
 
 
 class ResumeTests(Base):

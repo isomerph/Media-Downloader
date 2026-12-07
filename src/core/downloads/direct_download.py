@@ -111,6 +111,44 @@ def unique_path(path: Path) -> Path:
     raise DownloadError("Could not find a free file name")
 
 
+# Output names held by downloads that are running right now. Two downloads of ``video.zip`` that start together
+# would otherwise both pick ``video.zip`` and share one ``.part`` and one resume file; the second gets ``video (1).zip``.
+_CLAIMED: set[str] = set()
+_CLAIM_LOCK = threading.Lock()
+
+
+def _claim_key(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def is_claimed(path: Path) -> bool:
+    with _CLAIM_LOCK:
+        return _claim_key(path) in _CLAIMED
+
+
+def claim_output(path: Path, overwrite: bool = False) -> Path:
+    """Reserve a final file name for one running download and return it: ``path`` itself, or the first numbered
+    name that is neither on the disk (unless overwriting) nor held by another running download."""
+    with _CLAIM_LOCK:
+        cand = path
+        for i in range(0, 10000):
+            if i:
+                cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
+            if _claim_key(cand) in _CLAIMED:
+                continue
+            if cand.exists() and not (overwrite and i == 0):
+                continue
+            _CLAIMED.add(_claim_key(cand))
+            return cand
+    raise DownloadError("Could not find a free file name")
+
+
+def release_output(path: Path | None) -> None:
+    if path is not None:
+        with _CLAIM_LOCK:
+            _CLAIMED.discard(_claim_key(path))
+
+
 class _Segment:
     __slots__ = ("start", "end", "pos", "active")
 
@@ -257,6 +295,12 @@ class DirectDownloader:
             segs = [_Segment(int(a), int(b), int(c)) for a, b, c in st["segments"]]
             ok = all(0 <= s.start <= s.pos <= s.end <= probe.size for s in segs)
             ok = ok and sum(s.end - s.start for s in segs) == probe.size
+            # The ranges must tile the file exactly: an overlap plus a gap has the right total but leaves bytes missing.
+            edge = 0
+            for s in sorted(segs, key=lambda seg: seg.start):
+                ok = ok and s.start == edge
+                edge = s.end
+            ok = ok and edge == probe.size
             return segs if ok else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -463,17 +507,24 @@ class DirectDownloader:
 
     # ---- run -------------------------------------------------------------------------------------------------------
     def run(self) -> Result:
+        self._claimed: Path | None = None
+        try:
+            return self._run()
+        finally:
+            release_output(self._claimed)
+
+    def _run(self) -> Result:
         self.folder.mkdir(parents=True, exist_ok=True)
         probe = self.probe()
         name = self.filename or probe.filename
-        final = self.folder / name
-        if final.exists() and not self.overwrite:
-            final = unique_path(final)
+        final = self._claimed = claim_output(self.folder / name, self.overwrite)
         part = final.with_name(final.name + PART_SUFFIX)
         state_path = final.with_name(final.name + STATE_SUFFIX)
         # A previous run may have used the un-numbered name; look for its state under the plain name first.
         plain = self.folder / name
         for cand_final in (plain, final):
+            if cand_final != final and is_claimed(cand_final):
+                continue                       # another running download owns that name and its state file
             if cand_final.exists() and not self.overwrite:
                 continue                       # never resume onto (and later replace) a finished file we must keep
             cp, cs = cand_final.with_name(cand_final.name + PART_SUFFIX), cand_final.with_name(cand_final.name + STATE_SUFFIX)

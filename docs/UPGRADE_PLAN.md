@@ -12,14 +12,17 @@ features. Each item gets its own small commit and a test. Effort: S (hours), M (
 
 ## Priority 0: wrong results or lost data
 
-### 1. Concurrent direct and FTP downloads can share a `.part` and resume file (confirmed, M)
+### 1. Concurrent direct and FTP downloads can share a `.part` and resume file (confirmed, M) — DONE
 
 `core/downloads/direct_download.py` picks `final` with `unique_path()`, which only looks for a finished file, then
 derives `video.zip.part` and `video.zip.mdu` from it. The queue reserves output names for yt-dlp jobs
 (`QueueManager.reserve_unique_title`) but direct and FTP jobs never call it. Two jobs for `video.zip` that start before
 either finishes use the same partial file and state file and corrupt each other. `core/net/ftp.py` does the same.
 
-Plan:
+Done: `claim_output`/`release_output` in `direct_download.py` hold the final name of every running direct and FTP
+download (process-wide, released in a `finally`); a second job for the same name gets `name (1).ext`, with its own `.part`
+and `.mdu`; a resume never adopts the state of a name another running job holds. Tests: `ConcurrentSameNameTests`.
+Original plan:
 - Reserve the final name when the job is created or started, for direct, FTP, Metalink and torrent-to-web jobs, using
   the same reservation set as media jobs; release it on finish, cancel or failure.
 - Make the reservation also claim the `.part` and `.mdu` names, so a leftover state file from another job is never adopted.
@@ -51,12 +54,12 @@ keeps `running` for a scan that no longer exists. The scanner subprocess also ge
 Plan: states pending, running, done, interrupted, failed; a per-scan `threading.Event` passed to `scan_file`; on shutdown
 set it and mark `interrupted`; on restore re-queue interrupted scans. Test: shut down mid-scan with a fake scanner.
 
-### 4. Resume state is not checked for a clean partition (confirmed, S)
+### 4. Resume state is not checked for a clean partition (confirmed, S) — DONE
 
 `DirectDownloader._load_state` checks bounds and that lengths add up, but not that segments are contiguous. An overlap
 plus a gap passes, and a preallocated file would then be finalised with missing data.
 
-Plan: sort by start; require the first start 0, each start equal to the previous end, last end equal to the size;
+Done in `_load_state`; tests: `ResumeStateValidationTests`. Plan was: sort by start; require the first start 0, each start equal to the previous end, last end equal to the size;
 otherwise discard the state and start over. Test: overlapping and gapped state files.
 
 ## Priority 1: security hardening

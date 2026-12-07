@@ -24,7 +24,10 @@ from core.downloads.direct_download import (  # noqa: E402,F401 (moved out of th
     _RateLimiter,
     _Retry,
     _Segment,
+    claim_output,
     filename_from_headers,
+    is_claimed,
+    release_output,
     safe_filename,
     unique_path,
 )

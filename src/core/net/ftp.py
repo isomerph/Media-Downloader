@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from core.downloads.direct_download import claim_output, release_output
 from core.downloads.services import (
     PART_SUFFIX,
     Cancelled,
@@ -134,14 +135,18 @@ class FtpDownloader:
 
     # -- run ----------------------------------------------------------------------------------------------------
     def run(self) -> Result:
+        self._claimed: Path | None = None
+        try:
+            return self._run()
+        finally:
+            release_output(self._claimed)
+
+    def _run(self) -> Result:
         self.folder.mkdir(parents=True, exist_ok=True)
-        final = self.folder / self.filename
-        # A part file from an earlier run of this same name is resumed; otherwise a taken name gets a number.
+        # A part file from an earlier run of this same name is resumed; a name that is finished on the disk or held
+        # by another running download gets a number (a stale .part beside a finished file must not decide that).
+        final = self._claimed = claim_output(self.folder / self.filename, self.overwrite)
         part = final.with_name(final.name + PART_SUFFIX)
-        if final.exists() and not self.overwrite:
-            # A finished file of this name is never replaced (a stale .part beside it must not decide that).
-            final = unique_path(final)
-            part = final.with_name(final.name + PART_SUFFIX)
         started = time.monotonic()
         attempt, total, resumed = 0, None, False
         while True:
