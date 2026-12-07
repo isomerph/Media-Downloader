@@ -54,6 +54,7 @@ loosely: practical releases use date-based versions in the pattern
   do not fit a download manager switched off and explained in `pyproject.toml`).
 - `ui/toolkit/kit.py` (4,946 lines) is split into `theme`, `fonts`, `icons`, `motion`, `accessibility`, `ui_kit`, `kit_base`,
   `kit_widgets`, `surfaces`, `status_widgets`, `card_nav` and `sidebar_nav`; `kit.py` re-exports everything.
+- `QueueManager` is split by composition: `PartialFiles`, `StateStore`, `ScheduleControl`, `RetryControl` and `CompletionPipeline` (about 1,700 lines moved out). The manager's public methods are unchanged.
 - The Python 3.15 lazy-import repair runs once from `ui/__init__.py`; the five copies of the queue-view facade proxy are one.
 
 ### uv

@@ -263,7 +263,7 @@ class PostRulesQueueTests(unittest.TestCase):
         from core.downloads.queue_manager import QueueManager
         m = QueueManager(scheduler=SynchronousScheduler())
         calls = []
-        m._maybe_run_post_download_command = lambda item: calls.append(item["title"])
+        m._completion._maybe_run_post_download_command = lambda item: calls.append(item["title"])
         m._run_post_download_actions("x", {"title": "T", "file_path": "/nope.mp3"})
         self.assertEqual(calls, ["T"])
         m.set_post_download_rules_provider(lambda: "garbage")      # a bad provider value is ignored

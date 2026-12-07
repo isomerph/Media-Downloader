@@ -15,7 +15,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -24,55 +24,33 @@ import yt_dlp
 
 from core.base import (
     DEFAULT_QUEUE,
-    ERROR_CATEGORIES,
     MAX_CONCURRENT_DOWNLOADS_CAP,
     MIN_FREE_DISK_BYTES,
     PRIORITY_RANK,
-    RETRY_BACKOFF_BASE_SECONDS,
-    RETRY_CATEGORY_KEYS,
     Event,
     OneShotTimer,
     PeriodicTimer,
     Scheduler,
     SynchronousScheduler,
-    _history_safe_options,
-    _scrub_download_settings,
     load_queue_settings,
     normalize_queue_name,
     normalize_queue_settings,
     save_queue_settings,
     tr,
 )
+from core.downloads.completion import CompletionPipeline, _log_safe
 from core.downloads.partial_files import PartialFiles
-from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker, heavy_pool, run_in_background
+from core.downloads.retry_control import RetryControl
+from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
+from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker
 from core.downloads.state_store import StateStore
-from core.utils import DIRECT, categorize_error, classify_url, direct_filename, sanitize_filename
+from core.utils import DIRECT, classify_url, direct_filename, sanitize_filename
 
 # ============================================================================
 # queue_manager - Queue engine (no UI): item/group lifecycle, scheduling, concurrency
 # ============================================================================
 
-# Strict 24-hour HH:MM. Used both by the runtime "is it time yet?" check
-# and by the public is_valid_schedule_time() that settings validation /
-# the scheduled-start line edit's editingFinished handler call. Kept
-# deliberately stricter than datetime.strptime("%H:%M") - strptime
-# accepts "2:30", "2:3", etc., which would let a half-typed value be
-# treated as a real schedule.
-_SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
-# Item 42: recurring schedules. The scheduled-start field now accepts
-# "HH:MM" (one-shot, unchanged) or "HH:MM <recurrence>" where
-# <recurrence> is one of:
-#   daily / all          every day
-#   weekdays             Mon-Fri
-#   weekend              Sat-Sun
-#   mon,tue,...          explicit 3-letter day names (case-insensitive)
-# The pin stays an absolute datetime - "next fire" - but for a
-# recurring rule it is *re-armed* after each fire (see
-# _maybe_rearm_schedule) rather than staying permanently satisfied.
-_WEEKDAY_NAMES = {
-    "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
-}
 
 
 def queue_window_open(spec: dict, now: datetime | None = None) -> bool:
@@ -108,72 +86,6 @@ def queue_window_open(spec: dict, now: datetime | None = None) -> bool:
     return (today in days and minutes >= begin) or (yesterday in days and minutes < finish)
 
 
-def _parse_schedule(raw: str) -> tuple[tuple[int, int] | None, set[int] | None, str]:
-    """Parse a scheduled-start string.
-
-    Returns (time, weekdays, normalized):
-      * (time, None, "HH:MM")     for a one-shot rule
-      * (time, {0..6}, "HH:MM x") for a recurring rule
-      * (None, None, raw)         for invalid or empty input
-
-    `time` is (hour, minute); `weekdays` is a set of Python weekday
-    indices (Mon=0 .. Sun=6), or None for one-shot. `normalized` is a
-    canonical form of the input, or the input unchanged when invalid.
-    """
-    text = (raw or "").strip()
-    if not text:
-        return None, None, ""
-    parts = text.split()
-    if not parts or not _SCHEDULE_TIME_RE.match(parts[0]):
-        return None, None, text
-    hh = int(parts[0][:2])
-    mm = int(parts[0][3:])
-    if len(parts) == 1:
-        return (hh, mm), None, text
-    if len(parts) != 2:
-        return None, None, text
-    spec = parts[1].lower()
-    if spec in ("daily", "all"):
-        weekdays = set(range(7))
-    elif spec == "weekdays":
-        weekdays = {0, 1, 2, 3, 4}
-    elif spec == "weekend":
-        weekdays = {5, 6}
-    else:
-        weekdays = set()
-        for name in spec.split(","):
-            if name not in _WEEKDAY_NAMES:
-                return None, None, text
-            weekdays.add(_WEEKDAY_NAMES[name])
-        if not weekdays:
-            return None, None, text
-    return (hh, mm), weekdays, f"{parts[0]} {spec}"
-
-
-def _compute_next_fire(hh: int, mm: int,
-                       weekdays: set[int] | None,
-                       after: datetime | None = None) -> datetime:
-    """Next datetime strictly after `after` (default: now) that
-    matches `hh:mm` and (if weekdays is not None) falls on one of those
-    weekday indices.
-
-    For weekdays=None this is "today at hh:mm if still upcoming, else
-    tomorrow" - the original one-shot behaviour. For a weekday set it
-    walks forward day by day, stopping on the first matching weekday
-    whose hh:mm is still in the future. A full week guarantees a hit;
-    the final `+ timedelta(days=7)` return is unreachable in practice
-    but keeps the function total."""
-    now = after or datetime.now()
-    base = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-    if weekdays is None:
-        if base <= now:
-            base += timedelta(days=1)
-        return base
-    for delta in range(8):
-        candidate = base + timedelta(days=delta)
-        if candidate > now and candidate.weekday() in weekdays:
-            return candidate
-    return base + timedelta(days=7)
 # M7: how long a deferred item can sit before _try_start_next is woken
 # again to retry it. "Deferred" means the item couldn't be started in
 # this pass because its domain was at the per-site concurrency limit
@@ -184,35 +96,7 @@ def _compute_next_fire(hh: int, mm: int,
 # come.
 _WAKE_INTERVAL_MS = 30_000
 
-def _verify_downloaded_media(path: str, abort_event=None) -> dict:
-    """Runs on the helper pool. `abort_event` (optional threading.Event)
-    lets the verification subprocess be killed mid-decode - see
-    media_tools.verify_media_file's docstring."""
-    from core.processing.media import verify_media_file
-    return verify_media_file(path, abort_event=abort_event)
 
-def _container_label(item: dict) -> str:
-    """A short container label for stats and history - "MP4", "MKV",
-    "M4A", etc.
-
-    The item's format_info is yt-dlp's full format string
-    ("137+140 - 1920x1080 (1080p)"), which is useful on the queue card
-    but useless as a stats grouping key: every download ended up its
-    own bar in "Top formats", and the chart was unreadable past about
-    five rows.
-
-    The file extension is the authoritative answer for a successful
-    download - yt-dlp reports the actual output path after merging,
-    remuxing, and conversion. Failures have no file_path, so we fall
-    back to whatever the container option said, then to "Unknown"."""
-    path = item.get("file_path") or ""
-    ext = Path(path).suffix.lstrip(".").upper()
-    if ext:
-        return ext
-    merge = (item.get("options") or {}).get("merge_output_format")
-    if isinstance(merge, str) and merge.strip():
-        return merge.strip().upper()
-    return "Unknown"
 
 def _normalized_domain(url: str) -> str:
     """Domain for per-site concurrency limits. Empty string for a URL
@@ -228,40 +112,6 @@ def _normalized_domain(url: str) -> str:
     return host
 
 
-def _requested_video_format_id(selector: str) -> str | None:
-    """Item 6: extract the specific video format_id the user asked for
-    from a yt-dlp format selector, if any.
-
-    Returns None for generic selectors (best, bestvideo, worst, etc.)
-    or for selectors whose video side is just a filter - those don't
-    specify a *specific* format, so a mismatch against what yt-dlp
-    actually picked isn't meaningful.
-
-    Examples:
-
-        "137+bestaudio/best"         -> "137"
-        "137"                        -> "137"
-        "137/best"                   -> "137"
-        "bestvideo+bestaudio/best"   -> None
-        "bestvideo[height<=1080]+bestaudio/best" -> None
-        "137[height=1080]+bestaudio" -> "137"
-    """
-    if not selector:
-        return None
-    # Video side is the leftmost token before "+" or "/".
-    video_side = re.split(r"[+/]", selector, maxsplit=1)[0].strip()
-    # Strip bracket filters to expose the underlying format spec.
-    video_side = re.sub(r"\[.*?\]", "", video_side).strip()
-    if not video_side:
-        return None
-    generic = {
-        "best", "bestvideo", "bestaudio", "worst", "worstvideo",
-        "worstaudio", "bestvideo*", "bestaudio*", "worstvideo*",
-        "worstaudio*",
-    }
-    if video_side.lower() in generic:
-        return None
-    return video_side
 
 # R-Private: redaction helper for log lines that would otherwise leak
 # a private item's title or file path into the on-disk log file (which
@@ -270,13 +120,6 @@ def _requested_video_format_id(selector: str) -> str | None:
 # Private mode's contract is "no trace"; the log is a trace. The log
 # line still fires - it's useful for diagnosing failures - but the
 # identifying payload is replaced.
-def _log_safe(item: dict | None, value: str) -> str:
-    """Return `value` for public items, "<private>" for private ones.
-    For None or an empty dict, returns `value` unchanged (defensive
-    call sites where the item may already have been popped)."""
-    if item and item.get("private"):
-        return "<private>"
-    return value or ""
 
 class QueueManager :
     #: Default retry policy. ``__init__`` copies this into
@@ -296,6 +139,9 @@ class QueueManager :
         super().__init__()
         self._partials = PartialFiles(self)
         self._state = StateStore(self)
+        self._schedule = ScheduleControl(self)
+        self._retries = RetryControl(self)
+        self._completion = CompletionPipeline(self)
         self.scheduler: Scheduler = scheduler or SynchronousScheduler()
 
         # Public events (previously Qt Signals).
@@ -701,185 +547,32 @@ class QueueManager :
                     pass
 
     def has_pending_retry(self, item_id: str) -> bool:
-        """True when an auto-retry timer is armed for this item.
-
-        Public so queue_widget can offer a "Cancel Retry" menu action
-        on a Failed row that would otherwise be retried automatically."""
-        return item_id in self._retry_timers
+        return self._retries.has_pending_retry(item_id)
 
     def _schedule_retry(self, item_id: str, delay_seconds: float) -> None:
-        self._cancel_retry_timer(item_id)
-        timer = OneShotTimer(
-            max(0.001, float(delay_seconds)),
-            lambda iid=item_id: self._auto_retry_item(iid),  # type: ignore[misc]
-            self.scheduler,
-        )
-        self._retry_timers[item_id] = timer
-        timer.start()
+        self._retries._schedule_retry(item_id, delay_seconds)
 
     def _cancel_retry_timer(self, item_id: str) -> None:
-        timer = self._retry_timers.pop(item_id, None)
-        if timer is not None:
-            timer.stop()
+        self._retries._cancel_retry_timer(item_id)
 
     def set_scheduled_start(self, hhmm: str) -> None:
-        """Sets the scheduled start time.
-
-        A blank string disables scheduling (downloads are always
-        allowed). A malformed non-blank value is stored as-is and
-        treated as "not allowed" by _is_within_schedule() - i.e. the
-        queue is held until the value is either corrected to a valid
-        HH:MM or cleared. This is deliberately fail-closed: the old
-        behavior of treating "not parseable" as "no schedule" meant
-        typing 22:00 started downloads the moment "2" was on screen.
-
-        A valid HH:MM is turned into an *absolute* datetime: today at
-        that time, or tomorrow if that time has already passed today.
-        That datetime is what _is_within_schedule() compares against,
-        so setting 22:00 at 09:00 blocks until tonight's 22:00 - the
-        previous time-of-day-only check couldn't distinguish "tonight"
-        from "yesterday", which is why it let the queue run
-        immediately.
-
-        The target is only recomputed when the value actually changes.
-        Every keystroke in the line edit calls this method, so an
-        unconditional recompute would push the target forward every
-        time Qt delivered the same string back (e.g. a settings
-        reload), silently re-arming an already-fired schedule for
-        tomorrow."""
-        new_value = (hhmm or "").strip()
-        if new_value == self.scheduled_start:
-            # Same value: keep the existing target. Notably, this is
-            # what keeps a fired schedule ("now >= target") from
-            # re-arming every time the widget re-emits the same text.
-            self._refresh_schedule_timer()
-            self._try_start_next()
-            return
-
-        self.scheduled_start = new_value
-        parsed_time, parsed_weekdays, _normalized = _parse_schedule(new_value)
-        if parsed_time is not None:
-            self._schedule_time = parsed_time
-            self._schedule_weekdays = parsed_weekdays
-            self._schedule_target = _compute_next_fire(
-                *parsed_time, parsed_weekdays,
-            )
-        else:
-            # Blank or invalid. _is_within_schedule() handles both
-            # (allow for blank, block for invalid); the pin itself must
-            # not survive a change to a non-scheduled value, or a later
-            # call that goes back to a valid value without recomputing
-            # (impossible in practice, but cheap to guarantee) would
-            # compare against a stale target.
-            self._schedule_time = None
-            self._schedule_weekdays = None
-            self._schedule_target = None
-
-        self._refresh_schedule_timer()
-        self._try_start_next()
+        self._schedule.set_scheduled_start(hhmm)
 
     def restore_schedule_target(self, iso_timestamp: str) -> None:
-        """Restores the pinned target from persistence.
-
-        Called from main.py *after* the scheduled-start line edit has
-        been re-populated, because setting that text already calls
-        set_scheduled_start() and computes a fresh target from "now".
-        This method then overrides it with the pin that was saved when
-        the value was originally entered.
-
-        This is what makes an overnight schedule survive a restart.
-        Without it, closing the app at 21:00 with "22:00" armed and
-        reopening at 02:00 would recompute the target as *tomorrow's*
-        22:00 (today's already passed), blocking for another 20 hours.
-        With it, the persisted pin (yesterday 22:00) is in the past, so
-        the schedule is treated as already fired.
-
-        A malformed persisted value is ignored: set_scheduled_start's
-        fresh target stays in effect, which is the safer default than
-        an unparseable datetime.
-
-        Additionally kicks the scheduler after overriding the pin.
-        This makes the method self-contained: an already-fired schedule
-        (past pin) should start queued work immediately, regardless of
-        what a caller does afterwards. Today's callers happen to fire
-        `_try_start_next` on their own (set_scheduled_start earlier,
-        and restore_state at the end of the restore loop), so this is
-        belt-and-braces — but it removes the dependency on caller
-        sequencing, which is exactly the kind of thing a future
-        refactor quietly breaks.
-        """
-        text = (iso_timestamp or "").strip()
-        if text:
-            try:
-                restored = datetime.fromisoformat(text)
-            except ValueError:
-                restored = None
-            if restored is not None:
-                # Item 42: a recurring rule whose saved pin is in the
-                # past means the fire happened while the app was
-                # closed. Treat it as *missed* and re-arm for the next
-                # occurrence, so work queued while the app was off
-                # waits for the next scheduled slot rather than
-                # starting immediately at whatever time the user
-                # happened to reopen the app. A fresh one-shot pin
-                # (weekdays is None) keeps the original behaviour: it
-                # fires the moment the app starts, which is what a
-                # one-shot schedule set to "run at 22:00 once"
-                # implies after reopening.
-                if (restored < datetime.now()
-                        and self._schedule_weekdays is not None
-                        and self._schedule_time is not None):
-                    self._schedule_target = _compute_next_fire(
-                        *self._schedule_time, self._schedule_weekdays,
-                    )
-                else:
-                    self._schedule_target = restored
-        # Even on the empty-input or malformed-input paths, run the
-        # scheduler once: whichever pin is in effect (fresh or
-        # restored), it should be evaluated against any already-queued
-        # work. No-op if pending_ids is empty.
-        self._refresh_schedule_timer()
-        self._try_start_next()
+        self._schedule.restore_schedule_target(iso_timestamp)
 
     def get_schedule_target_iso(self) -> str:
-        """The pinned schedule target as an ISO-8601 string, or "" when
-        no schedule is armed. Exposed for persistence - see
-        main._current_settings_dict and persistence.validate_settings's
-        "scheduled_start_at" field."""
-        if self._schedule_target is None:
-            return ""
-        return self._schedule_target.isoformat()
+        return self._schedule.get_schedule_target_iso()
     
     @staticmethod
     def is_valid_schedule_time(hhmm: str) -> bool:
-        """True for blank ("no schedule") or a valid schedule string.
-
-        Item 42: accepts both the one-shot "HH:MM" form and the
-        recurring "HH:MM <recurrence>" form documented on
-        _parse_schedule. Public so the settings-validation layer and
-        the scheduled-start line edit's editingFinished handler can
-        reject a typo at the source instead of persisting it and
-        silently disabling the schedule at runtime."""
-        text = (hhmm or "").strip()
-        if not text:
-            return True
-        return _parse_schedule(text)[0] is not None
+        return ScheduleControl.is_valid_schedule_time(hhmm)
     
     def set_max_retries(self, value: int) -> None:
-        try:
-            value = max(0, min(10, int(value)))
-        except (TypeError, ValueError):
-            value = 3
-        self.max_retries = value
-        self.retry_policy["max_retries"] = value
+        self._retries.set_max_retries(value)
 
     def set_retry_policy(self, policy: dict) -> None:
-        self.retry_policy = dict(self.retry_policy, **(policy or {}))
-        try:
-            self.max_retries = max(0, min(10, int(self.retry_policy.get("max_retries", 3))))
-        except (TypeError, ValueError):
-            self.max_retries = 3
-        self.retry_policy["max_retries"] = self.max_retries
+        self._retries.set_retry_policy(policy)
 
     def set_notify_settings(self, on_complete: bool, only_when_all_done: bool) -> None:
         self.notify_on_complete = on_complete
@@ -1314,58 +1007,10 @@ class QueueManager :
     # ==================================================================
 
     def _is_within_schedule(self) -> bool:
-        """True if a queued item may start right now.
-
-        Fail-CLOSED on a non-empty malformed schedule: an invalid value
-        holds the queue until it's corrected or cleared, rather than
-        being silently treated as "no schedule" (which, because
-        set_scheduled_start is wired to a per-keystroke textChanged,
-        meant typing 22:00 kicked off downloads at "2", "22", "22:" -
-        the exact opposite of what the user asked for).
-
-        A valid HH:MM is answered against the *pinned* target computed
-        when the value was set (or restored from persistence), not
-        against the time-of-day alone. This is the whole point of the
-        pin: "22:00" set at 09:00 has a pin of *tonight's* 22:00, and
-        the queue stays blocked until then. Once the pin passes, the
-        schedule has fired and remains satisfied - it is a one-shot
-        trigger per value, not a recurring daily window, so a queue
-        that's been running overnight doesn't spontaneously re-block
-        at midnight or the next morning."""
-        raw = (self.scheduled_start or "").strip()
-        if not raw:
-            # No schedule configured: always allowed.
-            self._last_invalid_schedule = None
-            return True
-        if _parse_schedule(raw)[0] is None:
-            self._report_invalid_schedule(raw)
-            return False
-        if self._schedule_target is None:
-            # A valid HH:MM was set but no pin exists: this can only
-            # happen if something bypassed set_scheduled_start (direct
-            # attribute write, or a caller that forgot to go through
-            # restore_schedule_target). Defaulting to allowed is the
-            # safe choice - a missing pin can't be "the schedule the
-            # user wanted", and blocking would leave them stuck with a
-            # queue that never starts and no visible reason why.
-            return True
-        return datetime.now() >= self._schedule_target
+        return self._schedule._is_within_schedule()
 
     def _report_invalid_schedule(self, raw: str) -> None:
-        """Logs a malformed scheduled-start value once per distinct bad
-        string, so a per-keystroke set_scheduled_start doesn't spam the
-        log. The user-facing notification is emitted from
-        _try_start_next only when the bad value is actually holding
-        queued work back - see _last_invalid_schedule_notified."""
-        if self._last_invalid_schedule == raw:
-            return
-        self._last_invalid_schedule = raw
-        self.log.emit(
-            f"Scheduled start time {raw!r} is not valid; holding the "
-            "queue until it is corrected or cleared. Use HH:MM, or "
-            "HH:MM followed by daily / weekdays / weekend / a "
-            "comma-separated day list (e.g. \"22:00 daily\")."
-        )
+        self._schedule._report_invalid_schedule(raw)
 
     def _refresh_guard_settings(self) -> None:
         if not self.guard_settings_provider:
@@ -1442,98 +1087,13 @@ class QueueManager :
         self.storage_warning.emit(folder, int(free))
 
     def _refresh_schedule_timer(self) -> None:
-        """Keep the periodic scheduler running whenever there's queued
-        work OR an armed schedule.
-
-        Before this existed, the timer was started and stopped only by
-        set_scheduled_start, so a queue with no schedule and one item
-        deferred for low disk could sit indefinitely: nothing would fire
-        _try_start_next again until the user added another link, paused
-        and resumed, or changed the concurrency.
-
-        Two consequences of the new rule:
-          * A queue with pending work keeps the timer alive, so a
-            low-disk item is re-evaluated every tick and starts on its
-            own the moment space becomes available.
-          * A genuinely idle queue (no pending items, no schedule) stops
-            the timer, so an empty app doesn't burn a timer callback
-            every 15 seconds.
-
-        Cheap either way: _try_start_next short-circuits in O(1) when
-        pending_ids is empty, and the timer stops as soon as both
-        conditions go false."""
-        should_run = bool(self.pending_ids) or bool(self.scheduled_start)
-        if should_run and not self._schedule_timer.isActive():
-            self._schedule_timer.start()
-        elif not should_run and self._schedule_timer.isActive():
-            self._schedule_timer.stop()
+        self._schedule._refresh_schedule_timer()
 
     def _arm_wake_timer(self) -> None:
-        """M7: schedule a retry for deferred items.
-
-        Called from _try_start_next when it left at least one item in
-        pending_ids because the item's domain was at its per-site limit
-        or its folder was below the free-space floor. Idempotent: if
-        the timer is already pending, this is a no-op, so a burst of
-        deferred passes does not keep extending the deadline.
-
-        Distinct from _schedule_timer, which exists to keep the
-        scheduler generally re-checking whenever there is queued work.
-        This timer exists specifically to guarantee a retry for items
-        whose *start condition* is currently blocked but might clear
-        with no event to tell us - a competing same-domain download
-        finishing, disk space being freed."""
-        if not self._wake_timer.isActive():
-            self._wake_timer.start()
+        self._schedule._arm_wake_timer()
 
     def _maybe_rearm_schedule(self) -> None:
-        """Item 42: after a recurring fire has drained, re-arm the pin
-        for the next occurrence.
-
-        Called at the top of _try_start_next, so the re-arm fires the
-        moment the last queued item finishes (the worker's finished
-        signal triggers _try_start_next via _complete_download's
-        finally block) rather than waiting for the 15-second tick.
-
-        Deliberately does *not* re-arm while work is in flight or
-        queued:
-          * `pending_ids` non-empty - the current fire still has
-            queued work to start.
-          * `active_count > 0` - a worker is running.
-          * any item "Verifying" - bytes have landed but the decode
-            pass is still running, and re-arming now would leave a
-            failed verification with nothing to retry against
-            (though it would still fall into the next fire).
-
-        Only re-arms when `now >= self._schedule_target`, i.e. the
-        current pin has already fired. Before that the pin is either
-        still upcoming (blocked) or freshly set (nothing to re-arm
-        yet)."""
-        if self._schedule_weekdays is None:
-            return  # one-shot or no schedule
-        if self._schedule_time is None or self._schedule_target is None:
-            return
-        if datetime.now() < self._schedule_target:
-            return  # fire hasn't happened yet
-        if self.pending_ids or self.active_count > 0:
-            return  # current fire still processing
-        if any(it.get("status") == "Verifying" for it in self.queue_items.values()):
-            return
-        next_fire = _compute_next_fire(*self._schedule_time, self._schedule_weekdays)
-        if next_fire > self._schedule_target:
-            self._schedule_target = next_fire
-            self.log.emit(
-                f"Recurring schedule re-armed for "
-                f"{next_fire.strftime('%Y-%m-%d %H:%M')}"
-            )
-            self.notify.emit(
-                tr("Schedule Re-armed", "QueueManager"),
-                tr(
-                    "The next scheduled download start is {when}.",
-                    "QueueManager",
-                ).format(when=next_fire.strftime("%Y-%m-%d %H:%M")),
-                True,
-            )
+        self._schedule._maybe_rearm_schedule()
 
     def set_battery_hold(self, on: bool) -> None:
         """Hold the queue while the computer runs on battery (the "pause on battery" setting). Like the metered hold,
@@ -2024,816 +1584,51 @@ class QueueManager :
         # the freed slot from the queue.
         self._try_start_next()
 
-    def _on_finished(self, item_id: str, success: bool, error_message: str,
-                      canceled: bool, duration: float) -> None:
-        # Read the domain from the in-flight record BEFORE releasing it
-        # (see the _inflight_domains comment in __init__): the
-        # queue_items entry may already be gone if the user removed this
-        # item while it was Downloading, and reading the domain from
-        # there would skip the decrement and leak the per-domain slot
-        # forever - silently stalling every future download from that
-        # site until the app is restarted.
-        domain = self._inflight_domains.pop(item_id, "")
-        self._release_worker(item_id)
-        self.active_count -= 1
-        self.cancel_events.pop(item_id, None)
-        self.pause_flags.pop(item_id, None)
-        if domain and self.active_by_domain.get(domain, 0) > 0:
-            self.active_by_domain[domain] -= 1
-
-        item = self.queue_items.get(item_id)
-        if item is None:
-            self._try_start_next()
-            return
-
-        # If the user removed this item while it was Downloading,
-        # remove_item marked it and returned early; finish the job now
-        # that the worker has actually stopped. This is checked before
-        # the success/failure branches below because a deferred removal
-        # takes precedence: the user explicitly asked for the item to
-        # go away, so we don't emit a history entry or popup for it.
-        if item.pop("_pending_removal", False):
-            self._remove_item_impl(item_id)
-            self._try_start_next()
-            return
-
-        # The attempt is over one way or another - the reservation (if
-        # any) is no longer needed; a successful file is now on disk and
-        # will be caught by the filesystem check next time.
-        self.release_reserved_title(item.get("reserved_folder"), item.get("reserved_title"))
-        # Clear any transient label ("Canceling...") now that the
-        # attempt has actually concluded - the item dict below always
-        # sets `status` to a terminal value, but a stale override would
-        # otherwise keep showing in its place (see also _on_paused).
-        item.pop("_status_text_override", None)
-        # The attempt is over (success, cancel, or failure) - clear
-        # per-attempt byte/fragment counters here, once, rather than in
-        # each of the three branches below, so a Failed/Canceled/Done
-        # item's detail panel doesn't keep showing the last attempt's
-        # in-flight numbers.
-        for stale in ("downloaded_bytes", "total_bytes", "fragment_index", "fragment_count"):
-            if stale == "downloaded_bytes" and item.get(stale) is not None:
-                item["final_downloaded_bytes"] = item.get(stale)
-            elif stale == "total_bytes" and item.get(stale) is not None:
-                item["final_total_bytes"] = item.get(stale)
-            item.pop(stale, None)
-
-        if duration > 0:
-            item["downloaded_time"] = duration
-            final_size = item.get("file_size_bytes", 0) or item.get("downloaded_bytes", 0)
-            if final_size > 0:
-                item["average_speed"] = final_size / duration
-
-        if item.pop("_restart_requested", False):
-            self._restart_item_now(item_id)
-            return
-
-        if success and item.get("file_path") and not item.pop("_verification_finished", False):
-            from core.processing.media import should_auto_verify
-            allowed, skip_reason = should_auto_verify(
-                self._current_verification_rules(), item["file_path"], item.get("file_size_bytes") or None,
-            )
-            if not allowed:
-                item["verification_status"] = "skipped"
-                item["verification_error"] = skip_reason
-                self.log.emit(
-                    f"Verification skipped for "
-                    f"{_log_safe(item, item['title'])}: {skip_reason}"
-                )
-                self._complete_download(item_id, success, error_message, canceled, duration)
-                return
-            # Phase 6.2: an abort event for the verification subprocess.
-            # Registration happens BEFORE the async call so that a user
-            # click landing between run_in_background's dispatch and the
-            # slot running still finds the event and can set it.
-            abort_event = threading.Event()
-            self._verification_aborts[item_id] = abort_event
-            item["status"] = "Verifying"
-            item["verification_status"] = "running"
-            self.item_changed.emit(item_id)
-            self.log.emit(
-                f"Verifying downloaded media: {_log_safe(item, item['file_path'])}"
-            )
-            run_in_background(
-                _verify_downloaded_media, item["file_path"], abort_event,
-                on_done=lambda result, iid=item_id, elapsed=duration: self._on_verified(
-                    iid, elapsed, result,
-                ),
-                on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(  # type: ignore[misc]
-                    iid, elapsed, message,
-                ),
-                # M27.4: run on the dedicated heavy pool so a burst of
-                # link checks can't delay verification past the point
-                # where the download's slot is already free.
-                pool=heavy_pool,
-                scheduler=self.scheduler,
-            )
-            self._try_start_next()
-            return
-
-        if success and not item.get("file_path"):
-            item["verification_status"] = "unavailable"
-            item["verification_error"] = tr(
-                "The downloader did not report a final file path, so the output could not be verified.",
-                "QueueManager",
-            )
-            self.log.emit(f"Media verification unavailable for {item['title']}: {item['verification_error']}")
-            self.notify.emit(
-                tr("Download Complete (not verified)", "QueueManager"),
-                item["verification_error"],
-                False,
-            )
-
-        # Item 8: stalled-download recovery. A stalled download gets
-        # its cancel_event set by _check_for_stalls, which causes the
-        # worker to raise CancelledError. That arrives here as
-        # canceled=True, but the user didn't ask to cancel - the
-        # download stalled. Convert it to a retryable "stalled"
-        # failure so the auto-retry logic kicks in. The .part file is
-        # kept (continuedl is still on), so the retry resumes rather
-        # than restarting from byte 0.
-        stall_category: str | None = None
-        if canceled and item.pop("_stall_kill_pending", False):
-            success = False
-            canceled = False
-            error_message = (
-                f"Download stalled for more than "
-                f"{int(self._current_stall_timeout())}s"
-            )
-            stall_category = "stalled"
-
-        self._complete_download(
-            item_id, success, error_message, canceled, duration,
-            category_override=stall_category,
-        )
+    def _on_finished(self, item_id: str, success: bool, error_message: str, canceled: bool, duration: float) -> None:
+        self._completion._on_finished(item_id, success, error_message, canceled, duration)
 
     def _on_verified(self, item_id: str, duration: float, result: dict) -> None:
-        item = self.queue_items.get(item_id)
-        if item is None:
-            # Verification finished after the item was removed; the
-            # abort event (if any) was cleaned up by remove_item.
-            return
-        # Always clear the abort event registration first, since we're
-        # the only consumer and every code path below finishes with it
-        # dead. If _on_verified never fires (e.g. worker crashed), the
-        # event leaks until shutdown - acceptable, since shutdown's
-        # final cleanups also clear it.
-        self._verification_aborts.pop(item_id, None)
-
-        # Deferred removal: the user removed this item while
-        # verification was running; the abort event killed ffmpeg and
-        # we now finish the removal that remove_item deferred.
-        if item.pop("_pending_removal", False):
-            self._remove_item_impl(item_id)
-            self.summary_changed.emit()
-            self._try_start_next()
-            return
-
-        # Aborted by user click (cancel or pause).
-        if result.get("aborted"):
-            action = item.pop("_verification_action", "cancel")
-            if action == "pause":
-                # Always pause. The previous "if not self.queue_paused:
-                # re-queue" guard was wrong: a single-item pause via
-                # pause_item() never sets queue_paused (that flag is
-                # only set by pause_all), so a user pausing one
-                # Verifying row was silently re-queued instead of
-                # paused - the exact opposite of what they asked for.
-                # The race with Resume All is benign: if Resume All
-                # lands between the pause request and this slot
-                # running, resume_all's targets list doesn't include
-                # this item yet (its status is still "Verifying"), so
-                # it lands in Paused and the user clicks Resume once
-                # more - annoying, but correct.
-                item["status"] = "Paused"
-                item.pop("_status_text_override", None)
-                item.pop("verification_status", None)
-                item.pop("verification_error", None)
-                self.item_changed.emit(item_id)
-                self.log.emit(f"Paused during verification: {item.get('title', '')}")
-                self.summary_changed.emit()
-                self._try_start_next()
-                return
-            # Cancel: the file is on disk, so treat the download as
-            # successful but record that verification was skipped. This
-            # keeps the item out of the "Failed" bucket (the download
-            # did complete) while making it clear that no verification
-            # ran. History entry is emitted as Completed.
-            item["_verification_finished"] = True
-            item["verification_status"] = "unavailable"
-            item["verification_error"] = tr("Verification was canceled.", "QueueManager")
-            self.log.emit(f"Verification canceled: {item.get('title', '')}")
-            self._complete_download(item_id, True, "", False, duration)
-            return
-
-        item["_verification_finished"] = True
-        item["verification_status"] = "passed" if result.get("ok") else (
-            "failed" if result.get("available") else "unavailable"
-        )
-        if result.get("sha256"):
-            item["file_sha256"] = result["sha256"]
-        if result.get("ok"):
-            self.log.emit(
-                f"Media verification passed: "
-                f"{_log_safe(item, item.get('file_path') or '')}"
-            )
-            self._complete_download(item_id, True, "", False, duration)
-        elif result.get("available"):
-            message = tr("Post-download media verification failed: {error}", "QueueManager").format(
-                error=result.get("error", tr("Unknown media decode error.", "QueueManager")),
-            )
-            self.log.emit(
-                f"{_log_safe(item, item.get('title') or '')}: {message}"
-                if item.get("private")
-                else message
-            )
-            # category_override="verification": the ffmpeg decode error
-            # text underneath `message` routinely contains substrings
-            # ("timeout", "connection reset", "invalid data") that would
-            # otherwise categorize this as network / timeout / ffmpeg.
-            # Two of those are retryable, which is wrong here - see
-            # _complete_download's docstring for why verification
-            # failures must not auto-retry.
-            self._complete_download(
-                item_id, False, message, False, duration,
-                category_override="verification",
-            )
-        else:
-            message = result.get("error", tr("Media verification could not run.", "QueueManager"))
-            item["verification_error"] = message
-            self.log.emit(
-                f"Media verification unavailable for "
-                f"{_log_safe(item, item.get('file_path') or '')}: {message}"
-            )
-            self.notify.emit(
-                tr("Download Complete (not verified)", "QueueManager"),
-                f"{item.get('title', '')[:45]}: {message[:100]}",
-                False,
-            )
-            self._complete_download(item_id, True, "", False, duration)
+        self._completion._on_verified(item_id, duration, result)
 
     def _current_scan_rules(self) -> dict:
-        if self.scan_rules_provider is not None:
-            try:
-                return self.scan_rules_provider()
-            except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
-        return self.scan_rules
+        return self._completion._current_scan_rules()
 
     def _start_virus_scan(self, item_id: str, item: dict, error_message: str, canceled: bool, duration: float) -> bool:
-        """Scan the finished file in the background. True when a scan was started (completion resumes in
-        _on_scanned); False when no scan applies and the caller should finish the download as usual."""
-        from core.processing.scanner import find_scanner, scan_file, should_scan
-        path = item.get("file_path")
-        rules = dict(self._current_scan_rules())
-        override = (item.get("options") or {}).get("_scan")
-        if override == "never":
-            return False
-        if override == "always" and rules.get("mode", "Off") == "Off":
-            rules["mode"] = "All files"
-        if not path or not should_scan(rules, path):
-            return False
-        scanner = find_scanner()
-        item["_scan_done"] = True
-        if scanner is None:
-            item["scan_status"] = "unavailable"
-            return False
-        abort_event = threading.Event()
-        self._verification_aborts[item_id] = abort_event
-        item["status"] = "Verifying"
-        item["scan_status"] = "running"
-        self.item_changed.emit(item_id)
-        self.log.emit(f"Scanning with {scanner.label}: {_log_safe(item, path)}")
-        run_in_background(
-            scan_file, path, abort_event,
-            on_done=lambda result, iid=item_id: self._on_scanned(iid, error_message, canceled, duration, result),
-            on_error=lambda message, iid=item_id: self._on_scanned(  # type: ignore[misc]
-                iid, error_message, canceled, duration, {"status": "error", "scanner": scanner.label, "detail": message}),
-            pool=heavy_pool,
-            scheduler=self.scheduler,
-        )
-        self._try_start_next()
-        return True
+        return self._completion._start_virus_scan(item_id, item, error_message, canceled, duration)
 
     def _on_scanned(self, item_id: str, error_message: str, canceled: bool, duration: float, result: dict) -> None:
-        item = self.queue_items.get(item_id)
-        if item is None:
-            return
-        self._verification_aborts.pop(item_id, None)
-        if item.pop("_pending_removal", False):
-            self._remove_item_impl(item_id)
-            self.summary_changed.emit()
-            self._try_start_next()
-            return
-        status = result.get("status", "error")
-        item["scan_status"] = status
-        item["scan_detail"] = result.get("detail", "")
-        item["scanner"] = result.get("scanner", "")
-        if status in ("infected", "removed"):
-            message = tr("Virus scan ({scanner}): {detail}", "QueueManager").format(
-                scanner=result.get("scanner") or "scanner", detail=result.get("detail") or status)
-            path = item.get("file_path")
-            if status == "infected" and self._current_scan_rules().get("delete") and path:
-                try:
-                    os.remove(path)
-                    item["scan_detail"] += " " + tr("The file was deleted.", "QueueManager")
-                    message += " " + tr("The file was deleted.", "QueueManager")
-                except OSError:
-                    pass
-            self.log.emit(f"{_log_safe(item, item.get('title', ''))}: {message}")
-            self.notify.emit(tr("Virus found", "QueueManager"), f"{item.get('title', '')[:45]}: {message[:140]}", True)
-            self._complete_download(item_id, False, message, False, duration, category_override="virus")
-            return
-        if status == "error":
-            self.log.emit(f"Virus scan could not finish for {_log_safe(item, item.get('title', ''))}: "
-                          f"{result.get('detail', '')}")
-        self._complete_download(item_id, True, error_message, canceled, duration)
+        self._completion._on_scanned(item_id, error_message, canceled, duration, result)
 
     def _current_verification_rules(self) -> dict:
-        if self.verification_rules_provider is not None:
-            try:
-                return self.verification_rules_provider()
-            except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
-        return self.verification_rules
+        return self._completion._current_verification_rules()
 
     def _on_verification_error(self, item_id: str, duration: float, message: str) -> None:
-        self._on_verified(item_id, duration, {
-            "available": False, "ok": False, "error": message,
-        })
+        self._completion._on_verification_error(item_id, duration, message)
 
-    def _complete_download(self, item_id: str, success: bool, error_message: str,
-                           canceled: bool, duration: float,
-                           *, category_override: str | None = None) -> None:
-        """Finalize a download attempt.
-
-        `category_override`, when set, replaces whatever categorize_error
-        would have inferred from the raw error text with a specific
-        category from constants.ERROR_CATEGORIES. Overridden failures
-        are unconditionally non-retryable: the override exists to say
-        "the caller knows better than the pattern matcher," and the
-        only reason to override is to prevent a wrong auto-retry.
-
-        Currently used only by the verification-failure path in
-        _on_verified, where ffmpeg's decode error text often contains
-        substrings that match the network or timeout categories and
-        would otherwise trigger auto-retry on a file that already
-        failed one decode pass."""
-        item = self.queue_items.get(item_id)
-        if item is None:
-            self._try_start_next()
-            return
-
-        if success and not item.get("_scan_done") and self._start_virus_scan(item_id, item, error_message, canceled, duration):
-            return
-
-        from core.base import update_stats
-        from core.utils import format_size
-
-        try:
-            if success:
-                if self.proxy_pool is not None:
-                    self.proxy_pool.report_success(item.get("_pool_proxy"))
-                item["status"] = "Done"
-                item["percentage"] = 100
-                item["speed"] = None
-                item["eta"] = None
-                # Item 6: detect a silent format fallback. yt-dlp's
-                # format selector falls back to "the next best" without
-                # any signal to the caller. When the user requested a
-                # *specific* format_id (via Advanced mode, the Format
-                # Explorer, or a custom selector) and the file that
-                # landed has a different video format_id, record a
-                # warning the queue card and history entry will show.
-                requested_selector = (item.get("options") or {}).get("format", "")
-                requested_video = _requested_video_format_id(requested_selector)
-                actual_format = item.get("actual_format_id")
-                if requested_video and actual_format:
-                    # yt-dlp reports actual_format as the merge result:
-                    # "137" for a video-only format, "137+140" for a
-                    # merged stream. Take the video component.
-                    actual_video = str(actual_format).split("+")[0].split("-")[0]
-                    if actual_video and actual_video != requested_video:
-                        item["format_warning"] = tr(
-                            "Requested format {wanted}, got {got}",
-                            "QueueManager",
-                        ).format(wanted=requested_video, got=actual_video)
-                        self.log.emit(
-                            f"Format fallback: {_log_safe(item, item['title'])} - "
-                            f"{item['format_warning']}"
-                        )
-                self.item_changed.emit(item_id)
-                # Item 6: surface the actual downloaded format. yt-dlp's
-                # format selector falls back silently if the requested
-                # format isn't available; logging the actual format_id
-                # lets the user see when that happened (e.g. "requested
-                # 1080p H.264, downloaded 720p H.264 because the 1080p
-                # stream was region-locked").
-                actual_format = item.get("actual_format_id")
-                requested_selector = (item.get("options") or {}).get("format", "")
-                if actual_format and requested_selector:
-                    self.log.emit(
-                        f"Finished: {_log_safe(item, item['title'])} "
-                        f"(format {actual_format}; selector: {requested_selector!r})"
-                    )
-                else:
-                    self.log.emit(f"Finished: {_log_safe(item, item['title'])}")
-                if not item.get("private"):
-                    self.history_entry.emit({
-                        "title": item["title"], "website": item.get("website", "Unknown"),
-                        "size": format_size(item.get("file_size_bytes", 0)),
-                        "size_bytes": int(item.get("file_size_bytes") or 0),
-                        # Container/extension, not the yt-dlp format
-                        # string - see _container_label. The format
-                        # string made every download its own "Top
-                        # formats" bar in the stats dashboard.
-                        "format": _container_label(item), "status": "Completed",
-                        "folder": item.get("folder", ""), "file_path": item.get("file_path"),
-                        "url": item["url"], "video_id": item.get("video_id"),
-                        "file_sha256": item.get("file_sha256"),
-                        "verification_status": item.get("verification_status", "unavailable"),
-                        "scan_status": item.get("scan_status"),
-                        "scan_detail": item.get("scan_detail", ""),
-                        "verification_error": item.get("verification_error"),
-                        "download_settings": _scrub_download_settings(
-                            item.get("download_settings")
-                        ),
-                        "download_options": _history_safe_options(
-                            item.get("options", {}), item.get("title", ""), item_id,
-                        ),
-                        # Item 6: carry the format warning into history
-                        # so the entry can show a hint later.
-                        "format_warning": item.get("format_warning"),
-                    })
-                    try:
-                        update_stats(True, item.get("file_size_bytes", 0), duration,
-                                     item.get("website", ""), item.get("format_info", ""))
-                    except Exception as e:  # noqa: BLE001
-                        # Belt-and-braces: update_stats already swallows
-                        # its own internal failures, but a future change
-                        # to it (or an unexpected input) shouldn't be
-                        # allowed to skip the rest of the completion
-                        # bookkeeping below.
-                        self.log.emit(f"Stats update failed: {e}")
-                    # M27.2: run the user-configured post-download
-                    # command (config-file only — no UI yet). Gated on
-                    # "not private" to match the private-mode contract
-                    # that private downloads leave no trace and never
-                    # touch external processes. Asynchronous so a slow
-                    # command (up to 60 s) can't block the GUI.
-                    self._run_post_download_actions(item_id, item)
-                if self.notify_on_complete and not self.notify_only_when_all_done:
-                    # R-Private: a tray balloon or toast bearing a
-                    # private download's title defeats the point of
-                    # private mode. The user opted into "leave no
-                    # trace"; the OS notification center is a trace,
-                    # and a system tray balloon can sit on screen for
-                    # seconds with the title visible to anyone nearby.
-                    if item.get("private"):
-                        # No webhook for private items.
-                        self.notify.emit(
-                            tr("Private Download Complete", "QueueManager"),
-                            tr("A private download finished.", "QueueManager"),
-                            True,
-                        )
-                    else:
-                        self.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
-                        # Phase 7 item 11: fire the webhook signal.
-                        # Private items skip this branch entirely; the
-                        # webhook's payload would leak the title.
-                        self.webhook_event.emit(
-                            "per_download", item["title"], True,
-                        )
-            elif canceled:
-                is_paused_for_shutdown = self._shutting_down
-                item["status"] = "Paused" if is_paused_for_shutdown else "Canceled"
-                self.item_changed.emit(item_id)
-                self.log.emit(f"Canceled: {_log_safe(item, item['title'])}")
-                # M11(a): emit a history row for user-cancelled items,
-                # so the History tab's "Canceled" filter has something
-                # to show. Skipped when the cancel is really a
-                # shutdown-driven pause - that item is resumable and
-                # will get a real terminal history row on the next run.
-                if not is_paused_for_shutdown and not item.get("private"):
-                    self.history_entry.emit({
-                        "title": item["title"],
-                        "website": item.get("website", "Unknown"),
-                        "size": "Canceled",
-                        "format": _container_label(item),
-                        "status": "Canceled",
-                        "folder": item.get("folder", ""),
-                        "file_path": item.get("file_path"),
-                        "file_sha256": item.get("file_sha256"),
-                        "verification_status": item.get("verification_status"),
-                        "scan_status": item.get("scan_status"),
-                        "scan_detail": item.get("scan_detail", ""),
-                        "url": item["url"],
-                        "video_id": item.get("video_id"),
-                        "download_settings": _scrub_download_settings(
-                            item.get("download_settings")
-                        ),
-                        "download_options": _history_safe_options(
-                            item.get("options", {}), item.get("title", ""), item_id,
-                        ),
-                    })
-            else:
-                error_info = categorize_error(error_message)
-                if category_override:
-                    # The caller knows better than the pattern matcher.
-                    # A category_override is set when the failure came
-                    # from a code path whose classification shouldn't be
-                    # inferred from the raw error text.
-                    #
-                    # Respect the category's own retryable flag rather
-                    # than unconditionally forcing False. Two current
-                    # users:
-                    #   * "verification" declares retryable=False - the
-                    #     ffmpeg decode error text often contains
-                    #     "timeout" or "connection reset" substrings
-                    #     that would otherwise burn retry attempts
-                    #     re-downloading a file that already failed
-                    #     to decode.
-                    #   * "stalled" declares retryable=True - a stalled
-                    #     connection usually resolves on retry, and
-                    #     because .part is kept the retry resumes
-                    #     rather than restarting from byte 0.
-                    #
-                    # Manual retry from the queue (retry_item) never
-                    # consults the retryable flag either way.
-                    meta = ERROR_CATEGORIES.get(category_override) or {}
-                    error_info = {
-                        "icon": meta.get("icon", "?"),
-                        "title": meta.get("title", category_override),
-                        "suggestion": meta.get("suggestion", ""),
-                        "category": category_override,
-                        "retryable": bool(meta.get("retryable", False)),
-                    }
-                item["status"] = "Failed"
-                item["error"] = error_message
-                item["error_category"] = error_info["category"]
-                item["error_title"] = error_info["title"]
-                self.item_changed.emit(item_id)
-                self.log.emit(
-                    f"Failed: {_log_safe(item, item['title'])} - "
-                    f"{error_info['icon']} {error_info['title']}: {error_message}"
-                )
-
-                if error_info["category"] == "proxy" and self.proxy_pool is not None:
-                    # Set this proxy aside for a while; the retry (or the next download) uses another one.
-                    self.proxy_pool.report_failure(item.get("_pool_proxy"))
-
-                attempt = item.get("retry_count", 0) + 1
-                item["retry_count"] = attempt
-
-                policy = item.get("retry_policy") or self.retry_policy
-                retry_key = RETRY_CATEGORY_KEYS.get(error_info["category"])
-                max_retries = max(0, int(policy.get("max_retries", self.max_retries)))
-                will_retry = (
-                    error_info.get("retryable", False)
-                    and retry_key
-                    and policy.get(retry_key, False)
-                    and attempt <= max_retries
-                )
-
-                # Only record the failure once we know this is the
-                # final attempt. Every transient failure used to write
-                # a history row, a stats entry, and pop a "Download
-                # Failed" notification - so a download that eventually
-                # succeeded on the third try showed two failed history
-                # rows and one completed one, three stats entries, and
-                # three popups. Retrying attempts are logged (below)
-                # but not recorded; the stats/history/notify block
-                # runs exactly once per logical download, whether that
-                # ends in success or in a final failure.
-                if will_retry:
-                    delay = self._retry_delay(policy, attempt)
-                    self.log.emit(f"  -> Transient error, auto-retry {attempt}/{max_retries} in {delay:.0f}s")
-                    item["_status_text_override"] = ("retry_in", delay)
-                    self.item_changed.emit(item_id)
-                    # M9: register the timer so a subsequent Cancel can
-                    # actually stop it. See _schedule_retry.
-                    self._schedule_retry(item_id, delay)
-                else:
-                    if item.get("private"):
-                        self.notify.emit(
-                            tr("Private Download Failed", "QueueManager"),
-                            tr("A private download failed. Open the queue for details.", "QueueManager"),
-                            False,
-                        )
-                    else:
-                        self.notify.emit(
-                            tr("Download Failed", "QueueManager"), item["title"][:80], False,
-                        )
-                        # Phase 7 item 11: per-download failure webhook.
-                        self.webhook_event.emit(
-                            "queue_failed", item["title"], False,
-                        )
-                    if not item.get("private"):
-                        try:
-                            update_stats(False, 0, duration, item.get("website", ""))
-                        except Exception as e:  # noqa: BLE001
-                            self.log.emit(f"Stats update failed: {e}")
-                        self.history_entry.emit({
-                            "title": item["title"], "website": item.get("website", "Unknown"),
-                            "size": "Failed", "format": _container_label(item),
-                            "status": "Failed", "error_category": error_info["category"],
-                            "folder": item.get("folder", ""),
-                            "file_path": item.get("file_path"),
-                            "file_sha256": item.get("file_sha256"),
-                            "verification_status": item.get("verification_status"),
-                            "scan_status": item.get("scan_status"),
-                            "scan_detail": item.get("scan_detail", ""),
-                            "url": item["url"],
-                            "video_id": item.get("video_id"),
-                            "download_settings": _scrub_download_settings(
-                                item.get("download_settings")
-                            ),
-                            "download_options": _history_safe_options(
-                                item.get("options", {}), item.get("title", ""), item_id,
-                            ),
-                        })
-
-            if item.get("group_id"):
-                self.group_changed.emit(item["group_id"])
-            self.summary_changed.emit()
-            self.overall_progress_changed.emit()
-
-            if (
-                self._queue_had_work
-                and not self.queue_paused
-                and not self.metered_hold
-                and not self.battery_hold
-                and self._queue_is_complete()
-            ):
-                self._queue_had_work = False
-                if self.notify_on_complete:
-                    self.notify.emit(
-                        tr("Queue Complete", "QueueManager"),
-                        tr("All queued downloads have finished.", "QueueManager"),
-                        True,
-                    )
-                # Phase 5 item 8: separate signal so main.py can drive
-                # a completion action without depending on notify's
-                # message content. Never fires while the queue is
-                # paused or held - a hold is "waiting to run", not
-                # "finished".
-                self.queue_complete.emit()
-                # Phase 7 item 11: queue-complete webhook. Fired here
-                # (not from the notify branch) so it doesn't depend on
-                # notify_on_complete being enabled - the webhook has
-                # its own subscriber list.
-                self.webhook_event.emit(
-                    "queue_complete", "", True,
-                )
-        finally:
-            # Safety net: whatever happens inside the block above - a
-            # malformed stats file, a Qt signal with a broken receiver,
-            # an unexpected bug in a notification handler - the queue's
-            # scheduler must still be told that a slot just freed up.
-            # Before this was a finally, an exception anywhere in the
-            # body skipped the existing _try_start_next() call and left
-            # the queue stalled: no queued item would start until some
-            # unrelated event (a new enqueue, a pause/resume click, the
-            # 15-second timer if it happened to be armed) fired the
-            # scheduler again.
-            self._try_start_next()
+    def _complete_download(self, item_id: str, success: bool, error_message: str, canceled: bool, duration: float, *, category_override: str | None=None) -> None:
+        self._completion._complete_download(item_id, success, error_message, canceled, duration, category_override=category_override)
 
     def _run_post_download_actions(self, item_id: str, item: dict) -> None:
-        """Rules first (convert / remux / move), then the command, so the
-        command sees the file where it finally ended up."""
-        rules: list[Any] = []
-        provider = self.post_download_rules_provider
-        if provider is not None:
-            try:
-                from core.processing.media import normalize_rules
-                rules = normalize_rules(provider())
-            except Exception as e:  # noqa: BLE001
-                self.log.emit(f"Post-download rules provider failed: {e}")
-        file_path = item.get("file_path")
-        if not rules or not file_path or self._shutting_down:
-            self._maybe_run_post_download_command(item)
-            return
-        from core.processing.media import run_rules
-        run_in_background(
-            run_rules, rules, file_path, item.get("website", ""), self._rules_abort,
-            on_done=lambda result: self._on_post_rules_done(item_id, item, result),
-            on_error=lambda message: self._on_post_rules_error(item, message),
-            pool=heavy_pool,
-            scheduler=self.scheduler,
-        )
+        self._completion._run_post_download_actions(item_id, item)
 
     def _on_post_rules_error(self, item: dict, message: str) -> None:
-        self.log.emit(f"Post-download rules failed for {item.get('title', '')!r}: {message}")
-        self._maybe_run_post_download_command(item)
+        self._completion._on_post_rules_error(item, message)
 
     def _on_post_rules_done(self, item_id: str, item: dict, result: dict) -> None:
-        title = item.get("title", "")
-        for step in result.get("steps", []):
-            if not step["ok"]:
-                self.log.emit(f"Rule '{step['rule']}' failed for {title!r}: {step['error']}")
-            elif not step["skipped"]:
-                self.log.emit(f"Rule '{step['rule']}' applied to {title!r}.")
-        old_path = item.get("file_path")
-        final = result.get("final_path")
-        if result.get("changed") and final and old_path and not os.path.exists(old_path):
-            item["file_path"] = final
-            try:
-                item["file_size_bytes"] = os.path.getsize(final)
-            except OSError:
-                pass
-            if item_id in self.queue_items:
-                self.item_changed.emit(item_id)
-            self.file_relocated.emit(old_path, final)
-        self._maybe_run_post_download_command(item)
+        self._completion._on_post_rules_done(item_id, item, result)
 
     def _maybe_run_post_download_command(self, item: dict) -> None:
-        """M27.2: run the user-configured post-download command (if any)
-        on a completed file. Called only from the success branch of
-        _complete_download, only for non-private items. Runs in the
-        background so a long-running command can't freeze the GUI."""
-        provider = self.post_download_command_provider
-        if provider is None:
-            return
-        try:
-            command = (provider() or "").strip()
-        except Exception as e:  # noqa: BLE001
-            self.log.emit(f"Post-download command provider failed: {e}")
-            return
-        if not command:
-            return
-        file_path = item.get("file_path")
-        if not file_path:
-            return
-        title = item.get("title", "")
-        self.log.emit(f"Running post-download command for {title!r}")
-        from core.utils import run_post_download_command
-        run_in_background(
-            run_post_download_command, command, file_path, 60.0,
-            on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
-            pool=heavy_pool,
-            scheduler=self.scheduler,                # the log line is written on the event thread, like the rest
-        )
+        self._completion._maybe_run_post_download_command(item)
 
     def _on_post_download_command_done(self, title: str, result) -> None:
-        ok, message = result
-        if ok:
-            self.log.emit(f"Post-download command completed for {title!r}.")
-        else:
-            self.log.emit(f"Post-download command failed for {title!r}: {message}")
+        self._completion._on_post_download_command_done(title, result)
 
     def _auto_retry_item(self, item_id: str) -> None:
-        # M9: pop this item's timer from the registry first. The timer
-        # has just fired (single-shot) and we are its only consumer.
-        # Removing it here keeps the registry from growing across many
-        # retries, and means a subsequent cancel_item / remove_item on
-        # the same id doesn't try to stop an already-fired timer.
-        timer = self._retry_timers.pop(item_id, None)
-        if timer is not None:
-            timer.deleteLater()
-
-        item = self.queue_items.get(item_id)
-        if not item or item["status"] != "Failed":
-            return
-        policy = item.get("retry_policy") or self.retry_policy
-        retry_key = RETRY_CATEGORY_KEYS.get(item.get("error_category", ""))
-        if not retry_key or not policy.get(retry_key, False):
-            return
-        # Re-derive retryable from the item's stored error message.
-        # The scheduled callback runs on a later event-loop turn, and
-        # the item could have been re-categorised (or a future code
-        # path could schedule this without going through
-        # _complete_download's guard first) - so trusting only the
-        # category here would silently re-open the "404 retried three
-        # times" bug. categorize_error() is deterministic and cheap,
-        # so re-running it is safer than snapshotting a flag on the
-        # item just for this one check.
-        error_info = categorize_error(item.get("error", "") or "")
-        if not error_info.get("retryable", False):
-            return
-        attempt = item.get("retry_count", 0)
-        if attempt > int(policy.get("max_retries", self.max_retries)):
-            return
-        self.retry_item(item_id, is_auto=True)
+        self._retries._auto_retry_item(item_id)
 
     @staticmethod
     def _retry_delay(policy: dict, attempt: int) -> float:
-        raw_schedule = policy.get("retry_delay_schedule", "")
-        if isinstance(raw_schedule, str) and raw_schedule.strip():
-            delays = []
-            for value in raw_schedule.split(","):
-                try:
-                    delay = float(value.strip())
-                except ValueError:
-                    continue
-                if delay > 0:
-                    delays.append(delay)
-            if delays:
-                return min(delays[min(max(0, attempt - 1), len(delays) - 1)], 3600.0)
-        try:
-            delay = float(policy.get("retry_delay_seconds", RETRY_BACKOFF_BASE_SECONDS))
-        except (TypeError, ValueError):
-            delay = RETRY_BACKOFF_BASE_SECONDS
-        return min(max(1.0, delay), 3600.0)
+        return RetryControl._retry_delay(policy, attempt)
 
     # ==================================================================
     # Item actions

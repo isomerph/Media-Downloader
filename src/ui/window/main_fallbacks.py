@@ -36,7 +36,7 @@ class FallbacksMixin:
         selector whose video side is a specific ``format_id``). Simple
         mode's filter-based selectors fall back by design and are
         excluded: their "best matching" is the whole point."""
-        from core.downloads.queue_manager import _requested_video_format_id
+        from core.downloads.completion import _requested_video_format_id
 
         to_skip: set = set()
         for url, tab in list(self.video_tabs.items()):
