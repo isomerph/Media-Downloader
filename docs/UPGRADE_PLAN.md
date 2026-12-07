@@ -93,9 +93,12 @@ Done: the check moved to one shared helper, `core.utils.batch_args_unsafe`, used
 themselves are still separate (merging them stays on the maintainability list). Tests: `PostRuleBatchCommandTests`. Original plan: share one runner (this also removes a duplicate); refuse substituted values with `& | < > ^ % ! "` when the target
 is `.bat`/`.cmd` on Windows. Test with the platform mocked.
 
-### 7. Archive passwords appear on the command line (confirmed, M)
+### 7. Archive passwords appear on the command line (confirmed, M) — DONE for 7-Zip; `unrar` still uses `-p`
 
-`7z ... -p<password>` and `unrar -p<password>` are visible to other local users in the process list. Plan: for 7-Zip,
+Done: 7-Zip now gets the password typed to its input when it asks (checked against a real 7-Zip on Linux, including
+encrypted headers; tests use a fake extractor that fails if it sees `-p`). `unrar` keeps `-p<password>` because reading
+it from a pipe is not reliable across systems and I had no `unrar` to check; RAR passwords therefore stay visible in the
+process list for the length of an extraction. Original description: `7z ... -p<password>` and `unrar -p<password>` are visible to other local users in the process list. Plan: for 7-Zip,
 feed the password through stdin at its prompt (check this per version); for `unrar`, same with `-p` and stdin. If a
 tool cannot, keep the argument and say so in `SECURITY.md`.
 

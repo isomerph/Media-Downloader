@@ -376,18 +376,23 @@ def _extract_py7zr(path: Path, target: Path, password: str) -> int:
     return _check_tree(target)
 
 
-def _run_tool(args: list[str], abort_event: Any, timeout: float = 3600.0) -> tuple:
+def _run_tool(args: list[str], abort_event: Any, timeout: float = 3600.0, stdin_text: str | None = None) -> tuple:
+    """Run an extractor and wait for it. ``stdin_text`` is typed to the program when it asks (used for passwords, so
+    they never appear in the process list)."""
     try:
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
                                 text=True, errors="replace")
     except OSError as error:
         raise ArchiveError(f"Could not start the extractor: {error}") from error
     deadline = time.monotonic() + timeout
+    pending_input = stdin_text
     while True:
         try:
-            out, _ = proc.communicate(timeout=0.5)
+            out, _ = proc.communicate(input=pending_input, timeout=0.5)
             return proc.returncode, out or ""
         except subprocess.TimeoutExpired:
+            pending_input = None                      # already handed to the pipe by the first call
             if abort_event is not None and abort_event.is_set():
                 proc.kill()
                 proc.communicate()
@@ -409,6 +414,11 @@ def _classify_tool_failure(out: str) -> ArchiveError:
     return ArchiveError(f"The extractor failed: {tail[0].strip()[:200]}")
 
 
+def _typed(password: str) -> str | None:
+    """What to type when 7-Zip asks for the password (nothing for an archive that has none)."""
+    return f"{password}\n" if password else None
+
+
 def _listing_failed(code: int, out: str) -> None:
     """A listing that failed is not a reason to extract blind: only "needs a password" (encrypted headers hide the
     names; the extractor will ask) is let through. Anything else is refused with the tool's own message."""
@@ -420,8 +430,8 @@ def _listing_failed(code: int, out: str) -> None:
 def _precheck_listing(seven: str, first: Path, target: Path, password: str, abort_event) -> None:
     """Read the member list with ``7z l -slt`` before anything is written: refuse unsafe names and an oversized
     result. A listing that cannot be read is refused, unless the archive only needs a password."""
-    args = [seven, "l", "-slt", "-ba"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
-    code, out = _run_tool(args, abort_event, timeout=300.0)
+    args = [seven, "l", "-slt", "-ba", "--", str(first)]
+    code, out = _run_tool(args, abort_event, timeout=300.0, stdin_text=_typed(password))
     if code not in (0, 1):
         return _listing_failed(code, out)
     root = target.resolve()
@@ -472,16 +482,20 @@ def _extract_tool(first: Path, target: Path, password: str, abort_event, seven: 
                   unrar: str | None) -> int:
     if seven:
         _precheck_listing(seven, first, target, password, abort_event)
-        # -p- is not accepted everywhere; an empty -p would prompt, so only pass a password when there is one
-        args = [seven, "x", "-y", "-bd", f"-o{target}"] + ([f"-p{password}"] if password else []) + ["--", str(first)]
+        # 7-Zip asks for the password on its input when the archive is encrypted and none is on the command line, so
+        # the password is typed to it instead of being passed as -p<password>, which any local user could read in
+        # the process list.
+        args = [seven, "x", "-y", "-bd", f"-o{target}", "--", str(first)]
+        stdin_text = _typed(password)
     elif unrar and first.suffix.lower() == ".rar":
         _precheck_unrar(unrar, first, target, password, abort_event)
+        stdin_text = None                    # unrar keeps -p<password>: it cannot be fed from a pipe on every system
         args = [unrar, "x", "-y", "-idq", f"-p{password}" if password else "-p-", "--", str(first),
                 str(target) + os.sep]
     else:
         raise ArchiveError("No extractor is installed. Install 7-Zip (7-zip.org) to extract RAR and multi-part "
                            "archives.")
-    code, out = _run_tool(args, abort_event)
+    code, out = _run_tool(args, abort_event, stdin_text=stdin_text)
     if code not in (0, 1):                   # 1 is "finished, with warnings" for both 7-Zip and unrar
         raise _classify_tool_failure(out)
     return _check_tree(target)

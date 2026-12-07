@@ -973,7 +973,8 @@ class ExtractTests_archives(unittest.TestCase):
             "out = pw = None\n"
             "for a in sys.argv[1:]:\n"
             "    if a.startswith('-o'): out = a[2:]\n"
-            "    elif a.startswith('-p'): pw = a[2:]\n"
+            "    elif a.startswith('-p'): sys.exit(9)     # a password on the command line would be readable by other users\n"
+            "pw = sys.stdin.readline().strip() or None\n"
             "if pw != 'good':\n"
             "    print('ERROR: Wrong password'); sys.exit(2)\n"
             "open(os.path.join(out, 'a.txt'), 'w').write('data')\n"
@@ -1414,3 +1415,34 @@ class ArchiveBudgetTests(unittest.TestCase):
                 else:
                     with self.assertRaises(archives.ArchiveError):
                         archives._precheck_unrar("unrar", first, self.out, "", None)
+
+
+@unittest.skipIf(os.name == "nt", "the fake extractor is a shell-script launcher")
+class ArchivePasswordNotOnCommandLineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        self.log = self.tmp / "seen.txt"
+        fake = self.tmp / "fake7z"
+        fake.write_text(f"#!{sys.executable}\nimport sys\n"
+                        f"open({str(self.log)!r}, 'a').write(repr(sys.argv[1:]) + '|' + sys.stdin.readline() + '\\n')\n"
+                        "print('Path = a.txt'); print('Size = 1')\n", encoding="utf-8")
+        fake.chmod(0o755)
+        self.fake = str(fake)
+
+    def test_seven_zip_gets_the_password_on_its_input_not_in_its_arguments(self):
+        from core.processing import archives
+        archives._extract_tool(self.tmp / "a.7z", self.out, "s3cret", None, self.fake, None)
+        seen = self.log.read_text(encoding="utf-8")
+        self.assertIn("s3cret", seen)
+        for line in seen.splitlines():
+            args, _, typed = line.partition("|")
+            self.assertNotIn("s3cret", args)
+        self.assertIn("|s3cret", seen)
+
+    def test_an_archive_without_a_password_is_run_without_input(self):
+        from core.processing import archives
+        archives._extract_tool(self.tmp / "a.7z", self.out, "", None, self.fake, None)
+        self.assertNotIn("-p", self.log.read_text(encoding="utf-8"))
