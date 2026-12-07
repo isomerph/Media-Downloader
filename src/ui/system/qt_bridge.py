@@ -225,13 +225,36 @@ class ApiController:
             allowed = lan_addresses() + [socket.gethostname().lower(), "@lan"]    # "@lan": any private IP, so a new address works
         service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
                              allowed_hosts=allowed, pairing=self.pairing)
-        server = ApiServer(service, port, host)
+        tls = None
+        if lan and bool(self.window.settings.get("lan_https", False)):
+            try:
+                tls = self.tls_files()
+            except (RuntimeError, OSError) as exc:
+                return f"Could not set up the encrypted connection: {exc}"
+        server = ApiServer(service, port, host, tls=tls)
         try:
             server.start()
         except OSError as exc:
             return f"Could not start the local API on port {port}: {exc}"
         self.server = server
         return ""
+
+    @staticmethod
+    def tls_files() -> tuple[str, str]:
+        """The certificate and key for encrypted LAN access, made once in the data folder (needs 'cryptography')."""
+        import socket
+
+        from core.base import APP_DATA_DIR
+        from core.net import pairing
+        cert, key = Path(APP_DATA_DIR) / "lan-cert.pem", Path(APP_DATA_DIR) / "lan-key.pem"
+        if not (cert.is_file() and key.is_file()):
+            pairing.make_self_signed_certificate(cert, key, ["localhost", "127.0.0.1", socket.gethostname().lower(),
+                                                             *pairing.lan_addresses()])
+        return str(cert), str(key)
+
+    @property
+    def secure(self) -> bool:
+        return bool(self.server and self.server.tls)
 
     def stop(self) -> None:
         if self.server:

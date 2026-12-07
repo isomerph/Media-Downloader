@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -656,10 +657,19 @@ class _Server(ThreadingHTTPServer):
         finally:
             self._slots.release()
 
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if isinstance(error, (ssl.SSLError, ConnectionError, TimeoutError)):      # a failed handshake or a dropped client
+            LOG.debug("API connection from %s ended: %s", client_address[0], error)
+            return
+        super().handle_error(request, client_address)
+
 
 class ApiServer:
-    def __init__(self, service: ApiService, port: int = DEFAULT_PORT, host: str = "127.0.0.1"):
-        self.service, self.port, self.host = service, port, host
+    def __init__(self, service: ApiService, port: int = DEFAULT_PORT, host: str = "127.0.0.1",
+                 tls: tuple[str, str] | None = None):
+        """``tls=(certificate, key)`` serves HTTPS (TLS 1.2 or newer) instead of HTTP."""
+        self.service, self.port, self.host, self.tls = service, port, host, tls
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -673,10 +683,21 @@ class ApiServer:
             return self.port
         handler = type("Handler", (_Handler,), {"service": self.service})
         self._httpd = _Server((self.host, self.port), handler)
+        if self.tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            try:
+                context.load_cert_chain(self.tls[0], self.tls[1])
+            except (OSError, ssl.SSLError):
+                self._httpd.server_close()
+                self._httpd = None
+                raise
+            # the handshake runs in the connection's own thread (under the handler timeout), not in the accept loop
+            self._httpd.socket = context.wrap_socket(self._httpd.socket, server_side=True, do_handshake_on_connect=False)
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="mdu-api", daemon=True)
         self._thread.start()
-        LOG.info("API listening on %s:%s", self.host, self.port)
+        LOG.info("API listening on %s:%s%s", self.host, self.port, " (HTTPS)" if self.tls else "")
         return self.port
 
     def stop(self) -> None:
@@ -1623,6 +1644,10 @@ def serve_main(argv: list) -> int:
                          "comma separated; * accepts any)")
     ap.add_argument("--download-dir", default=os.environ.get("MDU_DOWNLOAD_DIR", ""),
                     help="default save folder for added links (env MDU_DOWNLOAD_DIR)")
+    ap.add_argument("--tls-cert", default=os.environ.get("MDU_TLS_CERT", ""), help="PEM certificate: serve HTTPS")
+    ap.add_argument("--tls-key", default=os.environ.get("MDU_TLS_KEY", ""), help="PEM private key for --tls-cert")
+    ap.add_argument("--tls-self-signed", action="store_true",
+                    help="serve HTTPS with a self-signed certificate kept in the data folder (needs 'cryptography')")
     ap.add_argument("--no-restore", action="store_true", default=bool(os.environ.get("MDU_NO_RESTORE")),
                     help="start with an empty queue instead of resuming the one saved by the last run "
                          "(env MDU_NO_RESTORE)")
@@ -1664,18 +1689,39 @@ def serve_main(argv: list) -> int:
             return [{k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")} for e in rows]
 
     token = token or load_or_create_token(default_token_path())
+    tls = None
+    if args.tls_cert or args.tls_key or args.tls_self_signed:
+        from core.net import pairing
+        try:
+            if args.tls_self_signed and not (args.tls_cert and args.tls_key):
+                folder = default_token_path().parent
+                args.tls_cert, args.tls_key = str(folder / "server-cert.pem"), str(folder / "server-key.pem")
+                if not (os.path.isfile(args.tls_cert) and os.path.isfile(args.tls_key)):
+                    pairing.make_self_signed_certificate(args.tls_cert, args.tls_key,
+                                                         ["localhost", "127.0.0.1", args.host, *pairing.lan_addresses()])
+            if not (args.tls_cert and args.tls_key):
+                raise RuntimeError("--tls-cert and --tls-key go together")
+            tls = (args.tls_cert, args.tls_key)
+            fingerprint = pairing.certificate_fingerprint(args.tls_cert)
+        except (RuntimeError, OSError, ValueError) as exc:
+            print(f"mdu: cannot set up HTTPS: {exc}", file=sys.stderr)
+            core.shutdown()
+            return 1
     server = ApiServer(ApiService(Backend(), token, invoke=core.scheduler.call, allowed_hosts=allowed_hosts),
-                       args.port, args.host)
+                       args.port, args.host, tls=tls)
     try:
         port = server.start()
-    except OSError as exc:
+    except (OSError, ssl.SSLError) as exc:
         print(f"mdu: cannot listen on {args.host}:{args.port}: {exc}", file=sys.stderr)
         core.shutdown()
         return 1
-    print(f"mdu: API and web console on http://{args.host}:{port}/  token file: {default_token_path()}", file=sys.stderr)
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print("mdu: listening beyond this computer over plain HTTP. Put it behind HTTPS (a reverse proxy) "
-              "before exposing it to the internet.", file=sys.stderr)
+    scheme = "https" if tls else "http"
+    print(f"mdu: API and web console on {scheme}://{args.host}:{port}/  token file: {default_token_path()}", file=sys.stderr)
+    if tls:
+        print(f"mdu: certificate SHA-256 {fingerprint} (compare it with what the browser shows)", file=sys.stderr)
+    elif args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("mdu: listening beyond this computer over plain HTTP. Use --tls-self-signed (or --tls-cert and "
+              "--tls-key), or put it behind HTTPS, before using it on a shared network.", file=sys.stderr)
     stop = threading.Event()
 
     def request_stop(*_args):

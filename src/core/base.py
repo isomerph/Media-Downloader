@@ -2040,6 +2040,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     hotkey = _str_field(raw, base, "global_hotkey", "", allow_empty=True).strip()
     validated["global_hotkey"] = hotkey if _valid_hotkey(hotkey) else ""      # "" = off; e.g. "Ctrl+Alt+D"
     validated["lan_enabled"] = _bool_field(raw, base, "lan_enabled", False)   # let paired phones reach the app (off)
+    validated["lan_https"] = _bool_field(raw, base, "lan_https", False)       # encrypt that access (self-signed certificate)
     validated["api_port"] = _int_field(raw, base, "api_port", 8765, min_val=1024, max_val=65535)
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the

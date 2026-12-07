@@ -58,9 +58,11 @@ class PairDialog(QDialog):
     """``set_lan(bool)`` switches network access on or off and returns an error text or ``""``."""
 
     def __init__(self, book: pairing.PairingBook, port: int, lan_on: bool, set_lan: Callable[[bool], str],
-                 parent: QWidget | None = None, addresses: list[str] | None = None):
+                 parent: QWidget | None = None, addresses: list[str] | None = None, https_on: bool = False,
+                 set_https: Callable[[bool], str] | None = None, fingerprint: Callable[[], str] | None = None):
         super().__init__(parent)
         self.book, self.port, self._set_lan = book, port, set_lan
+        self._set_https, self._fingerprint, self.https_on = set_https, fingerprint, https_on
         self.addresses = pairing.lan_addresses() if addresses is None else addresses
         self.url = ""
         self.setWindowTitle(tr("Send from phone", "MainWindow"))
@@ -73,6 +75,11 @@ class PairDialog(QDialog):
         self.lan_check.setChecked(lan_on)
         self.lan_check.toggled.connect(self._lan_toggled)
         col.addWidget(self.lan_check)
+        self.https_check = QCheckBox(tr("Encrypt the connection (HTTPS)", "MainWindow"))
+        self.https_check.setChecked(https_on)
+        self.https_check.setVisible(set_https is not None)
+        self.https_check.toggled.connect(self._https_toggled)
+        col.addWidget(self.https_check)
         self.note = QLabel()
         self.note.setWordWrap(True)
         self.note.setProperty("role", "caption")
@@ -106,7 +113,26 @@ class PairDialog(QDialog):
             self.note.setText(tr("No network address was found. Connect to Wi-Fi or a cable and reopen this window.", "MainWindow"))
         else:
             n = self.book.count()
-            self.note.setText(tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.", "MainWindow").format(n=n, days=pairing.PAIRING_DAYS))
+            if self.https_on:
+                text = tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is encrypted with a certificate made on this computer: the phone's browser will warn once; compare its fingerprint with {fp}.", "MainWindow")
+                fp = self._fingerprint() if self._fingerprint else ""
+                self.note.setText(text.format(n=n, days=pairing.PAIRING_DAYS, fp=fp or "?"))
+            else:
+                self.note.setText(tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.", "MainWindow").format(n=n, days=pairing.PAIRING_DAYS))
+
+    def _https_toggled(self, on: bool) -> None:
+        error = self._set_https(on) if self._set_https else ""
+        if error:
+            blocker = self.https_check.blockSignals(True)
+            self.https_check.setChecked(not on)
+            self.https_check.blockSignals(blocker)
+            self.note.setText(error)
+            return
+        self.https_on = on
+        self.qr.set_matrix(None)                     # an earlier code points at the old scheme
+        self.url_label.setText("")
+        self.url = ""
+        self._sync()
 
     def _lan_toggled(self, on: bool) -> None:
         error = self._set_lan(on)
@@ -124,7 +150,7 @@ class PairDialog(QDialog):
 
     def new_code(self) -> str:
         token = self.book.create()
-        self.url = pairing.pairing_url(self.addresses[0], self.port, token) if self.addresses else ""
+        self.url = pairing.pairing_url(self.addresses[0], self.port, token, secure=self.https_on) if self.addresses else ""
         matrix = pairing.qr_matrix(self.url) if self.url else None
         self.qr.set_matrix(matrix, tr("Opens the phone page for this computer", "MainWindow"))
         if matrix is None and self.url:

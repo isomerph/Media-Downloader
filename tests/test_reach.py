@@ -18,6 +18,7 @@ import _testkit
 _testkit.install_quiet_qt_handler()
 
 import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -342,3 +343,86 @@ class ControllerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+try:
+    import cryptography  # noqa: F401
+    HAVE_CRYPTO = True
+except ImportError:
+    HAVE_CRYPTO = False
+
+
+@unittest.skipUnless(HAVE_CRYPTO, "needs the cryptography package")
+class HttpsServerTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cert, self.key = self.tmp / "c.pem", self.tmp / "k.pem"
+        pairing.make_self_signed_certificate(self.cert, self.key, ["localhost", "127.0.0.1", "192.168.1.20"])
+
+    def test_the_certificate_has_a_fingerprint_and_the_key_is_private(self):
+        fp = pairing.certificate_fingerprint(self.cert)
+        self.assertRegex(fp, r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+        if os.name != "nt":
+            self.assertEqual(self.key.stat().st_mode & 0o077, 0)
+
+    def test_the_api_answers_over_tls_and_refuses_plain_http(self):
+        import ssl
+        import urllib.error
+        import urllib.request
+        book = pairing.PairingBook()
+        server = integration.ApiServer(ApiService(FakeBackend(), TOKEN, pairing=book), 0, tls=(str(self.cert), str(self.key)))
+        port = server.start()
+        self.addCleanup(server.stop)
+        context = ssl.create_default_context(cafile=str(self.cert))           # pinned: only this certificate is trusted
+        request = urllib.request.Request(f"https://127.0.0.1:{port}/v1/history",
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(request, timeout=5, context=context) as response:
+            self.assertEqual(response.status, 200)
+        with self.assertRaises((urllib.error.URLError, ConnectionError, OSError)):
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/history", timeout=5).close()
+        with self.assertRaises(urllib.error.URLError) as untrusted:            # an unknown certificate is not trusted
+            urllib.request.urlopen(request, timeout=5, context=ssl.create_default_context()).close()
+        self.assertIsInstance(untrusted.exception.reason, ssl.SSLError)
+
+    def test_a_bad_certificate_stops_the_server_from_starting(self):
+        import ssl
+        bad = self.tmp / "bad.pem"
+        bad.write_text("not a certificate")
+        server = integration.ApiServer(ApiService(FakeBackend(), TOKEN), 0, tls=(str(bad), str(self.key)))
+        with self.assertRaises((ssl.SSLError, OSError)):
+            server.start()
+        self.assertFalse(server.running)
+
+    def test_pairing_url_scheme(self):
+        self.assertTrue(pairing.pairing_url("h", 1, "t", secure=True).startswith("https://"))
+        self.assertTrue(pairing.pairing_url("h", 1, "t").startswith("http://"))
+
+
+class PairDialogHttpsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_the_https_switch_changes_the_pairing_link_and_reverts_on_error(self):
+        from ui.dialogs.reach_dialogs import PairDialog
+        calls = []
+        dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"],
+                            https_on=False, set_https=lambda on: calls.append(on) or "", fingerprint=lambda: "AB:CD")
+        self.assertTrue(dialog.new_code().startswith("http://"))
+        dialog.https_check.setChecked(True)
+        self.assertEqual(calls, [True])
+        self.assertTrue(dialog.new_code().startswith("https://"))
+        self.assertIn("AB:CD", dialog.note.text())
+        failing = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"],
+                             set_https=lambda on: "no certificate")
+        failing.https_check.setChecked(True)
+        self.assertFalse(failing.https_check.isChecked())
+        self.assertIn("no certificate", failing.note.text())
+
+    def test_without_the_callback_the_switch_is_hidden(self):
+        from ui.dialogs.reach_dialogs import PairDialog
+        dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
+        self.assertTrue(dialog.https_check.isHidden())

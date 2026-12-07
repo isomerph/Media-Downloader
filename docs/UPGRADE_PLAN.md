@@ -110,9 +110,13 @@ user name, error); `load_or_create_token` applies it to an existing token once p
 plan: apply on every load, check the exit code, log a visible warning in Diagnostics when it fails.
 Windows-only behaviour is tested with mocks here; it needs a run on a real Windows machine.
 
-### 9. LAN access over plain HTTP (confirmed, L)
+### 9. LAN access over plain HTTP (confirmed, L) — DONE (opt-in)
 
-The app already says "unencrypted" next to the pairing code. What is left is real encryption. Plan: optional HTTPS with
+Done: `ApiServer(tls=(cert, key))` serves TLS 1.2+ (handshake in the connection's own thread); `serve` takes `--tls-cert`/`--tls-key`
+or `--tls-self-signed` and prints the certificate fingerprint; the phone dialog has an "Encrypt the connection (HTTPS)"
+switch (setting `lan_https`, off by default because the phone's browser warns once about a self-signed certificate), a
+HTTPS pairing link and the fingerprint to compare. Certificates are made with the new `cryptography` dependency
+(ECDSA P-256, key file owner-only). Tests: `HttpsServerTests`, `PairDialogHttpsTests`. Original description: the app already says "unencrypted" next to the pairing code. What is left is real encryption. Plan: optional HTTPS with
 a self-signed certificate created on first use, its fingerprint shown in the pairing dialog and the QR code so the
 phone can pin it. Own PR.
 

@@ -238,12 +238,33 @@ class ServicesMixin:
         save_settings(self.settings)
         return error
 
+    def _set_lan_https(self, enabled: bool) -> str:
+        """Encrypt (or not) the network access. Returns an error text or ''; the setting is kept only if it worked."""
+        from core.base import save_settings
+        previous = bool(self.settings.get("lan_https", False))
+        self.settings["lan_https"] = bool(enabled)
+        port = int(self.settings.get("api_port", 8765) or 8765)
+        error = self._api_controller().apply(self.api_check.isChecked(), port)
+        if error:
+            self.settings["lan_https"] = previous
+            self._api_controller().apply(self.api_check.isChecked(), port)
+        save_settings(self.settings)
+        return error
+
+    def _lan_fingerprint(self) -> str:
+        from core.net import pairing
+        try:
+            return pairing.certificate_fingerprint(self._api_controller().tls_files()[0])
+        except (RuntimeError, OSError, ValueError):
+            return ""
+
     def _open_pairing(self) -> None:
         from ui.dialogs.reach_dialogs import PairDialog
         controller = self._api_controller()
         port = int(self.settings.get("api_port", 8765) or 8765)
         PairDialog(controller.pairing, port, bool(self.settings.get("lan_enabled", False)),
-                   self._set_lan_access, self).exec()
+                   self._set_lan_access, self, https_on=bool(self.settings.get("lan_https", False)),
+                   set_https=self._set_lan_https, fingerprint=self._lan_fingerprint).exec()
 
     def _open_privacy(self) -> None:
         from core.base import APP_DATA_DIR, load_stats

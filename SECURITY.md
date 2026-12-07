@@ -30,8 +30,11 @@ makes them worse), attacks that need an already-compromised machine, and missing
 
 ## How the app protects you (for reviewers)
 
-- The local API and browser-extension host listen on the loopback address only and require a pairing token.
+- The local API and browser-extension host listen on the loopback address only and require a pairing token. Network
+  access for phones is off by default; when switched on it is plain HTTP unless "Encrypt the connection (HTTPS)" is
+  on (a certificate made on this computer; compare its fingerprint on the phone).
 - Saved passwords use Windows DPAPI on Windows. On macOS and Linux they are base64 in an owner-only file, so treat
   that file as sensitive.
-- Downloads from the internet are not run. Archive extraction rejects paths that escape the target folder and links.
+- Downloads from the internet are not run. Archive extraction rejects paths that escape the target folder and links, and stops at the free-space limit.
+  7-Zip passwords are typed to the program, not passed on its command line; `unrar` still takes `-p<password>`.
 - Release builds are produced by GitHub Actions from the tagged source; check the `SHA256SUMS` file on each release.

@@ -41,6 +41,11 @@ loosely: practical releases use date-based versions in the pattern
   Windows permissions are checked and applied to an existing token.
 - The headless server (`serve`) resumes the queue of its last run and saves it every 30 seconds; `--no-restore` starts empty.
 
+- Network access for phones can be encrypted: a switch in the phone dialog (and `serve --tls-self-signed`, `--tls-cert`,
+  `--tls-key`) serves HTTPS with a certificate made on this computer; the fingerprint is shown to compare.
+- Downloads that a public server redirects are checked against the address the connection really reaches.
+- 7-Zip archive passwords are no longer passed on the command line.
+
 ### Code layout and lint
 - `src/core/` and `src/ui/` are sorted into subpackages (`core.net`, `core.downloads`, `core.processing`, `core.system`,
   `core.history`, `core.theme`; `ui.window`, `ui.dialogs`, `ui.pages`, `ui.queue_view`, `ui.toolkit`, `ui.system`).
