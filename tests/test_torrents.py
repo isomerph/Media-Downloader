@@ -1433,7 +1433,7 @@ class MainWindowWiringTests(unittest.TestCase):
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True), main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True), main_patch("backup_config", return_value=None),
-            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch("core.downloads.torrent.hub", return_value=cls.hub),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]

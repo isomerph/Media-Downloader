@@ -402,7 +402,7 @@ class SecondRoundTests(unittest.TestCase):
         self.assertFalse(__import__("core.net.ftp", fromlist=["x"]).is_ftp_url("http://[::1/x"))
 
     def test_q1_a_running_direct_downloads_part_file_is_not_an_orphan(self):
-        from core.downloads.queue_manager import QueueManager
+        from core.downloads.partial_files import PartialFiles
 
         class Fake:
             pass
@@ -415,7 +415,7 @@ class SecondRoundTests(unittest.TestCase):
             fake = Fake()
             fake.queue_items = {"1": {"status": "Downloading", "url": "http://h/movie.mp4", "title": "movie.mp4",
                                       "folder": str(folder), "file_path": None, "options": {"_job_kind": "direct"}}}
-            names = [p.name for p in QueueManager.find_orphaned_partials(fake, str(folder))]
+            names = [p.name for p in PartialFiles(fake).find_orphaned_partials(str(folder))]
             self.assertEqual(names, ["stranger.zip.part"])
 
     def test_lg1_saved_logins_file_is_owner_only_from_the_start(self):

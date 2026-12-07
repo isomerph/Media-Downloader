@@ -86,7 +86,7 @@ class SaveStateTests(unittest.TestCase):
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.downloads.queue_manager.save_queue_state", return_value=saved),
+            patch("core.downloads.state_store.save_queue_state", return_value=saved),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
         ]
         for p in patchers:
@@ -103,9 +103,9 @@ class SaveStateTests(unittest.TestCase):
         from core.base import SynchronousScheduler
         from core.downloads.queue_manager import QueueManager
         m = QueueManager(scheduler=SynchronousScheduler())
-        with patch("core.downloads.queue_manager.save_queue_state", return_value=False):
+        with patch("core.downloads.state_store.save_queue_state", return_value=False):
             self.assertFalse(m.save_state())
-        with patch("core.downloads.queue_manager.save_queue_state", return_value=True):
+        with patch("core.downloads.state_store.save_queue_state", return_value=True):
             self.assertTrue(m.save_state())
 
 

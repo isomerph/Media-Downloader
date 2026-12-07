@@ -370,7 +370,7 @@ class WindowEntryTests(unittest.TestCase):
             main_patch("load_settings", return_value={}),
             main_patch("save_settings", return_value=True),
             main_patch("backup_config", return_value=None),
-            patch("core.downloads.queue_manager.save_queue_state", return_value=True),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
             patch("ui.window.main_update.run_in_background", lambda *a, **k: None),
             patch("ui.window.main_services.run_in_background", lambda *a, **k: None),

@@ -37,16 +37,15 @@ from core.base import (
     SynchronousScheduler,
     _history_safe_options,
     _scrub_download_settings,
-    clear_queue_state,
     load_queue_settings,
-    load_queue_state,
     normalize_queue_name,
     normalize_queue_settings,
     save_queue_settings,
-    save_queue_state,
     tr,
 )
+from core.downloads.partial_files import PartialFiles
 from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker, heavy_pool, run_in_background
+from core.downloads.state_store import StateStore
 from core.utils import DIRECT, categorize_error, classify_url, direct_filename, sanitize_filename
 
 # ============================================================================
@@ -295,6 +294,8 @@ class QueueManager :
 
     def __init__(self, scheduler: Scheduler | None = None):
         super().__init__()
+        self._partials = PartialFiles(self)
+        self._state = StateStore(self)
         self.scheduler: Scheduler = scheduler or SynchronousScheduler()
 
         # Public events (previously Qt Signals).
@@ -1388,21 +1389,7 @@ class QueueManager :
             return None
 
     def _history_snapshot(self) -> list:
-        """History for the duplicate check, reloaded at most every ``history_cache_seconds``:
-        adding a thousand links must not read the database a thousand times."""
-        provider = self.history_provider
-        if provider is None:
-            return []
-        now = time.monotonic()
-        cached = self._history_cache
-        if cached is not None and cached[0] is provider and now - cached[1] < self.history_cache_seconds:
-            return cached[2]
-        try:
-            history = list(provider())
-        except Exception:  # noqa: BLE001
-            history = []
-        self._history_cache = (provider, now, history)
-        return history
+        return self._state._history_snapshot()
 
     def _duplicate_reason(self, url: str, folder: str | None, options: dict) -> str:
         from core.downloads import guards
@@ -3153,321 +3140,19 @@ class QueueManager :
         self._try_start_next()
 
     def cleanup_partial_files(self, item_id: str) -> None:
-        """Public entry point for the queue-widget's "Clean Up Partial
-        Files" action. Safe to call on any item; the underlying helper
-        is a no-op when there's no anchor to work from."""
-        item = self.queue_items.get(item_id)
-        if item is None:
-            return
-        self._clear_partial_download_files(item)
+        self._partials.cleanup_partial_files(item_id)
 
     def find_orphaned_partials(self, folder: str) -> list:
-        """Item 12: find .part / .ytdl / .aria2 files in `folder` that
-        don't belong to any queue item.
-
-        Ownership is determined the same way
-        _clear_partial_download_files determines it, just in bulk:
-        each item contributes its recorded file_path (with partial
-        suffixes attached) and its title-anchored outtmpl matches.
-        Any partial file on disk that no item claims is considered
-        orphaned.
-
-        Safety: if an item's outtmpl has no %(title)s anchor and no
-        file_path is recorded, that item contributes nothing to the
-        owned set - which means files that would have belonged to it
-        are never flagged as orphaned. That's the right failure mode:
-        leaving a stray .part behind is recoverable, but deleting a
-        live download's partial is not.
-
-        Returns a sorted list of Path objects. Non-recursive: only
-        scans the immediate folder, matching the safety scope of
-        _clear_partial_download_files (which never touches anything
-        outside the item's own folder either)."""
-        folder_path = Path(folder).resolve()
-        if not folder_path.is_dir():
-            return []
-
-        owned: set = set()
-
-        for item in self.queue_items.values():
-            # Path-based ownership: file_path + partial suffixes.
-            fp = item.get("file_path")
-            if fp:
-                try:
-                    fp_resolved = Path(fp).resolve()
-                except OSError:
-                    fp_resolved = None
-                if fp_resolved is not None:
-                    for suffix in (".part", ".ytdl", ".aria2"):
-                        owned.add(str(fp_resolved) + suffix)
-                    try:
-                        for match in fp_resolved.parent.glob(
-                            glob.escape(fp_resolved.name) + ".part-Frag*",
-                        ):
-                            try:
-                                owned.add(str(match.resolve()))
-                            except OSError:
-                                pass
-                    except (OSError, ValueError):
-                        pass
-
-            # A direct download writes "<name>.part" before it has any recorded file_path; while it is still
-            # active, that file is not an orphan, whatever number was added to the name.
-            if (item.get("options") or {}).get("_job_kind") == "direct" and item.get("status") not in (
-                    "Done", "Failed", "Canceled"):
-                name = str((item.get("options") or {}).get("direct_filename") or item.get("title") or "")
-                stem = Path(name).stem
-                where = Path(item.get("folder") or folder_path)
-                if stem:
-                    try:
-                        for match in where.glob(glob.escape(stem) + "*.part"):
-                            owned.add(str(match.resolve()))
-                    except (OSError, ValueError):
-                        pass
-            # Outtmpl-based ownership: expand the pattern, match siblings.
-            outtmpl = (item.get("options") or {}).get("outtmpl")
-            if isinstance(outtmpl, dict):
-                outtmpl = outtmpl.get("default")
-            if not isinstance(outtmpl, str) or "%(title)s" not in outtmpl:
-                continue
-            try:
-                safe_title = yt_dlp.utils.sanitize_filename(
-                    item.get("title") or "untitled", restricted=False,
-                )
-            except Exception:
-                safe_title = sanitize_filename(item.get("title") or "untitled")
-
-            wildcard = "__YTDLP_GLOB_WILDCARD__"
-            pattern = outtmpl.replace("%(title)s", safe_title)
-            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
-            pattern = glob.escape(pattern).replace(wildcard, "*")
-
-            pattern_path = Path(pattern)
-            if pattern_path.is_absolute():
-                search_root = pattern_path.parent
-                base_pattern = pattern_path.name
-            else:
-                item_folder = item.get("folder")
-                search_root = Path(item_folder) if item_folder else folder_path
-                base_pattern = pattern_path.name
-
-            # Refuse a pattern that's nothing but wildcards - the same
-            # belt-and-braces guard _clear_partial_download_files uses.
-            if not re.search(r"[A-Za-z0-9]", base_pattern):
-                continue
-
-            for suffix in (
-                ".part", ".part.*", ".ytdl", ".aria2",
-                ".part-Frag*", ".part-Frag*.ytdl",
-            ):
-                try:
-                    for match in search_root.glob(base_pattern + suffix):
-                        try:
-                            owned.add(str(match.resolve()))
-                        except OSError:
-                            pass
-                except (OSError, ValueError):
-                    continue
-
-        # Scan the target folder for partials.
-        candidates: set = set()
-        for suffix in ("*.part", "*.ytdl", "*.aria2", "*.part-Frag*"):
-            try:
-                candidates.update(folder_path.glob(suffix))
-            except (OSError, ValueError):
-                continue
-
-        orphaned = []
-        for candidate in candidates:
-            try:
-                resolved = candidate.resolve()
-            except OSError:
-                continue
-            if not resolved.is_file():
-                continue
-            if str(resolved) in owned:
-                continue
-            orphaned.append(resolved)
-        return sorted(orphaned)
+        return self._partials.find_orphaned_partials(folder)
 
     def delete_orphaned_partials(self, paths: list) -> tuple:
-        """Item 12: delete the given orphaned partial files. Returns
-        (deleted_count, error_messages). Errors are non-fatal - one
-        locked file shouldn't stop the rest of the sweep."""
-        deleted = 0
-        errors: list = []
-        for p in paths:
-            try:
-                if p.is_file():
-                    p.unlink()
-                    deleted += 1
-            except OSError as e:
-                errors.append(f"{p}: {e}")
-        return deleted, errors
+        return self._partials.delete_orphaned_partials(paths)
 
     def _clear_partial_download_files(self, item: dict) -> None:
-        """Remove this item's leftover partial files from disk.
-
-        Called before re-starting an item so a fresh download doesn't
-        silently resume a corrupted .part that was left by the previous
-        attempt. Getting this wrong is worse than doing nothing, so the
-        function is deliberately conservative:
-
-          * It prefers the item's own recorded output path
-            (item["file_path"], set by _on_file_ready /
-            _on_postprocessor) whenever it's present. That's the exact
-            filename yt-dlp reported, so no template expansion or
-            wildcard inference is needed to identify it.
-
-          * It only falls back to expanding the output template when
-            the template contains %(title)s. That field is what anchors
-            the pattern to *this* item; without it, every other yt-dlp
-            field in the template becomes a wildcard and the resulting
-            pattern can match any file in the folder. The old
-            implementation did exactly that and would happily delete
-            every ".part" file in the directory when asked to restart
-            an item whose template was, say, "%(id)s.%(ext)s".
-
-          * Even with an anchor, it refuses to proceed if the derived
-            pattern contains no literal alphanumeric character. A
-            pattern like "*.*" or "*" is a signal that the anchor was
-            lost somewhere upstream - deleting on it would be
-            collateral damage with extra steps.
-
-          * Every candidate is resolved and checked to lie inside the
-            item's own folder (or the pattern's own parent, when the
-            template was absolute) before being unlinked, and only
-            regular files are removed. A template like
-            "../../%(title)s.%(ext)s" therefore can't reach outside
-            where it should.
-
-        A skipped cleanup is logged but not treated as an error: a
-        stale .part on disk is annoying, but deleting a stranger's
-        partial download because we guessed at a filename is not
-        recoverable."""
-        options = item.get("options") or {}
-        output_template = options.get("outtmpl")
-        if isinstance(output_template, dict):
-            output_template = output_template.get("default")
-
-        # Prefer the exact path yt-dlp reported. When present this is
-        # all we need, and it's the common case for anything that got
-        # far enough along to have a file_path set.
-        known_path = item.get("file_path")
-        base_pattern: str | None = None
-        folder_path: Path | None = None
-
-        if isinstance(known_path, str) and known_path:
-            known = Path(known_path)
-            base_pattern = known.name
-            folder_path = known.parent
-
-        if base_pattern is None:
-            if not isinstance(output_template, str) or "%(title)s" not in output_template:
-                # No usable anchor: nothing tells us which files on
-                # disk belong to this item. Leave them alone.
-                self.log.emit(
-                    "Not removing leftover partial files for "
-                    f"{item.get('title', 'item')!r}: no recorded output path, "
-                    "and its filename template has no %(title)s field to "
-                    "anchor a safe pattern on."
-                )
-                return
-
-            try:
-                safe_title = yt_dlp.utils.sanitize_filename(
-                    item.get("title") or "untitled", restricted=False,
-                )
-            except Exception:
-                safe_title = sanitize_filename(item.get("title") or "untitled")
-
-            wildcard = "__YTDLP_GLOB_WILDCARD__"
-            pattern = output_template.replace("%(title)s", safe_title)
-            pattern = re.sub(r"%\([^)]+\)(?:0?\d+)?[a-zA-Z]", wildcard, pattern)
-            pattern = glob.escape(pattern).replace(wildcard, "*")
-
-            pattern_path = Path(pattern)
-            base_pattern = pattern_path.name
-            if pattern_path.is_absolute():
-                folder_path = pattern_path.parent
-            else:
-                folder = item.get("folder")
-                folder_path = Path(folder) if isinstance(folder, str) and folder else Path.cwd()
-
-        # Refuse a pattern that's nothing but wildcards and punctuation.
-        # This is the belt to the %(title)s brace above: if a future
-        # edit lets an unanchored pattern through, this is the last
-        # line of defence before it becomes a `*.*` delete.
-        if not re.search(r"[A-Za-z0-9]", base_pattern or ""):
-            self.log.emit(
-                "Not removing leftover partial files for "
-                f"{item.get('title', 'item')!r}: derived pattern "
-                f"{base_pattern!r} has no literal characters and would "
-                "match every file in the folder."
-            )
-            return
-
-        if folder_path is None:
-            # Shouldn't happen given the branches above, but keep the
-            # contract honest rather than crashing.
-            return
-
-        partial_suffixes = (
-            ".part", ".part.*", ".ytdl", ".aria2", ".part-Frag*", ".part-Frag*.ytdl",
-        )
-        roots = [base_pattern]
-        # yt-dlp names partials "<final>.<ext>.part" and similar, so a
-        # ".*"-suffixed template pattern also needs the bare form
-        # ("<title>.part" without an extension) tried.
-        if base_pattern.endswith(".*"):
-            roots.append(base_pattern[:-2])
-
-        candidates: set[Path] = set()
-        for root in roots:
-            for suffix in partial_suffixes:
-                try:
-                    candidates.update(folder_path.glob(root + suffix))
-                except (OSError, ValueError):
-                    continue
-
-        try:
-            scope_resolved = folder_path.resolve()
-        except OSError:
-            return
-
-        for candidate in candidates:
-            try:
-                resolved = candidate.resolve()
-            except OSError:
-                continue
-            # Scope guard: never touch anything that resolves outside
-            # the item's own folder. Path.resolve() collapses symlinks,
-            # so a candidate that points elsewhere is skipped rather
-            # than followed. `resolved == scope_resolved` is rejected
-            # too - we delete files, not the folder itself.
-            if resolved == scope_resolved or scope_resolved not in resolved.parents:
-                continue
-            try:
-                if resolved.is_file():
-                    resolved.unlink()
-            except OSError as error:
-                self.log.emit(f"Could not remove partial file {resolved}: {error}")
+        self._partials._clear_partial_download_files(item)
 
     def delete_downloaded_file(self, item_id: str) -> bool:
-        item = self.queue_items.get(item_id)
-        if not item or item["status"] != "Done" or not item.get("file_path"):
-            return False
-        path = Path(item["file_path"])
-        try:
-            path.unlink()
-        except OSError as error:
-            self.log.emit(f"Could not delete {path}: {error}")
-            return False
-        item["file_path"] = None
-        item["file_size_bytes"] = 0
-        self.item_changed.emit(item_id)
-        self.log.emit(f"Deleted downloaded file: {path}")
-        return True
+        return self._partials.delete_downloaded_file(item_id)
 
     def remove_item(self, item_id: str, keep_partials: bool = False) -> dict | None:
         """Removes the item and returns a snapshot dict (for undo), or
@@ -3962,206 +3647,22 @@ class QueueManager :
     # ==================================================================
 
     def save_state(self) -> bool:
-        """Write the queue file; False when it could not be written."""
-        return bool(save_queue_state(self.queue_items, list(self.pending_ids)))
+        return self._state.save_state()
 
     @staticmethod
     def load_saved_state() -> dict | None:
-        return load_queue_state()
+        return StateStore.load_saved_state()
 
     @staticmethod
     def clear_saved_state() -> None:
-        clear_queue_state()
+        StateStore.clear_saved_state()
 
     @staticmethod
     def _restore_option_types(options: dict) -> dict:
-        """M12: yt-dlp options that are sets get serialized to JSON as
-        lists by persistence._json_safe_options. This rebuilds them on
-        restore so yt-dlp's set-membership checks (sponsorblock
-        removal, etc.) still work.
-
-        Covered fields: sponsorblock_remove, sponsorblock_mark,
-        sponsorblock_categories, and the "categories" field inside
-        SponsorBlock postprocessor dicts. A future set-valued option
-        needs adding here."""
-        for key in ("sponsorblock_remove", "sponsorblock_mark", "sponsorblock_categories"):
-            value = options.get(key)
-            if isinstance(value, list):
-                options[key] = set(value)
-        pps = options.get("postprocessors")
-        if isinstance(pps, list):
-            for pp in pps:
-                if isinstance(pp, dict):
-                    value = pp.get("categories")
-                    if isinstance(value, list):
-                        pp["categories"] = set(value)
-        return options
+        return StateStore._restore_option_types(options)
 
     def restore_state(self, state: dict, on_item_restored=None) -> tuple[int, int]:
-        """Re-enqueues items from a saved state dict (see
-        persistence.save_queue_state's shape), preserving order and
-        priority. Returns ``(restored_count, skipped_private_count)``.
-
-        R7: private items are no longer written to the state file at
-        all (persistence.save_queue_state drops them and records the
-        count in state["skipped_private"]). But a state file written by
-        an older version - the H7-era code that wrote redacted
-        placeholders, or a hand-edited file - can still contain entries
-        with the private flag set or with an empty URL. Both are
-        skipped here:
-
-          * a redacted placeholder has no URL to restore, so enqueue()
-            would produce a broken empty-URL download that failed
-            immediately and wrote a *public* "Failed" row to history;
-          * a non-redacted private entry would restore as a *public*
-            download, defeating the point of private mode.
-
-        The returned skipped count is the total the user should be told
-        about: it starts from state["skipped_private"] (what
-        persistence already dropped at save or migration time) and adds
-        anything this loop itself skips.
-        """
-        items = state.get("items", {})
-        saved_order = state.get("pending_ids", [])
-        ordered_ids = [i for i in saved_order if i in items] + [i for i in items if i not in saved_order]
-
-        # R7: pick up the count persistence already computed. Guard
-        # against a hand-built state dict that omits the key or puts
-        # something non-integer there.
-        raw_skipped = state.get("skipped_private", 0)
-        skipped = raw_skipped if isinstance(raw_skipped, int) and raw_skipped >= 0 else 0
-
-        restored = 0
-        for item_id in ordered_ids:
-            saved = items[item_id]
-            # R7: this check runs *before* the try/except below because
-            # an empty URL isn't an exception to recover from - it's the
-            # signal that the entry can't be restored and should be
-            # counted, not enqueued.
-            if not isinstance(saved, dict):
-                skipped += 1
-                continue
-            if saved.get("private") or not saved.get("url"):
-                skipped += 1
-                continue
-            try:
-                if saved["status"] in ("Queued", "Paused", "Downloading", "Verifying"):
-                    options = self._restore_option_types(dict(saved["options"]))
-                    # Reverse of persistence._json_safe_options: a saved
-                    # "clip_range" dict is turned back into the same shape
-                    # of download_ranges lambda options_panel.build_media_options
-                    # builds, so a clip-mode item resumed after an app
-                    # restart still downloads just the clip instead of the
-                    # full video.
-                    clip_range = options.pop("clip_range", None)
-                    if isinstance(clip_range, dict) and clip_range:
-                        end_time = clip_range.get("end_time")
-                        span = {
-                            "start_time": clip_range.get("start_time", 0.0),
-                            "end_time": end_time if end_time is not None else float("inf"),
-                        }
-                        options["download_ranges"] = lambda info, ydl, _s=span: [dict(_s)]
-                    # auto_start=False: do NOT dispatch the worker here.
-                    # on_item_restored fires on the *next* line and is what
-                    # splices the current session's proxy/cookies/user-agent
-                    # back into item["options"] (the R2 filter stripped them
-                    # from the state file, so an item restored without this
-                    # callback would run unauthenticated). If we let enqueue
-                    # call _try_start_next now, DownloadWorker.__init__ would
-                    # snapshot dict(options) *before* those credentials are
-                    # present and the worker would never see them. Deferring
-                    # the actual start to a single _try_start_next after the
-                    # loop guarantees every item has its session options in
-                    # place before any worker is created.
-                    # Reclaim the title reservation the original session
-                    # held. The reservation is not re-computed by
-                    # enqueue(): enqueue only records the reserved_*
-                    # fields onto the item, it does not populate
-                    # _reserved_titles. Without this, a same-title
-                    # enqueue during the restored item's first run
-                    # could pick the same path (see _duplicate_action
-                    # and title_is_reserved).
-                    saved_reserved_folder = saved.get("reserved_folder")
-                    saved_reserved_title = saved.get("reserved_title")
-                    new_id = self.enqueue(
-                        saved["url"], options, saved.get("title", saved["url"]),
-                        saved.get("folder"), group_id=saved.get("group_id"),
-                        group_title=saved.get("group_title") or None,
-                        priority=saved.get("priority"), video_id=saved.get("video_id"),
-                        download_settings=saved.get("download_settings"),
-                        retry_policy=saved.get("retry_policy"),
-                        reserved_folder=saved_reserved_folder,
-                        reserved_title=saved_reserved_title,
-                        estimated_size_bytes=saved.get("estimated_size_bytes"),
-                        queue=saved.get("queue"),
-                        auto_start=False,
-                    )
-                    if saved_reserved_folder and saved_reserved_title:
-                        self.add_reservation(saved_reserved_folder, saved_reserved_title)
-                    if on_item_restored is not None:
-                        on_item_restored(new_id)
-                    # Preserve a saved "Paused" status. enqueue() always
-                    # creates the item as "Queued" and appends to
-                    # pending_ids, so a Paused item would silently become
-                    # eligible to auto-start on the next scheduler tick -
-                    # surprising for a user who paused it deliberately
-                    # before closing the app. Pull it back out of the
-                    # pending queue and restore "Paused"; the user must
-                    # click Resume to restart it.
-                    if saved["status"] == "Paused":
-                        item = self.queue_items.get(new_id)
-                        if item is not None:
-                            try:
-                                self.pending_ids.remove(new_id)
-                            except ValueError:
-                                pass
-                            item["status"] = "Paused"
-                            item.pop("_status_text_override", None)
-                            self.item_changed.emit(new_id)
-                    elif saved["status"] == "Verifying":
-                        # M12: a Verifying item was interrupted after its
-                        # bytes landed. Restore it as Queued so it
-                        # re-enters the normal pipeline; yt-dlp sees the
-                        # output file already on disk and skips straight
-                        # to verification.
-                        item = self.queue_items.get(new_id)
-                        if item is not None:
-                            item["status"] = "Queued"
-                            item.pop("_status_text_override", None)
-                            self.item_changed.emit(new_id)
-                    restored += 1
-            except (KeyError, TypeError) as e:
-                # persistence.load_queue_state() already normalizes every
-                # entry before this runs, so this should be unreachable in
-                # practice - but restore_state can also be called directly
-                # (tests, or a future caller) with a hand-built dict, and
-                # one malformed entry shouldn't take the rest of a restore
-                # down with it the way an uncaught KeyError would.
-                self.log.emit(f"Skipped a queue-state entry that couldn't be restored: {e}")
-                continue
-
-        # Kick the scheduler exactly once, after every restored item has
-        # had its session options spliced in. Deferring all starts to
-        # this single call closes the ordering window: by the time
-        # _start_worker runs for any item, item["options"] already
-        # contains the current session's proxy/cookies/user-agent. It
-        # also avoids firing _try_start_next N times for a batch of N
-        # restored items.
-        #
-        # Paused items were just pulled out of pending_ids above, so they
-        # remain Paused and are not affected by this call.
-        if restored:
-            self._try_start_next()
-
-        if skipped:
-            # Plain-text log line to match the other log.emit() calls in
-            # this file (the tr() calls are reserved for the user-facing
-            # notification signals main.py wires up to dialogs).
-            self.log.emit(
-                f"{skipped} private download(s) were not restored "
-                "(private items aren't saved to disk)."
-            )
-        return restored, skipped
+        return self._state.restore_state(state, on_item_restored)
 
 # ============================================================================
 # headless - job building and a Qt-free runner (no widgets, no event loop)
