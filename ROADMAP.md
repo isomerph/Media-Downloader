@@ -5,6 +5,8 @@ site coverage, rules, subscriptions, media tools and verification.
 Effort: S = days · M = 1-2 weeks · L = several weeks · XL = a month or more.
 Status: ✅ done · 🟡 partly done · ⬜ not started.
 
+Next steps are planned in [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md) (features) and [docs/UX_PLAN.md](docs/UX_PLAN.md) (interface); fixes and maintainability are in [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md).
+
 ## Overall progress
 
 | Phase | Items | Status |
