@@ -1,14 +1,10 @@
 {
     "python.analysis.extraPaths": [
         "./src",
-        "./src/core",
-        "./src/ui",
         "./tests"
     ],
     "python.autoComplete.extraPaths": [
         "./src",
-        "./src/core",
-        "./src/ui",
         "./tests"
     ],
     "python.defaultInterpreterPath": "${workspaceFolder}/.venv",

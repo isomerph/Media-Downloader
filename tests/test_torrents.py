@@ -754,7 +754,10 @@ class EngineTests(unittest.TestCase):
         leech = self.engine("leech", incomplete_path=str(incomplete))
         final = self.tmp / "final"
         ident = leech.add(str(self.torrent), str(final))
-        self.assertEqual(leech._meta[ident]["incomplete"], str(incomplete.resolve()))
+        # The same folder can be spelled two ways (Windows short names RUNNER~1 / runneradmin, macOS /var and
+        # /private/var), so compare the folders themselves, not the text.
+        self.assertTrue(incomplete.is_dir())
+        self.assertTrue(os.path.samefile(leech._meta[ident]["incomplete"], incomplete))
         leech.add_peer(ident, "127.0.0.1", seed.global_status()["listen_port"])
         wait_for([leech, seed], ident, {"Seeding", "Completed"}, engine=leech)
         deadline = time.time() + 15

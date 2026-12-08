@@ -5,11 +5,19 @@ How to run the tests, what the automated checks do, and where things live. Contr
 ## 🧪 Testing
 
 ```bash
-uv run python -m unittest discover -s tests -v      # the whole suite
+uv sync
+uv run python tests/run_suite.py        # the whole suite, one process per test file (what CI runs)
+uv run python -m pytest tests/test_reach.py -q   # one file, run from the repo root with src on the path
 uvx ruff check src tests
+uv run python -m mypy                   # run from the repo root
 ```
 
-Install the dependencies first (`uv sync`) and install [Node.js](https://nodejs.org) (it checks the browser extension's capture rules). FFmpeg and FFprobe are
+`tests/run_suite.py` runs each test file in its own process. A file that fails is retried once; if the retry passes it
+is logged as FLAKY and the run still shows it, so flaky tests are visible and not hidden. Do not use
+`unittest discover`: tests rely on one process per file.
+
+Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`). Python 3.13 or newer is required.
+Install [Node.js](https://nodejs.org) too (it checks the browser extension's capture rules). FFmpeg and FFprobe are
 found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).
 Everything the tests share lives in `tests/_testkit.py`: it makes Qt run without opening windows, quiets the cosmetic
 Qt and FTP-server output, finds FFmpeg, and builds the stand-in command-line tools the scanner and archive tests use.
@@ -28,9 +36,9 @@ and then extra connections gain nothing. The result is written to `benchmarks/la
 
 | Workflow | What it does |
 |---|---|
-| `tests.yml` | Whole suite on Windows (blocking), Linux and macOS (informational), FFmpeg check, skipped-test check, log upload |
-| `code-quality.yml` | Ruff (pyflakes rules and syntax errors) and a compile check |
-| `security.yml` | CodeQL for Python and `pip-audit` on `requirements.txt`; also runs weekly |
+| `tests.yml` | `tests/run_suite.py` on Windows, Linux and macOS, FFmpeg check, skipped-test check, log upload |
+| `code-quality.yml` | Ruff (F, E9, B, I, UP, S rules), mypy and a compile check |
+| `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies; also runs weekly |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |
 | `build.yml` | PyInstaller build of the Windows app, file check, starts `mdu-cli.exe`, uploads a zip |
 | `release.yml` | Push a tag such as `v1.0.0`: version check, tests, build, then a GitHub release with the zips, checksums, notes and build provenance (see [releasing.md](releasing.md)) |
@@ -48,58 +56,43 @@ Media-Downloader/
 │   ├── labeler.yml
 │   └── pull_request_template.md
 ├── assets/             # Icon and fonts
-├── docs/               # API.md, BROWSER_EXTENSION.md
+├── docs/               # API.md, USAGE.md, plans (UPGRADE, FEATURE, UX), BROWSER_EXTENSION.md
 ├── extension/          # Browser extension (Chromium)
 ├── packaging/          # PyInstaller spec and Inno Setup script
 ├── src/
-│   ├── core/           # Qt-free logic (6 modules, see below)
-│   └── ui/             # PySide6 interface (8 modules, see below)
+│   ├── core/           # Qt-free logic (subpackages: net, downloads, processing, system, history, theme)
+│   └── ui/             # PySide6 interface (subpackages: window, dialogs, pages, queue_view, toolkit, system)
 ├── tests/              # Automated tests (one file per area, plus small helpers starting with _)
 ├── Changelog.md
 ├── LICENSE
 ├── project_structure.txt
-├── pyproject.toml      # Ruff and coverage settings
-├── requirements.txt
+├── pyproject.toml      # dependencies, Ruff, mypy and coverage settings
+├── uv.lock
 ├── ROADMAP.md
 └── README.md
 ```
 
 ### Source layout
 
-The large modules are being split by responsibility; code that moved out of `core/utils.py` is still importable from it.
+Large modules were split by responsibility. Old module names remain as facades that re-export the moved names, so
+`from core.utils import ...` and similar imports keep working.
 
-| Module | Holds |
+| Area | Holds |
 | --- | --- |
-| `core/base.py` | constants, settings, the SQLite store for history and queue (with integrity check and rebuild), i18n, schedules, timers, subscriptions, site profiles, named-queue settings |
-| `core/utils.py` | URL, file and formatting helpers, yt-dlp option building, update checks |
-| `core/net/url_ops.py`, `filename_preview.py`, `error_display.py`, `error_actions.py`, `command_search.py` | pasted-link rules, output-name preview, error text, retry actions, command palette ranking |
-| `core/net/link_router.py`, `core/net/netpolicy.py` | media-versus-file link routing and plain-file checks; the shared network policy and per-host limiter |
-| `core/safe.py` | helpers for reading numbers that may be junk (NaN, infinity, odd digits) |
-| `core/processing/media.py` | re-exports the media modules below so `from core.processing.media import ...` keeps working |
-| `core/processing/audio_processing.py`, `video_processing.py` | ffmpeg audio and video processing |
-| `core/processing/media_probe.py`, `media_verify.py`, `media_metadata.py`, `media_duplicates.py` | probing, verification, metadata writing, duplicate finding |
-| `core/processing/post_rules.py`, `format_choice.py`, `playlist_selection.py`, `raw_options.py`, `queue_report.py` | after-download rules, format choice, playlist selection, raw yt-dlp options, queue reports |
-| `core/downloads/queue_manager.py` | the download queue, named queues, job builders, and the Qt-free headless core (`HeadlessCore`) |
-| `core/downloads/services.py` | yt-dlp worker, direct-file engine with the shared per-host cap, history library, statistics, exports, diagnostics |
-| `core/system/integration.py` | local REST API, MCP server, browser native host, CLI (kept small: browsers start it per message) |
-| `ui/main.py`, `ui/main_win_*.py`, `ui/window/main_parts.py`, `ui/main_*.py` | the main window, assembled from mixins (queue, clipboard, watch folder, webhooks, update checks); `main_support.py` has the shared helpers |
-| `ui/toolkit/glass.py` | glass surfaces and the reduce-transparency switch |
-| `ui/toolkit/kit.py`, `ui/toolkit/kit_input.py` | theme, fonts, icons, motion, accessibility and the shared widget kit |
-| `ui/queue_view/lists.py` | queue and history lists and cards |
-| `ui/dialogs/dialogs/dialogs/dialogs.py` | settings-style and utility dialogs, onboarding, format dialog |
-| `ui/pages/panels.py` | options panel, playlist page, video tab, command palette |
-| `core/downloads/torrent.py` | BitTorrent engine on libtorrent (no Qt): torrents, settings table, torrent creation, fast-resume |
-| `ui/pages/torrents.py` | Torrents page, add and create dialogs, torrent settings dialog |
-| `core/net/grabber.py` | Site grabber (no Qt): reads a page, lists its file links, filters them, probes sizes |
-| `ui/dialogs/dialogs/dialogs/grabber.py` | Site grabber dialog |
-| `core/net/webconsole.py` | Browser console served by the API |
-| `core/net/ftp.py` | FTP and FTPS downloads |
-| `core/net/metalink.py` | Metalink parsing (mirrors and checksums) |
-| `core/processing/archives.py` | Multi-part, 7z/RAR and password archive extraction |
-| `core/theme/presets.py` | colour presets (full palettes) for the Appearance dialog |
-| `core/downloads/guards.py` | duplicate detection and the free-disk check, used by every download type |
-| `core/downloads/siterules.py` | per-site rules (folder, queue, priority, speed limit, scan) |
-| `core/processing/scanner.py` | Virus scan after download (Defender, ClamAV fallback) |
-| `core/net/logins.py` | Saved site logins (HTTP Basic for plain files), `user:pass@` handling |
-| `ui/dialogs/dialogs/dialogs/logins.py` | Site logins dialog and the per-download Properties dialog |
-| `ui/system/tools.py` | media tool dialogs, statistics, appearance, Qt bridge, job builder, API bridge |
+| `core/base.py`, `core/utils.py`, `core/constants.py`, `core/events.py`, `core/formatting.py`, `core/safe.py` | settings and the SQLite store, helpers (URL, file, yt-dlp options), constants, events, number/size formatting, junk-number guards |
+| `core/net/` | url rules, link routing, network policy and per-host limiter, pairing certificates, FTP/FTPS, Metalink, site grabber, saved logins, web console, thumbnails, proxy pool |
+| `core/downloads/queue_manager.py` | the queue manager and the Qt-free `HeadlessCore` (restore, run until done, shutdown) |
+| `core/downloads/partial_files.py`, `state_store.py`, `schedule_control.py`, `retry_control.py`, `completion.py` | collaborators of the queue manager: partial files, saved state, schedules, retries, the completion pipeline (the manager keeps delegating stubs) |
+| `core/downloads/services.py`, `direct_download.py` | yt-dlp worker, direct-file engine (shared per-host cap, free-name claims, spawn back-off), history library, statistics, exports |
+| `core/downloads/torrent.py`, `guards.py`, `siterules.py`, `packages.py`, `dropped.py` | BitTorrent engine (libtorrent), duplicate and free-disk guards, per-site rules, packages, drop-zone handling |
+| `core/processing/` | ffmpeg audio and video, probing, verification, metadata, duplicates, post rules (with atomic claims), archives, scanner, format choice, playlists |
+| `core/system/integration.py` | local REST API (drain on stop, 503 when stopping), MCP server, native host, CLI; `app_update.py` for updates |
+| `core/history/`, `core/theme/` | history helpers; colour presets and system theme |
+| `ui/main.py` | window class, entry point and CLI bootstrap (path set-up is skipped in a frozen build) |
+| `ui/window/` | main window mixins (`main_win_*`, `main_*`) and `controllers/` (update, exports, checks, services); the mixins forward to the controllers |
+| `ui/dialogs/`, `ui/pages/` | settings-style and utility dialogs; options panel, playlists, torrents page |
+| `ui/queue_view/` | queue and history lists and cards; `facade.py` holds the shared lazy facade proxy |
+| `ui/toolkit/` | theme, fonts, icons, motion, accessibility and widgets; `kit.py` is a facade over them |
+| `ui/system/` | Qt bridge (API server, HTTPS certificates), drop zone, tools dialogs |
+
+`tests/main_patch.py` patches a name in every window module and controller, so tests do not depend on where a name lives.

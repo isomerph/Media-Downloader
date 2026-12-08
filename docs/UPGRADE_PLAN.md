@@ -191,6 +191,20 @@ SQLite, Basic auth only over HTTPS, MCP action allow-list, UNC paths in file ope
 checksum required on every update channel, Metalink entity guard, unsafe release URLs, `netrc_location` denied, proxy
 use for RSS and `.torrent` fetches, watch-folder settle delay and read limit.
 
+## Fourth review (commit a965e519): status
+
+Fixed: frozen-build start (PyInstaller `No module named 'core'`), HTTPS toggle restarts the server and certificates renew
+when an address is missing or expiry is near (D1/D2), graceful API stop with drain and 503 + Retry-After, headless restore
+saves at once and shutdown runs on the dispatcher thread, atomic claims for post-rule rename/move/extract/convert and for
+the direct-download fallback name, worker-spawn back-off, HostLimiter cap, private-mode writes for the token and staged
+updates, env flags (`MDU_PORT`, `MDU_TLS_SELF_SIGNED`, `MDU_NO_RESTORE`), Docker health check follows the transport, home
+folder and hidden home folders refused by the API, Windows/macOS torrent test path-alias failure, docs and editor config.
+D7 was already fixed earlier. The review's CGNAT remark was wrong: `ipaddress.is_private` is False for 100.64.0.1.
+`OPTIONS` still returns 501 (no handler added on purpose).
+Not done, undecided: API request rate limiting, RAR password on the unrar command line, wrong-password retries, the
+initial-host DNS rebinding gap, pairing tokens kept in memory only, and the review's feature recommendations
+(pairing management, `mdu-cli doctor`, JSON CLI output).
+
 ## Suggested order of work
 
 1. Items 1, 4 and 3 (download correctness; small, with tests). 2. Item 2 (archives). 3. Items 5, 6, 8 (small security fixes).
