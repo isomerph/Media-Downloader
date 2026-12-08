@@ -1448,3 +1448,96 @@ class ArchivePasswordNotOnCommandLineTests(unittest.TestCase):
         from core.processing import archives
         archives._extract_tool(self.tmp / "a.7z", self.out, "", None, self.fake, None)
         self.assertNotIn("-p", self.log.read_text(encoding="utf-8"))
+
+
+class ConcurrentDestinationTests(unittest.TestCase):
+    """Two post-download rules must never pick the same folder or file name, and a failed one must only clean up
+    what it created itself."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_a_failed_extraction_does_not_delete_the_other_ones_folder(self):
+        from core.processing import archives
+        from core.processing import post_rules as P
+        out = self.tmp / "out"
+        sources = []
+        for name in ("a", "b"):
+            folder = self.tmp / name
+            folder.mkdir()
+            path = folder / "pack.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("hello.txt", name)
+            sources.append(path)
+        both_claimed = threading.Barrier(2, timeout=10)
+        results, targets = {}, {}
+
+        def fake_extract(src, target, passwords="", abort_event=None):
+            targets[src.parent.name] = target
+            both_claimed.wait()                       # both folders exist before either one finishes
+            if src.parent.name == "a":
+                raise archives.ArchiveError("boom")
+            (target / "hello.txt").write_text("b", encoding="utf-8")
+            return 1
+
+        def run(path):
+            results[path.parent.name] = P._extract_archive({"dest_folder": str(out), "keep_original": True}, str(path))
+
+        with mock.patch.object(archives, "extract_set", fake_extract):
+            threads = [threading.Thread(target=run, args=(p,)) for p in sources]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(15)
+        self.assertNotEqual(targets["a"], targets["b"])
+        self.assertFalse(results["a"]["ok"])
+        self.assertTrue(results["b"]["ok"])
+        self.assertTrue((targets["b"] / "hello.txt").is_file(), "the failed extraction removed the other's folder")
+        self.assertFalse(targets["a"].exists())
+
+    def test_claims_give_every_caller_its_own_name(self):
+        from core.processing import post_rules as P
+        names, folders = [], []
+        lock = threading.Lock()
+
+        def grab():
+            file_claim = P.claim_file(self.tmp / "song.mp3")
+            folder_claim = P.claim_directory(self.tmp / "album")
+            with lock:
+                names.append(file_claim)
+                folders.append(folder_claim)
+
+        threads = [threading.Thread(target=grab) for _ in range(12)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(len(set(names)), 12)
+        self.assertEqual(len(set(folders)), 12)
+
+    def test_release_removes_only_an_empty_claim(self):
+        from core.processing import post_rules as P
+        claim = P.claim_file(self.tmp / "x.bin")
+        P.release_claim(claim)
+        self.assertFalse(claim.exists())
+        real = self.tmp / "y.bin"
+        real.write_bytes(b"data")
+        P.release_claim(real)
+        self.assertTrue(real.exists())
+
+    def test_rename_and_move_keep_both_files_when_the_name_is_taken(self):
+        from core.processing import post_rules as P
+        (self.tmp / "taken.mp3").write_bytes(b"first")
+        src = self.tmp / "other.mp3"
+        src.write_bytes(b"second")
+        outcome = P._rename_file({"name_template": "taken"}, str(src), "")
+        self.assertTrue(outcome["ok"])
+        self.assertEqual((self.tmp / "taken.mp3").read_bytes(), b"first")
+        self.assertEqual(Path(outcome["output_path"]).read_bytes(), b"second")
+        dest = self.tmp / "moved"
+        dest.mkdir()
+        (dest / "taken (1).mp3").write_bytes(b"x")
+        moved = P._apply_one({"action": "move", "dest_folder": str(dest)}, outcome["output_path"], None)
+        self.assertTrue(moved["ok"], moved)
+        self.assertEqual(Path(moved["output_path"]).read_bytes(), b"second")

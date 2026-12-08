@@ -183,6 +183,44 @@ def unique_path(path: Path) -> Path:
     return path.with_name(f"{path.stem} ({os.getpid()}){path.suffix}")
 
 
+def claim_file(path: Path) -> Path:
+    """Like ``unique_path`` but safe against another thread or process choosing the same name: the name is taken by
+    creating an empty file with ``O_EXCL``, so only one caller can get it. The caller replaces that empty file with
+    the real result (``os.replace``), or calls ``release_claim`` when it gives up."""
+    path = Path(path)
+    for n in range(0, 1000):
+        candidate = path if n == 0 else path.with_name(f"{path.stem} ({n}){path.suffix}")
+        try:
+            os.close(os.open(str(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError(f"No free name for {path.name}")
+
+
+def claim_directory(path: Path) -> Path:
+    """The same for a folder: ``mkdir`` without ``exist_ok`` is atomic, so the caller that gets the folder owns it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for n in range(0, 1000):
+        candidate = path if n == 0 else path.with_name(f"{path.name} ({n})")
+        try:
+            candidate.mkdir()
+        except FileExistsError:
+            continue
+        return candidate
+    raise FileExistsError(f"No free folder name for {path.name}")
+
+
+def release_claim(path: Path) -> None:
+    """Remove the empty file ``claim_file`` made, if it is still empty (nothing was put in its place)."""
+    try:
+        if path.is_file() and path.stat().st_size == 0:
+            path.unlink()
+    except OSError:
+        pass
+
+
 _BAD_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -205,10 +243,13 @@ def _rename_file(rule: dict, path: str, website: str) -> dict:
     new_name = rename_target(rule.get("name_template", "{name}"), path, website)
     if new_name == src.name:
         return {"ok": True, "skipped": True, "output_path": path}
-    final = unique_path(src.with_name(new_name))
+    final: Path | None = None
     try:
+        final = claim_file(src.with_name(new_name))
         os.replace(str(src), str(final))
     except OSError as error:
+        if final is not None:
+            release_claim(final)
         return {"ok": False, "error": str(error), "output_path": path}
     return {"ok": True, "output_path": str(final)}
 
@@ -270,9 +311,11 @@ def _extract_archive(rule: dict, path: str, abort_event=None) -> dict:
                 "note": f"Waiting for {aset.missing} of the archive."}
     if aset.multipart and src != aset.first:
         src = aset.first
-    target = unique_path(parent / archives.archive_stem(src))
     try:
-        target.mkdir(parents=True, exist_ok=False)
+        target = claim_directory(parent / archives.archive_stem(src))     # this folder is ours alone from here on
+    except OSError as error:
+        return {"ok": False, "error": f"Could not create the folder: {error}", "output_path": path}
+    try:
         archives.extract_set(src, target, rule.get("passwords", ""), abort_event)
     except archives.MissingParts as error:
         shutil.rmtree(target, ignore_errors=True)
@@ -341,12 +384,18 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
         if folder is None:
             return {"ok": False, "error": "No destination folder set.", "output_path": path}
         try:
+            final = None
             folder.mkdir(parents=True, exist_ok=True)
-            final = unique_path(folder / src.name)
-            if final.parent.resolve() == src.parent.resolve():
+            if folder.resolve() == src.parent.resolve():
                 return {"ok": True, "skipped": True, "output_path": path}
-            shutil.move(str(src), str(final))
+            final = claim_file(folder / src.name)
+            try:
+                os.replace(str(src), str(final))
+            except OSError:                       # another drive: copy, then remove the original
+                shutil.move(str(src), str(final))
         except OSError as error:
+            if final is not None:
+                release_claim(final)
             return {"ok": False, "error": str(error), "output_path": path}
         return {"ok": True, "output_path": str(final)}
 
@@ -367,7 +416,10 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
         ext = "." + rule["container"]
     if src.suffix.lower() == ext:
         return {"ok": True, "skipped": True, "output_path": path}  # already in that format
-    final = unique_path(src.with_suffix(ext))
+    try:
+        final = claim_file(src.with_suffix(ext))
+    except OSError as error:
+        return {"ok": False, "error": str(error), "output_path": path}
     temp = final.with_name(f".{final.stem}.converting{final.suffix}")
 
     def attempt(with_cover: bool) -> dict:
@@ -386,10 +438,12 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
             temp.unlink()
         except OSError:
             pass
+        release_claim(final)
         message = "Canceled." if result.get("aborted") else (result.get("error") or "FFmpeg failed.")
         return {"ok": False, "error": message, "output_path": path}
     finish_error = _finish_output(temp, final, src, bool(rule.get("keep_original")))
     if finish_error:
+        release_claim(final)
         return {"ok": False, "error": finish_error, "output_path": path}
     return {"ok": True, "output_path": str(final)}
 
