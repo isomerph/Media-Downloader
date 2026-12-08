@@ -23,8 +23,9 @@ from core.downloads.services import (
     DownloadError,
     Result,
     _RateLimiter,
+    claim_free_file,
+    release_free_file,
     safe_filename,
-    unique_path,
 )
 
 FTP_SCHEMES = ("ftp", "ftps")
@@ -205,9 +206,15 @@ class FtpDownloader:
                 or (extra is not None and extra.hexdigest() != wanted)):
             part.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        claimed = None
         if final.exists() and not self.overwrite:
-            final = unique_path(final)                   # a file of this name appeared while we were downloading
-        os.replace(part, final)
+            final = claimed = claim_free_file(final)     # a file of this name appeared while we were downloading
+        try:
+            os.replace(part, final)
+        except OSError:
+            if claimed is not None:
+                release_free_file(claimed)
+            raise
         self._report("done", started, total or size)
         return Result(final, size, hexdigest, resumed, 1)
 

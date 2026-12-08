@@ -111,6 +111,30 @@ def unique_path(path: Path) -> Path:
     raise DownloadError("Could not find a free file name")
 
 
+def claim_free_file(path: Path) -> Path:
+    """A free numbered name for ``path`` that nobody else can take before the caller uses it: the name is created as
+    an empty file with ``O_EXCL`` (the caller then ``os.replace``s the finished file over it), and names held by a
+    running download are skipped. ``release_free_file`` gives it back when the caller gives up."""
+    for i in range(1, 10000):
+        cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
+        if is_claimed(cand):
+            continue
+        try:
+            os.close(os.open(str(cand), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
+        except FileExistsError:
+            continue
+        return cand
+    raise DownloadError("Could not find a free file name")
+
+
+def release_free_file(path: Path) -> None:
+    try:
+        if path.is_file() and path.stat().st_size == 0:
+            path.unlink()
+    except OSError:
+        pass
+
+
 # Output names held by downloads that are running right now. Two downloads of ``video.zip`` that start together
 # would otherwise both pick ``video.zip`` and share one ``.part`` and one resume file; the second gets ``video (1).zip``.
 _CLAIMED: set[str] = set()
@@ -214,6 +238,8 @@ class DirectDownloader:
         self._downloaded = 0
         self._cap = self.connections               # lowered when the server pushes back
         self._active = 0
+        self._spawn_backoff = 0.0              # seconds to wait before asking for more connections after a refusal
+        self._next_spawn = 0.0
         self._peak = 0
         self._error: Exception | None = None
         self._no_range = False
@@ -574,9 +600,15 @@ class DirectDownloader:
             part.unlink(missing_ok=True)
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        claimed = None
         if final.exists() and not self.overwrite:     # another download took this name while this one was running
-            final = unique_path(final)
-        os.replace(part, final)
+            final = claimed = claim_free_file(final)  # reserved on the disk now, so nobody can pick it before the move
+        try:
+            os.replace(part, final)
+        except OSError:
+            if claimed is not None:
+                release_free_file(claimed)
+            raise
         state_path.unlink(missing_ok=True)
         self._report("done", started, probe.size or size)
         return Result(final, size, digest, resumed, self._peak or 1)
@@ -610,7 +642,8 @@ class DirectDownloader:
                 need = self._cap - self._active
                 work_left = any(s.remaining > 0 and not s.active for s in self._segments) or \
                     any(s.active and s.remaining >= 2 * self.min_segment for s in self._segments)
-            if need > 0 and work_left and self._error is None and not self.cancel.is_set():
+            if (need > 0 and work_left and self._error is None and not self.cancel.is_set()
+                    and time.monotonic() >= self._next_spawn):
                 for _ in range(max(0, min(need, self._cap - len(alive)))):
                     spawn()
             time.sleep(0.1)
@@ -633,8 +666,13 @@ class DirectDownloader:
         if not self.host_limiter.try_acquire(self.host, force=first):
             with self._lock:
                 self._active -= 1
+                # The shared per-server cap is used up (other downloads hold the slots): do not keep creating threads
+                # that exit at once. Wait, doubling up to two seconds, before trying for another connection.
+                self._spawn_backoff = min(2.0, max(0.25, self._spawn_backoff * 2))
+                self._next_spawn = time.monotonic() + self._spawn_backoff
             return
         with self._lock:
+            self._spawn_backoff = 0.0
             self._peak = max(self._peak, self._active)
         try:
             self._worker(part)

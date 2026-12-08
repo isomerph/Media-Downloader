@@ -77,7 +77,21 @@ class HostLimiter:
         with self._lock:
             new_cap = max(1, self._cap_locked(host) // 2)
             self._penalty[host] = (new_cap, self._clock())
+            if len(self._penalty) > self.MAX_REMEMBERED_HOSTS:
+                self._forget_recovered_locked()
             return new_cap
+
+    MAX_REMEMBERED_HOSTS = 256
+
+    def _forget_recovered_locked(self) -> None:
+        """Drop hosts whose cap has climbed back to the default (they are only read again when someone asks for them),
+        then, if the table is still too big, the ones that complained longest ago."""
+        for host in list(self._penalty):
+            self._cap_locked(host)                       # removes the entry once it has recovered
+        extra = len(self._penalty) - self.MAX_REMEMBERED_HOSTS
+        if extra > 0:
+            for host, _entry in sorted(self._penalty.items(), key=lambda kv: kv[1][1])[:extra]:
+                del self._penalty[host]
 
 
 HOST_LIMITER = HostLimiter()

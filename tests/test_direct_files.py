@@ -310,6 +310,53 @@ class ConcurrentSameNameTests(Base):
         self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
 
 
+    def test_a_name_taken_during_the_download_is_reserved_before_the_move(self):
+        """The fallback name is held on the disk (O_EXCL) so two finishing downloads cannot both pick it."""
+        base = self.tmp / "file.bin"
+        base.write_bytes(b"existing")
+        first = dd.claim_free_file(base)
+        second = dd.claim_free_file(base)
+        self.assertEqual((first.name, second.name), ("file (1).bin", "file (2).bin"))
+        self.assertTrue(first.exists() and second.exists())
+        dd.release_free_file(first)
+        self.assertFalse(first.exists())
+        second.write_bytes(b"data")
+        dd.release_free_file(second)
+        self.assertTrue(second.exists(), "a file with content is never removed by release")
+
+    def test_finishing_next_to_a_file_that_appeared_meanwhile_keeps_both(self):
+        s = self.serve(slow=0.002)
+        target = self.tmp / "my video.bin"                          # the name the server gives (Content-Disposition)
+
+        def appear(progress):
+            if progress["downloaded"] > 0 and not target.exists():
+                target.write_bytes(b"someone else")                 # another program writes the final name first
+
+        result = self.dl(s, connections=1, expected_sha256=SHA, progress=appear).run()
+        self.assertEqual(target.read_bytes(), b"someone else")
+        self.assertEqual(result.path.name, "my video (1).bin")
+        self.assertEqual(result.path.read_bytes(), DATA)
+
+
+class WorkerChurnTests(Base):
+    def test_a_refused_connection_slot_does_not_make_a_new_thread_every_100_ms(self):
+        """When other downloads hold the shared per-server slots, extra workers used to be started and exit at once,
+        about ten times a second. Now each refusal delays the next attempt."""
+        refused = []
+
+        class Crowded(HostLimiter):
+            def try_acquire(self, host, force=False):
+                if force:
+                    return super().try_acquire(host, force=True)
+                refused.append(time.monotonic())
+                return False                                       # every extra connection is refused
+        s = self.serve(slow=0.004)
+        r = self.dl(s, connections=4, host_limiter=Crowded(default_cap=1), expected_sha256=SHA).run()
+        self.assertEqual(r.path.read_bytes(), DATA)
+        elapsed_estimate = max(1.0, (refused[-1] - refused[0]) if len(refused) > 1 else 1.0)
+        self.assertLess(len(refused) / elapsed_estimate, 6.0, f"{len(refused)} refusals in {elapsed_estimate:.1f}s")
+
+
 class ResumeTests(Base):
     def test_cancel_then_resume_finishes_without_refetching_everything(self):
         s = self.serve(slow=0.003)
