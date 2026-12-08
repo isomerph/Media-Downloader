@@ -46,6 +46,13 @@ class ResolveFolderSafetyTests(unittest.TestCase):
     def test_a_relative_folder_lands_under_the_base(self):
         self.assertEqual(self.resolve("movies"), os.path.normpath(os.path.join(self.base, "movies")))
 
+    def test_the_home_folder_and_hidden_config_folders_are_refused(self):
+        home = Path.home()
+        for text in (str(home), str(home / ".config"), str(home / ".local" / "share")):
+            with self.assertRaises(integration.ApiError, msg=text):
+                self.resolve(text)
+        self.assertEqual(self.resolve(str(home / "Downloads" / "x")), os.path.normpath(str(home / "Downloads" / "x")))
+
     def test_a_relative_folder_cannot_climb_out_of_the_base(self):
         for text in ("..", "../x", "a/../../x"):
             with self.assertRaises(mcp_server.ApiError, msg=text):
@@ -1398,6 +1405,67 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
         self.assertTrue(done.wait(5), "stop() blocked on an in-flight request")
         release.set()
         time.sleep(0.3)
+
+
+class HardeningTests(unittest.TestCase):
+    def test_host_header_forms(self):
+        for value, host in (("localhost:8765", "localhost"), ("127.0.0.1", "127.0.0.1"), ("[::1]:8765", "[::1]"),
+                            ("[::1]", "[::1]"), ("::1", "[::1]"), ("Example.COM", "example.com")):
+            self.assertEqual(integration._host_only(value), host, value)
+
+    def test_an_https_origin_is_not_same_origin_for_an_http_listener(self):
+        service = ApiService(FakeBackend(), TOKEN)
+        headers = {"host": "127.0.0.1:8765", "authorization": f"Bearer {TOKEN}"}
+        service.check_headers({**headers, "origin": "http://127.0.0.1:8765"})
+        with self.assertRaises(integration.ApiError):
+            service.check_headers({**headers, "origin": "https://127.0.0.1:8765"})
+        service.scheme = "https"
+        service.check_headers({**headers, "origin": "https://127.0.0.1:8765"})
+        with self.assertRaises(integration.ApiError):
+            service.check_headers({**headers, "origin": "http://127.0.0.1:8765"})
+
+    def test_environment_flags_accept_only_real_true_values(self):
+        from unittest.mock import patch
+        for value, expected in (("1", True), ("true", True), ("YES", True), ("on", True),
+                                ("0", False), ("false", False), ("no", False), ("", False), ("off", False)):
+            with patch.dict(os.environ, {"MDU_NO_RESTORE": value}):
+                self.assertEqual(integration._env_flag("MDU_NO_RESTORE"), expected, value)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MDU_NO_RESTORE", None)
+            self.assertFalse(integration._env_flag("MDU_NO_RESTORE"))
+
+    def test_a_new_token_replaces_a_broken_file_in_one_step(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "token"
+        path.write_text("short", encoding="utf-8")                  # an unusable old token
+        token = integration.load_or_create_token(path)
+        self.assertGreaterEqual(len(token), 24)
+        self.assertEqual(path.read_text(encoding="utf-8"), token)
+        self.assertEqual(list(tmp.glob("*.tmp")), [], "the temporary file is gone")
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+    def test_a_failed_write_keeps_the_existing_token_file(self):
+        from unittest.mock import patch
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "token"
+        path.write_text("old-but-short", encoding="utf-8")
+        with patch.object(integration.os, "replace", side_effect=OSError("disk full")):
+            integration.load_or_create_token(path)
+        self.assertEqual(path.read_text(encoding="utf-8"), "old-but-short")
+        self.assertEqual(list(tmp.glob("*.tmp")), [])
+
+    def test_staged_update_files_are_private_from_the_first_byte(self):
+        from core.system import app_update
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with app_update._open_private(tmp / "app.update_staged") as handle:
+            if os.name != "nt":
+                self.assertEqual(os.fstat(handle.fileno()).st_mode & 0o077, 0)
+            handle.write(b"x")
+        self.assertEqual((tmp / "app.update_staged").read_bytes(), b"x")
 
 
 class TokenFileAclTests(unittest.TestCase):

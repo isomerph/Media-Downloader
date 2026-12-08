@@ -622,7 +622,7 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
                     # it and defer the actual replace to next startup
                     # rather than aborting the whole update here.
                     staged = dest.with_name(dest.name + ".update_staged")
-                    with zf.open(name) as src, open(staged, "wb") as out:
+                    with zf.open(name) as src, _open_private(staged) as out:
                         shutil.copyfileobj(src, out)
                     # R-Update: owner-only. Staged files are replacement
                     # binaries; they shouldn't be readable by other
@@ -749,6 +749,16 @@ def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
 
 
 
+def _open_private(path: Path):
+    """Create ``path`` for writing, readable and writable by this user only from the first byte (a file made with a
+    plain ``open`` and ``chmod``-ed afterwards is briefly open to other users of a shared install folder)."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return os.fdopen(os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+
+
 def apply_pending_app_update(app_dir: str) -> None:
     """Finishes an app self-update that couldn't overwrite some files
     last run because they were locked (typically the running .exe or
@@ -866,7 +876,8 @@ def restore_app_backup(app_dir: str, name: str) -> tuple[bool, str]:
                 shutil.copy2(backup_file, dest)
             except OSError:
                 staged = dest.with_name(dest.name + ".update_staged")
-                shutil.copy2(backup_file, staged)
+                with open(backup_file, "rb") as read_from, _open_private(staged) as write_to:
+                    shutil.copyfileobj(read_from, write_to)
                 try:
                     os.chmod(staged, 0o600)
                 except OSError:

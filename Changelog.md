@@ -55,6 +55,15 @@ loosely: practical releases use date-based versions in the pattern
 - `ui/toolkit/kit.py` (4,946 lines) is split into `theme`, `fonts`, `icons`, `motion`, `accessibility`, `ui_kit`, `kit_base`,
   `kit_widgets`, `surfaces`, `status_widgets`, `card_nav` and `sidebar_nav`; `kit.py` re-exports everything.
 - `QueueManager` is split by composition: `PartialFiles`, `StateStore`, `ScheduleControl`, `RetryControl` and `CompletionPipeline` (about 1,700 lines moved out). The manager's public methods are unchanged.
+- Fixes from the third review: packaged builds start again (`ui/main.py` no longer edits `sys.path` when frozen); turning
+  HTTPS on or off restarts the running API server; the self-signed certificate is made again when the computer has a
+  new address; an archive extraction can no longer delete another extraction's folder (destinations are claimed with
+  `mkdir`/`O_EXCL`); the API drains running requests before the queue stops and a full server answers 503 with
+  `Retry-After`; the headless queue is shut down on its own thread and the saved queue is kept until a new save works;
+  direct and FTP downloads reserve their fallback file name and back off when the shared per-server cap is full;
+  `MDU_NO_RESTORE=0` means off; `MDU_TLS_SELF_SIGNED` and `MDU_PORT` for Docker, with a transport-aware health check;
+  the API token and staged update files are written privately from the first byte; an https origin is not same-origin
+  for an http listener; the home folder and hidden config folders are refused as API save folders.
 - Four window mixins (update, exports, checks, services) are now controller classes in `ui/window/controllers/`; the window forwards to them, so menus and signals work as before.
 - The Python 3.15 lazy-import repair runs once from `ui/__init__.py`; the five copies of the queue-view facade proxy are one.
 

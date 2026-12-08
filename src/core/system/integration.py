@@ -80,18 +80,28 @@ def load_or_create_token(path: Path) -> str:
     except OSError:
         pass
     token = secrets.token_urlsafe(32)
+    temp = Path(str(path) + f".{os.getpid()}.tmp")
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         try:
-            Path(path).unlink()                     # a stale file would keep its old, maybe wider, permissions
+            temp.unlink()
         except OSError:
             pass
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
+        # Written complete to a private temporary file first, then moved over the old one in a single step: an
+        # interrupted write can never leave a half-written token, and the old file's permissions are not inherited.
+        fd = os.open(str(temp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(token)
-        _restrict_to_current_user(Path(path))
+            handle.flush()
+            os.fsync(handle.fileno())
+        _restrict_to_current_user(temp)
+        os.replace(temp, path)
     except OSError as exc:
         LOG.warning("Could not save the API token: %s", exc)
+        try:
+            temp.unlink()
+        except OSError:
+            pass
     return token
 
 
@@ -116,9 +126,12 @@ def _private_ip(host: str) -> bool:
 
 
 def _host_only(value: str) -> str:
+    """The host part of a Host header, without the port: ``name``, ``1.2.3.4`` or ``[::1]`` (IPv6 in brackets)."""
     value = value.strip().lower()
     if value.startswith("["):
         return value.split("]")[0] + "]"
+    if value.count(":") >= 2:                  # a bare IPv6 address (not valid in a Host header, but be tolerant)
+        return f"[{value}]"
     return value.rsplit(":", 1)[0] if ":" in value else value
 
 
@@ -183,6 +196,16 @@ def resolve_folder(folder: str | None, base: str = "") -> str:
             inside = False
         if not inside:
             raise ApiError(400, "A relative folder must stay inside the download folder")
+    home = os.path.realpath(Path.home())
+    for candidate in (resolved, real):
+        if os.path.normcase(candidate) == os.path.normcase(home):
+            raise ApiError(400, "The home folder itself cannot be a save folder; pick a folder inside it")
+        try:
+            below = os.path.relpath(candidate, home)
+        except ValueError:                         # another drive
+            below = ""
+        if below and not below.startswith("..") and re.split(r"[\\/]+", below)[0].startswith("."):
+            raise ApiError(400, "Hidden configuration folders (such as ~/.config) cannot be a save folder")
     for candidate in (resolved, real):
         parts = [p.lower() for p in re.split(r"[\\/]+", candidate)]
         for i in range(len(parts) - 2):
@@ -271,6 +294,7 @@ class ApiService:
     def __init__(self, backend: ApiBackend, token: str, invoke: Callable | None = None,
                  allowed_origins: Iterable[str] = (), allowed_hosts: Iterable[str] = (), pairing=None):
         self.backend, self.token = backend, token
+        self.scheme = "http"            # the server sets "https" when it serves TLS; an Origin must match it to be same-origin
         self.pairing = pairing          # core.net.pairing.PairingBook: limited tokens for phones
         self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
         self.invoke = invoke or (lambda fn: fn())
@@ -284,7 +308,9 @@ class ApiService:
                 and not ("@lan" in self.allowed_hosts and _private_ip(host))):
             raise ApiError(403, "Host not allowed")
         origin = headers.get("origin")
-        same_origin = bool(origin) and urlparse(origin).netloc.lower() == (headers.get("host") or "").strip().lower()
+        parsed_origin = urlparse(origin) if origin else None
+        same_origin = (parsed_origin is not None and parsed_origin.scheme.lower() == self.scheme
+                       and parsed_origin.netloc.lower() == (headers.get("host") or "").strip().lower())
         if origin and origin not in self.allowed_origins and not same_origin:
             raise ApiError(403, "Origin not allowed")
         if not needs_auth:
@@ -722,6 +748,7 @@ class ApiServer:
             # the handshake runs in the connection's own thread (under the handler timeout), not in the accept loop
             self._httpd.socket = context.wrap_socket(self._httpd.socket, server_side=True, do_handshake_on_connect=False)
         self.port = self._httpd.server_address[1]
+        self.service.scheme = "https" if self.tls else "http"
         self._thread = threading.Thread(target=self._httpd.serve_forever, name="mdu-api", daemon=True)
         self._thread.start()
         LOG.info("API listening on %s:%s%s", self.host, self.port, " (HTTPS)" if self.tls else "")
@@ -1669,11 +1696,17 @@ def acquire_process_lock(path: Path):
     return handle
 
 
+def _env_flag(name: str) -> bool:
+    """An on/off environment variable: 1, true, yes or on (any case) is on; 0, false, no, off, empty or unset is off."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
     ap = argparse.ArgumentParser(prog="mdu serve", description="Media Downloader Ultra - headless API server")
-    ap.add_argument("--port", type=_port, default=DEFAULT_PORT, help="port to listen on (0-65535)")
+    ap.add_argument("--port", type=_port, default=os.environ.get("MDU_PORT") or DEFAULT_PORT,
+                    help="port to listen on (0-65535; env MDU_PORT)")
     ap.add_argument("--host", default=os.environ.get("MDU_HOST", "127.0.0.1"),
                     help="address to listen on (default 127.0.0.1; 0.0.0.0 for Docker or a LAN)")
     ap.add_argument("--allowed-host", action="append", default=[],
@@ -1683,11 +1716,12 @@ def serve_main(argv: list) -> int:
                     help="default save folder for added links (env MDU_DOWNLOAD_DIR)")
     ap.add_argument("--tls-cert", default=os.environ.get("MDU_TLS_CERT", ""), help="PEM certificate: serve HTTPS")
     ap.add_argument("--tls-key", default=os.environ.get("MDU_TLS_KEY", ""), help="PEM private key for --tls-cert")
-    ap.add_argument("--tls-self-signed", action="store_true",
-                    help="serve HTTPS with a self-signed certificate kept in the data folder (needs 'cryptography')")
-    ap.add_argument("--no-restore", action="store_true", default=bool(os.environ.get("MDU_NO_RESTORE")),
+    ap.add_argument("--tls-self-signed", action="store_true", default=_env_flag("MDU_TLS_SELF_SIGNED"),
+                    help="serve HTTPS with a self-signed certificate kept in the data folder (needs 'cryptography'; "
+                         "env MDU_TLS_SELF_SIGNED=1)")
+    ap.add_argument("--no-restore", action="store_true", default=_env_flag("MDU_NO_RESTORE"),
                     help="start with an empty queue instead of resuming the one saved by the last run "
-                         "(env MDU_NO_RESTORE)")
+                         "(env MDU_NO_RESTORE=1; 0, false and no leave it off)")
     args = ap.parse_args(argv)
     allowed_hosts = list(args.allowed_host) + [h for h in os.environ.get("MDU_ALLOWED_HOSTS", "").split(",") if h.strip()]
     allowed_hosts = [h.strip() for h in allowed_hosts]
