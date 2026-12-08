@@ -120,6 +120,41 @@ def certificate_fingerprint(cert_path: str | Path) -> str:
     return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
 
 
+def certificate_names(cert_path: str | Path) -> set[str] | None:
+    """The host names and addresses a PEM certificate is valid for (its Subject Alternative Names), plus the days it
+    has left, as ``(names, days_left)``; None when the file cannot be read or ``cryptography`` is missing."""
+    try:
+        import datetime
+
+        from cryptography import x509
+        cert = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
+        try:
+            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        except x509.ExtensionNotFound:
+            return None
+        names = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
+        names |= {n.lower() for n in san.get_values_for_type(x509.DNSName)}
+        left = (cert.not_valid_after_utc - datetime.datetime.now(datetime.UTC)).days
+        return names | {f"@days:{left}"}
+    except (ImportError, OSError, ValueError):
+        return None
+
+
+def ensure_self_signed_certificate(cert_path: str | Path, key_path: str | Path, names: list[str],
+                                   renew_days: int = 30) -> bool:
+    """Make the certificate if it is missing, and make it again when this computer has a name or address the
+    certificate does not cover (a new LAN address after a router change) or it expires within ``renew_days``.
+    Returns True when a new certificate was written (its fingerprint changed, so a phone must trust it again)."""
+    wanted = {n.lower() for n in names if n and n not in ("0.0.0.0", "::")}      # noqa: S104 (a wildcard is not a host name)
+    have = certificate_names(cert_path) if Path(cert_path).is_file() and Path(key_path).is_file() else None
+    if have is not None:
+        days = next((int(n[6:]) for n in have if n.startswith("@days:")), 0)
+        if wanted <= have and days > renew_days:
+            return False
+    make_self_signed_certificate(cert_path, key_path, sorted(wanted))
+    return True
+
+
 def make_self_signed_certificate(cert_path: str | Path, key_path: str | Path, names: list[str],
                                  days: int = 825) -> None:
     """Write a self-signed certificate and its key for the given host names or addresses (needs the optional

@@ -386,6 +386,56 @@ class HttpsServerTests(unittest.TestCase):
             urllib.request.urlopen(request, timeout=5, context=ssl.create_default_context()).close()
         self.assertIsInstance(untrusted.exception.reason, ssl.SSLError)
 
+    def test_a_new_lan_address_renews_the_certificate_and_a_covering_one_is_kept(self):
+        before = pairing.certificate_fingerprint(self.cert)
+        names = ["localhost", "127.0.0.1", "192.168.1.20"]
+        self.assertFalse(pairing.ensure_self_signed_certificate(self.cert, self.key, names))
+        self.assertEqual(pairing.certificate_fingerprint(self.cert), before)
+        self.assertTrue(pairing.ensure_self_signed_certificate(self.cert, self.key, names + ["192.168.1.77"]))
+        self.assertNotEqual(pairing.certificate_fingerprint(self.cert), before)
+        self.assertIn("192.168.1.77", pairing.certificate_names(self.cert))
+        self.assertFalse(pairing.ensure_self_signed_certificate(self.cert, self.key, names + ["192.168.1.77"]))
+
+    def test_a_missing_or_nearly_expired_certificate_is_made_again(self):
+        names = ["localhost", "127.0.0.1"]
+        gone = self.tmp / "none.pem"
+        self.assertTrue(pairing.ensure_self_signed_certificate(gone, self.tmp / "none-key.pem", names))
+        self.assertTrue(pairing.ensure_self_signed_certificate(self.cert, self.key, names, renew_days=10_000))
+
+    def test_switching_https_on_or_off_restarts_the_running_server(self):
+        import socket
+
+        from ui.system.tools import ApiController
+
+        class Window(QWidget):
+            pass
+        window = Window()
+        window.settings = {"lan_enabled": True}
+        self.addCleanup(window.deleteLater)
+        with patch("ui.system.qt_bridge.API_TOKEN_PATH", self.tmp / "token"):
+            controller = ApiController(window)
+        self.addCleanup(controller.stop)
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        with patch.object(pairing, "lan_addresses", return_value=["192.168.1.20"]), \
+                patch.object(ApiController, "tls_files", staticmethod(lambda: (str(self.cert), str(self.key)))):
+            self.assertEqual(controller.apply(True, port), "")
+            first = controller.server
+            self.assertFalse(controller.secure)
+            window.settings["lan_https"] = True
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIsNot(controller.server, first, "HTTPS was turned on but the old HTTP server kept running")
+            self.assertTrue(controller.secure)
+            second = controller.server
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIs(controller.server, second, "nothing changed, so the server is kept")
+            window.settings["lan_https"] = False
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIsNot(controller.server, second)
+            self.assertFalse(controller.secure)
+
     def test_a_bad_certificate_stops_the_server_from_starting(self):
         import ssl
         bad = self.tmp / "bad.pem"

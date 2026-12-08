@@ -262,7 +262,7 @@ class ServicesController:
         controller = self._api_controller()
         port = int(self._w.settings.get("api_port", 8765) or 8765)
         PairDialog(controller.pairing, port, bool(self._w.settings.get("lan_enabled", False)),
-                   self._set_lan_access, self._w, https_on=bool(self._w.settings.get("lan_https", False)),
+                   self._set_lan_access, self._w, https_on=(controller.secure if controller.server else bool(self._w.settings.get("lan_https", False))),
                    set_https=self._set_lan_https, fingerprint=self._lan_fingerprint).exec()
 
     def _open_privacy(self) -> None:

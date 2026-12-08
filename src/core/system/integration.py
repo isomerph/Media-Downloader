@@ -1696,9 +1696,8 @@ def serve_main(argv: list) -> int:
             if args.tls_self_signed and not (args.tls_cert and args.tls_key):
                 folder = default_token_path().parent
                 args.tls_cert, args.tls_key = str(folder / "server-cert.pem"), str(folder / "server-key.pem")
-                if not (os.path.isfile(args.tls_cert) and os.path.isfile(args.tls_key)):
-                    pairing.make_self_signed_certificate(args.tls_cert, args.tls_key,
-                                                         ["localhost", "127.0.0.1", args.host, *pairing.lan_addresses()])
+                pairing.ensure_self_signed_certificate(
+                    args.tls_cert, args.tls_key, ["localhost", "127.0.0.1", args.host, *pairing.lan_addresses()])
             if not (args.tls_cert and args.tls_key):
                 raise RuntimeError("--tls-cert and --tls-key go together")
             tls = (args.tls_cert, args.tls_key)

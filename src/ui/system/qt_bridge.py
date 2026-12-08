@@ -214,8 +214,10 @@ class ApiController:
             return ""
         lan = self.lan_wanted()
         host = "0.0.0.0" if lan else "127.0.0.1"  # noqa: S104 (all interfaces only when the user turned LAN access on)
-        if self.server and self.server.running and self.server.port == port and self.server.host == host:
-            return ""
+        want_tls = lan and bool(self.window.settings.get("lan_https", False))
+        if (self.server and self.server.running and self.server.port == port and self.server.host == host
+                and bool(self.server.tls) == want_tls):
+            return ""      # same address, port and transport; a change of HTTP/HTTPS must restart the listener
         self.stop()
         allowed = []
         if lan:
@@ -226,7 +228,7 @@ class ApiController:
         service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
                              allowed_hosts=allowed, pairing=self.pairing)
         tls = None
-        if lan and bool(self.window.settings.get("lan_https", False)):
+        if want_tls:
             try:
                 tls = self.tls_files()
             except (RuntimeError, OSError) as exc:
@@ -247,9 +249,8 @@ class ApiController:
         from core.base import APP_DATA_DIR
         from core.net import pairing
         cert, key = Path(APP_DATA_DIR) / "lan-cert.pem", Path(APP_DATA_DIR) / "lan-key.pem"
-        if not (cert.is_file() and key.is_file()):
-            pairing.make_self_signed_certificate(cert, key, ["localhost", "127.0.0.1", socket.gethostname().lower(),
-                                                             *pairing.lan_addresses()])
+        pairing.ensure_self_signed_certificate(cert, key, ["localhost", "127.0.0.1", socket.gethostname().lower(),
+                                                           *pairing.lan_addresses()])
         return str(cert), str(key)
 
     @property
