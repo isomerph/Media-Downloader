@@ -12,11 +12,14 @@ import sys
 # started as `python src/ui/main.py` (Python then puts `src/ui/` first, not `src/`) or as `python -m ui.main` from `src/`.
 # `src/ui/` itself is taken off the path again: every module is imported by its package name (`ui.toolkit.kit`), and
 # a second route to the same file would load it twice.
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_SRC = os.path.dirname(_HERE)
-sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
-if _SRC not in sys.path:
-    sys.path.insert(0, _SRC)
+# A packaged build (PyInstaller) must be left alone: there `__file__` sits in the bundle root, which is exactly the
+# path entry that serves every bundled module, so taking it off sys.path makes `import core` fail.
+if not getattr(sys, "frozen", False):
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+    _SRC = os.path.dirname(_HERE)
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
+    if _SRC not in sys.path:
+        sys.path.insert(0, _SRC)
 
 if "--native-host" in sys.argv[1:]:
     # Started by the browser extension: speak native messaging on stdin/stdout. Done before the heavy
