@@ -953,6 +953,8 @@ class HeadlessRunTests(unittest.TestCase):
         core.shutdown()
         self.assertEqual(calls, ["manager", "scheduler"])
 
+    save_ok = True
+
     def _persistent_core(self, settings, state=None, **kw):
         from unittest.mock import patch
 
@@ -966,7 +968,7 @@ class HeadlessRunTests(unittest.TestCase):
                    patch.object(qm.QueueManager, "apply_session_options", autospec=True,
                                 side_effect=lambda mgr, item_id, opts: self.applied.append((item_id, opts))),
                    patch.object(qm.QueueManager, "save_state", autospec=True,
-                                side_effect=lambda mgr: self.saves.append(1) or True)]
+                                side_effect=lambda mgr: self.saves.append(1) or self.save_ok)]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -977,12 +979,41 @@ class HeadlessRunTests(unittest.TestCase):
         state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
         core = self._persistent_core({"proxy": "http://proxy.test:3128", "user_agent": "UA/1"}, state)
         self.assertEqual(core.restored_count, 1)
-        self.assertEqual(self.cleared, [1])
+        self.assertEqual(self.cleared, [], "the old queue file is replaced by a save, never deleted first")
+        self.assertGreaterEqual(len(self.saves), 1, "the restored queue is written out at once")
         self.assertEqual(self.applied[0][0], "a")
         self.assertEqual(self.applied[0][1]["proxy"], "http://proxy.test:3128")
         self.assertEqual(self.applied[0][1]["http_headers"]["User-Agent"], "UA/1")
         core.shutdown()
         self.assertGreaterEqual(len(self.saves), 1)         # saved once more when stopping
+
+    def test_a_failed_first_save_keeps_the_old_queue_file(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        self.save_ok = False
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
+        core = self._persistent_core({}, state)
+        self.addCleanup(core.shutdown)
+        self.assertEqual(core.restored_count, 1)
+        self.assertGreaterEqual(len(self.saves), 1)
+        self.assertEqual(self.cleared, [])
+
+    def test_shutdown_runs_the_manager_on_the_dispatcher_thread_then_saves(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        order = []
+        core = self._persistent_core({})
+        dispatcher = core.scheduler._thread
+        core.manager.shutdown = lambda: order.append(("shutdown", threading.current_thread() is dispatcher))
+        core.manager.save_state = lambda: order.append(("save", threading.current_thread() is dispatcher)) or True
+        core.shutdown()
+        self.assertEqual(order, [("shutdown", True), ("save", True)])
+
+    def test_run_until_done_leaves_no_listener_behind(self):
+        core = HeadlessCore({"folder": str(Path(tempfile.mkdtemp()))})
+        self.addCleanup(core.shutdown)
+        before = len(core.manager.queue_complete._callbacks)
+        core.run_until_done(timeout=0.05)
+        core.run_until_done(timeout=0.05)
+        self.assertEqual(len(core.manager.queue_complete._callbacks), before)
 
     def test_restore_can_be_switched_off_and_a_plain_core_never_saves(self):
         self.cleared, self.applied, self.saves = [], [], []
@@ -1353,6 +1384,7 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
                 return []
 
         server = ApiServer(ApiService(Stuck(), TOKEN), port=0)
+        server.DRAIN_SECONDS = 1.0          # waits for a running request, but only this long
         server.start()
         conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
         self.addCleanup(conn.close)
@@ -1406,3 +1438,57 @@ class TokenFileAclTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
         integration._ACL_DONE.clear()
 
+
+
+class ApiShutdownTests(unittest.TestCase):
+    """Stopping the server waits for the request being handled, and a full server says 503 instead of just hanging up."""
+
+    class SlowBackend(FakeBackend):
+        started = threading.Event()
+
+        def history(self, query, limit):
+            self.started.set()
+            time.sleep(0.6)
+            return super().history(query, limit)
+
+    def test_stop_waits_for_a_request_that_is_running(self):
+        backend = self.SlowBackend()
+        backend.started = threading.Event()
+        server = ApiServer(ApiService(backend, TOKEN), 0)
+        port = server.start()
+        result = {}
+
+        def ask():
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/history?q=x",
+                                         headers={"Authorization": f"Bearer {TOKEN}"})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    result["status"] = response.status
+            except OSError as exc:
+                result["error"] = exc
+        thread = threading.Thread(target=ask)
+        thread.start()
+        self.assertTrue(backend.started.wait(5))
+        began = time.monotonic()
+        server.stop()
+        waited = time.monotonic() - began
+        thread.join(5)
+        self.assertEqual(result.get("status"), 200, result)
+        self.assertGreater(waited, 0.2, "stop returned while the request was still being handled")
+        self.assertFalse(server.running)
+
+    def test_a_server_with_no_free_slot_answers_503_with_retry_after(self):
+        import socket
+        server = ApiServer(ApiService(FakeBackend(), TOKEN), 0)
+        port = server.start()
+        self.addCleanup(server.stop)
+        server._httpd.MAX_CLIENTS = 1
+        server._httpd._slots = threading.BoundedSemaphore(1)
+        hold = socket.create_connection(("127.0.0.1", port))          # takes the only slot and sends nothing
+        self.addCleanup(hold.close)
+        time.sleep(0.3)
+        probe = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.addCleanup(probe.close)
+        data = probe.recv(200)
+        self.assertTrue(data.startswith(b"HTTP/1.1 503"), data)
+        self.assertIn(b"Retry-After: 1", data)

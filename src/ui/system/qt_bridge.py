@@ -259,7 +259,7 @@ class ApiController:
 
     def stop(self) -> None:
         if self.server:
-            self.server.stop()
+            self.server.stop(drain=2.0)
             self.server = None
 
     @property

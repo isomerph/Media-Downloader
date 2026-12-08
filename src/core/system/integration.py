@@ -632,6 +632,8 @@ class _Server(ThreadingHTTPServer):
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(self.MAX_CLIENTS)
+        self._busy = 0
+        self._idle = threading.Condition()
         super().__init__(*args, **kwargs)
 
     def server_bind(self):
@@ -643,19 +645,44 @@ class _Server(ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
-            self.shutdown_request(request)             # too many open connections: drop this one
+            self._refuse(request)                      # too many open connections
             return
+        with self._idle:
+            self._busy += 1
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._slots.release()
+            self._finished()
             raise
+
+    def _refuse(self, request) -> None:
+        """Answer 503 with Retry-After on a plain connection (a TLS client has not shaken hands yet, so it only sees
+        the connection close), then close."""
+        if not self.socket.__class__.__name__.startswith("SSL"):
+            try:
+                request.settimeout(1.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n"
+                                b"Connection: close\r\n\r\n")
+            except OSError:
+                pass
+        self.shutdown_request(request)
+
+    def _finished(self) -> None:
+        self._slots.release()
+        with self._idle:
+            self._busy -= 1
+            self._idle.notify_all()
 
     def process_request_thread(self, request, client_address):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._slots.release()
+            self._finished()
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Block until no request is being handled, or ``timeout`` seconds passed; True when idle."""
+        with self._idle:
+            return self._idle.wait_for(lambda: self._busy == 0, timeout)
 
     def handle_error(self, request, client_address):
         error = sys.exc_info()[1]
@@ -670,7 +697,7 @@ class ApiServer:
                  tls: tuple[str, str] | None = None):
         """``tls=(certificate, key)`` serves HTTPS (TLS 1.2 or newer) instead of HTTP."""
         self.service, self.port, self.host, self.tls = service, port, host, tls
-        self._httpd: ThreadingHTTPServer | None = None
+        self._httpd: _Server | None = None
         self._thread: threading.Thread | None = None
 
     @property
@@ -700,10 +727,20 @@ class ApiServer:
         LOG.info("API listening on %s:%s%s", self.host, self.port, " (HTTPS)" if self.tls else "")
         return self.port
 
-    def stop(self) -> None:
+    DRAIN_SECONDS = 10.0
+
+    def stop(self, drain: float | None = None) -> None:
+        """Stop accepting, let the requests already being handled finish (up to ``drain`` seconds, default
+        ``DRAIN_SECONDS``), then close. Callers shut the queue down after this returns, so no request can still be
+        using it. The window passes a short time: a request waiting for the window thread cannot finish while that
+        thread is stopping the server."""
         if self._httpd:
-            self._httpd.shutdown()
-            self._httpd.server_close()
+            httpd = self._httpd
+            wait = self.DRAIN_SECONDS if drain is None else drain
+            httpd.shutdown()                               # no new connections
+            if not httpd.wait_idle(wait):
+                LOG.warning("API requests were still running after %.0f s; closing anyway", wait)
+            httpd.server_close()
             self._httpd = self._thread = None
 
 # ============================================================================

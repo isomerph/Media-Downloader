@@ -2873,7 +2873,10 @@ class HeadlessCore:
             result.append(self.manager.restore_state(
                 state, on_item_restored=lambda item_id: self.manager.apply_session_options(item_id, session)))
         self.scheduler.call(restore)
-        QueueManager.clear_saved_state()
+        # Keep the old file until a new one has been written: it is the only copy of the queue until then. Writing
+        # replaces it, so there is nothing to clear; if the write fails the old file stays for the next start.
+        if not self.save_queue():
+            LOG_ML.warning("The restored queue could not be saved yet; the previous saved queue is kept")
         restored, skipped = result[0] if result else (0, 0)
         LOG_ML.info("Restored %d download(s) from the last run (%d could not be resumed)", restored, skipped)
         return restored
@@ -2929,14 +2932,27 @@ class HeadlessCore:
     def run_until_done(self, timeout: float = 0.0) -> bool:
         """Block until the queue empties. Returns False when ``timeout`` seconds passed first."""
         done = threading.Event()
-        self.manager.queue_complete.connect(lambda *a: done.set())
-        return done.wait(timeout or None)
+
+        def finished(*_args):
+            done.set()
+        self.manager.queue_complete.connect(finished)
+        try:
+            return done.wait(timeout or None)
+        finally:
+            try:
+                self.manager.queue_complete.disconnect(finished)      # a second call must not add another listener
+            except (TypeError, RuntimeError):
+                pass
 
     def shutdown(self) -> None:
         """Stop active downloads and let the worker pool drain, save the queue, then stop the scheduler."""
         self._autosave_stop.set()
         try:
-            self.manager.shutdown()
+            try:
+                # the dispatcher thread owns the manager, so the shutdown runs there (the API has been drained first)
+                self.scheduler.call(self.manager.shutdown, timeout=60.0)
+            except TimeoutError:
+                LOG_ML.warning("The queue did not stop in time")
             if self.persist and not self.save_queue():
                 LOG_ML.warning("The queue could not be saved at shutdown")
         finally:
