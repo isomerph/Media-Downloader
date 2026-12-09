@@ -1,9 +1,10 @@
 """Data behind the speed graph and the connection map in the queue's detail panel (no Qt)."""
+
 import math
 
 from core.downloads.queue_item import QueueItem
 
-SPEED_HISTORY_MAX = 120         # samples kept per download (one a second: the last two minutes)
+SPEED_HISTORY_MAX = 120  # samples kept per download (one a second: the last two minutes)
 SPEED_SAMPLE_SECONDS = 1.0
 MAX_SEGMENTS = 256
 
@@ -25,7 +26,7 @@ def push_speed(item: QueueItem, speed, now: float) -> bool:
     history = item.setdefault("speed_history", [])
     history.append(max(0.0, value) if value is not None else 0.0)
     if len(history) > SPEED_HISTORY_MAX:
-        del history[:len(history) - SPEED_HISTORY_MAX]
+        del history[: len(history) - SPEED_HISTORY_MAX]
     item["_speed_last"] = now
     return True
 
@@ -76,8 +77,15 @@ def segment_rows(segments, total) -> list[dict]:
     for index, (start, pos, end) in enumerate(clean_segments(segments, total), 1):
         length = end - start
         done = (pos - start) / length
-        rows.append({"index": index, "start": start, "end": end, "done": done,
-                     "state": "done" if pos >= end else ("active" if pos > start else "waiting")})
+        rows.append(
+            {
+                "index": index,
+                "start": start,
+                "end": end,
+                "done": done,
+                "state": "done" if pos >= end else ("active" if pos > start else "waiting"),
+            }
+        )
     return rows
 
 

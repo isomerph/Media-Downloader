@@ -1,4 +1,5 @@
 """U8/U13: every colour preset meets WCAG AA for text, and the interface does not grow new hard-coded colours."""
+
 import re
 import unittest
 from pathlib import Path
@@ -31,6 +32,7 @@ class PresetContrastTests(unittest.TestCase):
 
     def test_sidebar_text_is_readable(self):
         from core.theme.presets import apply_preset
+
         for ident in PRESETS:
             for pal in apply_preset({"light": {}, "dark": {}}, ident).values():
                 if pal.get("sidebar") and pal.get("fg"):

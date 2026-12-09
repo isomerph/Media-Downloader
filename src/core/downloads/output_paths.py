@@ -9,6 +9,7 @@ from pathlib import Path
 # output_paths - Collision-free output paths for batch processing (audio and video dialogs).
 # ============================================================================
 
+
 def unique_output_path(folder, source_name: str, used: MutableSet[str]) -> Path:
     """Return ``folder/source_name`` or the first ``stem_N.ext`` that is free.
 

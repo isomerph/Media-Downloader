@@ -138,9 +138,9 @@ class OptionsSettingsIO:
             # active; the cookie jar came up empty and the only clue
             # was a login-required error on the next link.
             import logging
+
             logging.getLogger("MediaDownloader").warning(
-                "Saved cookie profile %r is no longer present; "
-                "falling back to the quick-pick source.",
+                "Saved cookie profile %r is no longer present; falling back to the quick-pick source.",
                 saved_profile_id,
             )
             self.cookie_profile_combo.setCurrentIndex(0)
@@ -151,9 +151,7 @@ class OptionsSettingsIO:
         # file. setCurrentText fires _on_cookie_source_changed, which
         # enables/disables the file-edit and browse-button based on the
         # restored source, so the file text below is set afterwards.
-        self.cookie_source_combo.setCurrentText(
-            s.get("cookie_source", COOKIE_SOURCE_OPTIONS[0])
-        )
+        self.cookie_source_combo.setCurrentText(s.get("cookie_source", COOKIE_SOURCE_OPTIONS[0]))
         self.cookie_file_edit.setText(s.get("cookie_file", ""))
 
     def current_settings_dict(self) -> dict:
@@ -170,7 +168,8 @@ class OptionsSettingsIO:
             "sub_format": self.sub_format(),
             "folder_structure": self.folder_structure(),
             "subdirectory_extractor": self.subdirectory_extractor(),
-            "subdirectory_playlist_title": self.subdirectory_playlist_title(),            "filename_format": self.filename_format(),
+            "subdirectory_playlist_title": self.subdirectory_playlist_title(),
+            "filename_format": self.filename_format(),
             "custom_filename_template": self.custom_filename_template(),
             "advanced_formats": self.advanced_formats(),
             "avoid_overwrite": self.avoid_overwrite(),

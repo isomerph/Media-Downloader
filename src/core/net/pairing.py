@@ -5,6 +5,7 @@ else (no history, no folders, no settings, no removing files). Tokens live in me
 choosing "Forget all devices" ends every pairing. The QR code needs the small ``segno`` package; without it the
 address and code are still shown as text.
 """
+
 from __future__ import annotations
 
 import os
@@ -56,7 +57,7 @@ class PairingBook:
 
     def revoke_all(self) -> int:
         with self._lock:
-            self._purge()                    # expired ones are already gone; do not count them as devices
+            self._purge()  # expired ones are already gone; do not count them as devices
             count = len(self._tokens)
             self._tokens.clear()
             return count
@@ -94,7 +95,7 @@ def lan_addresses(timeout: float = 1.0) -> list[str]:
     found: list[str] = []
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 9))          # a documentation address: only picks the outgoing interface
+            probe.connect(("192.0.2.1", 9))  # a documentation address: only picks the outgoing interface
             found.append(probe.getsockname()[0])
     except OSError:
         pass
@@ -115,9 +116,10 @@ def certificate_fingerprint(cert_path: str | Path) -> str:
     """SHA-256 fingerprint of a PEM certificate as ``AB:CD:...``, to compare with what the phone's browser shows."""
     import hashlib
     import ssl
+
     der = ssl.PEM_cert_to_DER_cert(Path(cert_path).read_text(encoding="ascii", errors="ignore"))
     digest = hashlib.sha256(der).hexdigest().upper()
-    return ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+    return ":".join(digest[i : i + 2] for i in range(0, len(digest), 2))
 
 
 def certificate_names(cert_path: str | Path) -> set[str] | None:
@@ -127,6 +129,7 @@ def certificate_names(cert_path: str | Path) -> set[str] | None:
         import datetime
 
         from cryptography import x509
+
         cert = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
         try:
             san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -140,12 +143,13 @@ def certificate_names(cert_path: str | Path) -> set[str] | None:
         return None
 
 
-def ensure_self_signed_certificate(cert_path: str | Path, key_path: str | Path, names: list[str],
-                                   renew_days: int = 30) -> bool:
+def ensure_self_signed_certificate(
+    cert_path: str | Path, key_path: str | Path, names: list[str], renew_days: int = 30
+) -> bool:
     """Make the certificate if it is missing, and make it again when this computer has a name or address the
     certificate does not cover (a new LAN address after a router change) or it expires within ``renew_days``.
     Returns True when a new certificate was written (its fingerprint changed, so a phone must trust it again)."""
-    wanted = {n.lower() for n in names if n and n not in ("0.0.0.0", "::")}      # noqa: S104 (a wildcard is not a host name)
+    wanted = {n.lower() for n in names if n and n not in ("0.0.0.0", "::")}  # noqa: S104 (a wildcard is not a host name)
     have = certificate_names(cert_path) if Path(cert_path).is_file() and Path(key_path).is_file() else None
     if have is not None:
         days = next((int(n[6:]) for n in have if n.startswith("@days:")), 0)
@@ -155,8 +159,9 @@ def ensure_self_signed_certificate(cert_path: str | Path, key_path: str | Path, 
     return True
 
 
-def make_self_signed_certificate(cert_path: str | Path, key_path: str | Path, names: list[str],
-                                 days: int = 825) -> None:
+def make_self_signed_certificate(
+    cert_path: str | Path, key_path: str | Path, names: list[str], days: int = 825
+) -> None:
     """Write a self-signed certificate and its key for the given host names or addresses (needs the optional
     ``cryptography`` package). The key file is owner-only. Raises RuntimeError when the package is missing."""
     try:
@@ -178,18 +183,27 @@ def make_self_signed_certificate(cert_path: str | Path, key_path: str | Path, na
         except ValueError:
             alt.append(x509.DNSName(name))
     now = datetime.datetime.now(datetime.UTC)
-    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
-               .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
-               .not_valid_after(now + datetime.timedelta(days=days))
-               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True))
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    )
     if alt:
         builder = builder.add_extension(x509.SubjectAlternativeName(alt), critical=False)
     cert = builder.sign(key, hashes.SHA256())
     Path(cert_path).parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as handle:
-        handle.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()))
+        handle.write(
+            key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
+        )
     Path(cert_path).write_bytes(cert.public_bytes(serialization.Encoding.PEM))
 
 
@@ -199,5 +213,5 @@ def qr_matrix(text: str) -> list[list[bool]] | None:
         import segno
     except ImportError:
         return None
-    code = segno.make_qr(text, error="m")            # a full QR code: phone cameras do not all read Micro QR
-    return [[bool(cell) for cell in row] for row in code.matrix_iter(border=4)]    # 4 modules is the standard quiet zone
+    code = segno.make_qr(text, error="m")  # a full QR code: phone cameras do not all read Micro QR
+    return [[bool(cell) for cell in row] for row in code.matrix_iter(border=4)]  # 4 modules is the standard quiet zone

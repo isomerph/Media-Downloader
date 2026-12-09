@@ -45,7 +45,6 @@ from ui.toolkit.ui_kit import ui_kit
 # ============================================================================
 
 
-
 def _icon_pixmap(name: str, role: str, size: int):
     return icons.pixmap(name, pal().get(role, role), size, 3)
 
@@ -65,6 +64,7 @@ def _keyboard_focus(widget: QWidget) -> bool:
 # =============================================================================
 # Segmented
 # =============================================================================
+
 
 class Segmented(QWidget):
     """A pill-shaped single-choice control.
@@ -304,6 +304,7 @@ class Segmented(QWidget):
 # FilterChip / ChipGroup
 # =============================================================================
 
+
 class FilterChip(QAbstractButton):
     """Toggle chip. `caption` adds a small second line (e.g. an estimated size)."""
 
@@ -393,8 +394,9 @@ class FilterChip(QAbstractButton):
             bottom = QRectF(text_x, rect.y() + 26, block_w + 4, 18)
             painter.drawText(bottom, Qt.AlignVCenter | Qt.AlignLeft, self._caption)
         else:
-            painter.drawText(QRectF(text_x, rect.y(), block_w + 4, rect.height()),
-                             Qt.AlignVCenter | Qt.AlignLeft, self.text())
+            painter.drawText(
+                QRectF(text_x, rect.y(), block_w + 4, rect.height()), Qt.AlignVCenter | Qt.AlignLeft, self.text()
+            )
         if t > 0.01:
             painter.setOpacity(min(1.0, t))
             pm = icons.pixmap("check", content, 14, 3)
@@ -408,10 +410,10 @@ class FilterChip(QAbstractButton):
 class ChipGroup(QWidget):
     """A wrapping row of FilterChips.
 
-        group = ChipGroup(exclusive=True)
-        group.addChip("1080", "1080p", caption="~148 MB")
-        group.valueChanged.connect(...)          # exclusive: the chosen value
-        group.valuesChanged.connect(...)         # multiple: list of chosen values
+    group = ChipGroup(exclusive=True)
+    group.addChip("1080", "1080p", caption="~148 MB")
+    group.valueChanged.connect(...)          # exclusive: the chosen value
+    group.valuesChanged.connect(...)         # multiple: list of chosen values
     """
 
     valueChanged = Signal(object)
@@ -535,6 +537,7 @@ class ChipGroup(QWidget):
 # Switch
 # =============================================================================
 
+
 class Switch(QAbstractButton):
     """52x32 Material switch. Use like a checkbox: isChecked(), toggled(bool)."""
 
@@ -571,7 +574,9 @@ class Switch(QAbstractButton):
         track = QRectF(2, 4, 48, 24)
         on = self.isChecked()
         track_on = palette["accent"]
-        track_off = palette["surface_container_highest"] if "surface_container_highest" in palette else palette["surface_high"]
+        track_off = (
+            palette["surface_container_highest"] if "surface_container_highest" in palette else palette["surface_high"]
+        )
         painter.setBrush(color(track_on if on else track_off, alpha))
         if on:
             painter.setPen(Qt.NoPen)
@@ -603,12 +608,13 @@ class Switch(QAbstractButton):
 # TextField
 # =============================================================================
 
+
 class TextField(QWidget):
     """Filled text field with a floating label.
 
-        field = TextField("Download folder", icon="folder", clearable=True)
-        field.set_error("Folder doesn't exist")   # red outline + message
-        field.set_helper("Where files are saved") # shown when there's no error
+    field = TextField("Download folder", icon="folder", clearable=True)
+    field.set_error("Folder doesn't exist")   # red outline + message
+    field.set_helper("Where files are saved") # shown when there's no error
     """
 
     textChanged = Signal(str)
@@ -616,9 +622,15 @@ class TextField(QWidget):
 
     FIELD_H = 56
 
-    def __init__(self, label: str = "", text: str = "", placeholder: str = "",
-                 icon: str | None = None, clearable: bool = False,
-                 parent: QWidget | None = None):
+    def __init__(
+        self,
+        label: str = "",
+        text: str = "",
+        placeholder: str = "",
+        icon: str | None = None,
+        clearable: bool = False,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self._label = label
         self._icon = icon
@@ -689,7 +701,9 @@ class TextField(QWidget):
     def _place(self) -> None:
         top = 22 if self._label else 16
         self.edit.setGeometry(
-            self._left_pad(), top, max(10, self.width() - self._left_pad() - self._right_pad()),
+            self._left_pad(),
+            top,
+            max(10, self.width() - self._left_pad() - self._right_pad()),
             self.FIELD_H - top - 6,
         )
 
@@ -726,8 +740,12 @@ class TextField(QWidget):
             self.update()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if (event.button() == Qt.LeftButton and self._clearable and self.edit.text()
-                and self._clear_rect().contains(event.position())):
+        if (
+            event.button() == Qt.LeftButton
+            and self._clearable
+            and self.edit.text()
+            and self._clear_rect().contains(event.position())
+        ):
             self.edit.clear()
         self.edit.setFocus(Qt.MouseFocusReason)
 
@@ -760,8 +778,7 @@ class TextField(QWidget):
         painter.restore()
 
         if self._icon:
-            painter.drawPixmap(QPointF(16, (self.FIELD_H - 20) / 2),
-                               icons.pixmap(self._icon, palette["muted"], 20, 3))
+            painter.drawPixmap(QPointF(16, (self.FIELD_H - 20) / 2), icons.pixmap(self._icon, palette["muted"], 20, 3))
 
         if self._label:
             t = max(0.0, min(1.0, self._float.value))
@@ -796,6 +813,7 @@ class TextField(QWidget):
 # =============================================================================
 # WavyProgress
 # =============================================================================
+
 
 class WavyProgress(QWidget):
     """Progress bar with a wavy active segment while work is running.
@@ -915,12 +933,12 @@ class WavyProgress(QWidget):
 # Skeleton
 # =============================================================================
 
+
 class Skeleton(QWidget):
     """Rounded placeholder block with a moving shimmer. Show these while a
     playlist or preview is loading, then swap in the real widgets."""
 
-    def __init__(self, width: int | None = None, height: int = 16, radius: int = 8,
-                 parent: QWidget | None = None):
+    def __init__(self, width: int | None = None, height: int = 16, radius: int = 8, parent: QWidget | None = None):
         super().__init__(parent)
         self._radius = radius
         self._phase = 0.0
@@ -947,6 +965,7 @@ class Skeleton(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         from PySide6.QtGui import QLinearGradient
+
         palette = pal()
         base = palette.get("surface_container_high", palette["surface_high"])
         light = palette.get("surface_container_highest", palette["border"])
@@ -971,11 +990,11 @@ class Skeleton(QWidget):
 # ElevatedCard
 # =============================================================================
 
+
 class ElevatedCard(ui_kit.Card):
     """ui.toolkit.kit.Card with a drop shadow that rises while the pointer is over it."""
 
-    def __init__(self, interactive: bool = False, rest: int = 1, hover: int = 2,
-                 parent: QWidget | None = None):
+    def __init__(self, interactive: bool = False, rest: int = 1, hover: int = 2, parent: QWidget | None = None):
         super().__init__(interactive=interactive, parent=parent)
         self.setProperty("elevated", True)
         hover_lift(self, rest, hover)

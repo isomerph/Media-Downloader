@@ -12,8 +12,7 @@ from pathlib import Path
 from core.base import tr
 
 
-def sha256_file(path: str, chunk_size: int = 1024 * 1024,
-                abort_event: threading.Event | None = None) -> str:
+def sha256_file(path: str, chunk_size: int = 1024 * 1024, abort_event: threading.Event | None = None) -> str:
     """Return the SHA-256 fingerprint of a file without loading it all
     in memory.
 
@@ -26,12 +25,15 @@ def sha256_file(path: str, chunk_size: int = 1024 * 1024,
         while True:
             if abort_event is not None and abort_event.is_set():
                 from core.utils import CancelledError
+
                 raise CancelledError("Verification canceled during hashing")
             chunk = media_file.read(chunk_size)
             if not chunk:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
 def sha256_head(path: str, head_size: int) -> str:
     """SHA-256 of the first `head_size` bytes of a file (or the whole
     file, if it's shorter than that).
@@ -57,6 +59,7 @@ def sha256_head(path: str, head_size: int) -> str:
             digest.update(chunk)
             remaining -= len(chunk)
     return digest.hexdigest()
+
 
 # Size threshold above which find_duplicate_files hashes the head of a
 # file before hashing the whole thing. 64 KB is small enough to be
@@ -235,16 +238,15 @@ def find_duplicate_files(folder: str, recursive: bool = True, abort_event=None) 
                 by_hash.setdefault(fingerprint, []).append(path_str)
 
     # -- Assemble the result (unchanged shape) ---------------------------
-    groups = [
-        {"kind": "filename", "files": sorted(files)}
-        for files in by_name.values() if len(files) > 1
-    ]
+    groups = [{"kind": "filename", "files": sorted(files)} for files in by_name.values() if len(files) > 1]
     groups.extend(
         {"kind": "content", "sha256": fingerprint, "files": sorted(files)}
-        for fingerprint, files in by_hash.items() if len(files) > 1
+        for fingerprint, files in by_hash.items()
+        if len(files) > 1
     )
     groups.sort(key=lambda group: (group["kind"], group["files"][0].casefold()))
     return {"groups": groups, "unreadable": unreadable}
+
 
 # BUG-52: whole-word markers, so "Copyright" or "Season_1" are not copies.
 _COPY_MARKER_RE = re.compile(
@@ -284,7 +286,9 @@ def _suggest_keeper(group: dict) -> str | None:
                 return os.path.getsize(path)
             except OSError:
                 return 0
+
         return max(files, key=size_of)
+
     # Content group - byte-identical. Prefer the "original" copy.
     def rank(path):
         try:
@@ -296,4 +300,5 @@ def _suggest_keeper(group: dict) -> str | None:
         # BUG-52: mtime now comes before the path text. The path is unique,
         # so as the last key it never decided anything.
         return (has_copy_marker, len(Path(path).parts), mtime, path.casefold())
+
     return min(files, key=rank)

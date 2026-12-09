@@ -7,6 +7,7 @@
 Informational first: without --strict the exit code is 0 and the differences are only reported. Baselines are made
 on Linux with the bundled font, so differences on other systems are expected; compare on the same system.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -15,13 +16,13 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["MD_REDUCED_MOTION"] = "1"          # no fades: every image is the settled state
+os.environ["MD_REDUCED_MOTION"] = "1"  # no fades: every image is the settled state
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
 
 PAGES = ("download", "queue", "torrents", "history", "tools", "settings")
 SIZES = ((1100, 720), (700, 520))
-TOLERANCE = 0.01          # mean difference per channel, as a fraction of 255 (1%)
+TOLERANCE = 0.01  # mean difference per channel, as a fraction of 255 (1%)
 
 
 def render(out: Path) -> list[Path]:
@@ -31,12 +32,17 @@ def render(out: Path) -> list[Path]:
 
     import _testkit  # noqa: F401
     from main_patch import main_patch
+
     app = QApplication.instance() or QApplication([])
     from ui import main
-    patchers = [patch("ui.queue_view.lists_history.save_history", return_value=True),
-                main_patch("load_settings", return_value={"reduced_motion": True}),
-                main_patch("save_settings", return_value=True), main_patch("backup_config", return_value=None),
-                patch("core.downloads.state_store.save_queue_state", return_value=True)]
+
+    patchers = [
+        patch("ui.queue_view.lists_history.save_history", return_value=True),
+        main_patch("load_settings", return_value={"reduced_motion": True}),
+        main_patch("save_settings", return_value=True),
+        main_patch("backup_config", return_value=None),
+        patch("core.downloads.state_store.save_queue_state", return_value=True),
+    ]
     for p in patchers:
         p.start()
     try:
@@ -64,12 +70,16 @@ def render(out: Path) -> list[Path]:
 def difference(a: Path, b: Path) -> float:
     """Mean per-channel difference between two images (1.0 = completely different; size change counts as 1.0)."""
     from PySide6.QtGui import QImage
-    first, second = QImage(str(a)).convertToFormat(QImage.Format_RGB32), QImage(str(b)).convertToFormat(QImage.Format_RGB32)
+
+    first, second = (
+        QImage(str(a)).convertToFormat(QImage.Format_RGB32),
+        QImage(str(b)).convertToFormat(QImage.Format_RGB32),
+    )
     if first.size() != second.size():
         return 1.0
     total = 0
     pa, pb = bytes(first.constBits()), bytes(second.constBits())
-    step = 4 * 3                       # sample every third pixel: fast enough, still catches layout changes
+    step = 4 * 3  # sample every third pixel: fast enough, still catches layout changes
     count = 0
     for i in range(0, len(pa) - 3, step):
         total += abs(pa[i] - pb[i]) + abs(pa[i + 1] - pb[i + 1]) + abs(pa[i + 2] - pb[i + 2])

@@ -14,7 +14,6 @@ from core.utils import (
 class OptionsValues:
     """What the panel's controls currently say, as plain values. Mixed into ``OptionsPanel``."""
 
-
     def media_type(self) -> str:
         return "video" if self.video_radio.isChecked() else "audio"
 
@@ -147,8 +146,7 @@ class OptionsValues:
         if source == "Cookies file...":
             path = self.cookie_file_edit.text().strip()
             return {"cookiefile": path} if path else {}
-        browser_map = {"Chrome": "chrome", "Firefox": "firefox", "Edge": "edge",
-                       "Brave": "brave", "Safari": "safari"}
+        browser_map = {"Chrome": "chrome", "Firefox": "firefox", "Edge": "edge", "Brave": "brave", "Safari": "safari"}
         browser = browser_map.get(source)
         return {"cookiesfrombrowser": (browser,)} if browser else {}
 
@@ -158,6 +156,7 @@ class OptionsValues:
         tokens = text.replace(",", " ").replace(";", " ").split()
         if len(tokens) > 1:
             from core.net.proxy_pool import parse_proxy_list
+
             good = parse_proxy_list(text)[0]
             return good[0] if good else tokens[0]
         return text
@@ -165,6 +164,7 @@ class OptionsValues:
     def proxy_list(self) -> list:
         """Every usable proxy in the box (see core.net.proxy_pool.parse_proxy_list)."""
         from core.net.proxy_pool import parse_proxy_list
+
         return parse_proxy_list(self.proxy_edit.text())[0]
 
     def user_agent(self) -> str:

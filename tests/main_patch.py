@@ -2,17 +2,24 @@
 
 The window is split into main.py plus mixin modules (main_win_*, ...) and controllers (window/controllers). Each module imports the names it
 uses, so a patch has to land on every module that holds the name. This does that."""
+
 import glob
 import os
 import sys
 from unittest.mock import MagicMock, patch
 
 _UI = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "ui")
-_NAMES = ["ui.main"] + sorted(
-    "ui.window." + os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(_UI, "window", "main*.py"))
-) + sorted(
-    "ui.window.controllers." + os.path.splitext(os.path.basename(p))[0]
-    for p in glob.glob(os.path.join(_UI, "window", "controllers", "[a-z]*.py")))
+_NAMES = (
+    ["ui.main"]
+    + sorted(
+        "ui.window." + os.path.splitext(os.path.basename(p))[0]
+        for p in glob.glob(os.path.join(_UI, "window", "main*.py"))
+    )
+    + sorted(
+        "ui.window.controllers." + os.path.splitext(os.path.basename(p))[0]
+        for p in glob.glob(os.path.join(_UI, "window", "controllers", "[a-z]*.py"))
+    )
+)
 
 
 class main_patch:

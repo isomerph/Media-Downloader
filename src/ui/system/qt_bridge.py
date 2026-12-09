@@ -42,7 +42,6 @@ class QtScheduler(QObject, Scheduler):
         fn(*args)
 
 
-
 class QueueManagerAdapter(QObject):
     """Re-exposes core.base.Events as Qt Signals so existing widget
     code needs no changes."""
@@ -70,12 +69,24 @@ class QueueManagerAdapter(QObject):
         super().__init__(parent)
         self._manager = manager
         for name in (
-            "item_added", "item_changed", "item_removed",
-            "group_added", "group_changed", "group_removed",
-            "queue_reordered", "log", "summary_changed",
-            "overall_progress_changed", "queue_paused_changed",
-            "notify", "queue_complete", "webhook_event",
-            "storage_warning", "history_entry", "file_relocated", "duplicate_skipped",
+            "item_added",
+            "item_changed",
+            "item_removed",
+            "group_added",
+            "group_changed",
+            "group_removed",
+            "queue_reordered",
+            "log",
+            "summary_changed",
+            "overall_progress_changed",
+            "queue_paused_changed",
+            "notify",
+            "queue_complete",
+            "webhook_event",
+            "storage_warning",
+            "history_entry",
+            "file_relocated",
+            "duplicate_skipped",
         ):
             getattr(manager, name).connect(
                 getattr(self, name).emit,
@@ -89,9 +100,7 @@ class QueueManagerAdapter(QObject):
         return getattr(self._manager, name)
 
 
-
 _scheduler: QtScheduler | None = None
-
 
 
 def init_scheduler(parent=None) -> QtScheduler:
@@ -102,21 +111,23 @@ def init_scheduler(parent=None) -> QtScheduler:
     return _scheduler
 
 
-
-def run_in_background(fn, *args, on_done=None, on_error=None,
-                      pool=None, **kwargs):
+def run_in_background(fn, *args, on_done=None, on_error=None, pool=None, **kwargs):
     if _scheduler is None:
         raise RuntimeError("ui.system.tools.init_scheduler() must be called first")
     return core_workers.run_in_background(
-        fn, *args,
-        on_done=on_done, on_error=on_error,
-        pool=pool, scheduler=_scheduler, **kwargs,
+        fn,
+        *args,
+        on_done=on_done,
+        on_error=on_error,
+        pool=pool,
+        scheduler=_scheduler,
+        **kwargs,
     )
-
 
 
 class GuiInvoker(QObject):
     """Runs a callable on the GUI thread and hands back its result (blocking the calling worker)."""
+
     _run = Signal(object)
 
     def __init__(self, parent=None):
@@ -140,7 +151,6 @@ class GuiInvoker(QObject):
         return box.get("result")
 
 
-
 class WindowBackend(ApiBackend):
     version = __version__
 
@@ -152,16 +162,30 @@ class WindowBackend(ApiBackend):
 
     def default_folder(self) -> str:
         panel = self.w.options_panel
-        return str(panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
-                   or Path.home() / "Downloads")
+        return str(
+            panel.current_settings_dict().get("folder") or self.w.settings.get("folder") or Path.home() / "Downloads"
+        )
 
-    def add_urls(self, urls: list[str], folder: str | None, sha256: str = "", queue: str = "",
-                 find_checksum: bool = False, mirrors: list[str] | None = None,
-                 allow_duplicates: bool = False, headers: dict | None = None) -> list[str]:
+    def add_urls(
+        self,
+        urls: list[str],
+        folder: str | None,
+        sha256: str = "",
+        queue: str = "",
+        find_checksum: bool = False,
+        mirrors: list[str] | None = None,
+        allow_duplicates: bool = False,
+        headers: dict | None = None,
+    ) -> list[str]:
         from core.downloads.queue_manager import apply_api_extras, build_download_job
+
         panel = self.w.options_panel
-        target = Path(folder or panel.current_settings_dict().get("folder") or self.w.settings.get("folder")
-                      or Path.home() / "Downloads").expanduser()
+        target = Path(
+            folder
+            or panel.current_settings_dict().get("folder")
+            or self.w.settings.get("folder")
+            or Path.home() / "Downloads"
+        ).expanduser()
         target.mkdir(parents=True, exist_ok=True)
         base, retry = panel.current_outtmpl(), panel.retry_policy()
         ids = []
@@ -169,11 +193,19 @@ class WindowBackend(ApiBackend):
         allowed = [url for url in urls if self.w._url_allowed(url)]
         if urls and not allowed:
             from core.system.integration import ApiError
+
             raise ApiError(403, "Every address is blocked by your URL rules (Settings > Site rules).")
         for url in allowed:
             job = build_download_job(panel, target, base, retry, url, "API")
-            apply_api_extras(job, sha256=sha256, queue=queue, find_checksum=find_checksum, mirrors=mirrors,
-                             allow_duplicates=allow_duplicates, headers=headers)
+            apply_api_extras(
+                job,
+                sha256=sha256,
+                queue=queue,
+                find_checksum=find_checksum,
+                mirrors=mirrors,
+                allow_duplicates=allow_duplicates,
+                headers=headers,
+            )
             item_id = job.enqueue_with(self.manager(), auto_start=True)
             if item_id:
                 ids.append(item_id)
@@ -184,10 +216,13 @@ class WindowBackend(ApiBackend):
 
     def history(self, query: str, limit: int) -> list[dict]:
         from core.downloads import services as library
+
         rows = library.filter_entries(list(self.w.history_widget.history), query=query)
         rows = rows[-limit:][::-1]
-        return [{k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")} for e in rows]
-
+        return [
+            {k: e.get(k) for k in ("id", "title", "url", "website", "status", "date", "file_path", "format")}
+            for e in rows
+        ]
 
 
 class ApiController:
@@ -199,6 +234,7 @@ class ApiController:
         self.server: ApiServer | None = None
         self.token = load_or_create_token(API_TOKEN_PATH)
         from core.net.pairing import PairingBook
+
         self.pairing = PairingBook()
 
     def lan_wanted(self) -> bool:
@@ -215,18 +251,28 @@ class ApiController:
         lan = self.lan_wanted()
         host = "0.0.0.0" if lan else "127.0.0.1"  # noqa: S104 (all interfaces only when the user turned LAN access on)
         want_tls = lan and bool(self.window.settings.get("lan_https", False))
-        if (self.server and self.server.running and self.server.port == port and self.server.host == host
-                and bool(self.server.tls) == want_tls):
-            return ""      # same address, port and transport; a change of HTTP/HTTPS must restart the listener
+        if (
+            self.server
+            and self.server.running
+            and self.server.port == port
+            and self.server.host == host
+            and bool(self.server.tls) == want_tls
+        ):
+            return ""  # same address, port and transport; a change of HTTP/HTTPS must restart the listener
         self.stop()
         allowed = []
         if lan:
             import socket
 
             from core.net.pairing import lan_addresses
-            allowed = lan_addresses() + [socket.gethostname().lower(), "@lan"]    # "@lan": any private IP, so a new address works
-        service = ApiService(WindowBackend(self.window), self.token, invoke=self.invoker,
-                             allowed_hosts=allowed, pairing=self.pairing)
+
+            allowed = lan_addresses() + [
+                socket.gethostname().lower(),
+                "@lan",
+            ]  # "@lan": any private IP, so a new address works
+        service = ApiService(
+            WindowBackend(self.window), self.token, invoke=self.invoker, allowed_hosts=allowed, pairing=self.pairing
+        )
         tls = None
         if want_tls:
             try:
@@ -248,9 +294,11 @@ class ApiController:
 
         from core.base import APP_DATA_DIR
         from core.net import pairing
+
         cert, key = Path(APP_DATA_DIR) / "lan-cert.pem", Path(APP_DATA_DIR) / "lan-key.pem"
-        pairing.ensure_self_signed_certificate(cert, key, ["localhost", "127.0.0.1", socket.gethostname().lower(),
-                                                           *pairing.lan_addresses()])
+        pairing.ensure_self_signed_certificate(
+            cert, key, ["localhost", "127.0.0.1", socket.gethostname().lower(), *pairing.lan_addresses()]
+        )
         return str(cert), str(key)
 
     @property
@@ -267,27 +315,39 @@ class ApiController:
         return f"http://127.0.0.1:{self.server.port}" if self.server else ""
 
 
-
 def install_qt_translator() -> None:
     """Route core's tr() through Qt's translator; call once QApplication exists."""
-    _core_i18n.set_translator(
-        lambda text, context="App": QCoreApplication.translate(context, text)
-    )
-
+    _core_i18n.set_translator(lambda text, context="App": QCoreApplication.translate(context, text))
 
 
 FAKE_CHECK_RESULT = {
-    "valid": True, "is_playlist": False,
-    "info": {"title": "Sample video title that is fairly long to test wrapping", "uploader": "Channel",
-             "view_count": 1200, "duration_string": "12:34"},
-    "resolutions": [2160, 1080, 720], "audio_formats": [], "like_count": 10, "upload_date": "20250101",
-    "video_id": "abc", "website": "YouTube",
+    "valid": True,
+    "is_playlist": False,
+    "info": {
+        "title": "Sample video title that is fairly long to test wrapping",
+        "uploader": "Channel",
+        "view_count": 1200,
+        "duration_string": "12:34",
+    },
+    "resolutions": [2160, 1080, 720],
+    "audio_formats": [],
+    "like_count": 10,
+    "upload_date": "20250101",
+    "video_id": "abc",
+    "website": "YouTube",
     "formats": [
-        {"format_id": "v", "vcodec": "avc1", "acodec": "none", "height": 1080, "fps": 60, "filesize": 1000, "tbr": 4500},
+        {
+            "format_id": "v",
+            "vcodec": "avc1",
+            "acodec": "none",
+            "height": 1080,
+            "fps": 60,
+            "filesize": 1000,
+            "tbr": 4500,
+        },
         {"format_id": "a", "vcodec": "none", "acodec": "mp4a", "filesize": 100},
     ],
 }
-
 
 
 def _parse_size(arg: str) -> tuple:
@@ -295,9 +355,9 @@ def _parse_size(arg: str) -> tuple:
     return int(width), int(height)
 
 
-
 def screenshot_main(argv) -> int:
     from unittest.mock import patch  # developer command only: keep unittest out of normal launches
+
     # Only this developer command renders without a window; setting it at import time would make the real app headless.
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = Path(argv[1])
@@ -315,10 +375,15 @@ def screenshot_main(argv) -> int:
     app = QApplication(argv)
     with patch("ui.queue_view.lists.save_history", return_value=True):
         import main as app_main
+
         # Startup timers open modal dialogs (missing-FFmpeg check, restore-queue prompt)
         # and hit the network (update checks); none of that belongs in a screenshot run.
-        quiet = ("_startup_dependency_check", "_check_saved_queue_state",
-                 "_maybe_auto_check_ytdlp_update", "_maybe_auto_check_app_update")
+        quiet = (
+            "_startup_dependency_check",
+            "_check_saved_queue_state",
+            "_maybe_auto_check_ytdlp_update",
+            "_maybe_auto_check_app_update",
+        )
         patches = [patch.object(app_main.DownloaderWindow, name, lambda self: None) for name in quiet]
         for p in patches:
             p.start()
@@ -342,10 +407,16 @@ def screenshot_main(argv) -> int:
         # Phase 2: exercise the queue badge so it appears in the shot.
         window.queue_manager.max_concurrent = 0
         window.queue_manager.enqueue(
-            "https://example.test/one", {}, "Sample queued item", auto_start=False,
+            "https://example.test/one",
+            {},
+            "Sample queued item",
+            auto_start=False,
         )
         window.queue_manager.enqueue(
-            "https://example.test/two", {}, "Second queued item", auto_start=False,
+            "https://example.test/two",
+            {},
+            "Second queued item",
+            auto_start=False,
         )
         for _ in range(4):
             app.processEvents()
@@ -358,8 +429,6 @@ def screenshot_main(argv) -> int:
                 window._show_page(name)
                 for _ in range(4):
                     app.processEvents()
-                window.grab().save(
-                    str(out / f"{name}-{width}x{height}{suffix}.png")
-                )
+                window.grab().save(str(out / f"{name}-{width}x{height}{suffix}.png"))
                 print("saved", f"{name}-{width}x{height}{suffix}")
     return 0

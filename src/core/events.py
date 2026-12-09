@@ -46,11 +46,9 @@ class Event:
                 logging.getLogger(__name__).exception("Event listener %r failed", fn)
 
 
-
 class Scheduler:
     def post(self, fn: Callable[..., Any], *args: Any) -> None:
         raise NotImplementedError
-
 
 
 class SynchronousScheduler(Scheduler):
@@ -61,10 +59,8 @@ class SynchronousScheduler(Scheduler):
         fn(*args)
 
 
-
 class PeriodicTimer:
-    def __init__(self, interval_seconds: float, fn: Callable[[], None],
-                 scheduler: Scheduler) -> None:
+    def __init__(self, interval_seconds: float, fn: Callable[[], None], scheduler: Scheduler) -> None:
         self._interval = interval_seconds
         self._fn = fn
         self._scheduler = scheduler
@@ -115,10 +111,8 @@ class PeriodicTimer:
                 logging.getLogger(__name__).exception("Periodic timer callback failed")
 
 
-
 class OneShotTimer:
-    def __init__(self, delay_seconds: float, fn: Callable[[], None],
-                 scheduler: Scheduler) -> None:
+    def __init__(self, delay_seconds: float, fn: Callable[[], None], scheduler: Scheduler) -> None:
         self._delay = delay_seconds
         self._fn = fn
         self._scheduler = scheduler

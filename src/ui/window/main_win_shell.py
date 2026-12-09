@@ -2,7 +2,6 @@
 
 Split out of main.py so no single file holds the whole window."""
 
-
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import (
     QIcon,
@@ -74,6 +73,7 @@ class ShellMixin:
         # dialog can fire once. The scheduled call below delays the
         # dialog until the window has actually painted.
         from core.base import session_crashed_last_time
+
         self._previous_crash_timestamp = session_crashed_last_time()
 
         # Tool-card icon labels, tracked so they can be re-tinted when
@@ -133,7 +133,7 @@ class ShellMixin:
         # checked at a time; the first check runs shortly after startup.
         self.subscriptions = load_subscriptions()
         self._sub_check_running = False
-        self._sub_auto_queue = None          # (subscription id, deadline) while waiting on link checks
+        self._sub_auto_queue = None  # (subscription id, deadline) while waiting on link checks
         self._sub_timer = QTimer(self)
         self._sub_timer.setInterval(10 * 60 * 1000)
         self._sub_timer.timeout.connect(self._check_due_subscriptions)
@@ -153,6 +153,7 @@ class ShellMixin:
         self._tray_refresh_timer.timeout.connect(self._do_refresh_tray_state)
 
         from ui.system.tools import QueueManagerAdapter, init_scheduler
+
         self._qt_scheduler = init_scheduler(self)
         self._core_queue_manager = QueueManager(scheduler=self._qt_scheduler)
         self.queue_manager = QueueManagerAdapter(self._core_queue_manager, self)
@@ -160,14 +161,14 @@ class ShellMixin:
         self._core_queue_manager.verification_rules_provider = self._verification_rules
         self._core_queue_manager.scan_rules_provider = self._scan_rules
         from core.base import load_history as _load_history
+
         self._core_queue_manager.history_provider = _load_history
         self._core_queue_manager.guard_settings_provider = self._guard_settings
         self.queue_manager.duplicate_skipped.connect(self._on_duplicate_skipped)
         from core.downloads import torrent as _torrent
+
         _torrent.hub().scan_rules_provider = self._scan_rules
-        self.queue_manager.set_post_download_command_provider(
-            lambda: self.settings.get("post_download_command", "")
-        )
+        self.queue_manager.set_post_download_command_provider(lambda: self.settings.get("post_download_command", ""))
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
         self.queue_manager.item_finished.connect(self._on_item_finished)
@@ -219,9 +220,7 @@ class ShellMixin:
             self.torrents_page.history_entry.connect(self._add_torrent_history)
             self.torrents_page.show_in_history.connect(self._show_torrent_in_history)
         self.queue_manager.file_relocated.connect(self.history_widget.relocate_file)
-        self.queue_manager.set_post_download_rules_provider(
-            lambda: self.settings.get("post_download_rules", [])
-        )
+        self.queue_manager.set_post_download_rules_provider(lambda: self.settings.get("post_download_rules", []))
         self._setup_tray()
         self.options_panel.apply_settings(self.settings)
         self.queue_manager.set_retry_policy(self.options_panel.retry_policy())
@@ -229,21 +228,15 @@ class ShellMixin:
         if selected_profile_id:
             self._apply_download_profile(selected_profile_id)
         self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
-        self.queue_widget.concurrency_spin.setValue(
-            self.settings.get("max_concurrent_downloads", 2)
-        )
+        self.queue_widget.concurrency_spin.setValue(self.settings.get("max_concurrent_downloads", 2))
 
         # ------------------------------------------------------------------
         # H15: restore the speed limit + per-site cap.
         # ------------------------------------------------------------------
         if hasattr(self.queue_widget, "speed_limit_combo"):
-            self.queue_widget.speed_limit_combo.setCurrentText(
-                self.settings.get("speed_limit", SPEED_LIMIT_OPTIONS[0])
-            )
+            self.queue_widget.speed_limit_combo.setCurrentText(self.settings.get("speed_limit", SPEED_LIMIT_OPTIONS[0]))
         if hasattr(self.queue_widget, "custom_speed_edit"):
-            self.queue_widget.custom_speed_edit.setText(
-                self.settings.get("custom_speed", "")
-            )
+            self.queue_widget.custom_speed_edit.setText(self.settings.get("custom_speed", ""))
         # Give QueueManager a live view of the speed limit so
         # _start_worker can read it at start-time rather than relying
         # on whatever value was current when the item was enqueued.
@@ -272,16 +265,12 @@ class ShellMixin:
         # Item 8: give QueueManager a live view of the user's stall
         # timeout. Read on every stall-check tick, so a change takes
         # effect within 30 s without needing a restart.
-        self.queue_manager.set_stall_timeout_provider(
-            self.options_panel.stall_timeout_seconds
-        )
+        self.queue_manager.set_stall_timeout_provider(self.options_panel.stall_timeout_seconds)
         # #17: per-site request-delay provider, mirroring the
         # speed-limit provider wired a few lines above. Returns
         # (min_ms, max_ms) for the URL when a per-site override
         # exists in settings.
-        self.queue_manager.set_request_delay_provider(
-            self._current_per_site_request_delay
-        )
+        self.queue_manager.set_request_delay_provider(self._current_per_site_request_delay)
         per_domain_cap = int(self.settings.get("max_concurrent_per_domain", 2) or 2)
         self.queue_widget.per_domain_spin.setValue(per_domain_cap)
         self.queue_manager.set_max_concurrent_per_domain(per_domain_cap)
@@ -327,9 +316,7 @@ class ShellMixin:
         self._setup_metered_detection()
         if hasattr(self, "pause_on_metered_check"):
             self.pause_on_metered_check.blockSignals(True)
-            self.pause_on_metered_check.setChecked(
-                self.settings.get("pause_on_metered", False)
-            )
+            self.pause_on_metered_check.setChecked(self.settings.get("pause_on_metered", False))
             self.pause_on_metered_check.blockSignals(False)
         # Items 51, 52: new settings live on widgets created during
         # _build_ui, which has already run by this point.
@@ -338,6 +325,7 @@ class ShellMixin:
                 self.settings.get("categorize_enabled", False),
             )
             from core.base import DEFAULT_CATEGORY_FOLDERS
+
             for cat_key, edit in self._category_folder_edits.items():
                 edit.setText(
                     self.settings.get(
@@ -404,6 +392,7 @@ class ShellMixin:
     def _bind_shortcuts(self) -> None:
         """(Re)create the window shortcuts from the defaults plus the person's changes."""
         from core import shortcuts
+
         for old in getattr(self, "_shortcut_objects", []):
             old.setEnabled(False)
             old.setParent(None)
@@ -417,6 +406,7 @@ class ShellMixin:
 
     def _edit_shortcuts(self) -> None:
         from ui.dialogs.shortcuts_dialog import edit_shortcuts
+
         changes = edit_shortcuts(self, self.settings.get("shortcuts"))
         if changes is None:
             return
@@ -458,6 +448,7 @@ class ShellMixin:
                 self._selected_url = None
                 self._on_selection_changed()
                 return
+
     # ------------------------------------------------------------------
     # Window memory and drop-anywhere
     # ------------------------------------------------------------------
@@ -541,11 +532,13 @@ class ShellMixin:
     def _publish_default_proxy(self, *_args) -> None:
         """Let RSS polling and .torrent fetching use the proxy typed in the options panel."""
         from core.net.netpolicy import set_default_proxy
+
         set_default_proxy(self.options_panel.proxy())
 
     def _sync_proxy_pool(self, *_args) -> None:
         """Build the proxy pool from the proxy box: two or more usable proxies make a pool, otherwise none."""
         from core.net.proxy_pool import ProxyPool
+
         try:
             proxies = self.options_panel.proxy_list()
         except Exception:  # noqa: BLE001 - never let a typo in the box break the window
@@ -553,5 +546,5 @@ class ShellMixin:
         current = self._core_queue_manager.proxy_pool
         if len(proxies) < 2:
             self._core_queue_manager.proxy_pool = None
-        elif current is None or current.proxies != proxies:      # keep the failure memory while the list is unchanged
+        elif current is None or current.proxies != proxies:  # keep the failure memory while the list is unchanged
             self._core_queue_manager.proxy_pool = ProxyPool(proxies)

@@ -70,6 +70,7 @@ from ui.toolkit.icons import pixmap
 # Theme state
 # ---------------------------------------------------------------------------
 
+
 class _ThemeState(QObject):
     changed = Signal(str)
 
@@ -113,8 +114,13 @@ def themed_icon(name: str, role: str = "fg", size: int = 18) -> QIcon:
 
 
 _KIND_ICON_NAMES = {
-    "installer": "package", "document": "file-text", "torrent": "share-2",
-    "video": "film", "audio": "music", "image": "image", "other": "files",
+    "installer": "package",
+    "document": "file-text",
+    "torrent": "share-2",
+    "video": "film",
+    "audio": "music",
+    "image": "image",
+    "other": "files",
 }
 
 
@@ -164,7 +170,7 @@ def file_kind_pixmap(kind: str, width: int, height: int, dpr: float = 1.0) -> QP
             path.closeSubpath()
             painter.drawPath(path)
             cx = x + w / 2
-            for i in range(4):          # the zipper: alternating teeth down the middle
+            for i in range(4):  # the zipper: alternating teeth down the middle
                 y = top + h * (0.34 + i * 0.15)
                 dx = w * 0.07
                 painter.drawLine(QPointF(cx - dx if i % 2 == 0 else cx, y), QPointF(cx if i % 2 == 0 else cx + dx, y))
@@ -193,16 +199,26 @@ def set_property(widget: QWidget, name: str, value) -> None:
 
 # Which palette role an icon takes so it stays legible on each button variant.
 _VARIANT_ICON_ROLE = {
-    "accent": "accent_fg", "tonal": "on_secondary_container", "text": "accent",
-    "danger": "bg", "icon": "fg", None: "fg",
+    "accent": "accent_fg",
+    "tonal": "on_secondary_container",
+    "text": "accent",
+    "danger": "bg",
+    "icon": "fg",
+    None: "fg",
 }
 
 
 class IconPushButton(QPushButton):
     """A QPushButton whose icon follows the theme. Pass `text` for a labelled button."""
 
-    def __init__(self, text: str = "", icon_name: str | None = None, variant: str | None = None,
-                 icon_size: int = 18, parent: QWidget | None = None):
+    def __init__(
+        self,
+        text: str = "",
+        icon_name: str | None = None,
+        variant: str | None = None,
+        icon_size: int = 18,
+        parent: QWidget | None = None,
+    ):
         super().__init__(text, parent)
         self._icon_name = icon_name
         self._icon_size = icon_size
@@ -235,8 +251,9 @@ class IconPushButton(QPushButton):
         self.setIconSize(QSize(self._icon_size, self._icon_size))
 
 
-def icon_button(icon_name: str, tooltip: str, on_click: Callable | None = None,
-                variant: str = "icon", icon_size: int = 18) -> IconPushButton:
+def icon_button(
+    icon_name: str, tooltip: str, on_click: Callable | None = None, variant: str = "icon", icon_size: int = 18
+) -> IconPushButton:
     """Icon-only button with the tooltip doubling as its accessible name."""
     button = IconPushButton("", icon_name, variant, icon_size)
     button.setToolTip(tooltip)
@@ -256,8 +273,9 @@ def help_button(topic: str) -> IconPushButton:
     def open_guide() -> None:
         QDesktopServices.openUrl(QUrl(help_topics.url(topic)))
 
-    button = icon_button("circle-help", tr("Help: {text}", "UiKit").format(text=help_topics.explanation(topic)),
-                         open_guide, icon_size=16)
+    button = icon_button(
+        "circle-help", tr("Help: {text}", "UiKit").format(text=help_topics.explanation(topic)), open_guide, icon_size=16
+    )
     button.setObjectName("helpButton_" + topic)
     return button
 
@@ -265,6 +283,7 @@ def help_button(topic: str) -> IconPushButton:
 # ---------------------------------------------------------------------------
 # Accessibility: every control a screen reader can land on gets a name
 # ---------------------------------------------------------------------------
+
 
 def _form_layout_label(widget) -> str:
     """The label a QFormLayout shows beside this control, looking through nested layouts and wrapper rows."""
@@ -327,7 +346,10 @@ def _cell_or_view_name(widget) -> str:
             column = view.horizontalHeaderItem(index.column())
             first = view.item(index.row(), 0)
             parts = [first.text() if first and index.column() else "", column.text() if column else ""]
-            return " - ".join(p for p in (parts[0], parts[1]) if p) or f"Row {index.row() + 1}, column {index.column() + 1}"
+            return (
+                " - ".join(p for p in (parts[0], parts[1]) if p)
+                or f"Row {index.row() + 1}, column {index.column() + 1}"
+            )
     return ""
 
 
@@ -337,8 +359,16 @@ def audit_accessibility(root, fix: bool = True) -> list:
     Buttons use their text or tooltip; inputs use their buddy label, placeholder or tooltip; lists and tables
     use their tooltip. Returns the widgets that still have no name, so a test (or a developer) can see what is left.
     """
-    interactive = (QAbstractButton, QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox,
-                   QAbstractSlider, QAbstractItemView)
+    interactive = (
+        QAbstractButton,
+        QLineEdit,
+        QTextEdit,
+        QPlainTextEdit,
+        QComboBox,
+        QAbstractSpinBox,
+        QAbstractSlider,
+        QAbstractItemView,
+    )
     unnamed = []
     for widget in [root, *root.findChildren(QWidget)]:
         if not isinstance(widget, interactive) or widget.accessibleName():
@@ -346,8 +376,12 @@ def audit_accessibility(root, fix: bool = True) -> list:
         # Line edits inside combo boxes and spin boxes are part of their parent, not separate controls.
         if isinstance(widget, QLineEdit) and isinstance(widget.parentWidget(), (QComboBox, QAbstractSpinBox)):
             continue
-        if (isinstance(widget, (QScrollBar, QHeaderView)) or widget.objectName().startswith("qt_")
-                or isinstance(widget, QAbstractButton) and isinstance(widget.parentWidget(), QAbstractItemView)):
+        if (
+            isinstance(widget, (QScrollBar, QHeaderView))
+            or widget.objectName().startswith("qt_")
+            or isinstance(widget, QAbstractButton)
+            and isinstance(widget.parentWidget(), QAbstractItemView)
+        ):
             continue  # Qt's own parts of a list or table: the view carries the name
         name = ""
         if isinstance(widget, QAbstractButton):
@@ -369,7 +403,12 @@ class _AccessibilityNamer(QObject):
     """Application-wide filter: names the controls of every window the first time it is shown."""
 
     def eventFilter(self, obj, event):  # noqa: N802 - Qt API
-        if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and not obj.property("_a11y_done"):
+        if (
+            event.type() == QEvent.Show
+            and isinstance(obj, QWidget)
+            and obj.isWindow()
+            and not obj.property("_a11y_done")
+        ):
             obj.setProperty("_a11y_done", True)
             try:
                 audit_accessibility(obj)
@@ -388,6 +427,7 @@ def install_accessibility_namer(app) -> None:
 # ---------------------------------------------------------------------------
 # Surfaces
 # ---------------------------------------------------------------------------
+
 
 class Card(QFrame):
     """A bordered surface. Fill `.body` (a QVBoxLayout) with content.
@@ -416,18 +456,21 @@ class Card(QFrame):
         set_property(self, "selected", bool(selected))
 
     def mouseReleaseEvent(self, event) -> None:
-        if (self.property("interactive") and event.button() == Qt.LeftButton
-                and self.rect().contains(event.position().toPoint())):
+        if (
+            self.property("interactive")
+            and event.button() == Qt.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
             self.clicked.emit()
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event) -> None:
-        if (self.property("interactive")
-                and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)):
+        if self.property("interactive") and event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
             self.clicked.emit()
             event.accept()
             return
         super().keyPressEvent(event)
+
 
 class Chip(QLabel):
     def __init__(self, text: str = "", parent: QWidget | None = None):
@@ -454,8 +497,15 @@ def page_header(title: str, subtitle: str = "") -> QWidget:
 class EmptyState(QWidget):
     """Centered icon + title + hint, with an optional call-to-action."""
 
-    def __init__(self, icon_name: str, title: str, hint: str = "", action_text: str = "",
-                 on_action: Callable | None = None, parent: QWidget | None = None):
+    def __init__(
+        self,
+        icon_name: str,
+        title: str,
+        hint: str = "",
+        action_text: str = "",
+        on_action: Callable | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self._icon_name = icon_name
         layout = QVBoxLayout(self)
@@ -511,9 +561,16 @@ class _Message(QFrame):
     action_clicked = Signal()
     dismissed = Signal()
 
-    def __init__(self, kind: str, message: str, level: str = "info", action_text: str = "",
-                 closable: bool = True, parent: QWidget | None = None,
-                 with_level_chip: bool = False):
+    def __init__(
+        self,
+        kind: str,
+        message: str,
+        level: str = "info",
+        action_text: str = "",
+        closable: bool = True,
+        parent: QWidget | None = None,
+        with_level_chip: bool = False,
+    ):
         super().__init__(parent)
         level = level if level in _LEVEL_ICON else "info"
         self.level = level
@@ -568,8 +625,12 @@ class _Message(QFrame):
         """A second text button next to the main action (e.g. "Open file" beside "Show in folder")."""
         button = IconPushButton(text, variant="text")
         button.clicked.connect(lambda _c=False: callback())
-        self._row.insertWidget(self._row.indexOf(self.action_button) if self.action_button else self._row.count() - 1,
-                               button, 0, Qt.AlignVCenter)
+        self._row.insertWidget(
+            self._row.indexOf(self.action_button) if self.action_button else self._row.count() - 1,
+            button,
+            0,
+            Qt.AlignVCenter,
+        )
         self.extra_button = button
 
     def _on_theme_changed(self, _name: str) -> None:
@@ -577,6 +638,7 @@ class _Message(QFrame):
 
     def _tint(self) -> None:
         from ui.toolkit.kit import level_colors
+
         accent = level_colors(current_theme())[self.level][1]
         self.icon_label.setPixmap(icons.pixmap(_LEVEL_ICON[self.level], accent, 20, 3))
 
@@ -587,10 +649,15 @@ class _Message(QFrame):
 class Banner(_Message):
     """Persistent inline message (e.g. 'FFmpeg not found'). Hides itself when dismissed."""
 
-    def __init__(self, message: str, level: str = "info", action_text: str = "",
-                 closable: bool = True, parent: QWidget | None = None):
-        super().__init__("banner", message, level, action_text, closable, parent,
-                         with_level_chip=True)
+    def __init__(
+        self,
+        message: str,
+        level: str = "info",
+        action_text: str = "",
+        closable: bool = True,
+        parent: QWidget | None = None,
+    ):
+        super().__init__("banner", message, level, action_text, closable, parent, with_level_chip=True)
         self.dismissed.connect(self.hide)
 
     def set_message(self, message: str, level: str | None = None) -> None:
@@ -625,6 +692,7 @@ class Toast(_Message):
         the fade is decorative, and users who have asked their OS to
         minimise animation are the ones most likely to be hurt by it."""
         from ui.toolkit.kit import reduced_motion_enabled
+
         if reduced_motion_enabled():
             self._fade.stop()
             self._effect.setOpacity(opacity)
@@ -654,9 +722,16 @@ class ToastManager(QObject):
         self.toasts: list = []
         window.installEventFilter(self)
 
-    def show(self, message: str, level: str = "info", action_text: str = "",
-             on_action: Callable | None = None, duration_ms: int | None = None,
-             extra_text: str = "", on_extra: Callable | None = None) -> Toast:
+    def show(
+        self,
+        message: str,
+        level: str = "info",
+        action_text: str = "",
+        on_action: Callable | None = None,
+        duration_ms: int | None = None,
+        extra_text: str = "",
+        on_extra: Callable | None = None,
+    ) -> Toast:
         while len(self.toasts) >= self.MAX_VISIBLE:
             self.dismiss(self.toasts[0], animate=False)
         toast = Toast(message, level, action_text, self._window)

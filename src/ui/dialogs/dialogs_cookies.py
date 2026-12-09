@@ -111,7 +111,9 @@ class CookieProfileEditDialog(QDialog):
             return
         source = self.source_combo.currentText()
         if source == COOKIE_PROFILE_FILE_OPTION and not self.file_edit.text().strip():
-            QMessageBox.warning(self, tr("File required", "Dialogs"), tr("Pick a cookies file for this profile.", "Dialogs"))
+            QMessageBox.warning(
+                self, tr("File required", "Dialogs"), tr("Pick a cookies file for this profile.", "Dialogs")
+            )
             return
 
         self._profile["id"] = self._profile.get("id") or uuid.uuid4().hex[:12]
@@ -145,10 +147,12 @@ class CookieProfilesDialog(QDialog):
         self.profiles = load_cookie_profiles()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(
-            "Save cookies for different sites/accounts so you can switch "
-            "between them instead of re-picking a file or browser each time."
-        ))
+        layout.addWidget(
+            _muted(
+                "Save cookies for different sites/accounts so you can switch "
+                "between them instead of re-picking a file or browser each time."
+            )
+        )
 
         self.list_widget = QListWidget()
         self.list_widget.itemDoubleClicked.connect(lambda _i: self._edit_selected())
@@ -211,7 +215,6 @@ class CookieProfilesDialog(QDialog):
             self._refresh_list()
             self.profiles_changed.emit()
 
-
     def _edit_selected(self) -> None:
         profile = self._selected_profile()
         if not profile:
@@ -243,7 +246,11 @@ class CookieProfilesDialog(QDialog):
         if not profile:
             QMessageBox.information(self, tr("Delete profile", "Dialogs"), tr("Select a profile first.", "Dialogs"))
             return
-        reply = QMessageBox.question(self, tr("Delete profile", "Dialogs"), tr("Delete '{name}'?", "Dialogs").format(name=profile.get('name', 'Unnamed')))
+        reply = QMessageBox.question(
+            self,
+            tr("Delete profile", "Dialogs"),
+            tr("Delete '{name}'?", "Dialogs").format(name=profile.get("name", "Unnamed")),
+        )
         if reply != QMessageBox.Yes:
             return
 
@@ -267,7 +274,7 @@ class CookieProfilesDialog(QDialog):
                     shared = any(
                         p is not profile and p.get("file_path") and Path(p["file_path"]).resolve() == resolved
                         for p in self.profiles
-                    )         # a duplicated profile points at the same file; keep it while another profile uses it
+                    )  # a duplicated profile points at the same file; keep it while another profile uses it
                     if managed_root in resolved.parents and resolved.is_file() and not shared:
                         resolved.unlink()
                 except OSError as error:
@@ -329,10 +336,12 @@ class DownloadProfilesDialog(QDialog):
         if not name:
             self._refresh_list()
             return
-        if any(p["id"] != profile_id and p.get("name", "").strip().casefold() == name.casefold()
-               for p in self.profiles):
-            QMessageBox.warning(self, tr("Name in use", "Dialogs"),
-                                tr("Another profile already has that name.", "Dialogs"))
+        if any(
+            p["id"] != profile_id and p.get("name", "").strip().casefold() == name.casefold() for p in self.profiles
+        ):
+            QMessageBox.warning(
+                self, tr("Name in use", "Dialogs"), tr("Another profile already has that name.", "Dialogs")
+            )
             self._refresh_list()
             return
         for profile in self.profiles:

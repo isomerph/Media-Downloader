@@ -1,4 +1,5 @@
 """U4: Settings categories are a list on the left; categories changed from the defaults get a dot."""
+
 import unittest
 
 from PySide6.QtWidgets import QApplication, QLabel
@@ -11,6 +12,7 @@ app = QApplication.instance() or QApplication([])
 class SettingsCategoriesTests(unittest.TestCase):
     def make(self):
         from ui.window.settings_nav import SettingsCategories
+
         nav = SettingsCategories()
         self.addCleanup(nav.deleteLater)
         for name in ("General", "Downloads", "Network"):
@@ -34,7 +36,7 @@ class SettingsCategoriesTests(unittest.TestCase):
         self.assertTrue(nav.is_changed("Network"))
         self.assertIn("●", nav.list.item(2).text())
         self.assertNotIn("●", nav.list.item(1).text())
-        self.assertEqual(nav.tabText(2), "Network")          # the dot is display-only
+        self.assertEqual(nav.tabText(2), "Network")  # the dot is display-only
         nav.set_changed(set())
         self.assertNotIn("●", nav.list.item(2).text())
 
@@ -47,12 +49,14 @@ class SettingsCategoriesTests(unittest.TestCase):
 
     def test_changed_keys_ignores_unsaved_and_equal_values(self):
         from ui.window.settings_nav import changed_keys
+
         defaults = {"a": 1, "b": 2, "c": 3}
         self.assertEqual(changed_keys({"a": 1, "b": 5}, defaults, ("a", "b", "c", "zzz")), ["b"])
 
     def test_every_listed_key_is_a_real_setting(self):
         from core.base import validate_settings
         from ui.window.settings_nav import CATEGORY_KEYS
+
         defaults = validate_settings({})
         missing = [k for keys in CATEGORY_KEYS.values() for k in keys if k not in defaults]
         self.assertEqual(missing, [])
@@ -64,16 +68,21 @@ class SettingsPageTests(unittest.TestCase):
 
         from main_patch import main_patch
         from ui import main
-        patchers = [patch("ui.queue_view.lists_history.save_history", return_value=True),
-                    main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                    main_patch("backup_config", return_value=None),
-                    patch("core.downloads.state_store.save_queue_state", return_value=True)]
+
+        patchers = [
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ]
         for p in patchers:
             p.start()
             self.addCleanup(p.stop)
         win = main.DownloaderWindow()
         self.addCleanup(win.close)
         from ui.window.settings_nav import SettingsCategories
+
         self.assertIsInstance(win.settings_tabs, SettingsCategories)
         self.assertEqual(win.settings_tabs.count(), 10)
         win._show_page("settings")

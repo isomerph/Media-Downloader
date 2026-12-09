@@ -1,4 +1,5 @@
 """Subscriptions: watch a channel or playlist and surface new uploads (split out of base.py; base re-exports every name)."""
+
 from __future__ import annotations
 
 import json
@@ -11,7 +12,9 @@ from collections.abc import Callable
 def _base():
     # Looked up at call time so a test that patches a path or helper on ``core.base`` still takes effect.
     from core import base
+
     return base
+
 
 # ============================================================================
 # subscriptions - Subscriptions: watch a channel or playlist and surface new uploads.
@@ -21,17 +24,29 @@ MODES = ("notify", "queue")
 MAX_SUBSCRIPTIONS = 50
 MAX_SEEN = 3000
 MAX_PENDING = 200
-FETCH_LIMIT = 50                 # newest entries looked at per check
-ERROR_RETRY_SECONDS = 3600       # retry a failed check sooner than the full interval
+FETCH_LIMIT = 50  # newest entries looked at per check
+ERROR_RETRY_SECONDS = 3600  # retry a failed check sooner than the full interval
 
 
 def new_subscription(url: str, name: str = "") -> dict:
     return {
-        "id": uuid.uuid4().hex[:12], "name": name or url, "url": url.strip(),
-        "enabled": True, "interval_hours": 6, "mode": "notify",
-        "include": "", "exclude": "", "min_minutes": 0, "max_minutes": 0,
-        "backfill": 0, "initialized": False, "seen": [], "pending": [],
-        "last_checked": 0.0, "last_error": "", "found_total": 0,
+        "id": uuid.uuid4().hex[:12],
+        "name": name or url,
+        "url": url.strip(),
+        "enabled": True,
+        "interval_hours": 6,
+        "mode": "notify",
+        "include": "",
+        "exclude": "",
+        "min_minutes": 0,
+        "max_minutes": 0,
+        "backfill": 0,
+        "initialized": False,
+        "seen": [],
+        "pending": [],
+        "last_checked": 0.0,
+        "last_error": "",
+        "found_total": 0,
     }
 
 
@@ -42,7 +57,7 @@ def _text(value, limit: int) -> str:
 def _int(value, low: int, high: int, default: int) -> int:
     try:
         return max(low, min(int(value), high))
-    except (TypeError, ValueError, OverflowError):     # OverflowError: a hand-edited "Infinity"
+    except (TypeError, ValueError, OverflowError):  # OverflowError: a hand-edited "Infinity"
         return default
 
 
@@ -71,10 +86,11 @@ def normalize_subscription(raw) -> dict | None:
     seen = raw.get("seen")
     sub["seen"] = [str(i) for i in seen if i][-MAX_SEEN:] if isinstance(seen, list) else []
     pending = []
-    for entry in (raw.get("pending") or [] if isinstance(raw.get("pending"), list) else []):
+    for entry in raw.get("pending") or [] if isinstance(raw.get("pending"), list) else []:
         if isinstance(entry, dict) and entry.get("id") and entry.get("url"):
-            pending.append({"id": str(entry["id"]), "url": _text(entry["url"], 1000),
-                            "title": _text(entry.get("title"), 200)})
+            pending.append(
+                {"id": str(entry["id"]), "url": _text(entry["url"], 1000), "title": _text(entry.get("title"), 200)}
+            )
     sub["pending"] = pending[:MAX_PENDING]
     try:
         checked = float(raw.get("last_checked", 0) or 0)
@@ -82,7 +98,7 @@ def normalize_subscription(raw) -> dict | None:
     except (TypeError, ValueError, OverflowError):
         sub["last_checked"] = 0.0
     sub["last_error"] = _text(raw.get("last_error"), 300)
-    sub["found_total"] = _int(raw.get("found_total"), 0, 10 ** 9, 0)
+    sub["found_total"] = _int(raw.get("found_total"), 0, 10**9, 0)
     return sub
 
 
@@ -162,7 +178,7 @@ def apply_check(sub: dict, entries: list[dict], now: float | None = None) -> tup
     else:
         candidates = fresh
     announced = [e for e in candidates if passes_filters(sub, e) and e.get("url")]
-    for entry in fresh:                       # filtered-out ones must not come back next time
+    for entry in fresh:  # filtered-out ones must not come back next time
         seen.append(str(entry["id"]))
     sub["seen"] = seen[-MAX_SEEN:]
     pending = list(sub.get("pending") or [])
@@ -200,7 +216,7 @@ def _flatten(entries, depth: int = 0) -> list[dict]:
             out.extend(_flatten(nested, depth + 1))
             continue
         if str(entry.get("ie_key") or "").lower().endswith("tab"):
-            continue                          # a channel tab (Videos / Shorts), not a video
+            continue  # a channel tab (Videos / Shorts), not a video
         out.append(entry)
     return out
 
@@ -211,10 +227,16 @@ def fetch_feed(url: str, cookie_opts: dict | None = None, limit: int = FETCH_LIM
     import yt_dlp
 
     from core.utils import QuietLogger, resolve_entry_url, resolve_optional_ydl_extras
+
     opts = {
-        "quiet": True, "no_warnings": True, "logger": QuietLogger(),
-        "extract_flat": True, "playlistend": limit, "skip_download": True,
-        **resolve_optional_ydl_extras(), **(cookie_opts or {}),
+        "quiet": True,
+        "no_warnings": True,
+        "logger": QuietLogger(),
+        "extract_flat": True,
+        "playlistend": limit,
+        "skip_download": True,
+        **resolve_optional_ydl_extras(),
+        **(cookie_opts or {}),
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False) or {}
@@ -222,16 +244,20 @@ def fetch_feed(url: str, cookie_opts: dict | None = None, limit: int = FETCH_LIM
     for entry in _flatten(info.get("entries") if "entries" in info else [info])[:limit]:
         video_url = resolve_entry_url(entry)
         if entry.get("id") and video_url:
-            entries.append({
-                "id": str(entry["id"]), "url": video_url,
-                "title": entry.get("title") or "", "duration": entry.get("duration"),
-            })
+            entries.append(
+                {
+                    "id": str(entry["id"]),
+                    "url": video_url,
+                    "title": entry.get("title") or "",
+                    "duration": entry.get("duration"),
+                }
+            )
     return {"title": info.get("title") or "", "entries": entries}
 
 
-def check_subscription(sub: dict, cookie_opts: dict | None = None,
-                       fetch: Callable | None = None,
-                       now: float | None = None) -> tuple[dict, list[dict]]:
+def check_subscription(
+    sub: dict, cookie_opts: dict | None = None, fetch: Callable | None = None, now: float | None = None
+) -> tuple[dict, list[dict]]:
     """Fetch and fold in one subscription. Never raises: a failed fetch
     comes back as the subscription with ``last_error`` set and no new items.
     ``fetch`` is injectable for tests."""
@@ -243,12 +269,22 @@ def check_subscription(sub: dict, cookie_opts: dict | None = None,
         return record_error(sub, text or type(error).__name__, now), []
     updated, added = apply_check(sub, feed.get("entries") or [], now)
     if feed.get("title") and sub.get("name") == sub.get("url"):
-        updated["name"] = str(feed["title"])[:100]       # first successful check names it
+        updated["name"] = str(feed["title"])[:100]  # first successful check names it
     return updated, added
 
 
-_USER_KEYS = ("name", "url", "enabled", "interval_hours", "mode", "include", "exclude",
-              "min_minutes", "max_minutes", "backfill")
+_USER_KEYS = (
+    "name",
+    "url",
+    "enabled",
+    "interval_hours",
+    "mode",
+    "include",
+    "exclude",
+    "min_minutes",
+    "max_minutes",
+    "backfill",
+)
 
 
 def merge_user_edits(current: list[dict], edited: list[dict]) -> list[dict]:
@@ -269,7 +305,15 @@ def merge_user_edits(current: list[dict], edited: list[dict]) -> list[dict]:
         for key in _USER_KEYS:
             result[key] = item[key]
         if item["url"] != old["url"]:
-            result.update({"initialized": False, "seen": [], "pending": [],
-                           "last_checked": 0.0, "last_error": "", "found_total": 0})
+            result.update(
+                {
+                    "initialized": False,
+                    "seen": [],
+                    "pending": [],
+                    "last_checked": 0.0,
+                    "last_error": "",
+                    "found_total": 0,
+                }
+            )
         merged.append(result)
     return merged

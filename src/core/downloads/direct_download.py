@@ -51,7 +51,7 @@ class NoRangeSupport(DownloadError):
 
 @dataclass
 class Probe:
-    url: str                      # final URL after redirects
+    url: str  # final URL after redirects
     size: int | None
     ranges: bool
     filename: str
@@ -73,14 +73,14 @@ _INVISIBLE_RE = re.compile("[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff
 
 def safe_filename(name: str, default: str = "download") -> str:
     name = unquote(name or "").replace("\\", "/").rsplit("/", 1)[-1]
-    name = _INVISIBLE_RE.sub("", name)             # direction overrides and zero-width marks can fake an extension
+    name = _INVISIBLE_RE.sub("", name)  # direction overrides and zero-width marks can fake an extension
     name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip(" .")
     if not name or name.split(".")[0].lower() in _RESERVED:
         return default if not name else "_" + name
-    if len(name) > 200:                              # shorten the stem, never the extension
+    if len(name) > 200:  # shorten the stem, never the extension
         stem, dot, ext = name.rpartition(".")
         if dot and 0 < len(ext) <= 20:
-            name = stem[:200 - len(ext) - 1].rstrip(" .") + "." + ext
+            name = stem[: 200 - len(ext) - 1].rstrip(" .") + "." + ext
         else:
             name = name[:200]
     return name
@@ -98,7 +98,7 @@ def filename_from_headers(content_disposition: str, url: str) -> str:
             except LookupError:
                 fname = unquote(m.group(2))
         if fname:
-            return safe_filename(fname.replace("%", "%25"))      # already decoded: keep a literal %41
+            return safe_filename(fname.replace("%", "%25"))  # already decoded: keep a literal %41
     return safe_filename(urlparse(url).path)
 
 
@@ -190,25 +190,39 @@ class _RateLimiter:
         with self._lock:
             now = time.monotonic()
             self._next = max(self._next, now) + nbytes / self.rate
-            delay = self._next - now - 1.0          # allow a one-second burst
+            delay = self._next - now - 1.0  # allow a one-second burst
         while delay > 0 and not cancel.is_set():
             time.sleep(min(delay, 0.1))
             delay -= 0.1
 
 
 class DirectDownloader:
-    def __init__(self, url: str, folder, filename: str | None = None, connections: int = 8,
-                 headers: dict[str, str] | None = None, timeout: float = 20.0, retries: int = 5,
-                 speed_limit: int = 0, progress: Callable[[dict], None] | None = None,
-                 cancel: threading.Event | None = None, expected_sha256: str = "",
-                 min_segment: int = MIN_SEGMENT, overwrite: bool = False, backoff: float = 1.0,
-                 policy: NetworkPolicy | None = None, host_limiter: HostLimiter | None = None,
-                 patience: float = 0.0, refresh_url: Callable[[str], str | None] | None = None,
-                 expected_hash: str = ""):
+    def __init__(
+        self,
+        url: str,
+        folder,
+        filename: str | None = None,
+        connections: int = 8,
+        headers: dict[str, str] | None = None,
+        timeout: float = 20.0,
+        retries: int = 5,
+        speed_limit: int = 0,
+        progress: Callable[[dict], None] | None = None,
+        cancel: threading.Event | None = None,
+        expected_sha256: str = "",
+        min_segment: int = MIN_SEGMENT,
+        overwrite: bool = False,
+        backoff: float = 1.0,
+        policy: NetworkPolicy | None = None,
+        host_limiter: HostLimiter | None = None,
+        patience: float = 0.0,
+        refresh_url: Callable[[str], str | None] | None = None,
+        expected_hash: str = "",
+    ):
         if urlparse(url).scheme not in ("http", "https"):
             raise DownloadError("Only http(s) links are supported")
         self.url, self.folder = url, Path(folder)
-        self._origin = urlparse(url).netloc.lower()       # where the user's cookies are allowed to go
+        self._origin = urlparse(url).netloc.lower()  # where the user's cookies are allowed to go
         self._origin_scheme = urlparse(url).scheme.lower()
         self.policy = policy or NetworkPolicy()
         self.host_limiter = host_limiter or HOST_LIMITER
@@ -222,14 +236,14 @@ class DirectDownloader:
         self.limiter = _RateLimiter(speed_limit)
         self.progress, self.cancel = progress, cancel or threading.Event()
         self.expected_sha256 = expected_sha256.lower().strip()
-        self.expected_hash = (expected_hash or "").lower().strip()        # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
+        self.expected_hash = (expected_hash or "").lower().strip()  # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
         self.min_segment, self.overwrite = max(1, int(min_segment)), overwrite
         self._lock = threading.Lock()
         self._segments: list[_Segment] = []
         self._downloaded = 0
-        self._cap = self.connections               # lowered when the server pushes back
+        self._cap = self.connections  # lowered when the server pushes back
         self._active = 0
-        self._spawn_backoff = 0.0              # seconds to wait before asking for more connections after a refusal
+        self._spawn_backoff = 0.0  # seconds to wait before asking for more connections after a refusal
         self._next_spawn = 0.0
         self._peak = 0
         self._error: Exception | None = None
@@ -260,10 +274,14 @@ class DirectDownloader:
         try:
             with self._open(method="HEAD") as r:
                 length = r.headers.get("Content-Length")
-                info = Probe(r.geturl(), int(length) if length and length.isascii() and length.isdigit() else None,
-                             "bytes" in (r.headers.get("Accept-Ranges") or "").lower(),
-                             filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
-                             r.headers.get("ETag", ""), r.headers.get("Last-Modified", ""))
+                info = Probe(
+                    r.geturl(),
+                    int(length) if length and length.isascii() and length.isdigit() else None,
+                    "bytes" in (r.headers.get("Accept-Ranges") or "").lower(),
+                    filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
+                    r.headers.get("ETag", ""),
+                    r.headers.get("Last-Modified", ""),
+                )
         except (urllib.error.URLError, OSError, ValueError) as exc:
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
@@ -279,9 +297,14 @@ class DirectDownloader:
                         length = r.headers.get("Content-Length")
                         total = int(length) if length and length.isascii() and length.isdigit() else None
                         ranges = False
-                    info = Probe(r.geturl(), total, ranges,
-                                 filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
-                                 r.headers.get("ETag", ""), r.headers.get("Last-Modified", ""))
+                    info = Probe(
+                        r.geturl(),
+                        total,
+                        ranges,
+                        filename_from_headers(r.headers.get("Content-Disposition", ""), r.geturl()),
+                        r.headers.get("ETag", ""),
+                        r.headers.get("Last-Modified", ""),
+                    )
             except urllib.error.HTTPError as exc:
                 exc.close()
                 raise DownloadError(f"The server answered HTTP {exc.code}")
@@ -295,8 +318,18 @@ class DirectDownloader:
             segs = [[s.start, s.end, s.pos] for s in self._segments]
         tmp = state_path.with_suffix(STATE_SUFFIX + ".tmp")
         try:
-            tmp.write_text(json.dumps({"url": self.url, "size": probe.size, "etag": probe.etag,
-                                       "last_modified": probe.last_modified, "segments": segs}), encoding="utf-8")
+            tmp.write_text(
+                json.dumps(
+                    {
+                        "url": self.url,
+                        "size": probe.size,
+                        "etag": probe.etag,
+                        "last_modified": probe.last_modified,
+                        "segments": segs,
+                    }
+                ),
+                encoding="utf-8",
+            )
             os.replace(tmp, state_path)
         except OSError as exc:
             LOG.debug("Could not save resume state: %s", exc)
@@ -305,9 +338,13 @@ class DirectDownloader:
     def _load_state(state_path: Path, part: Path, probe: Probe) -> list[_Segment] | None:
         try:
             st = json.loads(state_path.read_text(encoding="utf-8"))
-            if (st["size"] != probe.size or (st.get("etag") or "") != probe.etag
-                    or (st.get("last_modified") or "") != probe.last_modified
-                    or not part.is_file() or part.stat().st_size != probe.size):
+            if (
+                st["size"] != probe.size
+                or (st.get("etag") or "") != probe.etag
+                or (st.get("last_modified") or "") != probe.last_modified
+                or not part.is_file()
+                or part.stat().st_size != probe.size
+            ):
                 return None
             segs = [_Segment(int(a), int(b), int(c)) for a, b, c in st["segments"]]
             ok = all(0 <= s.start <= s.pos <= s.end <= probe.size for s in segs)
@@ -351,8 +388,17 @@ class DirectDownloader:
         """A lost or reset connection, as opposed to the server answering with an error."""
         if isinstance(exc, urllib.error.HTTPError):
             return False
-        return isinstance(exc, (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout,
-                                socket.gaierror, http.client.HTTPException))
+        return isinstance(
+            exc,
+            (
+                urllib.error.URLError,
+                ConnectionError,
+                TimeoutError,
+                socket.timeout,
+                socket.gaierror,
+                http.client.HTTPException,
+            ),
+        )
 
     def _worker(self, part: Path) -> None:
         failures = 0
@@ -366,7 +412,7 @@ class DirectDownloader:
         with fh:
             while not self.cancel.is_set() and self._error is None:
                 with self._lock:
-                    if self._active > self._cap:       # server asked us to slow down: retire this connection
+                    if self._active > self._cap:  # server asked us to slow down: retire this connection
                         return
                 seg = self._claim()
                 if seg is None:
@@ -379,15 +425,22 @@ class DirectDownloader:
                     self._no_range = True
                     self._fail(NoRangeSupport("Server ignored the Range header"))
                     return
-                except (urllib.error.URLError, OSError, ConnectionError, TimeoutError, DownloadError,
-                        http.client.HTTPException) as exc:
+                except (
+                    urllib.error.URLError,
+                    OSError,
+                    ConnectionError,
+                    TimeoutError,
+                    DownloadError,
+                    http.client.HTTPException,
+                ) as exc:
                     with self._lock:
                         seg.active = False
                     if isinstance(exc, DownloadError) and not isinstance(exc, _Retry):
                         self._fail(exc)
                         return
-                    if isinstance(exc, ssl.SSLCertVerificationError) or \
-                            isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                    if isinstance(exc, ssl.SSLCertVerificationError) or isinstance(
+                        getattr(exc, "reason", None), ssl.SSLCertVerificationError
+                    ):
                         self._fail(DownloadError(f"The site's security certificate was refused: {exc}"))
                         return
                     if self.patience > 0 and self._is_network_trouble(exc):
@@ -428,7 +481,7 @@ class DirectDownloader:
             return False
         with self._refresh_lock:
             if self.url != refused:
-                return True                       # another connection already got a new address
+                return True  # another connection already got a new address
             if self._refreshes >= 3:
                 return False
             self._refreshes += 1
@@ -447,7 +500,7 @@ class DirectDownloader:
                 size = None
             expected = sum(x.end - x.start for x in self._segments)
             if size is not None and expected and size != expected:
-                self.url = old                    # a different file: do not mix its bytes into this one
+                self.url = old  # a different file: do not mix its bytes into this one
                 return False
             return True
 
@@ -484,7 +537,7 @@ class DirectDownloader:
                 with self._lock:
                     want = seg.end - seg.pos
                 if want <= 0:
-                    return                              # another connection took over the tail
+                    return  # another connection took over the tail
                 data = resp.read(min(CHUNK, want))
                 if not data:
                     if seg.remaining > 0:
@@ -500,9 +553,11 @@ class DirectDownloader:
                     fh.seek(pos)
                     fh.write(data[:n])
                 except OSError as exc:
-                    raise DownloadError(f"Could not write to the disk: {exc}. Check the free space and the folder.") from exc
+                    raise DownloadError(
+                        f"Could not write to the disk: {exc}. Check the free space and the folder."
+                    ) from exc
                 with self._lock:
-                    n = min(n, max(0, seg.end - seg.pos))      # the tail may have been handed to another connection
+                    n = min(n, max(0, seg.end - seg.pos))  # the tail may have been handed to another connection
                     seg.pos += n
                     self._downloaded += n
 
@@ -541,10 +596,13 @@ class DirectDownloader:
         plain = self.folder / name
         for cand_final in (plain, final):
             if cand_final != final and is_claimed(cand_final):
-                continue                       # another running download owns that name and its state file
+                continue  # another running download owns that name and its state file
             if cand_final.exists() and not self.overwrite:
-                continue                       # never resume onto (and later replace) a finished file we must keep
-            cp, cs = cand_final.with_name(cand_final.name + PART_SUFFIX), cand_final.with_name(cand_final.name + STATE_SUFFIX)
+                continue  # never resume onto (and later replace) a finished file we must keep
+            cp, cs = (
+                cand_final.with_name(cand_final.name + PART_SUFFIX),
+                cand_final.with_name(cand_final.name + STATE_SUFFIX),
+            )
             if cs.exists() and probe.size and self._load_state(cs, cp, probe):
                 final, part, state_path = cand_final, cp, cs
                 break
@@ -577,7 +635,7 @@ class DirectDownloader:
             raise self._error
         size = part.stat().st_size
         if probe.size is not None and size != probe.size:
-            part.unlink(missing_ok=True)                 # otherwise the saved state says "complete" and every retry fails the same way
+            part.unlink(missing_ok=True)  # otherwise the saved state says "complete" and every retry fails the same way
             state_path.unlink(missing_ok=True)
             raise DownloadError(f"Size mismatch: got {size} bytes, expected {probe.size}")
         digest = self._sha256(part)
@@ -592,7 +650,7 @@ class DirectDownloader:
             state_path.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
         claimed = None
-        if final.exists() and not self.overwrite:     # another download took this name while this one was running
+        if final.exists() and not self.overwrite:  # another download took this name while this one was running
             final = claimed = claim_free_file(final)  # reserved on the disk now, so nobody can pick it before the move
         try:
             os.replace(part, final)
@@ -613,6 +671,7 @@ class DirectDownloader:
             t = threading.Thread(target=self._counted_worker, args=(part,), daemon=True)
             threads.append(t)
             t.start()
+
         for _ in range(min(self.connections, max(1, len([s for s in self._segments if s.remaining > 0])))):
             spawn()
         while True:
@@ -631,10 +690,16 @@ class DirectDownloader:
             # keep the connection count at the cap while there is still something to steal
             with self._lock:
                 need = self._cap - self._active
-                work_left = any(s.remaining > 0 and not s.active for s in self._segments) or \
-                    any(s.active and s.remaining >= 2 * self.min_segment for s in self._segments)
-            if (need > 0 and work_left and self._error is None and not self.cancel.is_set()
-                    and time.monotonic() >= self._next_spawn):
+                work_left = any(s.remaining > 0 and not s.active for s in self._segments) or any(
+                    s.active and s.remaining >= 2 * self.min_segment for s in self._segments
+                )
+            if (
+                need > 0
+                and work_left
+                and self._error is None
+                and not self.cancel.is_set()
+                and time.monotonic() >= self._next_spawn
+            ):
                 for _ in range(max(0, min(need, self._cap - len(alive)))):
                     spawn()
             time.sleep(0.1)
@@ -651,7 +716,7 @@ class DirectDownloader:
 
     def _counted_worker(self, part: Path) -> None:
         # The first connection of a file is always allowed; extra ones must fit under the server's shared cap.
-        with self._lock:                       # reserve the slot in the same step as the "am I first" test
+        with self._lock:  # reserve the slot in the same step as the "am I first" test
             first = self._active == 0
             self._active += 1
         if not self.host_limiter.try_acquire(self.host, force=first):
@@ -685,8 +750,17 @@ class DirectDownloader:
         speed = (done - b0) / (now - t0) if now > t0 else 0.0
         eta = int((total - done) / speed) if total and speed > 1 else None
         try:
-            self.progress({"state": state, "downloaded": done, "total": total, "speed": speed, "eta": eta,
-                           "connections": active, "segments": segments})
+            self.progress(
+                {
+                    "state": state,
+                    "downloaded": done,
+                    "total": total,
+                    "speed": speed,
+                    "eta": eta,
+                    "connections": active,
+                    "segments": segments,
+                }
+            )
         except Exception:  # noqa: BLE001 - a broken callback must not kill the download
             LOG.debug("progress callback failed", exc_info=True)
 

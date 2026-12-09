@@ -1,4 +1,5 @@
 """Proxy lists: parsing, rotation, failover and the queue manager's use of the pool."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -27,7 +28,8 @@ class ParseTests(unittest.TestCase):
     def test_unusable_entries_are_reported_not_used(self):
         good, bad = parse_proxy_list(
             "file:///etc/passwd javascript:alert(1) justahost:80 http://nohostport http://h:99999 http://h:80/path "
-            "ftp://h:21 http://h:\u0668\u0660 http://ok:8080")
+            "ftp://h:21 http://h:\u0668\u0660 http://ok:8080"
+        )
         self.assertEqual(good, ["http://ok:8080"])
         self.assertEqual(len(bad), 8)
 
@@ -73,7 +75,7 @@ class PoolTests(unittest.TestCase):
             self.clock.now += 1
             self.pool.report_failure(proxy)
         self.assertEqual(self.pool.healthy(), [])
-        self.assertEqual(self.pool.pick(), "http://a:1")       # a download must not silently go out unproxied
+        self.assertEqual(self.pool.pick(), "http://a:1")  # a download must not silently go out unproxied
 
     def test_unknown_proxy_reports_are_ignored(self):
         self.pool.report_failure("http://zzz:9")
@@ -88,9 +90,13 @@ class PoolTests(unittest.TestCase):
 
 class ErrorCategoryTests(unittest.TestCase):
     def test_proxy_failures_are_their_own_retryable_category(self):
-        for message in ("ERROR: Unable to connect to proxy", "ProxyError('Cannot connect to proxy.')",
-                        "Tunnel connection failed: 403 Forbidden", "SOCKS5 proxy server sent invalid data",
-                        "407 Proxy Authentication Required"):
+        for message in (
+            "ERROR: Unable to connect to proxy",
+            "ProxyError('Cannot connect to proxy.')",
+            "Tunnel connection failed: 403 Forbidden",
+            "SOCKS5 proxy server sent invalid data",
+            "407 Proxy Authentication Required",
+        ):
             info = categorize_error(message)
             self.assertEqual(info["category"], "proxy", message)
             self.assertTrue(info["retryable"], message)

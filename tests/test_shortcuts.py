@@ -1,4 +1,5 @@
 """U12: customisable shortcuts, conflict refusal, saved in settings, shown in the palette."""
+
 import unittest
 from unittest.mock import patch
 
@@ -33,8 +34,17 @@ class ShortcutLogicTests(unittest.TestCase):
         self.assertIsNone(shortcuts.find_conflict(bindings, "url.focus", "Ctrl+Alt+U"))
 
     def test_settings_keep_valid_changes_and_drop_bad_ones(self):
-        cleaned = validate_settings({"shortcuts": {"palette": "ctrl+p", "bogus": "Ctrl+B", "url.focus": "Ctrl+K",
-                                                   "dropzone": "nonsense+", "shortcuts": ""}})["shortcuts"]
+        cleaned = validate_settings(
+            {
+                "shortcuts": {
+                    "palette": "ctrl+p",
+                    "bogus": "Ctrl+B",
+                    "url.focus": "Ctrl+K",
+                    "dropzone": "nonsense+",
+                    "shortcuts": "",
+                }
+            }
+        )["shortcuts"]
         self.assertEqual(cleaned, {"palette": "Ctrl+P", "shortcuts": ""})
         self.assertEqual(validate_settings({})["shortcuts"], {})
 
@@ -43,10 +53,14 @@ class ShortcutWindowTests(unittest.TestCase):
     def test_dialog_refuses_conflicts_and_window_rebinds(self):
         from ui import main
         from ui.dialogs.shortcuts_dialog import ShortcutsDialog
-        for p in (patch("ui.queue_view.lists_history.save_history", return_value=True),
-                  main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                  main_patch("backup_config", return_value=None),
-                  patch("core.downloads.state_store.save_queue_state", return_value=True)):
+
+        for p in (
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ):
             p.start()
             self.addCleanup(p.stop)
         win = main.DownloaderWindow()
@@ -56,7 +70,7 @@ class ShortcutWindowTests(unittest.TestCase):
 
         dialog = ShortcutsDialog({}, win)
         self.addCleanup(dialog.deleteLater)
-        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+K"))      # clashes with the palette
+        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+K"))  # clashes with the palette
         self.assertIn("already used", dialog.message.text())
         self.assertEqual(dialog.bindings["url.focus"], "Ctrl+N")
         dialog._edits["palette"].setKeySequence(QKeySequence("Ctrl+P"))

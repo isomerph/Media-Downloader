@@ -1,4 +1,5 @@
 """U10: pseudo-language, plural helper, and a clipping check on the main pages."""
+
 import unittest
 from unittest.mock import patch
 
@@ -34,10 +35,14 @@ class PseudoPagesTests(unittest.TestCase):
         set_translator(lambda text, _c: pseudo(text))
         self.addCleanup(reset_translator)
         from ui import main
-        for p in (patch("ui.queue_view.lists_history.save_history", return_value=True),
-                  main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                  main_patch("backup_config", return_value=None),
-                  patch("core.downloads.state_store.save_queue_state", return_value=True)):
+
+        for p in (
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ):
             p.start()
             self.addCleanup(p.stop)
         win = main.DownloaderWindow()
@@ -51,13 +56,21 @@ class PseudoPagesTests(unittest.TestCase):
             app.processEvents()
             page = win.pages.currentWidget()
             for button in page.findChildren(QPushButton):
-                if button.isVisible() and button.text() and button.width() < button.fontMetrics().horizontalAdvance(
-                        button.text().replace("&", "")):
+                if (
+                    button.isVisible()
+                    and button.text()
+                    and button.width() < button.fontMetrics().horizontalAdvance(button.text().replace("&", ""))
+                ):
                     clipped.append((index, button.text()))
             for label in page.findChildren(QLabel):
-                if label.isVisible() and label.text() and not label.wordWrap() and label.minimumWidth() > 0 \
-                        and label.maximumWidth() == label.minimumWidth() \
-                        and label.width() < label.fontMetrics().horizontalAdvance(label.text()):
+                if (
+                    label.isVisible()
+                    and label.text()
+                    and not label.wordWrap()
+                    and label.minimumWidth() > 0
+                    and label.maximumWidth() == label.minimumWidth()
+                    and label.width() < label.fontMetrics().horizontalAdvance(label.text())
+                ):
                     clipped.append((index, label.text()))
         self.assertEqual(clipped, [])
 

@@ -1,4 +1,5 @@
 """The proxy box: one proxy behaves as before, a list feeds the pool."""
+
 import os
 import sys
 import unittest

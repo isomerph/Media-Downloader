@@ -55,6 +55,7 @@ def reduced() -> bool:
     if now - _cached_at > _CACHE_SECONDS:
         try:
             from ui.toolkit import kit as accessibility
+
             _cached_reduced = bool(accessibility.reduced_motion_enabled())
         except Exception:  # noqa: BLE001 - motion is cosmetic
             _cached_reduced = False
@@ -80,8 +81,13 @@ class Tween(QObject):
     owning widget's update()).
     """
 
-    def __init__(self, parent: QObject | None = None, value: float = 0.0,
-                 on_value: Callable[[], None] | None = None, token: str = "standard"):  # noqa: S107 (an animation speed name)
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        value: float = 0.0,
+        on_value: Callable[[], None] | None = None,
+        token: str = "standard",  # noqa: S107 (an animation speed name)
+    ):
         super().__init__(parent)
         self._value = float(value)
         self._target = float(value)

@@ -1,5 +1,6 @@
 """Torrents page (Qt side of ``core/downloads/torrent.py``). The dialogs are in ``torrent_dialogs``, the small widgets in
 ``torrent_widgets``; both are re-exported here."""
+
 from __future__ import annotations
 
 import threading
@@ -78,12 +79,12 @@ from ui.toolkit.kit import ChipGroup
 class TorrentsPage(QWidget):
     """Torrent list on top, details below, and the controls a torrent client has."""
 
-    rss_found = Signal(list)                 # [(feed, new items)] from the background check
-    message = Signal(str)                    # something short to show in the status bar
-    torrent_finished = Signal(str)           # name, for a notification
-    history_entry = Signal(dict)             # a finished torrent, for the History page
-    show_in_history = Signal(str)            # a torrent's name, to look it up on the History page
-    _add_done = Signal(object)               # (outcomes, options, callback) from the background add
+    rss_found = Signal(list)  # [(feed, new items)] from the background check
+    message = Signal(str)  # something short to show in the status bar
+    torrent_finished = Signal(str)  # name, for a notification
+    history_entry = Signal(dict)  # a finished torrent, for the History page
+    show_in_history = Signal(str)  # a torrent's name, to look it up on the History page
+    _add_done = Signal(object)  # (outcomes, options, callback) from the background add
 
     def __init__(self, hub, default_folder=lambda: "", parent: QWidget | None = None):
         super().__init__(parent)
@@ -92,12 +93,13 @@ class TorrentsPage(QWidget):
         self._rows: dict[str, int] = {}
         self._row_info: dict[str, dict] = {}
         self._asking = False
-        self._deferred: set = set()          # magnet torrents whose file choice was postponed this session
+        self._deferred: set = set()  # magnet torrents whose file choice was postponed this session
         self._closing = False
         self._rss_path = None
-        self.background_adds = True          # links to .torrent files are fetched off the UI thread (tests may turn it off)
+        self.background_adds = True  # links to .torrent files are fetched off the UI thread (tests may turn it off)
         from core.base import update_stats
-        self.record_stats = update_stats                     # tests replace this
+
+        self.record_stats = update_stats  # tests replace this
         self._last_detail = 0.0
         self._unavailable = not T.available()
         self._build()
@@ -117,28 +119,38 @@ class TorrentsPage(QWidget):
         title = QLabel(tr("Torrents", "Torrents"))
         title.setProperty("role", "title")
         outer.addWidget(title)
-        self.missing = QLabel(tr(
-            "BitTorrent needs the libtorrent package. Install it with:  pip install libtorrent  and restart the app.", "Torrents"))
+        self.missing = QLabel(
+            tr(
+                "BitTorrent needs the libtorrent package. Install it with:  pip install libtorrent  and restart the app.",
+                "Torrents",
+            )
+        )
         self.missing.setWordWrap(True)
         self.missing.setVisible(self._unavailable)
         self.missing.setTextInteractionFlags(Qt.TextSelectableByMouse)
         outer.addWidget(self.missing)
 
-        bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)       # wraps instead of squeezing the labels
+        bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)  # wraps instead of squeezing the labels
         self.buttons: dict[str, QPushButton] = {}
         # One primary action, the selection actions, and a More menu for the rest. Every button stays in
         # `self.buttons` (hidden ones are driven by the menu) so code and tests keep one place to look.
         shown = ("add", "resume", "pause", "remove")
         for key, text, tip in (
-                ("add", "Add torrent", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
-                ("resume", "Resume", "Start the selected torrents"), ("pause", "Pause", "Pause the selected torrents"),
-                ("stopseed", "Stop seeding", "Stop the selected finished torrents from seeding"),
-                ("force", "Force start", "Start now, ignoring the queue limits"), ("remove", "Remove...", "Remove the selected torrents"),
-                ("recheck", "Recheck", "Check the files on disk again"), ("alt", "Alt speed", "Switch the alternative speed limits"),
-                ("rss", "RSS...", "Feeds that add torrents automatically"),
-                ("settings", "Settings...", "All torrent settings")):
-            btn = ui_kit.IconPushButton(tr(text, "Torrents"), "plus" if key == "add" else None,
-                                        "accent" if key == "add" else None, 16)
+            ("add", "Add torrent", "Add magnet links or .torrent files"),
+            ("create", "Create...", "Make a .torrent for a file or folder"),
+            ("resume", "Resume", "Start the selected torrents"),
+            ("pause", "Pause", "Pause the selected torrents"),
+            ("stopseed", "Stop seeding", "Stop the selected finished torrents from seeding"),
+            ("force", "Force start", "Start now, ignoring the queue limits"),
+            ("remove", "Remove...", "Remove the selected torrents"),
+            ("recheck", "Recheck", "Check the files on disk again"),
+            ("alt", "Alt speed", "Switch the alternative speed limits"),
+            ("rss", "RSS...", "Feeds that add torrents automatically"),
+            ("settings", "Settings...", "All torrent settings"),
+        ):
+            btn = ui_kit.IconPushButton(
+                tr(text, "Torrents"), "plus" if key == "add" else None, "accent" if key == "add" else None, 16
+            )
             btn.setToolTip(tr(tip, "Torrents"))
             btn.setAccessibleName(tr(text.rstrip("."), "Torrents"))
             if key == "alt":
@@ -177,7 +189,7 @@ class TorrentsPage(QWidget):
         self.search_edit.setPlaceholderText(tr("Search torrents", "Torrents"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setFixedWidth(200)
-        self.filter_combo.setVisible(False)          # the chips below drive it, so existing code keeps one source of truth
+        self.filter_combo.setVisible(False)  # the chips below drive it, so existing code keeps one source of truth
         bar.addWidget(self.search_edit)
         outer.addLayout(bar)
         self.filter_chips = ChipGroup(exclusive=True)
@@ -189,9 +201,12 @@ class TorrentsPage(QWidget):
         outer.addWidget(self.filter_chips)
 
         self.empty_state = ui_kit.EmptyState(
-            "download", tr("No torrents yet", "Torrents"),
+            "download",
+            tr("No torrents yet", "Torrents"),
             tr("Add a magnet link or a .torrent file to start. You can also drop them on the window.", "Torrents"),
-            tr("Add magnet link", "Torrents"), self.add_dialog)
+            tr("Add magnet link", "Torrents"),
+            self.add_dialog,
+        )
         self.open_file_btn = ui_kit.IconPushButton(tr("Open .torrent file", "Torrents"), variant="text")
         self.open_file_btn.clicked.connect(self._open_torrent_files)
         self.empty_state.layout().addWidget(self.open_file_btn, 0, Qt.AlignCenter)
@@ -269,7 +284,19 @@ class TorrentsPage(QWidget):
         self.filter_combo.currentIndexChanged.connect(self._apply_filter)
         self.search_edit.textChanged.connect(self._apply_filter)
         self.tabs.currentChanged.connect(lambda _i: self._refresh_detail(force=True))
-        for key in ("resume", "pause", "stopseed", "force", "remove", "recheck", "add", "create", "alt", "rss", "settings"):
+        for key in (
+            "resume",
+            "pause",
+            "stopseed",
+            "force",
+            "remove",
+            "recheck",
+            "add",
+            "create",
+            "alt",
+            "rss",
+            "settings",
+        ):
             b[key].setEnabled(not self._unavailable or key == "settings")
             if key in self.more_actions:
                 self.more_actions[key].setEnabled(b[key].isEnabled())
@@ -277,8 +304,9 @@ class TorrentsPage(QWidget):
         self._update_empty_state()
 
     def _open_torrent_files(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(self, tr("Open .torrent file", "Torrents"), "",
-                                                tr("Torrent files (*.torrent);;All files (*)", "Torrents"))
+        files, _ = QFileDialog.getOpenFileNames(
+            self, tr("Open .torrent file", "Torrents"), "", tr("Torrent files (*.torrent);;All files (*)", "Torrents")
+        )
         if files:
             self.add_dialog(files)
 
@@ -313,12 +341,31 @@ class TorrentsPage(QWidget):
         self.general: dict[str, QLabel] = {}
         self._general_rows: dict[str, tuple] = {}
         groups = (
-            (tr("Transfer", "Torrents"), (("state", "Status"), ("done", "Downloaded"), ("uploaded", "Uploaded"),
-                                          ("ratio", "Share ratio"), ("availability", "Availability"),
-                                          ("time", "Time active"), ("error", "Error"))),
-            (tr("Torrent", "Torrents"), (("name", "Name"), ("save_path", "Saved in"), ("size", "Size"),
-                                         ("pieces", "Pieces"), ("added", "Added"), ("completed", "Completed"),
-                                         ("hash", "Info hash"), ("comment", "Comment"))),
+            (
+                tr("Transfer", "Torrents"),
+                (
+                    ("state", "Status"),
+                    ("done", "Downloaded"),
+                    ("uploaded", "Uploaded"),
+                    ("ratio", "Share ratio"),
+                    ("availability", "Availability"),
+                    ("time", "Time active"),
+                    ("error", "Error"),
+                ),
+            ),
+            (
+                tr("Torrent", "Torrents"),
+                (
+                    ("name", "Name"),
+                    ("save_path", "Saved in"),
+                    ("size", "Size"),
+                    ("pieces", "Pieces"),
+                    ("added", "Added"),
+                    ("completed", "Completed"),
+                    ("hash", "Info hash"),
+                    ("comment", "Comment"),
+                ),
+            ),
         )
         for title, rows in groups:
             column = QVBoxLayout()
@@ -334,7 +381,7 @@ class TorrentsPage(QWidget):
             form.setVerticalSpacing(6)
             for key, label in rows:
                 value = QLabel("")
-                value.setTextFormat(Qt.PlainText)               # a torrent's name and comment come from strangers
+                value.setTextFormat(Qt.PlainText)  # a torrent's name and comment come from strangers
                 value.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 value.setWordWrap(True)
                 caption = QLabel(tr(label, "Torrents"))
@@ -362,7 +409,9 @@ class TorrentsPage(QWidget):
         page = QWidget()
         v = QVBoxLayout(page)
         self.trackers_table = QTableWidget(0, 6)
-        self.trackers_table.setHorizontalHeaderLabels([tr(c, "Torrents") for c in ("Tracker", "Tier", "Status", "Seeds", "Peers", "Message")])
+        self.trackers_table.setHorizontalHeaderLabels(
+            [tr(c, "Torrents") for c in ("Tracker", "Tier", "Status", "Seeds", "Peers", "Message")]
+        )
         self.trackers_table.setAccessibleName(tr("Trackers", "Torrents"))
         self.trackers_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.trackers_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -387,8 +436,12 @@ class TorrentsPage(QWidget):
         page = QWidget()
         v = QVBoxLayout(page)
         self.peers_table = QTableWidget(0, 8)
-        self.peers_table.setHorizontalHeaderLabels([tr(c, "Torrents") for c in (
-            "Address", "Client", "Progress", "Down", "Up", "Connection", "Flags", "Country")])
+        self.peers_table.setHorizontalHeaderLabels(
+            [
+                tr(c, "Torrents")
+                for c in ("Address", "Client", "Progress", "Down", "Up", "Connection", "Flags", "Country")
+            ]
+        )
         self.peers_table.setAccessibleName(tr("Peers", "Torrents"))
         self.peers_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.peers_table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -420,7 +473,9 @@ class TorrentsPage(QWidget):
         self.priority_combo = QComboBox()
         self.priority_combo.setAccessibleName(tr("Priority of selected files", "Torrents"))
         for name in PRIORITY_CHOICES:
-            self.priority_combo.addItem(tr(name.capitalize() if name != "skip" else "Do not download", "Torrents"), name)
+            self.priority_combo.addItem(
+                tr(name.capitalize() if name != "skip" else "Do not download", "Torrents"), name
+            )
         self.priority_combo.setCurrentIndex(PRIORITY_CHOICES.index("normal"))
         apply_btn = QPushButton(tr("Apply", "Torrents"))
         row.addWidget(self.priority_combo)
@@ -472,7 +527,12 @@ class TorrentsPage(QWidget):
         row.addWidget(apply_btn)
         row.addStretch(1)
         form.addRow("", row)
-        note = QLabel(tr("For the ratio and time limits, -1 means no limit and the lowest value means use the general setting.", "Torrents"))
+        note = QLabel(
+            tr(
+                "For the ratio and time limits, -1 means no limit and the lowest value means use the general setting.",
+                "Torrents",
+            )
+        )
         note.setWordWrap(True)
         form.addRow("", note)
         apply_btn.clicked.connect(self._apply_options)
@@ -591,6 +651,7 @@ class TorrentsPage(QWidget):
             except Exception as exc:  # noqa: BLE001 - report it, never lose the links silently
                 outcomes = [(s, None, str(exc), False) for s in sources]
             self._add_done.emit((outcomes, opts, done))
+
         self.message.emit(tr("Adding {n} torrent(s)...", "Torrents").format(n=len(sources)))
         threading.Thread(target=work, daemon=True, name="mdu-torrent-add").start()
         return True
@@ -605,9 +666,12 @@ class TorrentsPage(QWidget):
         """Show the Add dialog; True when the person pressed OK with something to add."""
         if self.engine() is None:
             return False
-        dlg = AddTorrentDialog(self._default_folder() or self.hub.settings().get("save_path", ""), self,
-                               sources if isinstance(sources, list) else None,
-                               label_folders=str(self.hub.settings().get("label_folders", "")))
+        dlg = AddTorrentDialog(
+            self._default_folder() or self.hub.settings().get("save_path", ""),
+            self,
+            sources if isinstance(sources, list) else None,
+            label_folders=str(self.hub.settings().get("label_folders", "")),
+        )
         try:
             if dlg.exec() == QDialog.Accepted and dlg.sources():
                 return self.add_sources_later(dlg.sources(), **dlg.options())
@@ -642,7 +706,7 @@ class TorrentsPage(QWidget):
         files = QCheckBox(tr("Also delete the downloaded files", "Torrents"))
         box.setCheckBox(files)
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
-        box.setDefaultButton(QMessageBox.Cancel)               # Enter must not delete torrents
+        box.setDefaultButton(QMessageBox.Cancel)  # Enter must not delete torrents
         if box.exec() != QMessageBox.Yes:
             return
         for ident in ids:
@@ -686,8 +750,11 @@ class TorrentsPage(QWidget):
         self._rss_busy = False
         for feed, items in results:
             self.add_sources_later(
-                [item["link"] for item in items], label=feed.get("label", ""), folder=feed.get("folder", ""),
-                done=lambda outcomes, feed=feed, items=items: self._rss_added(feed, items, outcomes))
+                [item["link"] for item in items],
+                label=feed.get("label", ""),
+                folder=feed.get("folder", ""),
+                done=lambda outcomes, feed=feed, items=items: self._rss_added(feed, items, outcomes),
+            )
 
     def _rss_added(self, feed: dict, items: list, outcomes: list) -> None:
         """Items that could not be added are forgotten, so the next check tries them again."""
@@ -721,15 +788,16 @@ class TorrentsPage(QWidget):
         if self._unavailable:
             return
         if not self.hub.running() and not self.isVisible():
-            return                      # do not start the engine just because a timer fired on a page nobody opened
+            return  # do not start the engine just because a timer fired on a page nobody opened
         engine = self.engine()
         if engine is None:
             return
         rows = engine.torrents()
         self._row_info = {t["id"]: t for t in rows}
         self.table.setSortingEnabled(False)
-        self._rows = {item.data(ID_ROLE): r for r in range(self.table.rowCount())
-                      if (item := self.table.item(r, 1)) is not None}
+        self._rows = {
+            item.data(ID_ROLE): r for r in range(self.table.rowCount()) if (item := self.table.item(r, 1)) is not None
+        }
         known = set()
         for t in rows:
             known.add(t["id"])
@@ -754,7 +822,15 @@ class TorrentsPage(QWidget):
                 self._count_in_statistics(True, done_row)
                 self._add_to_history(done_row, event)
                 self.torrent_finished.emit(event.get("message") or "")
-            elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus", "network"):
+            elif event["type"] in (
+                "error",
+                "limit_pause",
+                "limit_remove",
+                "low_disk",
+                "disk_resumed",
+                "virus",
+                "network",
+            ):
                 self.message.emit(event["message"])
         self._refresh_detail()
         self._update_empty_state()
@@ -769,12 +845,20 @@ class TorrentsPage(QWidget):
         try:
             name = row.get("name") or event.get("message") or ""
             folder = str(row.get("save_path") or "")
-            self.history_entry.emit({
-                "title": name, "website": "BitTorrent", "format": "Torrent", "status": "Completed",
-                "size": bytes_text(int(row.get("size") or 0)), "size_bytes": int(row.get("size") or 0),
-                "folder": folder, "file_path": str(Path(folder) / name) if folder and name else None,
-                "url": str(row.get("magnet") or self._magnet_of(row.get("id"))), "video_id": None,
-            })
+            self.history_entry.emit(
+                {
+                    "title": name,
+                    "website": "BitTorrent",
+                    "format": "Torrent",
+                    "status": "Completed",
+                    "size": bytes_text(int(row.get("size") or 0)),
+                    "size_bytes": int(row.get("size") or 0),
+                    "folder": folder,
+                    "file_path": str(Path(folder) / name) if folder and name else None,
+                    "url": str(row.get("magnet") or self._magnet_of(row.get("id"))),
+                    "video_id": None,
+                }
+            )
         except Exception:  # noqa: BLE001 - history must never break the torrent list
             pass
 
@@ -833,7 +917,7 @@ class TorrentsPage(QWidget):
         flags = self._action_flags(self.selected_ids())
         has = bool(self.selected_ids())
         for key in ("resume", "pause", "stopseed", "force"):
-            on = bool(flags[key]) and has                 # act on the selection only
+            on = bool(flags[key]) and has  # act on the selection only
             self.buttons[key].setEnabled(on)
             if key in self.more_actions:
                 self.more_actions[key].setEnabled(on)
@@ -842,8 +926,13 @@ class TorrentsPage(QWidget):
     def _count_in_statistics(self, success: bool, row: dict) -> None:
         """Torrents are part of the download statistics (totals, bytes, time, top sites)."""
         try:
-            self.record_stats(success, int(row.get("size") or 0) if success else 0, float(row.get("active_seconds") or 0),
-                              "BitTorrent", "Torrent")
+            self.record_stats(
+                success,
+                int(row.get("size") or 0) if success else 0,
+                float(row.get("active_seconds") or 0),
+                "BitTorrent",
+                "Torrent",
+            )
         except Exception:  # noqa: BLE001 - statistics must never break the torrent list
             pass
 
@@ -857,8 +946,9 @@ class TorrentsPage(QWidget):
                 info = engine.detail(ident, peers=False)
             except T.TorrentError:
                 return
-            dialog = ChooseFilesDialog(info["name"], info["files"], self,
-                                       skip_patterns=str(self.hub.settings().get("skip_patterns", "")))
+            dialog = ChooseFilesDialog(
+                info["name"], info["files"], self, skip_patterns=str(self.hub.settings().get("skip_patterns", ""))
+            )
             try:
                 accepted = dialog.exec() == QDialog.Accepted
                 chosen = dialog.priorities() if accepted else None
@@ -872,8 +962,10 @@ class TorrentsPage(QWidget):
                 elif remove:
                     engine.remove(ident, delete_files=False)
                 else:
-                    self._deferred.add(ident)           # Esc or "Decide later": ask again only from the menu
-                    self.message.emit(tr("The torrent waits for you. Use Choose files... in its menu to start it.", "Torrents"))
+                    self._deferred.add(ident)  # Esc or "Decide later": ask again only from the menu
+                    self.message.emit(
+                        tr("The torrent waits for you. Use Choose files... in its menu to start it.", "Torrents")
+                    )
             except T.TorrentError as exc:
                 self._warn(str(exc))
         finally:
@@ -915,7 +1007,7 @@ class TorrentsPage(QWidget):
         if key in ("size",):
             text, sort = format_size(value) if value else "", value or 0
         elif key == "progress":
-            text, sort = "", float(value)                         # the delegate draws the percentage
+            text, sort = "", float(value)  # the delegate draws the percentage
         elif key in ("down_rate", "up_rate"):
             text, sort = rate_text(value), value
         elif key == "eta":
@@ -954,7 +1046,8 @@ class TorrentsPage(QWidget):
         self.status_label.setText(
             f"↓ {rate_text(g['down_rate']) or '0 B/s'}   ↑ {rate_text(g['up_rate']) or '0 B/s'}   ·   "
             f"{g['torrents']} torrents ({g['downloading']} downloading, {g['seeding']} seeding{done})   ·   "
-            f"DHT {g['dht_nodes']} nodes   ·   port {g['listen_port']}{alt}")
+            f"DHT {g['dht_nodes']} nodes   ·   port {g['listen_port']}{alt}"
+        )
         self.buttons["alt"].setChecked(bool(g["alt_speed_active"]))
 
     # -- details ------------------------------------------------------------
@@ -997,17 +1090,26 @@ class TorrentsPage(QWidget):
         put("uploaded", bytes_text(d["uploaded"]))
         put("ratio", f"{d['ratio']:.2f}")
         put("availability", f"{d['availability']:.2f}")
-        scan_text = {"clean": tr("scanned, clean", "Torrents"), "infected": tr("scan flagged a file", "Torrents"),
-                     "running": tr("scanning...", "Torrents"),
-                     "interrupted": tr("scan interrupted", "Torrents")}.get(d.get("scan_status", ""), "")
+        scan_text = {
+            "clean": tr("scanned, clean", "Torrents"),
+            "infected": tr("scan flagged a file", "Torrents"),
+            "running": tr("scanning...", "Torrents"),
+            "interrupted": tr("scan interrupted", "Torrents"),
+        }.get(d.get("scan_status", ""), "")
         if d.get("waiting_for_disk"):
             scan_text = tr("paused: low disk space", "Torrents")
         put("state", d["state"] + (f" ({scan_text})" if scan_text else ""))
-        put("time", f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})")
+        put(
+            "time",
+            f"{clock_text(d['active_seconds'])} ({tr('seeding', 'Torrents')} {clock_text(d['seeding_seconds'])})",
+        )
         put("added", when_text(d["added_on"]), hide_empty=True)
         put("completed", when_text(d["completed_on"]), hide_empty=True)
-        put("pieces", f"{d['pieces']['have']} / {d['pieces']['total']}" + (
-            f" × {format_size(info['piece_length'])}" if info.get("piece_length") else ""))
+        put(
+            "pieces",
+            f"{d['pieces']['have']} / {d['pieces']['total']}"
+            + (f" × {format_size(info['piece_length'])}" if info.get("piece_length") else ""),
+        )
         put("hash", info.get("info_hash", d["id"]))
         put("comment", info.get("comment", ""), hide_empty=True)
         put("error", d["error"], hide_empty=True)
@@ -1016,8 +1118,8 @@ class TorrentsPage(QWidget):
         self._fill_trackers(d["trackers"])
         self._fill_peers(d["peer_list"])
         if force or self.tabs.currentIndex() == 3 or self.files_tree.topLevelItemCount() == 0:
-            self._fill_files(d["files"])                 # a long file list is only rebuilt while its tab is showing
-        if self._options_loaded_for != d["id"]:                       # fill the editors once per selection, not on every tick
+            self._fill_files(d["files"])  # a long file list is only rebuilt while its tab is showing
+        if self._options_loaded_for != d["id"]:  # fill the editors once per selection, not on every tick
             self._options_loaded_for = d["id"]
             self.opt_down.setValue(max(0, d["download_limit"]) // 1024)
             self.opt_up.setValue(max(0, d["upload_limit"]) // 1024)
@@ -1033,8 +1135,14 @@ class TorrentsPage(QWidget):
         t = self.trackers_table
         t.setRowCount(len(trackers))
         for r, row in enumerate(trackers):
-            values = (row["url"], str(row["tier"]), row["status"], "" if row["seeds"] < 0 else str(row["seeds"]),
-                      "" if row["peers"] < 0 else str(row["peers"]), row["message"])
+            values = (
+                row["url"],
+                str(row["tier"]),
+                row["status"],
+                "" if row["seeds"] < 0 else str(row["seeds"]),
+                "" if row["peers"] < 0 else str(row["peers"]),
+                row["message"],
+            )
             for c, text in enumerate(values):
                 item = t.item(r, c)
                 if item is None:
@@ -1046,8 +1154,16 @@ class TorrentsPage(QWidget):
         t = self.peers_table
         t.setRowCount(len(peers))
         for r, p in enumerate(peers):
-            values = (p["address"], p["client"], f"{p['progress']:.0f}%", rate_text(p["down_rate"]), rate_text(p["up_rate"]),
-                      p["connection"], p["flags"], p["country"])
+            values = (
+                p["address"],
+                p["client"],
+                f"{p['progress']:.0f}%",
+                rate_text(p["down_rate"]),
+                rate_text(p["up_rate"]),
+                p["connection"],
+                p["flags"],
+                p["country"],
+            )
             for c, text in enumerate(values):
                 item = t.item(r, c)
                 if item is None:
@@ -1067,7 +1183,9 @@ class TorrentsPage(QWidget):
         for i, f in enumerate(files):
             item = tree.topLevelItem(i)
             pct = (f["done"] * 100 // f["size"]) if f["size"] else 100
-            for c, text in enumerate((f["path"], format_size(f["size"]), f"{pct}%", tr(f["priority_name"], "Torrents"))):
+            for c, text in enumerate(
+                (f["path"], format_size(f["size"]), f"{pct}%", tr(f["priority_name"], "Torrents"))
+            ):
                 item.setText(c, text)
             item.setSelected(i in selected)
 
@@ -1099,10 +1217,23 @@ class TorrentsPage(QWidget):
         if not ident or engine is None:
             return
         try:
-            engine.set_limits(ident, download_kib=self.opt_down.value(), upload_kib=self.opt_up.value(),
-                              max_connections=self.opt_conn.value())
-            engine.set_seeding_rules(ident, ratio=0.0 if self.opt_stop_done.isChecked() else (self.opt_ratio.value() if self.opt_ratio.value() > 0 or self.opt_ratio.value() == -1 else T.USE_GLOBAL),
-                                     minutes=self.opt_minutes.value())
+            engine.set_limits(
+                ident,
+                download_kib=self.opt_down.value(),
+                upload_kib=self.opt_up.value(),
+                max_connections=self.opt_conn.value(),
+            )
+            engine.set_seeding_rules(
+                ident,
+                ratio=0.0
+                if self.opt_stop_done.isChecked()
+                else (
+                    self.opt_ratio.value()
+                    if self.opt_ratio.value() > 0 or self.opt_ratio.value() == -1
+                    else T.USE_GLOBAL
+                ),
+                minutes=self.opt_minutes.value(),
+            )
             engine.set_label(ident, self.opt_label.text())
             engine.set_sequential(ident, self.opt_seq.isChecked())
             engine.set_super_seeding(ident, self.opt_super.isChecked())
@@ -1115,7 +1246,9 @@ class TorrentsPage(QWidget):
         ident, engine = self._one(), self.engine()
         if not ident or engine is None:
             return
-        text, ok = QInputDialog.getMultiLineText(self, tr("Add trackers", "Torrents"), tr("One tracker address per line:", "Torrents"))
+        text, ok = QInputDialog.getMultiLineText(
+            self, tr("Add trackers", "Torrents"), tr("One tracker address per line:", "Torrents")
+        )
         if ok and text.strip():
             try:
                 engine.add_trackers(ident, text.splitlines())
@@ -1127,7 +1260,9 @@ class TorrentsPage(QWidget):
         ident, engine = self._one(), self.engine()
         if not ident or engine is None:
             return
-        urls = [self.trackers_table.item(i.row(), 0).text() for i in self.trackers_table.selectionModel().selectedRows()]
+        urls = [
+            self.trackers_table.item(i.row(), 0).text() for i in self.trackers_table.selectionModel().selectedRows()
+        ]
         if urls:
             engine.remove_trackers(ident, urls)
             self._refresh_detail(force=True)
@@ -1136,7 +1271,9 @@ class TorrentsPage(QWidget):
         ident, engine = self._one(), self.engine()
         if not ident or engine is None:
             return
-        text, ok = QInputDialog.getText(self, tr("Add peer", "Torrents"), tr("Address and port, for example 192.168.1.5:6881", "Torrents"))
+        text, ok = QInputDialog.getText(
+            self, tr("Add peer", "Torrents"), tr("Address and port, for example 192.168.1.5:6881", "Torrents")
+        )
         if not ok or not text.strip():
             return
         host, _sep, port = text.strip().rpartition(":")
@@ -1154,7 +1291,7 @@ class TorrentsPage(QWidget):
         address = self.peers_table.item(rows[0].row(), 0).text().rpartition(":")[0].strip("[]")
         try:
             engine.ban_peer(address)
-            self.hub.update_settings(engine.settings)            # keep the ban across restarts
+            self.hub.update_settings(engine.settings)  # keep the ban across restarts
             self.message.emit(tr("Banned {address}", "Torrents").format(address=address))
         except T.TorrentError as exc:
             self._warn(str(exc))
@@ -1170,15 +1307,25 @@ class TorrentsPage(QWidget):
             return
         menu = QMenu(self)
         flags = self._action_flags(ids)
-        entries = [("Resume", lambda: self._each("resume"), flags["resume"]), ("Pause", lambda: self._each("pause"), flags["pause"]),
-                   ("Stop seeding", lambda: self._each("stop-seeding"), flags["stopseed"]),
-                   ("Force start", lambda: self._each("force-start"), flags["force"]),
-                   ("Retry", self._retry, flags["retry"]), None,
-                   ("Recheck", lambda: self._each("recheck")), ("Announce to trackers", lambda: self._each("reannounce")), None,
-                   ("Choose files...", self._choose_files), ("Open folder", self._open_folder),
-                   ("Show in History", self._show_in_history, flags["finished"]),
-                   ("Add to History", self._add_selected_to_history, flags["finished"]), ("Copy magnet link", self._copy_magnet),
-                   ("Export .torrent...", self._export), ("Set location...", self._move), None]
+        entries = [
+            ("Resume", lambda: self._each("resume"), flags["resume"]),
+            ("Pause", lambda: self._each("pause"), flags["pause"]),
+            ("Stop seeding", lambda: self._each("stop-seeding"), flags["stopseed"]),
+            ("Force start", lambda: self._each("force-start"), flags["force"]),
+            ("Retry", self._retry, flags["retry"]),
+            None,
+            ("Recheck", lambda: self._each("recheck")),
+            ("Announce to trackers", lambda: self._each("reannounce")),
+            None,
+            ("Choose files...", self._choose_files),
+            ("Open folder", self._open_folder),
+            ("Show in History", self._show_in_history, flags["finished"]),
+            ("Add to History", self._add_selected_to_history, flags["finished"]),
+            ("Copy magnet link", self._copy_magnet),
+            ("Export .torrent...", self._export),
+            ("Set location...", self._move),
+            None,
+        ]
         for entry in entries:
             if entry is None:
                 menu.addSeparator()
@@ -1189,7 +1336,12 @@ class TorrentsPage(QWidget):
                 act.setEnabled(entry[2])
             menu.addAction(act)
         queue = menu.addMenu(tr("Queue", "Torrents"))
-        for where, text in (("top", "Move to top"), ("up", "Move up"), ("down", "Move down"), ("bottom", "Move to bottom")):
+        for where, text in (
+            ("top", "Move to top"),
+            ("up", "Move up"),
+            ("down", "Move down"),
+            ("bottom", "Move to bottom"),
+        ):
             act = QAction(tr(text, "Torrents"), queue)
             act.triggered.connect(lambda _=False, w=where: self._each("queue", {"where": w}))
             queue.addAction(act)
@@ -1226,7 +1378,7 @@ class TorrentsPage(QWidget):
         finally:
             dialog.deleteLater()
         try:
-            if awaiting:                                 # a magnet that was waiting for this choice: start it now
+            if awaiting:  # a magnet that was waiting for this choice: start it now
                 self._deferred.discard(ident)
                 engine.finish_file_choice(ident, {i: 0 for i, level in levels.items() if level == 0} or None)
             elif changes:
@@ -1278,13 +1430,15 @@ class TorrentsPage(QWidget):
             self._each("move", {"path": path})
 
     def _set_label(self) -> None:
-        text, ok = QInputDialog.getText(self, tr("Label", "Torrents"), tr("Label for the selected torrents:", "Torrents"))
+        text, ok = QInputDialog.getText(
+            self, tr("Label", "Torrents"), tr("Label for the selected torrents:", "Torrents")
+        )
         if ok:
             self._each("label", {"label": text})
 
     def shutdown(self) -> None:
         """Stop refreshing and save every torrent's progress (called when the app closes)."""
-        self._closing = True                 # a feed check that ends now must not start the engine again
+        self._closing = True  # a feed check that ends now must not start the engine again
         self.timer.stop()
         self.rss_timer.stop()
         self.hub.shutdown()

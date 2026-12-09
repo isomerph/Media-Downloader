@@ -3,6 +3,7 @@
 It stays a plain ``dict`` at run time (it is saved to JSON and passed to the UI as is); the ``TypedDict`` only lets
 mypy catch a misspelt key. Every key is optional because entries are built in stages: ``enqueue`` sets the first
 group, the worker adds progress and result keys later, and entries restored from an older queue file may lack some."""
+
 from __future__ import annotations
 
 from typing import Any, TypedDict

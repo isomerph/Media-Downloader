@@ -1,4 +1,5 @@
 """Site grabber dialog: scan a web page, filter its links, tick the files, send them to the link box."""
+
 from __future__ import annotations
 
 import threading
@@ -38,8 +39,8 @@ class _SortItem(QTableWidgetItem):
 
 
 class SiteGrabberDialog(QDialog):
-    scanned = Signal(object, str)           # (links or None, error text)
-    size_found = Signal(str, object)        # (address, size)
+    scanned = Signal(object, str)  # (links or None, error text)
+    size_found = Signal(str, object)  # (address, size)
 
     def __init__(self, start_url: str = "", options: dict | None = None, parent=None):
         super().__init__(parent)
@@ -53,17 +54,22 @@ class SiteGrabberDialog(QDialog):
         self._stop = threading.Event()
         self._scanning = False
         self._rebuilding = False
-        self._probed: set = set()               # addresses whose size was already asked for
+        self._probed: set = set()  # addresses whose size was already asked for
         self._probe_total = 0
         self._probe_done = 0
         self._pending_sizes: dict[str, object] = {}
         self._icons: dict[tuple, QIcon] = {}
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr(
-            "Enter a web page. The files it links to are listed below; tick the ones you want. "
-            "Links to other pages are not followed, and pages that build their links with JavaScript may show none.",
-            "SiteGrabber")))
+        layout.addWidget(
+            QLabel(
+                tr(
+                    "Enter a web page. The files it links to are listed below; tick the ones you want. "
+                    "Links to other pages are not followed, and pages that build their links with JavaScript may show none.",
+                    "SiteGrabber",
+                )
+            )
+        )
         top = QHBoxLayout()
         self.url_edit = QLineEdit(start_url)
         self.url_edit.setPlaceholderText("https://example.com/downloads/")
@@ -102,9 +108,14 @@ class SiteGrabberDialog(QDialog):
         layout.addLayout(filters)
 
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels([
-            tr("File", "SiteGrabber"), tr("Type", "SiteGrabber"), tr("Size", "SiteGrabber"),
-            tr("Address", "SiteGrabber")])
+        self.table.setHorizontalHeaderLabels(
+            [
+                tr("File", "SiteGrabber"),
+                tr("Type", "SiteGrabber"),
+                tr("Size", "SiteGrabber"),
+                tr("Address", "SiteGrabber"),
+            ]
+        )
         self.table.setAccessibleName(tr("Links found on the page", "SiteGrabber"))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -206,15 +217,19 @@ class SiteGrabberDialog(QDialog):
         self._rebuild_kind_boxes()
         self._refresh()
         if not links:
-            self._set_status(tr("The page has no links. If it builds its links with JavaScript, they can't be read here.",
-                                "SiteGrabber"))
+            self._set_status(
+                tr(
+                    "The page has no links. If it builds its links with JavaScript, they can't be read here.",
+                    "SiteGrabber",
+                )
+            )
 
     def _rebuild_kind_boxes(self) -> None:
         while self.kinds_row.count() > 2:
             item = self.kinds_row.takeAt(1)
             widget = item.widget()
             if widget is not None:
-                widget.setParent(None)          # leave at once, so old and new boxes never show together
+                widget.setParent(None)  # leave at once, so old and new boxes never show together
                 widget.deleteLater()
         self._kind_boxes.clear()
         counts = G.kind_counts(self._links)
@@ -242,11 +257,16 @@ class SiteGrabberDialog(QDialog):
     def _refresh(self) -> None:
         try:
             shown = G.filter_links(
-                self._links, kinds=self._current_kinds() or ["__none__"], extensions=self.ext_edit.text(),
-                include=self.include_edit.text(), exclude=self.exclude_edit.text(),
-                same_host_only=self.same_host_check.isChecked(), files_only=not self.pages_check.isChecked())
+                self._links,
+                kinds=self._current_kinds() or ["__none__"],
+                extensions=self.ext_edit.text(),
+                include=self.include_edit.text(),
+                exclude=self.exclude_edit.text(),
+                same_host_only=self.same_host_check.isChecked(),
+                files_only=not self.pages_check.isChecked(),
+            )
         except G.GrabError as exc:
-            self._shown = []                    # an invalid filter shows nothing, never the old rows
+            self._shown = []  # an invalid filter shows nothing, never the old rows
             self.table.setRowCount(0)
             self._update_status(show=False)
             self._set_status(str(exc))
@@ -269,7 +289,11 @@ class SiteGrabberDialog(QDialog):
                 icon = self._icons[(icon_kind, dpr)] = QIcon(ui_kit.file_kind_pixmap(icon_kind, 28, 20, dpr))
             name.setIcon(icon)
             self.table.setItem(row, 0, name)
-            kind_text = tr("Page", "SiteGrabber") if link.kind == "page" else tr(FILE_KIND_LABELS.get(link.kind, "File"), "SiteGrabber")
+            kind_text = (
+                tr("Page", "SiteGrabber")
+                if link.kind == "page"
+                else tr(FILE_KIND_LABELS.get(link.kind, "File"), "SiteGrabber")
+            )
             self.table.setItem(row, 1, _SortItem(kind_text))
             size = _SortItem(format_size(link.size) if link.size else "")
             size.setData(SORT_ROLE, link.size if link.size else -1)
@@ -318,11 +342,17 @@ class SiteGrabberDialog(QDialog):
     def _update_status(self, show: bool = True) -> None:
         ticked = len(self.selected_urls())
         self.add_btn.setEnabled(ticked > 0)
-        self.add_btn.setText(tr("Add {count} link(s)", "SiteGrabber").format(count=ticked) if ticked
-                             else tr("Add ticked links", "SiteGrabber"))
+        self.add_btn.setText(
+            tr("Add {count} link(s)", "SiteGrabber").format(count=ticked)
+            if ticked
+            else tr("Add ticked links", "SiteGrabber")
+        )
         if self._links and show:
-            self._set_status(tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
-                shown=len(self._shown), total=len(self._links), ticked=ticked))
+            self._set_status(
+                tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
+                    shown=len(self._shown), total=len(self._links), ticked=ticked
+                )
+            )
 
     def _set_status(self, text: str) -> None:
         self.status_label.setText(text)
@@ -330,11 +360,17 @@ class SiteGrabberDialog(QDialog):
     # ----- sizes ---------------------------------------------------------
 
     def fetch_sizes(self) -> None:
-        targets = [l for l in self._shown if l.kind != "page" and l.size is None and l.url not in self._probed
-                   and l.url.lower().startswith(("http://", "https://"))]
+        targets = [
+            l
+            for l in self._shown
+            if l.kind != "page"
+            and l.size is None
+            and l.url not in self._probed
+            and l.url.lower().startswith(("http://", "https://"))
+        ]
         if not targets:
             return
-        self._probed.update(l.url for l in targets)      # a server that gives no size is not asked again
+        self._probed.update(l.url for l in targets)  # a server that gives no size is not asked again
         self.sizes_btn.setEnabled(False)
         self._probe_total, self._probe_done = len(targets), 0
         self._pending_sizes.clear()
@@ -343,10 +379,14 @@ class SiteGrabberDialog(QDialog):
         stop = self._stop
 
         def work():
-            G.probe_sizes(targets, options, on_each=lambda l: stop.is_set() or self._emit(self.size_found, l.url, l.size),
-                          should_stop=stop.is_set)
+            G.probe_sizes(
+                targets,
+                options,
+                on_each=lambda l: stop.is_set() or self._emit(self.size_found, l.url, l.size),
+                should_stop=stop.is_set,
+            )
             if not stop.is_set():
-                self._emit(self.size_found, "", None)          # all done
+                self._emit(self.size_found, "", None)  # all done
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -361,18 +401,19 @@ class SiteGrabberDialog(QDialog):
     def _on_size(self, url: str, size) -> None:
         if not url:
             self.sizes_btn.setEnabled(True)
-            for address, value in self._pending_sizes.items():      # held back while sorted by size
+            for address, value in self._pending_sizes.items():  # held back while sorted by size
                 self._show_size(address, value)
             self._pending_sizes.clear()
             self._update_status()
             return
         self._probe_done += 1
         if self.table.isSortingEnabled() and self.table.horizontalHeader().sortIndicatorSection() == 2:
-            self._pending_sizes[url] = size          # each one would re-sort the table under the user's cursor
+            self._pending_sizes[url] = size  # each one would re-sort the table under the user's cursor
         else:
             self._show_size(url, size)
-        self._set_status(tr("Getting sizes... {done}/{total}", "SiteGrabber").format(
-            done=self._probe_done, total=self._probe_total))
+        self._set_status(
+            tr("Getting sizes... {done}/{total}", "SiteGrabber").format(done=self._probe_done, total=self._probe_total)
+        )
 
     # ----- closing -------------------------------------------------------
 

@@ -28,21 +28,43 @@ AUDIO_FORMATS = {
 POST_RULE_CONTAINERS = ("mp4", "mkv")
 
 AUDIO_EXTS = frozenset({".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma"})
-VIDEO_EXTS = frozenset({
-    ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv", ".wmv", ".ts", ".mpg", ".mpeg", ".3gp",
-})
+VIDEO_EXTS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".m4v",
+        ".avi",
+        ".flv",
+        ".wmv",
+        ".ts",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+    }
+)
 ARCHIVE_EXTS = frozenset({".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".tbz2", ".txz", ".7z", ".rar", ".001", ".z01"})
 _COVER_CONTAINERS = frozenset({".mp3", ".m4a", ".flac"})
 
 
 def default_rule() -> dict:
     return {
-        "name": "New rule", "enabled": True,
-        "kind": "audio", "sites": "", "extensions": "", "min_mb": 0,
+        "name": "New rule",
+        "enabled": True,
+        "kind": "audio",
+        "sites": "",
+        "extensions": "",
+        "min_mb": 0,
         "action": "convert_audio",
-        "audio_format": "mp3", "bitrate_kbps": 192,
-        "container": "mp4", "dest_folder": "", "keep_original": False,
-        "name_template": "{name}", "command": "", "passwords": "",
+        "audio_format": "mp3",
+        "bitrate_kbps": 192,
+        "container": "mp4",
+        "dest_folder": "",
+        "keep_original": False,
+        "name_template": "{name}",
+        "command": "",
+        "passwords": "",
     }
 
 
@@ -52,6 +74,7 @@ def _text(value, limit: int) -> str:
 
 def _clean_pw(value) -> list[str]:
     from core.processing.archives import clean_passwords
+
     return clean_passwords(value if isinstance(value, (str, list, tuple)) else "")
 
 
@@ -124,6 +147,7 @@ def detect_kind(path: str) -> str:
         return kind
     try:
         from core.processing.media import probe_media_file
+
         streams = (probe_media_file(path) or {}).get("streams") or []
     except Exception:  # noqa: BLE001
         return kind
@@ -139,8 +163,9 @@ def _split(text: str) -> list[str]:
     return [p.strip().lower() for p in text.replace(";", ",").split(",") if p.strip()]
 
 
-def rule_matches(rule: dict, path: str, website: str = "", size_bytes: int | None = None,
-                 actual_kind: str | None = None) -> bool:
+def rule_matches(
+    rule: dict, path: str, website: str = "", size_bytes: int | None = None, actual_kind: str | None = None
+) -> bool:
     """Does this (enabled) rule apply to the file at ``path``?
     ``actual_kind`` lets the caller pass an already-detected kind."""
     if not rule.get("enabled", True):
@@ -228,12 +253,16 @@ def rename_target(template: str, path: str, website: str = "", today: str | None
     """The new file name for ``path`` from a template with {name}, {ext}, {site} and {date}; the extension is
     always kept. Characters Windows forbids in file names are replaced, and the result is never empty."""
     src = Path(path)
-    values = {"name": src.stem, "ext": src.suffix.lstrip("."), "site": website or "unknown",
-              "date": today or time.strftime("%Y-%m-%d")}
+    values = {
+        "name": src.stem,
+        "ext": src.suffix.lstrip("."),
+        "site": website or "unknown",
+        "date": today or time.strftime("%Y-%m-%d"),
+    }
     try:
         stem = template.format(**values)
     except (KeyError, IndexError, ValueError):
-        stem = src.stem                    # a template with an unknown {tag}: leave the name alone
+        stem = src.stem  # a template with an unknown {tag}: leave the name alone
     stem = _BAD_NAME_CHARS.sub("_", stem).strip(" .")[:150] or src.stem
     return stem + src.suffix
 
@@ -275,12 +304,17 @@ def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
         # one pass, so a file name that itself contains "{site}" is not substituted a second time
         args.append(re.sub(r"\{(file|folder|name|site)\}", lambda m: values[m.group(1)], part))
     from core.utils import batch_args_unsafe
+
     if batch_args_unsafe(args):
-        return {"ok": False, "output_path": path,
-                "error": "Refused: the file name has characters that a batch script would treat as commands."}
+        return {
+            "ok": False,
+            "output_path": path,
+            "error": "Refused: the file name has characters that a batch script would treat as commands.",
+        }
     try:
-        proc = subprocess.Popen(args, cwd=str(src.parent), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, errors="replace")
+        proc = subprocess.Popen(
+            args, cwd=str(src.parent), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        )
     except (OSError, ValueError) as error:
         return {"ok": False, "error": f"Could not start the command: {error}", "output_path": path}
     deadline = time.monotonic() + 300
@@ -292,27 +326,35 @@ def _run_command(rule: dict, path: str, website: str, abort_event) -> dict:
             if (abort_event is not None and abort_event.is_set()) or time.monotonic() > deadline:
                 proc.kill()
                 proc.communicate()
-                return {"ok": False, "error": "Canceled." if abort_event is not None and abort_event.is_set()
-                        else "The command ran longer than five minutes.", "output_path": path}
+                return {
+                    "ok": False,
+                    "error": "Canceled."
+                    if abort_event is not None and abort_event.is_set()
+                    else "The command ran longer than five minutes.",
+                    "output_path": path,
+                }
     if proc.returncode != 0:
         tail = (output or "").strip().splitlines()[-1:] or [""]
-        return {"ok": False, "error": f"The command exited with code {proc.returncode}. {tail[0]}".strip(),
-                "output_path": path}
+        return {
+            "ok": False,
+            "error": f"The command exited with code {proc.returncode}. {tail[0]}".strip(),
+            "output_path": path,
+        }
     return {"ok": True, "output_path": path}
 
 
 def _extract_archive(rule: dict, path: str, abort_event=None) -> dict:
     from core.processing import archives
+
     src = Path(path)
     parent = Path(rule["dest_folder"]) if rule.get("dest_folder") else src.parent
     aset = archives.archive_set(src)
-    if not aset.complete:                       # a multi-part set whose other parts are still downloading
-        return {"ok": True, "skipped": True, "output_path": path,
-                "note": f"Waiting for {aset.missing} of the archive."}
+    if not aset.complete:  # a multi-part set whose other parts are still downloading
+        return {"ok": True, "skipped": True, "output_path": path, "note": f"Waiting for {aset.missing} of the archive."}
     if aset.multipart and src != aset.first:
         src = aset.first
     try:
-        target = claim_directory(parent / archives.archive_stem(src))     # this folder is ours alone from here on
+        target = claim_directory(parent / archives.archive_stem(src))  # this folder is ours alone from here on
     except OSError as error:
         return {"ok": False, "error": f"Could not create the folder: {error}", "output_path": path}
     try:
@@ -324,20 +366,33 @@ def _extract_archive(rule: dict, path: str, abort_event=None) -> dict:
         shutil.rmtree(target, ignore_errors=True)
         return {"ok": False, "error": f"Could not extract: {error}", "output_path": path}
     if not rule.get("keep_original"):
-        archives.delete_set(src)                # every part of a multi-part set; a leftover is harmless
+        archives.delete_set(src)  # every part of a multi-part set; a leftover is harmless
         return {"ok": True, "output_path": str(target)}
     return {"ok": True, "output_path": path}
 
 
-def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict,
-                       with_cover: bool = True) -> list[str]:
+def build_convert_args(ffmpeg: str, src: str, dst: str, rule: dict, with_cover: bool = True) -> list[str]:
     codec, ext, takes_bitrate = AUDIO_FORMATS[rule["audio_format"]]
-    args = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
-            "-i", str(src), "-map", "0:a:0", "-map_metadata", "0", "-c:a", codec]
+    args = [
+        ffmpeg,
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-i",
+        str(src),
+        "-map",
+        "0:a:0",
+        "-map_metadata",
+        "0",
+        "-c:a",
+        codec,
+    ]
     if takes_bitrate:
         args += ["-b:a", f"{int(rule['bitrate_kbps'])}k"]
-    if (with_cover and Path(dst).suffix.lower() in _COVER_CONTAINERS
-            and file_kind(src) == "audio"):
+    if with_cover and Path(dst).suffix.lower() in _COVER_CONTAINERS and file_kind(src) == "audio":
         # Keep the embedded cover picture, if there is one ("0:v?" is optional).
         args += ["-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
     else:
@@ -350,12 +405,26 @@ def build_remux_args(ffmpeg: str, src: str, dst: str, streams_only: bool = False
     # streams_only: keep just video and audio (a subtitle or data stream the
     # target container cannot hold would otherwise fail the whole remux).
     maps = ["-map", "0:v?", "-map", "0:a?"] if streams_only else ["-map", "0"]
-    return [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1",
-            "-i", str(src), *maps, "-c", "copy", str(dst)]
+    return [
+        ffmpeg,
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-i",
+        str(src),
+        *maps,
+        "-c",
+        "copy",
+        str(dst),
+    ]
 
 
 def _run_ffmpeg(args: list[str], abort_event) -> dict:
     from core.processing.media import _run_ffmpeg_subprocess
+
     return _run_ffmpeg_subprocess(args, abort_event=abort_event, timeout=3600.0)
 
 
@@ -391,7 +460,7 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
             final = claim_file(folder / src.name)
             try:
                 os.replace(str(src), str(final))
-            except OSError:                       # another drive: copy, then remove the original
+            except OSError:  # another drive: copy, then remove the original
                 shutil.move(str(src), str(final))
         except OSError as error:
             if final is not None:
@@ -423,9 +492,11 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
     temp = final.with_name(f".{final.stem}.converting{final.suffix}")
 
     def attempt(with_cover: bool) -> dict:
-        args = (build_convert_args(ffmpeg, path, str(temp), rule, with_cover)
-                if action == "convert_audio"
-                else build_remux_args(ffmpeg, path, str(temp), streams_only=not with_cover))
+        args = (
+            build_convert_args(ffmpeg, path, str(temp), rule, with_cover)
+            if action == "convert_audio"
+            else build_remux_args(ffmpeg, path, str(temp), streams_only=not with_cover)
+        )
         return _run_ffmpeg(args, abort_event)
 
     result = attempt(True)
@@ -448,9 +519,13 @@ def _apply_one(rule: dict, path: str, abort_event, website: str = "") -> dict:
     return {"ok": True, "output_path": str(final)}
 
 
-def run_rules(rules: list[dict], path: str, website: str = "",
-              abort_event: threading.Event | None = None,
-              log: Callable[[str], None] | None = None) -> dict:
+def run_rules(
+    rules: list[dict],
+    path: str,
+    website: str = "",
+    abort_event: threading.Event | None = None,
+    log: Callable[[str], None] | None = None,
+) -> dict:
     """Apply every matching rule, in order, to the file at ``path``.
 
     Returns ``{"final_path", "changed", "steps"}`` where each step is
@@ -465,10 +540,14 @@ def run_rules(rules: list[dict], path: str, website: str = "",
         if not rule_matches(rule, current, website, actual_kind=detect_kind(current)):
             continue
         outcome = _apply_one(rule, current, abort_event, website)
-        step = {"rule": rule["name"], "action": rule["action"],
-                "ok": bool(outcome.get("ok")), "error": outcome.get("error"),
-                "skipped": bool(outcome.get("skipped")),
-                "output_path": outcome.get("output_path", current)}
+        step = {
+            "rule": rule["name"],
+            "action": rule["action"],
+            "ok": bool(outcome.get("ok")),
+            "error": outcome.get("error"),
+            "skipped": bool(outcome.get("skipped")),
+            "output_path": outcome.get("output_path", current),
+        }
         steps.append(step)
         if step["ok"]:
             if not step["skipped"]:

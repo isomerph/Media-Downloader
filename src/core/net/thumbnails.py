@@ -34,9 +34,11 @@ def fetch_thumbnail_bytes(thumb_url: str, proxy: str = "", max_bytes: int = 2_00
     if not _is_http_url(thumb_url):
         return None
     import urllib.request
+
     try:
         request = urllib.request.Request(
-            thumb_url, headers={"User-Agent": "Mozilla/5.0"},
+            thumb_url,
+            headers={"User-Agent": "Mozilla/5.0"},
         )
         opener = build_proxy_opener(proxy)
         with opener.open(request, timeout=8) as response:

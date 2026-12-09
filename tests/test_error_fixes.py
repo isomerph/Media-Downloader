@@ -1,4 +1,5 @@
 """U11: the common failures each get a plain reason, a suggestion and a one-click fix."""
+
 import unittest
 
 import _testkit  # noqa: F401
@@ -33,8 +34,13 @@ class CommonFailureTests(unittest.TestCase):
         import inspect
 
         from ui.window.main_win_links import LinksMixin
+
         source = inspect.getsource(LinksMixin._on_fix_action) + inspect.getsource(LinksMixin._on_card_fix)
-        ids = {a[0] for acts in __import__("core.history.error_actions", fromlist=["x"])._FIX_ACTIONS.values() for a in acts}
+        ids = {
+            a[0]
+            for acts in __import__("core.history.error_actions", fromlist=["x"])._FIX_ACTIONS.values()
+            for a in acts
+        }
         for fix in ids:
             self.assertIn(f'"{fix}"', source, fix)
 

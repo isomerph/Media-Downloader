@@ -1,6 +1,7 @@
 """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all.
 
 The code is in ui.window.controllers.dropzone; this mixin forwards to it."""
+
 from ui.window.controllers.dropzone import DropZoneController
 
 

@@ -23,7 +23,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-
 import core.utils as _utils  # read at call time: core.utils imports this module
 
 # Prerelease rank per PEP 440-ish ordering, extended to cover the tags
@@ -31,15 +30,17 @@ import core.utils as _utils  # read at call time: core.utils imports this module
 # release sorts strictly above every prerelease of the same core, which
 # is what lets "1.2.3-beta2" -> "1.2.3" register as an upgrade.
 _PRERELEASE_RANK = {
-    "alpha": 1, "a": 1,
-    "beta": 2, "b": 2,
-    "rc": 3, "pre": 3, "preview": 3,
+    "alpha": 1,
+    "a": 1,
+    "beta": 2,
+    "b": 2,
+    "rc": 3,
+    "pre": 3,
+    "preview": 3,
 }
 
 
-
 _FINAL_RANK = 4
-
 
 
 def parse_version(v: str) -> tuple:
@@ -81,7 +82,7 @@ def parse_version(v: str) -> tuple:
         return (0,)
     if not pre:
         return tuple(parts) + (_FINAL_RANK, 0)
-    if pre[0].isascii() and pre[0].isdigit():                 # "1.2.3-1": a packaging revision, not a prerelease
+    if pre[0].isascii() and pre[0].isdigit():  # "1.2.3-1": a packaging revision, not a prerelease
         m = re.match(r"\d+", pre)
         return tuple(parts) + (_FINAL_RANK, int(m.group() if m else 0))
     pre = pre.lower()
@@ -94,7 +95,6 @@ def parse_version(v: str) -> tuple:
     except ValueError:
         ordinal = 0
     return tuple(parts) + (rank, ordinal)
-
 
 
 def app_update_repo_configured() -> bool:
@@ -117,9 +117,7 @@ def app_update_repo_configured() -> bool:
     return not app_update_repo_is_placeholder()
 
 
-
-def check_app_update(current_version: str, channel: str, repo: str | None = None,
-                      proxy: str = "") -> dict:
+def check_app_update(current_version: str, channel: str, repo: str | None = None, proxy: str = "") -> dict:
     """Check APP_UPDATE_REPO's GitHub releases for a newer version.
 
     Returns a *typed* result so the three distinct outcomes can't be
@@ -236,21 +234,25 @@ def check_app_update(current_version: str, channel: str, repo: str | None = None
         if asset_url and _is_trusted_release_host(asset_url):
             checksum_name = f"{asset_name}.sha256"
             checksum_url = next(
-                (a.get("browser_download_url") for a in assets
-                 if isinstance(a, dict) and a.get("name") == checksum_name),
+                (
+                    a.get("browser_download_url")
+                    for a in assets
+                    if isinstance(a, dict) and a.get("name") == checksum_name
+                ),
                 None,
             )
             if checksum_url and _is_trusted_release_host(checksum_url):
                 try:
                     expected_sha256 = _fetch_checksum(
-                        checksum_url, asset_name, proxy=proxy,
+                        checksum_url,
+                        asset_name,
+                        proxy=proxy,
                     )
                 except Exception as error:  # noqa: BLE001
                     return {
                         "status": "error",
                         "error": (
-                            "Couldn't fetch the release's checksum sidecar: "
-                            f"{_utils.clean_error_text(str(error))}"
+                            f"Couldn't fetch the release's checksum sidecar: {_utils.clean_error_text(str(error))}"
                         ),
                     }
 
@@ -282,7 +284,6 @@ def check_app_update(current_version: str, channel: str, repo: str | None = None
     return {"status": "up_to_date"}
 
 
-
 # Filename fragments that identify a release asset as targeting a
 # specific platform. Matched case-insensitively against the asset
 # name. Kept short on purpose: this is a best-effort heuristic over
@@ -296,7 +297,6 @@ _PLATFORM_ASSET_TAGS = {
 }
 
 
-
 def platform_asset_tag() -> str:
     """Key of _PLATFORM_ASSET_TAGS that applies to the current
     platform, or "" for a system we don't have tags for."""
@@ -308,7 +308,6 @@ def platform_asset_tag() -> str:
     if system == "Linux":
         return "linux"
     return ""
-
 
 
 def _pick_release_asset(assets: list, tag: str | None = None) -> dict | None:
@@ -335,18 +334,13 @@ def _pick_release_asset(assets: list, tag: str | None = None) -> dict | None:
         tag = platform_asset_tag()
     own_fragments = _PLATFORM_ASSET_TAGS.get(tag, ())
     other_fragments = tuple(
-        fragment
-        for other_tag, fragments in _PLATFORM_ASSET_TAGS.items()
-        if other_tag != tag
-        for fragment in fragments
+        fragment for other_tag, fragments in _PLATFORM_ASSET_TAGS.items() if other_tag != tag for fragment in fragments
     )
 
     zips = [
-        asset for asset in assets
-        if isinstance(asset, dict)
-        and str(asset.get("name", "")).lower().endswith(".zip")
+        asset for asset in assets if isinstance(asset, dict) and str(asset.get("name", "")).lower().endswith(".zip")
     ]
-    
+
     def name_of(asset: dict) -> str:
         return str(asset.get("name", "")).lower()
 
@@ -363,13 +357,11 @@ def _pick_release_asset(assets: list, tag: str | None = None) -> dict | None:
     return None
 
 
-
 # Self-update downloads are only ever trusted from GitHub's own release
 # hosts - never from an arbitrary URL, even one that superficially looks
 # like a GitHub link (e.g. "github.com.evil.example"). Matched by exact
 # host or as a subdomain of one of these, never by substring.
 _TRUSTED_UPDATE_HOSTS = ("github.com", "githubusercontent.com")
-
 
 
 def _is_trusted_release_host(url: str) -> bool:
@@ -381,7 +373,6 @@ def _is_trusted_release_host(url: str) -> bool:
         return False
     host = (parsed.hostname or "").lower()
     return any(host == h or host.endswith("." + h) for h in _TRUSTED_UPDATE_HOSTS)
-
 
 
 def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> str | None:
@@ -409,7 +400,8 @@ def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> str 
     the integrity check without realising it."""
 
     req = urllib.request.Request(
-        checksum_url, headers={"User-Agent": "media-downloader-ultra-update-check"},
+        checksum_url,
+        headers={"User-Agent": "media-downloader-ultra-update-check"},
     )
     opener = _utils.build_proxy_opener(proxy)
     try:
@@ -439,10 +431,9 @@ def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> str 
     return None
 
 
-
-def download_and_apply_app_update(asset_url: str, app_dir: str,
-                                    expected_sha256: str | None = None,
-                                    proxy: str = "") -> tuple[bool, str]:
+def download_and_apply_app_update(
+    asset_url: str, app_dir: str, expected_sha256: str | None = None, proxy: str = ""
+) -> tuple[bool, str]:
     """Downloads a release .zip and extracts it over app_dir, after
     backing up every file it's about to overwrite into a timestamped
     backups/ folder (so a bad update can be manually rolled back).
@@ -579,9 +570,7 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
             # blocks any escaping entry regardless of this detection.
             safe_names = [n for n in names if not n.startswith("/") and ".." not in Path(n).parts]
             common_prefix = os.path.commonpath(safe_names) if len(safe_names) > 1 else ""
-            if common_prefix and all(
-                n.startswith(common_prefix + "/") or n == common_prefix for n in safe_names
-            ):
+            if common_prefix and all(n.startswith(common_prefix + "/") or n == common_prefix for n in safe_names):
                 strip_len = len(common_prefix) + 1
             else:
                 strip_len = 0
@@ -675,9 +664,7 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
             )
         elif backup_dir.exists():
             note = " Attempted rollback from the backups folder."
-        return False, (
-            f"Update failed while applying files: {e}.{note}"
-        )
+        return False, (f"Update failed while applying files: {e}.{note}")
     finally:
         # The zip has been fully read into ZipFile's own structures
         # by the time the `with` exits; the temp file is now dead
@@ -707,9 +694,7 @@ def download_and_apply_app_update(asset_url: str, app_dir: str,
     return True, f"Updated. Previous files backed up to {backup_dir}."
 
 
-
 _PENDING_UPDATE_FILENAME = "_pending_update.json"
-
 
 
 # Hard ceiling on a release asset, checked against both the
@@ -721,19 +706,17 @@ _PENDING_UPDATE_FILENAME = "_pending_update.json"
 _MAX_UPDATE_BYTES = 500 * 1024 * 1024
 
 
-
 _MAX_UPDATE_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024
 
 
-
 _MAX_UPDATE_MEMBERS = 50_000
-
 
 
 def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
     """pending_renames: list of (dest_path_str, staged_path_str) pairs
     still waiting to be swapped in - see apply_pending_app_update()."""
     import json
+
     path = app_dir_path / _PENDING_UPDATE_FILENAME
     path.write_text(json.dumps(pending_renames), encoding="utf-8")
     # R-Update: owner-only. The file lists full paths under the
@@ -746,7 +729,6 @@ def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
         os.chmod(path, 0o600)
     except OSError:
         pass
-
 
 
 def _open_private(path: Path):
@@ -770,6 +752,7 @@ def apply_pending_app_update(app_dir: str) -> None:
     marker file from download_and_apply_app_update() isn't present.
     """
     import json
+
     app_dir_path = Path(app_dir).resolve()
     marker = app_dir_path / _PENDING_UPDATE_FILENAME
     if not marker.exists():
@@ -791,8 +774,7 @@ def apply_pending_app_update(app_dir: str) -> None:
         dest_str, staged_str = pair
         try:
             dest, staged = Path(dest_str), Path(staged_str)
-            inside = (app_dir_path in dest.resolve().parents
-                      and app_dir_path in staged.resolve().parents)
+            inside = app_dir_path in dest.resolve().parents and app_dir_path in staged.resolve().parents
         except (TypeError, ValueError, OSError):
             continue
         if not inside:
@@ -813,9 +795,7 @@ def apply_pending_app_update(app_dir: str) -> None:
         marker.unlink(missing_ok=True)
 
 
-
 _BACKUP_NAME_RE = re.compile(r"\d{8}_\d{6}")
-
 
 
 def list_app_backups(app_dir: str) -> list[dict]:
@@ -838,13 +818,13 @@ def list_app_backups(app_dir: str) -> list[dict]:
     return sorted(out, key=lambda b: b["name"], reverse=True)
 
 
-
 def restore_app_backup(app_dir: str, name: str) -> tuple[bool, str]:
     """Put the files of one backup back, so the app returns to the version it had before that update.
 
     The current copies are saved first as a new backup, so a rollback can itself be undone. A file that is in use
     (the running program on Windows) is staged and swapped in at the next start, exactly like an update."""
     import json
+
     if not _BACKUP_NAME_RE.fullmatch(name or ""):
         return False, "That is not a backup name."
     app_dir_path = Path(app_dir).resolve()
@@ -856,7 +836,7 @@ def restore_app_backup(app_dir: str, name: str) -> tuple[bool, str]:
         return False, "That backup is empty."
     offset = 0
     safety = app_dir_path / "backups" / time.strftime("%Y%m%d_%H%M%S")
-    while safety.exists():                      # two restores in the same second must not share a folder
+    while safety.exists():  # two restores in the same second must not share a folder
         offset += 1
         safety = app_dir_path / "backups" / time.strftime("%Y%m%d_%H%M%S", time.localtime(time.time() + offset))
     pending: list = []
@@ -866,7 +846,7 @@ def restore_app_backup(app_dir: str, name: str) -> tuple[bool, str]:
             rel = backup_file.relative_to(source)
             dest = (app_dir_path / rel).resolve()
             if app_dir_path not in dest.parents:
-                continue                                    # never write outside the app folder
+                continue  # never write outside the app folder
             if dest.exists():
                 kept = safety / rel
                 kept.parent.mkdir(parents=True, exist_ok=True)

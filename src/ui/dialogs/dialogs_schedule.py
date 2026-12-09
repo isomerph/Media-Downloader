@@ -2,7 +2,6 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -58,16 +57,18 @@ class BandwidthScheduleDialog(QDialog):
     limit at 21:59 and expect a running 10-hour download to throttle.
     """
 
-    def __init__(self, schedules: list, per_site_limits: dict | None = None,
-                 parent: QWidget | None = None,
-                 per_site_request_delays: dict | None = None):
+    def __init__(
+        self,
+        schedules: list,
+        per_site_limits: dict | None = None,
+        parent: QWidget | None = None,
+        per_site_request_delays: dict | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("Bandwidth schedule", "Dialogs"))
         self.resize(820, 540)
 
-        self._schedules = [
-            dict(s) for s in (schedules or []) if isinstance(s, dict)
-        ]
+        self._schedules = [dict(s) for s in (schedules or []) if isinstance(s, dict)]
         self._per_site_limits = dict(per_site_limits or {})
         # #17: per-site request delay. Same table rows as the speed
         # limits but a different column; the two dicts may not have
@@ -77,10 +78,12 @@ class BandwidthScheduleDialog(QDialog):
         layout = QVBoxLayout(self)
         self._tabs = QTabWidget()
         self._tabs.addTab(
-            self._build_schedule_tab(), tr("Time-based", "Dialogs"),
+            self._build_schedule_tab(),
+            tr("Time-based", "Dialogs"),
         )
         self._tabs.addTab(
-            self._build_per_site_tab(), tr("Per-site", "Dialogs"),
+            self._build_per_site_tab(),
+            tr("Per-site", "Dialogs"),
         )
         layout.addWidget(self._tabs, 1)
 
@@ -103,22 +106,28 @@ class BandwidthScheduleDialog(QDialog):
     def _build_schedule_tab(self) -> QWidget:
         tab = QWidget()
         tab_layout = QVBoxLayout(tab)
-        tab_layout.addWidget(_muted(tr(
-            "Throttle downloads to a different speed limit during specific "
-            "time ranges. The first matching range wins. A range whose end "
-            "time is earlier than its start wraps midnight (e.g. 22:00 to "
-            "06:00 covers 10pm through 6am). A schedule change takes effect "
-            "on the next download that starts. Leave the list empty to "
-            "always use the manual speed limit.",
-            "Dialogs",
-        )))
+        tab_layout.addWidget(
+            _muted(
+                tr(
+                    "Throttle downloads to a different speed limit during specific "
+                    "time ranges. The first matching range wins. A range whose end "
+                    "time is earlier than its start wraps midnight (e.g. 22:00 to "
+                    "06:00 covers 10pm through 6am). A schedule change takes effect "
+                    "on the next download that starts. Leave the list empty to "
+                    "always use the manual speed limit.",
+                    "Dialogs",
+                )
+            )
+        )
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels([
-            tr("Start (HH:MM)", "Dialogs"),
-            tr("End (HH:MM)", "Dialogs"),
-            tr("Limit (KB/s, 0 = unlimited)", "Dialogs"),
-            tr("Days (e.g. Mon-Fri; empty = every day)", "Dialogs"),
-        ])
+        self.table.setHorizontalHeaderLabels(
+            [
+                tr("Start (HH:MM)", "Dialogs"),
+                tr("End (HH:MM)", "Dialogs"),
+                tr("Limit (KB/s, 0 = unlimited)", "Dialogs"),
+                tr("Days (e.g. Mon-Fri; empty = every day)", "Dialogs"),
+            ]
+        )
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -158,7 +167,9 @@ class BandwidthScheduleDialog(QDialog):
     def _harvest_site_table(self) -> None:
         limits, delays = {}, {}
         for row in range(self.site_table.rowCount()):
-            cells = [(self.site_table.item(row, c).text() if self.site_table.item(row, c) else "").strip() for c in range(3)]
+            cells = [
+                (self.site_table.item(row, c).text() if self.site_table.item(row, c) else "").strip() for c in range(3)
+            ]
             host = normalize_host_rule(cells[0]) if cells[0] else None
             if not host:
                 continue
@@ -186,26 +197,31 @@ class BandwidthScheduleDialog(QDialog):
     def _build_per_site_tab(self) -> QWidget:
         tab = QWidget()
         tab_layout = QVBoxLayout(tab)
-        tab_layout.addWidget(_muted(tr(
-            "Override the speed limit and/or per-request delay for specific "
-            "hosts. More specific hostnames win (music.youtube.com beats "
-            "youtube.com). Speed limit: blank = use the schedule or manual "
-            "limit, 0 = unlimited for this host. Request delay (#17): blank "
-            "= use the global request pacing, a number = sleep that many ms "
-            "between individual HTTP requests to this host (0 = explicitly "
-            "no delay for this host). Changes apply to downloads that start "
-            "after saving - running downloads keep their current limits.",
-            "Dialogs",
-        )))
+        tab_layout.addWidget(
+            _muted(
+                tr(
+                    "Override the speed limit and/or per-request delay for specific "
+                    "hosts. More specific hostnames win (music.youtube.com beats "
+                    "youtube.com). Speed limit: blank = use the schedule or manual "
+                    "limit, 0 = unlimited for this host. Request delay (#17): blank "
+                    "= use the global request pacing, a number = sleep that many ms "
+                    "between individual HTTP requests to this host (0 = explicitly "
+                    "no delay for this host). Changes apply to downloads that start "
+                    "after saving - running downloads keep their current limits.",
+                    "Dialogs",
+                )
+            )
+        )
         self.site_table = QTableWidget(0, 3)
-        self.site_table.setHorizontalHeaderLabels([
-            tr("Hostname", "Dialogs"),
-            tr("Speed limit (KB/s)", "Dialogs"),
-            tr("Request delay (ms)", "Dialogs"),
-        ])
+        self.site_table.setHorizontalHeaderLabels(
+            [
+                tr("Hostname", "Dialogs"),
+                tr("Speed limit (KB/s)", "Dialogs"),
+                tr("Request delay (ms)", "Dialogs"),
+            ]
+        )
         for col in range(3):
-            self.site_table.horizontalHeader().setSectionResizeMode(
-                col, QHeaderView.Stretch)
+            self.site_table.horizontalHeader().setSectionResizeMode(col, QHeaderView.Stretch)
         self.site_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.site_table.setAlternatingRowColors(True)
         tab_layout.addWidget(self.site_table, 1)
@@ -225,29 +241,30 @@ class BandwidthScheduleDialog(QDialog):
         # #17: the union of the two dicts, so a host with only a
         # request delay (no speed limit) still appears, and a host
         # with only a speed limit still appears.
-        hosts = sorted(
-            set(self._per_site_limits) | set(self._per_site_request_delays)
-        )
+        hosts = sorted(set(self._per_site_limits) | set(self._per_site_request_delays))
         self.site_table.setRowCount(len(hosts))
         for row, host in enumerate(hosts):
             self.site_table.setItem(row, 0, QTableWidgetItem(host))
             limit = self._per_site_limits.get(host)
             self.site_table.setItem(
-                row, 1,
+                row,
+                1,
                 QTableWidgetItem("" if limit is None else str(limit)),
             )
             delay = self._per_site_request_delays.get(host)
             self.site_table.setItem(
-                row, 2,
+                row,
+                2,
                 QTableWidgetItem("" if delay is None else str(delay)),
             )
 
     def _add_site(self) -> None:
         host, ok = QInputDialog.getText(
-            self, tr("Add host", "Dialogs"),
+            self,
+            tr("Add host", "Dialogs"),
             tr("Hostname (e.g. youtube.com):", "Dialogs"),
         )
-        host = normalize_host_rule(host or "")        # also accepts a pasted link; leaves just the host
+        host = normalize_host_rule(host or "")  # also accepts a pasted link; leaves just the host
         if not ok or not host:
             return
         self._harvest_site_table()
@@ -278,6 +295,7 @@ class BandwidthScheduleDialog(QDialog):
                     self._per_site_limits.pop(host, None)
                     self._per_site_request_delays.pop(host, None)
         self._refresh_site_table()
+
     # ------------------------------------------------------------------
     # Save
     # ------------------------------------------------------------------
@@ -295,34 +313,39 @@ class BandwidthScheduleDialog(QDialog):
             limit_text = (limit_item.text() if limit_item else "0").strip()
             if not is_hhmm(start) or not is_hhmm(end):
                 QMessageBox.warning(
-                    self, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Time-based row {row}: times must be HH:MM (24-hour).",
-                       "Dialogs").format(row=row + 1),
+                    self,
+                    tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: times must be HH:MM (24-hour).", "Dialogs").format(row=row + 1),
                 )
                 return
             try:
                 kbps = int(limit_text or "0")
             except ValueError:
                 QMessageBox.warning(
-                    self, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Time-based row {row}: limit must be a whole number.",
-                       "Dialogs").format(row=row + 1),
+                    self,
+                    tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: limit must be a whole number.", "Dialogs").format(row=row + 1),
                 )
                 return
             if kbps < 0:
                 QMessageBox.warning(
-                    self, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Time-based row {row}: limit must be zero or greater.",
-                       "Dialogs").format(row=row + 1),
+                    self,
+                    tr("Bandwidth schedule", "Dialogs"),
+                    tr("Time-based row {row}: limit must be zero or greater.", "Dialogs").format(row=row + 1),
                 )
                 return
             days_item = self.table.item(row, 3)
             days = parse_days((days_item.text() if days_item else "").strip())
             if days is None:
                 box = QMessageBox(
-                    QMessageBox.Warning, tr("Bandwidth schedule", "Dialogs"),
-                    tr("Time-based row {row}: days must look like Mon-Fri or Sat, Sun (or be empty for every day).",
-                       "Dialogs").format(row=row + 1), parent=self)
+                    QMessageBox.Warning,
+                    tr("Bandwidth schedule", "Dialogs"),
+                    tr(
+                        "Time-based row {row}: days must look like Mon-Fri or Sat, Sun (or be empty for every day).",
+                        "Dialogs",
+                    ).format(row=row + 1),
+                    parent=self,
+                )
                 box.setTextFormat(Qt.PlainText)
                 box.exec()
                 return
@@ -347,17 +370,18 @@ class BandwidthScheduleDialog(QDialog):
                     kbps = int(limit_text)
                 except ValueError:
                     QMessageBox.warning(
-                        self, tr("Bandwidth schedule", "Dialogs"),
-                        tr("Per-site row {row}: speed limit must be a "
-                           "whole number (or blank to inherit).",
-                           "Dialogs").format(row=row + 1),
+                        self,
+                        tr("Bandwidth schedule", "Dialogs"),
+                        tr(
+                            "Per-site row {row}: speed limit must be a whole number (or blank to inherit).", "Dialogs"
+                        ).format(row=row + 1),
                     )
                     return
                 if kbps < 0:
                     QMessageBox.warning(
-                        self, tr("Bandwidth schedule", "Dialogs"),
-                        tr("Per-site row {row}: speed limit must be zero "
-                           "or greater.", "Dialogs").format(row=row + 1),
+                        self,
+                        tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: speed limit must be zero or greater.", "Dialogs").format(row=row + 1),
                     )
                     return
                 result_limits[host] = kbps
@@ -367,18 +391,21 @@ class BandwidthScheduleDialog(QDialog):
                     delay_ms = int(delay_text)
                 except ValueError:
                     QMessageBox.warning(
-                        self, tr("Bandwidth schedule", "Dialogs"),
-                        tr("Per-site row {row}: request delay must be a "
-                           "whole number of milliseconds (or blank to "
-                           "use the global pacing).",
-                           "Dialogs").format(row=row + 1),
+                        self,
+                        tr("Bandwidth schedule", "Dialogs"),
+                        tr(
+                            "Per-site row {row}: request delay must be a "
+                            "whole number of milliseconds (or blank to "
+                            "use the global pacing).",
+                            "Dialogs",
+                        ).format(row=row + 1),
                     )
                     return
                 if delay_ms < 0:
                     QMessageBox.warning(
-                        self, tr("Bandwidth schedule", "Dialogs"),
-                        tr("Per-site row {row}: request delay must be "
-                           "zero or greater.", "Dialogs").format(row=row + 1),
+                        self,
+                        tr("Bandwidth schedule", "Dialogs"),
+                        tr("Per-site row {row}: request delay must be zero or greater.", "Dialogs").format(row=row + 1),
                     )
                     return
                 result_delays[host] = delay_ms
@@ -422,18 +449,23 @@ class SiteProfilesDialog(QDialog):
         # constants.SITE_PROFILES_PATH is only read when the dialog
         # actually opens (matches the pattern used by CookieProfilesDialog).
         from core.base import load_site_profiles, save_site_profiles
+
         self._load = load_site_profiles
         self._save = save_site_profiles
         self.profiles = self._load()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "When a link from one of these hosts is queued, its profile's "
-            "settings are applied to that download. Hostnames match "
-            "subdomains automatically (a \"youtube.com\" entry also "
-            "matches \"www.youtube.com\" and \"music.youtube.com\").",
-            "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "When a link from one of these hosts is queued, its profile's "
+                    "settings are applied to that download. Hostnames match "
+                    'subdomains automatically (a "youtube.com" entry also '
+                    'matches "www.youtube.com" and "music.youtube.com").',
+                    "Dialogs",
+                )
+            )
+        )
 
         self.list_widget = QListWidget()
         layout.addWidget(self.list_widget, 1)
@@ -457,6 +489,7 @@ class SiteProfilesDialog(QDialog):
 
     def _refresh_list(self) -> None:
         from core.base import BUILTIN_DOWNLOAD_PROFILES
+
         self.list_widget.clear()
         user_profiles = {p["id"]: p["name"] for p in load_download_profiles()}
         for host in sorted(self.profiles.keys()):
@@ -472,11 +505,13 @@ class SiteProfilesDialog(QDialog):
 
     def _add(self) -> None:
         from core.base import BUILTIN_DOWNLOAD_PROFILES
+
         host, ok = QInputDialog.getText(
-            self, tr("Add Site Profile", "Dialogs"),
+            self,
+            tr("Add Site Profile", "Dialogs"),
             tr("Hostname (e.g. youtube.com):", "Dialogs"),
         )
-        host = normalize_host_rule(host or "")        # also accepts a pasted link; leaves just the host
+        host = normalize_host_rule(host or "")  # also accepts a pasted link; leaves just the host
         if not ok or not host:
             return
         choices = []
@@ -486,17 +521,23 @@ class SiteProfilesDialog(QDialog):
             choices.append((profile["name"], profile["id"]))
         if not choices:
             QMessageBox.information(
-                self, tr("Add Site Profile", "Dialogs"),
-                tr("No download profiles exist yet. Save one from the "
-                   "Download page's \"Save profile...\" button first.",
-                   "Dialogs"),
+                self,
+                tr("Add Site Profile", "Dialogs"),
+                tr(
+                    "No download profiles exist yet. Save one from the "
+                    'Download page\'s "Save profile..." button first.',
+                    "Dialogs",
+                ),
             )
             return
         labels = [c[0] for c in choices]
         label, ok = QInputDialog.getItem(
-            self, tr("Add Site Profile", "Dialogs"),
+            self,
+            tr("Add Site Profile", "Dialogs"),
             tr("Profile for {host}:", "Dialogs").format(host=host),
-            labels, 0, False,
+            labels,
+            0,
+            False,
         )
         if not ok:
             return
@@ -530,10 +571,15 @@ class SubtitleLanguagesDialog(QDialog):
         self.resize(380, 540)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Tick every language you want subtitles for. Whether auto-generated "
-            "captions are included is a separate option in Options.", "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Tick every language you want subtitles for. Whether auto-generated "
+                    "captions are included is a separate option in Options.",
+                    "Dialogs",
+                )
+            )
+        )
 
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText(tr("Filter languages...", "Dialogs"))

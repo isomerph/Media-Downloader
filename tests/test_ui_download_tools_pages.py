@@ -1,4 +1,5 @@
 """U5-U7: simpler Download page, uniform clickable Tools cards, type chip on the link card."""
+
 import unittest
 from unittest.mock import patch
 
@@ -16,10 +17,14 @@ class PageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from ui import main
-        cls.patchers = [patch("ui.queue_view.lists_history.save_history", return_value=True),
-                        main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                        main_patch("backup_config", return_value=None),
-                        patch("core.downloads.state_store.save_queue_state", return_value=True)]
+
+        cls.patchers = [
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ]
         for p in cls.patchers:
             p.start()
         cls.win = main.DownloaderWindow()
@@ -57,12 +62,14 @@ class PageTests(unittest.TestCase):
 
     def test_hint_appears_once(self):
         from PySide6.QtWidgets import QLabel
+
         hints = [lbl for lbl in self.win.findChildren(QLabel) if "one per line" in lbl.text()]
-        self.assertEqual(hints, [])                       # the placeholder carries it, not a second line
+        self.assertEqual(hints, [])  # the placeholder carries it, not a second line
         self.assertIn("one per line", self.win.url_text.placeholderText())
 
     def test_tool_cards_are_uniform_and_open_from_the_keyboard(self):
         from ui.window.main_win_links import ToolCard
+
         cards = self.win.findChildren(ToolCard)
         self.assertGreaterEqual(len(cards), 8)
         self.assertEqual({(c.width(), c.height()) for c in cards}, {(ToolCard.CARD_WIDTH, ToolCard.CARD_HEIGHT)})
@@ -78,6 +85,7 @@ class PageTests(unittest.TestCase):
 
     def test_link_card_names_the_kind_of_link(self):
         from ui.queue_view.lists import LinkCard
+
         card = LinkCard("https://e.com/v")
         self.addCleanup(card.deleteLater)
         card.set_result({"valid": True, "info": {"title": "T"}}, "1080p")

@@ -3,6 +3,7 @@
 Clicking a magnet link or a .torrent file starts a new process. Only one copy may use the queue, so the new one
 sends its arguments here and exits; the running window adds them. Local socket only, nothing leaves the computer.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,8 +14,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 MAX_MESSAGE = 256 * 1024
-IDLE_MS = 5000             # a connection that has not delivered a whole message by then is closed
-RAISE = "--raise"          # sent when the second launch has nothing to add: just bring the window forward
+IDLE_MS = 5000  # a connection that has not delivered a whole message by then is closed
+RAISE = "--raise"  # sent when the second launch has nothing to add: just bring the window forward
 
 
 def socket_name(data_dir: str) -> str:
@@ -43,7 +44,7 @@ class InstanceServer(QObject):
             sock = self._server.nextPendingConnection()
             sock.readyRead.connect(lambda s=sock: self._read(s))
             sock.disconnected.connect(sock.deleteLater)
-            idle = QTimer(sock)                         # dies with the socket; closes a connection that goes quiet
+            idle = QTimer(sock)  # dies with the socket; closes a connection that goes quiet
             idle.setSingleShot(True)
             idle.timeout.connect(lambda s=sock: s.disconnectFromServer())
             idle.start(self._idle_ms)
@@ -57,12 +58,12 @@ class InstanceServer(QObject):
         try:
             args = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            sock.setProperty("mdu_buffer", data)       # probably unfinished (or cut inside a character); wait for the rest
+            sock.setProperty("mdu_buffer", data)  # probably unfinished (or cut inside a character); wait for the rest
             return
         if isinstance(args, list) and all(isinstance(a, str) for a in args):
             sock.setProperty("mdu_buffer", b"")
-            sock.write(b"ok")                     # answer first: the handler may open a dialog and block for a while
-            sock.flush()                          # the sender closes the connection once it has read the answer
+            sock.write(b"ok")  # answer first: the handler may open a dialog and block for a while
+            sock.flush()  # the sender closes the connection once it has read the answer
             self.received.emit(args)
             return
         sock.disconnectFromServer()

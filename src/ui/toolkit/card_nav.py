@@ -1,6 +1,5 @@
 """Arrow-key navigation between sibling cards in a vertical list (split out of kit.py)."""
 
-
 from PySide6.QtCore import (
     Qt,
 )
@@ -16,11 +15,10 @@ from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules us
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 
 
-
-
 # ============================================================================
 # card_nav - Arrow-key navigation between sibling cards in a vertical list.
 # ============================================================================
+
 
 def focus_sibling_card(card, key) -> bool:
     """Move keyboard focus from ``card`` to the previous/next/first/last
@@ -33,8 +31,7 @@ def focus_sibling_card(card, key) -> bool:
     if parent is None:
         return True
     siblings = sorted(
-        (w for w in parent.findChildren(type(card), options=Qt.FindDirectChildrenOnly)
-         if w.isVisible()),
+        (w for w in parent.findChildren(type(card), options=Qt.FindDirectChildrenOnly) if w.isVisible()),
         key=lambda w: (w.y(), w.x()),
     )
     if card not in siblings:

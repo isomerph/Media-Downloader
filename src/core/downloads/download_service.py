@@ -22,6 +22,7 @@ from core.utils import (
 # yt-dlp base options (used by every download and playlist entry)
 # ---------------------------------------------------------------------------
 
+
 def build_base_options(
     options_panel,
     retry_policy: dict,
@@ -53,8 +54,7 @@ def build_base_options(
         "extractor_retries": 0,
         "socket_timeout": 30,
         "continuedl": retry_policy.get("resume_partial_downloads", True),
-        "concurrent_fragment_downloads":
-            options_panel.concurrent_fragment_downloads(),
+        "concurrent_fragment_downloads": options_panel.concurrent_fragment_downloads(),
         "http_chunk_size": 10 * 1024 * 1024,
     }
 
@@ -69,16 +69,14 @@ def build_base_options(
         opts["paths"] = aux_paths
 
     aria2c_opts = build_aria2c_ydl_options(
-        options_panel.aria2c_enabled(), options_panel.aria2c_connections(),
+        options_panel.aria2c_enabled(),
+        options_panel.aria2c_connections(),
     )
     aria2c_warning = ""
     if aria2c_opts:
         opts.update(aria2c_opts)
     elif options_panel.aria2c_requested():
-        aria2c_warning = (
-            "aria2c is enabled but its binary wasn't found - falling "
-            "back to the native downloader."
-        )
+        aria2c_warning = "aria2c is enabled but its binary wasn't found - falling back to the native downloader."
 
     if options_panel.download_archive_enabled():
         archive_path = options_panel.download_archive_path()
@@ -119,6 +117,7 @@ def build_base_options(
 # Per-download options-panel snapshot
 # ---------------------------------------------------------------------------
 
+
 def download_settings_snapshot(
     *,
     panel: dict,
@@ -138,22 +137,25 @@ def download_settings_snapshot(
     only combines them and applies the credential scrub. Returns a
     dict with a single "panel" sub-dict whose secret-bearing keys
     are removed."""
-    return _scrub_download_settings({
-        "panel": panel,
-        "folder": str(folder),
-        "quick_preset": quick_preset,
-        "quality": quality,
-        "selector": selector or "",
-        "video_bitrate_limit": vbr,
-        "fps": fps,
-        "vcodec": vcodec,
-        "acodec": acodec,
-    })
+    return _scrub_download_settings(
+        {
+            "panel": panel,
+            "folder": str(folder),
+            "quick_preset": quick_preset,
+            "quality": quality,
+            "selector": selector or "",
+            "video_bitrate_limit": vbr,
+            "fps": fps,
+            "vcodec": vcodec,
+            "acodec": acodec,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
 # Destination folder resolution
 # ---------------------------------------------------------------------------
+
 
 def resolve_standalone_folder(
     base_folder: Path,
@@ -171,7 +173,10 @@ def resolve_standalone_folder(
     can't be created (permission issue, disk full) so a slightly
     misplaced download is better than a hard failure."""
     folder = resolve_download_folder(
-        base_folder, folder_structure, website, media_type,
+        base_folder,
+        folder_structure,
+        website,
+        media_type,
         subdirectory_extractor=subdirectory_extractor,
         category_folder=category_folder,
         video_folder_name=video_folder_name,
@@ -187,6 +192,7 @@ def resolve_standalone_folder(
 # ---------------------------------------------------------------------------
 # Content categorisation (item 51)
 # ---------------------------------------------------------------------------
+
 
 def category_folder_for(
     info: dict,
@@ -207,14 +213,13 @@ def category_folder_for(
     edit_text = category_folder_edits.get(category)
     if edit_text is not None:
         return str(edit_text).strip() or category.capitalize()
-    return str(
-        settings.get(f"category_folder_{category}", category.capitalize())
-    ).strip() or category.capitalize()
+    return str(settings.get(f"category_folder_{category}", category.capitalize())).strip() or category.capitalize()
 
 
 # ---------------------------------------------------------------------------
 # Auxiliary-file subfolders (item 52)
 # ---------------------------------------------------------------------------
+
 
 def aux_subfolder_paths(
     folder: Path,
@@ -247,6 +252,7 @@ def aux_subfolder_paths(
 # ---------------------------------------------------------------------------
 # Thumbnail-embed / WebM container conflict
 # ---------------------------------------------------------------------------
+
 
 def detect_thumbnail_incompatibility(
     *,
@@ -302,7 +308,9 @@ def check_thumbnail_embed_compatibility(
     if not embed_thumb:
         return "ok", ""
     reason = detect_thumbnail_incompatibility(
-        media_type=media_type, container=container, audio_format=audio_format,
+        media_type=media_type,
+        container=container,
+        audio_format=audio_format,
     )
     if not reason:
         return "ok", ""
@@ -317,10 +325,19 @@ def check_thumbnail_embed_compatibility(
 # Media options (format, postprocessors, sidecar files)
 # ---------------------------------------------------------------------------
 
-def build_media_options(panel, quality_value: str, audio_formats=None,
-                        audio_format_id=None, video_format_info=None,
-                        format_selector_override=None, fps=None, vcodec=None,
-                        acodec=None, max_vbr=None) -> dict:
+
+def build_media_options(
+    panel,
+    quality_value: str,
+    audio_formats=None,
+    audio_format_id=None,
+    video_format_info=None,
+    format_selector_override=None,
+    fps=None,
+    vcodec=None,
+    acodec=None,
+    max_vbr=None,
+) -> dict:
     """yt-dlp options for the chosen media type: format selector, convert/embed
     postprocessors, subtitles, thumbnails, SponsorBlock, clip, sidecar files.
 
@@ -328,6 +345,7 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
     application.download_options.PanelOptions). Moved verbatim from OptionsPanel."""
     from core.processing import media as raw_options
     from core.utils import build_audio_postprocessor, video_format_selector
+
     options: dict = {}
     if panel.media_type() == "video":
         if format_selector_override:
@@ -343,17 +361,18 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
             # utils.video_format_selector's docstring for why this
             # is filter clauses rather than an enumerated format_id).
             options["format"] = video_format_selector(
-                quality_value, fps=fps, vcodec_label=vcodec,
-                acodec_label=acodec, max_vbr=max_vbr,
+                quality_value,
+                fps=fps,
+                vcodec_label=vcodec,
+                acodec_label=acodec,
+                max_vbr=max_vbr,
                 max_size_bytes=panel.max_size_bytes(),
             )
         container = panel.container()
         if container != "Auto":
             ext = container.lower()
             options["merge_output_format"] = ext
-            options.setdefault("postprocessors", []).append(
-                {"key": "FFmpegVideoRemuxer", "preferedformat": ext}
-            )
+            options.setdefault("postprocessors", []).append({"key": "FFmpegVideoRemuxer", "preferedformat": ext})
         elif panel.force_mkv_merge():
             # Only sets the merge container for multi-stream downloads;
             # doesn't add a remux postprocessor, so single-stream files
@@ -362,9 +381,9 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
     else:
         chosen_fmt = None
         if audio_formats:
-            chosen_fmt = next(
-                (f for f in audio_formats if f.get("format_id") == audio_format_id), None
-            ) or audio_formats[0]
+            chosen_fmt = (
+                next((f for f in audio_formats if f.get("format_id") == audio_format_id), None) or audio_formats[0]
+            )
         options["format"] = chosen_fmt["format_id"] if chosen_fmt else "bestaudio/best"
 
         # None for "Auto" (keep the source audio untouched); otherwise
@@ -379,10 +398,12 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
     if panel.sponsorblock_enabled():
         categories = panel.sponsorblock_categories()
         options["sponsorblock_remove"] = set(categories)
-        options.setdefault("postprocessors", []).extend([
-            {"key": "SponsorBlock", "categories": set(categories), "when": "after_filter"},
-            {"key": "ModifyChapters", "remove_sponsor_segments": set(categories)},
-        ])
+        options.setdefault("postprocessors", []).extend(
+            [
+                {"key": "SponsorBlock", "categories": set(categories), "when": "after_filter"},
+                {"key": "ModifyChapters", "remove_sponsor_segments": set(categories)},
+            ]
+        )
 
     if panel.download_subs() and panel.sub_langs_entered():
         langs = panel.sub_langs()
@@ -424,11 +445,13 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
                 # Single-language burn-in. Requires the
                 # BurnSubtitles PP to have been registered (the
                 # worker does this at run() time; see workers.py).
-                options.setdefault("postprocessors", []).append({
-                    "key": "BurnSubtitles",
-                    "lang": langs[0],
-                    "sub_format": sub_format.lower() if sub_format else "srt",
-                })
+                options.setdefault("postprocessors", []).append(
+                    {
+                        "key": "BurnSubtitles",
+                        "lang": langs[0],
+                        "sub_format": sub_format.lower() if sub_format else "srt",
+                    }
+                )
 
     if panel.download_thumb():
         options["writethumbnail"] = True
@@ -438,10 +461,12 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
         # setting - this only affects the sidecar image file.
         fmt = panel.thumbnail_format()
         if fmt in ("JPG", "PNG"):
-            options.setdefault("postprocessors", []).append({
-                "key": "FFmpegThumbnailsConvertor",
-                "format": fmt.lower(),
-            })
+            options.setdefault("postprocessors", []).append(
+                {
+                    "key": "FFmpegThumbnailsConvertor",
+                    "format": fmt.lower(),
+                }
+            )
 
     if panel.embed_metadata() or panel.embed_chapters():
         # FFmpegMetadata is the *one* postprocessor that both
@@ -463,11 +488,13 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
         # checkbox is off: the PP's own default for add_metadata
         # is True, so omitting the key would re-introduce the
         # "chapters-only drags metadata along" bug.
-        options.setdefault("postprocessors", []).append({
-            "key": "FFmpegMetadata",
-            "add_metadata": panel.embed_metadata(),
-            "add_chapters": panel.embed_chapters(),
-        })
+        options.setdefault("postprocessors", []).append(
+            {
+                "key": "FFmpegMetadata",
+                "add_metadata": panel.embed_metadata(),
+                "add_chapters": panel.embed_chapters(),
+            }
+        )
     if panel.embed_thumb_in_file():
         # Let EmbedThumbnail run its own pipeline end-to-end:
         # fetch the thumbnail, convert webp → jpg (or png for mkv)
@@ -483,12 +510,15 @@ def build_media_options(panel, quality_value: str, audio_formats=None,
         # PP do its own thing is what makes --write-thumbnail
         # --embed-thumbnail work from the CLI.
         options["writethumbnail"] = True
-        options.setdefault("postprocessors", []).append({
-            "key": "EmbedThumbnail",
-        })
+        options.setdefault("postprocessors", []).append(
+            {
+                "key": "EmbedThumbnail",
+            }
+        )
 
     if panel.clip_enabled():
         from core.utils import parse_clip_time
+
         # M14: parse_clip_time is now strict - "1e3" and "1:60:00"
         # both return None. If the *start* is non-blank but invalid
         # we don't silently coerce to 0 (the old `or 0.0`), which

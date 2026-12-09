@@ -2,7 +2,6 @@
 
 Split out of lists_queue.py; everything here is still importable from lists_queue."""
 
-
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -36,16 +35,38 @@ library_dialogs = FacadeProxy()
 # 2.5: relabel "Open File" → "Play" for audio/video. Same local sets
 # as history_widget, for the same reason (avoid pulling media_tools
 # into the widget module).
-_VIDEO_EXTS = frozenset({
-    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v",
-    ".ts", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv",
-})
-_AUDIO_EXTS = frozenset({
-    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
-    ".flac", ".wav", ".wma",
-})
+_VIDEO_EXTS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".flv",
+        ".m4v",
+        ".ts",
+        ".wmv",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+        ".ogv",
+    }
+)
+_AUDIO_EXTS = frozenset(
+    {
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".opus",
+        ".ogg",
+        ".oga",
+        ".flac",
+        ".wav",
+        ".wma",
+    }
+)
 
-_safe_pct = clamp_pct      # shared helper in core/safe.py
+_safe_pct = clamp_pct  # shared helper in core/safe.py
 
 
 def _confirm_plain(parent, title: str, text: str) -> bool:
@@ -135,6 +156,7 @@ def _muted(text: str = "") -> QLabel:
 # Per-item card
 # ---------------------------------------------------------------------------
 
+
 class QueueItemCard(QFrame):
     """One download in the cards view.
 
@@ -144,7 +166,7 @@ class QueueItemCard(QFrame):
 
     clicked = Signal(str)
     double_clicked = Signal(str)
-    primary_action = Signal(str, str)     # (item_id, action)
+    primary_action = Signal(str, str)  # (item_id, action)
     menu_requested = Signal(str, QPoint)  # (item_id, global pos)
 
     THUMB_W = 96
@@ -280,14 +302,8 @@ class QueueItemCard(QFrame):
             # has arrived yet" and "total unknown" cases, so a live
             # stream with no size simply doesn't show the byte fragment
             # rather than showing a misleading "0 B / Unknown".
-            downloaded = (
-                item.get("downloaded_bytes")
-                or item.get("final_downloaded_bytes")
-            )
-            total = (
-                item.get("total_bytes")
-                or item.get("file_size_bytes")
-            )
+            downloaded = item.get("downloaded_bytes") or item.get("final_downloaded_bytes")
+            total = item.get("total_bytes") or item.get("file_size_bytes")
             bytes_text = format_bytes_progress(downloaded, total)
             if bytes_text:
                 meta_parts.append(bytes_text)
@@ -323,9 +339,7 @@ class QueueItemCard(QFrame):
             pct = int(_safe_pct(item.get("percentage")))
         self.progress_bar.set_waving(status == "Downloading")
         self.progress_bar.setValue(pct)
-        self.progress_bar.setVisible(
-            status in ("Downloading", "Verifying", "Paused") or pct > 0
-        )
+        self.progress_bar.setVisible(status in ("Downloading", "Verifying", "Paused") or pct > 0)
 
         action = self._primary_action_for_status(status)
         if action:
@@ -364,7 +378,10 @@ class QueueItemCard(QFrame):
             source.setDevicePixelRatio(1.0)
 
         scaled = source.scaled(
-            physical_w, physical_h, Qt.KeepAspectRatio, Qt.SmoothTransformation,
+            physical_w,
+            physical_h,
+            Qt.KeepAspectRatio,
+            Qt.SmoothTransformation,
         )
         scaled.setDevicePixelRatio(dpr)
 
@@ -389,8 +406,13 @@ class QueueItemCard(QFrame):
     @staticmethod
     def _status_tag(status: str) -> str:
         return {
-            "Queued": "queued", "Downloading": "downloading", "Verifying": "downloading",
-            "Done": "done", "Failed": "failed", "Canceled": "canceled", "Paused": "paused",
+            "Queued": "queued",
+            "Downloading": "downloading",
+            "Verifying": "downloading",
+            "Done": "done",
+            "Failed": "failed",
+            "Canceled": "canceled",
+            "Paused": "paused",
         }.get(status, "queued")
 
     @staticmethod
@@ -407,15 +429,15 @@ class QueueItemCard(QFrame):
     @staticmethod
     def _icon_for_action(action: str) -> str:
         return {
-            "pause": "pause", "resume": "play",
-            "retry": "rotate-ccw", "remove": "x",
+            "pause": "pause",
+            "resume": "play",
+            "retry": "rotate-ccw",
+            "remove": "x",
         }.get(action, "play")
 
     def set_kind_icon(self, kind: str) -> None:
         """A file-type icon in the thumbnail slot, for downloads that are plain files."""
-        self.thumbnail.setPixmap(
-            ui_kit.file_kind_pixmap(kind, self.THUMB_W, self.THUMB_H, self._device_pixel_ratio())
-        )
+        self.thumbnail.setPixmap(ui_kit.file_kind_pixmap(kind, self.THUMB_W, self.THUMB_H, self._device_pixel_ratio()))
         self._has_thumbnail = True
 
     def _render_placeholder(self) -> None:
@@ -437,8 +459,7 @@ class QueueItemCard(QFrame):
         self.menu_requested.emit(self.item_id, pos)
 
     def mouseReleaseEvent(self, event) -> None:
-        if (event.button() == Qt.LeftButton
-                and self.rect().contains(event.position().toPoint())):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.clicked.emit(self.item_id)
         super().mouseReleaseEvent(event)
 
@@ -456,7 +477,7 @@ class QueueItemCard(QFrame):
             event.accept()
             return
         super().keyPressEvent(event)
-        
+
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
             self.double_clicked.emit(self.item_id)
@@ -466,6 +487,7 @@ class QueueItemCard(QFrame):
 # ---------------------------------------------------------------------------
 # Playlist group header
 # ---------------------------------------------------------------------------
+
 
 class QueueGroupHeader(QFrame):
     """Section header above a playlist's cards. Shows the playlist title,
@@ -522,7 +544,8 @@ class QueueGroupHeader(QFrame):
         self.progress_bar.setValue(int(_safe_pct(summary.get("pct"))))
         self.summary_label.setText(
             tr("{done}/{total} done", "QueueWidget").format(
-                done=summary.get("done", 0), total=summary.get("total", 0),
+                done=summary.get("done", 0),
+                total=summary.get("total", 0),
             )
         )
 
@@ -532,11 +555,14 @@ class QueueGroupHeader(QFrame):
         the *_args catch-all absorbs the theme_changed(str) signal so
         the same method can serve as a connection target and a plain
         call site."""
-        self._icon_label.setPixmap(ui_kit.icons.pixmap(
-            self._icon_name,
-            ui_kit.palette()["on_secondary_container"],
-            18, 2,
-        ))
+        self._icon_label.setPixmap(
+            ui_kit.icons.pixmap(
+                self._icon_name,
+                ui_kit.palette()["on_secondary_container"],
+                18,
+                2,
+            )
+        )
 
     def _on_menu_clicked(self) -> None:
         pos = self.menu_btn.mapToGlobal(QPoint(self.menu_btn.width(), self.menu_btn.height()))

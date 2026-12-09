@@ -54,9 +54,14 @@ from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules us
 RADIUS_XL = core.base.RADIUS["xl"]  # 28 px: dialogs and sheets
 
 
-def _animate(owner: QObject, start: float, end: float, token: str,
-             on_value: Callable[[float], None],
-             on_finished: Callable[[], None] | None = None) -> QVariantAnimation | None:
+def _animate(
+    owner: QObject,
+    start: float,
+    end: float,
+    token: str,
+    on_value: Callable[[float], None],
+    on_finished: Callable[[], None] | None = None,
+) -> QVariantAnimation | None:
     """Run a one-shot tween. With reduced motion it jumps and finishes at once.
     Returns the animation (keep a reference) or None when it finished instantly."""
     ms = motion.duration(token)
@@ -81,6 +86,7 @@ def _animate(owner: QObject, start: float, end: float, token: str,
 # Page transitions
 # ---------------------------------------------------------------------------
 
+
 class _Veil(QWidget):
     """Paints a snapshot of the page that was just left, fading and drifting away."""
 
@@ -99,7 +105,7 @@ class _Veil(QWidget):
         self.progress = value
         self.update()
 
-    OUT = 0.35   # share of the transition in which the old page fades; the new page appears after it
+    OUT = 0.35  # share of the transition in which the old page fades; the new page appears after it
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         """Old page fades out over an opaque cover, then the cover lifts. The two pages are never
@@ -142,8 +148,14 @@ class FadeStack(QStackedWidget):
 
     def _switch(self, index: int) -> None:
         old = self.currentWidget()
-        if (index == self.currentIndex() or old is None or not self.isVisible()
-                or motion.reduced() or self.width() < 8 or self.height() < 8):
+        if (
+            index == self.currentIndex()
+            or old is None
+            or not self.isVisible()
+            or motion.reduced()
+            or self.width() < 8
+            or self.height() < 8
+        ):
             self._finish()
             QStackedWidget.setCurrentIndex(self, index)
             return
@@ -190,6 +202,7 @@ class FadeStack(QStackedWidget):
 # Dialog base
 # ---------------------------------------------------------------------------
 
+
 class _Surface(QFrame):
     """The rounded card of a dialog; paints itself from the live palette."""
 
@@ -206,6 +219,7 @@ class _Surface(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         from ui.toolkit import glass
+
         # Dialogs get glass with a high opacity floor: readable first, translucent second.
         glass.paint_glass_path(painter, path, rect, palette, floor=0.88)
         painter.end()
@@ -239,8 +253,16 @@ class ExpressiveDialog(QDialog):
 
     SHADOW = 28  # transparent margin that holds the drop shadow
 
-    def __init__(self, parent: QWidget | None = None, title: str = "", *, width: int = 460,
-                 icon: str | None = None, closable: bool = True, modal: bool = True):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        title: str = "",
+        *,
+        width: int = 460,
+        icon: str | None = None,
+        closable: bool = True,
+        modal: bool = True,
+    ):
         super().__init__(parent)
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -277,6 +299,7 @@ class ExpressiveDialog(QDialog):
         self.close_button = None
         if closable:
             from ui.toolkit import kit as ui_kit
+
             self.close_button = ui_kit.icon_button("x", "Close", self.reject)
             head.addWidget(self.close_button, 0, Qt.AlignTop)
         column.addWidget(self.header)
@@ -308,6 +331,7 @@ class ExpressiveDialog(QDialog):
 
     def set_icon(self, icon_name: str) -> None:
         from ui.toolkit import kit as icons
+
         self._icon_label.setPixmap(icons.pixmap(icon_name, pal()["accent"], 24, 2))
         self._icon_label.setVisible(True)
 
@@ -319,8 +343,15 @@ class ExpressiveDialog(QDialog):
         self.body_layout.addWidget(label)
         return label
 
-    def add_button(self, text: str, variant: str = "text", *, role: str | None = None,
-                   default: bool = False, on_click: Callable[[], None] | None = None) -> QPushButton:
+    def add_button(
+        self,
+        text: str,
+        variant: str = "text",
+        *,
+        role: str | None = None,
+        default: bool = False,
+        on_click: Callable[[], None] | None = None,
+    ) -> QPushButton:
         """role: 'accept' / 'reject' wire the button to accept() / reject()."""
         button = QPushButton(text)
         button.setProperty("variant", variant)
@@ -337,8 +368,14 @@ class ExpressiveDialog(QDialog):
         return button
 
     @staticmethod
-    def confirm(parent: QWidget | None, title: str, message: str, accept_text: str = "OK",
-                reject_text: str = "Cancel", destructive: bool = False) -> bool:
+    def confirm(
+        parent: QWidget | None,
+        title: str,
+        message: str,
+        accept_text: str = "OK",
+        reject_text: str = "Cancel",
+        destructive: bool = False,
+    ) -> bool:
         dialog = ExpressiveDialog(parent, title, width=420)
         dialog.set_message(message)
         dialog.add_button(reject_text, "text", role="reject")
@@ -377,7 +414,11 @@ class ExpressiveDialog(QDialog):
             self._opacity_anim.stop()
         start = self.windowOpacity()
         self._opacity_anim = _animate(
-            self, start, 0.0, "fast", self.setWindowOpacity,
+            self,
+            start,
+            0.0,
+            "fast",
+            self.setWindowOpacity,
             lambda: (QDialog.done(self, result), setattr(self, "_closing", False)),
         )
 
@@ -385,6 +426,7 @@ class ExpressiveDialog(QDialog):
 # ---------------------------------------------------------------------------
 # Bottom sheet
 # ---------------------------------------------------------------------------
+
 
 class _SheetPanel(QFrame):
     def __init__(self, parent: QWidget):
@@ -406,6 +448,7 @@ class _SheetPanel(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         from ui.toolkit import glass
+
         glass.paint_glass_path(painter, path, rect, palette, floor=0.9)
         painter.setPen(Qt.NoPen)
         painter.setBrush(color(palette.get("outline", palette["muted"]), 0.45))
@@ -425,8 +468,15 @@ class BottomSheet(QWidget):
 
     closed = Signal()
 
-    def __init__(self, host: QWidget, title: str = "", *, max_width: int = 680,
-                 height_ratio: float = 0.62, dismissable: bool = True):
+    def __init__(
+        self,
+        host: QWidget,
+        title: str = "",
+        *,
+        max_width: int = 680,
+        height_ratio: float = 0.62,
+        dismissable: bool = True,
+    ):
         super().__init__(host)
         self._host = host
         self._max_width = max_width
@@ -488,8 +538,9 @@ class BottomSheet(QWidget):
         self.raise_()
         self.show()
         self.setFocus()
-        self._anim = _animate(self, self._progress, 1.0, "emphasized", self._set_progress,
-                              lambda: setattr(self, "_anim", None))
+        self._anim = _animate(
+            self, self._progress, 1.0, "emphasized", self._set_progress, lambda: setattr(self, "_anim", None)
+        )
 
     def close_sheet(self) -> None:
         if not self.isVisible():
@@ -528,6 +579,7 @@ class BottomSheet(QWidget):
 # Menus
 # ---------------------------------------------------------------------------
 
+
 class _MenuStyler(QObject):
     """Makes every QMenu frameless + translucent before its first show, so the
     stylesheet's border-radius actually rounds the corners."""
@@ -535,6 +587,7 @@ class _MenuStyler(QObject):
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Polish and isinstance(obj, QMenu):
             from PySide6.QtCore import QCoreApplication
+
             if QCoreApplication.closingDown():
                 return False
             if not obj.property("_expStyled") and not obj.isVisible():

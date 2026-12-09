@@ -1,6 +1,5 @@
 """Controller for the part of the window that was `FallbacksMixin`."""
 
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMessageBox,
@@ -115,11 +114,13 @@ class FallbacksController:
             box.setTextFormat(Qt.PlainText)
             box.setIcon(QMessageBox.Warning)
             box.setWindowTitle(tr("Requested format unavailable", "MainWindow"))
-            box.setText(tr(
-                "This link's format {wanted} is no longer offered by "
-                "the source. The closest available format is {label}.",
-                "MainWindow",
-            ).format(wanted=wanted_id, label=best_label))
+            box.setText(
+                tr(
+                    "This link's format {wanted} is no longer offered by "
+                    "the source. The closest available format is {label}.",
+                    "MainWindow",
+                ).format(wanted=wanted_id, label=best_label)
+            )
             use_btn = box.addButton(
                 tr("Use closest format", "MainWindow"),
                 QMessageBox.AcceptRole,
@@ -140,10 +141,7 @@ class FallbacksController:
                 return False
             if clicked is use_btn:
                 tab.apply_preset_format_selector(best_id)
-                self._w.log(
-                    f"Format fallback: {url} - substituted {best_id} "
-                    f"for missing {wanted_id}."
-                )
+                self._w.log(f"Format fallback: {url} - substituted {best_id} for missing {wanted_id}.")
                 self._w._refresh_card_for_url(url)
             else:
                 to_skip.add(url)
@@ -154,9 +152,11 @@ class FallbacksController:
         if to_skip:
             # N6: also take the link out of the URL box, or the next scan
             # adds it straight back.
-            kept = [line for line in self._w.url_text.toPlainText().splitlines()
-                    if line.strip() not in to_skip
-                    and not (set(self._w._extract_url_candidates(line)) & to_skip)]
+            kept = [
+                line
+                for line in self._w.url_text.toPlainText().splitlines()
+                if line.strip() not in to_skip and not (set(self._w._extract_url_candidates(line)) & to_skip)
+            ]
             self._w.url_text.setPlainText("\n".join(kept))
         return True
 
@@ -213,8 +213,7 @@ class FallbacksController:
             box = QMessageBox(self._w)
             box.setTextFormat(Qt.PlainText)
             box.setIcon(QMessageBox.Warning)
-            box.setWindowTitle(
-                tr("Requested filter not available", "MainWindow"))
+            box.setWindowTitle(tr("Requested filter not available", "MainWindow"))
             box.setText(
                 tr(
                     "This link doesn't offer any format matching the "
@@ -222,7 +221,8 @@ class FallbacksController:
                     "yt-dlp would fall back to the best available format, "
                     "which may not be what you picked.",
                     "MainWindow",
-                ).format(filters=labels))
+                ).format(filters=labels)
+            )
             relax_btn = box.addButton(
                 tr("Relax filters for this link", "MainWindow"),
                 QMessageBox.AcceptRole,
@@ -273,8 +273,10 @@ class FallbacksController:
         if to_skip:
             # Same as the format-fallback skip: drop the line too, or the
             # next scan adds the link straight back.
-            kept = [line for line in self._w.url_text.toPlainText().splitlines()
-                    if line.strip() not in to_skip
-                    and not (set(self._w._extract_url_candidates(line)) & to_skip)]
+            kept = [
+                line
+                for line in self._w.url_text.toPlainText().splitlines()
+                if line.strip() not in to_skip and not (set(self._w._extract_url_candidates(line)) & to_skip)
+            ]
             self._w.url_text.setPlainText("\n".join(kept))
         return True

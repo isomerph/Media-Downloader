@@ -111,12 +111,14 @@ class FirstRunWizard(QDialog):
         layout.addLayout(row)
 
         layout.addSpacing(8)
-        terms = QLabel(tr(
-            "You are responsible for complying with the terms of service of the sites "
-            "you download from, and with copyright law in your country. Only download "
-            "content you have the rights to save.",
-            "Onboarding",
-        ))
+        terms = QLabel(
+            tr(
+                "You are responsible for complying with the terms of service of the sites "
+                "you download from, and with copyright law in your country. Only download "
+                "content you have the rights to save.",
+                "Onboarding",
+            )
+        )
         terms.setWordWrap(True)
         layout.addWidget(terms)
         self.accept_check = QCheckBox(tr("I understand and accept these terms", "Onboarding"))
@@ -127,26 +129,35 @@ class FirstRunWizard(QDialog):
 
     def _build_default_page(self) -> QWidget:
         from core.system import associations
+
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
         layout.addWidget(_header(tr("Make it your default?", "Onboarding")))
-        layout.addWidget(_muted(tr(
-            "Downloads from your browser, magnet links and .torrent files can open here, and the app can "
-            "start quietly with Windows. You can change any of this later under File.",
-            "Onboarding",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Downloads from your browser, magnet links and .torrent files can open here, and the app can "
+                    "start quietly with Windows. You can change any of this later under File.",
+                    "Onboarding",
+                )
+            )
+        )
         self.default_check = QCheckBox(tr("Make {app} my default download manager", "Onboarding").format(app=APP_NAME))
         self.default_check.setChecked(associations.supported())
         self.default_check.setEnabled(associations.supported())
         layout.addWidget(self.default_check)
         if not associations.supported():
             layout.addWidget(_muted(tr("Available on Windows.", "Onboarding")))
-        layout.addWidget(_muted(tr(
-            "The browser extension is installed from your browser, so it is the one step the app cannot do for you. "
-            "It is shown right after this window.",
-            "Onboarding",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "The browser extension is installed from your browser, so it is the one step the app cannot do for you. "
+                    "It is shown right after this window.",
+                    "Onboarding",
+                )
+            )
+        )
         layout.addStretch(1)
         return page
 
@@ -155,7 +166,14 @@ class FirstRunWizard(QDialog):
         layout = QVBoxLayout(page)
         layout.setSpacing(12)
         layout.addWidget(_header(tr("You're ready", "Onboarding")))
-        layout.addWidget(_muted(tr("Paste or drop links on the Download page, then click Download. Press F1 for all shortcuts.", "Onboarding")))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Paste or drop links on the Download page, then click Download. Press F1 for all shortcuts.",
+                    "Onboarding",
+                )
+            )
+        )
         layout.addWidget(_header(tr("Setup check", "Onboarding")))
         self.setup_check_label = QLabel("")
         self.setup_check_label.setWordWrap(True)
@@ -166,13 +184,14 @@ class FirstRunWizard(QDialog):
     def _refresh_setup_check(self) -> None:
         try:
             from core.utils import find_ffmpeg
+
             ffmpeg = find_ffmpeg()
         except Exception:  # noqa: BLE001
             ffmpeg = None
         rows = setup_check_lines(self.folder_edit.text(), ffmpeg)
-        self.setup_check_label.setText("\n".join(
-            ("\u2713  " if level == "ok" else "\u26a0  ") + text for level, text in rows
-        ))
+        self.setup_check_label.setText(
+            "\n".join(("\u2713  " if level == "ok" else "\u26a0  ") + text for level, text in rows)
+        )
 
     # ------------------------------------------------------------------
     # Navigation
@@ -180,7 +199,8 @@ class FirstRunWizard(QDialog):
 
     def _browse_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(
-            self, tr("Choose download folder", "Onboarding"),
+            self,
+            tr("Choose download folder", "Onboarding"),
             self.folder_edit.text() or str(Path.home()),
         )
         if chosen:
@@ -188,16 +208,11 @@ class FirstRunWizard(QDialog):
 
     def _update_buttons(self, *_args) -> None:
         index = self.pages.currentIndex()
-        self.step_label.setText(
-            tr("Step {n} of {total}", "Onboarding").format(n=index + 1, total=self.TOTAL_STEPS)
-        )
+        self.step_label.setText(tr("Step {n} of {total}", "Onboarding").format(n=index + 1, total=self.TOTAL_STEPS))
         self.back_btn.setVisible(index > 0)
         if index == self.TOTAL_STEPS - 1:
             self._refresh_setup_check()
-        self.next_btn.setText(
-            tr("Finish", "Onboarding") if index == self.TOTAL_STEPS - 1
-            else tr("Next", "Onboarding")
-        )
+        self.next_btn.setText(tr("Finish", "Onboarding") if index == self.TOTAL_STEPS - 1 else tr("Next", "Onboarding"))
         # The Next button is disabled on the welcome page until the user
         # accepts the terms - the only mandatory step.
         if index == 0:
@@ -226,7 +241,7 @@ class FirstRunWizard(QDialog):
             "minimize_to_tray": True,
             "media_type": "video",
             "preferred_quality": "Best",
-            "make_default": self.default_check.isChecked(),    # acted on by main(); not a saved setting
+            "make_default": self.default_check.isChecked(),  # acted on by main(); not a saved setting
         }
         return result
 
@@ -274,18 +289,24 @@ class WhatsNewDialog(QDialog):
 
     def __init__(self, version: str, notes: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(tr("What's new in {app} {version}", "Onboarding").format(
-            app=APP_NAME, version=version,
-        ))
+        self.setWindowTitle(
+            tr("What's new in {app} {version}", "Onboarding").format(
+                app=APP_NAME,
+                version=version,
+            )
+        )
         self.resize(560, 440)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 20)
         layout.setSpacing(14)
 
-        header = QLabel(tr("What's new in {app} {version}", "Onboarding").format(
-            app=APP_NAME, version=version,
-        ))
+        header = QLabel(
+            tr("What's new in {app} {version}", "Onboarding").format(
+                app=APP_NAME,
+                version=version,
+            )
+        )
         header.setProperty("role", "header")
         header.setWordWrap(True)
         layout.addWidget(header)

@@ -1,4 +1,5 @@
 """Logic that used to live in the UI and now sits in core, tested without Qt."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -17,19 +18,24 @@ from core.theme import system_theme
 class CoreExtractedTests(unittest.TestCase):
     def test_core_modules_do_not_import_qt(self):
         for mod in (link_router, playlist_selection, services, system_theme, thumbnails):
-            top_level = [ln for ln in Path(mod.__file__).read_text(encoding="utf-8").splitlines()
-                         if ln.startswith(("import PySide6", "from PySide6"))]
+            top_level = [
+                ln
+                for ln in Path(mod.__file__).read_text(encoding="utf-8").splitlines()
+                if ln.startswith(("import PySide6", "from PySide6"))
+            ]
             self.assertEqual(top_level, [], mod.__name__)
 
     def test_mdu_scheme_url(self):
-        self.assertEqual(link_router.extract_mdu_scheme_url("mdu://add?url=https%3A%2F%2Fexample.com%2Fa"),
-                         "https://example.com/a")
+        self.assertEqual(
+            link_router.extract_mdu_scheme_url("mdu://add?url=https%3A%2F%2Fexample.com%2Fa"), "https://example.com/a"
+        )
         self.assertIsNone(link_router.extract_mdu_scheme_url("https://example.com"))
         self.assertIsNone(link_router.extract_mdu_scheme_url("mdu://add?url=file%3A%2F%2F%2Fetc%2Fpasswd"))
 
     def test_clone_safe_options_drops_exec_steps(self):
-        out = services.clone_safe_options({"postprocessors": [{"key": "Exec"}, {"key": "FFmpegMetadata"}],
-                                           "evil_key": 1})
+        out = services.clone_safe_options(
+            {"postprocessors": [{"key": "Exec"}, {"key": "FFmpegMetadata"}], "evil_key": 1}
+        )
         self.assertEqual(out["postprocessors"], [{"key": "FFmpegMetadata"}])
         self.assertNotIn("evil_key", out)
 

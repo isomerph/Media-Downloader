@@ -1,4 +1,5 @@
 """Packages: a batch of links that gets a name, its own folder and one group in the queue (no Qt)."""
+
 import re
 from pathlib import Path
 

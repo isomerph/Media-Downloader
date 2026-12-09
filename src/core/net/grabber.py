@@ -4,6 +4,7 @@ Qt-free. ``grab_page`` fetches one page (depth 1: it does not follow links to ot
 reads the HTML, ``filter_links`` narrows the list, and ``probe_sizes`` asks each server for a file size.
 Pages built by JavaScript after loading show no links here: the grabber sees what a plain request sees.
 """
+
 from __future__ import annotations
 
 import re
@@ -21,8 +22,15 @@ MAX_LINKS = 5000
 
 # Tags and attributes that point at a downloadable thing.
 _ATTRIBUTES = {
-    "a": ("href",), "area": ("href",), "img": ("src", "data-src", "srcset"), "source": ("src", "srcset"),
-    "video": ("src", "poster"), "audio": ("src",), "embed": ("src",), "object": ("data",), "link": ("href",),
+    "a": ("href",),
+    "area": ("href",),
+    "img": ("src", "data-src", "srcset"),
+    "source": ("src", "srcset"),
+    "video": ("src", "poster"),
+    "audio": ("src",),
+    "embed": ("src",),
+    "object": ("data",),
+    "link": ("href",),
 }
 
 
@@ -30,10 +38,10 @@ _ATTRIBUTES = {
 class GrabbedLink:
     url: str
     text: str = ""
-    kind: str = "other"             # a key of FILE_KIND_LABELS, or "page" for a link to another web page
+    kind: str = "other"  # a key of FILE_KIND_LABELS, or "page" for a link to another web page
     extension: str = ""
     same_host: bool = True
-    source: str = "a"               # the tag it came from
+    source: str = "a"  # the tag it came from
     size: int | None = None
 
     @property
@@ -48,7 +56,7 @@ class GrabError(Exception):
 class _LinkParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.found: list[tuple] = []        # (raw url, label, tag)
+        self.found: list[tuple] = []  # (raw url, label, tag)
         self.base: str | None = None
         self._open_a: list | None = None
 
@@ -111,7 +119,7 @@ def extract_links(html: str, page_url: str) -> list[GrabbedLink]:
         try:
             absolute, _ = urldefrag(urljoin(base, raw))
             parts = urlparse(absolute)
-        except ValueError:                      # for example "http://[bad": one hostile link must not lose the page
+        except ValueError:  # for example "http://[bad": one hostile link must not lose the page
             continue
         if parts.scheme not in ("http", "https") or not parts.netloc:
             continue
@@ -122,19 +130,27 @@ def extract_links(html: str, page_url: str) -> list[GrabbedLink]:
         extension = ("." + parts.path.rsplit(".", 1)[-1].lower()) if "." in parts.path.rsplit("/", 1)[-1] else ""
         if kind == "other" and source == "a" and extension in ("", ".html", ".htm", ".php", ".asp", ".aspx", ".jsp"):
             kind = "page"
-        links.append(GrabbedLink(
-            url=absolute, text=label, kind=kind, extension=extension,
-            same_host=(parts.hostname or "").lower() == page_host, source=source,
-        ))
+        links.append(
+            GrabbedLink(
+                url=absolute,
+                text=label,
+                kind=kind,
+                extension=extension,
+                same_host=(parts.hostname or "").lower() == page_host,
+                source=source,
+            )
+        )
         if len(links) >= MAX_LINKS:
             break
     return links
 
 
-def grab_page(url: str, options: dict | None = None, timeout: float = 15.0,
-              headers: dict | None = None) -> list[GrabbedLink]:
+def grab_page(
+    url: str, options: dict | None = None, timeout: float = 15.0, headers: dict | None = None
+) -> list[GrabbedLink]:
     """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
     import urllib.request
+
     try:
         parts = urlparse(url.strip())
     except ValueError:
@@ -143,12 +159,16 @@ def grab_page(url: str, options: dict | None = None, timeout: float = 15.0,
         raise GrabError("Enter a web address that starts with http:// or https://")
     policy = NetworkPolicy.from_options(options or {})
     login = auth_headers_for(url.strip())
-    request = urllib.request.Request(strip_url_credentials(url.strip()),
-                                     headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **(headers or {}), **login})
+    request = urllib.request.Request(
+        strip_url_credentials(url.strip()),
+        headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **(headers or {}), **login},
+    )
     try:
         with policy.opener().open(request, timeout=timeout) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if content_type and not (content_type.startswith("text/") or "html" in content_type or "xml" in content_type):
+            if content_type and not (
+                content_type.startswith("text/") or "html" in content_type or "xml" in content_type
+            ):
                 raise GrabError(f"That address is a file ({content_type}), not a web page. Download it directly.")
             charset = response.headers.get_content_charset() or "utf-8"
             body = response.read(MAX_PAGE_BYTES + 1)
@@ -170,9 +190,17 @@ def _split(text: str) -> list[str]:
     return [p.strip().lower() for p in re.split(r"[,\s;]+", text or "") if p.strip()]
 
 
-def filter_links(links: Iterable[GrabbedLink], kinds: Iterable[str] | None = None, extensions: str = "",
-                 include: str = "", exclude: str = "", same_host_only: bool = False,
-                 min_size: int = 0, max_size: int = 0, files_only: bool = True) -> list[GrabbedLink]:
+def filter_links(
+    links: Iterable[GrabbedLink],
+    kinds: Iterable[str] | None = None,
+    extensions: str = "",
+    include: str = "",
+    exclude: str = "",
+    same_host_only: bool = False,
+    min_size: int = 0,
+    max_size: int = 0,
+    files_only: bool = True,
+) -> list[GrabbedLink]:
     """Narrow a link list.
 
     ``kinds`` are FILE_KIND_LABELS keys (empty = any); ``extensions`` is "zip, pdf"; ``include`` and ``exclude``
@@ -222,14 +250,16 @@ def kind_counts(links: Iterable[GrabbedLink]) -> dict[str, int]:
 def probe_size(url: str, options: dict | None = None, timeout: float = 8.0) -> int | None:
     """The file size the server reports (HEAD, then a one-byte ranged GET), or None."""
     import urllib.request
+
     policy = NetworkPolicy.from_options(options or {})
     opener = policy.opener()
     login = auth_headers_for(url)
     url = strip_url_credentials(url)
     for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
         try:
-            request = urllib.request.Request(url, method=method,
-                                             headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login, **extra})
+            request = urllib.request.Request(
+                url, method=method, headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **login, **extra}
+            )
             with opener.open(request, timeout=timeout) as response:
                 total = re.search(r"/(\d+)$", response.headers.get("Content-Range") or "")
                 length = response.headers.get("Content-Length")
@@ -244,8 +274,14 @@ def probe_size(url: str, options: dict | None = None, timeout: float = 8.0) -> i
     return None
 
 
-def probe_sizes(links: list[GrabbedLink], options: dict | None = None, workers: int = 6, limit: int = 300,
-                on_each=None, should_stop=None) -> None:
+def probe_sizes(
+    links: list[GrabbedLink],
+    options: dict | None = None,
+    workers: int = 6,
+    limit: int = 300,
+    on_each=None,
+    should_stop=None,
+) -> None:
     """Fill in ``size`` for up to ``limit`` file links, a few at a time. ``on_each(link)`` fires as each one finishes."""
     targets = [l for l in links if l.kind != "page" and l.size is None][:limit]
 

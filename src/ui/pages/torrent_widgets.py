@@ -1,4 +1,5 @@
 """Torrent page pieces: number formats, piece map, progress bar delegate, table columns (split out of torrents.py)."""
+
 from __future__ import annotations
 
 import time
@@ -88,9 +89,6 @@ class PieceMap(QWidget):
             painter.end()
 
 
-
-
-
 class ProgressDelegate(QStyledItemDelegate):
     """Draws a thin bar behind the percentage text."""
 
@@ -106,7 +104,9 @@ class ProgressDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(palette["border"]))
             painter.drawRoundedRect(rect, 4, 4)
-            fill = QRect(rect.left(), rect.top(), int(rect.width() * max(0.0, min(100.0, value)) / 100.0), rect.height())
+            fill = QRect(
+                rect.left(), rect.top(), int(rect.width() * max(0.0, min(100.0, value)) / 100.0), rect.height()
+            )
             painter.setBrush(QColor(palette["accent"]))
             painter.drawRoundedRect(fill, 4, 4)
             painter.setPen(QColor(palette["fg"]))
@@ -119,14 +119,25 @@ class ProgressDelegate(QStyledItemDelegate):
 
 
 class _SortItem(QTableWidgetItem):
-    def __lt__(self, other) -> bool:                              # numbers sort as numbers, text as text
+    def __lt__(self, other) -> bool:  # numbers sort as numbers, text as text
         a, b = self.data(SORT_ROLE), other.data(SORT_ROLE)
         if isinstance(a, (int, float)) and isinstance(b, (int, float)):
             return a < b
         return str(a if a is not None else self.text()).lower() < str(b if b is not None else other.text()).lower()
 
 
-COLUMNS = (("#", "queue_position", 40), ("Name", "name", 280), ("Size", "size", 80), ("Progress", "progress", 130),
-           ("Status", "state", 90), ("Seeds", "seeds", 60), ("Peers", "peers", 60), ("Down", "down_rate", 85),
-           ("Up", "up_rate", 85), ("ETA", "eta", 70), ("Ratio", "ratio", 60), ("Label", "label", 90),
-           ("Added", "added_on", 125))
+COLUMNS = (
+    ("#", "queue_position", 40),
+    ("Name", "name", 280),
+    ("Size", "size", 80),
+    ("Progress", "progress", 130),
+    ("Status", "state", 90),
+    ("Seeds", "seeds", 60),
+    ("Peers", "peers", 60),
+    ("Down", "down_rate", 85),
+    ("Up", "up_rate", 85),
+    ("ETA", "eta", 70),
+    ("Ratio", "ratio", 60),
+    ("Label", "label", 90),
+    ("Added", "added_on", 125),
+)

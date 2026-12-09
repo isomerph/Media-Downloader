@@ -2,7 +2,6 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
-
 from core.utils import (
     cookie_options_from_profile,
 )
@@ -41,8 +40,7 @@ def fix_actions_for(category: str) -> list[tuple[str, str]]:
     return list(_FIX_ACTIONS.get(category or "", []))
 
 
-def retry_overrides(kind: str, options: dict | None = None,
-                    cookie_profile: dict | None = None) -> dict | None:
+def retry_overrides(kind: str, options: dict | None = None, cookie_profile: dict | None = None) -> dict | None:
     """Option changes for a "Retry with..." choice, or None when the
     choice doesn't apply (unknown kind, no proxy to drop, empty profile)."""
     options = options or {}

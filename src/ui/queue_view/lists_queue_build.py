@@ -2,7 +2,6 @@
 
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
-
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -123,11 +122,13 @@ class QueueBuildMixin:
         self.custom_speed_edit.setEnabled(False)
         self.custom_speed_edit.setVisible(False)
         self.custom_speed_edit.setPlaceholderText(tr("e.g. 500K, 1.5M", "QueueWidget"))
-        self.custom_speed_edit.setToolTip(tr(
-            "Custom rate limit. Accepts a K, M, or G suffix (\"1.5M\" "
-            "= 1.5 MB/s). A bare number is interpreted as KB/s.",
-            "QueueWidget",
-        ))
+        self.custom_speed_edit.setToolTip(
+            tr(
+                'Custom rate limit. Accepts a K, M, or G suffix ("1.5M" '
+                "= 1.5 MB/s). A bare number is interpreted as KB/s.",
+                "QueueWidget",
+            )
+        )
         self.custom_speed_edit.setAccessibleName(tr("Custom speed limit", "QueueWidget"))
         self.custom_speed_edit.textChanged.connect(self._on_custom_speed_changed)
         grid.addWidget(self.custom_speed_edit, 3, 1)
@@ -136,12 +137,14 @@ class QueueBuildMixin:
         self.scheduled_start_edit.setFixedWidth(120)
         self.scheduled_start_edit.setPlaceholderText(tr("HH:MM", "QueueWidget"))
         self.scheduled_start_edit.setAccessibleName(tr("Start time", "QueueWidget"))
-        self.scheduled_start_edit.setToolTip(tr(
-            "HH:MM (optional) - leave blank to start immediately.\n"
-            "Recurring: append 'daily', 'weekdays', 'weekend', or a "
-            "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
-            "QueueWidget",
-        ))
+        self.scheduled_start_edit.setToolTip(
+            tr(
+                "HH:MM (optional) - leave blank to start immediately.\n"
+                "Recurring: append 'daily', 'weekdays', 'weekend', or a "
+                "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
+                "QueueWidget",
+            )
+        )
         # Validate on every keystroke for the red border, commit only when editing finishes
         # (typing "22:00" must not recompute the schedule once per character).
         self.scheduled_start_edit.textChanged.connect(self._on_schedule_text_changed)
@@ -151,7 +154,9 @@ class QueueBuildMixin:
         pop.addLayout(grid)
 
         self.queues_btn = QPushButton(tr("Queues...", "QueueWidget"))
-        self.queues_btn.setToolTip(tr("Named queues with their own limit, pause switch and time window.", "QueueWidget"))
+        self.queues_btn.setToolTip(
+            tr("Named queues with their own limit, pause switch and time window.", "QueueWidget")
+        )
         self.queues_btn.clicked.connect(self._edit_queues)
         pop.addWidget(self.queues_btn, 0, Qt.AlignLeft)
 
@@ -176,7 +181,7 @@ class QueueBuildMixin:
         self._refresh_settings_summary()
 
         # -- One toolbar: labelled bulk actions, More, filter, view ----------
-        bulk = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
+        bulk = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)  # wraps in a narrow window
         pause_all_btn = ui_kit.IconPushButton(tr("Pause all", "QueueWidget"), "pause", None, 16)
         pause_all_btn.setToolTip(tr("Pause every running download", "QueueWidget"))
         pause_all_btn.clicked.connect(lambda _c=False: self._pause_all())
@@ -287,13 +292,20 @@ class QueueBuildMixin:
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(7)
-        self.tree.setHeaderLabels([
-            tr(h, "QueueWidget")
-            for h in [
-                "Title / URL", "Status", "Priority", "Progress",
-                "Size", "Speed", "ETA",
+        self.tree.setHeaderLabels(
+            [
+                tr(h, "QueueWidget")
+                for h in [
+                    "Title / URL",
+                    "Status",
+                    "Priority",
+                    "Progress",
+                    "Size",
+                    "Speed",
+                    "ETA",
+                ]
             ]
-        ])
+        )
         self.tree.setColumnWidth(0, 320)
         # Size column: "downloaded / total" while downloading, final
         # file size when done, dash otherwise. The widest realistic
@@ -331,13 +343,15 @@ class QueueBuildMixin:
         self.detail_container.setVisible(False)
         layout.addWidget(self.detail_container)
 
-        layout.addWidget(_muted(
-            tr(
-                "Right-click a card for more actions - pause, resume, cancel, "
-                "retry, remove, open file/folder, download again, reorder, set priority",
-                "QueueWidget",
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Right-click a card for more actions - pause, resume, cancel, "
+                    "retry, remove, open file/folder, download again, reorder, set priority",
+                    "QueueWidget",
+                )
             )
-        ))
+        )
 
         # -- Undo bar ------------------------------------------------------
         self.undo_bar = QWidget()
@@ -358,11 +372,14 @@ class QueueBuildMixin:
 
         # -- Keyboard shortcuts on the tree view only ----------------------
         self.tree.installEventFilter(self)
-        self.tree.setToolTip(tr(
-            "Delete: remove \u00b7 Space: pause/resume \u00b7 Enter: open file or "
-            "error details \u00b7 Ctrl+R: retry failed \u00b7 Ctrl+\u2191/\u2193: reorder "
-            "\u00b7 right-click several rows for bulk actions", "QueueWidget",
-        ))
+        self.tree.setToolTip(
+            tr(
+                "Delete: remove \u00b7 Space: pause/resume \u00b7 Enter: open file or "
+                "error details \u00b7 Ctrl+R: retry failed \u00b7 Ctrl+\u2191/\u2193: reorder "
+                "\u00b7 right-click several rows for bulk actions",
+                "QueueWidget",
+            )
+        )
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.tree and event.type() == QEvent.KeyPress:
@@ -426,7 +443,9 @@ class QueueBuildMixin:
     def _refresh_settings_summary(self, *_args) -> None:
         text = self.settings_summary()
         self.settings_btn.setText(tr("Queue settings", "QueueWidget") + ": " + text)
-        self.settings_btn.setToolTip(tr("Parallel downloads, site and speed limits, start time, notifications", "QueueWidget"))
+        self.settings_btn.setToolTip(
+            tr("Parallel downloads, site and speed limits, start time, notifications", "QueueWidget")
+        )
 
     def _on_speed_limit_changed(self, choice: str) -> None:
         is_custom = choice == "Custom"
@@ -460,8 +479,8 @@ class QueueBuildMixin:
                 "(e.g. '22:00 daily').",
                 "QueueWidget",
             )
-            if invalid else
-            tr(
+            if invalid
+            else tr(
                 "HH:MM (optional) - leave blank to start immediately.\n"
                 "Recurring: append 'daily', 'weekdays', 'weekend', or a "
                 "comma-separated day list (mon,wed,fri).",
@@ -539,7 +558,7 @@ class QueueBuildMixin:
         # pair forces the style to re-read the property and re-apply
         # the matching rule.
         self.custom_speed_edit.style().unpolish(self.custom_speed_edit)
-        self.custom_speed_edit.style().polish(self.custom_speed_edit)        
+        self.custom_speed_edit.style().polish(self.custom_speed_edit)
 
     def _on_notify_settings_changed(self, _checked: bool = False) -> None:
         on_complete = self.notify_on_complete_check.isChecked()

@@ -51,6 +51,7 @@ class EventsMixin:
         terminal.
         """
         from pathlib import Path as _Path
+
         any_input = False
         torrent_sources: list = []
         for raw in args:
@@ -99,6 +100,7 @@ class EventsMixin:
                     any_input = True
             elif name_lower.endswith((".jobs.json", ".json")):
                 from core.downloads.queue_manager import import_job_file
+
                 ok, message, payload = import_job_file(str(path))
                 if ok and payload:
                     jobs = [j for j in payload["jobs"] if self._url_allowed(j["url"])]
@@ -139,7 +141,8 @@ class EventsMixin:
         if not items:
             if skipped_private:
                 QMessageBox.information(
-                    self, tr("Resume Previous Session", "MainWindow"),
+                    self,
+                    tr("Resume Previous Session", "MainWindow"),
                     tr(
                         "{count} private download(s) from the previous session "
                         "can't be resumed (private items aren't saved to disk). "
@@ -151,10 +154,12 @@ class EventsMixin:
             return
 
         reply = QMessageBox.question(
-            self, tr("Resume Previous Session", "MainWindow"),
+            self,
+            tr("Resume Previous Session", "MainWindow"),
             tr(
                 "A previous session had {count} download(s) in progress.\n\n"
-                "Would you like to restore them to the queue?", "MainWindow",
+                "Would you like to restore them to the queue?",
+                "MainWindow",
             ).format(count=len(items)),
         )
         if reply == QMessageBox.Yes:
@@ -162,13 +167,15 @@ class EventsMixin:
             restored, skipped = self.queue_manager.restore_state(
                 state,
                 on_item_restored=lambda item_id: self.queue_manager.apply_session_options(
-                    item_id, session_options,
+                    item_id,
+                    session_options,
                 ),
             )
             self.log(f"Restored {restored} download(s) from previous session.")
             if skipped:
                 QMessageBox.information(
-                    self, tr("Resume Previous Session", "MainWindow"),
+                    self,
+                    tr("Resume Previous Session", "MainWindow"),
                     tr(
                         "{count} private download(s) can't be resumed and were discarded.",
                         "MainWindow",
@@ -200,14 +207,13 @@ class EventsMixin:
             panel_settings = settings.get("panel") or settings
             if not panel_settings:
                 QMessageBox.information(
-                    self, tr("Previous Settings", "MainWindow"),
+                    self,
+                    tr("Previous Settings", "MainWindow"),
                     tr("This history entry does not contain saved settings.", "MainWindow"),
                 )
             else:
                 self.options_panel.apply_settings(panel_settings)
-                self.media_type_combo.setCurrentIndex(
-                    self.media_type_combo.findData(self.options_panel.media_type())
-                )
+                self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
                 if settings.get("folder"):
                     self.folder_edit.setText(settings["folder"])
                 quick_preset = settings.get("quick_preset")
@@ -227,7 +233,8 @@ class EventsMixin:
         raw_options = entry.get("download_options")
         if not isinstance(raw_options, dict) or not raw_options:
             QMessageBox.information(
-                self, tr("Clone Previous Download", "MainWindow"),
+                self,
+                tr("Clone Previous Download", "MainWindow"),
                 tr("This history entry does not contain saved download options.", "MainWindow"),
             )
             return
@@ -250,7 +257,12 @@ class EventsMixin:
             outtmpl = outtmpl.get("default")
         outtmpl = outtmpl if isinstance(outtmpl, str) else self.options_panel.current_outtmpl()
         duplicate_action = self._duplicate_action(
-            url, video_id, title, folder, outtmpl, allow_overwrite=action != "clone",
+            url,
+            video_id,
+            title,
+            folder,
+            outtmpl,
+            allow_overwrite=action != "clone",
         )
         if duplicate_action == "skip":
             return
@@ -262,7 +274,10 @@ class EventsMixin:
         elif action == "clone" or duplicate_action == "anyway":
             if "%(title)s" in outtmpl:
                 outtmpl, reserved_title = self.queue_manager.reserve_unique_title(
-                    folder, outtmpl, title, True,
+                    folder,
+                    outtmpl,
+                    title,
+                    True,
                 )
             else:
                 outtmpl, reserved_title = self.queue_manager.reserve_unique_output_template(folder, outtmpl)
@@ -308,17 +323,20 @@ class EventsMixin:
         # Pull out only the keys the retry path actually consumes, and
         # fall back to the live policy if the snapshot lacks them.
         snapshot_panel = settings.get("panel") or {}
-        filtered_retry_policy = {
-            k: snapshot_panel[k] for k in RETRY_POLICY_KEYS if k in snapshot_panel
-        }
+        filtered_retry_policy = {k: snapshot_panel[k] for k in RETRY_POLICY_KEYS if k in snapshot_panel}
         if not filtered_retry_policy:
             filtered_retry_policy = self.options_panel.retry_policy()
 
         DownloadJob(
-            url=url, options=merged_options, title=title, folder=str(folder),
+            url=url,
+            options=merged_options,
+            title=title,
+            folder=str(folder),
             website=entry.get("website", "Unknown"),
-            reserved_folder=str(folder), reserved_title=reserved_title,
-            video_id=video_id, download_settings=settings,
+            reserved_folder=str(folder),
+            reserved_title=reserved_title,
+            video_id=video_id,
+            download_settings=settings,
             retry_policy=filtered_retry_policy,
         ).enqueue_with(self.queue_manager)
         self.statusBar().showMessage(tr("Cloned download added to the queue.", "MainWindow"), 5000)
@@ -347,7 +365,8 @@ class EventsMixin:
         opening a modal dialog. The dialog is still one click away via
         the banner's "Fix it" button."""
         run_in_background(
-            run_dependency_checks, self.folder_edit.text(),
+            run_dependency_checks,
+            self.folder_edit.text(),
             on_done=self._on_startup_dependencies_ready,
         )
 
@@ -359,10 +378,12 @@ class EventsMixin:
             return
         names = ", ".join(r["name"] for r in missing)
         self._show_banner(
-            "dependencies", "warning",
+            "dependencies",
+            "warning",
             tr(
                 "Some required tools are missing ({names}). Downloads that need "
-                "them will fail until they're installed.", "MainWindow",
+                "them will fail until they're installed.",
+                "MainWindow",
             ).format(names=names),
             tr("Fix it", "MainWindow"),
             self._manual_dependency_check,
@@ -374,8 +395,10 @@ class EventsMixin:
 
     def _manual_dependency_check(self) -> None:
         dlg = DependencyDialog(
-            self.folder_edit.text(), self.options_panel.proxy(),
-            self.options_panel.cookie_ydl_options(), self,
+            self.folder_edit.text(),
+            self.options_panel.proxy(),
+            self.options_panel.cookie_ydl_options(),
+            self,
         )
         dlg.results_ready.connect(
             lambda results: self.log("Dependency check: " + summarize_dependency_results(results))
@@ -384,6 +407,7 @@ class EventsMixin:
 
     def _show_stats(self) -> None:
         from ui.system.tools import StatisticsDashboard
+
         StatisticsDashboard(self).exec()
 
     def _open_supported_sites(self, initial_filter: str = "") -> None:
@@ -391,6 +415,7 @@ class EventsMixin:
         the "unsupported URL" banner's action to land the user on the
         exact hostname that failed, rather than an unfiltered list."""
         from ui.dialogs.dialogs import SupportedSitesDialog
+
         SupportedSitesDialog(self, initial_filter=initial_filter).exec()
 
     # ------------------------------------------------------------------
@@ -417,19 +442,13 @@ class EventsMixin:
         selected_profile_id = s.get("download_profile_id", "")
         if selected_profile_id:
             self._apply_download_profile(selected_profile_id)
-        self.media_type_combo.setCurrentIndex(
-            self.media_type_combo.findData(self.options_panel.media_type())
-        )
+        self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
         self.folder_edit.setText(s.get("folder", str(Path.home() / "Downloads")))
         self.queue_widget.concurrency_spin.setValue(s.get("max_concurrent_downloads", 2))
         if hasattr(self.queue_widget, "speed_limit_combo"):
-            self.queue_widget.speed_limit_combo.setCurrentText(
-                s.get("speed_limit", SPEED_LIMIT_OPTIONS[0])
-            )
+            self.queue_widget.speed_limit_combo.setCurrentText(s.get("speed_limit", SPEED_LIMIT_OPTIONS[0]))
         if hasattr(self.queue_widget, "custom_speed_edit"):
-            self.queue_widget.custom_speed_edit.setText(
-                s.get("custom_speed", "")
-            )
+            self.queue_widget.custom_speed_edit.setText(s.get("custom_speed", ""))
         per_domain_cap = int(s.get("max_concurrent_per_domain", 2) or 2)
         self.queue_widget.per_domain_spin.setValue(per_domain_cap)
         self.queue_manager.set_max_concurrent_per_domain(per_domain_cap)
@@ -456,9 +475,7 @@ class EventsMixin:
             self.pause_on_metered_check.setChecked(s.get("pause_on_metered", False))
             self.pause_on_metered_check.blockSignals(False)
             if self._qnetinfo is not None:
-                self.queue_manager.set_metered_hold(
-                    s.get("pause_on_metered", False) and self._qnetinfo.isMetered()
-                )
+                self.queue_manager.set_metered_hold(s.get("pause_on_metered", False) and self._qnetinfo.isMetered())
             else:
                 self.queue_manager.set_metered_hold(False)
         # Phase 5 item 8: keep the completion combo in sync with the
@@ -484,9 +501,7 @@ class EventsMixin:
             self.close_behavior_combo.blockSignals(False)
         if hasattr(self, "completion_delay_spin"):
             self.completion_delay_spin.blockSignals(True)
-            self.completion_delay_spin.setValue(
-                int(s.get("completion_action_delay_seconds", 60) or 60)
-            )
+            self.completion_delay_spin.setValue(int(s.get("completion_action_delay_seconds", 60) or 60))
             self.completion_delay_spin.blockSignals(False)
         # Phase 7 item 11: sync the webhook URL and event checkboxes
         # when settings are imported or restored.
@@ -518,15 +533,11 @@ class EventsMixin:
         # imported or restored.
         if hasattr(self, "settings_video_folder_edit"):
             self.settings_video_folder_edit.blockSignals(True)
-            self.settings_video_folder_edit.setText(
-                s.get("video_folder_name", "Videos")
-            )
+            self.settings_video_folder_edit.setText(s.get("video_folder_name", "Videos"))
             self.settings_video_folder_edit.blockSignals(False)
         if hasattr(self, "settings_audio_folder_edit"):
             self.settings_audio_folder_edit.blockSignals(True)
-            self.settings_audio_folder_edit.setText(
-                s.get("audio_folder_name", "Audio")
-            )
+            self.settings_audio_folder_edit.setText(s.get("audio_folder_name", "Audio"))
             self.settings_audio_folder_edit.blockSignals(False)
         # Items 51, 52: restore the category-folder widgets.
         if hasattr(self, "categorize_enabled_check"):
@@ -534,6 +545,7 @@ class EventsMixin:
                 s.get("categorize_enabled", False),
             )
             from core.base import DEFAULT_CATEGORY_FOLDERS
+
             for cat_key, edit in self._category_folder_edits.items():
                 edit.setText(
                     s.get(

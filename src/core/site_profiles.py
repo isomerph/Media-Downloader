@@ -1,4 +1,5 @@
 """Per-site default download profiles (split out of base.py; base re-exports every name)."""
+
 from __future__ import annotations
 
 import json
@@ -9,7 +10,9 @@ from urllib.parse import urlparse
 def _base():
     # Looked up at call time so a test that patches a path or helper on ``core.base`` still takes effect.
     from core import base
+
     return base
+
 
 # ============================================================================
 # site_profiles - Item 50: per-site default download profiles.

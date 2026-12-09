@@ -47,6 +47,7 @@ def _item_row(item_id: str, item: dict) -> dict:
         "group_title": str(item.get("group_title", "") or ""),
     }
 
+
 # C3: characters Excel interprets as the start of a formula when they
 # appear as the first character of a cell.
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@")
@@ -67,6 +68,7 @@ def _csv_safe_cell(value):
         return "'" + value
     return value
 
+
 def generate_report(queue_items: dict[str, dict], fmt: str = "json") -> str:
     """Render the queue as a report string.
 
@@ -81,10 +83,7 @@ def generate_report(queue_items: dict[str, dict], fmt: str = "json") -> str:
     private-item filter.
     """
     fmt = (fmt or "json").lower()
-    rows = [
-        _item_row(i, it) for i, it in queue_items.items()
-        if not it.get("private")
-    ]
+    rows = [_item_row(i, it) for i, it in queue_items.items() if not it.get("private")]
     generated_at = time.strftime("%Y-%m-%d %H:%M:%S")
 
     if fmt == "json":
@@ -113,9 +112,7 @@ def generate_report(queue_items: dict[str, dict], fmt: str = "json") -> str:
         # are left untouched - a plain number can't start with a
         # formula trigger. csv.writer converts them to strings itself.
         for row in rows:
-            writer.writerow({
-                key: _csv_safe_cell(value) for key, value in row.items()
-            })
+            writer.writerow({key: _csv_safe_cell(value) for key, value in row.items()})
         return buf.getvalue()
 
     if fmt == "html":
@@ -142,9 +139,7 @@ def generate_report(queue_items: dict[str, dict], fmt: str = "json") -> str:
             parts.append("</tr></thead><tbody>")
             for row in rows:
                 parts.append("<tr>")
-                parts.extend(
-                    f"<td>{esc(str(row[h]))}</td>" for h in headers
-                )
+                parts.extend(f"<td>{esc(str(row[h]))}</td>" for h in headers)
                 parts.append("</tr>")
             parts.append("</tbody></table>")
         parts.append("</body></html>")

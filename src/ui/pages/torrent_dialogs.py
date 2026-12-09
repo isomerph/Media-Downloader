@@ -1,4 +1,5 @@
 """Torrent settings, add, choose-files, feed, RSS and create dialogs (split out of torrents.py)."""
+
 from __future__ import annotations
 
 import os
@@ -47,26 +48,81 @@ from core.utils import format_size
 # ---------------------------------------------------------------------------
 
 SETTING_UI: dict[str, tuple] = {
-    "save_path": ("Downloads", "Default save folder", "Where new torrents are saved unless you pick another folder.", ""),
-    "incomplete_path": ("Downloads", "Keep incomplete torrents in", "Files are kept here while a torrent downloads, then moved to the save folder. Empty: download straight into the save folder.", ""),
+    "save_path": (
+        "Downloads",
+        "Default save folder",
+        "Where new torrents are saved unless you pick another folder.",
+        "",
+    ),
+    "incomplete_path": (
+        "Downloads",
+        "Keep incomplete torrents in",
+        "Files are kept here while a torrent downloads, then moved to the save folder. Empty: download straight into the save folder.",
+        "",
+    ),
     "add_paused": ("Downloads", "Add new torrents paused", "", ""),
-    "preallocate": ("Downloads", "Allocate full file sizes up front", "Reserves the disk space at the start instead of growing files as data arrives.", ""),
+    "preallocate": (
+        "Downloads",
+        "Allocate full file sizes up front",
+        "Reserves the disk space at the start instead of growing files as data arrives.",
+        "",
+    ),
     "append_part_suffix": ("Downloads", "Add a suffix to unfinished files", "Not applied by this engine.", ""),
-    "sequential_by_default": ("Downloads", "Download in order by default", "Gets pieces from the start of the file first. Good for watching while it downloads; slower for the swarm.", ""),
-    "super_seeding_by_default": ("Downloads", "Super-seed new torrents when seeding", "Helps a first seeder share a rare torrent efficiently. Do not use it on torrents that already have many seeds.", ""),
+    "sequential_by_default": (
+        "Downloads",
+        "Download in order by default",
+        "Gets pieces from the start of the file first. Good for watching while it downloads; slower for the swarm.",
+        "",
+    ),
+    "super_seeding_by_default": (
+        "Downloads",
+        "Super-seed new torrents when seeding",
+        "Helps a first seeder share a rare torrent efficiently. Do not use it on torrents that already have many seeds.",
+        "",
+    ),
     "extra_trackers_enabled": ("Downloads", "Add these trackers to every new torrent", "", ""),
     "extra_trackers": ("Downloads", "Extra trackers (one per line)", "", ""),
-    "skip_patterns": ("Downloads", "Never download files named (one pattern per line)", "For example *.exe or *russian*. A torrent is never left with no files.", ""),
-    "tracker_labels": ("Downloads", "Label by tracker (part of tracker address = label, one per line)", "For example tracker.example.org = Movies. New torrents from that tracker get the label (and its save folder) unless you pick one.", ""),
-    "label_folders": ("Downloads", "Save folder for a label (label = folder, one per line)", "For example Games = D:/Games. Used when a torrent is added with that label and the folder was not changed.", ""),
-    "listen_port": ("Connection", "Port for incoming connections", "0 picks a random port. Forward this port on your router for the best speeds.", ""),
-    "network_interface": ("Connection", "Network interface (name or address)", "Bind to one adapter, for example a VPN. Empty uses all of them. Nothing is sent if the adapter is down.", ""),
+    "skip_patterns": (
+        "Downloads",
+        "Never download files named (one pattern per line)",
+        "For example *.exe or *russian*. A torrent is never left with no files.",
+        "",
+    ),
+    "tracker_labels": (
+        "Downloads",
+        "Label by tracker (part of tracker address = label, one per line)",
+        "For example tracker.example.org = Movies. New torrents from that tracker get the label (and its save folder) unless you pick one.",
+        "",
+    ),
+    "label_folders": (
+        "Downloads",
+        "Save folder for a label (label = folder, one per line)",
+        "For example Games = D:/Games. Used when a torrent is added with that label and the folder was not changed.",
+        "",
+    ),
+    "listen_port": (
+        "Connection",
+        "Port for incoming connections",
+        "0 picks a random port. Forward this port on your router for the best speeds.",
+        "",
+    ),
+    "network_interface": (
+        "Connection",
+        "Network interface (name or address)",
+        "Bind to one adapter, for example a VPN. Empty uses all of them. Nothing is sent if the adapter is down.",
+        "",
+    ),
     "use_ipv6": ("Connection", "Also listen on IPv6", "", ""),
     "upnp": ("Connection", "Open the port with UPnP", "", ""),
     "natpmp": ("Connection", "Open the port with NAT-PMP", "", ""),
     "max_connections": ("Connection", "Connections, all torrents", "0 means no limit.", ""),
     "max_connections_per_torrent": ("Connection", "Connections per torrent", "0 means no limit.", ""),
-    "max_uploads": ("Connection", "Upload slots, all torrents", "How many peers you upload to at once. 0 means no limit.", ""),
+    "max_uploads": (
+        "Connection",
+        "Upload slots, all torrents",
+        "How many peers you upload to at once. 0 means no limit.",
+        "",
+    ),
     "max_uploads_per_torrent": ("Connection", "Upload slots per torrent", "0 means no limit.", ""),
     "outgoing_port_start": ("Connection", "Outgoing ports from", "0 lets the system choose.", ""),
     "outgoing_port_end": ("Connection", "Outgoing ports to", "", ""),
@@ -78,25 +134,65 @@ SETTING_UI: dict[str, tuple] = {
     "proxy_peers": ("Connection", "Use the proxy for peer connections", "", ""),
     "proxy_trackers": ("Connection", "Use the proxy for trackers", "", ""),
     "proxy_hostnames": ("Connection", "Let the proxy look up host names", "", ""),
-    "proxy_only_for_torrents": ("Connection", "Proxy only for torrents", "The engine's proxy always applies to torrent traffic only.", ""),
-    "announce_ip": ("Connection", "Address to tell trackers", "Only if the address trackers see is wrong (for example behind some VPNs). Empty is normal.", ""),
+    "proxy_only_for_torrents": (
+        "Connection",
+        "Proxy only for torrents",
+        "The engine's proxy always applies to torrent traffic only.",
+        "",
+    ),
+    "announce_ip": (
+        "Connection",
+        "Address to tell trackers",
+        "Only if the address trackers see is wrong (for example behind some VPNs). Empty is normal.",
+        "",
+    ),
     "download_limit": ("Speed", "Download limit", "0 means no limit.", " KiB/s"),
-    "upload_limit": ("Speed", "Upload limit", "0 means no limit. A limit a little under your line's upload speed keeps downloads fast.", " KiB/s"),
+    "upload_limit": (
+        "Speed",
+        "Upload limit",
+        "0 means no limit. A limit a little under your line's upload speed keeps downloads fast.",
+        " KiB/s",
+    ),
     "alt_download_limit": ("Speed", "Alternative download limit", "", " KiB/s"),
     "alt_upload_limit": ("Speed", "Alternative upload limit", "", " KiB/s"),
     "alt_speed_enabled": ("Speed", "Use the alternative limits now", "", ""),
     "alt_speed_schedule": ("Speed", "Use the alternative limits on a schedule", "", ""),
     "alt_speed_days": ("Speed", "Schedule days", "daily, weekdays, weekend, or a list such as mon,wed,fri", ""),
     "alt_speed_start": ("Speed", "Schedule from (HH:MM)", "", ""),
-    "alt_speed_end": ("Speed", "Schedule until (HH:MM)", "A window that ends after midnight belongs to the day it starts.", ""),
+    "alt_speed_end": (
+        "Speed",
+        "Schedule until (HH:MM)",
+        "A window that ends after midnight belongs to the day it starts.",
+        "",
+    ),
     "limit_utp": ("Speed", "Apply limits to uTP connections", "", ""),
     "limit_overhead": ("Speed", "Count protocol overhead in the limits", "", ""),
-    "limit_lan_peers": ("Speed", "Apply limits to peers on your local network", "Off means local peers are not limited.", ""),
-    "dht": ("BitTorrent", "Find peers with DHT", "Turn off for private torrents only if you never use public ones.", ""),
+    "limit_lan_peers": (
+        "Speed",
+        "Apply limits to peers on your local network",
+        "Off means local peers are not limited.",
+        "",
+    ),
+    "dht": (
+        "BitTorrent",
+        "Find peers with DHT",
+        "Turn off for private torrents only if you never use public ones.",
+        "",
+    ),
     "pex": ("BitTorrent", "Exchange peers with other peers (PEX)", "Always off for private torrents.", ""),
     "lsd": ("BitTorrent", "Find peers on the local network", "", ""),
-    "encryption": ("BitTorrent", "Encryption", "prefer: use it when the other side can; require: refuse plain connections; disable: never.", ""),
-    "anonymous_mode": ("BitTorrent", "Anonymous mode", "Hides the client name and version and stops port mapping and local discovery. Use with a proxy.", ""),
+    "encryption": (
+        "BitTorrent",
+        "Encryption",
+        "prefer: use it when the other side can; require: refuse plain connections; disable: never.",
+        "",
+    ),
+    "anonymous_mode": (
+        "BitTorrent",
+        "Anonymous mode",
+        "Hides the client name and version and stops port mapping and local discovery. Use with a proxy.",
+        "",
+    ),
     "enable_tcp": ("BitTorrent", "Allow TCP connections", "", ""),
     "enable_utp": ("BitTorrent", "Allow uTP connections", "", ""),
     "utp_tcp_mixed": ("BitTorrent", "When mixing uTP and TCP", "", ""),
@@ -107,10 +203,25 @@ SETTING_UI: dict[str, tuple] = {
     "skip_slow_torrents": ("BitTorrent", "Slow torrents do not count towards these limits", "", ""),
     "slow_download_rate": ("BitTorrent", "A download slower than this is slow", "", " KiB/s"),
     "slow_upload_rate": ("BitTorrent", "An upload slower than this is slow", "", " KiB/s"),
-    "min_free_space_mb": ("BitTorrent", "Keep this much disk free (MB)", "Torrents pause when the drive falls below this, and a .torrent that cannot fit is refused. 0 turns it off.", " MB"),
-    "stop_when_complete": ("BitTorrent", "Stop as soon as a download finishes", "No seeding afterwards. Torrents that only seed (ones you created) are not affected. A torrent can override this in its Options tab.", ""),
+    "min_free_space_mb": (
+        "BitTorrent",
+        "Keep this much disk free (MB)",
+        "Torrents pause when the drive falls below this, and a .torrent that cannot fit is refused. 0 turns it off.",
+        " MB",
+    ),
+    "stop_when_complete": (
+        "BitTorrent",
+        "Stop as soon as a download finishes",
+        "No seeding afterwards. Torrents that only seed (ones you created) are not affected. A torrent can override this in its Options tab.",
+        "",
+    ),
     "ratio_limit_enabled": ("BitTorrent", "Stop seeding at a share ratio", "", ""),
-    "ratio_limit": ("BitTorrent", "Share ratio", "Uploaded divided by downloaded (by the torrent's size when nothing was downloaded).", ""),
+    "ratio_limit": (
+        "BitTorrent",
+        "Share ratio",
+        "Uploaded divided by downloaded (by the torrent's size when nothing was downloaded).",
+        "",
+    ),
     "seed_time_limit_enabled": ("BitTorrent", "Stop seeding after a time", "", ""),
     "seed_time_limit": ("BitTorrent", "Seeding time", "", " min"),
     "limit_action": ("BitTorrent", "When a seeding limit is reached", "", ""),
@@ -119,10 +230,20 @@ SETTING_UI: dict[str, tuple] = {
     "disk_threads": ("Advanced", "Disk threads", "", ""),
     "hashing_threads": ("Advanced", "Hashing threads", "Used when checking files.", ""),
     "file_pool_size": ("Advanced", "Open files kept at once", "", ""),
-    "disk_queue_mb": ("Advanced", "Write queue", "Data waiting to be written to disk before downloads slow down.", " MiB"),
+    "disk_queue_mb": (
+        "Advanced",
+        "Write queue",
+        "Data waiting to be written to disk before downloads slow down.",
+        " MiB",
+    ),
     "recheck_memory_mb": ("Advanced", "Memory for checking files", "", " MiB"),
     "send_buffer_kib": ("Advanced", "Send buffer", "", " KiB"),
-    "peer_turnover_percent": ("Advanced", "Peers replaced per round", "Share of peers swapped out to find faster ones.", " %"),
+    "peer_turnover_percent": (
+        "Advanced",
+        "Peers replaced per round",
+        "Share of peers swapped out to find faster ones.",
+        " %",
+    ),
     "request_timeout": ("Advanced", "Piece request timeout", "", " s"),
     "peer_timeout": ("Advanced", "Peer timeout", "", " s"),
     "tracker_timeout": ("Advanced", "Tracker timeout", "", " s"),
@@ -133,16 +254,38 @@ SETTING_UI: dict[str, tuple] = {
     "ssrf_mitigation": ("Advanced", "Refuse trackers that point at your own network", "", ""),
     "peer_dscp": ("Advanced", "Traffic class (DSCP) for peer traffic", "", ""),
     "user_agent": ("Advanced", "Client name sent to trackers", "Empty uses the default.", ""),
-    "ip_filter_path": ("Advanced", "Block list file", "A file of address ranges to refuse (eMule .dat, PeerGuardian or plain ranges).", ""),
-    "banned_ips": ("Advanced", "Banned addresses (one per line)", "Addresses or ranges such as 1.2.3.4-1.2.3.9 or 10.0.0.0/24.", ""),
+    "ip_filter_path": (
+        "Advanced",
+        "Block list file",
+        "A file of address ranges to refuse (eMule .dat, PeerGuardian or plain ranges).",
+        "",
+    ),
+    "banned_ips": (
+        "Advanced",
+        "Banned addresses (one per line)",
+        "Addresses or ranges such as 1.2.3.4-1.2.3.9 or 10.0.0.0/24.",
+        "",
+    ),
     "resume_save_seconds": ("Advanced", "Save progress every", "Progress is also saved when you close the app.", " s"),
 }
 TAB_ORDER = ("Downloads", "Connection", "Speed", "BitTorrent", "Advanced")
 PATH_KEYS = {"save_path", "incomplete_path", "ip_filter_path"}
 MULTILINE_KEYS = {"extra_trackers", "banned_ips", "skip_patterns", "label_folders", "tracker_labels"}
-ZERO_MEANS_OFF = {"max_connections", "max_connections_per_torrent", "max_uploads", "max_uploads_per_torrent",
-                  "download_limit", "upload_limit", "alt_download_limit", "alt_upload_limit",
-                  "max_active_downloads", "max_active_seeds", "max_active_total", "outgoing_port_start", "outgoing_port_end"}
+ZERO_MEANS_OFF = {
+    "max_connections",
+    "max_connections_per_torrent",
+    "max_uploads",
+    "max_uploads_per_torrent",
+    "download_limit",
+    "upload_limit",
+    "alt_download_limit",
+    "alt_upload_limit",
+    "max_active_downloads",
+    "max_active_seeds",
+    "max_active_total",
+    "outgoing_port_start",
+    "outgoing_port_end",
+}
 
 
 class TorrentSettingsDialog(QDialog):
@@ -223,7 +366,7 @@ class TorrentSettingsDialog(QDialog):
             browse.clicked.connect(lambda _=False, k=key, ln=line: self._browse(k, ln))
             row.addWidget(line, 1)
             row.addWidget(browse)
-            holder.line = line                                      # type: ignore[attr-defined]
+            holder.line = line  # type: ignore[attr-defined]
             return holder
         line = QLineEdit()
         if key == "proxy_password":
@@ -271,7 +414,7 @@ class TorrentSettingsDialog(QDialog):
 
     def _restore_defaults(self) -> None:
         for key, value in T.DEFAULTS.items():
-            if key != "save_path":                                   # the save folder is a choice, not a default
+            if key != "save_path":  # the save folder is a choice, not a default
                 self._set(key, value)
 
     def values(self) -> dict:
@@ -282,11 +425,17 @@ class TorrentSettingsDialog(QDialog):
 # Add and create dialogs
 # ---------------------------------------------------------------------------
 
+
 class AddTorrentDialog(QDialog):
     """Magnet links, links to .torrent files and local .torrent files; for one .torrent file, choose its files."""
 
-    def __init__(self, default_folder: str, parent: QWidget | None = None, sources: list[str] | None = None,
-                 label_folders: str = ""):
+    def __init__(
+        self,
+        default_folder: str,
+        parent: QWidget | None = None,
+        sources: list[str] | None = None,
+        label_folders: str = "",
+    ):
         super().__init__(parent)
         self._default_folder, self._label_folders = default_folder, label_folders
         self.setWindowTitle(tr("Add torrents", "Torrents"))
@@ -326,11 +475,17 @@ class AddTorrentDialog(QDialog):
         for box in (self.paused_check, self.sequential_check, self.force_check):
             flags.addWidget(box)
         outer.addLayout(flags)
-        self.choose_check = QCheckBox(tr("Choose which files to download once a magnet link's details arrive", "Torrents"))
+        self.choose_check = QCheckBox(
+            tr("Choose which files to download once a magnet link's details arrive", "Torrents")
+        )
         self.choose_check.setChecked(True)
         outer.addWidget(self.choose_check)
-        self._boxes = {"paused": self.paused_check, "sequential": self.sequential_check,
-                       "force": self.force_check, "choose": self.choose_check}
+        self._boxes = {
+            "paused": self.paused_check,
+            "sequential": self.sequential_check,
+            "force": self.force_check,
+            "choose": self.choose_check,
+        }
         self._restore_choices()
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels([tr("File", "Torrents"), tr("Size", "Torrents")])
@@ -341,7 +496,7 @@ class AddTorrentDialog(QDialog):
         self.note = QLabel("")
         self.note.setWordWrap(True)
         outer.addWidget(self.note)
-        self._refresh_timer = QTimer(self)                 # not on every keystroke: a path may point at a slow place
+        self._refresh_timer = QTimer(self)  # not on every keystroke: a path may point at a slow place
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(400)
         self._refresh_timer.timeout.connect(self._refresh_files)
@@ -355,6 +510,7 @@ class AddTorrentDialog(QDialog):
     @staticmethod
     def _store():
         from PySide6.QtCore import QSettings
+
         return QSettings("MediaDownloaderUltra", "AddTorrentDialog")
 
     def _restore_choices(self) -> None:
@@ -377,7 +533,9 @@ class AddTorrentDialog(QDialog):
         super().accept()
 
     def _pick_files(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, tr("Choose .torrent files", "Torrents"), "", "Torrent files (*.torrent)")
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, tr("Choose .torrent files", "Torrents"), "", "Torrent files (*.torrent)"
+        )
         if paths:
             existing = self.sources_edit.toPlainText().strip()
             self.sources_edit.setPlainText((existing + "\n" if existing else "") + "\n".join(paths))
@@ -402,9 +560,14 @@ class AddTorrentDialog(QDialog):
         self.tree.setVisible(False)
         self.note.setText("")
         sources = self.sources()
-        if (len(sources) != 1 or T.is_magnet(sources[0]) or "://" in sources[0]
-                or sources[0].startswith(("\\\\", "//")) or not Path(sources[0]).is_file()):
-            return                                       # also never touch a network share just because it was typed
+        if (
+            len(sources) != 1
+            or T.is_magnet(sources[0])
+            or "://" in sources[0]
+            or sources[0].startswith(("\\\\", "//"))
+            or not Path(sources[0]).is_file()
+        ):
+            return  # also never touch a network share just because it was typed
         try:
             info = T.read_torrent_files(sources[0])
         except T.TorrentError as exc:
@@ -417,33 +580,48 @@ class AddTorrentDialog(QDialog):
             item.setCheckState(0, Qt.Checked)
             item.setData(0, Qt.UserRole, index)
             self.tree.addTopLevelItem(item)
-        self.note.setText(f"{info['name']}: {len(info['files'])} files, {format_size(info['total'])}"
-                          + (" (private torrent)" if info["private"] else ""))
+        self.note.setText(
+            f"{info['name']}: {len(info['files'])} files, {format_size(info['total'])}"
+            + (" (private torrent)" if info["private"] else "")
+        )
 
     def file_priorities(self) -> list[int] | None:
         """One value per visible file (0 = skip), or None when every file is wanted or the list is not shown."""
         if self.tree.isHidden() or self.tree.topLevelItemCount() == 0:
             return None
-        values = [4 if self.tree.topLevelItem(i).checkState(0) == Qt.Checked else 0
-                  for i in range(self.tree.topLevelItemCount())]
+        values = [
+            4 if self.tree.topLevelItem(i).checkState(0) == Qt.Checked else 0
+            for i in range(self.tree.topLevelItemCount())
+        ]
         return None if all(values) else values
 
     def options(self) -> dict:
         folder = self.folder_edit.text().strip()
         mapped = T.label_folder(self._label_folders, self.label_edit.text())
         if mapped and folder == self._default_folder:
-            folder = mapped                              # a label with its own folder, and the folder was left alone
-        return {"folder": folder, "label": self.label_edit.text().strip(),
-                "paused": self.paused_check.isChecked() or None, "sequential": self.sequential_check.isChecked() or None,
-                "force_start": self.force_check.isChecked(), "file_priorities": self.file_priorities(),
-                "choose_files": self.choose_check.isChecked()}
+            folder = mapped  # a label with its own folder, and the folder was left alone
+        return {
+            "folder": folder,
+            "label": self.label_edit.text().strip(),
+            "paused": self.paused_check.isChecked() or None,
+            "sequential": self.sequential_check.isChecked() or None,
+            "force_start": self.force_check.isChecked(),
+            "file_priorities": self.file_priorities(),
+            "choose_files": self.choose_check.isChecked(),
+        }
 
 
 class ChooseFilesDialog(QDialog):
     """Shown for a magnet link once its file list has arrived: tick the files (or whole folders) to download."""
 
-    def __init__(self, name: str, files: list[dict], parent: QWidget | None = None, chosen: set | None = None,
-                 skip_patterns: str = ""):
+    def __init__(
+        self,
+        name: str,
+        files: list[dict],
+        parent: QWidget | None = None,
+        chosen: set | None = None,
+        skip_patterns: str = "",
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("Choose files", "Torrents"))
         self.resize(640, 560)
@@ -476,11 +654,11 @@ class ChooseFilesDialog(QDialog):
         for entry in files:
             parts = [p for p in str(entry["path"]).replace("\\", "/").split("/") if p]
             for depth in range(len(parts) - 1):
-                key = tuple(parts[:depth + 1])
+                key = tuple(parts[: depth + 1])
                 totals[key] = totals.get(key, 0) + int(entry["size"])
             parent = self.tree.invisibleRootItem()
             for depth, part in enumerate(parts[:-1]):
-                key = tuple(parts[:depth + 1])
+                key = tuple(parts[: depth + 1])
                 if key not in folders:
                     folder = QTreeWidgetItem(parent, [part, ""])
                     folder.setFlags(folder.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
@@ -510,7 +688,7 @@ class ChooseFilesDialog(QDialog):
         outer.addLayout(row)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.buttons.button(QDialogButtonBox.Ok).setText(tr("Download", "Torrents"))
-        if chosen is None:                      # a magnet link: Esc or the X only postpones; removing is its own button
+        if chosen is None:  # a magnet link: Esc or the X only postpones; removing is its own button
             self.buttons.button(QDialogButtonBox.Cancel).setText(tr("Decide later", "Torrents"))
             remove_btn = self.buttons.addButton(tr("Remove torrent", "Torrents"), QDialogButtonBox.DestructiveRole)
             remove_btn.clicked.connect(self._remove)
@@ -548,6 +726,7 @@ class ChooseFilesDialog(QDialog):
                 shown = sweep(item.child(i)) or shown
             item.setHidden(not shown)
             return shown
+
         for i in range(self.tree.topLevelItemCount()):
             sweep(self.tree.topLevelItem(i))
 
@@ -566,8 +745,11 @@ class ChooseFilesDialog(QDialog):
         self._show_total()
 
     def _show_total(self) -> None:
-        self.total_label.setText(tr("{n} of {total} files, {size}", "Torrents").format(
-            n=self._count, total=len(self._leaves), size=format_size(self._bytes)))
+        self.total_label.setText(
+            tr("{n} of {total} files, {size}", "Torrents").format(
+                n=self._count, total=len(self._leaves), size=format_size(self._bytes)
+            )
+        )
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(self._count > 0)
 
     def _item_changed(self, item, _column: int = 0) -> None:
@@ -616,13 +798,24 @@ class FeedEditDialog(QDialog):
         self.enabled_check.setChecked(feed.get("enabled", True) is not False)
         self.existing_check = QCheckBox(tr("Also add the items already in the feed", "Torrents"))
         self.existing_check.setChecked(bool(feed.get("add_existing")))
-        for widget, name in ((self.name_edit, "Name"), (self.url_edit, "Feed address"), (self.include_edit, "Add items that match"),
-                             (self.exclude_edit, "Skip items that match"), (self.label_edit, "Label"),
-                             (self.folder_edit, "Save folder"), (self.interval_spin, "Check every")):
+        for widget, name in (
+            (self.name_edit, "Name"),
+            (self.url_edit, "Feed address"),
+            (self.include_edit, "Add items that match"),
+            (self.exclude_edit, "Skip items that match"),
+            (self.label_edit, "Label"),
+            (self.folder_edit, "Save folder"),
+            (self.interval_spin, "Check every"),
+        ):
             widget.setAccessibleName(tr(name, "Torrents"))
             form.addRow(tr(name, "Torrents"), widget)
-        hint = QLabel(tr("One pattern per line. A word matches anywhere in the title; use * for a whole-title pattern. "
-                         "Leave 'Add items that match' empty to add everything.", "Torrents"))
+        hint = QLabel(
+            tr(
+                "One pattern per line. A word matches anywhere in the title; use * for a whole-title pattern. "
+                "Leave 'Add items that match' empty to add everything.",
+                "Torrents",
+            )
+        )
         hint.setWordWrap(True)
         hint.setProperty("role", "caption")
         form.addRow(hint)
@@ -643,11 +836,18 @@ class FeedEditDialog(QDialog):
         self.accept()
 
     def values(self) -> dict:
-        return {**self._feed, "name": self.name_edit.text().strip(), "url": self.url_edit.text().strip(),
-                "include": self.include_edit.toPlainText().strip(), "exclude": self.exclude_edit.toPlainText().strip(),
-                "label": self.label_edit.text().strip(), "folder": self.folder_edit.text().strip(),
-                "interval_min": self.interval_spin.value(), "enabled": self.enabled_check.isChecked(),
-                "add_existing": self.existing_check.isChecked()}
+        return {
+            **self._feed,
+            "name": self.name_edit.text().strip(),
+            "url": self.url_edit.text().strip(),
+            "include": self.include_edit.toPlainText().strip(),
+            "exclude": self.exclude_edit.toPlainText().strip(),
+            "label": self.label_edit.text().strip(),
+            "folder": self.folder_edit.text().strip(),
+            "interval_min": self.interval_spin.value(),
+            "enabled": self.enabled_check.isChecked(),
+            "add_existing": self.existing_check.isChecked(),
+        }
 
 
 class RssDialog(QDialog):
@@ -674,8 +874,12 @@ class RssDialog(QDialog):
         self.table.doubleClicked.connect(lambda _i: self.edit_feed())
         outer.addWidget(self.table, 1)
         row = QHBoxLayout()
-        for text, slot in (("Add...", self.add_feed), ("Edit...", self.edit_feed), ("Remove", self.remove_feed),
-                           ("Check now", self.check_now)):
+        for text, slot in (
+            ("Add...", self.add_feed),
+            ("Edit...", self.edit_feed),
+            ("Remove", self.remove_feed),
+            ("Check now", self.check_now),
+        ):
             btn = QPushButton(tr(text, "Torrents"))
             btn.clicked.connect(slot)
             row.addWidget(btn)
@@ -689,8 +893,11 @@ class RssDialog(QDialog):
     def _fill(self) -> None:
         self.table.setRowCount(len(self._feeds))
         for r, feed in enumerate(self._feeds):
-            when = (time.strftime("%Y-%m-%d %H:%M", time.localtime(feed["last_checked"])) if feed["last_checked"]
-                    else tr("never", "Torrents"))
+            when = (
+                time.strftime("%Y-%m-%d %H:%M", time.localtime(feed["last_checked"]))
+                if feed["last_checked"]
+                else tr("never", "Torrents")
+            )
             if feed["last_error"]:
                 when += "  " + feed["last_error"]
             for c, text in enumerate((feed["name"], feed["url"], "✓" if feed["enabled"] else "", when)):
@@ -749,11 +956,12 @@ class _CreateWorker(QObject):
     def _run(self) -> None:
         last = [0.0]
 
-        def report(i: int, n: int) -> None:                      # at most a few times a second, not once per piece
+        def report(i: int, n: int) -> None:  # at most a few times a second, not once per piece
             now = time.monotonic()
             if i >= n or now - last[0] >= 0.15:
                 last[0] = now
                 self.progress.emit(i, n)
+
         try:
             self.done.emit(T.create_torrent(self.path, self.out, progress=report, **self.options))
         except T.TorrentError as exc:
@@ -765,8 +973,8 @@ class _CreateWorker(QObject):
 class CreateTorrentDialog(QDialog):
     """Make a .torrent for a file or folder; optionally start seeding it."""
 
-    created = Signal(dict, bool)        # summary, start seeding
-    _busy = False                       # hashing is running: the dialog cannot be closed under the worker thread
+    created = Signal(dict, bool)  # summary, start seeding
+    _busy = False  # hashing is running: the dialog cannot be closed under the worker thread
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -839,15 +1047,20 @@ class CreateTorrentDialog(QDialog):
             self.status.setText(tr("Choose an existing file or folder to share.", "Torrents"))
             return
         default = str(Path(path).parent / (Path(path).name + ".torrent"))
-        out, _ = QFileDialog.getSaveFileName(self, tr("Save the .torrent file", "Torrents"), default, "Torrent files (*.torrent)")
+        out, _ = QFileDialog.getSaveFileName(
+            self, tr("Save the .torrent file", "Torrents"), default, "Torrent files (*.torrent)"
+        )
         if not out:
             return
         if not out.lower().endswith(".torrent"):
             out += ".torrent"
         options = {
-            "trackers": self.trackers_edit.toPlainText().splitlines(), "web_seeds": self.web_edit.toPlainText().splitlines(),
-            "piece_size_kib": self.piece_combo.currentData(), "version": self.version_combo.currentData(),
-            "comment": self.comment_edit.text().strip(), "private": self.private_check.isChecked(),
+            "trackers": self.trackers_edit.toPlainText().splitlines(),
+            "web_seeds": self.web_edit.toPlainText().splitlines(),
+            "piece_size_kib": self.piece_combo.currentData(),
+            "version": self.version_combo.currentData(),
+            "comment": self.comment_edit.text().strip(),
+            "private": self.private_check.isChecked(),
         }
         self._busy = True
         self.buttons.button(QDialogButtonBox.Close).setEnabled(False)
@@ -866,7 +1079,7 @@ class CreateTorrentDialog(QDialog):
         self.bar.setValue(i)
 
     def reject(self) -> None:
-        if self._busy:                                   # Esc and the X land here too
+        if self._busy:  # Esc and the X land here too
             self.status.setText(tr("Wait until the hashing has finished.", "Torrents"))
             return
         super().reject()
@@ -877,7 +1090,9 @@ class CreateTorrentDialog(QDialog):
         self.create_btn.setEnabled(True)
         self.bar.setVisible(False)
         self.status.setText(tr("Created {file}", "Torrents").format(file=info["file"]))
-        self.created.emit({**info, "source_path": self.path_edit.text().strip().strip('"')}, self.seed_check.isChecked())
+        self.created.emit(
+            {**info, "source_path": self.path_edit.text().strip().strip('"')}, self.seed_check.isChecked()
+        )
         self.accept()
 
     def _on_failed(self, message: str) -> None:

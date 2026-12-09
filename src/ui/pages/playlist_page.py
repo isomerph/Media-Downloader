@@ -57,6 +57,7 @@ def _run_background(fn, *args, on_done=None, on_error=None):
     # not the flat "qt_bridge" import, or the scheduler looks uninitialised.
     try:
         from ui.system.tools import run_in_background
+
         return run_in_background(fn, *args, on_done=on_done, on_error=on_error)
     except RuntimeError as error:
         if on_error is not None:
@@ -65,12 +66,14 @@ def _run_background(fn, *args, on_done=None, on_error=None):
 
 def _check_link(url, cookie_opts):
     from core.utils import check_link_status
+
     return check_link_status(url, cookie_opts)
 
 
 # ---------------------------------------------------------------------------
 # Thumbnails
 # ---------------------------------------------------------------------------
+
 
 class ThumbnailCache(QObject):
     """Small LRU of decoded thumbnails. `request(url)` never blocks: it returns
@@ -81,12 +84,17 @@ class ThumbnailCache(QObject):
     MAX_ITEMS = 240
     MAX_ACTIVE = 4
 
-    def __init__(self, proxy: str = "", parent: QObject | None = None,
-                 runner: Callable | None = None, fetch: Callable | None = None):
+    def __init__(
+        self,
+        proxy: str = "",
+        parent: QObject | None = None,
+        runner: Callable | None = None,
+        fetch: Callable | None = None,
+    ):
         super().__init__(parent)
         self._proxy = proxy
         self._items: OrderedDict[str, QPixmap] = OrderedDict()
-        self._failed: dict = {}                      # url -> when it failed; retried after a minute
+        self._failed: dict = {}  # url -> when it failed; retried after a minute
         self._scaled: dict = {}
         self._active = set()
         self._queue: list[str] = []
@@ -141,7 +149,9 @@ class ThumbnailCache(QObject):
             url = self._queue.pop()
             self._active.add(url)
             self._runner(
-                self._fetch, url, self._proxy,
+                self._fetch,
+                url,
+                self._proxy,
                 on_done=lambda data, u=url: self._arrived(u, data),
                 on_error=lambda _m, u=url: self._arrived(u, None),
             )
@@ -154,7 +164,7 @@ class ThumbnailCache(QObject):
         if data and pixmap.loadFromData(data):
             self._items[url] = pixmap
             for key in [k for k in self._scaled if k[0] == url]:
-                del self._scaled[key]                 # a new picture for this address
+                del self._scaled[key]  # a new picture for this address
             while len(self._items) > self.MAX_ITEMS:
                 self._items.popitem(last=False)
             self.updated.emit(url)
@@ -166,6 +176,7 @@ class ThumbnailCache(QObject):
 # ---------------------------------------------------------------------------
 # Model / proxy / view
 # ---------------------------------------------------------------------------
+
 
 class EntryModel(QAbstractListModel):
     selectionChanged = Signal()
@@ -367,7 +378,8 @@ class EntryDelegate(QStyledItemDelegate):
             scaled = self.cache.scaled(thumb_url, int(thumb.width()), int(thumb.height())) or pixmap
             painter.drawPixmap(
                 int(thumb.left() + (thumb.width() - scaled.width()) / 2),
-                int(thumb.top() + (thumb.height() - scaled.height()) / 2), scaled,
+                int(thumb.top() + (thumb.height() - scaled.height()) / 2),
+                scaled,
             )
             painter.restore()
         # duration chip
@@ -393,8 +405,7 @@ class EntryDelegate(QStyledItemDelegate):
         title_font.setWeight(QFont.DemiBold)
         painter.setFont(title_font)
         painter.setPen(QColor(palette["fg"]))
-        title = painter.fontMetrics().elidedText(
-            ps.entry_title(entry, number), Qt.ElideRight, int(width))
+        title = painter.fontMetrics().elidedText(ps.entry_title(entry, number), Qt.ElideRight, int(width))
         painter.drawText(QRectF(left, row.top() + 12, width, 22), Qt.AlignVCenter | Qt.AlignLeft, title)
         meta_font = QFont(option.font)
         meta_font.setPointSizeF(max(8.0, meta_font.pointSizeF() - 1))
@@ -474,14 +485,25 @@ class EntryView(QListView):
 # The picker
 # ---------------------------------------------------------------------------
 
+
 class PlaylistPicker(ExpressiveDialog):
     MODES = ("video", "selected", "range", "all")
 
-    def __init__(self, title: str, total_entries: int, selected_title: str = "",
-                 entries: list | None = None, parent: QWidget | None = None,
-                 is_channel: bool = False, url: str = "", cookie_opts: dict | None = None,
-                 proxy: str = "", thumbnail_cache: ThumbnailCache | None = None,
-                 known_ids=(), known_urls=()):
+    def __init__(
+        self,
+        title: str,
+        total_entries: int,
+        selected_title: str = "",
+        entries: list | None = None,
+        parent: QWidget | None = None,
+        is_channel: bool = False,
+        url: str = "",
+        cookie_opts: dict | None = None,
+        proxy: str = "",
+        thumbnail_cache: ThumbnailCache | None = None,
+        known_ids=(),
+        known_urls=(),
+    ):
         super().__init__(parent, tr("Download from playlist", "Dialogs"), width=780, icon="list-video")
         # Ids and normalised URLs already in the download history, so
         # "Select new only" can leave out what you've got.
@@ -497,9 +519,9 @@ class PlaylistPicker(ExpressiveDialog):
         self._previous_tab = "videos"
         self._choice: dict = {}
         self._filters_ok = True
-        self._finished = False                # set once the dialog is accepted or rejected
+        self._finished = False  # set once the dialog is accepted or rejected
 
-        self._owns_cache = thumbnail_cache is None            # a cache handed in is shared; only close our own
+        self._owns_cache = thumbnail_cache is None  # a cache handed in is shared; only close our own
         self.cache = thumbnail_cache or ThumbnailCache(proxy, self)
         self.cache.updated.connect(lambda _u: self.list_view.viewport().update())
         self.model = EntryModel(entries or [], self)
@@ -516,16 +538,26 @@ class PlaylistPicker(ExpressiveDialog):
 
         self.channel_tabs: Segmented | None = None
         if is_channel:
-            self.channel_tabs = Segmented([
-                ("videos", _tr_dialogs("Videos")), ("shorts", _tr_dialogs("Shorts")), ("streams", _tr_dialogs("Live")),
-            ], value="videos")
+            self.channel_tabs = Segmented(
+                [
+                    ("videos", _tr_dialogs("Videos")),
+                    ("shorts", _tr_dialogs("Shorts")),
+                    ("streams", _tr_dialogs("Live")),
+                ],
+                value="videos",
+            )
             self.channel_tabs.valueChanged.connect(self._switch_channel_tab)
             body.addWidget(self.channel_tabs, 0, Qt.AlignLeft)
 
-        self.scope = Segmented([
-            ("video", _tr_dialogs("This video")), ("selected", _tr_dialogs("Pick videos")),
-            ("range", _tr_dialogs("Range")), ("all", _tr_dialogs("Everything")),
-        ], value="selected")
+        self.scope = Segmented(
+            [
+                ("video", _tr_dialogs("This video")),
+                ("selected", _tr_dialogs("Pick videos")),
+                ("range", _tr_dialogs("Range")),
+                ("all", _tr_dialogs("Everything")),
+            ],
+            value="selected",
+        )
         self.scope.valueChanged.connect(self._on_scope)
         body.addWidget(self.scope, 0, Qt.AlignLeft)
 
@@ -543,8 +575,9 @@ class PlaylistPicker(ExpressiveDialog):
         self.reverse_label = QLabel(_tr_dialogs("Newest last"))
         self.reverse_label.setProperty("role", "muted")
         self.reverse_switch = Switch(False)
-        self.reverse_switch.setToolTip(_tr_dialogs(
-            "Download in reverse order. Useful for channels where the newest videos appear last."))
+        self.reverse_switch.setToolTip(
+            _tr_dialogs("Download in reverse order. Useful for channels where the newest videos appear last.")
+        )
         self.options_row.addWidget(self.reverse_label)
         self.options_row.addWidget(self.reverse_switch)
         body.addLayout(self.options_row)
@@ -580,7 +613,9 @@ class PlaylistPicker(ExpressiveDialog):
         lay.setContentsMargins(0, 8, 0, 0)
         self.video_label = QLabel(
             _tr_dialogs("Download only: {title}").format(
-                title=self._selected_title or _tr_dialogs("not identified in playlist")))
+                title=self._selected_title or _tr_dialogs("not identified in playlist")
+            )
+        )
         self.video_label.setWordWrap(True)
         self.video_label.setTextFormat(Qt.PlainText)
         lay.addWidget(self.video_label)
@@ -615,8 +650,14 @@ class PlaylistPicker(ExpressiveDialog):
         self.duration_max = TextField(_tr_dialogs("Max seconds"))
         self.index_from = TextField(_tr_dialogs("From #"))
         self.index_to = TextField(_tr_dialogs("To #"))
-        for field in (self.date_from, self.date_to, self.duration_min,
-                      self.duration_max, self.index_from, self.index_to):
+        for field in (
+            self.date_from,
+            self.date_to,
+            self.duration_min,
+            self.duration_max,
+            self.index_from,
+            self.index_to,
+        ):
             field.textChanged.connect(self._on_filters_changed)
             grid.addWidget(field)
         for field, tip in ((self.date_from, "YYYY-MM-DD"), (self.date_to, "YYYY-MM-DD")):
@@ -637,13 +678,17 @@ class PlaylistPicker(ExpressiveDialog):
         self.invert_button.clicked.connect(lambda: self.model.invert(self.proxy.source_rows()))
         self.failed_button = QPushButton(_tr_dialogs("Select unavailable"))
         self.failed_button.setProperty("variant", "text")
-        self.failed_button.clicked.connect(
-            lambda: self.model.set_checked(ps.failed_indexes(self.model.entries), True))
+        self.failed_button.clicked.connect(lambda: self.model.set_checked(ps.failed_indexes(self.model.entries), True))
         self.new_only_button = QPushButton(_tr_dialogs("Select new only"))
         self.new_only_button.setProperty("variant", "text")
         self.new_only_button.clicked.connect(self._select_new_only)
-        for b in (self.select_visible_button, self.clear_button, self.invert_button,
-                  self.failed_button, self.new_only_button):
+        for b in (
+            self.select_visible_button,
+            self.clear_button,
+            self.invert_button,
+            self.failed_button,
+            self.new_only_button,
+        ):
             actions.addWidget(b)
         actions.addStretch(1)
         self.count_label = QLabel("")
@@ -675,7 +720,8 @@ class PlaylistPicker(ExpressiveDialog):
         self.new_only_button.setEnabled(have > 0)
         self.new_only_button.setToolTip(
             _tr_dialogs("{n} of these are already in your download history.").format(n=have)
-            if have else _tr_dialogs("Nothing here is in your download history yet.")
+            if have
+            else _tr_dialogs("Nothing here is in your download history yet.")
         )
 
     def _build_range_page(self) -> QWidget:
@@ -740,9 +786,13 @@ class PlaylistPicker(ExpressiveDialog):
 
     def current_filters(self) -> "ps.PlaylistFilters":
         return ps.PlaylistFilters(
-            title=self.search.text(), date_from=self.date_from.text(), date_to=self.date_to.text(),
-            duration_min=self.duration_min.text(), duration_max=self.duration_max.text(),
-            index_from=self.index_from.text(), index_to=self.index_to.text(),
+            title=self.search.text(),
+            date_from=self.date_from.text(),
+            date_to=self.date_to.text(),
+            duration_min=self.duration_min.text(),
+            duration_max=self.duration_max.text(),
+            index_from=self.index_from.text(),
+            index_to=self.index_to.text(),
         )
 
     def _on_filters_changed(self, *_args) -> None:
@@ -784,7 +834,7 @@ class PlaylistPicker(ExpressiveDialog):
             if end < start:
                 self.summary.setText(_tr_dialogs("The first index must not exceed the last index."))
             else:
-                sub = entries[start - 1:end]
+                sub = entries[start - 1 : end]
                 info = ps.summarize(sub, [])
                 text = tr("{n} videos", "Dialogs").format(n=end - start + 1)
                 if info["total_seconds"]:
@@ -817,9 +867,11 @@ class PlaylistPicker(ExpressiveDialog):
     def _accept_choice(self) -> None:
         try:
             self._choice = ps.build_choice(
-                self.scope.value(), total=self.total_entries or len(self.model.entries),
+                self.scope.value(),
+                total=self.total_entries or len(self.model.entries),
                 selected_entries=self.model.checked_entries(),
-                start=self.start_spin.value(), end=self.end_spin.value(),
+                start=self.start_spin.value(),
+                end=self.end_spin.value(),
                 naming_template=self.template_field.text(),
                 reverse_order=self.reverse_switch.isChecked(),
             )
@@ -847,6 +899,7 @@ class PlaylistPicker(ExpressiveDialog):
         self._current_tab = tab_id
         self._set_loading(True)
         from core.utils import build_channel_tab_url
+
         tab_url = build_channel_tab_url(self._channel_url, tab_id)
 
         def revert(message: str) -> None:
@@ -881,7 +934,7 @@ class PlaylistPicker(ExpressiveDialog):
 
     def _apply_new_entries(self, entries: list) -> None:
         self.model.set_entries(entries)
-        self.list_view._anchor = -1             # the old anchor row is a different video now
+        self.list_view._anchor = -1  # the old anchor row is a different video now
         self._on_filters_changed()
         self.subtitle.setText(f"{self.playlist_title}  ·  " + tr("{n} videos", "Dialogs").format(n=len(entries)))
         self.total_entries = len(entries)
@@ -899,14 +952,20 @@ class PlaylistPicker(ExpressiveDialog):
 
     def configuration_data(self) -> dict:
         return ps.build_config(
-            playlist_title=self.playlist_title, mode=self.scope.value(),
-            range_start=self.start_spin.value(), range_end=self.end_spin.value(),
+            playlist_title=self.playlist_title,
+            mode=self.scope.value(),
+            range_start=self.start_spin.value(),
+            range_end=self.end_spin.value(),
             selected_keys=self.model.checked_keys(),
             texts={
-                "title_filter": self.search.text(), "date_from": self.date_from.text(),
-                "date_to": self.date_to.text(), "duration_min": self.duration_min.text(),
-                "duration_max": self.duration_max.text(), "index_from": self.index_from.text(),
-                "index_to": self.index_to.text(), "naming_template": self.template_field.text(),
+                "title_filter": self.search.text(),
+                "date_from": self.date_from.text(),
+                "date_to": self.date_to.text(),
+                "duration_min": self.duration_min.text(),
+                "duration_max": self.duration_max.text(),
+                "index_from": self.index_from.text(),
+                "index_to": self.index_to.text(),
+                "naming_template": self.template_field.text(),
             },
             reverse_order=self.reverse_switch.isChecked(),
         )
@@ -915,9 +974,13 @@ class PlaylistPicker(ExpressiveDialog):
         parsed = ps.parse_config(config, self.total_entries)
         texts = parsed["texts"]
         for key, field in (
-            ("title_filter", self.search), ("date_from", self.date_from), ("date_to", self.date_to),
-            ("duration_min", self.duration_min), ("duration_max", self.duration_max),
-            ("index_from", self.index_from), ("index_to", self.index_to),
+            ("title_filter", self.search),
+            ("date_from", self.date_from),
+            ("date_to", self.date_to),
+            ("duration_min", self.duration_min),
+            ("duration_max", self.duration_max),
+            ("index_from", self.index_from),
+            ("index_to", self.index_to),
             ("naming_template", self.template_field),
         ):
             field.setText(texts[key])
@@ -932,7 +995,8 @@ class PlaylistPicker(ExpressiveDialog):
 
     def _save_configuration(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, _tr_dialogs("Save playlist configuration"), "", _tr_dialogs("Playlist configuration (*.json)"))
+            self, _tr_dialogs("Save playlist configuration"), "", _tr_dialogs("Playlist configuration (*.json)")
+        )
         if not path:
             return
         try:
@@ -943,7 +1007,8 @@ class PlaylistPicker(ExpressiveDialog):
 
     def _load_configuration(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, _tr_dialogs("Load playlist configuration"), "", _tr_dialogs("Playlist configuration (*.json)"))
+            self, _tr_dialogs("Load playlist configuration"), "", _tr_dialogs("Playlist configuration (*.json)")
+        )
         if not path:
             return
         try:
@@ -952,11 +1017,16 @@ class PlaylistPicker(ExpressiveDialog):
             saved = config.get("playlist_title", "") if isinstance(config, dict) else ""
             if isinstance(saved, str) and saved and saved != self.playlist_title:
                 reply = QMessageBox.question(
-                    self, _tr_dialogs("Different playlist"),
-                    tr("This configuration was saved for '{saved}', but the current playlist is "
-                       "'{current}'. Apply its filters and filename template anyway?", "Dialogs"
-                       ).format(saved=saved, current=self.playlist_title),
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                    self,
+                    _tr_dialogs("Different playlist"),
+                    tr(
+                        "This configuration was saved for '{saved}', but the current playlist is "
+                        "'{current}'. Apply its filters and filename template anyway?",
+                        "Dialogs",
+                    ).format(saved=saved, current=self.playlist_title),
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
                 if reply != QMessageBox.Yes:
                     return
             self.apply_configuration(config)

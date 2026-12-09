@@ -3,6 +3,7 @@
 With ``MDU_PSEUDO_LOCALE=1`` every string that goes through ``tr()`` is wrapped in brackets and made about 40% longer
 (real translations are often that much longer). Text that is clipped, overlapped or glued together from pieces then
 shows up immediately. Placeholders such as ``{count}`` are kept intact so formatting still works."""
+
 from __future__ import annotations
 
 import os
@@ -29,5 +30,6 @@ def install() -> bool:
     if not enabled():
         return False
     from core.base import set_translator
+
     set_translator(lambda text, _context: pseudo(text))
     return True

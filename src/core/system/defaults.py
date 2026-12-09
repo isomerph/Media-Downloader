@@ -1,8 +1,9 @@
-""""Make this my default download manager": one checklist of everything that has to be true, and one call that fixes it.
+""" "Make this my default download manager": one checklist of everything that has to be true, and one call that fixes it.
 
 Qt-free. ``collect`` reads the state, ``apply_fixes`` makes every item right, ``repair`` quietly re-points entries
 that are ours after the app moved or a browser/Windows update dropped something. Nothing here touches a type that
 another program owns except to report it."""
+
 from __future__ import annotations
 
 import time
@@ -21,39 +22,78 @@ class Check:
     label: str
     ok: bool
     detail: str = ""
-    fixable: bool = True        # False when only the user can fix it (e.g. install the extension)
+    fixable: bool = True  # False when only the user can fix it (e.g. install the extension)
 
 
-def collect(settings: dict | None = None, reg=None, now: float | None = None,
-            host: dict[str, bool] | None = None, extension_seen: float | None = -1.0) -> list[Check]:
+def collect(
+    settings: dict | None = None,
+    reg=None,
+    now: float | None = None,
+    host: dict[str, bool] | None = None,
+    extension_seen: float | None = -1.0,
+) -> list[Check]:
     settings = settings or {}
     now = time.time() if now is None else now
     assoc = associations.status(reg)
     rows: list[Check] = []
     for key, label in associations.labels():
-        rows.append(Check(key, label, bool(assoc.get(key)),
-                          "" if assoc.get(key) else "Another program (or nobody) opens these."))
-    wants_autostart = settings.get("start_with_windows", True) is not False       # False = the person turned it off
+        rows.append(
+            Check(
+                key, label, bool(assoc.get(key)), "" if assoc.get(key) else "Another program (or nobody) opens these."
+            )
+        )
+    wants_autostart = settings.get("start_with_windows", True) is not False  # False = the person turned it off
     current = autostart.is_current(reg)
-    rows.append(Check("autostart", "Starts with Windows", current,
-                      "" if current else ("Downloads from your browser need the app running." if wants_autostart
-                                          else "Turned off in the settings."),
-                      fixable=wants_autostart))
+    rows.append(
+        Check(
+            "autostart",
+            "Starts with Windows",
+            current,
+            ""
+            if current
+            else (
+                "Downloads from your browser need the app running."
+                if wants_autostart
+                else "Turned off in the settings."
+            ),
+            fixable=wants_autostart,
+        )
+    )
     hosts = integration.host_status(reg) if host is None else host
     connected = [b for b, ok in hosts.items() if ok]
-    rows.append(Check("host", "Browser connection", bool(connected),
-                      ", ".join(connected) if connected else "Not set up for any browser."))
+    rows.append(
+        Check(
+            "host",
+            "Browser connection",
+            bool(connected),
+            ", ".join(connected) if connected else "Not set up for any browser.",
+        )
+    )
     api_on = bool(settings.get("api_enabled", False))
     # Once the setup has been done, a connection that is off was switched off on purpose: report it, do not nag.
     opted_out = not api_on and bool(settings.get("default_setup_done"))
-    rows.append(Check("api", "Local connection on", api_on,
-                      "" if api_on else ("Turned off in the settings." if opted_out
-                                         else "The browser extension cannot reach the app."),
-                      fixable=not opted_out))
+    rows.append(
+        Check(
+            "api",
+            "Local connection on",
+            api_on,
+            ""
+            if api_on
+            else ("Turned off in the settings." if opted_out else "The browser extension cannot reach the app."),
+            fixable=not opted_out,
+        )
+    )
     seen = integration.extension_last_seen() if extension_seen == -1.0 else extension_seen
     fresh = seen is not None and now - seen < EXTENSION_FRESH_SECONDS
-    rows.append(Check("extension", "Browser extension installed", fresh,
-                      "Seen recently." if fresh else "Not seen yet. Install it from the extension folder.", fixable=False))
+    rows.append(
+        Check(
+            "extension",
+            "Browser extension installed",
+            fresh,
+            "Seen recently." if fresh else "Not seen yet. Install it from the extension folder.",
+            fixable=False,
+        )
+    )
     return rows
 
 
@@ -97,7 +137,7 @@ def repair(settings: dict, install_app_dir=None, reg=None, host_installer: Calla
             autostart.set_enabled(True, reg)
             done.append("autostart")
         except OSError:
-            pass                                  # silent fix-up: a locked registry must not crash the start
+            pass  # silent fix-up: a locked registry must not crash the start
     if install_app_dir is not None and settings.get("api_enabled", False):
         status = integration.host_status(reg)
         if status and not all(status.values()) and any(status.values()):

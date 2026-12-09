@@ -5,6 +5,7 @@ The page itself holds no data and needs no token to load; it asks for the API to
 the API is written with ``textContent``, never as HTML. The Content-Security-Policy allows only this page's own
 inline script and style (by hash) and requests to the same origin.
 """
+
 from __future__ import annotations
 
 import base64
@@ -151,10 +152,14 @@ def _hash(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
 
 
-PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Media Downloader Ultra</title>"
-        f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>").encode()
+PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Media Downloader Ultra</title>'
+    f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>"
+).encode()
 
-CSP = ("default-src 'none'; connect-src 'self'; img-src 'self' data:; "
-       f"style-src {_hash(_STYLE)}; script-src {_hash(_SCRIPT)}; base-uri 'none'; form-action 'none'; "
-       "frame-ancestors 'none'")
+CSP = (
+    "default-src 'none'; connect-src 'self'; img-src 'self' data:; "
+    f"style-src {_hash(_STYLE)}; script-src {_hash(_SCRIPT)}; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)

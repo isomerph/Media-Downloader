@@ -1,4 +1,5 @@
 """Package names: safe folder names for a named batch of links."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ class PackageNameTests(unittest.TestCase):
             self.assertNotIn(":", name)
             self.assertNotIn(name, ("..", "."))
             folder = package_folder("/base", text)
-            self.assertIn(folder, (Path("/base"), Path("/base") / name))      # never above or beside the base
+            self.assertIn(folder, (Path("/base"), Path("/base") / name))  # never above or beside the base
 
     def test_nothing_usable_means_no_package(self):
         for text in ("", "   ", "...", "///", "<>", None, 5, b"x"):

@@ -27,7 +27,13 @@ _SCHEDULE_TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 # recurring rule it is *re-armed* after each fire (see
 # _maybe_rearm_schedule) rather than staying permanently satisfied.
 _WEEKDAY_NAMES = {
-    "mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6,
+    "mon": 0,
+    "tue": 1,
+    "wed": 2,
+    "thu": 3,
+    "fri": 4,
+    "sat": 5,
+    "sun": 6,
 }
 
 
@@ -73,9 +79,7 @@ def _parse_schedule(raw: str) -> tuple[tuple[int, int] | None, set[int] | None, 
     return (hh, mm), weekdays, f"{parts[0]} {spec}"
 
 
-def _compute_next_fire(hh: int, mm: int,
-                       weekdays: set[int] | None,
-                       after: datetime | None = None) -> datetime:
+def _compute_next_fire(hh: int, mm: int, weekdays: set[int] | None, after: datetime | None = None) -> datetime:
     """Next datetime strictly after `after` (default: now) that
     matches `hh:mm` and (if weekdays is not None) falls on one of those
     weekday indices.
@@ -145,7 +149,8 @@ class ScheduleControl:
             self._m._schedule_time = parsed_time
             self._m._schedule_weekdays = parsed_weekdays
             self._m._schedule_target = _compute_next_fire(
-                *parsed_time, parsed_weekdays,
+                *parsed_time,
+                parsed_weekdays,
             )
         else:
             # Blank or invalid. _is_within_schedule() handles both
@@ -209,9 +214,11 @@ class ScheduleControl:
                 # fires the moment the app starts, which is what a
                 # one-shot schedule set to "run at 22:00 once"
                 # implies after reopening.
-                if (restored < datetime.now()
-                        and self._m._schedule_weekdays is not None
-                        and self._m._schedule_time is not None):
+                if (
+                    restored < datetime.now()
+                    and self._m._schedule_weekdays is not None
+                    and self._m._schedule_time is not None
+                ):
                     hh, mm = self._m._schedule_time
                     self._m._schedule_target = _compute_next_fire(hh, mm, self._m._schedule_weekdays)
                 else:
@@ -298,7 +305,7 @@ class ScheduleControl:
             f"Scheduled start time {raw!r} is not valid; holding the "
             "queue until it is corrected or cleared. Use HH:MM, or "
             "HH:MM followed by daily / weekdays / weekend / a "
-            "comma-separated day list (e.g. \"22:00 daily\")."
+            'comma-separated day list (e.g. "22:00 daily").'
         )
 
     def _refresh_schedule_timer(self) -> None:
@@ -383,10 +390,7 @@ class ScheduleControl:
         next_fire = _compute_next_fire(hh, mm, self._m._schedule_weekdays)
         if next_fire > self._m._schedule_target:
             self._m._schedule_target = next_fire
-            self._m.log.emit(
-                f"Recurring schedule re-armed for "
-                f"{next_fire.strftime('%Y-%m-%d %H:%M')}"
-            )
+            self._m.log.emit(f"Recurring schedule re-armed for {next_fire.strftime('%Y-%m-%d %H:%M')}")
             self._m.notify.emit(
                 tr("Schedule Re-armed", "QueueManager"),
                 tr(

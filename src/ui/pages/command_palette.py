@@ -35,7 +35,6 @@ from ui.toolkit.kit import ExpressiveDialog, TextField, color, pal
 ROLE_COMMAND = Qt.UserRole + 1
 
 
-
 class _CommandDelegate(QStyledItemDelegate):
     ROW_H = 48
 
@@ -82,22 +81,23 @@ class _CommandDelegate(QStyledItemDelegate):
             painter.setFont(font)
             width = painter.fontMetrics().horizontalAdvance(command.group)
             painter.setPen(QColor(palette["muted"]))
-            painter.drawText(QRectF(right - width, row.top(), width, row.height()),
-                             Qt.AlignVCenter | Qt.AlignRight, command.group)
+            painter.drawText(
+                QRectF(right - width, row.top(), width, row.height()), Qt.AlignVCenter | Qt.AlignRight, command.group
+            )
             right -= width + 16
         font = QFont(option.font)
         font.setWeight(QFont.DemiBold)
         painter.setFont(font)
         painter.setPen(QColor(fg))
         title = painter.fontMetrics().elidedText(command.title, Qt.ElideRight, int(max(0, right - left)))
-        painter.drawText(QRectF(left, row.top(), max(0.0, right - left), row.height()),
-                         Qt.AlignVCenter | Qt.AlignLeft, title)
+        painter.drawText(
+            QRectF(left, row.top(), max(0.0, right - left), row.height()), Qt.AlignVCenter | Qt.AlignLeft, title
+        )
         painter.restore()
 
 
 class CommandPalette(ExpressiveDialog):
-    def __init__(self, commands: Sequence[cs.Command], recent: Sequence[str] = (),
-                 parent: QWidget | None = None):
+    def __init__(self, commands: Sequence[cs.Command], recent: Sequence[str] = (), parent: QWidget | None = None):
         super().__init__(parent, _tr("Command palette"), width=560, closable=False)
         self._commands = list(commands)
         self._recent = list(recent)
@@ -198,6 +198,7 @@ def run_palette(parent: QWidget, commands: Sequence[cs.Command], recent: list[st
 # Raw yt-dlp options
 # ---------------------------------------------------------------------------
 
+
 class RawOptionsDialog(ExpressiveDialog):
     EXAMPLE = (
         "# One or more yt-dlp flags per line. Lines starting with # are notes.\n"
@@ -208,9 +209,12 @@ class RawOptionsDialog(ExpressiveDialog):
 
     def __init__(self, text: str = "", parent: QWidget | None = None):
         super().__init__(parent, _tr("Raw yt-dlp options"), width=640, icon="terminal")
-        self.set_message(_tr(
-            "Advanced. These flags are added to every download. The app keeps control of "
-            "file names, folders and updates."))
+        self.set_message(
+            _tr(
+                "Advanced. These flags are added to every download. The app keeps control of "
+                "file names, folders and updates."
+            )
+        )
         self.editor = QPlainTextEdit()
         self.editor.setPlaceholderText(self.EXAMPLE)
         self.editor.setPlainText(text)

@@ -1,4 +1,5 @@
 """The drop zone: creating it, keeping it in step with a setting, and handing what it receives to the window."""
+
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 

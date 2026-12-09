@@ -2,7 +2,6 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -144,11 +143,10 @@ class HistoryCard(QFrame):
 
         # Right: download-again + menu.
         self.redownload_btn = ui_kit.icon_button(
-            "rotate-ccw", tr("Download again", "HistoryWidget"),
+            "rotate-ccw",
+            tr("Download again", "HistoryWidget"),
         )
-        self.redownload_btn.clicked.connect(
-            lambda: self.redownload_clicked.emit(self.entry_id)
-        )
+        self.redownload_btn.clicked.connect(lambda: self.redownload_clicked.emit(self.entry_id))
         layout.addWidget(self.redownload_btn, 0, Qt.AlignTop)
 
         self.menu_btn = ui_kit.icon_button("ellipsis", tr("More actions", "HistoryWidget"))
@@ -198,29 +196,30 @@ class HistoryCard(QFrame):
         for action in ("play", "folder", "copy"):
             self.quick_buttons[action].setVisible(has_file)
         self.quick_buttons["favorite"].setToolTip(
-            tr("Remove from favourites", "HistoryWidget") if entry.get("favorite")
-            else tr("Add to favourites", "HistoryWidget"))
+            tr("Remove from favourites", "HistoryWidget")
+            if entry.get("favorite")
+            else tr("Add to favourites", "HistoryWidget")
+        )
         self.title_label.setToolTip(raw_title)
 
         # Item 7: same colour-blind-safe rule as the queue card - glyph
         # plus text, not colour alone. Distinct shapes so greyscale
         # printing also works.
-        self.status_chip.setText({
-            "Completed": "\u2713 " + tr("Completed", "HistoryWidget"),
-            "Failed": "\u2717 " + tr("Failed", "HistoryWidget"),
-            "Canceled": "\u2715 " + tr("Canceled", "HistoryWidget"),
-        }.get(status, status or "?"))
+        self.status_chip.setText(
+            {
+                "Completed": "\u2713 " + tr("Completed", "HistoryWidget"),
+                "Failed": "\u2717 " + tr("Failed", "HistoryWidget"),
+                "Canceled": "\u2715 " + tr("Canceled", "HistoryWidget"),
+            }.get(status, status or "?")
+        )
         self.status_chip.setStyleSheet(
-            f"background: {bg}; color: {fg}; "
-            "border-radius: 10px; padding: 3px 10px; font-weight: 600;"
+            f"background: {bg}; color: {fg}; border-radius: 10px; padding: 3px 10px; font-weight: 600;"
         )
 
         vtext, vcolor = _verification_text_and_color(entry)
         if vtext:
             self.verification_chip.setText(vtext)
-            self.verification_chip.setStyleSheet(
-                f"color: {vcolor}; font-weight: 600; padding: 3px 6px;"
-            )
+            self.verification_chip.setStyleSheet(f"color: {vcolor}; font-weight: 600; padding: 3px 6px;")
             self.verification_chip.setVisible(True)
         else:
             self.verification_chip.setVisible(False)
@@ -234,9 +233,11 @@ class HistoryCard(QFrame):
             if value:
                 if key == "date":
                     from core.utils import format_date_localized
+
                     value = format_date_localized(str(value))
                 parts.append(str(value))
         from core.downloads.services import entry_tags
+
         tags = entry_tags(entry)
         if tags:
             parts.append(" ".join("#" + t.replace(" ", "_") for t in tags))
@@ -257,8 +258,7 @@ class HistoryCard(QFrame):
         self.menu_requested.emit(self.entry_id, pos)
 
     def mouseReleaseEvent(self, event) -> None:
-        if (event.button() == Qt.LeftButton
-                and self.rect().contains(event.position().toPoint())):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.clicked.emit(self.entry_id)
         super().mouseReleaseEvent(event)
 

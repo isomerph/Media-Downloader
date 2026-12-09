@@ -1,6 +1,7 @@
 """UpdateCheckMixin turned into a controller.
 
 The code is in ui.window.controllers.update; this mixin forwards to it."""
+
 from ui.window.controllers.update import (
     UpdateController,
     _ascii_digits,  # noqa: F401

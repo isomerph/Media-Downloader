@@ -1,4 +1,5 @@
 """U17: help text for rarely understood settings, with a matching section in the user guide."""
+
 import re
 import unittest
 from pathlib import Path
@@ -14,7 +15,9 @@ GUIDE = Path(__file__).resolve().parent.parent / "docs" / "USAGE.md"
 
 class HelpTopicTests(unittest.TestCase):
     def test_every_topic_has_a_sentence_and_a_guide_section(self):
-        headings = {help_topics.slug(m.group(1)) for m in re.finditer(r"^#{2,4} (.+)$", GUIDE.read_text(encoding="utf-8"), re.M)}
+        headings = {
+            help_topics.slug(m.group(1)) for m in re.finditer(r"^#{2,4} (.+)$", GUIDE.read_text(encoding="utf-8"), re.M)
+        }
         for topic, (text, heading) in help_topics.TOPICS.items():
             self.assertGreater(len(text), 20, topic)
             self.assertIn(help_topics.slug(heading), headings, topic)
@@ -24,6 +27,7 @@ class HelpTopicTests(unittest.TestCase):
         from unittest.mock import patch
 
         from ui.toolkit import kit as ui_kit
+
         button = ui_kit.help_button("site_limit")
         self.addCleanup(button.deleteLater)
         self.assertIn("one website", button.accessibleName())
@@ -36,27 +40,33 @@ class HelpTopicTests(unittest.TestCase):
 
         from main_patch import main_patch
         from ui import main
-        for p in (patch("ui.queue_view.lists_history.save_history", return_value=True),
-                  main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                  main_patch("backup_config", return_value=None),
-                  patch("core.downloads.state_store.save_queue_state", return_value=True)):
+
+        for p in (
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ):
             p.start()
             self.addCleanup(p.stop)
         win = main.DownloaderWindow()
         self.addCleanup(win.close)
         win._show_page("settings")
         for row in range(win.settings_tabs.count()):
-            win.settings_tabs.setCurrentIndex(row)               # some pages are built when first opened
-        names = {b.objectName() for root in (win, win.options_panel)
-                 for b in root.findChildren(type(ui_button(win)))}
+            win.settings_tabs.setCurrentIndex(row)  # some pages are built when first opened
+        names = {b.objectName() for root in (win, win.options_panel) for b in root.findChildren(type(ui_button(win)))}
         for topic in ("parallel", "site_limit", "speed_limit", "request_pacing", "proxy_rotation"):
             self.assertIn("helpButton_" + topic, names)
-        menu_texts = [a.text() for m in win.menuBar().findChildren(type(win.menuBar().addMenu("x"))) for a in m.actions()]
+        menu_texts = [
+            a.text() for m in win.menuBar().findChildren(type(win.menuBar().addMenu("x"))) for a in m.actions()
+        ]
         self.assertIn("Replay the first-run tour", menu_texts)
 
 
 def ui_button(win):
     from ui.toolkit import kit as ui_kit
+
     return ui_kit.help_button("parallel")
 
 

@@ -1,4 +1,5 @@
 """Keyboard shortcuts: see every key and change the ones the person wants (U12)."""
+
 from __future__ import annotations
 
 from PySide6.QtGui import QKeySequence
@@ -61,7 +62,9 @@ class ShortcutsDialog(QDialog):
         why = shortcuts.find_conflict(self.bindings, action, key)
         if why:
             # Refuse: put the old key back and say what uses the new one.
-            self.message.setText(tr("{key} is already used for: {what}", "Dialogs").format(key=key, what=tr(why, "Dialogs")))
+            self.message.setText(
+                tr("{key} is already used for: {what}", "Dialogs").format(key=key, what=tr(why, "Dialogs"))
+            )
             edit = self._edits[action]
             edit.blockSignals(True)
             edit.setKeySequence(QKeySequence(self.bindings[action]))

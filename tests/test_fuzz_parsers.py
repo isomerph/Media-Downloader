@@ -1,4 +1,5 @@
 """Seeded junk-input tests: parsers must return a value (or a clean failure) and never raise."""
+
 import json
 import math
 import random
@@ -14,11 +15,58 @@ import core.utils as u  # noqa: E402
 from core.base import validate_settings  # noqa: E402
 from core.downloads.queue_manager import import_job_file  # noqa: E402
 
-NASTY_NUMBERS = [None, True, 0, -1, 1, 10 ** 30, -10 ** 30, 1e308, -1e308, float("nan"), float("inf"), -float("inf"),
-                 "", "nan", "inf", "abc", "1e999", "²", "٣", "9" * 400, "-0", " 12 ", "1,5", [], {}, [1], {"a": 1}]
-NASTY_TEXT = ["", " ", "\x00", "‮", "a" * 100000, "http://", "http://[", "http://a b", "https://x/%", "ftp://h/" + "a" * 5000,
-              "[1-99999999999999999999]", "http://x/[a-z][a-z][a-z][a-z][a-z]", "http://x/[0-9999999999]/[0-99999]",
-              "http://x/[" + "0" * 400 + "-" + "9" * 400 + "]", "\ud800", "<b>x</b>", "1:2:3:4:5", "::", "-1:-1", "inf:inf", "nan"]
+NASTY_NUMBERS = [
+    None,
+    True,
+    0,
+    -1,
+    1,
+    10**30,
+    -(10**30),
+    1e308,
+    -1e308,
+    float("nan"),
+    float("inf"),
+    -float("inf"),
+    "",
+    "nan",
+    "inf",
+    "abc",
+    "1e999",
+    "²",
+    "٣",
+    "9" * 400,
+    "-0",
+    " 12 ",
+    "1,5",
+    [],
+    {},
+    [1],
+    {"a": 1},
+]
+NASTY_TEXT = [
+    "",
+    " ",
+    "\x00",
+    "‮",
+    "a" * 100000,
+    "http://",
+    "http://[",
+    "http://a b",
+    "https://x/%",
+    "ftp://h/" + "a" * 5000,
+    "[1-99999999999999999999]",
+    "http://x/[a-z][a-z][a-z][a-z][a-z]",
+    "http://x/[0-9999999999]/[0-99999]",
+    "http://x/[" + "0" * 400 + "-" + "9" * 400 + "]",
+    "\ud800",
+    "<b>x</b>",
+    "1:2:3:4:5",
+    "::",
+    "-1:-1",
+    "inf:inf",
+    "nan",
+]
 
 
 def _no_raise(testcase, func, *args):
@@ -38,15 +86,25 @@ class NumberFormatterTests(unittest.TestCase):
     def test_random_floats(self):
         rng = random.Random(1234)
         for _ in range(500):
-            value = rng.choice([rng.uniform(-1e12, 1e12), rng.randint(-10 ** 18, 10 ** 18), rng.random() * 10 ** rng.randint(0, 300)])
+            value = rng.choice(
+                [rng.uniform(-1e12, 1e12), rng.randint(-(10**18), 10**18), rng.random() * 10 ** rng.randint(0, 300)]
+            )
             for func in (u.format_duration, u.format_eta, u.format_count, u.format_size):
                 _no_raise(self, func, value)
 
 
 class TextParserTests(unittest.TestCase):
     def test_text_parsers_never_raise(self):
-        for func in (u.parse_speed, u.parse_clip_time, u.validate_url, u.normalize_url, u.extract_urls_from_text,
-                     u.sanitize_filename, u.parse_version, u.normalize_sha256):
+        for func in (
+            u.parse_speed,
+            u.parse_clip_time,
+            u.validate_url,
+            u.normalize_url,
+            u.extract_urls_from_text,
+            u.sanitize_filename,
+            u.parse_version,
+            u.normalize_sha256,
+        ):
             for text in NASTY_TEXT:
                 _no_raise(self, func, text)
 
@@ -64,7 +122,11 @@ class TextParserTests(unittest.TestCase):
 
     def test_content_category_tolerates_odd_metadata(self):
         for value in NASTY_NUMBERS + NASTY_TEXT:
-            _no_raise(self, u.detect_content_category, {"title": value, "uploader": value, "channel": value, "description": value})
+            _no_raise(
+                self,
+                u.detect_content_category,
+                {"title": value, "uploader": value, "channel": value, "description": value},
+            )
         _no_raise(self, u.detect_content_category, None)
         _no_raise(self, u.detect_content_category, {})
 

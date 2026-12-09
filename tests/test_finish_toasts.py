@@ -1,4 +1,5 @@
 """U9: a finished download offers Open file / Show in folder; several in a row become one message."""
+
 import unittest
 from unittest.mock import patch
 
@@ -13,10 +14,14 @@ app = QApplication.instance() or QApplication([])
 class FinishToastTests(unittest.TestCase):
     def setUp(self):
         from ui import main
-        for p in (patch("ui.queue_view.lists_history.save_history", return_value=True),
-                  main_patch("load_settings", return_value={}), main_patch("save_settings", return_value=True),
-                  main_patch("backup_config", return_value=None),
-                  patch("core.downloads.state_store.save_queue_state", return_value=True)):
+
+        for p in (
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ):
             p.start()
             self.addCleanup(p.stop)
         self.win = main.DownloaderWindow()
@@ -25,7 +30,11 @@ class FinishToastTests(unittest.TestCase):
         self.win.show()
         self.win._toasts.dismiss_all()
         for n in (1, 2, 3):
-            self.win.queue_manager.queue_items[f"i{n}"] = {"id": f"i{n}", "title": f"Clip {n}", "file_path": f"/tmp/clip{n}.mp4"}
+            self.win.queue_manager.queue_items[f"i{n}"] = {
+                "id": f"i{n}",
+                "title": f"Clip {n}",
+                "file_path": f"/tmp/clip{n}.mp4",
+            }
 
     def test_single_finish_has_both_buttons_and_they_work(self):
         with patch("core.utils.open_file") as opened, patch("core.utils.reveal_file") as revealed:
@@ -37,8 +46,8 @@ class FinishToastTests(unittest.TestCase):
             self.assertEqual(toast.extra_button.text(), "Open file")
             toast.extra_button.click()
             opened.assert_called_once_with("/tmp/clip1.mp4")
-            self.assertEqual(len(self.win._toasts.toasts), 0)          # acting on it dismisses it
-            self.win._finish_group = None                                # a later, separate finish
+            self.assertEqual(len(self.win._toasts.toasts), 0)  # acting on it dismisses it
+            self.win._finish_group = None  # a later, separate finish
             self.win._on_item_finished("i2")
             self.win._toasts.toasts[0].action_button.click()
             revealed.assert_called_once_with("/tmp/clip2.mp4")

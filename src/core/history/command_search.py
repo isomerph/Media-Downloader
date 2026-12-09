@@ -72,8 +72,8 @@ def rank(commands: Iterable[Command], query: str, recent: Sequence[str] = ()) ->
     query = (query or "").strip()
     order = {cid: i for i, cid in enumerate(recent)}
     if not query:
-        return sorted(available, key=lambda c: (order.get(c.id, 10 ** 6), c.group, c.title.casefold()))
+        return sorted(available, key=lambda c: (order.get(c.id, 10**6), c.group, c.title.casefold()))
     scored = [(command_score(query, c), c) for c in available]
     scored = [(s, c) for s, c in scored if s > 0]
-    scored.sort(key=lambda sc: (-sc[0], order.get(sc[1].id, 10 ** 6), sc[1].title.casefold()))
+    scored.sort(key=lambda sc: (-sc[0], order.get(sc[1].id, 10**6), sc[1].title.casefold()))
     return [c for _, c in scored]

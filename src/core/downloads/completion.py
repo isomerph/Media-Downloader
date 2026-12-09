@@ -25,6 +25,7 @@ def _verify_downloaded_media(path: str, abort_event=None) -> dict:
     lets the verification subprocess be killed mid-decode - see
     media_tools.verify_media_file's docstring."""
     from core.processing.media import verify_media_file
+
     return verify_media_file(path, abort_event=abort_event)
 
 
@@ -79,8 +80,15 @@ def _requested_video_format_id(selector: str) -> str | None:
     if not video_side:
         return None
     generic = {
-        "best", "bestvideo", "bestaudio", "worst", "worstvideo",
-        "worstaudio", "bestvideo*", "bestaudio*", "worstvideo*",
+        "best",
+        "bestvideo",
+        "bestaudio",
+        "worst",
+        "worstvideo",
+        "worstaudio",
+        "bestvideo*",
+        "bestaudio*",
+        "worstvideo*",
         "worstaudio*",
     }
     if video_side.lower() in generic:
@@ -103,8 +111,7 @@ class CompletionPipeline:
     def __init__(self, manager):
         self._m = manager
 
-    def _on_finished(self, item_id: str, success: bool, error_message: str,
-                      canceled: bool, duration: float) -> None:
+    def _on_finished(self, item_id: str, success: bool, error_message: str, canceled: bool, duration: float) -> None:
         # Read the domain from the in-flight record BEFORE releasing it
         # (see the _inflight_domains comment in __init__): the
         # queue_items entry may already be gone if the user removed this
@@ -169,16 +176,16 @@ class CompletionPipeline:
 
         if success and item.get("file_path") and not item.pop("_verification_finished", False):
             from core.processing.media import should_auto_verify
+
             allowed, skip_reason = should_auto_verify(
-                self._current_verification_rules(), item["file_path"], item.get("file_size_bytes") or None,
+                self._current_verification_rules(),
+                item["file_path"],
+                item.get("file_size_bytes") or None,
             )
             if not allowed:
                 item["verification_status"] = "skipped"
                 item["verification_error"] = skip_reason
-                self._m.log.emit(
-                    f"Verification skipped for "
-                    f"{_log_safe(item, item['title'])}: {skip_reason}"
-                )
+                self._m.log.emit(f"Verification skipped for {_log_safe(item, item['title'])}: {skip_reason}")
                 self._complete_download(item_id, success, error_message, canceled, duration)
                 return
             # Phase 6.2: an abort event for the verification subprocess.
@@ -190,16 +197,20 @@ class CompletionPipeline:
             item["status"] = "Verifying"
             item["verification_status"] = "running"
             self._m.item_changed.emit(item_id)
-            self._m.log.emit(
-                f"Verifying downloaded media: {_log_safe(item, item['file_path'])}"
-            )
+            self._m.log.emit(f"Verifying downloaded media: {_log_safe(item, item['file_path'])}")
             run_in_background(
-                _verify_downloaded_media, item["file_path"], abort_event,
+                _verify_downloaded_media,
+                item["file_path"],
+                abort_event,
                 on_done=lambda result, iid=item_id, elapsed=duration: self._on_verified(
-                    iid, elapsed, result,
+                    iid,
+                    elapsed,
+                    result,
                 ),
                 on_error=lambda message, iid=item_id, elapsed=duration: self._on_verification_error(  # type: ignore[misc]
-                    iid, elapsed, message,
+                    iid,
+                    elapsed,
+                    message,
                 ),
                 # M27.4: run on the dedicated heavy pool so a burst of
                 # link checks can't delay verification past the point
@@ -235,14 +246,15 @@ class CompletionPipeline:
         if canceled and item.pop("_stall_kill_pending", False):
             success = False
             canceled = False
-            error_message = (
-                f"Download stalled for more than "
-                f"{int(self._m._current_stall_timeout())}s"
-            )
+            error_message = f"Download stalled for more than {int(self._m._current_stall_timeout())}s"
             stall_category = "stalled"
 
         self._complete_download(
-            item_id, success, error_message, canceled, duration,
+            item_id,
+            success,
+            error_message,
+            canceled,
+            duration,
             category_override=stall_category,
         )
 
@@ -306,25 +318,20 @@ class CompletionPipeline:
             return
 
         item["_verification_finished"] = True
-        item["verification_status"] = "passed" if result.get("ok") else (
-            "failed" if result.get("available") else "unavailable"
+        item["verification_status"] = (
+            "passed" if result.get("ok") else ("failed" if result.get("available") else "unavailable")
         )
         if result.get("sha256"):
             item["file_sha256"] = result["sha256"]
         if result.get("ok"):
-            self._m.log.emit(
-                f"Media verification passed: "
-                f"{_log_safe(item, item.get('file_path') or '')}"
-            )
+            self._m.log.emit(f"Media verification passed: {_log_safe(item, item.get('file_path') or '')}")
             self._complete_download(item_id, True, "", False, duration)
         elif result.get("available"):
             message = tr("Post-download media verification failed: {error}", "QueueManager").format(
                 error=result.get("error", tr("Unknown media decode error.", "QueueManager")),
             )
             self._m.log.emit(
-                f"{_log_safe(item, item.get('title') or '')}: {message}"
-                if item.get("private")
-                else message
+                f"{_log_safe(item, item.get('title') or '')}: {message}" if item.get("private") else message
             )
             # category_override="verification": the ffmpeg decode error
             # text underneath `message` routinely contains substrings
@@ -334,15 +341,18 @@ class CompletionPipeline:
             # _complete_download's docstring for why verification
             # failures must not auto-retry.
             self._complete_download(
-                item_id, False, message, False, duration,
+                item_id,
+                False,
+                message,
+                False,
+                duration,
                 category_override="verification",
             )
         else:
             message = result.get("error", tr("Media verification could not run.", "QueueManager"))
             item["verification_error"] = message
             self._m.log.emit(
-                f"Media verification unavailable for "
-                f"{_log_safe(item, item.get('file_path') or '')}: {message}"
+                f"Media verification unavailable for {_log_safe(item, item.get('file_path') or '')}: {message}"
             )
             self._m.notify.emit(
                 tr("Download Complete (not verified)", "QueueManager"),
@@ -363,6 +373,7 @@ class CompletionPipeline:
         """Scan the finished file in the background. True when a scan was started (completion resumes in
         _on_scanned); False when no scan applies and the caller should finish the download as usual."""
         from core.processing.scanner import find_scanner, scan_file, should_scan
+
         path = item.get("file_path")
         rules = dict(self._current_scan_rules())
         override = (item.get("options") or {}).get("_scan")
@@ -384,10 +395,13 @@ class CompletionPipeline:
         self._m.item_changed.emit(item_id)
         self._m.log.emit(f"Scanning with {scanner.label}: {_log_safe(item, path)}")
         run_in_background(
-            scan_file, path, abort_event,
+            scan_file,
+            path,
+            abort_event,
             on_done=lambda result, iid=item_id: self._on_scanned(iid, error_message, canceled, duration, result),
             on_error=lambda message, iid=item_id: self._on_scanned(  # type: ignore[misc]
-                iid, error_message, canceled, duration, {"status": "error", "scanner": scanner.label, "detail": message}),
+                iid, error_message, canceled, duration, {"status": "error", "scanner": scanner.label, "detail": message}
+            ),
             pool=heavy_pool,
             scheduler=self._m.scheduler,
         )
@@ -410,7 +424,8 @@ class CompletionPipeline:
         item["scanner"] = result.get("scanner", "")
         if status in ("infected", "removed"):
             message = tr("Virus scan ({scanner}): {detail}", "QueueManager").format(
-                scanner=result.get("scanner") or "scanner", detail=result.get("detail") or status)
+                scanner=result.get("scanner") or "scanner", detail=result.get("detail") or status
+            )
             path = item.get("file_path")
             if status == "infected" and self._current_scan_rules().get("delete") and path:
                 try:
@@ -420,12 +435,15 @@ class CompletionPipeline:
                 except OSError:
                     pass
             self._m.log.emit(f"{_log_safe(item, item.get('title', ''))}: {message}")
-            self._m.notify.emit(tr("Virus found", "QueueManager"), f"{item.get('title', '')[:45]}: {message[:140]}", True)
+            self._m.notify.emit(
+                tr("Virus found", "QueueManager"), f"{item.get('title', '')[:45]}: {message[:140]}", True
+            )
             self._complete_download(item_id, False, message, False, duration, category_override="virus")
             return
         if status == "error":
-            self._m.log.emit(f"Virus scan could not finish for {_log_safe(item, item.get('title', ''))}: "
-                          f"{result.get('detail', '')}")
+            self._m.log.emit(
+                f"Virus scan could not finish for {_log_safe(item, item.get('title', ''))}: {result.get('detail', '')}"
+            )
         self._complete_download(item_id, True, error_message, canceled, duration)
 
     def _current_verification_rules(self) -> dict:
@@ -437,13 +455,26 @@ class CompletionPipeline:
         return self._m.verification_rules
 
     def _on_verification_error(self, item_id: str, duration: float, message: str) -> None:
-        self._on_verified(item_id, duration, {
-            "available": False, "ok": False, "error": message,
-        })
+        self._on_verified(
+            item_id,
+            duration,
+            {
+                "available": False,
+                "ok": False,
+                "error": message,
+            },
+        )
 
-    def _complete_download(self, item_id: str, success: bool, error_message: str,
-                           canceled: bool, duration: float,
-                           *, category_override: str | None = None) -> None:
+    def _complete_download(
+        self,
+        item_id: str,
+        success: bool,
+        error_message: str,
+        canceled: bool,
+        duration: float,
+        *,
+        category_override: str | None = None,
+    ) -> None:
         """Finalize a download attempt.
 
         `category_override`, when set, replaces whatever categorize_error
@@ -463,7 +494,11 @@ class CompletionPipeline:
             self._m._try_start_next()
             return
 
-        if success and not item.get("_scan_done") and self._start_virus_scan(item_id, item, error_message, canceled, duration):
+        if (
+            success
+            and not item.get("_scan_done")
+            and self._start_virus_scan(item_id, item, error_message, canceled, duration)
+        ):
             return
 
         from core.base import update_stats
@@ -498,8 +533,7 @@ class CompletionPipeline:
                             "QueueManager",
                         ).format(wanted=requested_video, got=actual_video)
                         self._m.log.emit(
-                            f"Format fallback: {_log_safe(item, item['title'])} - "
-                            f"{item['format_warning']}"
+                            f"Format fallback: {_log_safe(item, item['title'])} - {item['format_warning']}"
                         )
                 self._m.item_changed.emit(item_id)
                 # Item 6: surface the actual downloaded format. yt-dlp's
@@ -518,35 +552,46 @@ class CompletionPipeline:
                 else:
                     self._m.log.emit(f"Finished: {_log_safe(item, item['title'])}")
                 if not item.get("private"):
-                    self._m.history_entry.emit({
-                        "title": item["title"], "website": item.get("website", "Unknown"),
-                        "size": format_size(item.get("file_size_bytes", 0)),
-                        "size_bytes": int(item.get("file_size_bytes") or 0),
-                        # Container/extension, not the yt-dlp format
-                        # string - see _container_label. The format
-                        # string made every download its own "Top
-                        # formats" bar in the stats dashboard.
-                        "format": _container_label(item), "status": "Completed",
-                        "folder": item.get("folder", ""), "file_path": item.get("file_path"),
-                        "url": item["url"], "video_id": item.get("video_id"),
-                        "file_sha256": item.get("file_sha256"),
-                        "verification_status": item.get("verification_status", "unavailable"),
-                        "scan_status": item.get("scan_status"),
-                        "scan_detail": item.get("scan_detail", ""),
-                        "verification_error": item.get("verification_error"),
-                        "download_settings": _scrub_download_settings(
-                            item.get("download_settings")
-                        ),
-                        "download_options": _history_safe_options(
-                            item.get("options", {}), item.get("title", ""), item_id,
-                        ),
-                        # Item 6: carry the format warning into history
-                        # so the entry can show a hint later.
-                        "format_warning": item.get("format_warning"),
-                    })
+                    self._m.history_entry.emit(
+                        {
+                            "title": item["title"],
+                            "website": item.get("website", "Unknown"),
+                            "size": format_size(item.get("file_size_bytes", 0)),
+                            "size_bytes": int(item.get("file_size_bytes") or 0),
+                            # Container/extension, not the yt-dlp format
+                            # string - see _container_label. The format
+                            # string made every download its own "Top
+                            # formats" bar in the stats dashboard.
+                            "format": _container_label(item),
+                            "status": "Completed",
+                            "folder": item.get("folder", ""),
+                            "file_path": item.get("file_path"),
+                            "url": item["url"],
+                            "video_id": item.get("video_id"),
+                            "file_sha256": item.get("file_sha256"),
+                            "verification_status": item.get("verification_status", "unavailable"),
+                            "scan_status": item.get("scan_status"),
+                            "scan_detail": item.get("scan_detail", ""),
+                            "verification_error": item.get("verification_error"),
+                            "download_settings": _scrub_download_settings(item.get("download_settings")),
+                            "download_options": _history_safe_options(
+                                item.get("options", {}),
+                                item.get("title", ""),
+                                item_id,
+                            ),
+                            # Item 6: carry the format warning into history
+                            # so the entry can show a hint later.
+                            "format_warning": item.get("format_warning"),
+                        }
+                    )
                     try:
-                        update_stats(True, item.get("file_size_bytes", 0), duration,
-                                     item.get("website", ""), item.get("format_info", ""))
+                        update_stats(
+                            True,
+                            item.get("file_size_bytes", 0),
+                            duration,
+                            item.get("website", ""),
+                            item.get("format_info", ""),
+                        )
                     except Exception as e:  # noqa: BLE001
                         # Belt-and-braces: update_stats already swallows
                         # its own internal failures, but a future change
@@ -582,7 +627,9 @@ class CompletionPipeline:
                         # Private items skip this branch entirely; the
                         # webhook's payload would leak the title.
                         self._m.webhook_event.emit(
-                            "per_download", item["title"], True,
+                            "per_download",
+                            item["title"],
+                            True,
                         )
             elif canceled:
                 is_paused_for_shutdown = self._m._shutting_down
@@ -595,27 +642,29 @@ class CompletionPipeline:
                 # shutdown-driven pause - that item is resumable and
                 # will get a real terminal history row on the next run.
                 if not is_paused_for_shutdown and not item.get("private"):
-                    self._m.history_entry.emit({
-                        "title": item["title"],
-                        "website": item.get("website", "Unknown"),
-                        "size": "Canceled",
-                        "format": _container_label(item),
-                        "status": "Canceled",
-                        "folder": item.get("folder", ""),
-                        "file_path": item.get("file_path"),
-                        "file_sha256": item.get("file_sha256"),
-                        "verification_status": item.get("verification_status"),
-                        "scan_status": item.get("scan_status"),
-                        "scan_detail": item.get("scan_detail", ""),
-                        "url": item["url"],
-                        "video_id": item.get("video_id"),
-                        "download_settings": _scrub_download_settings(
-                            item.get("download_settings")
-                        ),
-                        "download_options": _history_safe_options(
-                            item.get("options", {}), item.get("title", ""), item_id,
-                        ),
-                    })
+                    self._m.history_entry.emit(
+                        {
+                            "title": item["title"],
+                            "website": item.get("website", "Unknown"),
+                            "size": "Canceled",
+                            "format": _container_label(item),
+                            "status": "Canceled",
+                            "folder": item.get("folder", ""),
+                            "file_path": item.get("file_path"),
+                            "file_sha256": item.get("file_sha256"),
+                            "verification_status": item.get("verification_status"),
+                            "scan_status": item.get("scan_status"),
+                            "scan_detail": item.get("scan_detail", ""),
+                            "url": item["url"],
+                            "video_id": item.get("video_id"),
+                            "download_settings": _scrub_download_settings(item.get("download_settings")),
+                            "download_options": _history_safe_options(
+                                item.get("options", {}),
+                                item.get("title", ""),
+                                item_id,
+                            ),
+                        }
+                    )
             else:
                 error_info = categorize_error(error_message)
                 if category_override:
@@ -702,36 +751,45 @@ class CompletionPipeline:
                         )
                     else:
                         self._m.notify.emit(
-                            tr("Download Failed", "QueueManager"), item["title"][:80], False,
+                            tr("Download Failed", "QueueManager"),
+                            item["title"][:80],
+                            False,
                         )
                         # Phase 7 item 11: per-download failure webhook.
                         self._m.webhook_event.emit(
-                            "queue_failed", item["title"], False,
+                            "queue_failed",
+                            item["title"],
+                            False,
                         )
                     if not item.get("private"):
                         try:
                             update_stats(False, 0, duration, item.get("website", ""))
                         except Exception as e:  # noqa: BLE001
                             self._m.log.emit(f"Stats update failed: {e}")
-                        self._m.history_entry.emit({
-                            "title": item["title"], "website": item.get("website", "Unknown"),
-                            "size": "Failed", "format": _container_label(item),
-                            "status": "Failed", "error_category": error_info["category"],
-                            "folder": item.get("folder", ""),
-                            "file_path": item.get("file_path"),
-                            "file_sha256": item.get("file_sha256"),
-                            "verification_status": item.get("verification_status"),
-                            "scan_status": item.get("scan_status"),
-                            "scan_detail": item.get("scan_detail", ""),
-                            "url": item["url"],
-                            "video_id": item.get("video_id"),
-                            "download_settings": _scrub_download_settings(
-                                item.get("download_settings")
-                            ),
-                            "download_options": _history_safe_options(
-                                item.get("options", {}), item.get("title", ""), item_id,
-                            ),
-                        })
+                        self._m.history_entry.emit(
+                            {
+                                "title": item["title"],
+                                "website": item.get("website", "Unknown"),
+                                "size": "Failed",
+                                "format": _container_label(item),
+                                "status": "Failed",
+                                "error_category": error_info["category"],
+                                "folder": item.get("folder", ""),
+                                "file_path": item.get("file_path"),
+                                "file_sha256": item.get("file_sha256"),
+                                "verification_status": item.get("verification_status"),
+                                "scan_status": item.get("scan_status"),
+                                "scan_detail": item.get("scan_detail", ""),
+                                "url": item["url"],
+                                "video_id": item.get("video_id"),
+                                "download_settings": _scrub_download_settings(item.get("download_settings")),
+                                "download_options": _history_safe_options(
+                                    item.get("options", {}),
+                                    item.get("title", ""),
+                                    item_id,
+                                ),
+                            }
+                        )
 
             if item.get("group_id"):
                 self._m.group_changed.emit(item["group_id"])
@@ -763,7 +821,9 @@ class CompletionPipeline:
                 # notify_on_complete being enabled - the webhook has
                 # its own subscriber list.
                 self._m.webhook_event.emit(
-                    "queue_complete", "", True,
+                    "queue_complete",
+                    "",
+                    True,
                 )
         finally:
             # Safety net: whatever happens inside the block above - a
@@ -786,6 +846,7 @@ class CompletionPipeline:
         if provider is not None:
             try:
                 from core.processing.media import normalize_rules
+
                 rules = normalize_rules(provider())
             except Exception as e:  # noqa: BLE001
                 self._m.log.emit(f"Post-download rules provider failed: {e}")
@@ -794,8 +855,13 @@ class CompletionPipeline:
             self._maybe_run_post_download_command(item)
             return
         from core.processing.media import run_rules
+
         run_in_background(
-            run_rules, rules, file_path, item.get("website", ""), self._m._rules_abort,
+            run_rules,
+            rules,
+            file_path,
+            item.get("website", ""),
+            self._m._rules_abort,
             on_done=lambda result: self._on_post_rules_done(item_id, item, result),
             on_error=lambda message: self._on_post_rules_error(item, message),
             pool=heavy_pool,
@@ -847,11 +913,15 @@ class CompletionPipeline:
         title = item.get("title", "")
         self._m.log.emit(f"Running post-download command for {title!r}")
         from core.utils import run_post_download_command
+
         run_in_background(
-            run_post_download_command, command, file_path, 60.0,
+            run_post_download_command,
+            command,
+            file_path,
+            60.0,
             on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
             pool=heavy_pool,
-            scheduler=self._m.scheduler,                # the log line is written on the event thread, like the rest
+            scheduler=self._m.scheduler,  # the log line is written on the event thread, like the rest
         )
 
     def _on_post_download_command_done(self, title: str, result) -> None:

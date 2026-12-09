@@ -39,40 +39,35 @@ from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ff
 # that's how a user picking "H.264" on an H.264 source gets a
 # container-remux instead of a re-encode.
 _CODEC_FAMILIES: dict = {
-    "copy":   (None,       [], []),
-    "h264":   ("libx264",  ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"],
-               ["h264", "avc1"]),
-    "h265":   ("libx265",  ["hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox"],
-               ["hevc", "h265"]),
-    "vp9":    ("libvpx-vp9", [], ["vp9"]),
-    "av1":    ("libsvtav1", ["av1_nvenc", "av1_qsv"],
-               ["av1", "av01"]),
+    "copy": (None, [], []),
+    "h264": ("libx264", ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"], ["h264", "avc1"]),
+    "h265": ("libx265", ["hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox"], ["hevc", "h265"]),
+    "vp9": ("libvpx-vp9", [], ["vp9"]),
+    "av1": ("libsvtav1", ["av1_nvenc", "av1_qsv"], ["av1", "av01"]),
 }
 
 CODEC_DISPLAY = {
     "copy": "Copy (no re-encode)",
     "h264": "H.264 (AVC)",
     "h265": "H.265 (HEVC)",
-    "vp9":  "VP9",
-    "av1":  "AV1",
+    "vp9": "VP9",
+    "av1": "AV1",
 }
 
 # Software encoder -> available presets. Used to shape the encoder
 # arguments; not every encoder accepts every preset name.
 _ENCODER_PRESETS = {
-    "libx264":      ["ultrafast", "superfast", "veryfast", "faster", "fast",
-                     "medium", "slow", "slower", "veryslow"],
-    "libx265":      ["ultrafast", "superfast", "veryfast", "faster", "fast",
-                     "medium", "slow", "slower", "veryslow"],
-    "libvpx-vp9":   ["realtime", "good", "best"],
-    "libsvtav1":    ["0", "4", "6", "8", "10", "12"],
-    "h264_nvenc":   ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
-    "hevc_nvenc":   ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
-    "av1_nvenc":    ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
-    "h264_qsv":     ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
-    "hevc_qsv":     ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
-    "h264_amf":     ["speed", "balanced", "quality"],
-    "hevc_amf":     ["speed", "balanced", "quality"],
+    "libx264": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+    "libx265": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+    "libvpx-vp9": ["realtime", "good", "best"],
+    "libsvtav1": ["0", "4", "6", "8", "10", "12"],
+    "h264_nvenc": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+    "hevc_nvenc": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+    "av1_nvenc": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+    "h264_qsv": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+    "hevc_qsv": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+    "h264_amf": ["speed", "balanced", "quality"],
+    "hevc_amf": ["speed", "balanced", "quality"],
     "h264_videotoolbox": [],
     "hevc_videotoolbox": [],
 }
@@ -96,27 +91,40 @@ DEFAULT_PRESET_BY_ENCODER = {
 # corresponding fields, but they stay individually editable.
 COMPRESSION_PRESETS = {
     "Balanced (H.264, CRF 23)": {
-        "video_codec": "h264", "quality_mode": "crf", "crf": 23,
+        "video_codec": "h264",
+        "quality_mode": "crf",
+        "crf": 23,
         "encoder_preset": "medium",
     },
     "Small file (H.264, CRF 28)": {
-        "video_codec": "h264", "quality_mode": "crf", "crf": 28,
+        "video_codec": "h264",
+        "quality_mode": "crf",
+        "crf": 28,
         "encoder_preset": "slow",
     },
     "High quality (H.264, CRF 18)": {
-        "video_codec": "h264", "quality_mode": "crf", "crf": 18,
+        "video_codec": "h264",
+        "quality_mode": "crf",
+        "crf": 18,
         "encoder_preset": "slow",
     },
     "Most compatible (H.264 MP4)": {
-        "video_codec": "h264", "quality_mode": "crf", "crf": 20,
-        "encoder_preset": "medium", "force_yuv420p": True,
+        "video_codec": "h264",
+        "quality_mode": "crf",
+        "crf": 20,
+        "encoder_preset": "medium",
+        "force_yuv420p": True,
     },
     "Efficient (H.265, CRF 22)": {
-        "video_codec": "h265", "quality_mode": "crf", "crf": 22,
+        "video_codec": "h265",
+        "quality_mode": "crf",
+        "crf": 22,
         "encoder_preset": "slow",
     },
     "VP9 (web-friendly)": {
-        "video_codec": "vp9", "quality_mode": "crf", "crf": 32,
+        "video_codec": "vp9",
+        "quality_mode": "crf",
+        "crf": 32,
         "encoder_preset": "good",
     },
 }
@@ -131,6 +139,7 @@ INTERPOLATE_TARGETS = [30, 60, 90, 120]
 # ---------------------------------------------------------------------------
 # Options dataclass
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class VideoProcessingOptions:
@@ -180,7 +189,7 @@ class VideoProcessingOptions:
     target_fps: float | None = None
 
     # Item 34: geometry.
-    rotate: int = 0                       # 0, 90, 180, 270
+    rotate: int = 0  # 0, 90, 180, 270
     flip_horizontal: bool = False
     flip_vertical: bool = False
     crop_width: int | None = None
@@ -189,17 +198,17 @@ class VideoProcessingOptions:
     crop_y: int = 0
 
     # Item 35: split output.
-    split_mode: str = "none"              # "none" | "time" | "size"
+    split_mode: str = "none"  # "none" | "time" | "size"
     split_seconds: int | None = None
     split_size_mb: int | None = None
 
     # Item 36: HDR→SDR tone-mapping.
     tonemap_hdr: bool = False
-    tonemap_method: str = "zscale"        # "zscale" | "libplacebo"
+    tonemap_method: str = "zscale"  # "zscale" | "libplacebo"
 
     # Item 37: deinterlace.
     deinterlace: bool = False
-    deinterlace_filter: str = "yadif"     # "yadif" | "bwdif"
+    deinterlace_filter: str = "yadif"  # "yadif" | "bwdif"
 
     # Item 41: frame interpolation. Overrides `target_fps`.
     interpolate_to_fps: float | None = None
@@ -220,6 +229,7 @@ class VideoProcessingOptions:
 # ---------------------------------------------------------------------------
 # Probe
 # ---------------------------------------------------------------------------
+
 
 def probe_video_info(path: str, timeout: float = 30.0) -> dict:
     """Probe a video file for the fields the pipeline needs.
@@ -246,11 +256,20 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
     try:
         result = subprocess.run(
             [
-                exe, "-v", "error", "-show_streams", "-show_format",
-                "-of", "json", path,
+                exe,
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                path,
             ],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
             **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -288,24 +307,12 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
         info["height"] = video_stream.get("height")
         info["vcodec"] = (video_stream.get("codec_name") or "").lower() or None
         info["pix_fmt"] = video_stream.get("pix_fmt")
-        info["color_transfer"] = (
-            (video_stream.get("color_transfer") or "").lower() or None
-        )
-        info["field_order"] = (
-            (video_stream.get("field_order") or "").lower() or None
-        )
-        fps_str = (
-            video_stream.get("avg_frame_rate")
-            or video_stream.get("r_frame_rate")
-            or ""
-        )
+        info["color_transfer"] = (video_stream.get("color_transfer") or "").lower() or None
+        info["field_order"] = (video_stream.get("field_order") or "").lower() or None
+        fps_str = video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or ""
         try:
             num, _, den = fps_str.partition("/")
-            info["fps"] = (
-                float(num) / float(den)
-                if den and float(den) > 0
-                else (float(num) if num else None)
-            )
+            info["fps"] = float(num) / float(den) if den and float(den) > 0 else (float(num) if num else None)
         except (ValueError, ZeroDivisionError):
             info["fps"] = None
         if info["fps"] is not None and (not math.isfinite(info["fps"]) or info["fps"] <= 0):
@@ -317,9 +324,7 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
 
     info["has_audio"] = audio_stream is not None
     try:
-        info["audio_bitrate_kbps"] = (
-            int(int((audio_stream or {}).get("bit_rate") or 0) / 1000) or None
-        )
+        info["audio_bitrate_kbps"] = int(int((audio_stream or {}).get("bit_rate") or 0) / 1000) or None
     except (TypeError, ValueError):
         info["audio_bitrate_kbps"] = None
     return info
@@ -330,11 +335,18 @@ def probe_video_info(path: str, timeout: float = 30.0) -> dict:
 # ---------------------------------------------------------------------------
 
 _HW_ENCODER_NAMES = (
-    "h264_nvenc", "hevc_nvenc", "av1_nvenc",
-    "h264_qsv", "hevc_qsv", "av1_qsv",
-    "h264_amf", "hevc_amf",
-    "h264_videotoolbox", "hevc_videotoolbox",
-    "h264_vaapi", "hevc_vaapi",
+    "h264_nvenc",
+    "hevc_nvenc",
+    "av1_nvenc",
+    "h264_qsv",
+    "hevc_qsv",
+    "av1_qsv",
+    "h264_amf",
+    "hevc_amf",
+    "h264_videotoolbox",
+    "hevc_videotoolbox",
+    "h264_vaapi",
+    "hevc_vaapi",
 )
 
 
@@ -357,8 +369,11 @@ def detect_hardware_encoders() -> dict:
     try:
         result = subprocess.run(
             [ffmpeg, "-hide_banner", "-encoders"],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=10,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
             **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -400,11 +415,29 @@ def _verify_hw_encoder(ffmpeg: str, encoder: str) -> bool:
         return _HW_VERIFIED_CACHE[encoder]
     try:
         result = subprocess.run(
-            [ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-             "-f", "lavfi", "-i", "color=c=black:s=32x32:d=0.04",
-             "-frames:v", "1", "-c:v", encoder, "-f", "null", "-"],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=5,
+            [
+                ffmpeg,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=32x32:d=0.04",
+                "-frames:v",
+                "1",
+                "-c:v",
+                encoder,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
             **_subprocess_creation_flags(),
         )
         ok = result.returncode == 0
@@ -426,8 +459,8 @@ def reset_hardware_encoder_cache() -> None:
 # Filter chain builder
 # ---------------------------------------------------------------------------
 
-def build_video_filter_chain(options: VideoProcessingOptions,
-                              source_info: dict | None = None) -> str:
+
+def build_video_filter_chain(options: VideoProcessingOptions, source_info: dict | None = None) -> str:
     """Return the -vf filter-chain string, or "" if no filters apply.
 
     The chain is built in the fixed order documented at the top of the
@@ -476,13 +509,9 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     # the options ask for it. `run_video_processing` always probes,
     # so the production path never sees the empty case.
     _HDR_TRANSFERS = ("smpte2084", "arib-std-b67", "smpte428")
-    _source_transfer = (
-        (source_info.get("color_transfer") or "").lower()
-    )
+    _source_transfer = (source_info.get("color_transfer") or "").lower()
     _probed = bool(source_info)
-    _should_tonemap = options.tonemap_hdr and (
-        not _probed or _source_transfer in _HDR_TRANSFERS
-    )
+    _should_tonemap = options.tonemap_hdr and (not _probed or _source_transfer in _HDR_TRANSFERS)
     if _should_tonemap:
         method = options.tonemap_method or "zscale"
         if method == "libplacebo":
@@ -491,10 +520,7 @@ def build_video_filter_chain(options: VideoProcessingOptions,
             # runner surfaces the error. That's preferable to silently
             # falling back to zscale, which produces visibly different
             # output.
-            filters.append(
-                "libplacebo=tonemapping=bt.2390:colorspace=bt709"
-                ":color_primaries=bt709:color_trc=bt709"
-            )
+            filters.append("libplacebo=tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
         else:
             # zscale route: two zscale passes with a tonemap in
             # between. The linear intermediate (format=gbrpf32le) is
@@ -512,22 +538,20 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     if options.crop_width and options.crop_height:
         x = max(0, options.crop_x)
         y = max(0, options.crop_y)
-        filters.append(
-            f"crop={int(options.crop_width)}:{int(options.crop_height)}:{x}:{y}"
-        )
+        filters.append(f"crop={int(options.crop_width)}:{int(options.crop_height)}:{x}:{y}")
 
     # -- 4. Rotate (item 34). transpose changes the effective
     # dimensions, so it must precede scale - otherwise a "1920x1080
     # target" on a rotated 90-degree source would produce a 1920x1080
     # portrait video (wrong) instead of a 1080x1920 one (right).
     if options.rotate == 90:
-        filters.append("transpose=1")   # 90° clockwise
+        filters.append("transpose=1")  # 90° clockwise
     elif options.rotate == 180:
         # Double transpose is semantically cleaner than a dedicated
         # 180-degree filter (ffmpeg has none) and identical in output.
         filters.append("transpose=1,transpose=1")
     elif options.rotate == 270:
-        filters.append("transpose=2")   # 90° counter-clockwise
+        filters.append("transpose=2")  # 90° counter-clockwise
 
     # -- 5. Flip (item 34). Order-agnostic with respect to scale, but
     # placed here for consistency with the rotate step above.
@@ -564,10 +588,7 @@ def build_video_filter_chain(options: VideoProcessingOptions,
     # set. minterpolate runs at 10-100x realtime; the dialog warns
     # about this when the user enables it.
     if options.interpolate_to_fps and options.interpolate_to_fps > 0:
-        filters.append(
-            f"minterpolate=fps={float(options.interpolate_to_fps)}"
-            ":mi_mode=mci:mc_mode=aobmc:vsbmc=1"
-        )
+        filters.append(f"minterpolate=fps={float(options.interpolate_to_fps)}:mi_mode=mci:mc_mode=aobmc:vsbmc=1")
     # -- 8. fps (item 32). Skipped when interpolate_to_fps is set -
     # the interpolator already produces the target fps.
     elif options.target_fps and options.target_fps > 0:
@@ -580,8 +601,8 @@ def build_video_filter_chain(options: VideoProcessingOptions,
 # Stream copy eligibility (item 40)
 # ---------------------------------------------------------------------------
 
-def can_stream_copy(options: VideoProcessingOptions,
-                     source_info: dict) -> bool:
+
+def can_stream_copy(options: VideoProcessingOptions, source_info: dict) -> bool:
     """Return True when the pipeline can copy the video stream instead
     of re-encoding it.
 
@@ -631,9 +652,7 @@ def can_stream_copy(options: VideoProcessingOptions,
     # already-h264/yuv420p source does perfectly. The CRF 20 in the
     # preset is nominal, not a request to re-encode to CRF 20.
     if options.crf is not None and options.crf != 23:
-        compatibility_only = (
-            options.force_yuv420p and source_pix_fmt == "yuv420p"
-        )
+        compatibility_only = options.force_yuv420p and source_pix_fmt == "yuv420p"
         if not compatibility_only:
             return False
     return True
@@ -643,8 +662,8 @@ def can_stream_copy(options: VideoProcessingOptions,
 # Estimated output size (item 38)
 # ---------------------------------------------------------------------------
 
-def estimate_output_size_mb(options: VideoProcessingOptions,
-                             source_info: dict) -> float | None:
+
+def estimate_output_size_mb(options: VideoProcessingOptions, source_info: dict) -> float | None:
     """Rough output-size estimate in MB, or None when it can't be
     computed. The dialog displays this as a hint; it's not authoritative.
     """
@@ -672,13 +691,13 @@ def estimate_output_size_mb(options: VideoProcessingOptions,
 # Encoder argument builder
 # ---------------------------------------------------------------------------
 
+
 def _crf_value(options) -> int:
     """CRF to use; 0 is a valid (lossless) value, so only None means default."""
     return 23 if options.crf is None else int(options.crf)
 
 
-def _encoder_fallback_notes(options: VideoProcessingOptions,
-                              source_info: dict | None) -> list[str]:
+def _encoder_fallback_notes(options: VideoProcessingOptions, source_info: dict | None) -> list[str]:
     """V1: human-readable notes for any silent encoder substitution
     the pipeline is about to make.
 
@@ -689,15 +708,11 @@ def _encoder_fallback_notes(options: VideoProcessingOptions,
     notes: list[str] = []
     if options.video_codec == "copy" and source_info:
         if build_video_filter_chain(options, source_info):
-            notes.append(
-                "Codec 'Copy' can't be used with the selected filters; "
-                "falling back to H.264."
-            )
+            notes.append("Codec 'Copy' can't be used with the selected filters; falling back to H.264.")
     return notes
 
 
-def _pick_encoder(options: VideoProcessingOptions,
-                   source_info: dict | None = None) -> tuple[str, bool]:
+def _pick_encoder(options: VideoProcessingOptions, source_info: dict | None = None) -> tuple[str, bool]:
     """Resolve the actual ffmpeg encoder name and whether it's hardware.
 
     Returns (encoder_name, is_hardware). encoder_name may be "copy"
@@ -746,9 +761,7 @@ def _pick_encoder(options: VideoProcessingOptions,
     return sw_encoder, False
 
 
-def build_encoder_args(options: VideoProcessingOptions,
-                        source_info: dict,
-                        pass_num: int = 0) -> list[str]:
+def build_encoder_args(options: VideoProcessingOptions, source_info: dict, pass_num: int = 0) -> list[str]:
     """Build the -c:v ... -preset ... -crf ... block for the encoder.
 
     `pass_num` is 0 for single-pass, 1 for pass 1 of two-pass, 2 for
@@ -818,11 +831,16 @@ def build_encoder_args(options: VideoProcessingOptions,
             args.extend(["-global_quality", str(_crf_value(options))])
     elif encoder.endswith("_amf"):
         # AMF uses -rc cqp with separate I/P quality values.
-        args.extend([
-            "-rc", "cqp",
-            "-qp_i", str(_crf_value(options)),
-            "-qp_p", str(_crf_value(options)),
-        ])
+        args.extend(
+            [
+                "-rc",
+                "cqp",
+                "-qp_i",
+                str(_crf_value(options)),
+                "-qp_p",
+                str(_crf_value(options)),
+            ]
+        )
     elif encoder.endswith("_videotoolbox"):
         # VideoToolbox uses a 1-100 quality scale where higher is
         # better; map CRF 23 → quality 65.
@@ -850,9 +868,7 @@ def build_encoder_args(options: VideoProcessingOptions,
             audio_kbps = 0
             if source_info.get("has_audio"):
                 audio_kbps = source_info.get("audio_bitrate_kbps") or 128
-            kbps = int(
-                (options.target_size_mb * 8 * 1024 * 1024 * 0.98) / duration / 1000
-            ) - audio_kbps
+            kbps = int((options.target_size_mb * 8 * 1024 * 1024 * 0.98) / duration / 1000) - audio_kbps
             kbps = max(50, kbps)
             # V1 fix: the previous code deleted "-crf" from args here,
             # which then made the cleanup loop below (which strips
@@ -886,11 +902,15 @@ def build_encoder_args(options: VideoProcessingOptions,
 # Full argv builder
 # ---------------------------------------------------------------------------
 
-def build_video_ffmpeg_args(options: VideoProcessingOptions,
-                       input_path: str, output_path: str,
-                       source_info: dict,
-                       pass_num: int = 0,
-                       passlog_prefix: str | None = None) -> list[str]:
+
+def build_video_ffmpeg_args(
+    options: VideoProcessingOptions,
+    input_path: str,
+    output_path: str,
+    source_info: dict,
+    pass_num: int = 0,
+    passlog_prefix: str | None = None,
+) -> list[str]:
     """Build the full ffmpeg argv for a single processing run.
 
     `pass_num` is 0 (single-pass), 1 (pass 1), or 2 (pass 2).
@@ -903,8 +923,15 @@ def build_video_ffmpeg_args(options: VideoProcessingOptions,
     """
     ffmpeg = find_ffmpeg() or "ffmpeg"
     args: list[str] = [
-        ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats",
-        "-progress", "pipe:1", "-i", str(input_path),
+        ffmpeg,
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-i",
+        str(input_path),
     ]
 
     chain = build_video_filter_chain(options, source_info)
@@ -916,9 +943,7 @@ def build_video_ffmpeg_args(options: VideoProcessingOptions,
     if can_stream_copy(options, source_info):
         args.extend(["-c:v", "copy"])
     else:
-        args.extend(
-            build_encoder_args(options, source_info, pass_num=pass_num)
-        )
+        args.extend(build_encoder_args(options, source_info, pass_num=pass_num))
 
     # Two-pass: passlogfile for pass 1 and 2. Pass 1 discards output
     # via -f null. Pass 2 needs the real output format inferred from
@@ -973,8 +998,7 @@ def _null_device() -> str:
     return "NUL" if os.name == "nt" else "/dev/null"
 
 
-def size_split_seconds(options: VideoProcessingOptions,
-                       source_info: dict | None) -> int | None:
+def size_split_seconds(options: VideoProcessingOptions, source_info: dict | None) -> int | None:
     """Piece length (seconds) that keeps each split piece under
     `split_size_mb`, or None when the duration is unknown.
 
@@ -1003,7 +1027,7 @@ def discover_segments(pattern_path, started_at: float) -> list[str]:
     found = []
     for path in sorted(pattern.parent.glob(wildcard)):
         try:
-            if path.stat().st_mtime >= started_at - 2.0:    # 2 s: coarse filesystem clocks
+            if path.stat().st_mtime >= started_at - 2.0:  # 2 s: coarse filesystem clocks
                 found.append(str(path))
         except OSError:
             continue
@@ -1029,11 +1053,14 @@ def build_segment_pattern(output_path: str) -> str:
 # Runner
 # ---------------------------------------------------------------------------
 
-def run_video_processing(options: VideoProcessingOptions,
-                          input_path: str, output_path: str,
-                          abort_event: threading.Event | None = None,
-                          on_progress: Callable[[float], None] | None = None,
-                          ) -> dict:
+
+def run_video_processing(
+    options: VideoProcessingOptions,
+    input_path: str,
+    output_path: str,
+    abort_event: threading.Event | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> dict:
     """Execute the full video-processing pipeline.
 
     Steps:
@@ -1067,9 +1094,12 @@ def run_video_processing(options: VideoProcessingOptions,
     output_p = Path(output_path)
     if not input_p.is_file():
         return {
-            "ok": False, "aborted": False,
+            "ok": False,
+            "aborted": False,
             "error": "Input file not found",
-            "output_path": str(output_p), "outputs": [], "notes": notes,
+            "output_path": str(output_p),
+            "outputs": [],
+            "notes": notes,
         }
 
     source_info = probe_video_info(str(input_p))
@@ -1086,14 +1116,10 @@ def run_video_processing(options: VideoProcessingOptions,
     # would be misleading. Only log the skip when the probe
     # positively said "not HDR".
     if working.tonemap_hdr and source_info:
-        _src_transfer = (
-            (source_info.get("color_transfer") or "").lower()
-        )
+        _src_transfer = (source_info.get("color_transfer") or "").lower()
         if _src_transfer not in ("smpte2084", "arib-std-b67", "smpte428"):
             notes.append(
-                "Source has no HDR colour metadata "
-                f"(color_transfer: {_src_transfer or 'untagged'}); "
-                "tonemap skipped."
+                f"Source has no HDR colour metadata (color_transfer: {_src_transfer or 'untagged'}); tonemap skipped."
             )
     # V2: the WebM container can only hold VP8 / VP9 / AV1 video
     # (and Opus / Vorbis audio). Encoding H.264 or H.265 into a .webm
@@ -1102,10 +1128,7 @@ def run_video_processing(options: VideoProcessingOptions,
     # H.264 on a .webm source hits this on every run. Switch the
     # output to .mkv (universal container, holds the chosen codec
     # verbatim) and note it — the source file is left untouched.
-    if (
-        output_p.suffix.lower() == ".webm"
-        and working.video_codec in ("h264", "h265")
-    ):
+    if output_p.suffix.lower() == ".webm" and working.video_codec in ("h264", "h265"):
         new_output = output_p.with_suffix(".mkv")
         # BUG-47: the caller picked a free .webm name, not a free .mkv
         # one; ffmpeg runs with -y, so an existing file would be replaced.
@@ -1113,25 +1136,17 @@ def run_video_processing(options: VideoProcessingOptions,
         while new_output.exists() and new_output.resolve() != input_p.resolve():
             new_output = output_p.with_name(f"{output_p.stem} ({_counter}).mkv")
             _counter += 1
-        notes.append(
-            f"WebM can't hold {working.video_codec.upper()}; "
-            f"writing to {new_output.name} instead."
-        )
+        notes.append(f"WebM can't hold {working.video_codec.upper()}; writing to {new_output.name} instead.")
         output_p = new_output
 
     # In-place detection + temp path. In split mode, "in place" is
     # meaningless (the pattern produces new files); skip the check.
-    overwrite_in_place = (
-        working.split_mode == "none"
-        and input_p.resolve() == output_p.resolve()
-    )
+    overwrite_in_place = working.split_mode == "none" and input_p.resolve() == output_p.resolve()
     actual_output = output_p
     temp_output: Path | None = None
     if overwrite_in_place:
         # C01: an unguessable name, so nobody can pre-place a symlink there.
-        temp_output = output_p.with_name(
-            output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix
-        )
+        temp_output = output_p.with_name(output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix)
         actual_output = temp_output
 
     # Split mode replaces the destination with a pattern.
@@ -1158,12 +1173,19 @@ def run_video_processing(options: VideoProcessingOptions,
 
             # Pass 1 (analysis).
             args1 = build_video_ffmpeg_args(
-                working, str(input_p), str(actual_output),
-                source_info, pass_num=1, passlog_prefix=passlog_prefix,
+                working,
+                str(input_p),
+                str(actual_output),
+                source_info,
+                pass_num=1,
+                passlog_prefix=passlog_prefix,
             )
             result1 = _run_ffmpeg_subprocess(
-                args1, abort_event=abort_event, timeout=7200.0,
-                duration=None, on_progress=None,  # no progress on analysis pass
+                args1,
+                abort_event=abort_event,
+                timeout=7200.0,
+                duration=None,
+                on_progress=None,  # no progress on analysis pass
             )
             if result1.get("aborted"):
                 return _aborted_result(output_p, notes)
@@ -1176,8 +1198,11 @@ def run_video_processing(options: VideoProcessingOptions,
 
         # Pass 2 (or single-pass).
         args = build_video_ffmpeg_args(
-            working, str(input_p), str(actual_output),
-            source_info, pass_num=2 if two_pass else 0,
+            working,
+            str(input_p),
+            str(actual_output),
+            source_info,
+            pass_num=2 if two_pass else 0,
             passlog_prefix=passlog_prefix,
         )
         # Split mode is indeterminate: each segment's ffmpeg progress
@@ -1186,7 +1211,9 @@ def run_video_processing(options: VideoProcessingOptions,
         # bar instead.
         progress_cb = None if working.split_mode != "none" else on_progress
         result = _run_ffmpeg_subprocess(
-            args, abort_event=abort_event, duration=duration,
+            args,
+            abort_event=abort_event,
+            duration=duration,
             on_progress=progress_cb,
         )
         if result.get("aborted"):
@@ -1214,7 +1241,9 @@ def run_video_processing(options: VideoProcessingOptions,
                 except OSError:
                     pass
                 return _failed_result(
-                    output_p, f"Could not finalize output: {e}", notes,
+                    output_p,
+                    f"Could not finalize output: {e}",
+                    notes,
                 )
 
         # Discover produced files (split mode: glob the pattern).
@@ -1223,7 +1252,9 @@ def run_video_processing(options: VideoProcessingOptions,
             outputs = discover_segments(actual_output, run_started)
 
         return {
-            "ok": True, "aborted": False, "error": "",
+            "ok": True,
+            "aborted": False,
+            "error": "",
             "output_path": str(output_p),
             "outputs": outputs,
             "notes": notes,
@@ -1238,16 +1269,21 @@ def run_video_processing(options: VideoProcessingOptions,
 
 def _aborted_result(output_path: Path, notes: list[str] | None = None) -> dict:
     return {
-        "ok": False, "aborted": True, "error": "Canceled",
-        "output_path": str(output_path), "outputs": [],
+        "ok": False,
+        "aborted": True,
+        "error": "Canceled",
+        "output_path": str(output_path),
+        "outputs": [],
         "notes": list(notes or []),
     }
 
 
-def _failed_result(output_path: Path, message: str,
-                    notes: list[str] | None = None) -> dict:
+def _failed_result(output_path: Path, message: str, notes: list[str] | None = None) -> dict:
     return {
-        "ok": False, "aborted": False, "error": message,
-        "output_path": str(output_path), "outputs": [],
+        "ok": False,
+        "aborted": False,
+        "error": message,
+        "output_path": str(output_path),
+        "outputs": [],
         "notes": list(notes or []),
     }

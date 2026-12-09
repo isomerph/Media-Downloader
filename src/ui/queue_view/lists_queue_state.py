@@ -79,36 +79,38 @@ class QueueStateMixin:
                 kept_active += 1
                 continue
             import copy
+
             removable_ids.append(item_id)
             if item["status"] == "Done":
                 # Undo would queue a finished file again and download it twice.
                 continue
-            records.append({
-                "url": item["url"], "options": copy.deepcopy(item["options"]),
-                "title": item["title"], "folder": item.get("folder"),
-                "group_id": item.get("group_id"),
-                "group_title": item.get("group_title") or "",
-                "website": item.get("website"),
-                "reserved_folder": item.get("reserved_folder"),
-                "reserved_title": item.get("reserved_title"),
-                "priority": item.get("priority", "Normal"),
-                "retry_count": item.get("retry_count", 0),
-                # M25.2: fields that were silently dropped before.
-                # Private items came back public (defeating private
-                # mode); a video-only row lost its duplicate-detection
-                # id; a playlist child re-created its group under the
-                # default name "Playlist".
-                "video_id": item.get("video_id"),
-                "download_settings": copy.deepcopy(item.get("download_settings") or {}),
-                "retry_policy": copy.deepcopy(item.get("retry_policy") or {}),
-                "private": bool(item.get("private", False)),
-            })
+            records.append(
+                {
+                    "url": item["url"],
+                    "options": copy.deepcopy(item["options"]),
+                    "title": item["title"],
+                    "folder": item.get("folder"),
+                    "group_id": item.get("group_id"),
+                    "group_title": item.get("group_title") or "",
+                    "website": item.get("website"),
+                    "reserved_folder": item.get("reserved_folder"),
+                    "reserved_title": item.get("reserved_title"),
+                    "priority": item.get("priority", "Normal"),
+                    "retry_count": item.get("retry_count", 0),
+                    # M25.2: fields that were silently dropped before.
+                    # Private items came back public (defeating private
+                    # mode); a video-only row lost its duplicate-detection
+                    # id; a playlist child re-created its group under the
+                    # default name "Playlist".
+                    "video_id": item.get("video_id"),
+                    "download_settings": copy.deepcopy(item.get("download_settings") or {}),
+                    "retry_policy": copy.deepcopy(item.get("retry_policy") or {}),
+                    "private": bool(item.get("private", False)),
+                }
+            )
         if kept_active:
             # N8: a running download is never cancelled by Remove; say so.
-            self.manager.log.emit(
-                f"Kept {kept_active} download(s) in progress - cancel "
-                "them first to remove them."
-            )
+            self.manager.log.emit(f"Kept {kept_active} download(s) in progress - cancel them first to remove them.")
         if not removable_ids:
             return
         # N8: remove only what was recorded for Undo. Looping over every
@@ -141,10 +143,16 @@ class QueueStateMixin:
             # because the group was torn down when it was removed and
             # recreated as "Playlist" by the next enqueue.
             self.manager.enqueue(
-                rec["url"], rec["options"], rec["title"], rec.get("folder"),
-                group_id=rec.get("group_id"), website=rec.get("website"),
-                reserved_folder=rec.get("reserved_folder"), reserved_title=rec.get("reserved_title"),
-                priority=rec.get("priority"), retry_count=rec.get("retry_count", 0),
+                rec["url"],
+                rec["options"],
+                rec["title"],
+                rec.get("folder"),
+                group_id=rec.get("group_id"),
+                website=rec.get("website"),
+                reserved_folder=rec.get("reserved_folder"),
+                reserved_title=rec.get("reserved_title"),
+                priority=rec.get("priority"),
+                retry_count=rec.get("retry_count", 0),
                 group_title=rec.get("group_title") or None,
                 private=rec.get("private", False),
                 video_id=rec.get("video_id"),
@@ -210,9 +218,7 @@ class QueueStateMixin:
             for child_id in group.get("child_ids", []):
                 child_item = self.manager.get_item(child_id)
                 if child_item:
-                    child_haystack = (
-                        f"{child_item.get('title', '')} {child_item.get('url', '')}".lower()
-                    )
+                    child_haystack = f"{child_item.get('title', '')} {child_item.get('url', '')}".lower()
                     if query in child_haystack:
                         row.setHidden(False)
                         return
@@ -231,7 +237,7 @@ class QueueStateMixin:
         if item is None:
             card.setVisible(False)
             return
-        haystack = f"{item.get('title','')} {item.get('url','')}".lower()
+        haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
         matched = query in haystack
         if not matched and item.get("group_id"):
             group = self.manager.get_group(item["group_id"])
@@ -246,21 +252,19 @@ class QueueStateMixin:
         group = self.manager.get_group(group_id)
         if header is None or group is None:
             return
-        children_visible = any(
-            not self._cards[c].isHidden()
-            for c in group.get("child_ids", []) if c in self._cards
-        )
+        children_visible = any(not self._cards[c].isHidden() for c in group.get("child_ids", []) if c in self._cards)
         title_matches = bool(query) and query in group.get("title", "").lower()
         header.setVisible(children_visible or title_matches)
 
     def _edit_queues(self) -> None:
         from ui.dialogs.dialogs import QueuesDialog
+
         dialog = QueuesDialog(self.manager.queue_settings, self.manager.queue_names(), self)
         if dialog.exec() == QDialog.Accepted:
             self.manager.set_queue_settings(dialog.settings())
 
     def _add_queue_menu(self, menu, item_id: str, item: dict) -> None:
-        """"Move to queue" submenu for a waiting or paused item."""
+        """ "Move to queue" submenu for a waiting or paused item."""
         queue_menu = menu.addMenu(tr("Move to queue", "QueueWidget"))
         current = item.get("queue", "Default")
         for name in self.manager.queue_names():
@@ -297,14 +301,12 @@ class QueueStateMixin:
         ids = []
         for row in self.tree.selectedItems():
             key = self._row_key_for(row)
-            if (key is not None and key in self.manager.queue_items
-                    and self.manager.get_group(key) is None):
+            if key is not None and key in self.manager.queue_items and self.manager.get_group(key) is None:
                 ids.append(key)
         return ids
 
     def _bulk_buckets(self, ids: list[str]) -> dict[str, list[str]]:
-        buckets = {"queued": [], "active": [], "paused": [], "failed": [],
-                   "done": [], "canceled": []}
+        buckets = {"queued": [], "active": [], "paused": [], "failed": [], "done": [], "canceled": []}
         for item_id in ids:
             item = self.manager.get_item(item_id)
             if not item:
@@ -327,14 +329,10 @@ class QueueStateMixin:
     def _show_bulk_menu(self, ids: list[str], global_pos: QPoint) -> None:
         b = self._bulk_buckets(ids)
         menu = QMenu(self)
-        menu.addAction(
-            tr("{n} items selected", "QueueWidget").format(n=len(ids))
-        ).setEnabled(False)
+        menu.addAction(tr("{n} items selected", "QueueWidget").format(n=len(ids))).setEnabled(False)
         menu.addSeparator()
         if b["queued"]:
-            prio = menu.addMenu(
-                tr("Set priority ({n} queued)", "QueueWidget").format(n=len(b["queued"]))
-            )
+            prio = menu.addMenu(tr("Set priority ({n} queued)", "QueueWidget").format(n=len(b["queued"])))
             for level in PRIORITY_LEVELS:
                 prio.addAction(
                     _priority_display(level),
@@ -365,10 +363,13 @@ class QueueStateMixin:
         menu.addSeparator()
         menu.addAction(
             tr("Copy {n} URLs", "QueueWidget").format(n=len(ids)),
-            lambda: self._copy_to_clipboard("\n".join(
-                (self.manager.get_item(i) or {}).get("url", "") for i in ids
-                if (self.manager.get_item(i) or {}).get("url")
-            )),
+            lambda: self._copy_to_clipboard(
+                "\n".join(
+                    (self.manager.get_item(i) or {}).get("url", "")
+                    for i in ids
+                    if (self.manager.get_item(i) or {}).get("url")
+                )
+            ),
         )
         menu.addAction(
             tr("Remove {n}", "QueueWidget").format(n=len(ids)),
@@ -396,8 +397,10 @@ class QueueStateMixin:
             menu.addAction(tr("Properties...", "QueueWidget"), lambda: self._edit_properties(item_id))
             menu.addSeparator()
         if status == "Queued":
-            menu.addAction(tr("Remove from Queue", "QueueWidget"),
-                           lambda: self._remove_items_with_undo([item_id], tr("Removed", "QueueWidget")))
+            menu.addAction(
+                tr("Remove from Queue", "QueueWidget"),
+                lambda: self._remove_items_with_undo([item_id], tr("Removed", "QueueWidget")),
+            )
             menu.addSeparator()
             menu.addAction(tr("Move Up", "QueueWidget"), lambda: self.manager.move_item(item_id, "up"))
             menu.addAction(tr("Move Down", "QueueWidget"), lambda: self.manager.move_item(item_id, "down"))
@@ -425,9 +428,7 @@ class QueueStateMixin:
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
         elif status in ("Failed", "Canceled"):
             if status == "Failed":
-                fixes = fix_actions_for(
-                    categorize_error(item.get("error") or "")["category"]
-                )
+                fixes = fix_actions_for(categorize_error(item.get("error") or "")["category"])
                 for action_id, label in fixes:
                     menu.addAction(
                         tr(label, "QueueWidget"),
@@ -481,11 +482,9 @@ class QueueStateMixin:
             if item.get("folder"):
                 menu.addAction(tr("Open Containing Folder", "QueueWidget"), lambda: open_folder(item["folder"]))
             if item.get("file_path"):
-                menu.addAction(tr("Copy File Path", "QueueWidget"),
-                               lambda: self._copy_to_clipboard(item["file_path"]))
+                menu.addAction(tr("Copy File Path", "QueueWidget"), lambda: self._copy_to_clipboard(item["file_path"]))
             if item.get("url"):
-                menu.addAction(tr("Copy URL", "QueueWidget"),
-                               lambda: self._copy_to_clipboard(item["url"]))
+                menu.addAction(tr("Copy URL", "QueueWidget"), lambda: self._copy_to_clipboard(item["url"]))
             menu.addSeparator()
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
 
@@ -500,14 +499,19 @@ class QueueStateMixin:
             return
 
         menu = QMenu(self)
-        any_active = any(self.manager.queue_items[c]["status"] in ("Queued", "Downloading", "Verifying", "Paused") for c in child_ids)
+        any_active = any(
+            self.manager.queue_items[c]["status"] in ("Queued", "Downloading", "Verifying", "Paused") for c in child_ids
+        )
         any_finished = any(self.manager.queue_items[c]["status"] in ("Done", "Failed", "Canceled") for c in child_ids)
         all_finished = all(self.manager.queue_items[c]["status"] in ("Done", "Failed", "Canceled") for c in child_ids)
 
         if any_active:
             menu.addAction(tr("Cancel All Remaining", "QueueWidget"), lambda: self.manager.cancel_group(group_id))
         if any_finished:
-            menu.addAction(tr("Remove Finished from This Playlist", "QueueWidget"), lambda: self.manager.clear_group_finished(group_id))
+            menu.addAction(
+                tr("Remove Finished from This Playlist", "QueueWidget"),
+                lambda: self.manager.clear_group_finished(group_id),
+            )
         if all_finished:
             menu.addAction(tr("Remove Playlist Group", "QueueWidget"), lambda: self.manager.remove_group(group_id))
 
@@ -517,6 +521,7 @@ class QueueStateMixin:
         """Address, referer, speed limit, connections and login for one download; saving restarts it."""
         from core.net import logins as login_store
         from ui.dialogs.logins import DownloadPropertiesDialog
+
         item = self.manager.get_item(item_id)
         if item is None:
             return
@@ -529,14 +534,22 @@ class QueueStateMixin:
                 try:
                     login_store.set_login(*values["login"])
                 except OSError as error:
-                    QMessageBox.warning(self, tr("Download properties", "QueueWidget"),
-                                        tr("The login could not be saved: {error}", "QueueWidget").format(error=error))
+                    QMessageBox.warning(
+                        self,
+                        tr("Download properties", "QueueWidget"),
+                        tr("The login could not be saved: {error}", "QueueWidget").format(error=error),
+                    )
                     return
             new_id = self.manager.edit_item(item_id, values["url"] or None, values["overrides"])
             if new_id is None:
-                QMessageBox.information(self, tr("Download properties", "QueueWidget"),
-                                        tr("This download is running or finished, so it can't be changed now. "
-                                           "Pause or cancel it first.", "QueueWidget"))
+                QMessageBox.information(
+                    self,
+                    tr("Download properties", "QueueWidget"),
+                    tr(
+                        "This download is running or finished, so it can't be changed now. Pause or cancel it first.",
+                        "QueueWidget",
+                    ),
+                )
         finally:
             dialog.deleteLater()
 
@@ -546,9 +559,11 @@ class QueueStateMixin:
             return
         if item["status"] == "Done" and item.get("file_path") and os.path.isfile(item["file_path"]):
             reply = QMessageBox.question(
-                self, tr("Restart download", "QueueWidget"),
+                self,
+                tr("Restart download", "QueueWidget"),
                 tr("Restarting will replace the existing downloaded file. Continue?", "QueueWidget"),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes or not self.manager.delete_downloaded_file(item_id):
                 return
@@ -566,7 +581,8 @@ class QueueStateMixin:
         if not item:
             return
         if not _confirm_plain(
-            self, tr("Clean Up Partial Files", "QueueWidget"),
+            self,
+            tr("Clean Up Partial Files", "QueueWidget"),
             tr(
                 "Delete leftover partial files for '{title}'? "
                 "Any in-progress data from a previous attempt will be "
@@ -583,7 +599,8 @@ class QueueStateMixin:
         if not item or not item.get("file_path"):
             return
         if _confirm_plain(
-            self, tr("Delete downloaded file", "QueueWidget"),
+            self,
+            tr("Delete downloaded file", "QueueWidget"),
             tr("Permanently delete '{title}' from disk?", "QueueWidget").format(title=item["title"]),
         ):
             self.manager.delete_downloaded_file(item_id)
@@ -593,7 +610,7 @@ class QueueStateMixin:
         self.manager.log.emit(f"Copied to clipboard: {text[:60]}...")
 
     def _add_retry_with_menu(self, menu, item_id: str, item: dict) -> None:
-        """"Retry with..." submenu: the same download with one thing changed."""
+        """ "Retry with..." submenu: the same download with one thing changed."""
         options = item.get("options") or {}
         sub = menu.addMenu(tr("Retry with...", "QueueWidget"))
         sub.addAction(
@@ -611,6 +628,7 @@ class QueueStateMixin:
             )
         try:
             from core.base import load_cookie_profiles
+
             profiles = load_cookie_profiles()
         except Exception:  # noqa: BLE001
             profiles = []

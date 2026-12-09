@@ -3,6 +3,7 @@
 The code lives in the modules next to this file (theme, fonts, icons, motion, accessibility, ui_kit, kit_base,
 kit_widgets, surfaces, status_widgets, card_nav, sidebar_nav, kit_input). This file re-exports every public name
 so ``from ui.toolkit import kit`` and ``kit.Something`` keep working. New code can import the module it needs."""
+
 # ruff: noqa: F401
 from ui.toolkit import fonts, icons, motion, ui_kit
 from ui.toolkit.accessibility import (

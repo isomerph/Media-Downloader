@@ -66,6 +66,7 @@ def merge_download_profiles(existing: list, incoming: list) -> list:
     are skipped. An imported profile can never bring a post-download
     command with it (same rule as the settings import)."""
     from core.base import normalize_download_profile
+
     merged = [p for p in (existing or []) if isinstance(p, dict)]
     index = {p.get("id"): i for i, p in enumerate(merged)}
     for raw in incoming or []:
@@ -73,7 +74,9 @@ def merge_download_profiles(existing: list, incoming: list) -> list:
         if profile is None:
             continue
         if isinstance(profile.get("settings"), dict):
-            profile["settings"] = _without_commands(profile["settings"])      # no command, raw yt-dlp flag or webhook, at any depth
+            profile["settings"] = _without_commands(
+                profile["settings"]
+            )  # no command, raw yt-dlp flag or webhook, at any depth
         if profile["id"] in index:
             merged[index[profile["id"]]] = profile
         else:
@@ -103,6 +106,7 @@ def _safe_load_site_profiles() -> dict:
     never fails because of this one auxiliary store."""
     try:
         from core.base import load_site_profiles
+
         return load_site_profiles()
     except Exception:  # noqa: BLE001
         return {}
@@ -115,8 +119,10 @@ def export_all(settings: dict, path: str) -> tuple[bool, str]:
         # Write to a temp file and replace, so a failed export can't leave
         # a half-written file at the chosen path.
         import tempfile
-        fd, tmp_path = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
-                                        dir=os.path.dirname(os.path.abspath(path)))
+
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(path))
+        )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2, ensure_ascii=False)
@@ -162,7 +168,7 @@ def load_export_file(path: str) -> tuple[bool, str, dict | None]:
             return False, "Could not read export file: the file is too large.", None
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, ValueError) as e:                # ValueError covers bad JSON and non-UTF-8 files
+    except (OSError, ValueError) as e:  # ValueError covers bad JSON and non-UTF-8 files
         return False, f"Could not read export file: {e}", None
 
     if not isinstance(raw, dict):
@@ -170,17 +176,23 @@ def load_export_file(path: str) -> tuple[bool, str, dict | None]:
 
     version = raw.get("schema_version")
     if not isinstance(version, int) or version > EXPORT_SCHEMA_VERSION:
-        return False, (
-            f"Export file has unsupported schema_version {version!r} "
-            f"(this build understands up to {EXPORT_SCHEMA_VERSION})."
-        ), None
+        return (
+            False,
+            (
+                f"Export file has unsupported schema_version {version!r} "
+                f"(this build understands up to {EXPORT_SCHEMA_VERSION})."
+            ),
+            None,
+        )
 
     # Normalize shape so callers can assume presence.
     payload = {
         "settings": _without_commands(raw.get("settings")) if isinstance(raw.get("settings"), dict) else {},
         "download_profiles": raw.get("download_profiles") if isinstance(raw.get("download_profiles"), list) else [],
         "cookie_profiles": raw.get("cookie_profiles") if isinstance(raw.get("cookie_profiles"), list) else [],
-        "url_rules": raw.get("url_rules") if isinstance(raw.get("url_rules"), dict) else {"allowlist": [], "blocklist": []},
+        "url_rules": raw.get("url_rules")
+        if isinstance(raw.get("url_rules"), dict)
+        else {"allowlist": [], "blocklist": []},
         "site_profiles": raw.get("site_profiles") if isinstance(raw.get("site_profiles"), dict) else {},
         "ignored_urls": raw.get("ignored_urls") if isinstance(raw.get("ignored_urls"), list) else [],
     }

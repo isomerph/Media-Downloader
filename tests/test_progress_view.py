@@ -1,4 +1,5 @@
 """Speed graph and connection map: data helpers, engine snapshot, widgets and queue-manager hookup."""
+
 import os
 import sys
 import time
@@ -32,7 +33,7 @@ class SpeedHistoryTests(unittest.TestCase):
     def test_one_sample_a_second_and_a_cap(self):
         item = {}
         self.assertTrue(push_speed(item, 100.0, 10.0))
-        self.assertFalse(push_speed(item, 200.0, 10.4))        # too soon
+        self.assertFalse(push_speed(item, 200.0, 10.4))  # too soon
         self.assertTrue(push_speed(item, 200.0, 11.0))
         self.assertEqual(item["speed_history"], [100.0, 200.0])
         for i in range(SPEED_HISTORY_MAX + 30):
@@ -70,8 +71,18 @@ class SegmentTests(unittest.TestCase):
 
     def test_junk_segments_are_dropped_or_clamped(self):
         total = 1000
-        junk = [[0, 10], "x", None, [NAN, 1, 2], [5, 3, 2], [-50, -10, 20], [900, 5000, 5000], [True, 1, 2],
-                [0, 10, 10**30], [1, 2, "3"]]
+        junk = [
+            [0, 10],
+            "x",
+            None,
+            [NAN, 1, 2],
+            [5, 3, 2],
+            [-50, -10, 20],
+            [900, 5000, 5000],
+            [True, 1, 2],
+            [0, 10, 10**30],
+            [1, 2, "3"],
+        ]
         for seg in clean_segments(junk, total):
             start, pos, end = seg
             self.assertTrue(0 <= start <= pos <= end <= total, seg)
@@ -109,24 +120,32 @@ class WidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_widgets_draw_real_and_junk_data(self):
         from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
+
         graph, seg_map = SpeedGraph(), SegmentMap()
         graph.resize(300, 80)
         seg_map.resize(300, 60)
         for history in (None, [], [5], [1, 2, 3, 4], [NAN, INF, -1, "x", 5.0, 9.0], [0.0] * 120):
             graph.set_data(history)
             graph.grab()
-        for segments, total in ((None, None), ([[0, 5, 10]], 10), ([[0, 5, 10]] * 40, 10), ([[0, 1, 2]], NAN),
-                                ([[i * 10, i * 10 + 5, i * 10 + 10] for i in range(8)], 80)):
+        for segments, total in (
+            (None, None),
+            ([[0, 5, 10]], 10),
+            ([[0, 5, 10]] * 40, 10),
+            ([[0, 1, 2]], NAN),
+            ([[i * 10, i * 10 + 5, i * 10 + 10] for i in range(8)], 80),
+        ):
             seg_map.set_data(segments, total)
             seg_map.grab()
         self.assertLessEqual(seg_map.maximumHeight(), 18 + 10 * seg_map.MAX_ROWS)
 
     def test_the_description_is_readable_by_screen_readers(self):
         from ui.queue_view.progress_graphs import SpeedGraph
+
         graph = SpeedGraph()
         graph.set_data([1000.0, 2000.0, 3000.0])
         self.assertIn("3", graph.accessibleDescription())
@@ -137,10 +156,12 @@ class DetailPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_selected_download_shows_graph_and_map_only_when_it_has_data(self):
         from ui.queue_view.lists import QueueWidget
+
         manager = QueueManager(scheduler=SynchronousScheduler())
         widget = QueueWidget(manager, lambda: False)
         item_id = manager.enqueue("https://example.com/f", {}, "T", "/tmp", auto_start=False)
@@ -149,17 +170,21 @@ class DetailPanelTests(unittest.TestCase):
         self.assertTrue(widget.detail_container.isVisibleTo(widget))
         self.assertFalse(widget.speed_graph.isVisibleTo(widget))
         self.assertFalse(widget.segment_map.isVisibleTo(widget))
-        item.update(status="Downloading", speed_history=[1.0, 2.0, 3.0], segments=[[0, 10, 50], [50, 50, 100]],
-                    segments_total=100)
+        item.update(
+            status="Downloading",
+            speed_history=[1.0, 2.0, 3.0],
+            segments=[[0, 10, 50], [50, 50, 100]],
+            segments_total=100,
+        )
         widget._refresh_detail(item_id)
         self.assertTrue(widget.speed_graph.isVisibleTo(widget))
         self.assertTrue(widget.segment_map.isVisibleTo(widget))
-        item.update(status="Done")                      # the graph stays for review; the map is for running downloads
+        item.update(status="Done")  # the graph stays for review; the map is for running downloads
         widget._refresh_detail(item_id)
         self.assertTrue(widget.speed_graph.isVisibleTo(widget))
         self.assertFalse(widget.segment_map.isVisibleTo(widget))
         item.update(status="Downloading", segments="junk", speed_history=["x", None])
-        widget._refresh_detail(item_id)                 # junk must not raise
+        widget._refresh_detail(item_id)  # junk must not raise
 
 
 if __name__ == "__main__":

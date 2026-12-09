@@ -25,8 +25,12 @@ def ffprobe_version() -> str:
         return tr("FFprobe not found", "MediaTools")
     try:
         result = subprocess.run(
-            [executable, "-version"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=10,
+            [executable, "-version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
             **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -43,11 +47,21 @@ def probe_media_file(path: str) -> dict:
         raise RuntimeError(tr("FFprobe was not found. Check the bundled tools or install FFmpeg.", "MediaTools"))
     result = subprocess.run(
         [
-            executable, "-v", "error", "-show_format", "-show_streams",
-            "-show_chapters", "-of", "json", path,
+            executable,
+            "-v",
+            "error",
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-of",
+            "json",
+            path,
         ],
-        capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=90,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
         **_subprocess_creation_flags(),
     )
     if result.returncode:
@@ -83,7 +97,8 @@ def build_media_inspector_sections(data: dict) -> dict:
             if title:
                 heading += f" — {title}"
             details = {
-                key: value for key, value in stream.items()
+                key: value
+                for key, value in stream.items()
                 if key not in {"index", "codec_type", "codec_name", "codec_long_name"}
             }
             blocks.append(f"{heading}\n{json.dumps(details, indent=2, ensure_ascii=False)}")
@@ -92,8 +107,7 @@ def build_media_inspector_sections(data: dict) -> dict:
     metadata_blocks = []
     if format_data.get("tags"):
         metadata_blocks.append(
-            "Container metadata\n"
-            + "\n".join(f"{key}: {value}" for key, value in sorted(format_data["tags"].items()))
+            "Container metadata\n" + "\n".join(f"{key}: {value}" for key, value in sorted(format_data["tags"].items()))
         )
     for stream in streams:
         tags = stream.get("tags") or {}
@@ -106,8 +120,7 @@ def build_media_inspector_sections(data: dict) -> dict:
         tags = chapter.get("tags") or {}
         if tags:
             metadata_blocks.append(
-                f"Chapter {index} metadata\n"
-                + "\n".join(f"{key}: {value}" for key, value in sorted(tags.items()))
+                f"Chapter {index} metadata\n" + "\n".join(f"{key}: {value}" for key, value in sorted(tags.items()))
             )
 
     video_color_streams = []
@@ -115,20 +128,27 @@ def build_media_inspector_sections(data: dict) -> dict:
         color_data = {
             key: stream[key]
             for key in (
-                "pix_fmt", "bits_per_raw_sample", "bits_per_sample",
-                "color_range", "color_space", "color_transfer", "color_primaries",
+                "pix_fmt",
+                "bits_per_raw_sample",
+                "bits_per_sample",
+                "color_range",
+                "color_space",
+                "color_transfer",
+                "color_primaries",
             )
             if stream.get(key) not in (None, "")
         }
         hdr_side_data = [
-            side_data for side_data in stream.get("side_data_list") or []
+            side_data
+            for side_data in stream.get("side_data_list") or []
             if any(
                 word in str(side_data.get("side_data_type", "")).casefold()
                 for word in ("hdr", "mastering", "content light", "dolby")
             )
         ]
         hdr_tags = {
-            key: value for key, value in (stream.get("tags") or {}).items()
+            key: value
+            for key, value in (stream.get("tags") or {}).items()
             if any(word in str(key).casefold() for word in ("hdr", "mastering", "content_light", "dolby"))
         }
         transfer = str(stream.get("color_transfer") or "").casefold()
@@ -168,7 +188,9 @@ def build_media_inspector_sections(data: dict) -> dict:
         "Metadata": "\n\n".join(metadata_blocks) if metadata_blocks else "No metadata tags found.",
         "Chapters": "\n\n".join(chapter_blocks) if chapter_blocks else "No chapters found.",
         "Container": summarize_probe(container_data),
-        "HDR / Color": "\n\n".join(video_color_streams) if video_color_streams else "No video color or HDR information found.",
+        "HDR / Color": "\n\n".join(video_color_streams)
+        if video_color_streams
+        else "No video color or HDR information found.",
         "Technical Summary": summarize_probe(data),
     }
     return sections
@@ -252,11 +274,7 @@ def summarize_probe(data: dict) -> str:
             hdr_data.append({"HDR transfer function": stream["color_transfer"]})
         if hdr_data:
             lines.append("  HDR metadata:")
-            lines.extend(
-                f"    {key}: {value}"
-                for item in hdr_data
-                for key, value in item.items()
-            )
+            lines.extend(f"    {key}: {value}" for item in hdr_data for key, value in item.items())
     for chapter_index, chapter in enumerate(data.get("chapters") or [], start=1):
         lines.append(f"\nChapter {chapter_index}:")
         lines.append(f"  Start: {chapter.get('start_time', chapter.get('start', 'Unknown'))}")
@@ -296,6 +314,7 @@ def _stream_bit_depth(stream: dict) -> str:
     if pixel_format.startswith(("yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p", "nv12", "rgb")):
         return "8"
     return ""
+
 
 def _safe_int(value, default: int = 0) -> int:
     """M22: best-effort int() for ffprobe fields. Some files report

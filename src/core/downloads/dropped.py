@@ -1,4 +1,5 @@
 """Turn what was dropped on the drop zone into things the app can add (no Qt)."""
+
 import os
 import re
 from collections.abc import Iterable
@@ -39,8 +40,7 @@ def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], t
             items.append(item)
 
     for path in local_files or ():
-        if (isinstance(path, str) and path.lower().endswith(ACCEPTED_FILE_SUFFIXES)
-                and os.path.isfile(path)):
+        if isinstance(path, str) and path.lower().endswith(ACCEPTED_FILE_SUFFIXES) and os.path.isfile(path):
             add(path)
     for url in remote_urls or ():
         if not isinstance(url, str):

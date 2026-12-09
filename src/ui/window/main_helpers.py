@@ -22,12 +22,12 @@ from core.net.link_router import (
 # Kept as one module constant so _build_sidebar and _build_ui agree on
 # order and count without threading tuples between them.
 _NAV_ITEMS = (
-    ("download", "download",    "Download"),
-    ("queue",    "list-checks", "Queue"),
-    ("torrents", "share-2",     "Torrents"),
-    ("history",  "history",     "History"),
-    ("tools",    "wrench",      "Tools"),
-    ("settings", "settings",    "Settings"),
+    ("download", "download", "Download"),
+    ("queue", "list-checks", "Queue"),
+    ("torrents", "share-2", "Torrents"),
+    ("history", "history", "History"),
+    ("tools", "wrench", "Tools"),
+    ("settings", "settings", "Settings"),
 )
 
 
@@ -70,21 +70,20 @@ class _ThumbnailEmbedChoiceDialog(QDialog):
                 "MainWindow",
             ),
             "video_auto_maybe_webm": tr(
-                "Your container is set to \"Auto\". YouTube's higher-quality "
+                'Your container is set to "Auto". YouTube\'s higher-quality '
                 "streams (VP9 / AV1) merge into a .webm file, which can't "
                 "hold an embedded thumbnail. H.264-only sources are fine, "
                 "so this only affects some downloads.",
                 "MainWindow",
             ),
             "audio_auto_maybe_webm": tr(
-                "Your audio format is set to \"Auto (keep original)\". Most "
+                'Your audio format is set to "Auto (keep original)". Most '
                 "video sites serve the audio inside a .webm container, "
                 "which can't hold an embedded thumbnail.",
                 "MainWindow",
             ),
             "audio_wav": tr(
-                "WAV files can't hold an embedded thumbnail. The thumbnail "
-                "would be written next to the audio instead.",
+                "WAV files can't hold an embedded thumbnail. The thumbnail would be written next to the audio instead.",
                 "MainWindow",
             ),
         }.get(reason, tr("The chosen format can't hold an embedded thumbnail.", "MainWindow"))
@@ -98,34 +97,40 @@ class _ThumbnailEmbedChoiceDialog(QDialog):
         prompt.setProperty("role", "title")
         layout.addWidget(prompt)
 
-        self.mkv_radio = QRadioButton(tr(
-            "Switch to a compatible container (MKV for video, Opus for audio) and embed",
-            "MainWindow",
-        ))
+        self.mkv_radio = QRadioButton(
+            tr(
+                "Switch to a compatible container (MKV for video, Opus for audio) and embed",
+                "MainWindow",
+            )
+        )
         self.mkv_radio.setChecked(True)
         layout.addWidget(self.mkv_radio)
 
-        mkv_hint = QLabel(tr(
-            "Lossless remux — no re-encoding, no quality change. Only the "
-            "container extension changes.",
-            "MainWindow",
-        ))
+        mkv_hint = QLabel(
+            tr(
+                "Lossless remux — no re-encoding, no quality change. Only the container extension changes.",
+                "MainWindow",
+            )
+        )
         mkv_hint.setProperty("role", "muted")
         mkv_hint.setWordWrap(True)
         mkv_hint.setIndent(24)
         layout.addWidget(mkv_hint)
 
-        self.skip_radio = QRadioButton(tr(
-            "Keep the current format and don't embed — download the thumbnail alongside",
-            "MainWindow",
-        ))
+        self.skip_radio = QRadioButton(
+            tr(
+                "Keep the current format and don't embed — download the thumbnail alongside",
+                "MainWindow",
+            )
+        )
         layout.addWidget(self.skip_radio)
 
-        skip_hint = QLabel(tr(
-            "The image file stays next to the video or audio file instead "
-            "of being attached.",
-            "MainWindow",
-        ))
+        skip_hint = QLabel(
+            tr(
+                "The image file stays next to the video or audio file instead of being attached.",
+                "MainWindow",
+            )
+        )
         skip_hint.setProperty("role", "muted")
         skip_hint.setWordWrap(True)
         skip_hint.setIndent(24)

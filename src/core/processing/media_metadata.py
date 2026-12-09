@@ -30,17 +30,12 @@ METADATA_FIELDS = (
 def extract_standard_metadata(data: dict) -> dict:
     """Return recognized tags using the editor's stable field names."""
     fmt = data.get("format") or {}
-    normalized = {
-        str(key).casefold().replace("-", "_"): str(value)
-        for key, value in (fmt.get("tags") or {}).items()
-    }
+    normalized = {str(key).casefold().replace("-", "_"): str(value) for key, value in (fmt.get("tags") or {}).items()}
     streams = data.get("streams") or []
     streams = sorted(streams, key=lambda stream: stream.get("codec_type") != "audio")
     for stream in streams:
         for key, value in (stream.get("tags") or {}).items():
-            normalized.setdefault(
-                str(key).casefold().replace("-", "_"), str(value)
-            )
+            normalized.setdefault(str(key).casefold().replace("-", "_"), str(value))
     aliases = {
         "year": ("date", "year", "tdrc", "tyer"),
         "track_number": ("track", "tracknumber", "track_number", "trkn"),
@@ -62,6 +57,7 @@ def extract_standard_metadata(data: dict) -> dict:
         result[key_name] = value
     return result
 
+
 # Matches exactly one of the documented metadata placeholders, and
 # nothing else. Any other brace-containing text in a tag value - a
 # song title like "Song {Live}", a pasted fragment like "{stem.x}",
@@ -74,6 +70,7 @@ def extract_standard_metadata(data: dict) -> dict:
 # ValueError), so a tag value with a stray dot in it crashed the
 # metadata write with a raw traceback instead of saving the file.
 _METADATA_PLACEHOLDER_RE = re.compile(r"\{(stem|filename|index)\}")
+
 
 def render_metadata_template(metadata: dict, source: str, index: int = 1) -> dict:
     """Expand the documented per-file placeholders in metadata values.
@@ -103,14 +100,16 @@ def render_metadata_template(metadata: dict, source: str, index: int = 1) -> dic
         # in principle receive a non-str from a caller, and coercing
         # here keeps the contract "returns a dict of str -> str".
         return _METADATA_PLACEHOLDER_RE.sub(
-            lambda match: values[match.group(1)], str(value),
+            lambda match: values[match.group(1)],
+            str(value),
         )
 
     return {key: substitute(value) for key, value in metadata.items()}
 
-def write_metadata_copy(source: str, destination: str, metadata: dict,
-                        replace_existing: bool = False,
-                        preserve_metadata: bool = True) -> str:
+
+def write_metadata_copy(
+    source: str, destination: str, metadata: dict, replace_existing: bool = False, preserve_metadata: bool = True
+) -> str:
     executable = find_ffmpeg()
     if not executable:
         raise RuntimeError(tr("FFmpeg was not found. Check the bundled tools or install FFmpeg.", "MediaTools"))
@@ -120,18 +119,31 @@ def write_metadata_copy(source: str, destination: str, metadata: dict,
         raise ValueError(tr("Choose a different output file to preserve the original.", "MediaTools"))
     metadata_map = "0" if preserve_metadata else "-1"
     command = [
-        executable, "-hide_banner", "-y" if replace_existing else "-n",
-        "-i", source, "-map", "0", "-map_metadata", metadata_map,
-        "-map_chapters", metadata_map, "-c", "copy",
+        executable,
+        "-hide_banner",
+        "-y" if replace_existing else "-n",
+        "-i",
+        source,
+        "-map",
+        "0",
+        "-map_metadata",
+        metadata_map,
+        "-map_chapters",
+        metadata_map,
+        "-c",
+        "copy",
     ]
     command.extend(
-        arg for key, value in metadata.items() if value.strip()
-        for arg in ("-metadata", f"{key}={value.strip()}")
+        arg for key, value in metadata.items() if value.strip() for arg in ("-metadata", f"{key}={value.strip()}")
     )
     command.append(destination)
     result = subprocess.run(
-        command, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=600,
+        command,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
         **_subprocess_creation_flags(),
     )
     if result.returncode:
@@ -139,9 +151,9 @@ def write_metadata_copy(source: str, destination: str, metadata: dict,
     return destination
 
 
-def write_metadata_copies(sources: list, output_folder: str, metadata: dict,
-                          replace_existing: bool = False,
-                          preserve_metadata: bool = True) -> list:
+def write_metadata_copies(
+    sources: list, output_folder: str, metadata: dict, replace_existing: bool = False, preserve_metadata: bool = True
+) -> list:
     """Write one non-destructive metadata copy per source and report each result."""
     destination_root = Path(output_folder)
     if not destination_root.is_dir():
@@ -163,11 +175,15 @@ def write_metadata_copies(sources: list, output_folder: str, metadata: dict,
         try:
             values = render_metadata_template(metadata, str(source_path), index)
             write_metadata_copy(
-                str(source_path), str(candidate), values,
+                str(source_path),
+                str(candidate),
+                values,
                 replace_existing=replace_existing,
                 preserve_metadata=preserve_metadata,
             )
             results.append({"source": str(source_path), "status": "written", "path": str(candidate)})
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:   # incl. TimeoutExpired
-            results.append({"source": str(source_path), "status": "failed", "path": str(candidate), "error": str(error)})
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:  # incl. TimeoutExpired
+            results.append(
+                {"source": str(source_path), "status": "failed", "path": str(candidate), "error": str(error)}
+            )
     return results

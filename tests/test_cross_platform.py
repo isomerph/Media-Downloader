@@ -1,4 +1,5 @@
 """macOS / Linux support: browser native-host manifests, start at login, folders. Windows-only paths are simulated."""
+
 import json
 import sys
 import tempfile
@@ -47,7 +48,9 @@ class AutostartFiles(unittest.TestCase):
 
     def test_targets(self):
         home = Path("/h")
-        self.assertEqual(autostart.file_target("linux", home), home / ".config/autostart/media-downloader-ultra.desktop")
+        self.assertEqual(
+            autostart.file_target("linux", home), home / ".config/autostart/media-downloader-ultra.desktop"
+        )
         self.assertEqual(autostart.file_target("darwin", home).suffix, ".plist")
         self.assertIsNone(autostart.file_target("win32", home))
 
@@ -59,6 +62,7 @@ class AutostartFiles(unittest.TestCase):
 
     def test_launch_agent_is_valid_plist(self):
         import plistlib
+
         data = plistlib.loads(autostart.file_text("darwin", self.ARGS).encode("utf-8"))
         self.assertEqual(data["ProgramArguments"], self.ARGS)
         self.assertTrue(data["RunAtLoad"])
@@ -72,7 +76,7 @@ class AutostartFiles(unittest.TestCase):
             self.assertTrue(autostart.is_current(target=target, cmd=autostart.file_text("linux", self.ARGS)))
             self.assertFalse(autostart.is_current(target=target, cmd="other"))
             self.assertFalse(autostart.set_enabled(False, target=target))
-            self.assertFalse(autostart.set_enabled(False, target=target))        # already gone is fine
+            self.assertFalse(autostart.set_enabled(False, target=target))  # already gone is fine
 
 
 class Battery(unittest.TestCase):
@@ -90,7 +94,7 @@ class Battery(unittest.TestCase):
                     self._supply(tmp, "BAT0", "Battery")
                     self._supply(tmp, "AC", "Mains", online)
                     self.assertEqual(netpolicy._on_battery_posix(tmp), expect)
-            with tempfile.TemporaryDirectory() as tmp:           # a desktop: no battery
+            with tempfile.TemporaryDirectory() as tmp:  # a desktop: no battery
                 self._supply(tmp, "AC", "Mains", "0")
                 self.assertFalse(netpolicy._on_battery_posix(tmp))
             self.assertFalse(netpolicy._on_battery_posix("/nonexistent-dir"))
@@ -106,10 +110,16 @@ class CommandLineEntry(unittest.TestCase):
 
     def test_help_exits_without_opening_the_gui(self):
         import subprocess
+
         main_py = Path(__file__).resolve().parents[1] / "src" / "ui" / "main.py"
         for flag in ("--help", "-h"):
-            done = subprocess.run([sys.executable, str(main_py), flag], capture_output=True, text=True, timeout=60,
-                                  env={**__import__("os").environ, "QT_QPA_PLATFORM": "offscreen"})
+            done = subprocess.run(
+                [sys.executable, str(main_py), flag],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env={**__import__("os").environ, "QT_QPA_PLATFORM": "offscreen"},
+            )
             self.assertEqual(done.returncode, 0, done.stderr[-300:])
             self.assertIn("usage:", done.stdout)
 
@@ -127,7 +137,10 @@ class BundledAssetsLocation(unittest.TestCase):
         from core import base
 
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.object(sys, "frozen", True, create=True), mock.patch.object(sys, "_MEIPASS", tmp, create=True):
+            with (
+                mock.patch.object(sys, "frozen", True, create=True),
+                mock.patch.object(sys, "_MEIPASS", tmp, create=True),
+            ):
                 self.assertEqual(base._bundle_root(), Path(tmp))
 
     def test_source_checkout_uses_the_project_root(self):

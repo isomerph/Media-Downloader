@@ -17,6 +17,7 @@ from core.base import tr
 # diagnostics_bundle - PART 2: create a redacted diagnostic bundle for support / bug reports.
 # ============================================================================
 
+
 def _versions_text() -> str:
     lines = [
         "Media Downloader Ultra — diagnostic bundle",
@@ -28,16 +29,19 @@ def _versions_text() -> str:
     ]
     try:
         from PySide6 import __version__ as qt_version  # type: ignore
+
         lines.append(f"PySide6: {qt_version}")
     except Exception:
         lines.append("PySide6: unavailable")
     try:
         import yt_dlp
+
         lines.append(f"yt-dlp: {getattr(yt_dlp.version, '__version__', 'unknown')}")
     except Exception:
         lines.append("yt-dlp: unavailable")
     try:
         from core.utils import find_ffmpeg
+
         _ff = find_ffmpeg()
         # File name only: the full path usually contains the user name.
         lines.append(f"FFmpeg: {os.path.basename(_ff) if _ff else 'not found'}")
@@ -49,6 +53,7 @@ def _versions_text() -> str:
 def _app_version() -> str:
     try:
         from core.base import __version__
+
         return __version__
     except Exception:
         return "unknown"
@@ -56,6 +61,7 @@ def _app_version() -> str:
 
 def _redacted_settings(settings: dict) -> dict:
     from core.base import scrub_settings_for_export
+
     return scrub_settings_for_export(settings)
 
 
@@ -82,6 +88,7 @@ def _queue_summary(queue_items: dict) -> str:
 def _cookie_profiles_summary() -> str:
     try:
         from core.base import load_cookie_profiles
+
         profiles = load_cookie_profiles()
     except Exception:
         return "(cookie profiles unavailable)\n"
@@ -95,7 +102,7 @@ def _cookie_profiles_summary() -> str:
 
 _URL_RE = re.compile(r"(?:(?:https?|ftps?|sftp|wss?|smb|file)://|magnet:\?)[^\s'\"<>)\]]+", re.IGNORECASE)
 _UNC_RE = re.compile(r"\\\\[^\s\\'\"]+(?:\\[^\s'\"]*)?")
-_WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/'\"\r\n]+", re.IGNORECASE)   # a name may contain a space
+_WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/'\"\r\n]+", re.IGNORECASE)  # a name may contain a space
 _UNIX_USER_RE = re.compile(r"(/(?:home|Users)/)[^/'\"\r\n]+")
 
 
@@ -136,8 +143,7 @@ def describe_bundle_contents(settings: dict, queue_items: dict) -> str:
     )
 
 
-def create_bundle(destination: str, settings: dict,
-                  queue_items: dict | None = None) -> tuple:
+def create_bundle(destination: str, settings: dict, queue_items: dict | None = None) -> tuple:
     """Write the diagnostic bundle to `destination`. Returns (ok, message)."""
     queue_items = queue_items or {}
     tmp = f"{destination}.{os.getpid()}.tmp"
@@ -169,14 +175,22 @@ def clone_safe_options(raw: dict) -> dict:
     """Options from a history entry that may be safely replayed. A history file can be imported from elsewhere, so
     only the keys history itself writes are kept, and no post-processor may run a program."""
     from core.base import _HISTORY_SAFE_OPTION_KEYS
+
     options = {k: v for k, v in raw.items() if k in _HISTORY_SAFE_OPTION_KEYS}
     steps = options.get("postprocessors")
     if steps is not None:
-        options["postprocessors"] = [
-            step for step in steps if isinstance(step, dict)
-            and not str(step.get("key", "")).lower().startswith("exec")
-            and "exec_cmd" not in step and "exec_cmd" not in (step.get("args") or {})
-        ] if isinstance(steps, list) else []
+        options["postprocessors"] = (
+            [
+                step
+                for step in steps
+                if isinstance(step, dict)
+                and not str(step.get("key", "")).lower().startswith("exec")
+                and "exec_cmd" not in step
+                and "exec_cmd" not in (step.get("args") or {})
+            ]
+            if isinstance(steps, list)
+            else []
+        )
     return options
 
 
@@ -212,15 +226,24 @@ def setup_check_lines(folder: str, ffmpeg_path: str | None) -> list[tuple[str, s
     elif probe is not None and probe.is_dir() and os.access(str(probe), os.W_OK):
         rows.append(("ok", tr("Downloads will be saved to {folder}", "Onboarding").format(folder=folder)))
     else:
-        rows.append(("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder)))
+        rows.append(
+            ("warn", tr("{folder} can't be written to - pick another folder.", "Onboarding").format(folder=folder))
+        )
     if ffmpeg_path:
-        rows.append(("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding")))
+        rows.append(
+            ("ok", tr("FFmpeg found - merging video and audio and converting formats will work.", "Onboarding"))
+        )
     else:
-        rows.append(("warn", tr(
-            "FFmpeg not found. Downloads still work, but merging the best video and "
-            "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
-            "Onboarding",
-        )))
+        rows.append(
+            (
+                "warn",
+                tr(
+                    "FFmpeg not found. Downloads still work, but merging the best video and "
+                    "audio, and converting to MP3, need it. Settings \u2192 Dependencies can help.",
+                    "Onboarding",
+                ),
+            )
+        )
     return rows
 
 

@@ -29,15 +29,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-
-
-
-
-
-
-
-
-
 def _find_source_root(start: Path) -> Path:
     """Walk up from `start` looking for the project root of a source
     checkout. Needed because the app's Python files can live in a
@@ -61,8 +52,7 @@ def _find_source_root(start: Path) -> Path:
     outside any project context still gets a sensible default."""
     chain = [start, *start.parents]
     for candidate in chain:
-        if any((candidate / marker).exists()
-               for marker in ("pyproject.toml", "setup.py", "setup.cfg", ".git")):
+        if any((candidate / marker).exists() for marker in ("pyproject.toml", "setup.py", "setup.cfg", ".git")):
             return candidate
     for candidate in chain:
         if candidate.parent == candidate:
@@ -75,6 +65,7 @@ def _find_source_root(start: Path) -> Path:
         if candidate.name == "src":
             return candidate.parent
     return start
+
 
 def get_base_path() -> str:
     """Directory where the app's *bundled resources* live.
@@ -209,7 +200,7 @@ def _binary_search_dirs() -> list:
     add(home / "bin")
 
     if platform.system() != "Windows":
-        add(home / ".local" / "bin")             # pipx / uv tool installs
+        add(home / ".local" / "bin")  # pipx / uv tool installs
         add("/usr/local/bin")
         add("/opt/homebrew/bin")
 
@@ -235,6 +226,7 @@ def _find_binary(name: str) -> str | None:
 
     return shutil.which(name)
 
+
 def _bundled_binary(name: str) -> str | None:
     """Path to a bundled or user-supplied executable, or None.
 
@@ -253,6 +245,7 @@ def find_bundled_ffmpeg() -> str | None:
 def find_bundled_ffprobe() -> str | None:
     return _bundled_binary("ffprobe")
 
+
 def find_ffmpeg() -> str | None:
     """Locate an ffmpeg binary - bundled copy first, then PATH.
 
@@ -266,6 +259,7 @@ def find_ffmpeg() -> str | None:
         return bundled
     return shutil.which("ffmpeg")
 
+
 def find_bundled_deno() -> str | None:
     """Path to a Deno executable (bundled or on PATH), or None."""
     return _bundled_binary("deno")
@@ -277,20 +271,35 @@ def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: in
     Returns (ok, text): on success the text is pip's error tail (empty); on failure it explains what happened,
     including whether the old version was restored. ``run`` is injectable for tests."""
     import subprocess
+
     run = run or subprocess.run
     flags = _subprocess_creation_flags()
 
     def pip(*args):
-        return run([python, "-m", "pip", "install", "--disable-pip-version-check", *args],
-                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **flags)
+        return run(
+            [python, "-m", "pip", "install", "--disable-pip-version-check", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            **flags,
+        )
 
     result = pip("-U", "yt-dlp")
     tail = (result.stderr or "").strip()[-600:]
     if result.returncode != 0:
         return False, tail
     try:
-        check = run([python, "-c", "import yt_dlp.version as v; print(v.__version__)"],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, **flags)
+        check = run(
+            [python, "-c", "import yt_dlp.version as v; print(v.__version__)"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            **flags,
+        )
         started = check.returncode == 0 and bool((check.stdout or "").strip())
         detail = (check.stderr or "").strip()[-300:]
     except (OSError, subprocess.SubprocessError) as exc:
@@ -298,12 +307,17 @@ def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: in
     if started:
         return True, ""
     if not previous or previous == "unknown":
-        return False, "The new yt-dlp did not start and the old version is not known, so it could not be put back. " + detail
+        return (
+            False,
+            "The new yt-dlp did not start and the old version is not known, so it could not be put back. " + detail,
+        )
     back = pip(f"yt-dlp=={previous}")
     if back.returncode == 0:
         return False, f"The new yt-dlp did not start, so version {previous} was put back. {detail}".strip()
-    return False, (f"The new yt-dlp did not start and version {previous} could not be put back "
-                   f"({(back.stderr or '').strip()[-200:]}). {detail}").strip()
+    return False, (
+        f"The new yt-dlp did not start and version {previous} could not be put back "
+        f"({(back.stderr or '').strip()[-200:]}). {detail}"
+    ).strip()
 
 
 def find_bundled_ytdlp() -> str | None:
@@ -320,6 +334,7 @@ def find_bundled_ytdlp() -> str | None:
     yt-dlp as non-updatable in that build and points the user at the
     app's release page instead."""
     return _bundled_binary("yt-dlp")
+
 
 def resolve_optional_ydl_extras() -> dict:
     extras: dict[str, Any] = {}
@@ -350,6 +365,7 @@ def find_bundled_aria2c() -> str | None:
     dropped into ~/Downloads was never found."""
     return _bundled_binary("aria2c")
 
+
 def find_aria2c() -> str | None:
     """Bundled copy takes priority over whatever's on PATH, matching
     find_bundled_ffmpeg()'s precedence."""
@@ -363,6 +379,7 @@ CancelledError: Any
 try:
     CancelledError = yt_dlp.utils.DownloadCancelled
 except AttributeError:
+
     class CancelledError(Exception):  # type: ignore[no-redef]
         pass
 
@@ -425,7 +442,9 @@ def reveal_file(path: str) -> None:
         if system == "Windows":
             if os.path.isfile(target):
                 subprocess.run(
-                    ["explorer", "/select,", target], check=False, timeout=15,
+                    ["explorer", "/select,", target],
+                    check=False,
+                    timeout=15,
                 )
             else:
                 os.startfile(folder)  # noqa: S606 - folder, not a file
@@ -506,6 +525,7 @@ def open_folder(path: str) -> None:
     except Exception:  # noqa: BLE001
         pass
 
+
 _BATCH_DANGEROUS = '&|<>^%!"\r\n'
 
 
@@ -513,8 +533,12 @@ def batch_args_unsafe(args: list[str]) -> bool:
     """True when ``args`` would run a Windows ``.bat``/``.cmd`` script with an argument that ``cmd.exe`` would treat as
     commands: it re-parses the command line even without shell=True, so a file name with & | ^ % ! or quotes could
     run extra commands. Always False elsewhere."""
-    return bool(os.name == "nt" and args and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd")
-                and any(ch in a for a in args[1:] for ch in _BATCH_DANGEROUS))
+    return bool(
+        os.name == "nt"
+        and args
+        and os.path.splitext(args[0])[1].lower() in (".bat", ".cmd")
+        and any(ch in a for a in args[1:] for ch in _BATCH_DANGEROUS)
+    )
 
 
 def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> tuple[bool, str]:
@@ -559,8 +583,13 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
 
     try:
         result = subprocess.run(
-            args, shell=False, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
+            args,
+            shell=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
             **_subprocess_creation_flags(),
         )
     except FileNotFoundError:
@@ -573,8 +602,6 @@ def run_post_download_command(command: str, file_path: str, timeout: float = 60.
     if result.returncode != 0:
         return False, (result.stderr or result.stdout or f"Exited with code {result.returncode}").strip()[:500]
     return True, ""
-
-
 
 
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9\-_\u00a1-\uffff]+$")
@@ -636,6 +663,7 @@ def validate_url(url: str) -> tuple[bool, str]:
     # rest of the validation, having already been matched against the
     # strict ytsearch prefix.
     import re as _re
+
     if _re.match(r"^ytsearch\d*:\S", url):
         return True, url
     if any(c.isspace() for c in url):
@@ -666,10 +694,10 @@ def validate_url(url: str) -> tuple[bool, str]:
             close = netloc_host.find("]")
             if close == -1:
                 return False, "Invalid URL format"
-            host = netloc_host[:close + 1]
+            host = netloc_host[: close + 1]
             # Everything after the closing bracket must be optional
             # ":port" (or empty) — anything else is malformed.
-            remainder = netloc_host[close + 1:]
+            remainder = netloc_host[close + 1 :]
             if remainder and not remainder.startswith(":"):
                 return False, "Invalid URL format"
         else:
@@ -689,6 +717,7 @@ def validate_url(url: str) -> tuple[bool, str]:
             # correctly.
             try:
                 import ipaddress
+
                 ipaddress.IPv6Address(inner)
             except ValueError:
                 return False, "Invalid URL format"
@@ -729,10 +758,19 @@ def validate_url(url: str) -> tuple[bool, str]:
 # list - it's the Twitter/X "referring source" tag and never carries
 # meaning for the destination. "mc_eid" is Mailchimp's click id and is
 # added here so the drop list matches the audit's intent.
-_TRACKING_QUERY_KEYS = frozenset({
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-    "fbclid", "gclid", "mc_eid", "ref_src",
-})
+_TRACKING_QUERY_KEYS = frozenset(
+    {
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "fbclid",
+        "gclid",
+        "mc_eid",
+        "ref_src",
+    }
+)
 
 
 def normalize_url(url: str) -> str:
@@ -749,10 +787,7 @@ def normalize_url(url: str) -> str:
         # which builds a dict (losing order) and by default drops
         # blanks. Both properties matter here.
         pairs = parse_qsl(parsed.query, keep_blank_values=True)
-        filtered = [
-            (key, value) for key, value in pairs
-            if key.lower() not in _TRACKING_QUERY_KEYS
-        ]
+        filtered = [(key, value) for key, value in pairs if key.lower() not in _TRACKING_QUERY_KEYS]
         new_query = urlencode(filtered)
         return parsed._replace(query=new_query).geturl()
     except Exception:
@@ -811,7 +846,7 @@ def expand_url_pattern(url: str, limit: int = PATTERN_LIMIT) -> list:
         if values is None:
             continue
         found = True
-        head = url[position:match.start()]
+        head = url[position : match.start()]
         results = [r + head + v for r in results for v in values][:limit]
         position = match.end()
     if not found:
@@ -914,6 +949,7 @@ def detect_url_type(url: str, info: dict | None = None) -> str:
         return "channel"
     return "video"
 
+
 def build_channel_tab_url(url: str, tab: str) -> str:
     """Build a URL for a specific channel tab.
 
@@ -928,13 +964,14 @@ def build_channel_tab_url(url: str, tab: str) -> str:
     path = parsed.path.rstrip("/")
     for suffix in ("/videos", "/shorts", "/streams", "/live", "/featured"):
         if path.endswith(suffix):
-            path = path[:-len(suffix)]
+            path = path[: -len(suffix)]
             break
     if tab and tab not in ("videos", ""):
         path = f"{path}/{tab}"
     else:
         path = f"{path}/videos"
     return parsed._replace(path=path).geturl()
+
 
 def _is_http_url(url: str) -> bool:
     """True when `url` is a well-formed http:// or https:// URL.
@@ -955,6 +992,7 @@ def _is_http_url(url: str) -> bool:
         return False
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
+
 def _is_unsafe_ip(addr) -> bool:
     """L23: True for IPs that a user-supplied URL must never reach —
     private networks, loopback, link-local, multicast, reserved and
@@ -967,8 +1005,12 @@ def _is_unsafe_ip(addr) -> bool:
     if mapped is not None:
         addr = mapped
     return (
-        addr.is_private or addr.is_loopback or addr.is_link_local
-        or addr.is_multicast or addr.is_reserved or addr.is_unspecified
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
     )
 
 
@@ -1037,6 +1079,7 @@ def _build_preview_opener(proxy: str = ""):
     checked; the total chain is capped at 5 (urllib's default is 10).
     Uses the same proxy plumbing as build_proxy_opener so a corporate
     user's preview still goes through the configured proxy."""
+
     class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
         max_redirections = 5
 
@@ -1046,8 +1089,11 @@ def _build_preview_opener(proxy: str = ""):
                     f"Refusing non-http redirect {req.get_full_url()!r} -> {newurl!r}"
                 )
                 raise urllib.error.HTTPError(
-                    req.get_full_url(), code,
-                    "refused non-http redirect", headers, fp,
+                    req.get_full_url(),
+                    code,
+                    "refused non-http redirect",
+                    headers,
+                    fp,
                 )
             safe, reason = _is_public_http_url(newurl)
             if not safe:
@@ -1055,8 +1101,11 @@ def _build_preview_opener(proxy: str = ""):
                     f"Refusing redirect {req.get_full_url()!r} -> {newurl!r}: {reason}"
                 )
                 raise urllib.error.HTTPError(
-                    req.get_full_url(), code,
-                    f"refused unsafe redirect: {reason}", headers, fp,
+                    req.get_full_url(),
+                    code,
+                    f"refused unsafe redirect: {reason}",
+                    headers,
+                    fp,
                 )
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -1079,11 +1128,12 @@ def _build_preview_opener(proxy: str = ""):
             return self.do_open(_PeerCheckedHTTPS, req)
 
     handlers: list[Any] = [_SafeRedirectHandler()]
-    if not proxy:           # with a proxy the peer is the proxy itself; the address check ran on the URL
+    if not proxy:  # with a proxy the peer is the proxy itself; the address check ran on the URL
         handlers += [_HTTPHandler(), _HTTPSHandler()]
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     return urllib.request.build_opener(*handlers)
+
 
 def build_proxy_opener(proxy: str = ""):
     """Build a urllib opener that honours the user's configured proxy.
@@ -1115,6 +1165,7 @@ def build_proxy_opener(proxy: str = ""):
         urllib.request.ProxyHandler({"http": proxy, "https": proxy}),
     )
 
+
 def expand_url_redirect(url: str, timeout: float = 6.0, proxy: str = "") -> str:
     """Follows HTTP redirects for URL preview.
 
@@ -1140,14 +1191,13 @@ def expand_url_redirect(url: str, timeout: float = 6.0, proxy: str = "") -> str:
     # at internal mirrors.
     safe, reason = _is_public_http_url(normalized)
     if not safe:
-        logging.getLogger("MediaDownloader").warning(
-            f"Refusing URL preview for {normalized!r}: {reason}"
-        )
+        logging.getLogger("MediaDownloader").warning(f"Refusing URL preview for {normalized!r}: {reason}")
         return normalized
     opener = _build_preview_opener(proxy)
     for method in ("HEAD", "GET"):
         request = urllib.request.Request(
-            normalized, method=method,
+            normalized,
+            method=method,
             headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-0"},
         )
         try:
@@ -1167,25 +1217,37 @@ def preview_url(url: str, proxy: str = "") -> dict:
     ok, normalized_input = validate_url(url)
     if not ok:
         return {
-            "original": url, "normalized": url, "redirected": url,
-            "url_type": "invalid", "error": normalized_input,
+            "original": url,
+            "normalized": url,
+            "redirected": url,
+            "url_type": "invalid",
+            "error": normalized_input,
         }
     normalized = normalize_url(normalized_input)
     redirected = expand_url_redirect(normalized, proxy=proxy)
     return {
-        "original": url, "normalized": normalized,
+        "original": url,
+        "normalized": normalized,
         "redirected": normalize_url(redirected),
-        "url_type": detect_url_type(redirected), "error": "",
+        "url_type": detect_url_type(redirected),
+        "error": "",
     }
+
 
 # M18: Windows reserved device names. Any of these as a *stem* is
 # reserved regardless of extension, so "CON", "CON.txt", "con.mp4"
 # all refer to the console device (or fail to create) on Windows.
-_WINDOWS_RESERVED_NAMES = frozenset({
-    "CON", "PRN", "AUX", "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-})
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
 
 def sanitize_filename(name: str) -> str:
     """Make a string safe to use as a filename on Windows, macOS, and
@@ -1235,50 +1297,6 @@ def sanitize_filename(name: str) -> str:
     return name or "untitled"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def check_yt_dlp() -> tuple:
     """Item 54: verify yt-dlp is importable AND recent enough.
 
@@ -1287,11 +1305,13 @@ def check_yt_dlp() -> tuple:
     gives the user an actionable error ("update yt-dlp") instead of
     a Failed row on every download until they figure it out."""
     from core.base import MIN_YTDLP_VERSION
+
     try:
         version_str = getattr(yt_dlp.version, "__version__", None) or ""
         if not version_str:
             return True, "Version unknown (older than the app expects)"
         from core.system.app_update import parse_version
+
         parsed = parse_version(version_str)
         minimum = parse_version(MIN_YTDLP_VERSION)
         if parsed < minimum:
@@ -1312,6 +1332,7 @@ def check_yt_dlp() -> tuple:
         cffi_version = "not installed"
         try:
             import curl_cffi  # type: ignore[import-untyped]
+
             cffi_version = getattr(curl_cffi, "__version__", "unknown")
         except ImportError:
             pass
@@ -1325,19 +1346,25 @@ def check_ffmpeg() -> tuple:
     version. Older FFmpeg (< 5.0) is missing filters the app depends
     on for HDR tone-mapping and two-pass loudnorm."""
     from core.base import MIN_FFMPEG_MAJOR_VERSION
+
     bundled = find_bundled_ffmpeg()
     path = bundled or shutil.which("ffmpeg")
     if not path:
         return False, "Not found - merging video+audio, remuxing, and MP3/M4A conversion won't work"
     try:
         result = subprocess.run(
-            [path, "-version"], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=5,
+            [path, "-version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
             **_subprocess_creation_flags(),
         )
         first_line = (result.stdout or "").splitlines()[0] if result.stdout else ""
         # Typical: "ffmpeg version 6.1.1 Copyright (c) 2000-2023 ..."
         import re as _re
+
         match = _re.search(r"ffmpeg version (\d+)\.", first_line)
         location = "Bundled" if bundled else "System install"
         if match:
@@ -1412,7 +1439,9 @@ def _diagnostic_result(name: str, check, required: bool = True) -> dict:
 
 def _probe_url(url: str, opener=None, timeout: float = 6.0) -> tuple[bool, str]:
     request = urllib.request.Request(
-        url, method="GET", headers={"User-Agent": "MediaDownloader-Diagnostics/1.0", "Range": "bytes=0-0"},
+        url,
+        method="GET",
+        headers={"User-Agent": "MediaDownloader-Diagnostics/1.0", "Range": "bytes=0-0"},
     )
     try:
         # The `or urllib.request` fallback was wrong: urllib.request the
@@ -1438,13 +1467,19 @@ def _probe_url(url: str, opener=None, timeout: float = 6.0) -> tuple[bool, str]:
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
         return False, clean_error_text(str(error))
 
+
 def _check_binary_version(binary: str | None, args: list, label: str) -> tuple[bool, str]:
     if not binary:
         return False, f"{label} executable not found"
     try:
         result = subprocess.run(
-            [binary, *args], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=8, check=False,
+            [binary, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
             **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -1454,9 +1489,13 @@ def _check_binary_version(binary: str | None, args: list, label: str) -> tuple[b
     return result.returncode == 0, detail[:300]
 
 
-def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: dict | None = None,
-                          website_url: str = "https://www.youtube.com/",
-                          selected_tests: list | None = None) -> list:
+def run_diagnostic_checks(
+    folder_path: str,
+    proxy: str = "",
+    cookie_opts: dict | None = None,
+    website_url: str = "https://www.youtube.com/",
+    selected_tests: list | None = None,
+) -> list:
     cookie_opts = cookie_opts or {}
     selected = set(selected_tests) if selected_tests is not None else None
     results = []
@@ -1478,10 +1517,13 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: dict |
     # path and reporting failure for a working proxy-only setup.
     proxy_opener = build_proxy_opener(proxy)
 
-    add("Internet test", lambda: _probe_url(
-        "https://connectivitycheck.gstatic.com/generate_204",
-        opener=proxy_opener,
-    ))
+    add(
+        "Internet test",
+        lambda: _probe_url(
+            "https://connectivitycheck.gstatic.com/generate_204",
+            opener=proxy_opener,
+        ),
+    )
 
     def dns_check():
         # DNS resolution is deliberately still done on the system
@@ -1489,36 +1531,48 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: dict |
         # and resolve it themselves, so if this fails but the checks
         # below succeed, the fix is on the resolver side (VPN, hosts
         # file, corporate DNS), not the proxy.
-        addresses = sorted({record[4][0] for record in socket.getaddrinfo("www.youtube.com", 443, type=socket.SOCK_STREAM)})
+        addresses = sorted(
+            {record[4][0] for record in socket.getaddrinfo("www.youtube.com", 443, type=socket.SOCK_STREAM)}
+        )
         return bool(addresses), ", ".join(addresses[:4]) or "No addresses returned"
 
     add("DNS test", dns_check)
     add("Website reachability test", lambda: _probe_url(website_url, opener=proxy_opener))
 
     if proxy:
+
         def proxy_check():
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
             return _probe_url("https://www.youtube.com/", opener=opener)
+
         add("Proxy test", proxy_check, required=False)
     else:
         add("Proxy test", lambda: (True, "Skipped: no proxy is configured"), required=False)
         results[-1]["skipped"] = True
 
     if cookie_opts:
+
         def cookie_check():
             from yt_dlp.cookies import load_cookies
+
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
                 jar = load_cookies(cookie_opts.get("cookiefile"), cookie_opts.get("cookiesfrombrowser"), ydl)
                 return True, f"Loaded {len(jar)} cookie(s) without making a site request"
+
         add("Cookie test", cookie_check, required=False)
     else:
         add("Cookie test", lambda: (True, "Skipped: no cookie source is configured"), required=False)
         results[-1]["skipped"] = True
 
     add("yt-dlp test", check_yt_dlp)
-    add("FFmpeg test", lambda: _check_binary_version(
-        find_bundled_ffmpeg() or shutil.which("ffmpeg"), ["-version"], "FFmpeg",
-    ))
+    add(
+        "FFmpeg test",
+        lambda: _check_binary_version(
+            find_bundled_ffmpeg() or shutil.which("ffmpeg"),
+            ["-version"],
+            "FFmpeg",
+        ),
+    )
     # FFprobe lives in the same bundle as ffmpeg but is resolved
     # independently (it can be present without ffmpeg, or vice versa) -
     # see find_bundled_ffprobe()'s note.
@@ -1531,8 +1585,12 @@ def run_diagnostic_checks(folder_path: str, proxy: str = "", cookie_opts: dict |
 
     def database_check():
         from core.base import check_database
+
         report = check_database()
-        return report["ok"], report["detail"] + ("" if report["ok"] else " - run `python main.py --db-rebuild` to repair")
+        return report["ok"], report["detail"] + (
+            "" if report["ok"] else " - run `python main.py --db-rebuild` to repair"
+        )
+
     add("Database integrity", database_check)
     return results
 
@@ -1613,37 +1671,8 @@ def resolve_outtmpl_for_entry(template: str, index: int) -> str:
         width = match.group(1)
         width = min(int(width), 30) if width else 1
         return f"{index:0{width}d}"
+
     return re.sub(r"%\(playlist_index\)0?(\d*)d", _sub, template)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def parse_custom_headers(text: str) -> dict:
@@ -1676,57 +1705,7 @@ def parse_custom_headers(text: str) -> dict:
     return headers
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def space_shortfall(needed_bytes: int | None, free_bytes: int | None,
-                    margin: float = 0.05) -> int | None:
+def space_shortfall(needed_bytes: int | None, free_bytes: int | None, margin: float = 0.05) -> int | None:
     """How many bytes short the destination is, or None when everything
     fits (or either figure is unknown). ``margin`` keeps a little headroom
     because size estimates are rough and partial files, thumbnails and
@@ -1753,11 +1732,16 @@ def free_disk_bytes(folder) -> int | None:
         return None
 
 
-def resolve_download_folder(base_folder: Path, folder_structure: str, website: str,
-                             media_type: str, subdirectory_extractor: bool = False,
-                             category_folder: str = "",
-                             video_folder_name: str = "Videos",
-                             audio_folder_name: str = "Audio") -> Path:
+def resolve_download_folder(
+    base_folder: Path,
+    folder_structure: str,
+    website: str,
+    media_type: str,
+    subdirectory_extractor: bool = False,
+    category_folder: str = "",
+    video_folder_name: str = "Videos",
+    audio_folder_name: str = "Audio",
+) -> Path:
     """Compute the actual destination folder for a single (non-playlist)
     download given the chosen auto-organize mode.
 
@@ -1798,10 +1782,14 @@ def resolve_download_folder(base_folder: Path, folder_structure: str, website: s
     return root
 
 
-def resolve_playlist_folder(base_folder: Path, playlist_title: str, website: str,
-                             subdirectory_extractor: bool = False,
-                             subdirectory_playlist_title: bool = True,
-                             category_folder: str = "") -> Path:
+def resolve_playlist_folder(
+    base_folder: Path,
+    playlist_title: str,
+    website: str,
+    subdirectory_extractor: bool = False,
+    subdirectory_playlist_title: bool = True,
+    category_folder: str = "",
+) -> Path:
     """Destination folder for a playlist's entries.
 
     Both layers are independently toggleable - Seal calls these
@@ -1846,20 +1834,9 @@ def cookie_options_from_profile(profile: dict) -> dict:
     return {}
 
 
-
 # ---------------------------------------------------------------------------
 # Item 51: content categorisation
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -1871,23 +1848,6 @@ def cookie_options_from_profile(profile: dict) -> dict:
 # each pattern to say "there's (or isn't) a specific extractor for this host"
 # without having to run yt-dlp against the URL a second time.
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 from core.formatting import format_size  # noqa: E402,F401 (used inside this module)
@@ -2050,6 +2010,7 @@ def __getattr__(name):
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     import importlib
+
     value = getattr(importlib.import_module(module), name)
     globals()[name] = value
     return value

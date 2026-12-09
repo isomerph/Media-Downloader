@@ -72,121 +72,190 @@ class PagesMixin:
         menubar = self.menuBar()
 
         file_menu = menubar.addMenu(tr("&File", "MenuBar"))
-        file_menu.addAction(QAction(
-            tr("Import URLs...", "MenuBar"), self,
-            shortcut="Ctrl+O", triggered=self._import_urls,
-        ))
-        file_menu.addAction(QAction(
-            tr("Export URLs...", "MenuBar"), self,
-            shortcut="Ctrl+S", triggered=self._export_urls,
-        ))
-        file_menu.addAction(QAction(
-            tr("Make this my default download manager...", "MenuBar"), self,
-            triggered=self._open_default_setup,
-        ))
-        file_menu.addAction(QAction(
-            tr("Send from phone...", "MenuBar"), self,
-            triggered=self._open_pairing,
-        ))
-        file_menu.addAction(QAction(
-            tr("Hotkey to add the copied link...", "MenuBar"), self,
-            triggered=self._configure_hotkey,
-        ))
-        file_menu.addAction(QAction(
-            tr("Privacy and statistics...", "MenuBar"), self,
-            triggered=self._open_privacy,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Import URLs...", "MenuBar"),
+                self,
+                shortcut="Ctrl+O",
+                triggered=self._import_urls,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Export URLs...", "MenuBar"),
+                self,
+                shortcut="Ctrl+S",
+                triggered=self._export_urls,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Make this my default download manager...", "MenuBar"),
+                self,
+                triggered=self._open_default_setup,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Send from phone...", "MenuBar"),
+                self,
+                triggered=self._open_pairing,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Hotkey to add the copied link...", "MenuBar"),
+                self,
+                triggered=self._configure_hotkey,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Privacy and statistics...", "MenuBar"),
+                self,
+                triggered=self._open_privacy,
+            )
+        )
         file_menu.addSeparator()
         # Item 48: job-file export/import. Distinct from "Export URLs"
         # because it carries the full options snapshot for
         # reproducibility, and from "Export Settings" (in Settings) -
         # a job file is the *inputs* to a batch, not the app config.
-        file_menu.addAction(QAction(
-            tr("Export job file...", "MenuBar"), self,
-            triggered=self._export_job_file,
-        ))
-        file_menu.addAction(QAction(
-            tr("Import job file...", "MenuBar"), self,
-            triggered=self._import_job_file,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Export job file...", "MenuBar"),
+                self,
+                triggered=self._export_job_file,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Import job file...", "MenuBar"),
+                self,
+                triggered=self._import_job_file,
+            )
+        )
         file_menu.addSeparator()
-        file_menu.addAction(QAction(
-            tr("Site profiles...", "MenuBar"), self,
-            triggered=self._open_site_profiles_dialog,
-        ))
-        file_menu.addAction(QAction(
-            tr("Site rules...", "MenuBar"), self,
-            triggered=self._open_site_rules_dialog,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Site profiles...", "MenuBar"),
+                self,
+                triggered=self._open_site_profiles_dialog,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Site rules...", "MenuBar"),
+                self,
+                triggered=self._open_site_rules_dialog,
+            )
+        )
         file_menu.addSeparator()
         # Phase 7 item 13: comprehensive export/import. Distinct from
         # "Export URLs" (URLs only) and "Export job file" (URLs +
         # per-download options) - this is the full user state, including
         # profiles, rules, and site defaults, with secrets stripped.
-        file_menu.addAction(QAction(
-            tr("Export everything...", "MenuBar"), self,
-            triggered=self._export_everything,
-        ))
-        file_menu.addAction(QAction(
-            tr("Import everything...", "MenuBar"), self,
-            triggered=self._import_everything,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Export everything...", "MenuBar"),
+                self,
+                triggered=self._export_everything,
+            )
+        )
+        file_menu.addAction(
+            QAction(
+                tr("Import everything...", "MenuBar"),
+                self,
+                triggered=self._import_everything,
+            )
+        )
         file_menu.addSeparator()
-        file_menu.addAction(QAction(
-            tr("Clean Up Partial Files...", "MenuBar"), self,
-            triggered=self._cleanup_orphaned_partials,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Clean Up Partial Files...", "MenuBar"),
+                self,
+                triggered=self._cleanup_orphaned_partials,
+            )
+        )
         # PART 2: redacted diagnostic bundle for bug reports.
-        file_menu.addAction(QAction(
-            tr("Export diagnostic bundle...", "MenuBar"), self,
-            triggered=self._export_diagnostic_bundle,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Export diagnostic bundle...", "MenuBar"),
+                self,
+                triggered=self._export_diagnostic_bundle,
+            )
+        )
 
-        file_menu.addAction(QAction(
-            tr("Audio Processing...", "MenuBar"), self,
-            triggered=self._open_audio_processing,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Audio Processing...", "MenuBar"),
+                self,
+                triggered=self._open_audio_processing,
+            )
+        )
 
-        file_menu.addAction(QAction(
-            tr("Video Processing...", "MenuBar"), self,
-            triggered=self._open_video_processing,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Video Processing...", "MenuBar"),
+                self,
+                triggered=self._open_video_processing,
+            )
+        )
 
         file_menu.addSeparator()
-        file_menu.addAction(QAction(
-            tr("Exit", "MenuBar"), self,
-            shortcut="Ctrl+Q", triggered=self._exit_application,
-        ))
+        file_menu.addAction(
+            QAction(
+                tr("Exit", "MenuBar"),
+                self,
+                shortcut="Ctrl+Q",
+                triggered=self._exit_application,
+            )
+        )
 
         help_menu = menubar.addMenu(tr("&Help", "MenuBar"))
-        help_menu.addAction(QAction(
-            tr("Keyboard Shortcuts", "MenuBar"), self,
-            triggered=self._edit_shortcuts,
-        ))
-        help_menu.addAction(QAction(
-            tr("User guide", "MenuBar"), self, triggered=self._open_user_guide,
-        ))
-        help_menu.addAction(QAction(
-            tr("Replay the first-run tour", "MenuBar"), self, triggered=self._replay_first_run_tour,
-        ))
+        help_menu.addAction(
+            QAction(
+                tr("Keyboard Shortcuts", "MenuBar"),
+                self,
+                triggered=self._edit_shortcuts,
+            )
+        )
+        help_menu.addAction(
+            QAction(
+                tr("User guide", "MenuBar"),
+                self,
+                triggered=self._open_user_guide,
+            )
+        )
+        help_menu.addAction(
+            QAction(
+                tr("Replay the first-run tour", "MenuBar"),
+                self,
+                triggered=self._replay_first_run_tour,
+            )
+        )
         help_menu.addSeparator()
-        help_menu.addAction(QAction(
-            tr("About", "MenuBar"), self,
-            triggered=lambda: show_about_dialog(self),
-        ))
+        help_menu.addAction(
+            QAction(
+                tr("About", "MenuBar"),
+                self,
+                triggered=lambda: show_about_dialog(self),
+            )
+        )
         self._build_update_menu(help_menu)
-
 
     def _open_user_guide(self) -> None:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
         from core.help_topics import GUIDE_URL
+
         QDesktopServices.openUrl(QUrl(GUIDE_URL))
 
     def _replay_first_run_tour(self) -> None:
         """Show the first-run wizard again. It is for looking: whatever it returns is not applied."""
         from ui.dialogs.dialogs import run_first_run_wizard
+
         run_first_run_wizard(self)
         self._toasts.show(tr("The tour is only a preview; no settings were changed.", "MainWindow"), "info")
 
@@ -215,10 +284,10 @@ class PagesMixin:
 
         page_builders = {
             "download": self._build_download_page,
-            "queue":    self._build_queue_page,
+            "queue": self._build_queue_page,
             "torrents": self._build_torrents_page,
-            "history":  self._build_history_page,
-            "tools":    self._build_tools_page,
+            "history": self._build_history_page,
+            "tools": self._build_tools_page,
             "settings": self._build_settings_page,
         }
         for name, _icon_name, _label in _NAV_ITEMS:
@@ -244,8 +313,10 @@ class PagesMixin:
         self.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
         self.nav_toggle_btn.setIconSize(QSize(18, 18))
         self.nav_toggle_btn.setFixedSize(36, 36)
-        self.nav_toggle_btn.setStyleSheet("QToolButton#navToggle { border: none; background: transparent; border-radius: 18px; padding: 0; min-width: 0; min-height: 0; }"
-                                          "QToolButton#navToggle:hover { background: rgba(127, 127, 127, 40); }")
+        self.nav_toggle_btn.setStyleSheet(
+            "QToolButton#navToggle { border: none; background: transparent; border-radius: 18px; padding: 0; min-width: 0; min-height: 0; }"
+            "QToolButton#navToggle:hover { background: rgba(127, 127, 127, 40); }"
+        )
         self.nav_toggle_btn.clicked.connect(lambda: self._set_nav_collapsed(not self._nav_collapsed, remember=True))
         v.addWidget(self.nav_toggle_btn, 0, Qt.AlignLeft)
 
@@ -267,7 +338,7 @@ class PagesMixin:
         self._nav_rows = {}
         for row, (name, icon_name, label) in enumerate(_NAV_ITEMS):
             item = QListWidgetItem(tr(label, "MainWindow"))
-            item.setToolTip(tr(label, "MainWindow"))                # the only label left when the rail is collapsed
+            item.setToolTip(tr(label, "MainWindow"))  # the only label left when the rail is collapsed
             item.setData(Qt.UserRole, name)
             item.setData(Qt.UserRole + 1, icon_name)
             self.nav_list.addItem(item)
@@ -276,7 +347,7 @@ class PagesMixin:
         v.addWidget(self.nav_list, 1)
 
         self._nav_collapsed = False
-        self._nav_user_choice = self.settings.get("nav_collapsed")      # True / False once the user picked, else automatic
+        self._nav_user_choice = self.settings.get("nav_collapsed")  # True / False once the user picked, else automatic
         self.installEventFilter(_NavAutoCollapse(self))
         self._set_nav_collapsed(bool(self._nav_user_choice), remember=False)
 
@@ -297,7 +368,11 @@ class PagesMixin:
         self._nav_brand.setVisible(not collapsed)
         self.nav_list.setProperty("collapsed", self._nav_collapsed)
         self.nav_list.viewport().update()
-        tip = tr("Show the navigation names", "MainWindow") if collapsed else tr("Collapse the navigation to icons", "MainWindow")
+        tip = (
+            tr("Show the navigation names", "MainWindow")
+            if collapsed
+            else tr("Collapse the navigation to icons", "MainWindow")
+        )
         self.nav_toggle_btn.setToolTip(tip)
         self.nav_toggle_btn.setAccessibleName(tip)
         self._refresh_nav_toggle_icon()
@@ -305,7 +380,7 @@ class PagesMixin:
     def _refresh_nav_toggle_icon(self) -> None:
         pixmap = icons.pixmap("chevron-right", ui_kit.palette()["muted"], 18, 2)
         if not self._nav_collapsed:
-            pixmap = pixmap.transformed(QTransform().scale(-1, 1))     # points left: collapse
+            pixmap = pixmap.transformed(QTransform().scale(-1, 1))  # points left: collapse
         self.nav_toggle_btn.setIcon(QIcon(pixmap))
 
     def _auto_collapse_nav(self, width: int) -> None:
@@ -318,7 +393,11 @@ class PagesMixin:
     def _add_torrent_history(self, entry: dict) -> None:
         """A finished torrent goes to History once (same name and folder is not added twice)."""
         for old in self.history_widget.history:
-            if old.get("format") == "Torrent" and old.get("title") == entry.get("title") and old.get("folder") == entry.get("folder"):
+            if (
+                old.get("format") == "Torrent"
+                and old.get("title") == entry.get("title")
+                and old.get("folder") == entry.get("folder")
+            ):
                 return
         self.history_widget.add_entry(entry)
 
@@ -331,7 +410,7 @@ class PagesMixin:
         if row is not None:
             self.nav_list.setCurrentRow(row)
         if name == "settings" and hasattr(self, "settings_tabs"):
-            self._refresh_settings_marks()          # the dots reflect what was changed since the last visit
+            self._refresh_settings_marks()  # the dots reflect what was changed since the last visit
 
     def _refresh_nav_icons(self, *_args) -> None:
         palette = ui_kit.palette()
@@ -341,11 +420,13 @@ class PagesMixin:
             icon = QIcon()
             icon.addPixmap(
                 icons.pixmap(icon_name, palette["muted"], 18, 2),
-                QIcon.Normal, QIcon.Off,
+                QIcon.Normal,
+                QIcon.Off,
             )
             icon.addPixmap(
                 icons.pixmap(icon_name, palette["on_container"], 18, 2, filled=True),
-                QIcon.Selected, QIcon.Off,
+                QIcon.Selected,
+                QIcon.Off,
             )
             item.setIcon(icon)
         self._nav_delegate.set_colors(palette["accent"], palette["accent_fg"])
@@ -391,10 +472,12 @@ class PagesMixin:
             tr("\U0001f512 Private session", "MainWindow"),
         )
         self._private_session_chip.setProperty("role", "chip")
-        self._private_session_chip.setToolTip(tr(
-            "New downloads will save to a hidden folder and skip history / stats.",
-            "MainWindow",
-        ))
+        self._private_session_chip.setToolTip(
+            tr(
+                "New downloads will save to a hidden folder and skip history / stats.",
+                "MainWindow",
+            )
+        )
         self._private_session_chip.setVisible(False)
         layout.addWidget(self._private_session_chip)
 
@@ -402,11 +485,12 @@ class PagesMixin:
             tr("Wipe this session", "MainWindow"),
         )
         self._wipe_session_btn.setProperty("variant", "text")
-        self._wipe_session_btn.setToolTip(tr(
-            "Clear the URL box and the developer log for this session. "
-            "History and settings are not touched.",
-            "MainWindow",
-        ))
+        self._wipe_session_btn.setToolTip(
+            tr(
+                "Clear the URL box and the developer log for this session. History and settings are not touched.",
+                "MainWindow",
+            )
+        )
         self._wipe_session_btn.clicked.connect(self._wipe_private_session)
         self._wipe_session_btn.setVisible(False)
         layout.addWidget(self._wipe_session_btn)
@@ -414,7 +498,9 @@ class PagesMixin:
         layout.addStretch(1)
 
         self.paste_link_btn = ui_kit.IconPushButton(
-            tr("Paste link", "MainWindow"), "clipboard-paste", "tonal",
+            tr("Paste link", "MainWindow"),
+            "clipboard-paste",
+            "tonal",
         )
         self.paste_link_btn.setToolTip(
             tr("Paste the first link from your clipboard", "MainWindow"),
@@ -450,8 +536,7 @@ class PagesMixin:
         self._show_page("download")
         self.url_text.setFocus()
         self._toast(
-            tr("Pasted {count} link(s) from the clipboard.", "MainWindow")
-                .format(count=len(accepted)),
+            tr("Pasted {count} link(s) from the clipboard.", "MainWindow").format(count=len(accepted)),
             "success",
         )
 
@@ -501,7 +586,7 @@ class PagesMixin:
 
         layout.addWidget(self._build_url_box())
 
-        choice_row = FlowLayout(h_spacing=8, v_spacing=6)    # wraps instead of forcing a horizontal scrollbar
+        choice_row = FlowLayout(h_spacing=8, v_spacing=6)  # wraps instead of forcing a horizontal scrollbar
         self._download_as_label = QLabel(tr("Download as", "MainWindow"))
         choice_row.addWidget(self._download_as_label)
         self.media_type_combo = QComboBox()
@@ -541,11 +626,13 @@ class PagesMixin:
         # control in the empty state.
         self.set_site_default_btn = QPushButton(tr("Default for site", "MainWindow"))
         self.set_site_default_btn.setProperty("variant", "text")
-        self.set_site_default_btn.setToolTip(tr(
-            "Save the current profile as the default for this link's host. "
-            "It's applied automatically when queuing other links from that site.",
-            "MainWindow",
-        ))
+        self.set_site_default_btn.setToolTip(
+            tr(
+                "Save the current profile as the default for this link's host. "
+                "It's applied automatically when queuing other links from that site.",
+                "MainWindow",
+            )
+        )
         self.set_site_default_btn.clicked.connect(self._set_site_default_for_selected)
         self.set_site_default_btn.setVisible(False)
         choice_row.addWidget(self.set_site_default_btn)
@@ -583,16 +670,27 @@ class PagesMixin:
         layout.addWidget(self.simple_picker)
         layout.addLayout(format_row)
         self._advanced_only_widgets = [
-            self._profile_label, self.download_preset_combo, save_profile_btn,
-            manage_profiles_btn, advanced_options_btn, self._format_summary_label,
+            self._profile_label,
+            self.download_preset_combo,
+            save_profile_btn,
+            manage_profiles_btn,
+            advanced_options_btn,
+            self._format_summary_label,
         ]
         self._simple_syncing = False
         self._file_mode = False
         # Everything that only makes sense for video and audio; hidden while every link is a plain file.
         self._media_only_widgets = [
-            self._download_as_label, self.media_type_combo, self._profile_label, self.download_preset_combo,
-            save_profile_btn, manage_profiles_btn, self.set_site_default_btn, self.simple_picker,
-            self.apply_to_all_btn, advanced_options_btn,
+            self._download_as_label,
+            self.media_type_combo,
+            self._profile_label,
+            self.download_preset_combo,
+            save_profile_btn,
+            manage_profiles_btn,
+            self.set_site_default_btn,
+            self.simple_picker,
+            self.apply_to_all_btn,
+            advanced_options_btn,
         ]
         self._apply_ui_level(self.settings.get("ui_level"))
         self._recent_commands = []
@@ -624,19 +722,25 @@ class PagesMixin:
 
         self.package_edit = QLineEdit()
         self.package_edit.setPlaceholderText(tr("Package name (optional)", "MainWindow"))
-        self.package_edit.setToolTip(tr(
-            "Name this batch to save it in its own folder and group it in the queue. Leave empty for the usual "
-            "behaviour.", "MainWindow"))
+        self.package_edit.setToolTip(
+            tr(
+                "Name this batch to save it in its own folder and group it in the queue. Leave empty for the usual "
+                "behaviour.",
+                "MainWindow",
+            )
+        )
         self.package_edit.setMaxLength(80)
         self.package_edit.setClearButtonEnabled(True)
         self.package_edit.setMaximumWidth(220)
-        self.package_edit.setVisible(self.settings.get("ui_level") != "simple")   # appears with 2+ links in Simple mode
+        self.package_edit.setVisible(self.settings.get("ui_level") != "simple")  # appears with 2+ links in Simple mode
         sticky_layout.addWidget(self.package_edit)
 
         sticky_layout.addStretch(1)
 
         self.add_all_btn = ui_kit.IconPushButton(
-            tr("Download", "MainWindow"), "download", "accent",
+            tr("Download", "MainWindow"),
+            "download",
+            "accent",
         )
         self.add_all_btn.setEnabled(False)
         self.add_all_btn.clicked.connect(self._add_all_to_queue)
@@ -660,7 +764,12 @@ class PagesMixin:
 
         self.url_text = UrlDropTextEdit()
         self.url_text.setFixedHeight(90)
-        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line, or drop them here. For a file link you can add its SHA-256 after it to verify the download.", "MainWindow"))
+        self.url_text.setPlaceholderText(
+            tr(
+                "Paste one or more links, one per line, or drop them here. For a file link you can add its SHA-256 after it to verify the download.",
+                "MainWindow",
+            )
+        )
         self.url_text.textChanged.connect(self._schedule_scan)
         self.url_text.setContextMenuPolicy(Qt.CustomContextMenu)
         self.url_text.customContextMenuRequested.connect(self._show_url_context_menu)
@@ -717,7 +826,9 @@ class PagesMixin:
         row.addWidget(self.folder_edit, 1)
 
         browse_btn = ui_kit.IconPushButton(
-            tr("Browse...", "MainWindow"), "folder-open", None,
+            tr("Browse...", "MainWindow"),
+            "folder-open",
+            None,
         )
         browse_btn.setAccessibleName(tr("Browse for the save location", "MainWindow"))
         browse_btn.clicked.connect(self._browse_folder)
@@ -747,12 +858,14 @@ class PagesMixin:
     def _build_torrents_page(self) -> QWidget:
         from core.downloads import torrent as torrent_core
         from ui.pages.torrents import TorrentsPage
+
         self.torrents_page = TorrentsPage(torrent_core.hub(), lambda: self.folder_edit.text().strip())
         self.torrents_page.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
         self.torrents_page.torrent_finished.connect(
-            lambda name: self._toast(tr("Torrent finished: {name}", "MainWindow").format(name=name), "success"))
+            lambda name: self._toast(tr("Torrent finished: {name}", "MainWindow").format(name=name), "success")
+        )
         if torrent_core.available() and torrent_core.has_saved_torrents():
-            QTimer.singleShot(0, self.torrents_page.engine)          # carry on with last session's torrents
+            QTimer.singleShot(0, self.torrents_page.engine)  # carry on with last session's torrents
         return self.torrents_page
 
     def _build_history_page(self) -> QWidget:

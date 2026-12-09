@@ -1,5 +1,6 @@
 """Start at sign-in (current user, no admin). Windows: one value under HKCU\\...\\Run (the registry is injectable).
 Linux: an XDG autostart ``.desktop`` file. macOS: a LaunchAgent plist. Qt-free."""
+
 from __future__ import annotations
 
 import plistlib
@@ -44,8 +45,10 @@ def file_text(platform: str | None = None, args: list[str] | None = None) -> str
     if platform == "darwin":
         return plistlib.dumps({"Label": AGENT_LABEL, "ProgramArguments": args, "RunAtLoad": True}).decode("utf-8")
     exec_line = " ".join(shlex.quote(a).replace("%", "%%") for a in args)
-    return ("[Desktop Entry]\nType=Application\nName=Media Downloader Ultra\n"
-            f"Exec={exec_line}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+    return (
+        "[Desktop Entry]\nType=Application\nName=Media Downloader Ultra\n"
+        f"Exec={exec_line}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    )
 
 
 def command() -> str:
@@ -53,6 +56,7 @@ def command() -> str:
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}" {BACKGROUND_FLAG}'
     from core.system.associations import _gui_python
+
     script = Path(__file__).resolve().parents[2] / "ui" / "main.py"
     return f'"{_gui_python()}" "{script}" {BACKGROUND_FLAG}'
 
@@ -63,6 +67,7 @@ def _registry(reg):
     if not supported():
         return None
     from core.system.associations import WinRegistry
+
     return WinRegistry()
 
 
@@ -75,7 +80,7 @@ def is_enabled(reg=None, target: Path | None = None) -> bool:
         path = target or file_target()
         return bool(path and path.is_file())
     reg = _registry(reg)
-    return bool(reg and (reg.get(RUN_KEY, VALUE_NAME) or "").strip())        # an empty value is not "enabled"
+    return bool(reg and (reg.get(RUN_KEY, VALUE_NAME) or "").strip())  # an empty value is not "enabled"
 
 
 def is_current(reg=None, cmd: str | None = None, target: Path | None = None) -> bool:
@@ -88,7 +93,9 @@ def is_current(reg=None, cmd: str | None = None, target: Path | None = None) -> 
             return False
     reg = _registry(reg)
     stored = (reg.get(RUN_KEY, VALUE_NAME) or "") if reg else ""
-    return bool(stored) and stored.strip().casefold() == (cmd or command()).strip().casefold()    # Windows paths ignore case
+    return (
+        bool(stored) and stored.strip().casefold() == (cmd or command()).strip().casefold()
+    )  # Windows paths ignore case
 
 
 def set_enabled(enabled: bool, reg=None, cmd: str | None = None, target: Path | None = None) -> bool:

@@ -34,32 +34,24 @@ class SettingsMixin:
         if ts is None:
             return
         try:
-            when = (
-                datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
-                if ts > 0 else ""
-            )
+            when = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts > 0 else ""
         except (OSError, ValueError, OverflowError):
             when = ""
         restored = len(self.queue_manager.queue_items)
-        done = sum(1 for it in self.queue_manager.queue_items.values()
-                   if it.get("status") == "Done")
-        failed = sum(1 for it in self.queue_manager.queue_items.values()
-                     if it.get("status") == "Failed")
+        done = sum(1 for it in self.queue_manager.queue_items.values() if it.get("status") == "Done")
+        failed = sum(1 for it in self.queue_manager.queue_items.values() if it.get("status") == "Failed")
         history_count = len(self.history_widget.history)
         lines = [
             tr("The previous session ended unexpectedly.", "MainWindow"),
         ]
         if when:
-            lines.append(
-                tr("Last known activity: {when}", "MainWindow").format(when=when)
-            )
+            lines.append(tr("Last known activity: {when}", "MainWindow").format(when=when))
         lines.append("")
+        lines.append(tr("Restored from disk:", "MainWindow"))
         lines.append(
-            tr("Restored from disk:", "MainWindow")
-        )
-        lines.append(
-            tr("  • {n} download(s) in the queue ({d} done, {f} failed)",
-               "MainWindow").format(n=restored, d=done, f=failed)
+            tr("  • {n} download(s) in the queue ({d} done, {f} failed)", "MainWindow").format(
+                n=restored, d=done, f=failed
+            )
         )
         lines.append(
             tr("  • {n} history entr(y/ies)", "MainWindow").format(
@@ -68,13 +60,17 @@ class SettingsMixin:
         )
         lines.append("")
         lines.append(
-            tr("Not restored: any in-flight downloads whose progress "
-               "wasn't saved within 30s of the crash; partial files "
-               "remain on disk and will resume if re-queued.",
-               "MainWindow")
+            tr(
+                "Not restored: any in-flight downloads whose progress "
+                "wasn't saved within 30s of the crash; partial files "
+                "remain on disk and will resume if re-queued.",
+                "MainWindow",
+            )
         )
         QMessageBox.information(
-            self, tr("Crash recovery", "MainWindow"), "\n".join(lines),
+            self,
+            tr("Crash recovery", "MainWindow"),
+            "\n".join(lines),
         )
 
     def _show_developer_log(self) -> None:
@@ -112,7 +108,7 @@ class SettingsMixin:
         scale_row.addWidget(QLabel(tr("Font size:", "MainWindow")))
         self.font_scale_combo = QComboBox()
         for pct, label in (
-            (90,  tr("Small (90%)", "MainWindow")),
+            (90, tr("Small (90%)", "MainWindow")),
             (100, tr("Normal (100%)", "MainWindow")),
             (115, tr("Large (115%)", "MainWindow")),
             (130, tr("Extra Large (130%)", "MainWindow")),
@@ -157,9 +153,7 @@ class SettingsMixin:
             self.settings.get("ui_layout_direction", "auto"),
         )
         self.layout_direction_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.layout_direction_combo.currentIndexChanged.connect(
-            self._on_layout_direction_changed
-        )
+        self.layout_direction_combo.currentIndexChanged.connect(self._on_layout_direction_changed)
         rtl_row.addWidget(self.layout_direction_combo)
         rtl_row.addStretch(1)
         outer.addLayout(rtl_row)
@@ -173,7 +167,7 @@ class SettingsMixin:
         value = self.layout_direction_combo.currentData() or "auto"
         self.settings["ui_layout_direction"] = value
         self._apply_theme(self.dark_mode)
-    
+
     def _build_automation_box(self) -> QGroupBox:
         box = QGroupBox(tr("Automation", "MainWindow"))
         v = QVBoxLayout(box)
@@ -182,13 +176,22 @@ class SettingsMixin:
         self.clipboard_monitor_check.toggled.connect(self._on_clipboard_monitor_toggled)
         v.addWidget(self.clipboard_monitor_check)
 
-        self.drop_zone_check = QCheckBox(tr("Show the drop zone (a small always-on-top target for dropping links)", "MainWindow"))
-        self.drop_zone_check.setToolTip(tr("Drag links, magnets or link files from a browser or folder onto it from anywhere. Shortcut: Ctrl+Shift+D.", "MainWindow"))
+        self.drop_zone_check = QCheckBox(
+            tr("Show the drop zone (a small always-on-top target for dropping links)", "MainWindow")
+        )
+        self.drop_zone_check.setToolTip(
+            tr(
+                "Drag links, magnets or link files from a browser or folder onto it from anywhere. Shortcut: Ctrl+Shift+D.",
+                "MainWindow",
+            )
+        )
         self.drop_zone_check.toggled.connect(self._on_drop_zone_toggled)
         v.addWidget(self.drop_zone_check)
 
         api_row = QHBoxLayout()
-        self.api_check = QCheckBox(tr("Local API for scripts, browser extension and AI assistants (this computer only)", "MainWindow"))
+        self.api_check = QCheckBox(
+            tr("Local API for scripts, browser extension and AI assistants (this computer only)", "MainWindow")
+        )
         self.api_check.setToolTip(tr("Listens on 127.0.0.1 only and needs the access token below.", "MainWindow"))
         self.api_check.toggled.connect(self._on_api_toggled)
         api_row.addWidget(self.api_check, 1)
@@ -197,8 +200,18 @@ class SettingsMixin:
         api_row.addWidget(self.api_token_btn)
         v.addLayout(api_row)
 
-        self.start_for_browser_check = QCheckBox(tr("Start Media Downloader in the background when the browser extension sends a link and the app is closed", "MainWindow"))
-        self.start_for_browser_check.setToolTip(tr("Starts a window-less copy that queues and downloads the link. Close that copy from Task Manager before opening the app window.", "MainWindow"))
+        self.start_for_browser_check = QCheckBox(
+            tr(
+                "Start Media Downloader in the background when the browser extension sends a link and the app is closed",
+                "MainWindow",
+            )
+        )
+        self.start_for_browser_check.setToolTip(
+            tr(
+                "Starts a window-less copy that queues and downloads the link. Close that copy from Task Manager before opening the app window.",
+                "MainWindow",
+            )
+        )
         v.addWidget(self.start_for_browser_check)
 
         browser_row = QHBoxLayout()
@@ -242,9 +255,9 @@ class SettingsMixin:
         # then an optional program. Both skip private downloads.
         rules_row = QHBoxLayout()
         self.post_rules_btn = QPushButton(tr("After-download rules...", "MainWindow"))
-        self.post_rules_btn.setToolTip(tr(
-            "Convert audio, change the container or move files automatically when a download finishes",
-            "MainWindow"))
+        self.post_rules_btn.setToolTip(
+            tr("Convert audio, change the container or move files automatically when a download finishes", "MainWindow")
+        )
         self.post_rules_btn.clicked.connect(self._open_post_rules)
         rules_row.addWidget(self.post_rules_btn)
         self.post_rules_label = QLabel("")
@@ -254,9 +267,9 @@ class SettingsMixin:
 
         subs_row = QHBoxLayout()
         self.subscriptions_btn = QPushButton(tr("Subscriptions...", "MainWindow"))
-        self.subscriptions_btn.setToolTip(tr(
-            "Watch channels or playlists and be told (or auto-queue) when new videos appear",
-            "MainWindow"))
+        self.subscriptions_btn.setToolTip(
+            tr("Watch channels or playlists and be told (or auto-queue) when new videos appear", "MainWindow")
+        )
         self.subscriptions_btn.clicked.connect(lambda: self._open_subscriptions())
         subs_row.addWidget(self.subscriptions_btn)
         subs_row.addStretch(1)
@@ -269,9 +282,13 @@ class SettingsMixin:
         self.post_download_command_edit.editingFinished.connect(self._on_post_command_edited)
         command_row.addWidget(self.post_download_command_edit, 1)
         v.addLayout(command_row)
-        command_hint = QLabel(tr(
-            "{file} becomes the finished file's path. The program runs without a shell. "
-            "Only use programs you trust. Private downloads never run it.", "MainWindow"))
+        command_hint = QLabel(
+            tr(
+                "{file} becomes the finished file's path. The program runs without a shell. "
+                "Only use programs you trust. Private downloads never run it.",
+                "MainWindow",
+            )
+        )
         command_hint.setWordWrap(True)
         command_hint.setProperty("role", "muted")
         v.addWidget(command_hint)
@@ -280,29 +297,35 @@ class SettingsMixin:
         # Item 43: metered-connection hold. The checkbox is disabled
         # when the OS backend doesn't support the Metered feature, so
         # the user can see why the toggle does nothing.
-        self.pause_on_metered_check = QCheckBox(tr(
-            "Pause the queue on metered connections (cellular, Wi-Fi hotspot)",
-            "MainWindow",
-        ))
-        self.pause_on_metered_check.setToolTip(tr(
-            "Uses the operating system's metered-connection flag. When the "
-            "network becomes metered while downloads are running, the queue "
-            "is held until the connection is no longer metered or you click "
-            "Resume All.",
-            "MainWindow",
-        ))
+        self.pause_on_metered_check = QCheckBox(
+            tr(
+                "Pause the queue on metered connections (cellular, Wi-Fi hotspot)",
+                "MainWindow",
+            )
+        )
+        self.pause_on_metered_check.setToolTip(
+            tr(
+                "Uses the operating system's metered-connection flag. When the "
+                "network becomes metered while downloads are running, the queue "
+                "is held until the connection is no longer metered or you click "
+                "Resume All.",
+                "MainWindow",
+            )
+        )
         self.pause_on_metered_check.setAccessibleName(
             tr("Pause the queue on metered connections", "MainWindow"),
         )
-        self.pause_on_metered_check.toggled.connect(
-            self._on_pause_on_metered_toggled
-        )
+        self.pause_on_metered_check.toggled.connect(self._on_pause_on_metered_toggled)
         self.pause_on_metered_check.setEnabled(self._qnetinfo is not None)
         v.addWidget(self.pause_on_metered_check)
         self.pause_on_battery_check = QCheckBox(tr("Pause the queue while running on battery power", "MainWindow"))
-        self.pause_on_battery_check.setToolTip(tr(
-            "Holds the queue while this computer is unplugged and starts it again when plugged in. "
-            "Resume All overrides it.", "MainWindow"))
+        self.pause_on_battery_check.setToolTip(
+            tr(
+                "Holds the queue while this computer is unplugged and starts it again when plugged in. "
+                "Resume All overrides it.",
+                "MainWindow",
+            )
+        )
         self.pause_on_battery_check.toggled.connect(self._on_pause_on_battery_toggled)
         v.addWidget(self.pause_on_battery_check)
 
@@ -313,7 +336,8 @@ class SettingsMixin:
         close_layout = QVBoxLayout(close_box)
         self.close_behavior_combo = QComboBox()
         self.close_behavior_combo.addItem(
-            tr("Always minimize to tray", "MainWindow"), "tray_always",
+            tr("Always minimize to tray", "MainWindow"),
+            "tray_always",
         )
         self.close_behavior_combo.addItem(
             tr(
@@ -323,7 +347,8 @@ class SettingsMixin:
             "tray_if_active",
         )
         self.close_behavior_combo.addItem(
-            tr("Always quit the app", "MainWindow"), "quit",
+            tr("Always quit the app", "MainWindow"),
+            "quit",
         )
         self.close_behavior_combo.setAccessibleName(
             tr("Close button behavior", "MainWindow"),
@@ -332,41 +357,43 @@ class SettingsMixin:
             self.settings.get("close_behavior", "tray_always"),
         )
         self.close_behavior_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.close_behavior_combo.currentIndexChanged.connect(
-            self._on_close_behavior_changed
-        )
+        self.close_behavior_combo.currentIndexChanged.connect(self._on_close_behavior_changed)
         close_layout.addWidget(self.close_behavior_combo)
-        close_layout.addWidget(_muted(tr(
-            "\"Only while downloads are running\" hides the app to the "
-            "tray so queued downloads keep going, and quits normally "
-            "when the queue is empty. Use File \u2192 Exit or the tray "
-            "menu's Exit to quit at any time regardless of this setting.",
-            "MainWindow",
-        )))
+        close_layout.addWidget(
+            _muted(
+                tr(
+                    '"Only while downloads are running" hides the app to the '
+                    "tray so queued downloads keep going, and quits normally "
+                    "when the queue is empty. Use File \u2192 Exit or the tray "
+                    "menu's Exit to quit at any time regardless of this setting.",
+                    "MainWindow",
+                )
+            )
+        )
         v.addWidget(close_box)
 
         # Phase 7 item 11: optional webhook notification.
         webhook_box = QGroupBox(tr("Webhook notifications", "MainWindow"))
         webhook_layout = QVBoxLayout(webhook_box)
-        webhook_layout.addWidget(_muted(tr(
-            "POST a small JSON payload to a URL on selected events. "
-            "HTTPS only. Useful for Discord / Slack / Teams webhooks or "
-            "custom automation. The URL is treated as a secret; it's "
-            "not included in comprehensive exports.",
-            "MainWindow",
-        )))
+        webhook_layout.addWidget(
+            _muted(
+                tr(
+                    "POST a small JSON payload to a URL on selected events. "
+                    "HTTPS only. Useful for Discord / Slack / Teams webhooks or "
+                    "custom automation. The URL is treated as a secret; it's "
+                    "not included in comprehensive exports.",
+                    "MainWindow",
+                )
+            )
+        )
         webhook_url_row = QHBoxLayout()
         webhook_url_row.addWidget(QLabel(tr("Webhook URL:", "MainWindow")))
-        self.webhook_url_edit = QLineEdit(
-            self.settings.get("webhook_url", "")
-        )
+        self.webhook_url_edit = QLineEdit(self.settings.get("webhook_url", ""))
         self.webhook_url_edit.setPlaceholderText("https://...")
         self.webhook_url_edit.setAccessibleName(
             tr("Webhook URL", "MainWindow"),
         )
-        self.webhook_url_edit.textChanged.connect(
-            self._on_webhook_url_changed
-        )
+        self.webhook_url_edit.textChanged.connect(self._on_webhook_url_changed)
         webhook_url_row.addWidget(self.webhook_url_edit, 1)
         webhook_layout.addLayout(webhook_url_row)
 
@@ -381,7 +408,7 @@ class SettingsMixin:
             check.toggled.connect(self._on_webhook_events_changed)
             self._webhook_event_checks[event_key] = check
             webhook_layout.addWidget(check)
-        v.addWidget(webhook_box)        
+        v.addWidget(webhook_box)
 
         # Phase 5 item 8: completion action (sleep / shutdown) with
         # optional countdown. Only activates once the user picks a
@@ -398,9 +425,7 @@ class SettingsMixin:
             self.settings.get("completion_action", "none"),
         )
         self.completion_action_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.completion_action_combo.currentIndexChanged.connect(
-            self._on_completion_action_changed
-        )
+        self.completion_action_combo.currentIndexChanged.connect(self._on_completion_action_changed)
         completion_row.addWidget(self.completion_action_combo)
         completion_row.addWidget(QLabel(tr("after", "MainWindow")))
         self.completion_delay_spin = QSpinBox()
@@ -411,9 +436,7 @@ class SettingsMixin:
             _delay = 60
         self.completion_delay_spin.setValue(_delay)
         self.completion_delay_spin.setSuffix(tr(" s", "MainWindow"))
-        self.completion_delay_spin.valueChanged.connect(
-            self._on_completion_delay_changed
-        )
+        self.completion_delay_spin.valueChanged.connect(self._on_completion_delay_changed)
         completion_row.addWidget(self.completion_delay_spin)
         completion_row.addStretch(1)
         v.addLayout(completion_row)
@@ -436,6 +459,7 @@ class SettingsMixin:
     def _torrent_activity(self) -> dict:
         try:
             from core.downloads import torrent as torrent_core
+
             return torrent_core.hub().activity()
         except Exception:  # noqa: BLE001
             return {"active": 0, "queued": 0, "paused": 0, "seeding": 0}
@@ -463,7 +487,8 @@ class SettingsMixin:
         if hasattr(self, "_banner_host"):
             if metered and "metered_hold" not in self._banners:
                 self._show_banner(
-                    "metered_hold", "warning",
+                    "metered_hold",
+                    "warning",
                     tr(
                         "The queue is on hold because this connection is metered.",
                         "MainWindow",
@@ -479,16 +504,19 @@ class SettingsMixin:
         # consistent with the glyphs the queue cards, history cards
         # and tray already use (○ ▼ ⏸ ✓ ✗ ✕).
         held_reason = (
-            tr("\u23f3 Queue held (metered)", "MainWindow") if metered
-            else tr("\U0001F50B Queue held (on battery)", "MainWindow") if battery
+            tr("\u23f3 Queue held (metered)", "MainWindow")
+            if metered
+            else tr("\U0001f50b Queue held (on battery)", "MainWindow")
+            if battery
             else tr("\u23f8 Queue paused", "MainWindow")
         )
         held = paused or metered or battery
         if held and (active or queued):
             self._queue_status_label.setText(
-                tr("{reason} \u2022 {active} active \u2022 {queued} queued",
-                   "MainWindow").format(
-                    reason=held_reason, active=active, queued=queued,
+                tr("{reason} \u2022 {active} active \u2022 {queued} queued", "MainWindow").format(
+                    reason=held_reason,
+                    active=active,
+                    queued=queued,
                 )
             )
         elif held:
@@ -498,8 +526,7 @@ class SettingsMixin:
             self._queue_status_label.setText(held_reason)
         elif active or queued:
             self._queue_status_label.setText(
-                tr("\u25bc {active} active \u2022 {queued} queued",
-                   "MainWindow").format(active=active, queued=queued)
+                tr("\u25bc {active} active \u2022 {queued} queued", "MainWindow").format(active=active, queued=queued)
             )
         else:
             self._queue_status_label.setText("")
@@ -524,10 +551,11 @@ class SettingsMixin:
             return
         if paused:
             self._show_banner(
-                "queue_paused", "info",
+                "queue_paused",
+                "info",
                 tr(
-                    "The queue is paused. New downloads will stay queued "
-                    "until you resume it.", "MainWindow",
+                    "The queue is paused. New downloads will stay queued until you resume it.",
+                    "MainWindow",
                 ),
                 tr("Resume All", "MainWindow"),
                 self.queue_manager.resume_all,

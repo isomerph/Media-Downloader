@@ -9,11 +9,9 @@ from datetime import time as dtime
 _HHMM_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
-
 def is_hhmm(text) -> bool:
     """True for a 24-hour ``HH:MM`` time such as ``07:30``."""
     return isinstance(text, str) and bool(_HHMM_RE.match(text.strip()))
-
 
 
 def _parse_hhmm(text: str) -> dtime | None:
@@ -23,9 +21,7 @@ def _parse_hhmm(text: str) -> dtime | None:
     return dtime(hour=int(parts[0]), minute=int(parts[1]))
 
 
-
 _DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-
 
 
 def parse_days(value) -> list | None:
@@ -79,7 +75,6 @@ def parse_days(value) -> list | None:
     return [] if len(found) == 7 else sorted(found)
 
 
-
 def format_days(days) -> str:
     """The inverse of parse_days: ``[0, 1, 2, 3, 4]`` -> ``"Mon-Fri"``, ``[]`` -> ``""`` (every day)."""
     parsed = parse_days(days)
@@ -91,10 +86,11 @@ def format_days(days) -> str:
         j = i
         while j + 1 < len(parsed) and parsed[j + 1] == parsed[j] + 1:
             j += 1
-        parts.append(f"{names[parsed[i]]}-{names[parsed[j]]}" if j - i >= 2 else ", ".join(names[d] for d in parsed[i:j + 1]))
+        parts.append(
+            f"{names[parsed[i]]}-{names[parsed[j]]}" if j - i >= 2 else ", ".join(names[d] for d in parsed[i : j + 1])
+        )
         i = j + 1
     return ", ".join(parts)
-
 
 
 def _time_in_range(now: dtime, start: dtime, end: dtime) -> bool:
@@ -108,9 +104,7 @@ def _time_in_range(now: dtime, start: dtime, end: dtime) -> bool:
     return now >= start or now < end
 
 
-
-def current_schedule(schedules: list,
-                     now: datetime | None = None) -> tuple[bool, int | None]:
+def current_schedule(schedules: list, now: datetime | None = None) -> tuple[bool, int | None]:
     """Return (matched, limit_bytes) for the current time.
 
     * (False, None) - no schedule matched; caller falls through to
@@ -136,7 +130,7 @@ def current_schedule(schedules: list,
         if days:
             weekday = (now or datetime.now()).weekday()
             if start > end and current < end:
-                weekday = (weekday - 1) % 7      # after midnight this is still the window that began yesterday
+                weekday = (weekday - 1) % 7  # after midnight this is still the window that began yesterday
             if weekday not in days:
                 continue
         try:
@@ -147,7 +141,6 @@ def current_schedule(schedules: list,
             return True, None
         return True, kbps * 1024
     return False, None
-
 
 
 def per_site_request_delay(url: str, per_site_delays: dict) -> tuple[bool, int | None]:
@@ -170,6 +163,7 @@ def per_site_request_delay(url: str, per_site_delays: dict) -> tuple[bool, int |
     if not isinstance(per_site_delays, dict) or not per_site_delays:
         return False, None
     from urllib.parse import urlparse
+
     try:
         host = (urlparse(url).hostname or "").lower().rstrip(".")
     except (ValueError, AttributeError):
@@ -198,7 +192,6 @@ def per_site_request_delay(url: str, per_site_delays: dict) -> tuple[bool, int |
     return False, None
 
 
-
 def per_site_limit(url: str, per_site_limits: dict) -> tuple[bool, int | None]:
     """Return (matched, limit_bytes) for a URL's host.
 
@@ -209,6 +202,7 @@ def per_site_limit(url: str, per_site_limits: dict) -> tuple[bool, int | None]:
         return False, None
     try:
         from urllib.parse import urlparse
+
         host = (urlparse(url).hostname or "").lower().rstrip(".")
     except (ValueError, AttributeError):
         return False, None

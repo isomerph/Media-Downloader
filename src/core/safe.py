@@ -5,6 +5,7 @@ is expected, NaN, infinity, a ten-thousand-digit integer, or a digit like "²" t
 but ``int()`` rejects. Every one of those has crashed the app or drawn a wrong value at some point, so code that
 reads such a value goes through these helpers instead of a bare ``int()``/``float()``.
 """
+
 from __future__ import annotations
 
 import math

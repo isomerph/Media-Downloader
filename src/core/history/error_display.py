@@ -44,16 +44,15 @@ def translated_error_text(error_info: dict) -> tuple:
             tr("Disk Error", "ErrorCategories"),
             tr("Check disk space and permissions for the download folder.", "ErrorCategories"),
         ),
-
         "verification": (
             tr("Verification Failed", "ErrorCategories"),
             tr(
                 "The downloaded file failed the post-download decode check. "
                 "The source may be corrupt, or the download may have been "
-                "truncated.", "ErrorCategories",
+                "truncated.",
+                "ErrorCategories",
             ),
         ),
-
         # Item 8: stalled-download category.
         "stalled": (
             tr("Download Stalled", "ErrorCategories"),
@@ -61,10 +60,10 @@ def translated_error_text(error_info: dict) -> tuple:
                 "The download stopped making progress for too long. "
                 "Retrying usually resolves a stalled connection - "
                 "partial data is kept so the retry resumes where it "
-                "left off.", "ErrorCategories",
+                "left off.",
+                "ErrorCategories",
             ),
         ),
-
         "unknown": (
             tr("Unknown Error", "ErrorCategories"),
             tr("An unexpected error occurred. Check the log for details.", "ErrorCategories"),
@@ -80,6 +79,7 @@ def translated_error_text(error_info: dict) -> tuple:
     suggestion = error_info.get("suggestion") or ""
     if not title:
         from core.base import ERROR_CATEGORIES
+
         entry = ERROR_CATEGORIES.get(error_info.get("category", ""), {})
         title = entry.get("title", "")
         suggestion = suggestion or entry.get("suggestion", "")

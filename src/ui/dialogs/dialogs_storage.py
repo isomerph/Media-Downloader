@@ -38,10 +38,9 @@ class StorageCleanupDialog(QDialog):
         stops claiming a file that no longer exists.
     """
 
-    def __init__(self, folder: str, queue_manager,
-                 history: list | None = None,
-                 on_changed=None,
-                 parent: QWidget | None = None):
+    def __init__(
+        self, folder: str, queue_manager, history: list | None = None, on_changed=None, parent: QWidget | None = None
+    ):
         super().__init__(parent)
         self.folder = folder
         self.queue_manager = queue_manager
@@ -55,6 +54,7 @@ class StorageCleanupDialog(QDialog):
         self._oldest_entries: list = []
 
         from core.utils import format_size, free_disk_bytes  # local import
+
         self._format_size = format_size
         self._free_disk_bytes = free_disk_bytes
 
@@ -62,15 +62,19 @@ class StorageCleanupDialog(QDialog):
         self.resize(540, 460)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Free space at: {folder}", "Dialogs",
-        ).format(folder=folder)))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Free space at: {folder}",
+                    "Dialogs",
+                ).format(folder=folder)
+            )
+        )
 
         free = free_disk_bytes(folder)
         self.free_label = QLabel(
             tr("Currently free: {size}", "Dialogs").format(
-                size=format_size(free) if free is not None
-                else tr("unknown", "Dialogs"),
+                size=format_size(free) if free is not None else tr("unknown", "Dialogs"),
             )
         )
         self.free_label.setProperty("role", "header")
@@ -82,9 +86,14 @@ class StorageCleanupDialog(QDialog):
         open_btn = QPushButton(tr("Open folder", "Dialogs"))
         open_btn.clicked.connect(lambda: open_folder(folder))
         layout.addWidget(open_btn)
-        layout.addWidget(_muted(tr(
-            "Inspect the folder manually in your file manager.", "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Inspect the folder manually in your file manager.",
+                    "Dialogs",
+                )
+            )
+        )
 
         layout.addSpacing(8)
 
@@ -92,12 +101,14 @@ class StorageCleanupDialog(QDialog):
         self.partial_label = _muted("")
         self._refresh_partial_label()
         partial_btn = QPushButton(tr("Remove orphaned partial files...", "Dialogs"))
-        partial_btn.setToolTip(tr(
-            "Deletes .part / .ytdl / .aria2 files that don't belong to any "
-            "item currently in the queue. Partial files that ARE owned by a "
-            "queued or active download are kept so it can still resume.",
-            "Dialogs",
-        ))
+        partial_btn.setToolTip(
+            tr(
+                "Deletes .part / .ytdl / .aria2 files that don't belong to any "
+                "item currently in the queue. Partial files that ARE owned by a "
+                "queued or active download are kept so it can still resume.",
+                "Dialogs",
+            )
+        )
         partial_btn.clicked.connect(self._remove_partials)
         layout.addWidget(partial_btn)
         layout.addWidget(self.partial_label)
@@ -153,10 +164,12 @@ class StorageCleanupDialog(QDialog):
             total = sum(p.stat().st_size for p in partials)
         except OSError:
             total = 0
-        self.partial_label.setText(tr(
-            "{count} partial file(s) on disk, {size} total.",
-            "Dialogs",
-        ).format(count=self._partial_count, size=self._format_size(total)))
+        self.partial_label.setText(
+            tr(
+                "{count} partial file(s) on disk, {size} total.",
+                "Dialogs",
+            ).format(count=self._partial_count, size=self._format_size(total))
+        )
 
     def _remove_partials(self) -> None:
         # Only orphaned partials are removed. `find_orphaned_partials`
@@ -169,7 +182,8 @@ class StorageCleanupDialog(QDialog):
         orphans = self.queue_manager.find_orphaned_partials(self.folder)
         if not orphans:
             QMessageBox.information(
-                self, tr("Remove partial files", "Dialogs"),
+                self,
+                tr("Remove partial files", "Dialogs"),
                 tr(
                     "No orphaned partial files were found. Partial files "
                     "belonging to active queue items are kept so their "
@@ -185,34 +199,39 @@ class StorageCleanupDialog(QDialog):
         preview = "\n".join(f"  \u2022 {p.name}" for p in orphans[:10])
         if len(orphans) > 10:
             preview += tr(
-                "\n  \u2026 and {n} more", "Dialogs",
+                "\n  \u2026 and {n} more",
+                "Dialogs",
             ).format(n=len(orphans) - 10)
         reply = QMessageBox.question(
-            self, tr("Remove partial files", "Dialogs"),
+            self,
+            tr("Remove partial files", "Dialogs"),
             tr(
-                "Delete {count} orphaned partial file(s) ({size})?\n\n"
-                "{preview}",
+                "Delete {count} orphaned partial file(s) ({size})?\n\n{preview}",
                 "Dialogs",
             ).format(count=len(orphans), size=self._format_size(total), preview=preview),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
         deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
         if errors:
             QMessageBox.warning(
-                self, tr("Remove partial files", "Dialogs"),
+                self,
+                tr("Remove partial files", "Dialogs"),
                 tr(
-                    "Deleted {deleted} of {total} file(s). The rest could "
-                    "not be removed (first error: {err}).",
+                    "Deleted {deleted} of {total} file(s). The rest could not be removed (first error: {err}).",
                     "Dialogs",
                 ).format(
-                    deleted=deleted, total=len(orphans), err=errors[0],
+                    deleted=deleted,
+                    total=len(orphans),
+                    err=errors[0],
                 ),
             )
         else:
             QMessageBox.information(
-                self, tr("Remove partial files", "Dialogs"),
+                self,
+                tr("Remove partial files", "Dialogs"),
                 tr(
                     "Deleted {count} orphaned partial file(s).",
                     "Dialogs",
@@ -254,19 +273,23 @@ class StorageCleanupDialog(QDialog):
         rows = self._completed_in_folder()
         self._oldest_entries = rows
         if not rows:
-            self.oldest_label.setText(tr(
-                "No completed downloads with files in this folder.",
-                "Dialogs",
-            ))
+            self.oldest_label.setText(
+                tr(
+                    "No completed downloads with files in this folder.",
+                    "Dialogs",
+                )
+            )
             return
         try:
             total = sum(p.stat().st_size for _, p, _ in rows)
         except OSError:
             total = 0
-        self.oldest_label.setText(tr(
-            "{count} completed download(s), {size} total. Oldest: {name}.",
-            "Dialogs",
-        ).format(count=len(rows), size=self._format_size(total), name=rows[0][1].name))
+        self.oldest_label.setText(
+            tr(
+                "{count} completed download(s), {size} total. Oldest: {name}.",
+                "Dialogs",
+            ).format(count=len(rows), size=self._format_size(total), name=rows[0][1].name)
+        )
 
     def _delete_oldest(self) -> None:
         if not self._oldest_entries:
@@ -280,10 +303,12 @@ class StorageCleanupDialog(QDialog):
         preview = "\n".join(f"  \u2022 {p.name}" for _, p, _ in targets[:5])
         if len(targets) > 5:
             preview += tr(
-                "\n  \u2026 and {n} more", "Dialogs",
+                "\n  \u2026 and {n} more",
+                "Dialogs",
             ).format(n=len(targets) - 5)
         reply = QMessageBox.question(
-            self, tr("Delete oldest completed downloads", "Dialogs"),
+            self,
+            tr("Delete oldest completed downloads", "Dialogs"),
             tr(
                 "Permanently delete {count} file(s) ({size})?\n\n"
                 "{preview}\n\n"
@@ -292,7 +317,8 @@ class StorageCleanupDialog(QDialog):
                 "as verified.",
                 "Dialogs",
             ).format(count=n, size=self._format_size(total), preview=preview),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
@@ -310,7 +336,8 @@ class StorageCleanupDialog(QDialog):
                 entry["file_path"] = ""
                 entry["verification_status"] = "unavailable"
                 entry["verification_error"] = tr(
-                    "File deleted to free space.", "Dialogs",
+                    "File deleted to free space.",
+                    "Dialogs",
                 )
                 entry["file_sha256"] = None
             except OSError as error:
@@ -322,16 +349,17 @@ class StorageCleanupDialog(QDialog):
                 pass
         if errors:
             QMessageBox.warning(
-                self, tr("Delete oldest completed downloads", "Dialogs"),
+                self,
+                tr("Delete oldest completed downloads", "Dialogs"),
                 tr(
-                    "Deleted {deleted} of {total} file(s). The rest could "
-                    "not be removed (first error: {err}).",
+                    "Deleted {deleted} of {total} file(s). The rest could not be removed (first error: {err}).",
                     "Dialogs",
                 ).format(deleted=deleted, total=n, err=errors[0]),
             )
         else:
             QMessageBox.information(
-                self, tr("Delete oldest completed downloads", "Dialogs"),
+                self,
+                tr("Delete oldest completed downloads", "Dialogs"),
                 tr(
                     "Deleted {count} file(s), freeing roughly {size}.",
                     "Dialogs",

@@ -37,9 +37,9 @@ def visible_position(pos, size=ZONE_SIZE) -> QPoint | None:
 
 
 class DropZone(QWidget):
-    items_dropped = Signal(list)       # links, magnets and file paths (see core.downloads.dropped)
-    download_requested = Signal()      # "Download added links" from the menu
-    open_requested = Signal()          # double click or "Open Media Downloader"
+    items_dropped = Signal(list)  # links, magnets and file paths (see core.downloads.dropped)
+    download_requested = Signal()  # "Download added links" from the menu
+    open_requested = Signal()  # double click or "Open Media Downloader"
     moved = Signal(QPoint)
     hidden_by_user = Signal()
 
@@ -53,8 +53,9 @@ class DropZone(QWidget):
         self.setWindowTitle(tr("Drop zone", "DropZone"))
         self.setAccessibleName(tr("Drop zone", "DropZone"))
         self.setAccessibleDescription(tr("Drop links here to add them to Media Downloader.", "DropZone"))
-        self.setToolTip(tr("Drop links, magnets or link files here. Right-click for options. Drag to move.",
-                           "DropZone"))
+        self.setToolTip(
+            tr("Drop links, magnets or link files here. Right-click for options. Drag to move.", "DropZone")
+        )
         self._hover = False
         self._added = 0
         self._last = ""
@@ -163,8 +164,11 @@ class DropZone(QWidget):
         font = QFont(self.font())
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(QRectF(0, 62, self.width(), 22), Qt.AlignCenter,
-                         tr("Drop links here", "DropZone") if not self._hover else tr("Release to add", "DropZone"))
+        painter.drawText(
+            QRectF(0, 62, self.width(), 22),
+            Qt.AlignCenter,
+            tr("Drop links here", "DropZone") if not self._hover else tr("Release to add", "DropZone"),
+        )
         font.setBold(False)
         font.setPointSizeF(max(7.0, font.pointSizeF() - 1))
         painter.setFont(font)

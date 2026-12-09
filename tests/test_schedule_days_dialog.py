@@ -1,4 +1,5 @@
 """The bandwidth schedule dialog's Days column."""
+
 import os
 import sys
 import unittest
@@ -42,7 +43,7 @@ class ScheduleDaysDialogTests(unittest.TestCase):
         with patch.object(QMessageBox, "exec", return_value=0) as shown:
             dialog._save()
         shown.assert_called_once()
-        self.assertEqual(dialog.result_schedules()[0].get("days"), [])      # nothing was saved
+        self.assertEqual(dialog.result_schedules()[0].get("days"), [])  # nothing was saved
 
 
 if __name__ == "__main__":

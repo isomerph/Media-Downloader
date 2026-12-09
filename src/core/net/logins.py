@@ -10,6 +10,7 @@ Logins are never written into the queue file, history, settings backups or suppo
 the host they were saved for (the direct engine drops the Authorization header on a redirect to another host).
 Only HTTP Basic is sent for plain files; Digest and NTLM servers will answer 401.
 """
+
 from __future__ import annotations
 
 import base64
@@ -26,7 +27,7 @@ from core.base import APP_DATA_DIR
 
 LOGINS_PATH = APP_DATA_DIR / "site_logins.json"
 _lock = threading.RLock()
-_cache: dict = {}                      # path -> ((mtime_ns, size), stored entries): the file is read once per change
+_cache: dict = {}  # path -> ((mtime_ns, size), stored entries): the file is read once per change
 
 
 class LoginError(OSError):
@@ -34,6 +35,7 @@ class LoginError(OSError):
 
 
 # ----- password protection --------------------------------------------------------------------------------
+
 
 def _dpapi(data: bytes, protect: bool) -> bytes | None:
     if sys.platform != "win32":
@@ -45,13 +47,22 @@ def _dpapi(data: bytes, protect: bool) -> bytes | None:
         class Blob(ctypes.Structure):
             _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
-        source = Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
+        source = Blob(
+            len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char))
+        )
         out = Blob()
         crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         func = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-        func.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                         ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+        func.argtypes = [
+            ctypes.POINTER(Blob),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(Blob),
+        ]
         func.restype = wintypes.BOOL
         kernel32.LocalFree.argtypes = [ctypes.c_void_p]
         kernel32.LocalFree.restype = ctypes.c_void_p
@@ -92,6 +103,7 @@ def reveal_password(stored: str) -> str:
 
 
 # ----- the store --------------------------------------------------------------------------------------------
+
 
 def _normalise_host(host: str) -> str:
     """``https://User@Example.com:8080/x`` -> ``example.com``; ``[::1]:80`` -> ``::1``; a trailing dot is dropped."""
@@ -140,16 +152,23 @@ def _stored(path=None) -> list[dict]:
         entries = []
         for raw in data if isinstance(data, list) else []:
             if isinstance(raw, dict) and raw.get("host") and raw.get("username") is not None:
-                entries.append({"host": _key(str(raw["host"])), "username": str(raw["username"]),
-                                "password": str(raw.get("password", ""))})
+                entries.append(
+                    {
+                        "host": _key(str(raw["host"])),
+                        "username": str(raw["username"]),
+                        "password": str(raw.get("password", "")),
+                    }
+                )
         _cache[str(target)] = (signature, entries)
         return [dict(entry) for entry in entries]
 
 
 def load_logins(path=None) -> list[dict]:
     """Saved logins as [{"host", "username", "password"}] with the password revealed."""
-    return [{"host": e["host"], "username": e["username"], "password": reveal_password(e["password"])}
-            for e in _stored(path)]
+    return [
+        {"host": e["host"], "username": e["username"], "password": reveal_password(e["password"])}
+        for e in _stored(path)
+    ]
 
 
 def _write_stored(entries: list[dict], path=None) -> None:
@@ -158,16 +177,16 @@ def _write_stored(entries: list[dict], path=None) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(".tmp")
         try:
-            tmp.unlink()                      # a stale file would keep its old, maybe wider, permissions
+            tmp.unlink()  # a stale file would keep its old, maybe wider, permissions
         except OSError:
             pass
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)      # owner-only from the first byte
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # owner-only from the first byte
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(json.dumps(entries, indent=2))
                 handle.flush()
                 os.fsync(handle.fileno())
-            for attempt in range(5):          # an antivirus scan can hold the file for a moment
+            for attempt in range(5):  # an antivirus scan can hold the file for a moment
                 try:
                     os.replace(tmp, target)
                     break
@@ -185,8 +204,11 @@ def _write_stored(entries: list[dict], path=None) -> None:
 
 
 def save_logins(logins: list[dict], path=None) -> None:
-    payload = [{"host": l["host"], "username": l["username"], "password": protect_password(l.get("password") or "")}
-               for l in logins if l.get("host") and l.get("username") is not None]
+    payload = [
+        {"host": l["host"], "username": l["username"], "password": protect_password(l.get("password") or "")}
+        for l in logins
+        if l.get("host") and l.get("username") is not None
+    ]
     _write_stored(payload, path)
 
 
@@ -220,7 +242,7 @@ def login_for(url: str, path=None) -> tuple[str, str] | None:
     clean, user, password = split_url_credentials(url)
     host = urlsplit(clean).hostname or ""
     if user is not None:
-        if password is None:                  # https://bob@host/f: the password may already be saved
+        if password is None:  # https://bob@host/f: the password may already be saved
             for login in load_logins(path):
                 if login["username"] == user and host_matches(login["host"], host):
                     return user, login["password"]
@@ -228,13 +250,14 @@ def login_for(url: str, path=None) -> tuple[str, str] | None:
     best = None
     for login in load_logins(path):
         if host_matches(login["host"], host):
-            specificity = 0 if login["host"].startswith("*.") else 1           # an exact host beats a wildcard
+            specificity = 0 if login["host"].startswith("*.") else 1  # an exact host beats a wildcard
             if best is None or specificity > best[0]:
                 best = (specificity, login)
     return (best[1]["username"], best[1]["password"]) if best else None
 
 
 # ----- URLs and headers -------------------------------------------------------------------------------------
+
 
 def split_url_credentials(url: str) -> tuple[str, str | None, str | None]:
     """``https://user:pw@host/f`` -> (``https://host/f``, "user", "pw"). No credentials: (url, None, None)."""
@@ -246,8 +269,11 @@ def split_url_credentials(url: str) -> tuple[str, str | None, str | None]:
         return url, None, None
     userinfo, _, hostport = parts.netloc.rpartition("@")
     user, colon, password = userinfo.partition(":")
-    return urlunsplit((parts.scheme, hostport, parts.path, parts.query, parts.fragment)), unquote(user), (
-        unquote(password) if colon else None)
+    return (
+        urlunsplit((parts.scheme, hostport, parts.path, parts.query, parts.fragment)),
+        unquote(user),
+        (unquote(password) if colon else None),
+    )
 
 
 def strip_url_credentials(url: str) -> str:
@@ -292,8 +318,9 @@ def auth_headers_for(url: str, path=None) -> dict:
     if not found:
         return {}
     if not _safe_for_basic_auth(url):
-        logging.getLogger(__name__).warning("Not sending the saved login for %s over plain http; use https.",
-                                            urlsplit(url).hostname or "that host")
+        logging.getLogger(__name__).warning(
+            "Not sending the saved login for %s over plain http; use https.", urlsplit(url).hostname or "that host"
+        )
         return {}
     return {"Authorization": basic_auth_header(*found)}
 
@@ -305,9 +332,8 @@ def adopt_url_credentials(url: str, path=None) -> str:
         return url
     host = urlsplit(clean).hostname or ""
     if host:
-        if password is None and any(l["username"] == user and host_matches(l["host"], host)
-                                    for l in load_logins(path)):
-            return clean                      # nothing new to remember; do not blank the saved password
+        if password is None and any(l["username"] == user and host_matches(l["host"], host) for l in load_logins(path)):
+            return clean  # nothing new to remember; do not blank the saved password
         try:
             set_login(host, user, password or "", path)
         except OSError as error:

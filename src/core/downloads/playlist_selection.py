@@ -18,8 +18,15 @@ SELECTION_MODES = ("video", "selected", "range", "all")
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
 
 _FAILURE_STATES = {
-    "error", "failed", "unavailable", "private", "deleted",
-    "needs_auth", "premium_only", "subscriber_only", "needs_premium",
+    "error",
+    "failed",
+    "unavailable",
+    "private",
+    "deleted",
+    "needs_auth",
+    "premium_only",
+    "subscriber_only",
+    "needs_premium",
     "needs_subscription",
 }
 
@@ -27,6 +34,7 @@ _FAILURE_STATES = {
 # ---------------------------------------------------------------------------
 # Reading one entry
 # ---------------------------------------------------------------------------
+
 
 def entry_date(entry: dict) -> str:
     """Upload date as YYYYMMDD, or ''."""
@@ -89,8 +97,10 @@ def entry_failed(entry: dict | None) -> bool:
     if not isinstance(entry, dict):
         return True
     return (
-        any(str(entry.get(key) or "").casefold() in _FAILURE_STATES
-            for key in ("status", "availability", "availability_status"))
+        any(
+            str(entry.get(key) or "").casefold() in _FAILURE_STATES
+            for key in ("status", "availability", "availability_status")
+        )
         or bool(entry.get("error"))
         or bool(entry.get("is_unavailable"))
     )
@@ -111,6 +121,7 @@ def downloaded_indexes(entries: list[dict], known_ids=(), known_urls=()) -> list
     ``known_ids`` are video ids and ``known_urls`` already-normalised URLs
     (see core.utils.normalize_url) taken from completed history entries."""
     from core.utils import normalize_url
+
     ids = {str(i) for i in known_ids if i}
     urls = {u for u in known_urls if u}
     found = []
@@ -158,6 +169,7 @@ def fetch_thumbnail_bytes(url: str, proxy: str = "", timeout: float = 8.0) -> by
     which a malicious playlist controls) and the request honours the user's
     proxy. Safe to call from a worker thread."""
     from core.utils import _is_http_url, build_proxy_opener
+
     if not _is_http_url(url):
         return None
     try:
@@ -172,6 +184,7 @@ def fetch_thumbnail_bytes(url: str, proxy: str = "", timeout: float = 8.0) -> by
 # Filters
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class PlaylistFilters:
     title: str = ""
@@ -183,10 +196,18 @@ class PlaylistFilters:
     index_to: str = ""
 
     def is_empty(self) -> bool:
-        return not any(v.strip() for v in (
-            self.title, self.date_from, self.date_to, self.duration_min,
-            self.duration_max, self.index_from, self.index_to,
-        ))
+        return not any(
+            v.strip()
+            for v in (
+                self.title,
+                self.date_from,
+                self.date_to,
+                self.duration_min,
+                self.duration_max,
+                self.index_from,
+                self.index_to,
+            )
+        )
 
 
 def validate_filters(filters: PlaylistFilters, total: int) -> None:
@@ -212,9 +233,7 @@ def validate_filters(filters: PlaylistFilters, total: int) -> None:
             except ValueError as error:
                 raise ValueError(tr("Playlist indexes must be whole numbers.", "Dialogs")) from error
             if number < 1 or number > total:
-                raise ValueError(
-                    tr("Playlist indexes must be between 1 and {count}.", "Dialogs").format(count=total)
-                )
+                raise ValueError(tr("Playlist indexes must be between 1 and {count}.", "Dialogs").format(count=total))
     date_from, date_to = filters.date_from.strip(), filters.date_to.strip()
     if date_from and date_to and date_from > date_to:
         raise ValueError(tr("The start date must not be after the end date.", "Dialogs"))
@@ -238,9 +257,13 @@ def matching_indexes(entries: list[dict], filters: PlaylistFilters) -> list[int]
         index = zero_index + 1
         date = entry_date(entry)
         duration = entry_duration(entry)
-        haystack = " ".join((
-            str(entry.get("title") or ""), str(entry.get("id") or ""), str(index),
-        )).casefold()
+        haystack = " ".join(
+            (
+                str(entry.get("title") or ""),
+                str(entry.get("id") or ""),
+                str(index),
+            )
+        ).casefold()
         if date_from and (not date or date < date_from):
             continue
         if date_to and (not date or date > date_to):
@@ -261,9 +284,14 @@ def matching_indexes(entries: list[dict], filters: PlaylistFilters) -> list[int]
 
 def search_haystack(entry: dict, index: int) -> str:
     """Lower-cased text the live search box looks in (number, title, id, date)."""
-    return " ".join((
-        str(index), str(entry.get("title") or ""), str(entry.get("id") or ""), entry_date(entry),
-    )).lower()
+    return " ".join(
+        (
+            str(index),
+            str(entry.get("title") or ""),
+            str(entry.get("id") or ""),
+            entry_date(entry),
+        )
+    ).lower()
 
 
 def failed_indexes(entries: list[dict]) -> list[int]:
@@ -273,6 +301,7 @@ def failed_indexes(entries: list[dict]) -> list[int]:
 # ---------------------------------------------------------------------------
 # Statistics
 # ---------------------------------------------------------------------------
+
 
 def summarize(entries: list[dict], selected: Iterable[int] = ()) -> dict:
     """Numbers for the header and footer.
@@ -302,6 +331,7 @@ def summarize(entries: list[dict], selected: Iterable[int] = ()) -> dict:
 # The result handed to the downloader
 # ---------------------------------------------------------------------------
 
+
 def validate_naming_template(template: str) -> str:
     """Return the cleaned template ('' when empty) or raise ValueError when it
     contains a folder path (a filename template must stay a filename)."""
@@ -309,20 +339,31 @@ def validate_naming_template(template: str) -> str:
     if not cleaned:
         return ""
     if (
-        "/" in cleaned or "\\" in cleaned or ".." in cleaned
+        "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
         or Path(cleaned).is_absolute()
         or (len(cleaned) >= 2 and cleaned[1] == ":")
     ):
-        raise ValueError(tr(
-            "The playlist template must be a filename and cannot contain folder paths or '..'.",
-            "Dialogs",
-        ))
+        raise ValueError(
+            tr(
+                "The playlist template must be a filename and cannot contain folder paths or '..'.",
+                "Dialogs",
+            )
+        )
     return cleaned
 
 
-def build_choice(mode: str, *, total: int, selected_entries: list | None = None,
-                 start: int = 1, end: int | None = None, naming_template: str = "",
-                 reverse_order: bool = False) -> dict:
+def build_choice(
+    mode: str,
+    *,
+    total: int,
+    selected_entries: list | None = None,
+    start: int = 1,
+    end: int | None = None,
+    naming_template: str = "",
+    reverse_order: bool = False,
+) -> dict:
     """The dict PlaylistDownloadDialog.choice() returns, so the caller does not
     care which dialog produced it."""
     if mode not in SELECTION_MODES:
@@ -356,13 +397,27 @@ def build_choice(mode: str, *, total: int, selected_entries: list | None = None,
 # ---------------------------------------------------------------------------
 
 CONFIG_TEXT_KEYS = (
-    "title_filter", "date_from", "date_to", "duration_min", "duration_max",
-    "index_from", "index_to", "naming_template",
+    "title_filter",
+    "date_from",
+    "date_to",
+    "duration_min",
+    "duration_max",
+    "index_from",
+    "index_to",
+    "naming_template",
 )
 
 
-def build_config(*, playlist_title: str, mode: str, range_start: int, range_end: int,
-                 selected_keys: list[str], texts: dict, reverse_order: bool) -> dict:
+def build_config(
+    *,
+    playlist_title: str,
+    mode: str,
+    range_start: int,
+    range_end: int,
+    selected_keys: list[str],
+    texts: dict,
+    reverse_order: bool,
+) -> dict:
     config = {
         "schema_version": 1,
         "playlist_title": playlist_title,
@@ -392,9 +447,13 @@ def parse_config(config, total: int) -> dict:
     start = config.get("range_start", 1)
     end = config.get("range_end", total)
     if (
-        not isinstance(start, int) or isinstance(start, bool)
-        or not isinstance(end, int) or isinstance(end, bool)
-        or start < 1 or end < start or end > max(1, total)
+        not isinstance(start, int)
+        or isinstance(start, bool)
+        or not isinstance(end, int)
+        or isinstance(end, bool)
+        or start < 1
+        or end < start
+        or end > max(1, total)
     ):
         raise ValueError(tr("Playlist configuration contains an invalid index range.", "Dialogs"))
     texts = {}
@@ -421,8 +480,15 @@ def playlist_entry_failed(entry: dict | None) -> bool:
     if not isinstance(entry, dict):
         return True
     failure_states = {
-        "error", "failed", "unavailable", "private", "deleted",
-        "needs_auth", "premium_only", "subscriber_only", "needs_premium",
+        "error",
+        "failed",
+        "unavailable",
+        "private",
+        "deleted",
+        "needs_auth",
+        "premium_only",
+        "subscriber_only",
+        "needs_premium",
         "needs_subscription",
     }
     return (
@@ -457,13 +523,14 @@ def preview_url_batch(urls: list, proxy: str = "") -> list:
     # is a compromise between throughput and hammering the same host.
     import threading
     from concurrent.futures import ThreadPoolExecutor
+
     per_host: dict = {}
     guard = threading.Lock()
 
     def one(url: str):
         host = urlparse(url).netloc.lower()
         with guard:
-            gate = per_host.setdefault(host, threading.Semaphore(2))      # at most 2 requests to one host
+            gate = per_host.setdefault(host, threading.Semaphore(2))  # at most 2 requests to one host
         with gate:
             return preview_url(url, proxy=proxy)
 

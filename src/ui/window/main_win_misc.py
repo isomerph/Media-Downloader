@@ -31,11 +31,15 @@ class MiscMixin:
 
     def _restore_settings_backup(self) -> None:
         from core.base import CONFIG_BACKUP_PATH, restore_config_backup
+
         if not CONFIG_BACKUP_PATH.exists():
-            QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("No settings backup was found yet.", "MainWindow"))
+            QMessageBox.information(
+                self, tr("Restore Settings", "MainWindow"), tr("No settings backup was found yet.", "MainWindow")
+            )
             return
         reply = QMessageBox.question(
-            self, tr("Restore Settings", "MainWindow"),
+            self,
+            tr("Restore Settings", "MainWindow"),
             tr("Restore settings from the last backup? This will overwrite your current settings.", "MainWindow"),
         )
         if reply != QMessageBox.Yes:
@@ -55,39 +59,53 @@ class MiscMixin:
             except Exception as error:  # noqa: BLE001
                 logger.error(f"Failed to apply restored settings: {error}")
                 QMessageBox.critical(
-                    self, tr("Restore Settings", "MainWindow"),
+                    self,
+                    tr("Restore Settings", "MainWindow"),
                     tr(
                         "The backup file was restored but couldn't be "
                         "fully applied (error: {err}). Restart the app "
                         "to load it cleanly, or import the backup "
-                        "manually from Settings.", "MainWindow",
+                        "manually from Settings.",
+                        "MainWindow",
                     ).format(err=error),
                 )
                 return
             self.log("Settings restored from backup.")
-            QMessageBox.information(self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow"))
+            QMessageBox.information(
+                self, tr("Restore Settings", "MainWindow"), tr("Settings restored from backup.", "MainWindow")
+            )
         else:
-            QMessageBox.critical(self, tr("Restore Settings", "MainWindow"), tr("Could not restore settings from backup.", "MainWindow"))
+            QMessageBox.critical(
+                self, tr("Restore Settings", "MainWindow"), tr("Could not restore settings from backup.", "MainWindow")
+            )
 
     def _guard_settings(self) -> dict:
         settings = self.options_panel.current_settings_dict()
-        return {"min_free_space_mb": settings.get("min_free_space_mb", 500),
-                "duplicate_action": settings.get("duplicate_action", "Ask")}
+        return {
+            "min_free_space_mb": settings.get("min_free_space_mb", 500),
+            "duplicate_action": settings.get("duplicate_action", "Ask"),
+        }
 
     def _on_duplicate_skipped(self, url: str, reason: str) -> None:
         if self._guard_settings()["duplicate_action"] == "Skip":
             return
         self._show_notification(
             tr("Already have this", "MainWindow"),
-            f"{reason}: {url[:90]}. " + tr("Change 'When a link is already known' in Options to download it again.", "MainWindow"),
-            False)
+            f"{reason}: {url[:90]}. "
+            + tr("Change 'When a link is already known' in Options to download it again.", "MainWindow"),
+            False,
+        )
 
     def _scan_rules(self) -> dict:
         settings = self.options_panel.current_settings_dict()
-        return {"mode": settings.get("virus_scan", "Risky files"), "delete": bool(settings.get("virus_scan_delete", False))}
+        return {
+            "mode": settings.get("virus_scan", "Risky files"),
+            "delete": bool(settings.get("virus_scan_delete", False)),
+        }
 
     def _verification_rules(self) -> dict:
         from core.processing.media import verification_rules_from_settings
+
         return verification_rules_from_settings(self.options_panel.current_settings_dict())
 
     def _current_session_options(self) -> dict:
@@ -137,9 +155,7 @@ class MiscMixin:
         d["theme_mode"] = self.theme_mode
         # PART 2: layout direction.
         if hasattr(self, "layout_direction_combo"):
-            d["ui_layout_direction"] = (
-                self.layout_direction_combo.currentData() or "auto"
-            )
+            d["ui_layout_direction"] = self.layout_direction_combo.currentData() or "auto"
         else:
             d["ui_layout_direction"] = self.settings.get("ui_layout_direction", "auto")
         # Item 13: always write ui_font_scale, even when the user has
@@ -183,13 +199,9 @@ class MiscMixin:
         d["download_profile_id"] = selected_profile.split(":", 1)[1] if selected_profile.startswith("custom:") else ""
         # Phase 5 item 7: persist folder-name edits from their widgets.
         if hasattr(self, "settings_video_folder_edit"):
-            d["video_folder_name"] = (
-                self.settings_video_folder_edit.text().strip() or "Videos"
-            )
+            d["video_folder_name"] = self.settings_video_folder_edit.text().strip() or "Videos"
         if hasattr(self, "settings_audio_folder_edit"):
-            d["audio_folder_name"] = (
-                self.settings_audio_folder_edit.text().strip() or "Audio"
-            )
+            d["audio_folder_name"] = self.settings_audio_folder_edit.text().strip() or "Audio"
         d["watch_folder_enabled"] = self.watch_folder_check.isChecked()
         d["watch_folder_path"] = self.watch_folder_edit.text()
         if hasattr(self, "pause_on_metered_check"):
@@ -198,15 +210,11 @@ class MiscMixin:
             d["pause_on_battery"] = self.pause_on_battery_check.isChecked()
         # Close-button behavior: persist the combo value.
         if hasattr(self, "close_behavior_combo"):
-            d["close_behavior"] = (
-                self.close_behavior_combo.currentData() or "tray_always"
-            )
+            d["close_behavior"] = self.close_behavior_combo.currentData() or "tray_always"
             d["minimize_to_tray"] = d["close_behavior"] != "quit"
         # Phase 5 items 1, 2, 8: persist new settings from widgets.
         if hasattr(self, "completion_action_combo"):
-            d["completion_action"] = (
-                self.completion_action_combo.currentData() or "none"
-            )
+            d["completion_action"] = self.completion_action_combo.currentData() or "none"
         if hasattr(self, "completion_delay_spin"):
             d["completion_action_delay_seconds"] = self.completion_delay_spin.value()
         # bandwidth_schedules and per_site_speed_limits are edited by
@@ -214,27 +222,22 @@ class MiscMixin:
         # so the round trip through persistence includes them.
         d["bandwidth_schedules"] = self.settings.get("bandwidth_schedules", [])
         d["per_site_speed_limits"] = self.settings.get("per_site_speed_limits", {})
-        d["per_site_request_delay_ms"] = self.settings.get(
-            "per_site_request_delay_ms", {})
+        d["per_site_request_delay_ms"] = self.settings.get("per_site_request_delay_ms", {})
         # Phase 7 item 11: persist webhook fields from their widgets.
         if hasattr(self, "webhook_url_edit"):
             d["webhook_url"] = self.settings.get("webhook_url", "")
         if hasattr(self, "_webhook_event_checks"):
-            d["webhook_events"] = [
-                key for key, check in self._webhook_event_checks.items()
-                if check.isChecked()
-            ]
+            d["webhook_events"] = [key for key, check in self._webhook_event_checks.items() if check.isChecked()]
         d["notify_on_complete"] = self.queue_manager.notify_on_complete
         d["notify_only_when_all_done"] = self.queue_manager.notify_only_when_all_done
         # Items 51, 52: persist new toggles from their widgets.
         if hasattr(self, "categorize_enabled_check"):
             d["categorize_enabled"] = self.categorize_enabled_check.isChecked()
             from core.base import DEFAULT_CATEGORY_FOLDERS
+
             for cat_key, edit in self._category_folder_edits.items():
                 text = edit.text().strip()
-                d[f"category_folder_{cat_key}"] = text or (
-                    DEFAULT_CATEGORY_FOLDERS.get(cat_key, cat_key.capitalize())
-                )
+                d[f"category_folder_{cat_key}"] = text or (DEFAULT_CATEGORY_FOLDERS.get(cat_key, cat_key.capitalize()))
         if hasattr(self, "_aux_subfolder_checks"):
             for aux_key, check in self._aux_subfolder_checks.items():
                 d[f"aux_subfolder_{aux_key}"] = check.isChecked()
@@ -242,34 +245,41 @@ class MiscMixin:
         return d
 
     def _export_settings(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export Settings", "ytdlp_gui_settings_export.json", "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Settings", "ytdlp_gui_settings_export.json", "JSON (*.json)"
+        )
         if not path:
             return
         data = self._current_settings_dict()
         reply = QMessageBox.question(
-            self, tr("Export Settings", "MainWindow"),
-            tr("Include private items (webhook URL, proxy, referer, custom headers, raw yt-dlp options and the "
-               "post-download command)?\n\nChoose No to share the file safely; those items stay out of it.",
-               "MainWindow"),
-            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.No,
+            self,
+            tr("Export Settings", "MainWindow"),
+            tr(
+                "Include private items (webhook URL, proxy, referer, custom headers, raw yt-dlp options and the "
+                "post-download command)?\n\nChoose No to share the file safely; those items stay out of it.",
+                "MainWindow",
+            ),
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.No,
         )
         if reply == QMessageBox.Cancel:
             return
         if reply != QMessageBox.Yes:
             from core.base import _DOWNLOAD_SETTINGS_SECRET_KEYS
+
             for key in set(_DOWNLOAD_SETTINGS_SECRET_KEYS) | {"proxy_password", "proxy_username", "api_token"}:
                 data.pop(key, None)
             rules = data.get("post_download_rules")
             if isinstance(rules, list):
                 # archive passwords and commands are private too
                 data["post_download_rules"] = [
-                    {k: v for k, v in r.items() if k not in ("passwords", "command")}
-                    if isinstance(r, dict) else r
+                    {k: v for k, v in r.items() if k not in ("passwords", "command")} if isinstance(r, dict) else r
                     for r in rules
                 ]
         tmp = f"{path}.{os.getpid()}.tmp"
         try:
             import json
+
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
             os.replace(tmp, path)
@@ -283,11 +293,13 @@ class MiscMixin:
 
     def _import_settings(self) -> None:
         from core.base import validate_settings
+
         path, _ = QFileDialog.getOpenFileName(self, "Import Settings", "", "JSON (*.json);;All files (*)")
         if not path:
             return
         try:
             import json
+
             with open(path, encoding="utf-8") as f:
                 raw = json.load(f)
         except (OSError, ValueError) as e:
@@ -295,7 +307,8 @@ class MiscMixin:
             return
         if not isinstance(raw, dict):
             QMessageBox.critical(
-                self, tr("Import Settings", "MainWindow"),
+                self,
+                tr("Import Settings", "MainWindow"),
                 tr("That file doesn't look like an exported settings file.", "MainWindow"),
             )
             return
@@ -307,7 +320,8 @@ class MiscMixin:
         current_command = (current.get("post_download_command") or "").strip()
         if risky_command and risky_command != current_command:
             keep = _confirm_plain(
-                self, tr("Import Settings - Command Found", "MainWindow"),
+                self,
+                tr("Import Settings - Command Found", "MainWindow"),
                 tr(
                     "This settings file includes a post-download command:\n\n"
                     "    {command}\n\n"
@@ -315,7 +329,8 @@ class MiscMixin:
                     "your computer after every successful download until you change "
                     "or clear it in Settings.\n\n"
                     "Only keep it if you trust where this settings file came from.\n\n"
-                    "Keep this command?", "MainWindow",
+                    "Keep this command?",
+                    "MainWindow",
                 ).format(command=risky_command),
             )
             if not keep:
@@ -335,7 +350,8 @@ class MiscMixin:
         current_webhook = (current.get("webhook_url") or "").strip()
         if risky_webhook and risky_webhook != current_webhook:
             keep = _confirm_plain(
-                self, tr("Import Settings - Webhook URL Found", "MainWindow"),
+                self,
+                tr("Import Settings - Webhook URL Found", "MainWindow"),
                 tr(
                     "This settings file includes a webhook URL:\n\n"
                     "    {url}\n\n"
@@ -346,22 +362,24 @@ class MiscMixin:
                     "be exfiltrating your download history.\n\n"
                     "Only keep it if you trust where this settings file "
                     "came from.\n\n"
-                    "Keep this webhook URL?", "MainWindow",
+                    "Keep this webhook URL?",
+                    "MainWindow",
                 ).format(url=risky_webhook),
             )
             if not keep:
                 merged["webhook_url"] = current_webhook
-                merged["webhook_events"] = list(
-                    current.get("webhook_events", []))
-                self.log(
-                    "Import Settings: discarded webhook URL from imported "
-                    "file (not confirmed).")
+                merged["webhook_events"] = list(current.get("webhook_events", []))
+                self.log("Import Settings: discarded webhook URL from imported file (not confirmed).")
 
         # Raw yt-dlp flags can hold --exec, and an after-download rule can run a program: the same risk as the
         # command above, so the same confirmation. Declining keeps the current values.
         def _rule_commands(settings: dict) -> set:
-            return {str(r.get("command", "")).strip() for r in (settings.get("post_download_rules") or [])
-                    if isinstance(r, dict) and r.get("action") == "command" and str(r.get("command", "")).strip()}
+            return {
+                str(r.get("command", "")).strip()
+                for r in (settings.get("post_download_rules") or [])
+                if isinstance(r, dict) and r.get("action") == "command" and str(r.get("command", "")).strip()
+            }
+
         new_commands = _rule_commands(merged) - _rule_commands(current)
         new_raw = (merged.get("raw_ydl_options") or "").strip()
         raw_changed = bool(new_raw) and new_raw != (current.get("raw_ydl_options") or "").strip()
@@ -370,10 +388,13 @@ class MiscMixin:
             if raw_changed:
                 shown += ("\n" if shown else "") + f"    yt-dlp options: {new_raw[:300]}"
             keep = _confirm_plain(
-                self, tr("Import Settings - Commands Found", "MainWindow"),
-                tr("This settings file adds things that can run programs on your computer:\n\n{items}\n\n"
-                   "Only keep them if you trust where this settings file came from.\n\nKeep them?", "MainWindow"
-                   ).format(items=shown),
+                self,
+                tr("Import Settings - Commands Found", "MainWindow"),
+                tr(
+                    "This settings file adds things that can run programs on your computer:\n\n{items}\n\n"
+                    "Only keep them if you trust where this settings file came from.\n\nKeep them?",
+                    "MainWindow",
+                ).format(items=shown),
             )
             if not keep:
                 if new_commands:
@@ -393,7 +414,7 @@ class MiscMixin:
         def _short(value, limit: int = 60) -> str:
             text = value if isinstance(value, str) else repr(value)
             text = text.replace("\n", " ")
-            return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+            return text if len(text) <= limit else text[: limit - 1] + "\u2026"
 
         max_rows = 25
         rows = [f"  \u2022 {key}: {_short(old)} \u2192 {_short(new)}" for key, old, new in diff[:max_rows]]
@@ -405,7 +426,8 @@ class MiscMixin:
             "MainWindow",
         ).format(count=len(diff), rows="\n".join(rows))
         if not _confirm_plain(
-            self, tr("Confirm Settings Import", "MainWindow"),
+            self,
+            tr("Confirm Settings Import", "MainWindow"),
             message + "\n\n" + tr("Apply these changes?", "MainWindow"),
         ):
             return
@@ -428,16 +450,15 @@ class MiscMixin:
             try:
                 self._apply_window_level_settings(self.settings)
             except Exception as rollback_error:  # noqa: BLE001
-                logger.error(
-                    f"Settings rollback after failed import also failed: "
-                    f"{rollback_error}"
-                )
+                logger.error(f"Settings rollback after failed import also failed: {rollback_error}")
             QMessageBox.critical(
-                self, tr("Import Settings", "MainWindow"),
+                self,
+                tr("Import Settings", "MainWindow"),
                 tr(
                     "The imported settings couldn't be fully applied "
                     "(error: {err}). Your previous settings have been "
-                    "kept.", "MainWindow",
+                    "kept.",
+                    "MainWindow",
                 ).format(err=error),
             )
             return
@@ -512,7 +533,8 @@ class MiscMixin:
         active = self.queue_manager.active_count + self._torrent_activity()["active"]
         if active > 0:
             reply = QMessageBox.question(
-                self, tr("Downloads Still Running", "MainWindow"),
+                self,
+                tr("Downloads Still Running", "MainWindow"),
                 tr(
                     "{count} download(s) are still running.\n\n"
                     "Quit and stop them? Progress so far is kept on disk and "
@@ -520,7 +542,8 @@ class MiscMixin:
                     "resumed next time the app starts.",
                     "MainWindow",
                 ).format(count=active),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 event.ignore()
@@ -553,11 +576,13 @@ class MiscMixin:
 
             if not save_settings(self._current_settings_dict()):
                 QMessageBox.warning(
-                    self, tr("Settings Not Saved", "MainWindow"),
+                    self,
+                    tr("Settings Not Saved", "MainWindow"),
                     tr(
                         "Your settings couldn't be saved (disk full, permissions, or a similar "
                         "issue - see {log_path} for details). The app will still close, but "
-                        "your changes from this session may not be there next time.", "MainWindow",
+                        "your changes from this session may not be there next time.",
+                        "MainWindow",
                     ).format(log_path=LOG_PATH),
                 )
             if not self.queue_manager.save_state():
@@ -569,7 +594,7 @@ class MiscMixin:
             shutdown_saved = False
         try:
             if hasattr(self, "torrents_page"):
-                self.torrents_page.shutdown()              # saves every torrent's progress
+                self.torrents_page.shutdown()  # saves every torrent's progress
         except Exception as e:  # noqa: BLE001
             logger.error(f"Error stopping torrents on exit: {e}")
         # Record a clean exit so the next launch skips the crash-recovery
@@ -578,6 +603,7 @@ class MiscMixin:
         if shutdown_saved:
             try:
                 from core.base import mark_session_clean
+
                 mark_session_clean()
             except Exception:  # noqa: BLE001
                 pass

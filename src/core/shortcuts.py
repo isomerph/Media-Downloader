@@ -2,6 +2,7 @@
 
 Changes are stored in the ``shortcuts`` setting as ``{action id: "Ctrl+Shift+X"}`` and travel with exported settings.
 A value of ``""`` means "no shortcut"."""
+
 from __future__ import annotations
 
 import re
@@ -29,13 +30,36 @@ RESERVED: dict[str, str] = {
     "Ctrl+Q": "Quit",
     "Ctrl+O": "Import links",
     "Ctrl+S": "Export links",
-    "Ctrl+C": "Copy", "Ctrl+V": "Paste", "Ctrl+X": "Cut", "Ctrl+A": "Select all", "Ctrl+Z": "Undo",
-    "Delete": "Remove the selected queue items", "Space": "Pause or resume the selected queue item",
+    "Ctrl+C": "Copy",
+    "Ctrl+V": "Paste",
+    "Ctrl+X": "Cut",
+    "Ctrl+A": "Select all",
+    "Ctrl+Z": "Undo",
+    "Delete": "Remove the selected queue items",
+    "Space": "Pause or resume the selected queue item",
 }
 
 _PART = re.compile(r"^(?:Ctrl|Alt|Shift|Meta)$", re.I)
-_NAMED = {"escape", "delete", "home", "end", "insert", "tab", "return", "enter", "space", "backspace", "up", "down",
-          "left", "right", "pageup", "pagedown", "print", "pause"}
+_NAMED = {
+    "escape",
+    "delete",
+    "home",
+    "end",
+    "insert",
+    "tab",
+    "return",
+    "enter",
+    "space",
+    "backspace",
+    "up",
+    "down",
+    "left",
+    "right",
+    "pageup",
+    "pagedown",
+    "print",
+    "pause",
+}
 _ORDER = {"ctrl": 0, "alt": 1, "shift": 2, "meta": 3}
 
 
@@ -50,7 +74,11 @@ def normalize(sequence: str) -> str:
     if not (len(key) == 1 or re.fullmatch(r"[Ff](?:[1-9]|1\d|2[0-4])", key) or key.lower() in _NAMED):
         return ""
     mods = sorted({m.capitalize() for m in mods}, key=lambda m: _ORDER[m.lower()])
-    key = key.upper() if len(key) == 1 else (key[0].upper() + key[1:].lower() if not re.fullmatch(r"[Ff]\d{1,2}", key) else key.upper())
+    key = (
+        key.upper()
+        if len(key) == 1
+        else (key[0].upper() + key[1:].lower() if not re.fullmatch(r"[Ff]\d{1,2}", key) else key.upper())
+    )
     return "+".join([*mods, key])
 
 
@@ -88,9 +116,9 @@ def clean_overrides(raw) -> dict[str, str]:
             continue
         key = normalize(raw[action]) if raw[action].strip() else ""
         if raw[action].strip() and not key:
-            continue                                    # not a key sequence
+            continue  # not a key sequence
         if key and find_conflict(bindings, action, key):
-            continue                                    # would clash: ignore the saved value
+            continue  # would clash: ignore the saved value
         bindings[action] = key
         if key != normalize(ACTIONS[action][1]):
             changes[action] = key

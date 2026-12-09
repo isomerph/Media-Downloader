@@ -2,7 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -23,8 +22,9 @@ from ui.pages.panels import OptionsPanel
 class AdvancedOptionsDialog(QDialog):
     tools_requested = Signal()
 
-    def __init__(self, settings: dict, quick_preset: str = "", initial_category: str = "",
-                 parent: QWidget | None = None):
+    def __init__(
+        self, settings: dict, quick_preset: str = "", initial_category: str = "", parent: QWidget | None = None
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("Advanced Download Options", "AdvancedOptions"))
         self.resize(1060, 680)
@@ -44,23 +44,37 @@ class AdvancedOptionsDialog(QDialog):
 
         developer_page = QWidget()
         developer_layout = QVBoxLayout(developer_page)
-        developer_layout.addWidget(QLabel(tr(
-            "Dependency checks are in Settings. The technical log is under Settings > Developer.",
-            "AdvancedOptions",
-        )))
-        developer_layout.addWidget(QPushButton(
-            tr("Open diagnostics and logs", "AdvancedOptions"),
-            clicked=self._open_tools,
-        ))
+        developer_layout.addWidget(
+            QLabel(
+                tr(
+                    "Dependency checks are in Settings. The technical log is under Settings > Developer.",
+                    "AdvancedOptions",
+                )
+            )
+        )
+        developer_layout.addWidget(
+            QPushButton(
+                tr("Open diagnostics and logs", "AdvancedOptions"),
+                clicked=self._open_tools,
+            )
+        )
         developer_layout.addStretch(1)
         self.options_panel._collapsed_frame.addTab(
-            developer_page, tr("Developer", "AdvancedOptions"),
+            developer_page,
+            tr("Developer", "AdvancedOptions"),
         )
-        category_index = next(
-            (index for index in range(self.options_panel._collapsed_frame.count())
-             if self.options_panel._collapsed_frame.tabText(index) == tr(initial_category, "OptionsPanel")),
-            -1,
-        ) if initial_category else -1
+        category_index = (
+            next(
+                (
+                    index
+                    for index in range(self.options_panel._collapsed_frame.count())
+                    if self.options_panel._collapsed_frame.tabText(index) == tr(initial_category, "OptionsPanel")
+                ),
+                -1,
+            )
+            if initial_category
+            else -1
+        )
         if category_index >= 0:
             self.options_panel._collapsed_frame.setCurrentIndex(category_index)
 

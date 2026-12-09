@@ -2,8 +2,6 @@
 
 Merged from separate modules; each section keeps its original name in the banner."""
 
-
-
 # --- facade: everything that moved out of this file is re-exported here ---
 from ui.dialogs.link_info_dialog import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     LinkInfoDialog,

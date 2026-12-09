@@ -41,18 +41,20 @@ class TabsMixin:
 
     def _scan_urls(self) -> None:
         raw = self.url_text.toPlainText()
-        self._expected_sha256 = checksums_from_text(raw)      # "link HASH" lines: checked after the file downloads
+        self._expected_sha256 = checksums_from_text(raw)  # "link HASH" lines: checked after the file downloads
         from core.downloads import torrent as torrent_core
+
         torrent_links = torrent_core.torrent_links_from_text(raw)
         self._torrent_links_btn.setVisible(bool(torrent_links))
         if torrent_links:
-            self._torrent_links_btn.setText(tr("Add {count} torrent link(s) to Torrents...", "MainWindow").format(count=len(torrent_links)))
+            self._torrent_links_btn.setText(
+                tr("Add {count} torrent link(s) to Torrents...", "MainWindow").format(count=len(torrent_links))
+            )
         candidates = [c for c in self._extract_url_candidates(raw) if c not in torrent_links]
         urls = [url for url in candidates if self._url_allowed(url)]
         rejected = len(candidates) - len(urls)
         self._url_status_label.setText(
-            tr("{count} URL(s) hidden by allow/block rules.", "MainWindow").format(count=rejected)
-            if rejected else ""
+            tr("{count} URL(s) hidden by allow/block rules.", "MainWindow").format(count=rejected) if rejected else ""
         )
 
         for url in list(self.video_tabs.keys()):
@@ -105,9 +107,11 @@ class TabsMixin:
         else:
             cookie_opts = dict(self.options_panel.cookie_ydl_options())
             if self.options_panel.proxy():
-                cookie_opts["proxy"] = self.options_panel.proxy()     # link checks go through the proxy too
+                cookie_opts["proxy"] = self.options_panel.proxy()  # link checks go through the proxy too
             run_in_background(
-                check_link_auto, url, cookie_opts,
+                check_link_auto,
+                url,
+                cookie_opts,
                 on_done=lambda result, u=url, t=tab: self._on_tab_check_complete(u, result, t),
                 on_error=lambda err, u=url, t=tab: self._on_tab_check_complete(u, {"valid": False, "error": err}, t),
             )
@@ -184,6 +188,7 @@ class TabsMixin:
         if tab is None or not tab.check_result:
             return
         from ui.pages.panels import LinkInfoDialog
+
         LinkInfoDialog(url, tab.check_result, self).exec()
 
     def _on_selection_changed(self) -> None:
@@ -194,8 +199,7 @@ class TabsMixin:
             self.apply_to_all_btn.setVisible(len(self._link_cards) > 1)
             tab = self._selected_tab()
             self.apply_to_all_btn.setEnabled(
-                len(self._link_cards) > 1
-                and bool(tab and tab.check_result and tab.check_result.get("valid"))
+                len(self._link_cards) > 1 and bool(tab and tab.check_result and tab.check_result.get("valid"))
             )
         # Item 50: "Default for site" appears when a card is selected -
         # it needs a specific host to apply to, so it has no meaning in
@@ -244,6 +248,7 @@ class TabsMixin:
 
     def _file_summary(self, result: dict) -> str:
         from core.utils import FILE_KIND_LABELS
+
         label = tr(FILE_KIND_LABELS.get(str(result.get("file_kind") or "other"), "File"), "MainWindow")
         size = result.get("size_bytes")
         return f"{label} · {format_size(size)}" if size else label
@@ -267,9 +272,11 @@ class TabsMixin:
         if url in self._thumbnail_pending:
             return
         self._thumbnail_pending.add(url)
-        proxy = self.options_panel.proxy()   # read on the GUI thread
+        proxy = self.options_panel.proxy()  # read on the GUI thread
         run_in_background(
-            self._fetch_thumbnail_bytes, thumbnail_url, proxy,
+            self._fetch_thumbnail_bytes,
+            thumbnail_url,
+            proxy,
             on_done=lambda data, u=url, ep=self._thumbnail_epoch: self._on_thumbnail_ready(u, data, ep),
         )
 
@@ -284,7 +291,11 @@ class TabsMixin:
             listed = [t for t in (entry.get("thumbnails") or []) if isinstance(t, dict) and t.get("url")]
             if listed:
                 url = listed[-1]["url"]
-        if not url and entry.get("id") and "youtube" in str(entry.get("ie_key") or entry.get("extractor_key") or "").lower():
+        if (
+            not url
+            and entry.get("id")
+            and "youtube" in str(entry.get("ie_key") or entry.get("extractor_key") or "").lower()
+        ):
             url = f"https://i.ytimg.com/vi/{entry['id']}/mqdefault.jpg"
         return str(url or "")
 
@@ -312,8 +323,9 @@ class TabsMixin:
                 self._on_thumbnail_ready(u, data, ep)
                 self._pump_entry_thumbnails()
 
-            run_in_background(self._fetch_thumbnail_bytes, thumb, proxy, on_done=done,
-                              on_error=lambda _e, u=video_url: done(None, u))
+            run_in_background(
+                self._fetch_thumbnail_bytes, thumb, proxy, on_done=done, on_error=lambda _e, u=video_url: done(None, u)
+            )
 
     def _on_thumbnail_ready(self, url: str, data, epoch: int | None = None) -> None:
         if epoch is not None and epoch != self._thumbnail_epoch:
@@ -345,8 +357,7 @@ class TabsMixin:
         if queue_widget is not None:
             queue_widget.apply_thumbnail(url, pixmap)
 
-    def _fetch_thumbnail_bytes(self, thumb_url: str,
-                               proxy: str = "") -> bytes | None:
+    def _fetch_thumbnail_bytes(self, thumb_url: str, proxy: str = "") -> bytes | None:
         """Downloads a thumbnail on a worker thread (see core.net.thumbnails). None on any failure; must not read
         any Qt widget."""
         return fetch_thumbnail_bytes(thumb_url, proxy, _MAX_THUMBNAIL_BYTES)
@@ -396,6 +407,7 @@ class TabsMixin:
         # after the stream ends.
         warnings: list = []
         from core.utils import find_ffmpeg
+
         if find_ffmpeg() is None and self._selection_needs_ffmpeg():
             warnings.append(tr("Missing FFmpeg — merge / embed steps will fail", "MainWindow"))
         live_status = str((tab.check_result.get("info") or {}).get("live_status") or "").lower()
@@ -427,24 +439,28 @@ class TabsMixin:
         cap_mb = self.options_panel.max_size_mb()
         if cap_mb > 0:
             from core.utils import pick_format_under_size
+
             pick = pick_format_under_size(
-                result.get("formats", []), cap_mb * 1024 * 1024,
+                result.get("formats", []),
+                cap_mb * 1024 * 1024,
             )
             if not pick["format_id"]:
                 self._show_banner(
-                    f"size_cap_unavailable_{url}", "warning",
+                    f"size_cap_unavailable_{url}",
+                    "warning",
                     tr(
                         "The size cap ({mb} MB) can't be met by any "
                         "format this video offers. The download will "
-                        "exceed it.", "MainWindow",
+                        "exceed it.",
+                        "MainWindow",
                     ).format(mb=cap_mb),
                 )
             elif not pick["cap_enforced"]:
                 self._show_banner(
-                    f"size_cap_partial_{url}", "info",
+                    f"size_cap_partial_{url}",
+                    "info",
                     tr(
-                        "Some formats don't report their size; the "
-                        "{mb} MB cap may not be fully enforced.",
+                        "Some formats don't report their size; the {mb} MB cap may not be fully enforced.",
                         "MainWindow",
                     ).format(mb=cap_mb),
                 )
@@ -467,6 +483,7 @@ class TabsMixin:
             available_fps_values,
             available_vcodec_labels,
         )
+
         # Each check produces a short user-facing label for the banner.
         # Unlike the previous log-only version, a mismatch now surfaces
         # in the same banner host that the size-cap warning uses, so a
@@ -477,9 +494,7 @@ class TabsMixin:
         if vcodec and vcodec not in available_vcodec_labels(formats):
             mismatches.append(tr("{codec} codec", "MainWindow").format(codec=vcodec))
         if acodec and acodec not in available_acodec_labels(formats):
-            mismatches.append(
-                tr("{codec} audio codec", "MainWindow").format(codec=acodec)
-            )
+            mismatches.append(tr("{codec} audio codec", "MainWindow").format(codec=acodec))
         banner_id = f"filter_mismatch_{url}"
         if mismatches:
             # Dismiss-first so a re-check on a different URL gets a
@@ -487,7 +502,8 @@ class TabsMixin:
             # Banner.set_message only updates the text, not the action.
             self._dismiss_banner(banner_id)
             self._show_banner(
-                banner_id, "warning",
+                banner_id,
+                "warning",
                 tr(
                     "The filter(s) {filters} match no format this link "
                     "offers. yt-dlp will fall back to the best available "
@@ -497,8 +513,6 @@ class TabsMixin:
                 tr("Reset to Any", "MainWindow"),
                 lambda u=url: self._reset_tab_filters(u),
             )
-            self.log(
-                f"Filter mismatch for {url}: {', '.join(mismatches)}"
-            )
+            self.log(f"Filter mismatch for {url}: {', '.join(mismatches)}")
         else:
             self._dismiss_banner(banner_id)

@@ -1,6 +1,7 @@
 """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all.
 
 The code is in ui.window.controllers.services; this mixin forwards to it."""
+
 from ui.window.controllers.services import (
     WATCH_FOLDER_SETTLE_SECONDS,  # noqa: F401
     ServicesController,
@@ -111,7 +112,7 @@ class ServicesMixin:
     def _on_webhook_event(self, event_kind, title, success):
         self._services._on_webhook_event(event_kind, title, success)
 
-    def _post_webhook(self, url, payload, proxy=''):
+    def _post_webhook(self, url, payload, proxy=""):
         return self._services._post_webhook(url, payload, proxy)
 
     def _on_webhook_done(self, event_kind, result):

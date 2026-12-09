@@ -30,21 +30,40 @@ EXPORT_FORMAT = "mdu-history"
 EXPORT_VERSION = 1
 MAX_IMPORT_ENTRIES = 5000
 MAX_IMPORT_BYTES = 50 * 1024 * 1024
-HISTORY_LIMIT = 1000                      # save_history keeps the last N
+HISTORY_LIMIT = 1000  # save_history keeps the last N
 
 KINDS = ("video", "audio", "other")
 DATE_FILTERS = (("today", 1), ("week", 7), ("month", 30), ("year", 365))
-LENGTH_BUCKETS = {                         # name -> (min_minutes, max_minutes); 0 = open ended
-    "short": (0, 10), "medium": (10, 60), "long": (60, 0),
+LENGTH_BUCKETS = {  # name -> (min_minutes, max_minutes); 0 = open ended
+    "short": (0, 10),
+    "medium": (10, 60),
+    "long": (60, 0),
 }
 
 # Keys an imported entry may keep. download_options / download_settings are
 # deliberately left out: a hand-made file must not be able to feed arbitrary
 # yt-dlp options into "re-download previous".
 IMPORT_KEYS = (
-    "title", "website", "size", "size_bytes", "format", "status", "folder", "file_path",
-    "url", "video_id", "date", "description", "duration", "tags", "favorite", "watch_later",
-    "file_sha256", "verification_status", "kind", "watched",
+    "title",
+    "website",
+    "size",
+    "size_bytes",
+    "format",
+    "status",
+    "folder",
+    "file_path",
+    "url",
+    "video_id",
+    "date",
+    "description",
+    "duration",
+    "tags",
+    "favorite",
+    "watch_later",
+    "file_sha256",
+    "verification_status",
+    "kind",
+    "watched",
 )
 EXPORT_KEYS = IMPORT_KEYS
 
@@ -120,7 +139,7 @@ def all_tags(entries: Iterable[dict]) -> list[tuple[str, int]]:
 
 # ----------------------------------------------------------------- entry facts
 def entry_kind(entry: dict) -> str:
-    if entry.get("kind") in ("video", "audio"):          # set once the file has been probed
+    if entry.get("kind") in ("video", "audio"):  # set once the file has been probed
         return entry["kind"]
     ext = Path(str(entry.get("file_path") or "")).suffix.lower()
     if not ext:
@@ -138,7 +157,7 @@ def entry_datetime(entry: dict) -> datetime | None:
     text = str(entry.get("date") or "").strip()
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
-            return datetime.strptime(text[:len(time.strftime(fmt))], fmt)
+            return datetime.strptime(text[: len(time.strftime(fmt))], fmt)
         except ValueError:
             continue
     return None
@@ -151,10 +170,10 @@ def parse_size_text(text) -> int:
     match = _SIZE_RE.match(str(text or ""))
     if not match:
         return 0
-    units = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
+    units = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3, "TB": 1024**4}
     try:
         number = match.group(1)
-        if "," in number:                      # "1,5" is a decimal comma, "1,234.5" has thousands commas
+        if "," in number:  # "1,5" is a decimal comma, "1,234.5" has thousands commas
             number = number.replace(",", "") if "." in number else number.replace(",", ".")
         return int(float(number) * units[match.group(2).upper()])
     except (ValueError, KeyError):
@@ -187,17 +206,26 @@ def entry_minutes(entry: dict) -> float | None:
 
 
 # -------------------------------------------------------------------- filtering
-def filter_entries(entries: Iterable[dict], *, query: str = "", status: str | None = None,
-                   site: str | None = None, kind: str | None = None,
-                   days: int = 0, length: str | None = None, tag: str | None = None,
-                   favorites_only: bool = False, watch_later_only: bool = False,
-                   now: datetime | None = None) -> list[dict]:
+def filter_entries(
+    entries: Iterable[dict],
+    *,
+    query: str = "",
+    status: str | None = None,
+    site: str | None = None,
+    kind: str | None = None,
+    days: int = 0,
+    length: str | None = None,
+    tag: str | None = None,
+    favorites_only: bool = False,
+    watch_later_only: bool = False,
+    now: datetime | None = None,
+) -> list[dict]:
     """Newest first. Every criterion is optional; all given ones must match."""
     query = query.strip().lower()
     now = now or datetime.now()
     cutoff = now - timedelta(days=days) if days else None
     if length and length not in LENGTH_BUCKETS:
-        return []                                  # an unknown length bucket matches nothing (not everything)
+        return []  # an unknown length bucket matches nothing (not everything)
     low, high = LENGTH_BUCKETS.get(length or "", (0, 0))
     wanted_tag = (tag or "").strip().lower()
     rows = []
@@ -285,7 +313,9 @@ def upsert_saved_search(searches: list[dict], search: dict) -> list[dict]:
     return (kept + [cleaned])[-MAX_SAVED_SEARCHES:]
 
 
-def monthly_totals(entries: Iterable[dict], months: int = 12, now: datetime | None = None) -> list[tuple[str, int, int]]:
+def monthly_totals(
+    entries: Iterable[dict], months: int = 12, now: datetime | None = None
+) -> list[tuple[str, int, int]]:
     """Finished downloads per calendar month for the last ``months`` months, oldest first, as (YYYY-MM, bytes, count).
     Months with nothing are included so a chart has no gaps."""
     now = now or datetime.now()
@@ -323,7 +353,7 @@ def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
         path = entry.get("file_path")
         if not path:
             continue
-        key = os.path.normcase(os.path.abspath(str(path)))      # one file, however its path was spelled
+        key = os.path.normcase(os.path.abspath(str(path)))  # one file, however its path was spelled
         if key in seen:
             continue
         seen.add(key)
@@ -341,16 +371,29 @@ def storage_breakdown(entries: Iterable[dict], largest: int = 15) -> dict:
             slot = table.setdefault(key, [0, 0])
             slot[0] += size
             slot[1] += 1
+
     def ordered(table):
         return [(name, v[0], v[1]) for name, v in sorted(table.items(), key=lambda kv: -kv[1][0])]
+
     sized.sort(key=lambda pair: -pair[1])
-    return {"total_bytes": total, "files": files, "missing": missing,
-            "by_site": ordered(sites), "by_folder": ordered(folders), "largest": sized[:largest]}
+    return {
+        "total_bytes": total,
+        "files": files,
+        "missing": missing,
+        "by_site": ordered(sites),
+        "by_folder": ordered(folders),
+        "largest": sized[:largest],
+    }
 
 
-def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_bytes: int = 0,
-                       only_watched: bool = False, keep_favorites: bool = True,
-                       now: datetime | None = None) -> list[tuple[dict, int]]:
+def cleanup_candidates(
+    entries: Iterable[dict],
+    older_than_days: int = 0,
+    min_bytes: int = 0,
+    only_watched: bool = False,
+    keep_favorites: bool = True,
+    now: datetime | None = None,
+) -> list[tuple[dict, int]]:
     """Existing completed files that match a clean-up rule, biggest first.
     Favourites and "watch later" items are protected unless asked otherwise."""
     now = now or datetime.now()
@@ -360,7 +403,7 @@ def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_by
         if entry.get("status") != "Completed" or not entry.get("file_path"):
             continue
         if entry.get("imported") is True:
-            continue            # the path came from a file someone else wrote, so it is never offered for deletion
+            continue  # the path came from a file someone else wrote, so it is never offered for deletion
         if keep_favorites and (is_favorite(entry) or is_watch_later(entry)):
             continue
         if only_watched and entry.get("watched") is not True:
@@ -371,9 +414,10 @@ def cleanup_candidates(entries: Iterable[dict], older_than_days: int = 0, min_by
         folder = entry.get("folder")
         if folder:
             try:
-                if os.path.commonpath([os.path.normcase(os.path.abspath(folder)),
-                                       os.path.normcase(os.path.abspath(entry["file_path"]))]) != os.path.normcase(os.path.abspath(folder)):
-                    continue        # the file is outside the folder the download was saved to
+                if os.path.commonpath(
+                    [os.path.normcase(os.path.abspath(folder)), os.path.normcase(os.path.abspath(entry["file_path"]))]
+                ) != os.path.normcase(os.path.abspath(folder)):
+                    continue  # the file is outside the folder the download was saved to
             except ValueError:
                 continue
         if min_bytes and size < min_bytes:
@@ -413,8 +457,12 @@ def _write_text_atomic(path: str, text: str) -> None:
 
 def export_history_json(entries: Iterable[dict], path: str) -> int:
     rows = _export_rows(entries)
-    payload = {"format": EXPORT_FORMAT, "version": EXPORT_VERSION,
-               "exported_at": time.strftime("%Y-%m-%d %H:%M"), "entries": rows}
+    payload = {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exported_at": time.strftime("%Y-%m-%d %H:%M"),
+        "entries": rows,
+    }
     _write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2))
     return len(rows)
 
@@ -425,7 +473,9 @@ def export_history_html(entries: Iterable[dict], path: str, title: str = "Downlo
     body = []
     for entry in rows:
         url = str(entry.get("url") or "")
-        link = f'<a href="{esc(url, quote=True)}">{esc(url)}</a>' if url.startswith(("http://", "https://")) else esc(url)
+        link = (
+            f'<a href="{esc(url, quote=True)}">{esc(url)}</a>' if url.startswith(("http://", "https://")) else esc(url)
+        )
         flags = ("★ " if is_favorite(entry) else "") + ("⏰ " if is_watch_later(entry) else "")
         body.append(
             "<tr>"
@@ -447,7 +497,8 @@ def export_history_html(entries: Iterable[dict], path: str, title: str = "Downlo
         f"<h1>{esc(title)}</h1><p>{len(rows)} item(s) · exported {esc(time.strftime('%Y-%m-%d %H:%M'))}</p>"
         "<table><thead><tr><th>Date</th><th>Title</th><th>Site</th><th>Size</th><th>Format</th>"
         "<th>Status</th><th>Tags</th><th>Link</th></tr></thead><tbody>"
-        + "".join(body) + "</tbody></table></body></html>"
+        + "".join(body)
+        + "</tbody></table></body></html>"
     )
     _write_text_atomic(path, document)
     return len(rows)
@@ -496,6 +547,7 @@ def read_history_file(path: str) -> list[dict]:
     if path.lower().endswith(".csv"):
         with open(path, encoding="utf-8-sig", newline="") as handle:
             import itertools
+
             return list(itertools.islice(csv.DictReader(handle), MAX_IMPORT_ENTRIES))
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
@@ -623,9 +675,13 @@ def list_media_files(folder: str, recursive: bool = True, abort_event=None) -> t
     return sorted(media), sorted(partial)
 
 
-def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
-                          progress: Callable[[int, int, str], None] | None = None,
-                          verify: Callable | None = None) -> dict:
+def scan_folder_integrity(
+    folder: str,
+    recursive: bool = True,
+    abort_event=None,
+    progress: Callable[[int, int, str], None] | None = None,
+    verify: Callable | None = None,
+) -> dict:
     """Run the decode check over every media file in ``folder``.
 
     Returns {"results": [{path, size, status, error}], "partial": [...],
@@ -650,8 +706,7 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
         except OSError:
             size = 0
         if size == 0:
-            results.append({"path": path, "size": 0, "status": "failed", "error": "The file is empty.",
-                            "sha256": None})
+            results.append({"path": path, "size": 0, "status": "failed", "error": "The file is empty.", "sha256": None})
             continue
         try:
             outcome = verify(path)  # type: ignore[misc]
@@ -659,15 +714,22 @@ def scan_folder_integrity(folder: str, recursive: bool = True, abort_event=None,
             LOG.debug("integrity check crashed on %s", path, exc_info=True)
             outcome = {"ok": False, "available": False, "error": f"{type(exc).__name__}: {exc}"}
         status = "passed" if outcome.get("ok") else ("failed" if outcome.get("available") else "unavailable")
-        results.append({"path": path, "size": size, "status": status,
-                        "error": None if status == "passed" else outcome.get("error"),
-                        "sha256": outcome.get("sha256")})
+        results.append(
+            {
+                "path": path,
+                "size": size,
+                "status": status,
+                "error": None if status == "passed" else outcome.get("error"),
+                "sha256": outcome.get("sha256"),
+            }
+        )
     return {"results": results, "partial": partial, "checked": len(results), "aborted": aborted}
 
 
 def apply_scan_to_history(entries: Iterable[dict], scan: dict) -> int:
     """Write scan results onto the history entries whose file was checked."""
     from core.processing.media import apply_verification_result
+
     by_path = {os.path.normcase(r["path"]): r for r in scan.get("results", [])}
     changed = 0
     for entry in entries:
@@ -675,7 +737,14 @@ def apply_scan_to_history(entries: Iterable[dict], scan: dict) -> int:
         result = by_path.get(os.path.normcase(path)) if path else None
         if not result or result["status"] == "unavailable":
             continue
-        apply_verification_result(entry, {"ok": result["status"] == "passed", "available": True,
-                                          "sha256": result.get("sha256"), "error": result.get("error")})
+        apply_verification_result(
+            entry,
+            {
+                "ok": result["status"] == "passed",
+                "available": True,
+                "sha256": result.get("sha256"),
+                "error": result.get("error"),
+            },
+        )
         changed += 1
     return changed

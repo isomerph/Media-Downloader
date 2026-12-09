@@ -17,7 +17,19 @@ from ui.window.main_update import (
 )
 
 
-class DownloaderWindowParts(ServicesMixin, ExportsMixin, ThemeMixin, TabsMixin, ChecksMixin, ProfilesMixin, OptionsMixin, CompletionMixin, FallbacksMixin, EnqueueMixin, UpdateCheckMixin):
+class DownloaderWindowParts(
+    ServicesMixin,
+    ExportsMixin,
+    ThemeMixin,
+    TabsMixin,
+    ChecksMixin,
+    ProfilesMixin,
+    OptionsMixin,
+    CompletionMixin,
+    FallbacksMixin,
+    EnqueueMixin,
+    UpdateCheckMixin,
+):
     """Methods of DownloaderWindow moved out of main.py (see module docstring).
 
     The methods live in the mixins above, one file per area; the order matters only for super() calls."""

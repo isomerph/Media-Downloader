@@ -39,7 +39,9 @@ class CompletionController:
             title = tr("Queue complete - shutting down in {s}s", "MainWindow")
         message = title.format(s=self._w._completion_action_remaining)
         self._w._show_banner(
-            "completion_action", "info", message,
+            "completion_action",
+            "info",
+            message,
             tr("Cancel", "MainWindow"),
             self._w._cancel_completion_action,
         )
@@ -80,6 +82,7 @@ class CompletionController:
     def _execute_completion_action(self) -> None:
         import platform
         import subprocess as _sp
+
         action = self._w._completion_action_kind
         self._w._completion_action_kind = ""
         if action not in ("sleep", "shutdown"):
@@ -105,10 +108,13 @@ class CompletionController:
                 if system == "Windows":
                     _sp.Popen(["shutdown", "/s", "/t", "0"])
                 elif system == "Darwin":
-                    _sp.Popen([
-                        "osascript", "-e",
-                        'tell app "System Events" to shut down',
-                    ])
+                    _sp.Popen(
+                        [
+                            "osascript",
+                            "-e",
+                            'tell app "System Events" to shut down',
+                        ]
+                    )
                 else:
                     try:
                         _sp.Popen(["loginctl", "poweroff"])
@@ -118,7 +124,8 @@ class CompletionController:
         except (OSError, FileNotFoundError) as exc:
             self._w.log(f"Completion action failed: {exc}")
             QMessageBox.warning(
-                self._w, tr("Automatic action failed", "MainWindow"),
+                self._w,
+                tr("Automatic action failed", "MainWindow"),
                 tr(
                     "The queue completed successfully, but the automatic "
                     "{action} action could not be started:\n\n{error}\n\n"
@@ -151,6 +158,7 @@ class CompletionController:
         flagged as "audio_auto" and worded slightly differently in the
         dialog, but the choices are the same."""
         from core.downloads.services import check_thumbnail_embed_compatibility
+
         action, reason = check_thumbnail_embed_compatibility(
             embed_thumb=self._w.options_panel.embed_thumb_in_file(),
             media_type=self._w.options_panel.media_type(),
@@ -192,6 +200,7 @@ class CompletionController:
         per URL in a mixed batch - too much friction for too little
         gain."""
         from core.downloads.services import detect_thumbnail_incompatibility
+
         return detect_thumbnail_incompatibility(
             media_type=self._w.options_panel.media_type(),
             container=self._w.options_panel.container(),

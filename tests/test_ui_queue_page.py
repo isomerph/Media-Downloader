@@ -1,4 +1,5 @@
 """U1: the Queue page puts the list first and keeps settings one click away."""
+
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ class QueueToolbarTests(unittest.TestCase):
     def setUpClass(cls):
         from ui import main
         from ui.toolkit import kit as surfaces
+
         surfaces.install_menu_style(app)
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
@@ -45,8 +47,14 @@ class QueueToolbarTests(unittest.TestCase):
 
     def test_settings_live_in_the_popover(self):
         pop = self.q.settings_popover
-        for name in ("concurrency_spin", "per_domain_spin", "speed_limit_combo",
-                     "scheduled_start_edit", "notify_on_complete_check", "notify_all_done_check"):
+        for name in (
+            "concurrency_spin",
+            "per_domain_spin",
+            "speed_limit_combo",
+            "scheduled_start_edit",
+            "notify_on_complete_check",
+            "notify_all_done_check",
+        ):
             self.assertTrue(pop.isAncestorOf(getattr(self.q, name)), name)
 
     def test_button_summarises_the_settings_and_follows_changes(self):

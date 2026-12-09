@@ -1,4 +1,5 @@
 """A list of proxies used in turn, with failed ones set aside for a while (no Qt)."""
+
 import re
 import threading
 import time
@@ -13,8 +14,13 @@ COOLDOWN_SECONDS = 300.0
 def _valid_proxy(url: str) -> bool:
     try:
         parts = urlsplit(url)
-        return (parts.scheme.lower() in ALLOWED_SCHEMES and bool(parts.hostname)
-                and parts.port is not None and not parts.path.strip("/") and not parts.query)
+        return (
+            parts.scheme.lower() in ALLOWED_SCHEMES
+            and bool(parts.hostname)
+            and parts.port is not None
+            and not parts.path.strip("/")
+            and not parts.query
+        )
     except ValueError:
         return False
 
@@ -61,13 +67,14 @@ class ProxyPool:
     When every proxy is cooling down the one that failed longest ago is used: a download never silently goes out
     without a proxy, because that would reveal the real address the proxy was meant to hide."""
 
-    def __init__(self, proxies: list[str], cooldown: float = COOLDOWN_SECONDS,
-                 clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, proxies: list[str], cooldown: float = COOLDOWN_SECONDS, clock: Callable[[], float] = time.monotonic
+    ):
         self.proxies: list[str] = list(dict.fromkeys(proxies))[:MAX_PROXIES]
         self.cooldown = cooldown
         self._clock = clock
         self._next = 0
-        self._failed_at: dict[str, float] = {}      # proxy -> time of its last failure
+        self._failed_at: dict[str, float] = {}  # proxy -> time of its last failure
         self._lock = threading.Lock()
 
     def __bool__(self) -> bool:
@@ -104,5 +111,4 @@ class ProxyPool:
     def healthy(self) -> list[str]:
         with self._lock:
             now = self._clock()
-            return [p for p in self.proxies
-                    if p not in self._failed_at or now - self._failed_at[p] >= self.cooldown]
+            return [p for p in self.proxies if p not in self._failed_at or now - self._failed_at[p] >= self.cooldown]

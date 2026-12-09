@@ -2,7 +2,6 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -54,10 +53,14 @@ class URLPreviewDialog(QDialog):
 
         layout = QVBoxLayout(self)
         self.table = QTableWidget(len(self.urls), 4)
-        self.table.setHorizontalHeaderLabels([
-            tr("Original", "Dialogs"), tr("Normalized", "Dialogs"),
-            tr("Redirect target", "Dialogs"), tr("Type", "Dialogs"),
-        ])
+        self.table.setHorizontalHeaderLabels(
+            [
+                tr("Original", "Dialogs"),
+                tr("Normalized", "Dialogs"),
+                tr("Redirect target", "Dialogs"),
+                tr("Type", "Dialogs"),
+            ]
+        )
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -66,7 +69,9 @@ class URLPreviewDialog(QDialog):
         for row, url in enumerate(self.urls):
             valid, checked = validate_url(url)
             normalized = normalize_url(checked) if valid else url
-            for column, value in enumerate((url, normalized, tr("Checking...", "Dialogs"), detect_url_type(normalized))):
+            for column, value in enumerate(
+                (url, normalized, tr("Checking...", "Dialogs"), detect_url_type(normalized))
+            ):
                 self.table.setItem(row, column, QTableWidgetItem(value))
         layout.addWidget(self.table, 1)
 
@@ -87,7 +92,9 @@ class URLPreviewDialog(QDialog):
         self._selected_urls = []
         self.finished.connect(self.deleteLater)
         run_in_background(
-            _preview_url_batch, self.urls, self._proxy,
+            _preview_url_batch,
+            self.urls,
+            self._proxy,
             on_done=_guarded(self, self._show_results),
             on_error=_guarded(self, self._show_error),
         )
@@ -100,16 +107,21 @@ class URLPreviewDialog(QDialog):
         self.results = results
         for row, result in enumerate(results):
             values = (
-                result["original"], result["normalized"], result["redirected"], result["url_type"],
+                result["original"],
+                result["normalized"],
+                result["redirected"],
+                result["url_type"],
             )
             for column, value in enumerate(values):
                 self.table.setItem(row, column, QTableWidgetItem(value))
         self.use_redirected_button.setEnabled(bool(results))
 
     def _accept_normalized(self) -> None:
-        self._selected_urls = [result["normalized"] for result in self.results] if self.results else [
-            normalize_url(validate_url(url)[1]) if validate_url(url)[0] else url for url in self.urls
-        ]
+        self._selected_urls = (
+            [result["normalized"] for result in self.results]
+            if self.results
+            else [normalize_url(validate_url(url)[1]) if validate_url(url)[0] else url for url in self.urls]
+        )
         self.accept()
 
     def _accept_redirected(self) -> None:
@@ -130,10 +142,14 @@ class URLRulesDialog(QDialog):
         self.rules = load_url_rules()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Use one host per line. Subdomains match automatically; the blocklist always takes precedence.",
-            "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Use one host per line. Subdomains match automatically; the blocklist always takes precedence.",
+                    "Dialogs",
+                )
+            )
+        )
         self.allowlist_edit = QPlainTextEdit("\n".join(self.rules["allowlist"]))
         self.allowlist_edit.setPlaceholderText("example.com\nvideo.example.org")
         self.blocklist_edit = QPlainTextEdit("\n".join(self.rules["blocklist"]))
@@ -194,10 +210,15 @@ class IgnoredLinksDialog(QDialog):
         self.urls = load_ignored_urls()
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Links here are never auto-added by clipboard watching or the watch "
-            "folder. You can still paste them in manually at any time.", "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Links here are never auto-added by clipboard watching or the watch "
+                    "folder. You can still paste them in manually at any time.",
+                    "Dialogs",
+                )
+            )
+        )
 
         self.list_widget = QListWidget()
         self.list_widget.addItems(self.urls)
@@ -233,7 +254,9 @@ class IgnoredLinksDialog(QDialog):
     def _clear_all(self) -> None:
         if not self.urls:
             return
-        reply = QMessageBox.question(self, tr("Clear ignored links", "Dialogs"), tr("Remove all ignored links?", "Dialogs"))
+        reply = QMessageBox.question(
+            self, tr("Clear ignored links", "Dialogs"), tr("Remove all ignored links?", "Dialogs")
+        )
         if reply == QMessageBox.Yes:
             self.urls = []
             save_ignored_urls(self.urls)

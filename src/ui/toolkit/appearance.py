@@ -28,82 +28,78 @@ from ui.toolkit import glass
 from ui.toolkit import kit as motion
 from ui.toolkit.kit import ChipGroup, ExpressiveDialog, Segmented, Switch, TextField, _animate
 
-SOURCES = (("default", "Default"), ("preset", "Preset"), ("color", "Colour"), ("system", "Windows"), ("wallpaper", "Wallpaper"))
-
+SOURCES = (
+    ("default", "Default"),
+    ("preset", "Preset"),
+    ("color", "Colour"),
+    ("system", "Windows"),
+    ("wallpaper", "Wallpaper"),
+)
 
 
 GLASS_STRENGTHS = (("subtle", "Subtle"), ("balanced", "Balanced"), ("bold", "Bold"))
 
 
-
 MATERIALS = (("none", "None"), ("mica", "Mica"), ("mica_alt", "Mica Alt"), ("acrylic", "Acrylic"))
 
 
-
 DEFAULTS = {
-    "accent_source": "default", "accent_color": dc.DEFAULT_SEED, "accent_variant": "tonal_spot",
-    "accent_contrast": 0.0, "window_material": "none", "fx_titlebar": True,
-    "fx_theme_fade": True, "fx_window_fade": True,
-    "theme_preset": presets.DEFAULT_PRESET, "glass_strength": "bold", "reduce_transparency": False,
+    "accent_source": "default",
+    "accent_color": dc.DEFAULT_SEED,
+    "accent_variant": "tonal_spot",
+    "accent_contrast": 0.0,
+    "window_material": "none",
+    "fx_titlebar": True,
+    "fx_theme_fade": True,
+    "fx_window_fade": True,
+    "theme_preset": presets.DEFAULT_PRESET,
+    "glass_strength": "bold",
+    "reduce_transparency": False,
 }
 
 
-
 SETTING_KEYS = tuple(DEFAULTS)
-
 
 
 # The palette every override starts from. Captured once, before anything mutates THEMES.
 _BASE_THEMES = copy.deepcopy(THEMES)
 
 
-
 def _tr(text: str) -> str:
     return tr(text, "MainWindow")
-
 
 
 DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19
 
 
-
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
-
 
 
 DWMWA_WINDOW_CORNER_PREFERENCE = 33
 
 
-
 DWMWA_BORDER_COLOR = 34
-
 
 
 DWMWA_CAPTION_COLOR = 35
 
 
-
 DWMWA_TEXT_COLOR = 36
-
 
 
 DWMWA_SYSTEMBACKDROP_TYPE = 38
 
 
-
 DWMWA_MICA_EFFECT = 1029
 
 
-
 _BACKDROP = {"none": 1, "mica": 2, "acrylic": 3, "mica_alt": 4}
-
 
 
 def colorref(hex_value: str) -> int:
     """'#RRGGBB' -> 0x00BBGGRR as Windows wants it."""
     h = dc.normalize_hex(hex_value, "#000000")
     return int(h[5:7], 16) << 16 | int(h[3:5], 16) << 8 | int(h[1:3], 16)
-
 
 
 def windows_build() -> int:
@@ -115,7 +111,6 @@ def windows_build() -> int:
         return 0
 
 
-
 def _dwm_set(hwnd: int, attribute: int, value: int) -> bool:
     """One DwmSetWindowAttribute call. False on any failure; never raises."""
     if not sys.platform.startswith("win"):
@@ -123,15 +118,14 @@ def _dwm_set(hwnd: int, attribute: int, value: int) -> bool:
     try:
         import ctypes
         from ctypes import wintypes
+
         data = ctypes.c_int(int(value))
         dwm = ctypes.windll.dwmapi
         dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
         dwm.DwmSetWindowAttribute.restype = ctypes.c_long
-        return dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attribute, ctypes.byref(data),
-                                         ctypes.sizeof(data)) == 0
+        return dwm.DwmSetWindowAttribute(wintypes.HWND(hwnd), attribute, ctypes.byref(data), ctypes.sizeof(data)) == 0
     except Exception:  # noqa: BLE001
         return False
-
 
 
 def _extend_frame(hwnd: int, on: bool) -> bool:
@@ -154,7 +148,6 @@ def _extend_frame(hwnd: int, on: bool) -> bool:
         return False
 
 
-
 class WindowEffects:
     """Static helpers; `build` and the two DWM callables are injectable for tests."""
 
@@ -165,8 +158,13 @@ class WindowEffects:
     @classmethod
     def support(cls) -> dict[str, bool]:
         b = cls.build_getter()
-        return {"backdrop": b >= 22621, "mica_legacy": 22000 <= b < 22621, "titlebar": b >= 17763,
-                "caption_colors": b >= 22000, "corners": b >= 22000}
+        return {
+            "backdrop": b >= 22621,
+            "mica_legacy": 22000 <= b < 22621,
+            "titlebar": b >= 17763,
+            "caption_colors": b >= 22000,
+            "corners": b >= 22000,
+        }
 
     @classmethod
     def material_supported(cls) -> bool:
@@ -189,13 +187,15 @@ class WindowEffects:
         return ok
 
     @classmethod
-    def set_titlebar(cls, hwnd: int, dark: bool, caption: str | None = None,
-                     text: str | None = None, border: str | None = None) -> bool:
+    def set_titlebar(
+        cls, hwnd: int, dark: bool, caption: str | None = None, text: str | None = None, border: str | None = None
+    ) -> bool:
         s = cls.support()
         if not s["titlebar"]:
             return False
-        ok = cls.dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, int(dark)) or \
-            cls.dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, int(dark))
+        ok = cls.dwm_set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, int(dark)) or cls.dwm_set(
+            hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, int(dark)
+        )
         if s["caption_colors"]:
             DEFAULT = 0xFFFFFFFF
             cls.dwm_set(hwnd, DWMWA_CAPTION_COLOR, colorref(caption) if caption else DEFAULT)
@@ -208,19 +208,18 @@ class WindowEffects:
         return cls.support()["corners"] and cls.dwm_set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, 2 if rounded else 1)
 
 
-
 def mica_overlay(palette: dict, material: str) -> str:
     """QSS appended to the app stylesheet so the backdrop shows through. Cards,
     dialogs and inputs keep their own opaque fills."""
     alpha = 0.55 if material == "acrylic" else 0.40
     from core.base import with_alpha
+
     side = with_alpha(palette["surface_container_low"], alpha)
     return f"""
     /* ---- window material ---- */
     QMainWindow, QWidget#pageRoot, QScrollArea, QMenuBar, QStatusBar {{ background: transparent; }}
     #sidebar, #topBar {{ background: {side}; }}
     """
-
 
 
 class _EntranceFilter(QObject):
@@ -238,7 +237,6 @@ class _EntranceFilter(QObject):
             self.manager.apply_window(self.manager.theme_name())
             self.manager.fade_in_window()
         return False
-
 
 
 class _ThemeVeil(QWidget):
@@ -260,7 +258,6 @@ class _ThemeVeil(QWidget):
         painter.setOpacity(max(0.0, 1.0 - self.progress))
         painter.drawPixmap(QPointF(0, 0), self._snapshot)
         painter.end()
-
 
 
 class AppearanceManager(QObject):
@@ -398,7 +395,7 @@ class AppearanceManager(QObject):
         want_glass = self.material() != "none"
         if window.testAttribute(Qt.WA_TranslucentBackground) != want_glass:
             window.setAttribute(Qt.WA_TranslucentBackground, want_glass)
-            if window.isVisible():                # Qt applies the attribute on re-show
+            if window.isVisible():  # Qt applies the attribute on re-show
                 window.hide()
                 window.show()
         try:
@@ -410,7 +407,8 @@ class AppearanceManager(QObject):
         result["material"] = WindowEffects.set_material(hwnd, self.material())
         if self.get("fx_titlebar"):
             result["titlebar"] = WindowEffects.set_titlebar(
-                hwnd, theme_name == "dark", palette["surface_container_low"], palette["fg"], palette["outline_variant"])
+                hwnd, theme_name == "dark", palette["surface_container_low"], palette["fg"], palette["outline_variant"]
+            )
         else:
             result["titlebar"] = WindowEffects.set_titlebar(hwnd, theme_name == "dark")
         result["corners"] = WindowEffects.set_corners(hwnd, True)
@@ -438,7 +436,6 @@ class AppearanceManager(QObject):
         window = self.window
         window.setWindowOpacity(0.0)
         self._anim = _animate(self, 0.0, 1.0, "emphasized", window.setWindowOpacity)
-
 
 
 class AppearanceDialog(ExpressiveDialog):
@@ -499,7 +496,9 @@ class AppearanceDialog(ExpressiveDialog):
         self.variant.setValue(m.get("accent_variant"))
         self.variant.valueChanged.connect(lambda v: self._set("accent_variant", v))
         body.addWidget(self.variant)
-        self.contrast = Segmented([(c, _tr(n)) for c, n in dc.CONTRASTS], self._nearest_contrast(m.get("accent_contrast")))
+        self.contrast = Segmented(
+            [(c, _tr(n)) for c, n in dc.CONTRASTS], self._nearest_contrast(m.get("accent_contrast"))
+        )
         self.contrast.valueChanged.connect(lambda v: self._set("accent_contrast", float(v)))
         body.addWidget(self.contrast, 0, Qt.AlignLeft)
         self.colour_note = QLabel("")
@@ -524,9 +523,11 @@ class AppearanceDialog(ExpressiveDialog):
         body.addWidget(self._title(_tr("Effects")))
         self.switches: dict[str, Switch] = {}
         for key, label in (
-                           ("reduce_transparency", "Reduce transparency (solid surfaces)"),("fx_titlebar", "Colour the title bar to match"),
-                           ("fx_theme_fade", "Fade between light and dark"),
-                           ("fx_window_fade", "Fade the window in when it opens")):
+            ("reduce_transparency", "Reduce transparency (solid surfaces)"),
+            ("fx_titlebar", "Colour the title bar to match"),
+            ("fx_theme_fade", "Fade between light and dark"),
+            ("fx_window_fade", "Fade the window in when it opens"),
+        ):
             row = QWidget()
             lay = QHBoxLayout(row)
             lay.setContentsMargins(0, 0, 0, 0)
@@ -633,7 +634,11 @@ class AppearanceDialog(ExpressiveDialog):
         if source == "preset":
             info = presets.get_preset(m.get("theme_preset"))
             if info and info["mode"] != m.theme_name():
-                notes.append(tr("This preset is a {mode} theme; switch to {mode} mode to see it.", "MainWindow").format(mode=info["mode"]))
+                notes.append(
+                    tr("This preset is a {mode} theme; switch to {mode} mode to see it.", "MainWindow").format(
+                        mode=info["mode"]
+                    )
+                )
         if source not in ("default", "preset"):
             notes.append(tr("Seed colour: {c}", "MainWindow").format(c=m.current_seed()))
         self.colour_note.setText("  ".join(notes))
@@ -641,8 +646,7 @@ class AppearanceDialog(ExpressiveDialog):
         for key, _ in MATERIALS[1:]:
             self.material.setValueEnabled(key, supported)
         if supported:
-            self.material_note.setText(_tr(
-                "Mica needs Windows 11. If the window turns black or blank, choose None."))
+            self.material_note.setText(_tr("Mica needs Windows 11. If the window turns black or blank, choose None."))
         else:
             self.material_note.setText(_tr("Window materials need Windows 11 (build 22000 or newer)."))
 

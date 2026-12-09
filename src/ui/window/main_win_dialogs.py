@@ -53,6 +53,7 @@ from ui.window.main_support import _MAX_URL_FILE_BYTES, _find_app_icon_path
 
 try:
     from plyer import notification as plyer_notification
+
     TOAST_AVAILABLE = True
 except ImportError:
     TOAST_AVAILABLE = False
@@ -67,11 +68,15 @@ class DialogsMixin:
 
         toolbar = QHBoxLayout()
         copy_btn = ui_kit.IconPushButton(
-            tr("Copy Log", "MainWindow"), "copy", "text",
+            tr("Copy Log", "MainWindow"),
+            "copy",
+            "text",
         )
         copy_btn.clicked.connect(self._copy_log)
         clear_btn = ui_kit.IconPushButton(
-            tr("Clear Log", "MainWindow"), "trash-2", "text",
+            tr("Clear Log", "MainWindow"),
+            "trash-2",
+            "text",
         )
         clear_btn.clicked.connect(self._clear_log)
         toolbar.addWidget(copy_btn)
@@ -94,9 +99,9 @@ class DialogsMixin:
     # Phase 6: toasts + banners
     # ------------------------------------------------------------------
 
-    def _toast(self, message: str, level: str = "info",
-               action_text: str = "", on_action=None,
-               duration_ms: int | None = None) -> None:
+    def _toast(
+        self, message: str, level: str = "info", action_text: str = "", on_action=None, duration_ms: int | None = None
+    ) -> None:
         """Non-blocking feedback. Safe to call before the toast manager
         exists (falls back to the status bar) so startup paths don't
         need to worry about ordering."""
@@ -105,8 +110,7 @@ class DialogsMixin:
             return
         self._toasts.show(message, level, action_text, on_action, duration_ms)
 
-    def _show_banner(self, banner_id: str, level: str, message: str,
-                     action_text: str = "", on_action=None) -> None:
+    def _show_banner(self, banner_id: str, level: str, message: str, action_text: str = "", on_action=None) -> None:
         """Insert (or update) a persistent banner on the Download page.
 
         Calling with the same id twice updates the existing banner's
@@ -190,44 +194,49 @@ class DialogsMixin:
 
     def _clean_url_list(self) -> None:
         from core.utils import checksums_from_text, clean_url_list
+
         text = self.url_text.toPlainText()
         result = clean_url_list(text, self._url_rules)
         hashes = {normalize_url(u): h for u, h in checksums_from_text(text).items()}
-        self.url_text.setPlainText("\n".join(
-            f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in result["kept"]
-        ))
+        self.url_text.setPlainText(
+            "\n".join(f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in result["kept"])
+        )
         self.log(
             f"Cleaned URL list: kept {len(result['kept'])}, "
             f"removed {result['removed']} duplicate/invalid/rule-blocked entries."
         )
         if result["blocked"]:
             self._url_status_label.setText(
-                tr("{count} URL(s) removed by host rules or validation.",
-                   "MainWindow").format(count=result["blocked"])
+                tr("{count} URL(s) removed by host rules or validation.", "MainWindow").format(count=result["blocked"])
             )
 
     @staticmethod
     def _extract_url_candidates(text: str) -> list:
         from core.utils import extract_url_candidates
+
         return extract_url_candidates(text)
 
     def _url_allowed(self, url: str) -> bool:
         from core.utils import url_allowed
+
         return url_allowed(url, self._url_rules)
-    
+
     def _preview_urls(self) -> None:
         urls = self._extract_url_candidates(self.url_text.toPlainText())
         if not urls:
-            QMessageBox.information(self, tr("URL Preview", "MainWindow"), tr("No URLs were found in the input.", "MainWindow"))
+            QMessageBox.information(
+                self, tr("URL Preview", "MainWindow"), tr("No URLs were found in the input.", "MainWindow")
+            )
             return
         dialog = URLPreviewDialog(urls, self, proxy=self.options_panel.proxy())
         if dialog.exec():
             from core.utils import checksums_from_text
+
             hashes = {normalize_url(u): h for u, h in checksums_from_text(self.url_text.toPlainText()).items()}
             accepted = [url for url in dialog.selected_urls() if self._url_allowed(url)]
-            self.url_text.setPlainText("\n".join(
-                f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in accepted
-            ))
+            self.url_text.setPlainText(
+                "\n".join(f"{u} {hashes[normalize_url(u)]}" if normalize_url(u) in hashes else u for u in accepted)
+            )
 
     def _manage_url_rules(self) -> None:
         dialog = URLRulesDialog(self)
@@ -238,6 +247,7 @@ class DialogsMixin:
         """Phase 5 item 11: open the site-search dialog and insert the
         resulting ytsearchN: pseudo-URL into the URL box."""
         from ui.dialogs.dialogs import SearchSitesDialog
+
         dlg = SearchSitesDialog(self)
         if dlg.exec() == QDialog.Accepted:
             url = dlg.result_url()
@@ -295,8 +305,11 @@ class DialogsMixin:
         dlg.ignored_changed.connect(lambda: setattr(self, "_ignored_urls", set(load_ignored_urls())))
         dlg.exec()
         self._ignored_urls = set(load_ignored_urls())
+
     def _import_urls(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, tr("Import URLs", "MainWindow"), "", tr("Text files (*.txt);;All files (*)", "MainWindow"))
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Import URLs", "MainWindow"), "", tr("Text files (*.txt);;All files (*)", "MainWindow")
+        )
         if not path:
             return
         try:
@@ -318,9 +331,7 @@ class DialogsMixin:
             initial_category,
             self,
         )
-        dialog.tools_requested.connect(
-            lambda: (self._show_page("settings"), self._show_settings_category("Developer"))
-        )
+        dialog.tools_requested.connect(lambda: (self._show_page("settings"), self._show_settings_category("Developer")))
         before_preset = self.options_panel.quality_preset_combo.currentText()
         if not dialog.exec():
             return
@@ -331,14 +342,9 @@ class DialogsMixin:
         # otherwise pressing OK deselected a saved/built-in profile and cleared
         # every link's chosen format.
         if preset != before_preset:
-            self.download_preset_combo.setCurrentIndex(
-                max(0, self.download_preset_combo.findData(preset))
-            )
-        self.media_type_combo.setCurrentIndex(
-            self.media_type_combo.findData(self.options_panel.media_type())
-        )
+            self.download_preset_combo.setCurrentIndex(max(0, self.download_preset_combo.findData(preset)))
+        self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
         self._refresh_all_quality_options()
-
 
     def _open_command_palette(self) -> None:
         run_palette(self, self._build_commands(), self._recent_commands)
@@ -355,13 +361,14 @@ class DialogsMixin:
         if shortfall is None:
             return True
         return _confirm_plain(
-            self, tr("Not enough free space", "MainWindow"),
+            self,
+            tr("Not enough free space", "MainWindow"),
             tr(
                 "This batch needs about {need}, but only {free} is free in\n{folder}.\n"
                 "You're about {short} short, so some downloads will probably fail.\n\n"
-                "Queue it anyway?", "MainWindow",
-            ).format(need=format_size(total), free=format_size(free),
-                     folder=base_folder, short=format_size(shortfall)),
+                "Queue it anyway?",
+                "MainWindow",
+            ).format(need=format_size(total), free=format_size(free), folder=base_folder, short=format_size(shortfall)),
         )
 
     def _confirm_playlist_dry_run(self, base_folder: Path) -> bool:
@@ -397,9 +404,10 @@ class DialogsMixin:
         message += "\n\nContinue?"
 
         return _confirm_plain(
-            self, tr("Confirm large playlist download", "MainWindow"), message,
+            self,
+            tr("Confirm large playlist download", "MainWindow"),
+            message,
         )
-
 
     # ------------------------------------------------------------------
     # Notifications / persistence
@@ -465,27 +473,33 @@ class DialogsMixin:
         # Verifying counts as active (the queue manager does too); only the
         # progress average is limited to items that are actually downloading.
         torrents = self._torrent_activity()
-        queue_active, queue_paused_items = len(active_items) + verifying, paused      # what Pause / Resume in the tray act on
+        queue_active, queue_paused_items = (
+            len(active_items) + verifying,
+            paused,
+        )  # what Pause / Resume in the tray act on
         active = queue_active + torrents["active"]
         queued += torrents["queued"]
         paused += torrents["paused"]
         tracked = active + queued + paused
-        progress = int(sum(_safe_pct(item.get("percentage", 0)) for item in active_items) / len(active_items)) if active_items else 0
+        progress = (
+            int(sum(_safe_pct(item.get("percentage", 0)) for item in active_items) / len(active_items))
+            if active_items
+            else 0
+        )
         status = tr("{active} active, {queued} queued, {paused} paused", "MainWindow").format(
-            active=active, queued=queued, paused=paused,
+            active=active,
+            queued=queued,
+            paused=paused,
         )
         # #27: glyph prefix. Same reasoning as the status bar - the
         # tray menu's status line should be readable at a glance when
         # the user's only view of the app is the tray icon.
         if self.queue_manager.queue_paused:
-            status = tr("\u23f8 {status} \u2022 queue held",
-                        "MainWindow").format(status=status)
+            status = tr("\u23f8 {status} \u2022 queue held", "MainWindow").format(status=status)
         elif self.queue_manager.metered_hold:
-            status = tr("\u23f3 {status} \u2022 metered",
-                        "MainWindow").format(status=status)
+            status = tr("\u23f3 {status} \u2022 metered", "MainWindow").format(status=status)
         elif self.queue_manager.battery_hold:
-            status = tr("\U0001F50B {status} \u2022 on battery",
-                        "MainWindow").format(status=status)
+            status = tr("\U0001f50b {status} \u2022 on battery", "MainWindow").format(status=status)
         tooltip = f"{APP_NAME}\n{status}"
         if active:
             tooltip += f"\nProgress: {progress}%"
@@ -583,6 +597,7 @@ class DialogsMixin:
         import time
 
         from core.utils import open_file, reveal_file
+
         if not (self.isVisible() and not self.isMinimized() and hasattr(self, "_toasts")):
             return
         item = self.queue_manager.get_item(item_id) or {}
@@ -596,8 +611,13 @@ class DialogsMixin:
             if group["toast"] is not None:
                 self._toasts.dismiss(group["toast"], animate=False)
         else:
-            group = self._finish_group = {"count": 1, "at": now, "path": path, "toast": None,
-                                          "title": str(item.get("title") or "")[:50]}
+            group = self._finish_group = {
+                "count": 1,
+                "at": now,
+                "path": path,
+                "toast": None,
+                "title": str(item.get("title") or "")[:50],
+            }
         if group["count"] == 1:
             text = tr("Download Complete: {title}", "MainWindow").format(title=group["title"])
         else:
@@ -605,11 +625,17 @@ class DialogsMixin:
         target = group["path"]
         if group["count"] == 1 and target:
             group["toast"] = self._toasts.show(
-                text, "success", tr("Show in folder", "MainWindow"), lambda p=target: reveal_file(p),
-                extra_text=tr("Open file", "MainWindow"), on_extra=lambda p=target: open_file(p))
+                text,
+                "success",
+                tr("Show in folder", "MainWindow"),
+                lambda p=target: reveal_file(p),
+                extra_text=tr("Open file", "MainWindow"),
+                on_extra=lambda p=target: open_file(p),
+            )
         else:
             group["toast"] = self._toasts.show(
-                text, "success", tr("Show in Queue", "MainWindow"), lambda: self._show_page("queue"))
+                text, "success", tr("Show in Queue", "MainWindow"), lambda: self._show_page("queue")
+            )
 
     def _show_notification(self, title: str, message: str, success: bool) -> None:
         """Phase 6: prefer an in-window toast when the user can see it,
@@ -627,7 +653,7 @@ class DialogsMixin:
         level = "success" if success else "error"
 
         if window_visible and hasattr(self, "_toasts") and title == tr("Download Complete", "QueueManager"):
-            return          # _on_item_finished shows this one, with its buttons and grouping
+            return  # _on_item_finished shows this one, with its buttons and grouping
 
         if window_visible and hasattr(self, "_toasts"):
             self._toasts.show(f"{title}: {message}", level)

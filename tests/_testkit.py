@@ -55,6 +55,7 @@ def install_quiet_qt_handler():
         return
     try:
         from PySide6.QtCore import qInstallMessageHandler
+
         qInstallMessageHandler(_quiet_handler)
     except ImportError:
         # PySide6 not installed - nothing to do, and importing this
@@ -89,9 +90,10 @@ logging.getLogger("pyftpdlib").addHandler(logging.NullHandler())
 logging.getLogger("pyftpdlib").propagate = False
 try:
     from pyftpdlib import log as _ftp_log  # noqa: E402
-    _ftp_log.config_logging = lambda *args, **kwargs: None      # its own setup would add a console handler
+
+    _ftp_log.config_logging = lambda *args, **kwargs: None  # its own setup would add a console handler
     _ftp_log.logger.setLevel(logging.CRITICAL + 1)
-except ImportError:                                              # the FTP tests report the missing package themselves
+except ImportError:  # the FTP tests report the missing package themselves
     pass
 
 
@@ -128,12 +130,16 @@ from core.utils import find_ffmpeg  # noqa: E402
 FFMPEG = find_ffmpeg()
 FFPROBE = find_ffprobe()
 
-_WHERE = ("not found. The app looks in its bin/ folder, the project root, ~/bin, PATH and $MD_BIN_DIR; "
-          "put ffmpeg and ffprobe in any of those to run this test")
+_WHERE = (
+    "not found. The app looks in its bin/ folder, the project root, ~/bin, PATH and $MD_BIN_DIR; "
+    "put ffmpeg and ffprobe in any of those to run this test"
+)
+
 
 def _require(available, message):
     """A decorator for a test or a test class that FAILS, with ``message``, when the tool is missing.
     A skipped test proves nothing, so a missing tool is reported as a failure."""
+
     def decorate(target):
         if isinstance(target, type):
             original = target.setUp
@@ -142,6 +148,7 @@ def _require(available, message):
                 if not available:
                     self.fail(message)
                 original(self)
+
             target.setUp = setUp
             return target
 
@@ -150,7 +157,9 @@ def _require(available, message):
             if not available:
                 self.fail(message)
             return target(self, *args, **kwargs)
+
         return wrapper
+
     return decorate
 
 

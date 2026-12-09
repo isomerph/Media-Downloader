@@ -70,9 +70,9 @@ class AutostartTests(unittest.TestCase):
         self.assertEqual(reg.get(autostart.RUN_KEY, autostart.VALUE_NAME), RUN)
         self.assertTrue(autostart.is_current(reg, RUN))
         self.assertFalse(autostart.is_current(reg, '"D:\\Other.exe" --background'))
-        self.assertTrue(autostart.is_current(reg, RUN.upper()))             # path case does not matter on Windows
+        self.assertTrue(autostart.is_current(reg, RUN.upper()))  # path case does not matter on Windows
         reg.set(autostart.RUN_KEY, autostart.VALUE_NAME, "   ")
-        self.assertFalse(autostart.is_enabled(reg))                         # a blank value is not enabled
+        self.assertFalse(autostart.is_enabled(reg))  # a blank value is not enabled
         self.assertFalse(autostart.is_current(reg, RUN))
         reg.set(autostart.RUN_KEY, autostart.VALUE_NAME, RUN)
         self.assertFalse(autostart.set_enabled(False, reg))
@@ -82,8 +82,11 @@ class AutostartTests(unittest.TestCase):
         self.assertTrue(autostart.command().endswith(autostart.BACKGROUND_FLAG))
 
     def test_not_windows_and_no_registry_gives_a_clear_error(self):
-        with patch.object(autostart, "file_target", return_value=None), patch.object(autostart.sys, "platform", "freebsd"), \
-                self.assertRaises(OSError):
+        with (
+            patch.object(autostart, "file_target", return_value=None),
+            patch.object(autostart.sys, "platform", "freebsd"),
+            self.assertRaises(OSError),
+        ):
             autostart.set_enabled(True)
 
 
@@ -127,8 +130,10 @@ class ChecklistTests(unittest.TestCase):
 
     def test_apply_fixes_makes_every_fixable_item_right(self):
         reg, settings, installed = FakeRegistry(), {}, []
-        with patch.object(associations, "open_command", return_value=CMD), \
-                patch.object(autostart, "command", return_value=RUN):
+        with (
+            patch.object(associations, "open_command", return_value=CMD),
+            patch.object(autostart, "command", return_value=RUN),
+        ):
             errors = defaults.apply_fixes(settings, self.tmp, reg, host_installer=lambda d: installed.append(d))
             rows = self.rows(reg, settings, host={"Chrome": True}, seen=1_000_000.0 - 5)
         self.assertEqual(errors, {})
@@ -142,8 +147,11 @@ class ChecklistTests(unittest.TestCase):
 
         def broken(_dir):
             raise RuntimeError("no permission")
-        with patch.object(associations, "open_command", return_value=CMD), \
-                patch.object(autostart, "command", return_value=RUN):
+
+        with (
+            patch.object(associations, "open_command", return_value=CMD),
+            patch.object(autostart, "command", return_value=RUN),
+        ):
             errors = defaults.apply_fixes(settings, self.tmp, reg, host_installer=broken)
         self.assertEqual(list(errors), ["host"])
         self.assertTrue(associations.status(reg)["magnet"])
@@ -165,7 +173,9 @@ class ChecklistTests(unittest.TestCase):
         calls = []
         settings = {"default_setup_done": True, "api_enabled": True}
         with patch.object(integration, "host_status", return_value={"Chrome": True, "Edge": False}):
-            self.assertEqual(defaults.repair(settings, self.tmp, FakeRegistry(), lambda d: calls.append(d)), ["browser"])
+            self.assertEqual(
+                defaults.repair(settings, self.tmp, FakeRegistry(), lambda d: calls.append(d)), ["browser"]
+            )
         with patch.object(integration, "host_status", return_value={"Chrome": False, "Edge": False}):
             self.assertEqual(defaults.repair(settings, self.tmp, FakeRegistry(), lambda d: calls.append(d)), [])
         self.assertEqual(len(calls), 1, "a browser the user never set up is not installed behind their back")
@@ -183,6 +193,7 @@ class ChecklistTests(unittest.TestCase):
 
     def test_settings_keys_are_validated(self):
         from core.base import validate_settings
+
         out = validate_settings({"start_with_windows": ["x"], "default_setup_done": True, "defaults_last_nag": -5})
         self.assertIs(out["start_with_windows"], False)
         self.assertIs(out["default_setup_done"], True)
@@ -221,6 +232,7 @@ class ExtensionSeenTests(unittest.TestCase):
 
     def test_the_service_notes_only_requests_that_say_they_come_from_the_extension(self):
         from test_integration import FakeBackend
+
         service = integration.ApiService(FakeBackend(), "tok")
         base = {"host": "127.0.0.1:8765", "authorization": "Bearer tok"}
         service.handle("GET", "/v1/status", dict(base))
@@ -237,22 +249,29 @@ class ExtensionSeenTests(unittest.TestCase):
 class SetupDialogTests(unittest.TestCase):
     def test_dialog_shows_the_checklist_and_the_button_fixes_it(self):
         from ui.dialogs.setup_dialog import DefaultSetupDialog
+
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
         reg, settings, saved = FakeRegistry(), {}, []
         with patch.object(integration, "extension_last_seen", return_value=None):
-            dialog = DefaultSetupDialog(settings, lambda s: saved.append(dict(s)), None, reg=reg,
-                                        host_installer=lambda d: None)
+            dialog = DefaultSetupDialog(
+                settings, lambda s: saved.append(dict(s)), None, reg=reg, host_installer=lambda d: None
+            )
         self.addCleanup(dialog.deleteLater)
         self.assertTrue(dialog.make_default_btn.isEnabled())
         self.assertIn("need attention", dialog.summary_label.text())
-        with patch.object(associations, "open_command", return_value=CMD), \
-                patch.object(autostart, "command", return_value=RUN):
+        with (
+            patch.object(associations, "open_command", return_value=CMD),
+            patch.object(autostart, "command", return_value=RUN),
+        ):
             with patch.object(integration, "extension_last_seen", return_value=None):
                 self.assertEqual(dialog.make_default(), {})
         self.assertTrue(saved and saved[-1]["default_setup_done"])
-        marks = {lab.property("setupKey"): lab.property("ok") for lab in dialog.findChildren(type(dialog.summary_label))
-                 if lab.property("setupKey")}
+        marks = {
+            lab.property("setupKey"): lab.property("ok")
+            for lab in dialog.findChildren(type(dialog.summary_label))
+            if lab.property("setupKey")
+        }
         self.assertTrue(marks["magnet"] and marks["torrent"] and marks["autostart"])
         self.assertFalse(marks["extension"], "only the user can install the extension")
 
@@ -268,8 +287,15 @@ class BackgroundStartTests(unittest.TestCase):
 class PackagingTests(unittest.TestCase):
     def test_installer_offers_autostart_and_removes_everything_it_added(self):
         text = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-        for needle in ('Name: "autostart"', "--background", "uninsdeletevalue", "MediaDownloaderUltra.Url",
-                       "MediaDownloaderUltra.Torrent", "RegisteredApplications", "PrivilegesRequired=lowest"):
+        for needle in (
+            'Name: "autostart"',
+            "--background",
+            "uninsdeletevalue",
+            "MediaDownloaderUltra.Url",
+            "MediaDownloaderUltra.Torrent",
+            "RegisteredApplications",
+            "PrivilegesRequired=lowest",
+        ):
             self.assertIn(needle, text)
 
     def test_installer_and_app_write_the_same_run_value(self):
@@ -279,7 +305,10 @@ class PackagingTests(unittest.TestCase):
 
     def test_winget_manifest_generator(self):
         import importlib.util
-        spec = importlib.util.spec_from_file_location("make_winget_manifest", ROOT / "packaging" / "make_winget_manifest.py")
+
+        spec = importlib.util.spec_from_file_location(
+            "make_winget_manifest", ROOT / "packaging" / "make_winget_manifest.py"
+        )
         mw = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mw)
         tmp = Path(tempfile.mkdtemp())
@@ -288,12 +317,28 @@ class PackagingTests(unittest.TestCase):
         exe.write_bytes(b"installer bytes")
         out = tmp / "out"
         with patch("builtins.print"):
-            code = mw.main(["--version", "1.2.3", "--url", "https://example.com/Setup.exe",
-                                  "--installer", str(exe), "--out", str(out)])
+            code = mw.main(
+                [
+                    "--version",
+                    "1.2.3",
+                    "--url",
+                    "https://example.com/Setup.exe",
+                    "--installer",
+                    str(exe),
+                    "--out",
+                    str(out),
+                ]
+            )
         self.assertEqual(code, 0)
         names = sorted(p.name for p in (out / "1.2.3").iterdir())
-        self.assertEqual(names, ["isomerph.MediaDownloaderUltra.installer.yaml", "isomerph.MediaDownloaderUltra.locale.en-US.yaml",
-                                 "isomerph.MediaDownloaderUltra.yaml"])
+        self.assertEqual(
+            names,
+            [
+                "isomerph.MediaDownloaderUltra.installer.yaml",
+                "isomerph.MediaDownloaderUltra.locale.en-US.yaml",
+                "isomerph.MediaDownloaderUltra.yaml",
+            ],
+        )
         installer = (out / "1.2.3" / "isomerph.MediaDownloaderUltra.installer.yaml").read_text(encoding="utf-8")
         self.assertIn(mw.sha256_of(exe), installer)
         self.assertIn("InstallerType: inno", installer)
@@ -304,15 +349,28 @@ class PackagingTests(unittest.TestCase):
 class HotkeyTests(unittest.TestCase):
     def test_parse_accepts_normal_combinations_only(self):
         from ui.system.hotkey import MOD_ALT, MOD_CONTROL, MOD_SHIFT, parse_hotkey
+
         self.assertEqual(parse_hotkey("Ctrl+Alt+D"), (MOD_CONTROL | MOD_ALT, ord("D")))
         self.assertEqual(parse_hotkey("ctrl + shift + f5"), (MOD_CONTROL | MOD_SHIFT, 0x74))
         self.assertEqual(parse_hotkey("Alt+7"), (MOD_ALT, ord("7")))
-        for bad in ("", "D", "Ctrl", "Shift+D", "Ctrl+Alt", "Ctrl+Alt+DD", "Ctrl+F13", "Ctrl+Ctrl+Foo", "Foo+D", "Ctrl+Alt+D+E"):
+        for bad in (
+            "",
+            "D",
+            "Ctrl",
+            "Shift+D",
+            "Ctrl+Alt",
+            "Ctrl+Alt+DD",
+            "Ctrl+F13",
+            "Ctrl+Ctrl+Foo",
+            "Foo+D",
+            "Ctrl+Alt+D+E",
+        ):
             self.assertIsNone(parse_hotkey(bad), bad)
 
     def test_settings_validation_matches_the_parser(self):
         from core.base import validate_settings
         from ui.system.hotkey import parse_hotkey
+
         for text in ("Ctrl+Alt+D", "Win+F2", "Shift+D", "nonsense", "", "Ctrl+Alt+F13"):
             kept = validate_settings({"global_hotkey": text})["global_hotkey"]
             self.assertEqual(bool(kept), parse_hotkey(text) is not None and bool(text), text)
@@ -331,6 +389,7 @@ class HotkeyTests(unittest.TestCase):
 
             def unregister(self, hwnd, hid):
                 self.calls.append(("unregister",))
+
         taken = GlobalHotkey(lambda: None, Api(False))
         self.assertIn("already used", taken.register("Ctrl+Alt+D"))
         self.assertEqual((taken.active, taken.installed), ("", False))
@@ -352,6 +411,7 @@ class HotkeyTests(unittest.TestCase):
 
     def test_register_says_so_when_not_on_windows(self):
         from ui.system.hotkey import GlobalHotkey
+
         if sys.platform == "win32":
             return
         self.assertIn("Windows only", GlobalHotkey(lambda: None).register("Ctrl+Alt+D"))
@@ -370,11 +430,12 @@ class RollbackTests(unittest.TestCase):
 
     def test_list_shows_backups_newest_first_and_ignores_strangers(self):
         from core.utils import list_app_backups
+
         newer = self.app / "backups" / "20260301_000000"
         newer.mkdir()
         (newer / "x").write_text("x", encoding="utf-8")
         (self.app / "backups" / "notes").mkdir()
-        (self.app / "backups" / "20260201_000000").mkdir()        # empty: nothing to restore
+        (self.app / "backups" / "20260201_000000").mkdir()  # empty: nothing to restore
         rows = list_app_backups(str(self.app))
         self.assertEqual([r["name"] for r in rows], ["20260301_000000", "20260101_101500"])
         self.assertEqual(rows[1]["files"], 2)
@@ -383,6 +444,7 @@ class RollbackTests(unittest.TestCase):
 
     def test_restore_puts_old_files_back_and_keeps_the_current_ones_in_a_new_backup(self):
         from core.utils import list_app_backups, restore_app_backup
+
         ok, message = restore_app_backup(str(self.app), "20260101_101500")
         self.assertTrue(ok, message)
         self.assertEqual((self.app / "app.txt").read_text(encoding="utf-8"), "old")
@@ -397,6 +459,7 @@ class RollbackTests(unittest.TestCase):
 
     def test_restore_refuses_bad_names_and_paths_outside_the_app(self):
         from core.utils import restore_app_backup
+
         for name in ("", "..", "../..", "20260101_101500/../..", "latest", "backups"):
             self.assertFalse(restore_app_backup(str(self.app), name)[0], name)
         self.assertFalse(restore_app_backup(str(self.app), "20200101_000000")[0])
@@ -405,12 +468,14 @@ class RollbackTests(unittest.TestCase):
     def test_a_locked_file_is_staged_for_the_next_start(self):
         from core import utils
         from core.utils import restore_app_backup
+
         real = shutil.copy2
 
         def locked(src, dst, *a, **k):
             if str(dst).endswith("app.txt") and "backups" not in str(dst):
                 raise PermissionError("in use")
             return real(src, dst, *a, **k)
+
         with patch.object(shutil, "copy2", locked):
             ok, message = restore_app_backup(str(self.app), "20260101_101500")
         self.assertTrue(ok, message)
@@ -424,6 +489,7 @@ class RollbackTests(unittest.TestCase):
 class FirstRunTests(unittest.TestCase):
     def test_three_screens_and_nothing_else_is_asked(self):
         from ui.dialogs.dialogs import FirstRunWizard
+
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual((w.TOTAL_STEPS, w.pages.count()), (3, 3))
@@ -440,6 +506,7 @@ class FirstRunTests(unittest.TestCase):
 
     def test_make_default_is_offered_only_where_it_works(self):
         from ui.dialogs.dialogs import FirstRunWizard
+
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual(w.default_check.isEnabled(), associations.supported())
