@@ -43,15 +43,11 @@
 |   +-- API.md
 |   +-- BROWSER_EXTENSION.md
 |   +-- DEVELOPMENT.md
-|   +-- FEATURE_PLAN.md
 |   +-- FEATURES.md
-|   +-- IMPROVEMENT_PLAN.md
 |   +-- INSTALL.md
 |   +-- releasing.md
 |   +-- STORE_LISTING.md
-|   +-- UPGRADE_PLAN.md
 |   +-- USAGE.md
-|   +-- UX_PLAN.md
 +-- extension
 |   +-- icons
 |   |   +-- icon128.png

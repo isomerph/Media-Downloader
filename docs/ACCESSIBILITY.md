@@ -1,7 +1,7 @@
 # Accessibility checklist
 
 What is checked automatically, what was checked by hand, and what still needs a person with a screen reader.
-Related: [UX_PLAN.md](UX_PLAN.md) item U13, ROADMAP item 10.
+Related: [ROADMAP.md](../ROADMAP.md) item 7.
 
 ## Checked automatically (runs in the test suite)
 
@@ -13,7 +13,7 @@ Related: [UX_PLAN.md](UX_PLAN.md) item U13, ROADMAP item 10.
 | Keyboard: every shortcut can be changed, conflicts are refused, cards open with Enter and Space | `tests/test_shortcuts.py`, `tests/test_ui_download_tools_pages.py` |
 | Pages build with every string 40% longer and bracketed (pseudo-language), no clipped buttons | `tests/test_pseudo_locale.py` (run the app with `MDU_PSEUDO_LOCALE=1` to look yourself) |
 
-Status glyphs next to colour, and reduced motion, exist in the app (see UX_PLAN "What already works") but have no dedicated test yet.
+Status glyphs next to colour, and reduced motion, exist in the app (already in the app) but have no dedicated test yet.
 
 Result of the last contrast run: one failure was found and fixed (Porcelain muted text on the sidebar, 4.2:1, now 4.9:1).
 
