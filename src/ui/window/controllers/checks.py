@@ -17,7 +17,6 @@ from core.utils import (
 )
 from ui.dialogs.dialogs import (
     format_summary_text,
-    show_shortcuts_dialog,
 )
 from ui.pages.panels import RawOptionsDialog
 from ui.system.tools import AppearanceDialog
@@ -132,9 +131,14 @@ class ChecksController:
                     self._w._manual_dependency_check),
             Command("shortcuts", tr("Keyboard shortcuts", "MainWindow"), tr("Help", "MainWindow"),
                     ("keys", "hotkeys", "help"), "F1", "keyboard",
-                    lambda: show_shortcuts_dialog(self._w)),
+                    self._w._edit_shortcuts),
         ]
-        return commands
+        # Show the keys the person actually uses (they can change them under Settings > General).
+        import dataclasses
+
+        from core import shortcuts
+        bindings = shortcuts.effective(self._w.settings.get("shortcuts"))
+        return [dataclasses.replace(c, shortcut=bindings[c.id]) if c.id in bindings else c for c in commands]
 
     def _open_appearance_dialog(self) -> None:
         AppearanceDialog(self._w.appearance, self._w).exec()

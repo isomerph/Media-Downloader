@@ -8,8 +8,6 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QIcon,
-    QKeySequence,
-    QShortcut,
     QTransform,
 )
 from PySide6.QtWidgets import (
@@ -39,7 +37,6 @@ from core.base import (
 from core.processing import media as raw_options
 from ui.dialogs.dialogs import (
     show_about_dialog,
-    show_shortcuts_dialog,
 )
 from ui.pages.panels import SimpleFormatPicker, make_level_switch
 from ui.queue_view.lists import HistoryWidget, QueueWidget
@@ -164,7 +161,13 @@ class PagesMixin:
         help_menu = menubar.addMenu(tr("&Help", "MenuBar"))
         help_menu.addAction(QAction(
             tr("Keyboard Shortcuts", "MenuBar"), self,
-            triggered=lambda: show_shortcuts_dialog(self),
+            triggered=self._edit_shortcuts,
+        ))
+        help_menu.addAction(QAction(
+            tr("User guide", "MenuBar"), self, triggered=self._open_user_guide,
+        ))
+        help_menu.addAction(QAction(
+            tr("Replay the first-run tour", "MenuBar"), self, triggered=self._replay_first_run_tour,
         ))
         help_menu.addSeparator()
         help_menu.addAction(QAction(
@@ -173,7 +176,19 @@ class PagesMixin:
         ))
         self._build_update_menu(help_menu)
 
-        QShortcut(QKeySequence("F5"), self, self._manual_dependency_check)
+
+    def _open_user_guide(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from core.help_topics import GUIDE_URL
+        QDesktopServices.openUrl(QUrl(GUIDE_URL))
+
+    def _replay_first_run_tour(self) -> None:
+        """Show the first-run wizard again. It is for looking: whatever it returns is not applied."""
+        from ui.dialogs.dialogs import run_first_run_wizard
+        run_first_run_wizard(self)
+        self._toasts.show(tr("The tour is only a preview; no settings were changed.", "MainWindow"), "info")
 
     # ------------------------------------------------------------------
     # UI construction

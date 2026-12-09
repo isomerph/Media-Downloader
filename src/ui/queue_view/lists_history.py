@@ -218,6 +218,7 @@ class HistoryWidget(QWidget):
     # window can offer Undo (restore_history puts them back).
     history_cleared = Signal(list)
 
+    CARD_PAGE = 100
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
     VIEW_GRID = "grid"
@@ -240,6 +241,10 @@ class HistoryWidget(QWidget):
         self._cards: dict[str, HistoryCard] = {}
         self._selected_entry_id: str | None = None
         self._view_mode: str = self.VIEW_CARDS
+        self._card_limit = self.CARD_PAGE
+        self._tree_stale = True
+        self._card_rows: list[dict] = []
+        self._more_cards_btn: QPushButton | None = None
         self._build()
         self._refresh()
 
@@ -544,6 +549,8 @@ class HistoryWidget(QWidget):
             if selected and self._selected_entry_id is None:
                 self._set_selected_entry(selected[0].get("id"))
         else:
+            if self._tree_stale:
+                self._populate_tree(self._visible_rows())
             # Sync tree selection from card selection.
             if self._selected_entry_id:
                 for i in range(self.tree.topLevelItemCount()):
@@ -656,7 +663,10 @@ class HistoryWidget(QWidget):
         # history per keystroke. One pass per refresh is enough; the
         # list can't change between the calls in the same method.
         rows = self._visible_rows()
-        self._populate_tree(rows)
+        self._card_limit = self.CARD_PAGE                # a new filter or search starts at the first page
+        self._tree_stale = True
+        if self._view_mode == self.VIEW_TABLE:           # the table is built only when it is shown
+            self._populate_tree(rows)
         self._rebuild_cards(rows)
         if self._view_mode == self.VIEW_GRID:
             self._populate_grid(rows)
@@ -706,6 +716,7 @@ class HistoryWidget(QWidget):
             self.clear_filters_button.setVisible(False)
 
     def _populate_tree(self, rows: list[dict]) -> None:
+        self._tree_stale = False
         self.tree.clear()
         palette = ui_kit.palette()
         for entry in rows:
@@ -758,8 +769,17 @@ class HistoryWidget(QWidget):
             self._cards_layout.removeWidget(card)
             card.deleteLater()
         self._cards.clear()
+        more = getattr(self, "_more_cards_btn", None)
+        if more is not None:
+            self._cards_layout.removeWidget(more)
+            more.deleteLater()
+            self._more_cards_btn = None
 
-        for entry in rows:
+        # Build cards a page at a time: a card is a real widget (about a millisecond each), so 2,000
+        # of them made every search keystroke take seconds. "Show more" adds the next page.
+        self._card_rows = rows
+        shown_rows = rows[: self._card_limit]
+        for entry in shown_rows:
             entry_id = entry.get("id", "")
             card = HistoryCard(entry_id)
             card.update_from_entry(entry)
@@ -772,6 +792,16 @@ class HistoryWidget(QWidget):
                 card.set_selected(True)
             self._cards[entry_id] = card
             self._cards_layout.insertWidget(self._cards_layout.count() - 1, card)
+        if len(rows) > len(shown_rows):
+            left = len(rows) - len(shown_rows)
+            self._more_cards_btn = QPushButton(tr("Show {n} more", "HistoryWidget").format(n=min(left, self.CARD_PAGE)))
+            self._more_cards_btn.setToolTip(tr("{n} entries are not shown yet", "HistoryWidget").format(n=left))
+            self._more_cards_btn.clicked.connect(self._show_more_cards)
+            self._cards_layout.insertWidget(self._cards_layout.count() - 1, self._more_cards_btn)
+
+    def _show_more_cards(self) -> None:
+        self._card_limit += self.CARD_PAGE
+        self._rebuild_cards(self._card_rows)
 
     def current_search(self, name: str = "") -> dict:
         return {"name": name, "query": self.search_edit.text(), "status": self.status_filter.currentData(),

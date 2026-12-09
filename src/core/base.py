@@ -1758,6 +1758,8 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         # Part 5: Simple shows resolution + container only; Advanced shows everything.
     validated["ui_level"] = _enum_field(raw, base, "ui_level", ("simple", "advanced"), "simple")
     # Part 6: free-text yt-dlp flags added to every download (parsed by core.processing.media).
+    from core.shortcuts import clean_overrides
+    validated["shortcuts"] = clean_overrides(raw.get("shortcuts"))
     validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
     # Part 8: dynamic colour and window effects (see ui/toolkit/appearance.py).
     validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper", "preset"), "default")

@@ -246,6 +246,22 @@ def icon_button(icon_name: str, tooltip: str, on_click: Callable | None = None,
     return button
 
 
+def help_button(topic: str) -> IconPushButton:
+    """A "?" that opens the matching section of the user guide; its tooltip is the one-line explanation."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    from core import help_topics
+
+    def open_guide() -> None:
+        QDesktopServices.openUrl(QUrl(help_topics.url(topic)))
+
+    button = icon_button("circle-help", tr("Help: {text}", "UiKit").format(text=help_topics.explanation(topic)),
+                         open_guide, icon_size=16)
+    button.setObjectName("helpButton_" + topic)
+    return button
+
+
 # ---------------------------------------------------------------------------
 # Accessibility: every control a screen reader can land on gets a name
 # ---------------------------------------------------------------------------
@@ -532,6 +548,8 @@ class _Message(QFrame):
         self.text_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         row.addWidget(self.text_label, 1)
 
+        self._row = row
+        self.extra_button: IconPushButton | None = None
         self.action_button: IconPushButton | None = None
         if action_text:
             self.action_button = IconPushButton(action_text, variant="text")
@@ -545,6 +563,14 @@ class _Message(QFrame):
 
         self._tint()
         theme_changed().connect(self._on_theme_changed)
+
+    def add_extra_action(self, text: str, callback: Callable) -> None:
+        """A second text button next to the main action (e.g. "Open file" beside "Show in folder")."""
+        button = IconPushButton(text, variant="text")
+        button.clicked.connect(lambda _c=False: callback())
+        self._row.insertWidget(self._row.indexOf(self.action_button) if self.action_button else self._row.count() - 1,
+                               button, 0, Qt.AlignVCenter)
+        self.extra_button = button
 
     def _on_theme_changed(self, _name: str) -> None:
         self._tint()
@@ -629,13 +655,16 @@ class ToastManager(QObject):
         window.installEventFilter(self)
 
     def show(self, message: str, level: str = "info", action_text: str = "",
-             on_action: Callable | None = None, duration_ms: int | None = None) -> Toast:
+             on_action: Callable | None = None, duration_ms: int | None = None,
+             extra_text: str = "", on_extra: Callable | None = None) -> Toast:
         while len(self.toasts) >= self.MAX_VISIBLE:
             self.dismiss(self.toasts[0], animate=False)
         toast = Toast(message, level, action_text, self._window)
         toast.dismissed.connect(lambda t=toast: self.dismiss(t))
         if on_action is not None:
             toast.action_clicked.connect(lambda t=toast, cb=on_action: (cb(), self.dismiss(t)))
+        if extra_text and on_extra is not None:
+            toast.add_extra_action(extra_text, lambda t=toast, cb=on_extra: (cb(), self.dismiss(t)))
         self.toasts.append(toast)
         toast.show()
         toast.raise_()

@@ -126,7 +126,8 @@ _CATEGORY_RULES: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
         "not available in your country", "not available in your region",
         "not available in your location", "blocked in your country",
         "blocked in your region", "geo-restricted", "geo restricted",
-        "geoblocked", "geo-blocked",
+        "geoblocked", "geo-blocked", "available in your country", "blocked it in your country",
+        "not available in your area",
     )),
 
     # -- Unavailable: content gone, copyright, or 404-as-content. Every

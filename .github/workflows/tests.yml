@@ -118,6 +118,24 @@ jobs:
       - name: Fail on skipped tests
         run: python .github/scripts/check_test_log.py test-log.txt 0
 
+      # Screenshot gate (informational): every page in light and dark at two sizes, compared with
+      # tests/screenshot_baselines. Fonts differ between machines, so a difference here is a prompt to look at the
+      # images, not a failure. Make it blocking with --strict once it has been stable for two weeks.
+      - name: Screenshots
+        continue-on-error: true
+        run: python tests/screenshots.py --out screenshot-output | tee screenshot-report.txt
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-linux
+          path: |
+            screenshot-output
+            screenshot-report.txt
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload the test log
         if: always()
         uses: actions/upload-artifact@v7

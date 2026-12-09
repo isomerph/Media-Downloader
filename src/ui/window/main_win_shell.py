@@ -27,9 +27,6 @@ from core.base import (
     tr,
 )
 from core.downloads.queue_manager import QueueManager
-from ui.dialogs.dialogs import (
-    show_shortcuts_dialog,
-)
 from ui.pages.panels import OptionsPanel, VideoTabWidget
 from ui.queue_view.lists import LinkCard
 from ui.system.tools import AppearanceManager
@@ -173,6 +170,7 @@ class ShellMixin:
         )
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
+        self.queue_manager.item_finished.connect(self._on_item_finished)
         # Surface the "whole queue is held" state everywhere it matters:
         # a persistent banner on the Download page so a fresh user
         # understands why their new link isn't starting, the status-bar
@@ -385,19 +383,45 @@ class ShellMixin:
         user can reach everything without a mouse. Registered on the
         window (not on the menus) so they work regardless of which
         child widget has focus."""
-        QShortcut(QKeySequence("Ctrl+N"), self, self._focus_url_box)
-        QShortcut(QKeySequence("Ctrl+D"), self, self._focus_download_button)
-        QShortcut(QKeySequence("Ctrl+F"), self, self._focus_page_filter)
-        QShortcut(QKeySequence("Ctrl+K"), self, self._open_command_palette)
-        QShortcut(QKeySequence("Ctrl+Shift+D"), self, self._toggle_drop_zone)
-        QShortcut(QKeySequence("F1"), self, lambda: show_shortcuts_dialog(self))
+        self._shortcut_objects: list[QShortcut] = []
+        self._bind_shortcuts()
         QShortcut(QKeySequence("Escape"), self, self._escape_current_page)
 
-        for index, (name, _icon, _label) in enumerate(_NAV_ITEMS, start=1):
-            QShortcut(
-                QKeySequence(f"Ctrl+{index}"), self,
-                lambda n=name: self._show_page(n),
-            )
+    def _shortcut_handlers(self) -> dict:
+        handlers = {
+            "url.focus": self._focus_url_box,
+            "download.focus": self._focus_download_button,
+            "filter.focus": self._focus_page_filter,
+            "palette": self._open_command_palette,
+            "dropzone": self._toggle_drop_zone,
+            "shortcuts": self._edit_shortcuts,
+            "deps.check": self._manual_dependency_check,
+        }
+        for name, _icon, _label in _NAV_ITEMS:
+            handlers[f"go.{name}"] = lambda n=name: self._show_page(n)
+        return handlers
+
+    def _bind_shortcuts(self) -> None:
+        """(Re)create the window shortcuts from the defaults plus the person's changes."""
+        from core import shortcuts
+        for old in getattr(self, "_shortcut_objects", []):
+            old.setEnabled(False)
+            old.setParent(None)
+            old.deleteLater()
+        self._shortcut_objects = []
+        bindings = shortcuts.effective(self.settings.get("shortcuts"))
+        for action, handler in self._shortcut_handlers().items():
+            key = bindings.get(action)
+            if key:
+                self._shortcut_objects.append(QShortcut(QKeySequence(key), self, handler))
+
+    def _edit_shortcuts(self) -> None:
+        from ui.dialogs.shortcuts_dialog import edit_shortcuts
+        changes = edit_shortcuts(self, self.settings.get("shortcuts"))
+        if changes is None:
+            return
+        self.settings["shortcuts"] = changes
+        self._bind_shortcuts()
 
     def _focus_url_box(self) -> None:
         self._show_page("download")

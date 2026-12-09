@@ -177,6 +177,15 @@ class ConsolePageTests(unittest.TestCase):
         self.assertIn(_hash(_SCRIPT), CSP, "the script hash must match or browsers block the page")
         self.assertIn(b"QR code", PAGE)
 
+    def test_page_is_usable_on_a_phone(self):
+        from core.net.webconsole import _STYLE, CSP, PAGE, _hash
+        self.assertIn(b"width=device-width", PAGE)
+        self.assertIn("@media (max-width:600px)", _STYLE)
+        self.assertIn("min-height:44px", _STYLE)                      # touch targets
+        self.assertIn("font-size:16px", _STYLE)                       # no zoom-on-focus on phones
+        self.assertIn("prefers-color-scheme:dark", _STYLE)
+        self.assertIn(_hash(_STYLE), CSP, "the style hash must match too")
+
 
 class PrivacyTests(unittest.TestCase):
     def test_every_extension_permission_is_explained_in_plain_words(self):

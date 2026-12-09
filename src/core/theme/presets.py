@@ -66,7 +66,7 @@ _SOURCES = (
      "#141218", "#1C1822", "#27212F", "#332A3E", "#C2A5F9", "#F2B8D5", "#F2EDF7", "#B4A9BD", "#8DD5B0", "#F5C577", "#F48B9A"),
     ("porcelain", "Porcelain + Indigo", "light",
      # accent, success, warning and error are darker than the first brief so they reach 4.5:1 on the light background
-     "#F5F6FA", "#ECEEF5", "#FFFFFF", "#FFFFFF", "#5565B8", "#4A9EC6", "#202332", "#697184", "#217856", "#8E6426", "#B74452"),
+     "#F5F6FA", "#ECEEF5", "#FFFFFF", "#FFFFFF", "#5565B8", "#4A9EC6", "#202332", "#5F6779", "#217856", "#8E6426", "#B74452"),
 )
 
 

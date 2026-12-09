@@ -44,6 +44,27 @@ Right-click queue items for **Retry with…** and bulk actions.
 | Private session | Nothing is saved to history; wipe it from the top bar |
 | Export diagnostic bundle (File menu) | A redacted zip for bug reports |
 
+## 7. Settings explained
+
+### Parallel downloads
+How many downloads run at the same time (Queue page, **Queue settings**). More is faster until your connection or the
+websites push back. Two to four is a good start.
+
+### Site limit
+The most downloads from one website at once. Many sites slow you down or block you when you open too many connections;
+lower this if that happens.
+
+### Speed limit
+Caps the total download speed so video calls and browsing keep working. Choose *Custom* for values like `500K` or `1.5M`.
+
+### Request pacing
+Settings > Downloads > Network. A short pause between requests to the same site (minimum, and an optional maximum for
+random variation). Use it when a site says you are making too many requests.
+
+### Proxy rotation
+Put several proxies in the proxy box, one per line. Each download uses the next one in turn, and a proxy that keeps
+failing is skipped for a while.
+
 ---
 
 ## ⌨️ Command-line mode

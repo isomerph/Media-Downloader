@@ -41,3 +41,4 @@ cookies*.txt
 /bin/*.exe
 /bin/*.dll
 node_modules
+screenshot-output/

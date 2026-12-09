@@ -574,6 +574,43 @@ class DialogsMixin:
         cancel."""
         self._exit_application()
 
+    FINISH_GROUP_SECONDS = 8.0
+
+    def _on_item_finished(self, item_id: str) -> None:
+        """Finished-download toast: Open file and Show in folder; several finishes in a row become one message.
+
+        Only used while the window is visible; a hidden window gets the tray message from _show_notification."""
+        import time
+
+        from core.utils import open_file, reveal_file
+        if not (self.isVisible() and not self.isMinimized() and hasattr(self, "_toasts")):
+            return
+        item = self.queue_manager.get_item(item_id) or {}
+        path = item.get("file_path") or ""
+        group = getattr(self, "_finish_group", None)
+        now = time.monotonic()
+        if group and now - group["at"] < self.FINISH_GROUP_SECONDS:
+            group["count"] += 1
+            group["at"] = now
+            group["path"] = path or group["path"]
+            if group["toast"] is not None:
+                self._toasts.dismiss(group["toast"], animate=False)
+        else:
+            group = self._finish_group = {"count": 1, "at": now, "path": path, "toast": None,
+                                          "title": str(item.get("title") or "")[:50]}
+        if group["count"] == 1:
+            text = tr("Download Complete: {title}", "MainWindow").format(title=group["title"])
+        else:
+            text = tr("{count} downloads finished", "MainWindow").format(count=group["count"])
+        target = group["path"]
+        if group["count"] == 1 and target:
+            group["toast"] = self._toasts.show(
+                text, "success", tr("Show in folder", "MainWindow"), lambda p=target: reveal_file(p),
+                extra_text=tr("Open file", "MainWindow"), on_extra=lambda p=target: open_file(p))
+        else:
+            group["toast"] = self._toasts.show(
+                text, "success", tr("Show in Queue", "MainWindow"), lambda: self._show_page("queue"))
+
     def _show_notification(self, title: str, message: str, success: bool) -> None:
         """Phase 6: prefer an in-window toast when the user can see it,
         and only fall back to a tray balloon when the window is hidden
@@ -588,6 +625,9 @@ class DialogsMixin:
             return
         window_visible = self.isVisible() and not self.isMinimized()
         level = "success" if success else "error"
+
+        if window_visible and hasattr(self, "_toasts") and title == tr("Download Complete", "QueueManager"):
+            return          # _on_item_finished shows this one, with its buttons and grouping
 
         if window_visible and hasattr(self, "_toasts"):
             self._toasts.show(f"{title}: {message}", level)

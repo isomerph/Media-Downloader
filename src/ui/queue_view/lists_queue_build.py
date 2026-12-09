@@ -96,6 +96,7 @@ class QueueBuildMixin:
         self.concurrency_spin.valueChanged.connect(self.manager.set_max_concurrent)
         grid.addWidget(QLabel(tr("Parallel:", "QueueWidget")), 0, 0)
         grid.addWidget(self.concurrency_spin, 0, 1)
+        grid.addWidget(ui_kit.help_button("parallel"), 0, 2)
 
         self.per_domain_spin = QSpinBox()
         self.per_domain_spin.setRange(1, MAX_CONCURRENT_DOWNLOADS_CAP)
@@ -106,6 +107,7 @@ class QueueBuildMixin:
         self.per_domain_spin.valueChanged.connect(self.manager.set_max_concurrent_per_domain)
         grid.addWidget(QLabel(tr("Site limit:", "QueueWidget")), 1, 0)
         grid.addWidget(self.per_domain_spin, 1, 1)
+        grid.addWidget(ui_kit.help_button("site_limit"), 1, 2)
 
         self.speed_limit_combo = QComboBox()
         self.speed_limit_combo.addItems(SPEED_LIMIT_OPTIONS)
@@ -114,6 +116,7 @@ class QueueBuildMixin:
         self.speed_limit_combo.currentTextChanged.connect(self._on_speed_limit_changed)
         grid.addWidget(QLabel(tr("Speed limit:", "QueueWidget")), 2, 0)
         grid.addWidget(self.speed_limit_combo, 2, 1)
+        grid.addWidget(ui_kit.help_button("speed_limit"), 2, 2)
 
         self.custom_speed_edit = QLineEdit()
         self.custom_speed_edit.setFixedWidth(120)

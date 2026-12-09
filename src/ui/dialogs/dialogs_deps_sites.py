@@ -434,7 +434,7 @@ def show_shortcuts_dialog(parent: QWidget | None = None) -> None:
         parent, tr("Keyboard Shortcuts", "Dialogs"),
         tr(
             "Global:\n"
-            "  Ctrl+1..5 - Switch to Download / Queue / History / Tools / Settings\n"
+            "  Ctrl+1..6 - Switch to Download / Queue / Torrents / History / Tools / Settings\n"
             "  Ctrl+N - Focus the URL box\n"
             "  Ctrl+O - Import URLs\n"
             "  Ctrl+S - Export URLs\n"

@@ -32,7 +32,6 @@ from core.base import (
 )
 from ui.dialogs.dialogs import (
     show_about_dialog,
-    show_shortcuts_dialog,
 )
 from ui.window.main_support import _muted
 
@@ -138,7 +137,7 @@ class QueueMixin:
         about_btn.clicked.connect(lambda: show_about_dialog(self))
         app_row.addWidget(about_btn)
         shortcuts_btn = QPushButton(tr("Keyboard shortcuts...", "MainWindow"))
-        shortcuts_btn.clicked.connect(lambda: show_shortcuts_dialog(self))
+        shortcuts_btn.clicked.connect(self._edit_shortcuts)
         app_row.addWidget(shortcuts_btn)
         app_row.addStretch(1)
         app_content.addLayout(app_row)

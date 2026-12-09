@@ -27,6 +27,18 @@ def format_duration(seconds) -> str:
 
 
 
+def plural(count: int, one: str, other: str, *, few: str | None = None) -> str:
+    """Pick a plural form in one place: ``plural(n, "{n} file", "{n} files").format(n=n)``.
+
+    English has two forms. ``few`` is for languages with a third form; a translation catalogue can swap this
+    function for one that follows the language's rules without touching any caller."""
+    if count == 1:
+        return one
+    if few is not None and 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return few
+    return other
+
+
 def format_count(n) -> str:
     if n is None:
         return "Unknown"

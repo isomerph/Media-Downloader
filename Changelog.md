@@ -30,6 +30,17 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Interface: comfort, trust and guardrails (U8-U17)
+
+- Finished-download toast with Open file and Show in folder; quick finishes group into one message.
+- Keyboard shortcuts can be changed (Settings > General); conflicts are refused; the palette shows the current keys.
+- More failures get a one-click fix (network and proxy test, open page); more geo-block wordings recognised.
+- History stays fast with large lists: cards load 100 at a time, the table is built when shown.
+- A "?" beside rarely understood settings opens the user guide; Help menu gets User guide and Replay the first-run tour.
+- Porcelain muted text colour darkened to meet WCAG AA; contrast and hard-coded-colour checks added.
+- Web console: bigger touch targets on phones. Pseudo-language mode (`MDU_PSEUDO_LOCALE=1`) for finding clipped text.
+- Screenshot script `tests/screenshots.py` with baselines and an informational CI step.
+
 ## Interface: Queue, Torrents, History, Settings, Download and Tools pages (U1-U7)
 
 - Queue: list first, one labelled toolbar, rarely changed settings in a "Queue settings" popover.

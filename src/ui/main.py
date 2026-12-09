@@ -251,6 +251,8 @@ def main() -> None:
             # taskbar grouping falls back to python.exe.
             pass
 
+    from core.pseudo import install as install_pseudo_locale
+    install_pseudo_locale()          # MDU_PSEUDO_LOCALE=1: bracketed, 40% longer strings to expose clipping
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     from ui.system.tools import install_qt_translator

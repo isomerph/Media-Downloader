@@ -576,6 +576,7 @@ class CompletionPipeline:
                         )
                     else:
                         self._m.notify.emit(tr("Download Complete", "QueueManager"), item["title"][:50], True)
+                        self._m.item_finished.emit(item_id)
                         # Phase 7 item 11: fire the webhook signal.
                         # Private items skip this branch entirely; the
                         # webhook's payload would leak the title.

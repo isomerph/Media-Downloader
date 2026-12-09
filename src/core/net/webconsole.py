@@ -24,6 +24,7 @@ button.primary{background:var(--acc);border-color:var(--acc);color:#fff}@media (
 .title{font-weight:600;overflow-wrap:anywhere}.meta{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 0}.bar>i{display:block;height:100%;background:var(--acc)}
 .pill{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;color:var(--mut)}
+@media (max-width:600px){main{padding:12px}button{min-height:44px;padding:10px 16px}input,textarea{min-height:44px;padding:12px;font-size:16px}.row{gap:10px}.row.end{justify-content:stretch}.row.end>button{flex:1 1 auto}}
 .Done{color:var(--ok)}.Failed{color:var(--bad)}.err{color:var(--bad)}.hidden{display:none}.gap{margin-top:8px}
 """
 

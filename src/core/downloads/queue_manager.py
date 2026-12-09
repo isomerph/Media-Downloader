@@ -157,6 +157,7 @@ class QueueManager :
         self.overall_progress_changed = Event()
         self.queue_paused_changed = Event()
         self.notify = Event()
+        self.item_finished = Event()          # (item_id) when a visible download completed; the window builds the toast
         self.queue_complete = Event()
         self.webhook_event = Event()
         self.storage_warning = Event()

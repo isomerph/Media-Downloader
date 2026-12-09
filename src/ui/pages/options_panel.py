@@ -58,6 +58,7 @@ from core.utils import (
     format_language_list,
     parse_language_list,
 )
+from ui.toolkit import kit as ui_kit
 
 # ============================================================================
 # options_panel - Download-options panel: media type, quality, container, subtitles,
@@ -569,7 +570,12 @@ class OptionsPanel(QGroupBox):
 
         # -- Proxy / user-agent / retries -------------------------------------
         add_category(tr("Network", "OptionsPanel"))
-        grid.addWidget(QLabel(tr("Proxy (optional):", "OptionsPanel")), row, 0)
+        proxy_label = QWidget()
+        proxy_row = QHBoxLayout(proxy_label)
+        proxy_row.setContentsMargins(0, 0, 0, 0)
+        proxy_row.addWidget(QLabel(tr("Proxy (optional):", "OptionsPanel")))
+        proxy_row.addWidget(ui_kit.help_button("proxy_rotation"))
+        grid.addWidget(proxy_label, row, 0)
         self.proxy_edit = QLineEdit()
         grid.addWidget(self.proxy_edit, row, 1, 1, 2)
         grid.addWidget(_muted(tr("http://host:port or socks5://host:port", "OptionsPanel")), row, 3)
@@ -727,7 +733,12 @@ class OptionsPanel(QGroupBox):
 
         # PART 2: per-site request pacing. Two knobs matching yt-dlp's
         # sleep_interval / max_sleep_interval. Leave at 0 to disable.
-        grid.addWidget(QLabel(tr("Minimum delay between requests:", "OptionsPanel")), row, 0)
+        pacing_label = QWidget()
+        pacing_row = QHBoxLayout(pacing_label)
+        pacing_row.setContentsMargins(0, 0, 0, 0)
+        pacing_row.addWidget(QLabel(tr("Minimum delay between requests:", "OptionsPanel")))
+        pacing_row.addWidget(ui_kit.help_button("request_pacing"))
+        grid.addWidget(pacing_label, row, 0)
         self.min_request_interval_spin = QSpinBox()
         self.min_request_interval_spin.setRange(0, 60_000)
         self.min_request_interval_spin.setSingleStep(500)

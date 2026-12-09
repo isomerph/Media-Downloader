@@ -155,6 +155,7 @@ from ui.toolkit.ui_kit import (
     audit_accessibility,
     current_theme,
     file_kind_pixmap,
+    help_button,
     icon_button,
     install_accessibility_namer,
     page_header,
