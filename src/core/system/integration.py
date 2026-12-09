@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -26,6 +27,8 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import parse_qs, urlparse
 
+from core.net import api_limits
+
 # ============================================================================
 # api_server - Local REST API (Qt-free).
 # ============================================================================
@@ -33,6 +36,7 @@ from urllib.parse import parse_qs, urlparse
 LOG = logging.getLogger("MediaDownloader")
 MAX_BODY = 1024 * 1024
 MAX_URLS = 200
+FINISHED_STATUSES = frozenset({"Done", "Failed", "Canceled"})
 DEFAULT_PORT = 8765
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
@@ -283,7 +287,8 @@ def extension_last_seen() -> float | None:
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, retry_after: float = 0.0):
+        self.retry_after = retry_after
         super().__init__(message)
         self.status, self.message = status, message
 
@@ -349,8 +354,11 @@ class ApiService:
         allowed_origins: Iterable[str] = (),
         allowed_hosts: Iterable[str] = (),
         pairing=None,
+        limits: dict[str, Any] | None = None,
     ):
         self.backend, self.token = backend, token
+        self.limits = limits if limits is not None else api_limits.clean_limits(None)  # see core.net.api_limits
+        self.rate = api_limits.RateLimiter()
         self.scheme = "http"  # the server sets "https" when it serves TLS; an Origin must match it to be same-origin
         self.pairing = pairing  # core.net.pairing.PairingBook: limited tokens for phones
         self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
@@ -397,6 +405,10 @@ class ApiService:
                 raise ApiError(404, "Unknown route")
             route = path[3:] or "/"
             scope = self.check_headers(headers, needs_auth=route != "/health")
+            client = self._client_key(headers, scope)
+            limits = self.limits.get(scope)
+            if limits is not None:
+                self._take(client, "requests", 1, limits.requests_per_minute, "requests")
             if headers.get("x-mdu-client") == "extension":
                 note_extension_seen()
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -414,12 +426,54 @@ class ApiService:
                 if method == "DELETE":
                     return 200, {"revoked": self.pairing.revoke_all()}
                 return 200, {"token": self.pairing.create()}
-            return 200, self.invoke(lambda: self._dispatch(method, route, query, data))
+            if limits is not None:
+                self._charge_work(client, limits, method, route, query, data)
+            max_queued = limits.max_queued if limits is not None else 0
+            return 200, self.invoke(lambda: self._dispatch(method, route, query, data, max_queued))
         except ApiError as exc:
-            return exc.status, {"error": exc.message}
+            payload: dict[str, Any] = {"error": exc.message}
+            if exc.retry_after:
+                payload["retry_after"] = max(1, math.ceil(exc.retry_after))
+            return exc.status, payload
         except Exception as exc:  # noqa: BLE001 - never let a bug kill the server thread
             LOG.exception("API error")
             return 500, {"error": f"Internal error: {type(exc).__name__}"}
+
+    @staticmethod
+    def _client_key(headers: dict[str, str], scope: str) -> str:
+        """Who is calling: the scope plus a short hash of the token, so each paired device is counted on its own."""
+        token = (headers.get("authorization") or "").strip().partition(" ")[2].strip()
+        return f"{scope}:{hashlib.sha256(token.encode('utf-8', 'replace')).hexdigest()[:12]}"
+
+    def _take(self, client: str, kind: str, amount: int, limit: int, what: str) -> None:
+        wait = self.rate.take(client, kind, amount, limit)
+        if wait:
+            raise ApiError(429, f"Too many {what}: at most {limit} a minute. Try again later.", retry_after=wait)
+
+    def _charge_work(self, client: str, limits, method: str, route: str, query: dict, data: dict) -> None:
+        """Count what a request will ask the app to do, before doing any of it."""
+        from core.downloads import torrent
+
+        listed = data.get("urls") if "urls" in data else data.get("sources") if "sources" in data else None
+        if listed is None:
+            single = data.get("url") if "url" in data else data.get("source")
+            listed = [single] if single is not None else []
+        count = len(listed) if isinstance(listed, list) else 0
+        if method == "POST" and route in ("/downloads", "/torrents"):
+            self._take(client, "urls", max(count, 1), limits.urls_per_minute, "links")
+            torrents = (
+                count
+                if route == "/torrents"
+                else sum(1 for u in listed if isinstance(u, str) and torrent.is_torrent_link(u))
+                if isinstance(listed, list)
+                else 0
+            )
+            if torrents:
+                self._take(client, "expensive", torrents, limits.expensive_per_minute, "torrent additions")
+        elif (method == "PUT" and route == "/torrents/settings") or (
+            method == "GET" and route == "/history" and query.get("q")
+        ):
+            self._take(client, "expensive", 1, limits.expensive_per_minute, "searches and settings changes")
 
     @staticmethod
     def _json(body: bytes) -> dict:
@@ -431,7 +485,7 @@ class ApiService:
             raise ApiError(400, "Body must be a JSON object")
         return data
 
-    def _dispatch(self, method: str, route: str, query: dict, data: dict) -> Any:
+    def _dispatch(self, method: str, route: str, query: dict, data: dict, max_queued: int = 0) -> Any:
         mgr = self.backend.manager()
         if route == "/health" and method == "GET":
             return {"ok": True}
@@ -462,7 +516,7 @@ class ApiService:
             ]
             return {"items": [public_item(i, it) for i, it in rows[offset : offset + limit]], "total": len(rows)}
         if route == "/downloads" and method == "POST":
-            return {"items": self._add(mgr, data)}
+            return {"items": self._add(mgr, data, max_queued)}
         if route == "/queues" and method == "GET":
             return {"queues": mgr.queue_summary()}
         if route == "/queues" and method == "PUT":
@@ -614,7 +668,7 @@ class ApiService:
                 out.append({"url": source, "kind": "torrent", "status": "Rejected", "error": str(exc)})
         return out
 
-    def _add(self, mgr, data: dict) -> list[dict]:
+    def _add(self, mgr, data: dict, max_queued: int = 0) -> list[dict]:
         urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
         if not isinstance(urls, list) or not urls or not all(isinstance(u, str) for u in urls):
             raise ApiError(400, '"urls" must be a non-empty list of links')
@@ -637,6 +691,14 @@ class ApiService:
             (good if ok else rejected).append(checked if ok else u)
         if not good:
             raise ApiError(400, "No valid http(s) links given")
+        if max_queued:
+            waiting = sum(1 for it in mgr.queue_items.values() if it.get("status") not in FINISHED_STATUSES)
+            if waiting + len(good) > max_queued:
+                raise ApiError(
+                    429,
+                    f"The queue already holds {waiting} unfinished downloads; the API may leave at most "
+                    f"{max_queued} waiting. Wait for some to finish or remove some.",
+                )
         folder = data.get("folder")
         if folder is not None and not isinstance(folder, str):
             raise ApiError(400, '"folder" must be text')
@@ -729,6 +791,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        if status == 429 and isinstance(payload, dict) and payload.get("retry_after"):
+            self.send_header("Retry-After", str(int(payload["retry_after"])))
         self.end_headers()
         self.wfile.write(raw)
 
@@ -1992,6 +2056,12 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _saved_api_limits():
+    from core.base import load_settings
+
+    return load_settings().get("api_limits")
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
@@ -2120,7 +2190,13 @@ def serve_main(argv: list) -> int:
             core.shutdown()
             return 1
     server = ApiServer(
-        ApiService(Backend(), token, invoke=core.scheduler.call, allowed_hosts=allowed_hosts),
+        ApiService(
+            Backend(),
+            token,
+            invoke=core.scheduler.call,
+            allowed_hosts=allowed_hosts,
+            limits=api_limits.clean_limits(_saved_api_limits()),
+        ),
         args.port,
         args.host,
         tls=tls,

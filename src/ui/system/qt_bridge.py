@@ -21,6 +21,7 @@ from core import base as _core_i18n
 from core.base import API_TOKEN_PATH, Scheduler, __version__
 from core.downloads import services as core_workers
 from core.downloads.queue_manager import QueueManager
+from core.net import api_limits
 from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 
 
@@ -271,7 +272,12 @@ class ApiController:
                 "@lan",
             ]  # "@lan": any private IP, so a new address works
         service = ApiService(
-            WindowBackend(self.window), self.token, invoke=self.invoker, allowed_hosts=allowed, pairing=self.pairing
+            WindowBackend(self.window),
+            self.token,
+            invoke=self.invoker,
+            allowed_hosts=allowed,
+            pairing=self.pairing,
+            limits=api_limits.clean_limits(self.window.settings.get("api_limits")),
         )
         tls = None
         if want_tls:

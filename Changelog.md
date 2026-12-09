@@ -30,6 +30,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## API limits
+
+- Each API client (the main token, and each paired phone separately) now has limits per minute on requests, links
+  sent, and expensive operations (torrent additions, torrent settings, history searches), plus a cap on unfinished
+  downloads the API may leave in the queue. Paired devices get much lower defaults. A refused call answers 429 with
+  `Retry-After` and adds nothing. Set `api_limits` in the settings file to change them; 0 turns a limit off.
+- `@lan` also accepts the shared address space 100.64.0.0/10 (Tailscale, carrier-grade NAT).
+- The Windows skip gate allows the two new fake-extractor skips (6 instead of 4).
+
 ## Maintainability (P5)
 
 - `core/base.py` lost its subscriptions and site-profile code to `core/subscriptions.py` and `core/site_profiles.py`;
