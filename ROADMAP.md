@@ -10,6 +10,8 @@ machine, **(decide)** needs a decision first (see the end).
 - Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
   into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
   Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
+- API limits: per-client requests, links, expensive operations and queue cap, with 429 and `Retry-After`; the rest of
+  item 14 is still open (see the table).
 - Security passes 1–4: folder and path checks, Basic auth only over https, archive pre-checks and caps, proxy for RSS,
   `.torrent` and FTP probing, SSRF check on redirects, DPAPI prototypes and token ACL, short-lived pairing tokens,
   shutdown, thumbnails, `open_db`, and the rest of the review's Phase 2.
