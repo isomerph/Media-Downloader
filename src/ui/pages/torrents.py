@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -1065,21 +1066,49 @@ class TorrentsPage(QWidget):
 
         bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)       # wraps instead of squeezing the labels
         self.buttons: dict[str, QPushButton] = {}
+        # One primary action, the selection actions, and a More menu for the rest. Every button stays in
+        # `self.buttons` (hidden ones are driven by the menu) so code and tests keep one place to look.
+        shown = ("add", "resume", "pause", "remove")
         for key, text, tip in (
-                ("add", "Add...", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
+                ("add", "Add torrent", "Add magnet links or .torrent files"), ("create", "Create...", "Make a .torrent for a file or folder"),
                 ("resume", "Resume", "Start the selected torrents"), ("pause", "Pause", "Pause the selected torrents"),
                 ("stopseed", "Stop seeding", "Stop the selected finished torrents from seeding"),
                 ("force", "Force start", "Start now, ignoring the queue limits"), ("remove", "Remove...", "Remove the selected torrents"),
                 ("recheck", "Recheck", "Check the files on disk again"), ("alt", "Alt speed", "Switch the alternative speed limits"),
                 ("rss", "RSS...", "Feeds that add torrents automatically"),
                 ("settings", "Settings...", "All torrent settings")):
-            btn = QPushButton(tr(text, "Torrents"))
+            btn = ui_kit.IconPushButton(tr(text, "Torrents"), "plus" if key == "add" else None,
+                                        "accent" if key == "add" else None, 16)
             btn.setToolTip(tr(tip, "Torrents"))
             btn.setAccessibleName(tr(text.rstrip("."), "Torrents"))
             if key == "alt":
                 btn.setCheckable(True)
             self.buttons[key] = btn
-            bar.addWidget(btn)
+            if key in shown:
+                bar.addWidget(btn)
+            else:
+                btn.setParent(self)
+                btn.setVisible(False)
+        self.more_btn = QToolButton()
+        self.more_btn.setText(tr("More", "Torrents"))
+        self.more_btn.setPopupMode(QToolButton.InstantPopup)
+        self.more_btn.setAccessibleName(tr("More torrent actions", "Torrents"))
+        more_menu = QMenu(self.more_btn)
+        self.more_actions: dict[str, QAction] = {}
+        for key in ("force", "stopseed", "recheck", None, "create", "alt", "rss", "settings"):
+            if key is None:
+                more_menu.addSeparator()
+                continue
+            src = self.buttons[key]
+            act = more_menu.addAction(src.text())
+            act.setToolTip(src.toolTip())
+            act.triggered.connect(lambda _c=False, bt=src: bt.click())
+            if key == "alt":
+                act.setCheckable(True)
+                src.toggled.connect(lambda on, a=act: (a.blockSignals(True), a.setChecked(on), a.blockSignals(False)))
+            self.more_actions[key] = act
+        self.more_btn.setMenu(more_menu)
+        bar.addWidget(self.more_btn)
         self.filter_combo = QComboBox()
         for name in STATE_FILTERS:
             self.filter_combo.addItem(tr(name, "Torrents"), name)
@@ -1098,6 +1127,15 @@ class TorrentsPage(QWidget):
         self.filter_chips.valueChanged.connect(self._on_filter_chip)
         self.filter_combo.currentIndexChanged.connect(self._sync_filter_chip)
         outer.addWidget(self.filter_chips)
+
+        self.empty_state = ui_kit.EmptyState(
+            "download", tr("No torrents yet", "Torrents"),
+            tr("Add a magnet link or a .torrent file to start. You can also drop them on the window.", "Torrents"),
+            tr("Add magnet link", "Torrents"), self.add_dialog)
+        self.open_file_btn = ui_kit.IconPushButton(tr("Open .torrent file", "Torrents"), variant="text")
+        self.open_file_btn.clicked.connect(self._open_torrent_files)
+        self.empty_state.layout().addWidget(self.open_file_btn, 0, Qt.AlignCenter)
+        outer.addWidget(self.empty_state, 1)
 
         split = QSplitter(Qt.Vertical)
         self.table = QTableWidget(0, len(COLUMNS))
@@ -1140,6 +1178,7 @@ class TorrentsPage(QWidget):
         self.table.setMinimumHeight(110)
         self.tabs.setMinimumHeight(130)
         self.tabs.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.split = split
         outer.addWidget(split, 1)
 
         self.status_label = QLabel("")
@@ -1172,6 +1211,24 @@ class TorrentsPage(QWidget):
         self.tabs.currentChanged.connect(lambda _i: self._refresh_detail(force=True))
         for key in ("resume", "pause", "stopseed", "force", "remove", "recheck", "add", "create", "alt", "rss", "settings"):
             b[key].setEnabled(not self._unavailable or key == "settings")
+            if key in self.more_actions:
+                self.more_actions[key].setEnabled(b[key].isEnabled())
+        self._update_actions()
+        self._update_empty_state()
+
+    def _open_torrent_files(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(self, tr("Open .torrent file", "Torrents"), "",
+                                                tr("Torrent files (*.torrent);;All files (*)", "Torrents"))
+        if files:
+            self.add_dialog(files)
+
+    def _update_empty_state(self) -> None:
+        """Show the first-run message instead of an empty table while nothing is listed."""
+        empty = self.table.rowCount() == 0 and not self._unavailable
+        self.empty_state.setVisible(empty)
+        self.split.setVisible(not empty)
+        self.filter_chips.setVisible(not empty)
+        self.search_edit.setVisible(not empty)
 
     def _build_general(self) -> None:
         """Progress and piece map on top, then two columns: how the transfer is going, and what the torrent is."""
@@ -1640,6 +1697,7 @@ class TorrentsPage(QWidget):
             elif event["type"] in ("error", "limit_pause", "limit_remove", "low_disk", "disk_resumed", "virus", "network"):
                 self.message.emit(event["message"])
         self._refresh_detail()
+        self._update_empty_state()
         self._deferred &= known
         waiting = [t["id"] for t in rows if t.get("awaiting_files") and t["id"] not in self._deferred]
         if waiting and not self._asking:
@@ -1715,7 +1773,11 @@ class TorrentsPage(QWidget):
         flags = self._action_flags(self.selected_ids())
         has = bool(self.selected_ids())
         for key in ("resume", "pause", "stopseed", "force"):
-            self.buttons[key].setEnabled(flags[key] or not has)
+            on = bool(flags[key]) and has                 # act on the selection only
+            self.buttons[key].setEnabled(on)
+            if key in self.more_actions:
+                self.more_actions[key].setEnabled(on)
+        self.buttons["remove"].setEnabled(has)
 
     def _count_in_statistics(self, success: bool, row: dict) -> None:
         """Torrents are part of the download statistics (totals, bytes, time, top sites)."""

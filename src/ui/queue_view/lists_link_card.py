@@ -115,11 +115,21 @@ class LinkCard(QFrame):
         self.meta_label.setWordWrap(True)
         text_column.addWidget(self.meta_label)
 
+        chips = QHBoxLayout()
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(6)
+        self.type_label = QLabel("")                 # what the link is: Video, Playlist or File
+        self.type_label.setTextFormat(Qt.PlainText)
+        self.type_label.setProperty("role", "chip")
+        self.type_label.setVisible(False)
+        chips.addWidget(self.type_label)
         self.format_label = QLabel("")
         self.format_label.setTextFormat(Qt.PlainText)
         self.format_label.setProperty("role", "chip")
         self.format_label.setVisible(False)
-        text_column.addWidget(self.format_label, 0, Qt.AlignLeft)
+        chips.addWidget(self.format_label)
+        chips.addStretch(1)
+        text_column.addLayout(chips)
 
         # C3 (from PART 2): warning chip row. Always constructed, so
         # set_result(..., warnings=...) can just set text + visibility;
@@ -202,6 +212,7 @@ class LinkCard(QFrame):
         self.title_label.setText(tr("Checking link...", "LinkCard"))
         self.meta_label.setText(self.url)
         self.format_label.setVisible(False)
+        self.type_label.setVisible(False)
         self.clear_warnings()
         self.change_btn.setVisible(False)
         self.more_info_btn.setVisible(False)
@@ -263,6 +274,7 @@ class LinkCard(QFrame):
             fixes = fix_actions_for(info.get("category"))
             self._set_fix(fixes[0] if fixes else None)
             self.format_label.setVisible(False)
+            self.type_label.setVisible(False)
             self.clear_warnings()
             self.change_btn.setVisible(False)
             self.more_info_btn.setVisible(False)
@@ -313,6 +325,14 @@ class LinkCard(QFrame):
 
         self.format_label.setText(format_summary or "")
         self.format_label.setVisible(bool(format_summary))
+        if result.get("is_playlist"):
+            kind = tr("Playlist", "LinkCard")
+        elif result.get("direct"):
+            kind = tr("File", "LinkCard")
+        else:
+            kind = tr("Video", "LinkCard")
+        self.type_label.setText(kind)
+        self.type_label.setVisible(True)
         # A plain file has no format to change: show its type icon, not a thumbnail.
         is_file = bool(result.get("direct"))
         self.change_btn.setVisible(not is_file)

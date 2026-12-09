@@ -89,4 +89,16 @@ rows are sample data from the test environment.
 
 ## Progress
 
-Audit done (screenshots in `docs/ux-audit/`). No UI changes started.
+Audit done (screenshots in `docs/ux-audit/`; the `*-after.png` files show the result of U1-U7).
+
+| # | Status | What changed, and what differs from the plan |
+|---|--------|-----------------------------------------------|
+| U1 | done | Queue list now starts about 125 px below the page top (was about 330). One toolbar: labelled Pause all, Resume all, Cancel all, More, Queue settings, Filter, Cards/Table. Parallel, Site limit, Speed limit, Start at, Queues and both notification options sit in a popover; its button shows a summary such as "Queue settings: 2 at a time · Unlimited". |
+| U2 | done | "Add torrent" is the filled button; Resume, Pause and Remove act on the selection and stay disabled without one. Force start moved into More (the plan listed it twice, as visible and as at most five buttons). Empty state with "Add magnet link" and "Open .torrent file". |
+| U3 | done | Search plus a Filters button (shows the active count); removable chips; "Download again (n)" disabled with no selection. |
+| U4 | partly | Category list on the left, no scroll arrows, search still marks categories. A dot marks a category changed from the defaults. **Not done: "Reset this group".** Many controls write their value only when the app closes, so resetting saved values would be overwritten by the controls; it needs each page to load values back into its controls first. |
+| U5 | done | One hint (the placeholder), Download button tooltip gives the reason, Package name hidden in Simple mode until two or more links, same card heading as Tools and History. No separate "More options" row: the Simple/Advanced switch already does that job. |
+| U6 | done | All cards 270 x 120, whole card clickable, Tab/Enter/Space work, focus ring. The per-card Open buttons are gone. Section order was already Diagnostics, Authentication, Media. |
+| U7 | partly | The link card already showed preview, quality chip, error text and a fix button; it now also shows a Video / Playlist / File chip. Not done: a "try as file download" fix, and torrent links still use their own button. |
+
+Tests: `test_ui_queue_page.py`, `test_ui_history_page.py`, `test_ui_settings_nav.py`, `test_ui_download_tools_pages.py`, and new cases in `test_torrents.py`.

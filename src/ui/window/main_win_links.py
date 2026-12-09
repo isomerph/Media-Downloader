@@ -17,9 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QScrollArea,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +35,35 @@ from ui.system.tools import run_in_background
 from ui.toolkit import kit as icons
 from ui.toolkit import kit as ui_kit
 from ui.window.main_support import _muted
+from ui.window.settings_nav import SettingsCategories
+
+
+class ToolCard(QGroupBox):
+    """A whole-card button: click, Enter or Space opens the tool; Tab reaches it and shows a focus ring."""
+
+    CARD_WIDTH = 270
+    CARD_HEIGHT = 120
+
+    def __init__(self, on_click, parent=None):
+        super().__init__(parent)
+        self._on_click = on_click
+        self.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def activate(self) -> None:
+        self._on_click()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.activate()
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.activate()
+        else:
+            super().keyPressEvent(event)
 
 
 class LinksMixin:
@@ -169,8 +196,14 @@ class LinksMixin:
         return section
 
     def _build_tool_card(self, icon_name: str, title: str, description: str, on_click) -> QGroupBox:
-        box = QGroupBox()
+        box = ToolCard(on_click)
         box.setObjectName("toolCard")       # no title, so no title gap above the content
+        box.setAccessibleName(title)
+        box.setAccessibleDescription(description)
+        box.setToolTip(description)
+        box.setStyleSheet(
+            f"#toolCard:focus {{ border: 2px solid {ui_kit.palette()['accent']}; border-radius: 10px; }}"
+        )
         v = QVBoxLayout(box)
 
         header = QHBoxLayout()
@@ -180,16 +213,18 @@ class LinksMixin:
         icon_label.setFixedSize(24, 24)
         icon_label.setAlignment(Qt.AlignCenter)
         icon_label.setPixmap(icons.pixmap(icon_name, ui_kit.palette()["accent"], 22, 2))
+        icon_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         header.addWidget(icon_label, 0, Qt.AlignVCenter)
         title_label = QLabel(title)
         title_label.setProperty("role", "title")
+        title_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         header.addWidget(title_label, 1)
         v.addLayout(header)
 
-        v.addWidget(_muted(description))
-        btn = QPushButton(tr("Open", "MainWindow"))
-        btn.clicked.connect(on_click)
-        v.addWidget(btn, 0, Qt.AlignLeft)
+        desc = _muted(description)
+        desc.setAttribute(Qt.WA_TransparentForMouseEvents)
+        v.addWidget(desc)
+        v.addStretch(1)
 
         self._tool_card_icons.append((icon_label, icon_name))
         return box
@@ -429,9 +464,7 @@ class LinksMixin:
         self.settings_search_edit.returnPressed.connect(self._next_settings_search_hit)
         outer.addWidget(self.settings_search_edit)
 
-        self.settings_tabs = QTabWidget()
-        self.settings_tabs.setObjectName("settingsTabs")
-        self.settings_tabs.setDocumentMode(True)
+        self.settings_tabs = SettingsCategories()
         # L13a: key the row-lookup dict by the stable English ID, not
         # the translated display string. _show_settings_category is
         # called with a fixed English name ("Developer", from
@@ -457,11 +490,22 @@ class LinksMixin:
         for stable_id, builder in categories:
             self._settings_category_rows[stable_id] = self.settings_tabs.count()
             self.settings_tabs.addTab(
-                builder(), tr(stable_id, "SettingsNavigation"),
+                builder(), tr(stable_id, "SettingsNavigation"), stable_id,
             )
+        self.settings_tabs.currentChanged.connect(lambda _row: self._refresh_settings_marks())
+        self._refresh_settings_marks()
 
         outer.addWidget(self.settings_tabs, 1)
         return root
+
+    # -- Changed-from-default marks ---------------------------------------
+
+    def _refresh_settings_marks(self) -> None:
+        from core.base import validate_settings
+        from ui.window.settings_nav import CATEGORY_KEYS, changed_keys
+        defaults = validate_settings({})
+        changed = {cid for cid, keys in CATEGORY_KEYS.items() if changed_keys(self._current_settings_dict(), defaults, keys)}
+        self.settings_tabs.set_changed(changed)
 
     # -- Settings search ------------------------------------------------
 

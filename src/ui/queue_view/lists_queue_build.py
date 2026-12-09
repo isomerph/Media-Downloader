@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -74,41 +76,47 @@ class QueueBuildMixin:
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
-        # -- Toolbar: summary + labelled limits + folder / clear ----------
-        toolbar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
-        self.summary_label = _muted(tr("Nothing queued yet", "QueueWidget"))
-        toolbar.addWidget(self.summary_label)
+        # -- Settings popover: limits, schedule and notifications ------------
+        # Everyday actions stay on the page; rarely changed settings sit one click away.
+        self.settings_popover = QFrame(self, Qt.Popup)
+        self.settings_popover.setObjectName("queueSettingsPopover")
+        pop = QVBoxLayout(self.settings_popover)
+        pop.setContentsMargins(14, 12, 14, 12)
+        pop.setSpacing(10)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
 
-        toolbar.addWidget(QLabel(tr("Parallel:", "QueueWidget")))
         self.concurrency_spin = QSpinBox()
         self.concurrency_spin.setRange(MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_CAP)
         self.concurrency_spin.setValue(2)
-        self.concurrency_spin.setFixedWidth(56)
+        self.concurrency_spin.setFixedWidth(64)
         self.concurrency_spin.setToolTip(tr("How many downloads may run at once", "QueueWidget"))
         self.concurrency_spin.setAccessibleName(tr("Parallel downloads limit", "QueueWidget"))
         self.concurrency_spin.valueChanged.connect(self.manager.set_max_concurrent)
-        toolbar.addWidget(self.concurrency_spin)
+        grid.addWidget(QLabel(tr("Parallel:", "QueueWidget")), 0, 0)
+        grid.addWidget(self.concurrency_spin, 0, 1)
 
-        toolbar.addWidget(QLabel(tr("Site limit:", "QueueWidget")))
         self.per_domain_spin = QSpinBox()
         self.per_domain_spin.setRange(1, MAX_CONCURRENT_DOWNLOADS_CAP)
         self.per_domain_spin.setValue(2)
-        self.per_domain_spin.setFixedWidth(56)
+        self.per_domain_spin.setFixedWidth(64)
         self.per_domain_spin.setToolTip(tr("Maximum simultaneous downloads from the same website", "QueueWidget"))
         self.per_domain_spin.setAccessibleName(tr("Site concurrency limit", "QueueWidget"))
         self.per_domain_spin.valueChanged.connect(self.manager.set_max_concurrent_per_domain)
-        toolbar.addWidget(self.per_domain_spin)
+        grid.addWidget(QLabel(tr("Site limit:", "QueueWidget")), 1, 0)
+        grid.addWidget(self.per_domain_spin, 1, 1)
 
-        toolbar.addWidget(QLabel(tr("Speed limit:", "QueueWidget")))
         self.speed_limit_combo = QComboBox()
         self.speed_limit_combo.addItems(SPEED_LIMIT_OPTIONS)
         self.speed_limit_combo.setMinimumWidth(120)
         self.speed_limit_combo.setAccessibleName(tr("Speed limit", "QueueWidget"))
         self.speed_limit_combo.currentTextChanged.connect(self._on_speed_limit_changed)
-        toolbar.addWidget(self.speed_limit_combo)
+        grid.addWidget(QLabel(tr("Speed limit:", "QueueWidget")), 2, 0)
+        grid.addWidget(self.speed_limit_combo, 2, 1)
 
         self.custom_speed_edit = QLineEdit()
-        self.custom_speed_edit.setFixedWidth(90)
+        self.custom_speed_edit.setFixedWidth(120)
         self.custom_speed_edit.setEnabled(False)
         self.custom_speed_edit.setVisible(False)
         self.custom_speed_edit.setPlaceholderText(tr("e.g. 500K, 1.5M", "QueueWidget"))
@@ -119,105 +127,98 @@ class QueueBuildMixin:
         ))
         self.custom_speed_edit.setAccessibleName(tr("Custom speed limit", "QueueWidget"))
         self.custom_speed_edit.textChanged.connect(self._on_custom_speed_changed)
-        toolbar.addWidget(self.custom_speed_edit)
-        # The "KB/s" unit label that used to sit here was removed:
-        # parse_speed now reads the unit from the field itself, and a
-        # label that says "KB/s" next to a field that accepts "1.5M"
-        # actively contradicts the placeholder. The tooltip and
-        # placeholder are the entire explanation the user needs.
+        grid.addWidget(self.custom_speed_edit, 3, 1)
 
-        open_folder_btn = ui_kit.icon_button("folder-open", tr("Open download folder", "QueueWidget"),
-                                             lambda: self.open_folder_requested.emit(""))
-        toolbar.addWidget(open_folder_btn)
-
-        clear_btn = ui_kit.icon_button("trash-2", tr("Clear completed / failed", "QueueWidget"),
-                                       self._clear_completed)
-        toolbar.addWidget(clear_btn)
-        layout.addLayout(toolbar)
-
-        # -- Schedule row -------------------------------------------------
-        self.schedule_settings_widget = QWidget()
-        schedule_row = ui_kit.FlowLayout(self.schedule_settings_widget, h_spacing=8, v_spacing=6)
-        schedule_row.setContentsMargins(0, 0, 0, 0)
-        schedule_row.addWidget(QLabel(tr("Start at:", "QueueWidget")))
         self.scheduled_start_edit = QLineEdit()
-        self.scheduled_start_edit.setFixedWidth(88)
+        self.scheduled_start_edit.setFixedWidth(120)
         self.scheduled_start_edit.setPlaceholderText(tr("HH:MM", "QueueWidget"))
+        self.scheduled_start_edit.setAccessibleName(tr("Start time", "QueueWidget"))
         self.scheduled_start_edit.setToolTip(tr(
             "HH:MM (optional) - leave blank to start immediately.\n"
             "Recurring: append 'daily', 'weekdays', 'weekend', or a "
             "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
             "QueueWidget",
         ))
-        # R8: validate on every keystroke for the red-border feedback,
-        # but only commit to the manager when the user finishes editing.
-        # Before this, textChanged was wired straight to
-        # set_scheduled_start, so typing "22:00" recomputed the pinned
-        # schedule target once per character (each partial value
-        # invalidated the pin, so between "2" and "22:00" the queue sat
-        # with no target at all) and, when there was queued work
-        # waiting, fired the "Invalid Scheduled Time" notification once
-        # per distinct partial value.
+        # Validate on every keystroke for the red border, commit only when editing finishes
+        # (typing "22:00" must not recompute the schedule once per character).
         self.scheduled_start_edit.textChanged.connect(self._on_schedule_text_changed)
         self.scheduled_start_edit.editingFinished.connect(self._on_schedule_editing_finished)
-        schedule_row.addWidget(self.scheduled_start_edit)
-        schedule_row.addWidget(_muted(tr("HH:MM (optional) - leave blank to start immediately", "QueueWidget")))
+        grid.addWidget(QLabel(tr("Start at:", "QueueWidget")), 4, 0)
+        grid.addWidget(self.scheduled_start_edit, 4, 1)
+        pop.addLayout(grid)
+
         self.queues_btn = QPushButton(tr("Queues...", "QueueWidget"))
         self.queues_btn.setToolTip(tr("Named queues with their own limit, pause switch and time window.", "QueueWidget"))
         self.queues_btn.clicked.connect(self._edit_queues)
-        schedule_row.addWidget(self.queues_btn)
-        layout.addWidget(self.schedule_settings_widget)
+        pop.addWidget(self.queues_btn, 0, Qt.AlignLeft)
 
-        # -- Notification settings -----------------------------------------
-        self.notify_settings_widget = QWidget()
-        notify_row = ui_kit.FlowLayout(self.notify_settings_widget, h_spacing=12, v_spacing=6)
-        notify_row.setContentsMargins(0, 0, 0, 0)
         self.notify_on_complete_check = QCheckBox(tr("Notify when a download completes", "QueueWidget"))
         self.notify_on_complete_check.setChecked(self.manager.notify_on_complete)
         self.notify_on_complete_check.toggled.connect(self._on_notify_settings_changed)
-        notify_row.addWidget(self.notify_on_complete_check)
-
+        pop.addWidget(self.notify_on_complete_check)
         self.notify_all_done_check = QCheckBox(tr("Only notify once, when the whole queue finishes", "QueueWidget"))
         self.notify_all_done_check.setChecked(self.manager.notify_only_when_all_done)
         self.notify_all_done_check.setEnabled(self.manager.notify_on_complete)
         self.notify_all_done_check.toggled.connect(self._on_notify_settings_changed)
-        notify_row.addWidget(self.notify_all_done_check)
-        layout.addWidget(self.notify_settings_widget)
+        pop.addWidget(self.notify_all_done_check)
 
-        # -- Bulk actions + view toggle ------------------------------------
-        bulk = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)
-        pause_all_btn = ui_kit.icon_button("pause", tr("Pause All", "QueueWidget"), self._pause_all)
+        self.settings_btn = ui_kit.IconPushButton("", "settings", None, 16)
+        self.settings_btn.setObjectName("queueSettingsButton")
+        self.settings_btn.setAccessibleName(tr("Queue settings", "QueueWidget"))
+        self.settings_btn.clicked.connect(self._show_settings_popover)
+        self.concurrency_spin.valueChanged.connect(self._refresh_settings_summary)
+        self.speed_limit_combo.currentTextChanged.connect(self._refresh_settings_summary)
+        self.custom_speed_edit.textChanged.connect(self._refresh_settings_summary)
+        self.scheduled_start_edit.textChanged.connect(self._refresh_settings_summary)
+        self._refresh_settings_summary()
+
+        # -- One toolbar: labelled bulk actions, More, filter, view ----------
+        bulk = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
+        pause_all_btn = ui_kit.IconPushButton(tr("Pause all", "QueueWidget"), "pause", None, 16)
+        pause_all_btn.setToolTip(tr("Pause every running download", "QueueWidget"))
+        pause_all_btn.clicked.connect(lambda _c=False: self._pause_all())
         bulk.addWidget(pause_all_btn)
-        resume_all_btn = ui_kit.icon_button("play", tr("Resume All", "QueueWidget"), self._resume_all)
+        resume_all_btn = ui_kit.IconPushButton(tr("Resume all", "QueueWidget"), "play", None, 16)
+        resume_all_btn.setToolTip(tr("Resume every paused download", "QueueWidget"))
+        resume_all_btn.clicked.connect(lambda _c=False: self._resume_all())
         bulk.addWidget(resume_all_btn)
-        cancel_all_btn = ui_kit.icon_button("x", tr("Cancel All", "QueueWidget"), self._cancel_all)
+        cancel_all_btn = ui_kit.IconPushButton(tr("Cancel all", "QueueWidget"), "x", None, 16)
+        cancel_all_btn.setToolTip(tr("Cancel every queued and running download", "QueueWidget"))
+        cancel_all_btn.clicked.connect(lambda _c=False: self._cancel_all())
         bulk.addWidget(cancel_all_btn)
 
         more_btn = QToolButton()
         more_btn.setText(tr("More", "QueueWidget"))
         more_btn.setPopupMode(QToolButton.InstantPopup)
         more_menu = QMenu(more_btn)
+        more_menu.addAction(tr("Open download folder", "QueueWidget"), lambda: self.open_folder_requested.emit(""))
+        more_menu.addAction(tr("Clear completed / failed", "QueueWidget"), self._clear_completed)
+        more_menu.addSeparator()
         more_menu.addAction(tr("Retry Failed", "QueueWidget"), self._retry_all_failed)
         self.retry_reason_menu = more_menu.addMenu(tr("Retry failed by reason", "QueueWidget"))
         self.retry_reason_menu.aboutToShow.connect(self._fill_retry_reason_menu)
         more_menu.addAction(tr("Remove Failed", "QueueWidget"), self._remove_all_failed)
-        # Item 47: report export hooks into a new signal the widget
-        # doesn't own; main.py connects it to _export_queue_report.
         more_menu.addSeparator()
-        more_menu.addAction(
-            tr("Export report (JSON)...", "QueueWidget"),
-            lambda: self.report_export_requested.emit("json"),
-        )
-        more_menu.addAction(
-            tr("Export report (CSV)...", "QueueWidget"),
-            lambda: self.report_export_requested.emit("csv"),
-        )
-        more_menu.addAction(
-            tr("Export report (HTML)...", "QueueWidget"),
-            lambda: self.report_export_requested.emit("html"),
-        )
+        for fmt in ("json", "csv", "html"):
+            more_menu.addAction(
+                tr(f"Export report ({fmt.upper()})...", "QueueWidget"),
+                lambda f=fmt: self.report_export_requested.emit(f),
+            )
         more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
+        bulk.addWidget(self.settings_btn)
+
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.setMinimumWidth(180)
+        self.filter_edit.setPlaceholderText(tr("Filter by title or URL", "QueueWidget"))
+        self.filter_edit.setToolTip(tr("Filter by title or URL", "QueueWidget"))
+        self.filter_edit.setAccessibleName(tr("Filter queue by title or URL", "QueueWidget"))
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.timeout.connect(self._apply_filter)
+        self.filter_edit.textChanged.connect(lambda: self._filter_timer.start(QUEUE_FILTER_DEBOUNCE_MS))
+        bulk.addWidget(self.filter_edit)
 
         # Cards / Table toggle. QButtonGroup keeps them mutually exclusive.
         self.view_toggle = QWidget()
@@ -243,12 +244,13 @@ class QueueBuildMixin:
         self._view_group.addButton(self.table_view_btn)
         self.cards_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_CARDS))
         self.table_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_TABLE))
-
         bulk.addWidget(self.view_toggle)
         layout.addLayout(bulk)
 
-        # -- Overall progress ----------------------------------------------
+        # -- Summary and overall progress (one compact row) ------------------
         progress_row = QHBoxLayout()
+        self.summary_label = _muted(tr("Nothing queued yet", "QueueWidget"))
+        progress_row.addWidget(self.summary_label)
         self.overall_progress_label = _muted("")
         progress_row.addWidget(self.overall_progress_label, 1)
         self.overall_progress_bar = QProgressBar()
@@ -256,22 +258,6 @@ class QueueBuildMixin:
         self.overall_progress_bar.setTextVisible(False)
         progress_row.addWidget(self.overall_progress_bar)
         layout.addLayout(progress_row)
-
-        # -- Filter box ----------------------------------------------------
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel(tr("Filter:", "QueueWidget")))
-        self.filter_edit = QLineEdit()
-        self.filter_edit.setToolTip(tr("Filter by title or URL", "QueueWidget"))
-        self.filter_edit.setAccessibleName(tr("Filter queue by title or URL", "QueueWidget"))
-        self._filter_timer = QTimer(self)
-        self._filter_timer.setSingleShot(True)
-        self._filter_timer.timeout.connect(self._apply_filter)
-        self.filter_edit.textChanged.connect(lambda: self._filter_timer.start(QUEUE_FILTER_DEBOUNCE_MS))
-        filter_row.addWidget(self.filter_edit, 1)
-        clear_filter_btn = QPushButton(tr("Clear", "QueueWidget"))
-        clear_filter_btn.clicked.connect(lambda: self.filter_edit.setText(""))
-        filter_row.addWidget(clear_filter_btn)
-        layout.addLayout(filter_row)
 
         # -- Content stack: empty / cards / tree ---------------------------
         self.content_stack = QStackedWidget()
@@ -415,6 +401,29 @@ class QueueBuildMixin:
     # ------------------------------------------------------------------
     # Speed limit
     # ------------------------------------------------------------------
+
+    def _show_settings_popover(self) -> None:
+        pop = self.settings_popover
+        pop.adjustSize()
+        pop.move(self.settings_btn.mapToGlobal(self.settings_btn.rect().bottomLeft()))
+        pop.show()
+
+    def settings_summary(self) -> str:
+        """e.g. "2 at a time - unlimited": what the Queue settings button shows."""
+        speed = self.speed_limit_combo.currentText()
+        if speed == "Custom":
+            speed = self.custom_speed_edit.text().strip() or tr("custom", "QueueWidget")
+        elif speed == "Unlimited":
+            speed = tr("unlimited", "QueueWidget")
+        text = tr("{n} at a time", "QueueWidget").format(n=self.concurrency_spin.value()) + " \u00b7 " + speed
+        if self.scheduled_start_edit.text().strip():
+            text += " \u00b7 " + self.scheduled_start_edit.text().strip()
+        return text
+
+    def _refresh_settings_summary(self, *_args) -> None:
+        text = self.settings_summary()
+        self.settings_btn.setText(tr("Queue settings", "QueueWidget") + ": " + text)
+        self.settings_btn.setToolTip(tr("Parallel downloads, site and speed limits, start time, notifications", "QueueWidget"))
 
     def _on_speed_limit_changed(self, choice: str) -> None:
         is_custom = choice == "Custom"

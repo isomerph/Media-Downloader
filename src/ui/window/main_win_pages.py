@@ -315,6 +315,8 @@ class PagesMixin:
         row = self._nav_rows.get(name)
         if row is not None:
             self.nav_list.setCurrentRow(row)
+        if name == "settings" and hasattr(self, "settings_tabs"):
+            self._refresh_settings_marks()          # the dots reflect what was changed since the last visit
 
     def _refresh_nav_icons(self, *_args) -> None:
         palette = ui_kit.palette()
@@ -613,6 +615,7 @@ class PagesMixin:
         self.package_edit.setMaxLength(80)
         self.package_edit.setClearButtonEnabled(True)
         self.package_edit.setMaximumWidth(220)
+        self.package_edit.setVisible(self.settings.get("ui_level") != "simple")   # appears with 2+ links in Simple mode
         sticky_layout.addWidget(self.package_edit)
 
         sticky_layout.addStretch(1)
@@ -628,14 +631,21 @@ class PagesMixin:
 
         return page
 
+    def _card_title(self, text: str) -> QLabel:
+        """Same card heading as the Tools and History pages."""
+        label = QLabel(text)
+        label.setProperty("role", "title")
+        return label
+
     def _build_url_box(self) -> QGroupBox:
-        box = QGroupBox(tr("Add links", "MainWindow"))
+        box = QGroupBox()
         box.setObjectName("addBox")
         v = QVBoxLayout(box)
+        v.addWidget(self._card_title(tr("Add links", "MainWindow")))
 
         self.url_text = UrlDropTextEdit()
         self.url_text.setFixedHeight(90)
-        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line. For a file link you can add its SHA-256 after it to verify the download.", "MainWindow"))
+        self.url_text.setPlaceholderText(tr("Paste one or more links, one per line, or drop them here. For a file link you can add its SHA-256 after it to verify the download.", "MainWindow"))
         self.url_text.textChanged.connect(self._schedule_scan)
         self.url_text.setContextMenuPolicy(Qt.CustomContextMenu)
         self.url_text.customContextMenuRequested.connect(self._show_url_context_menu)
@@ -670,14 +680,10 @@ class PagesMixin:
         tools_row.addStretch(1)
         v.addLayout(tools_row)
 
-        v.addWidget(_muted(
-            "Paste one or more links, one per line - each is checked automatically. "
-            "Drag-and-drop is enabled."
-        ))
-
         self._url_status_label = _muted("")
         v.addWidget(self._url_status_label)
         self._torrent_links_btn = QPushButton("")
+        self._torrent_links_btn.setAccessibleName(tr("Send torrent links to the Torrents page", "MainWindow"))
         self._torrent_links_btn.setVisible(False)
         self._torrent_links_btn.clicked.connect(self._send_torrent_links)
         v.addWidget(self._torrent_links_btn, 0, Qt.AlignLeft)
@@ -685,15 +691,20 @@ class PagesMixin:
         return box
 
     def _build_folder_box(self) -> QGroupBox:
-        box = QGroupBox(tr("Save location", "MainWindow"))
-        row = QHBoxLayout(box)
+        box = QGroupBox()
+        outer = QVBoxLayout(box)
+        outer.addWidget(self._card_title(tr("Save location", "MainWindow")))
+        row = QHBoxLayout()
+        outer.addLayout(row)
 
         self.folder_edit = QLineEdit(self.settings.get("folder", str(Path.home() / "Downloads")))
+        self.folder_edit.setAccessibleName(tr("Save location", "MainWindow"))
         row.addWidget(self.folder_edit, 1)
 
         browse_btn = ui_kit.IconPushButton(
             tr("Browse...", "MainWindow"), "folder-open", None,
         )
+        browse_btn.setAccessibleName(tr("Browse for the save location", "MainWindow"))
         browse_btn.clicked.connect(self._browse_folder)
         row.addWidget(browse_btn)
 

@@ -1,0 +1,80 @@
+"""U1: the Queue page puts the list first and keeps settings one click away."""
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication, QPushButton
+
+import _testkit  # noqa: F401  (makes Qt headless)
+from main_patch import main_patch
+
+app = QApplication.instance() or QApplication([])
+
+
+class QueueToolbarTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from ui import main
+        from ui.toolkit import kit as surfaces
+        surfaces.install_menu_style(app)
+        cls.patchers = [
+            patch("ui.queue_view.lists_history.save_history", return_value=True),
+            main_patch("load_settings", return_value={}),
+            main_patch("save_settings", return_value=True),
+            main_patch("backup_config", return_value=None),
+            patch("core.downloads.state_store.save_queue_state", return_value=True),
+        ]
+        for p in cls.patchers:
+            p.start()
+        cls.win = main.DownloaderWindow()
+        cls.win.resize(1100, 720)
+        cls.win.show()
+        cls.win.pages.setCurrentIndex(1)
+        app.processEvents()
+        cls.q = cls.win.queue_widget
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win.close()
+        for p in cls.patchers:
+            p.stop()
+
+    def test_list_starts_near_the_top_of_the_page(self):
+        q = self.q
+        top = q.content_stack.mapTo(q, q.content_stack.rect().topLeft()).y()
+        self.assertLess(top, 140)
+
+    def test_settings_live_in_the_popover(self):
+        pop = self.q.settings_popover
+        for name in ("concurrency_spin", "per_domain_spin", "speed_limit_combo",
+                     "scheduled_start_edit", "notify_on_complete_check", "notify_all_done_check"):
+            self.assertTrue(pop.isAncestorOf(getattr(self.q, name)), name)
+
+    def test_button_summarises_the_settings_and_follows_changes(self):
+        q = self.q
+        q.concurrency_spin.setValue(3)
+        self.assertIn("3 at a time", q.settings_btn.text())
+        q.speed_limit_combo.setCurrentText("1 MB/s")
+        self.assertIn("1 MB/s", q.settings_btn.text())
+        q.scheduled_start_edit.setText("22:00")
+        self.assertIn("22:00", q.settings_btn.text())
+        q.scheduled_start_edit.setText("")
+        q.speed_limit_combo.setCurrentText("Unlimited")
+        q.concurrency_spin.setValue(2)
+        self.assertIn("unlimited", q.settings_btn.text())
+
+    def test_popover_opens_from_the_button(self):
+        self.q.settings_btn.click()
+        self.assertTrue(self.q.settings_popover.isVisible())
+        self.q.settings_popover.hide()
+
+    def test_bulk_buttons_have_visible_labels_and_names(self):
+        labels = {b.text() for b in self.q.findChildren(QPushButton)}
+        for text in ("Pause all", "Resume all", "Cancel all"):
+            self.assertIn(text, labels)
+        for b in self.q.findChildren(QPushButton):
+            if not b.text():
+                self.assertTrue(b.accessibleName() or b.toolTip())
+
+
+if __name__ == "__main__":
+    unittest.main()

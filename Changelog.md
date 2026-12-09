@@ -30,6 +30,15 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Interface: Queue, Torrents, History, Settings, Download and Tools pages (U1-U7)
+
+- Queue: list first, one labelled toolbar, rarely changed settings in a "Queue settings" popover.
+- Torrents: one primary action, a More menu, a first-run empty state; selection buttons are disabled until something is selected.
+- History: search plus a Filters popover, removable filter chips, "Download again (n)".
+- Settings: categories as a list on the left; a dot marks categories changed from the defaults.
+- Download: one hint, a reason on the disabled Download button, Package name appears in Simple mode with two or more links.
+- Tools: uniform clickable cards with keyboard support. Link cards show a Video / Playlist / File chip.
+
 ## Unreleased
 
 ### Reliability and security (second review)

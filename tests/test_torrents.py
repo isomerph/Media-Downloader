@@ -1300,6 +1300,42 @@ class PageTests(unittest.TestCase):
             qInstallMessageHandler(None)
         self.assertEqual([m for m in seen if "already owned" in m], [])
 
+    def test_toolbar_has_one_primary_action_and_a_more_menu(self):
+        visible = [k for k, b in self.page.buttons.items() if not b.isHidden()]
+        self.assertEqual(visible, ["add", "resume", "pause", "remove"])
+        self.assertEqual(self.page.buttons["add"].property("variant"), "accent")
+        self.assertLessEqual(len(visible) + 1, 5)                      # plus the More button
+        names = [a.text() for a in self.page.more_btn.menu().actions() if a.text()]
+        for text in ("Force start", "Stop seeding", "Recheck", "Create...", "Alt speed", "RSS...", "Settings..."):
+            self.assertIn(text, names)
+
+    def test_empty_list_shows_the_first_run_state(self):
+        self.page.refresh()
+        self.assertFalse(self.page.empty_state.isHidden())
+        self.assertTrue(self.page.split.isHidden())
+        self.assertFalse(self.page.empty_state.action_button.isHidden())
+        self.assertFalse(self.page.open_file_btn.isHidden())
+        self.add()
+        self.page.refresh()
+        self.assertTrue(self.page.empty_state.isHidden())
+        self.assertFalse(self.page.split.isHidden())
+
+    def test_selection_buttons_are_disabled_until_something_is_selected(self):
+        self.add()
+        self.page.refresh()
+        self.page.table.clearSelection()
+        self.page._update_actions()
+        for key in ("resume", "pause", "force", "remove"):
+            self.assertFalse(self.page.buttons[key].isEnabled(), key)
+        self.select()
+        self.assertTrue(self.page.buttons["remove"].isEnabled())
+
+    def test_alt_speed_menu_entry_follows_the_button(self):
+        self.page.buttons["alt"].setChecked(True)
+        self.assertTrue(self.page.more_actions["alt"].isChecked())
+        self.page.buttons["alt"].setChecked(False)
+        self.assertFalse(self.page.more_actions["alt"].isChecked())
+
     def test_buttons_act_on_the_selected_torrent(self):
         ident = self.add()
         self.select()

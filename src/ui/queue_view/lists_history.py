@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -294,11 +296,29 @@ class HistoryWidget(QWidget):
         toolbar.addWidget(self.view_toggle)
         layout.addLayout(toolbar)
 
+        # -- One row: search, Filters, actions -------------------------------
         actions_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
-        download_btn = QPushButton(tr("Download again", "HistoryWidget"))
-        download_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
-        download_btn.clicked.connect(self._redownload_selected)
-        actions_row.addWidget(download_btn)
+        self.search_edit = QLineEdit()
+        self.search_edit.setAccessibleName(tr("Search history", "HistoryWidget"))
+        self.search_edit.setPlaceholderText(tr("Search history...", "HistoryWidget"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(240)
+        # Restart the debounce window on every keystroke; only the last one in a burst rebuilds the list.
+        self.search_edit.textChanged.connect(
+            lambda _text: self._search_timer.start(HISTORY_SEARCH_DEBOUNCE_MS)
+        )
+        actions_row.addWidget(self.search_edit)
+
+        self.filters_btn = ui_kit.IconPushButton(tr("Filters", "HistoryWidget"), "sliders-horizontal", None, 16)
+        self.filters_btn.setToolTip(tr("Status, website, type, date, length, tag, favourites", "HistoryWidget"))
+        self.filters_btn.clicked.connect(self._show_filters_popover)
+        actions_row.addWidget(self.filters_btn)
+
+        self.download_again_btn = QPushButton(tr("Download again", "HistoryWidget"))
+        self.download_again_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
+        self.download_again_btn.clicked.connect(self._redownload_selected)
+        self.download_again_btn.setEnabled(False)           # nothing selected yet
+        actions_row.addWidget(self.download_again_btn)
 
         more_btn = QToolButton()
         more_btn.setText(tr("More", "HistoryWidget"))
@@ -324,42 +344,31 @@ class HistoryWidget(QWidget):
         actions_row.addWidget(more_btn)
         layout.addLayout(actions_row)
 
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel(tr("Search:", "HistoryWidget")))
-        self.search_edit = QLineEdit()
-        self.search_edit.setAccessibleName(tr("Search history", "HistoryWidget"))
-        self.search_edit.setPlaceholderText(tr("Search history...", "HistoryWidget"))
-        # Restart the debounce window on every keystroke; only the last
-        # one in a typing burst actually triggers the rebuild.
-        self.search_edit.textChanged.connect(
-            lambda _text: self._search_timer.start(HISTORY_SEARCH_DEBOUNCE_MS)
-        )
-        filter_row.addWidget(self.search_edit, 1)
-        layout.addLayout(filter_row)
+        # Active filters as removable chips under the search; hidden when no filter is set.
+        self.filter_chip_row = QWidget()
+        self._chip_layout = ui_kit.FlowLayout(self.filter_chip_row, h_spacing=6, v_spacing=4)
+        self._chip_layout.setContentsMargins(0, 0, 0, 0)
+        self.filter_chip_row.setVisible(False)
+        layout.addWidget(self.filter_chip_row)
 
-        filters_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
-        status_label = QLabel(tr("Status", "HistoryWidget"))
-        filters_row.addWidget(status_label)
+        # -- Filters popover: every filter, two clicks from the page ---------
+        self.filters_popover = QFrame(self, Qt.Popup)
+        self.filters_popover.setObjectName("historyFiltersPopover")
+        pop = QGridLayout(self.filters_popover)
+        pop.setContentsMargins(14, 12, 14, 12)
+        pop.setHorizontalSpacing(10)
+        pop.setVerticalSpacing(8)
         self.status_filter = QComboBox()
         self.status_filter.addItem(tr("All", "HistoryWidget"), None)
         self.status_filter.addItem(tr("Completed", "HistoryWidget"), "Completed")
         self.status_filter.addItem(tr("Failed", "HistoryWidget"), "Failed")
         self.status_filter.addItem(tr("Canceled", "HistoryWidget"), "Canceled")
         self.status_filter.currentIndexChanged.connect(self._refresh)
-        status_label.setBuddy(self.status_filter)
-        filters_row.addWidget(self.status_filter)
 
-        site_label = QLabel(tr("Website", "HistoryWidget"))
-        filters_row.addWidget(site_label)
         self.site_filter = QComboBox()
         self.site_filter.setMinimumWidth(130)
         self.site_filter.addItem(tr("All", "HistoryWidget"), None)
         self.site_filter.currentIndexChanged.connect(self._refresh)
-        site_label.setBuddy(self.site_filter)
-        filters_row.addWidget(self.site_filter)
-        layout.addLayout(filters_row)
-
-        library_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         self.kind_filter = QComboBox()
         self.kind_filter.setAccessibleName(tr("Type", "HistoryWidget"))
         self.kind_filter.addItem(tr("Any type", "HistoryWidget"), None)
@@ -395,10 +404,8 @@ class HistoryWidget(QWidget):
         self.watch_later_btn.setCheckable(True)
         for widget in (self.kind_filter, self.date_filter, self.length_filter, self.tag_filter):
             widget.currentIndexChanged.connect(self._refresh)
-            library_row.addWidget(widget)
         for button in (self.favorites_btn, self.watch_later_btn):
             button.toggled.connect(lambda _c: self._refresh())
-            library_row.addWidget(button)
         self.saved_btn = QToolButton()
         self.saved_btn.setText(tr("Saved searches", "HistoryWidget"))
         self.saved_btn.setPopupMode(QToolButton.InstantPopup)
@@ -407,8 +414,20 @@ class HistoryWidget(QWidget):
         self.saved_menu.aboutToShow.connect(self._fill_saved_menu)
         self.saved_btn.setMenu(self.saved_menu)
         self._saved_path = None                              # tests point this at a temporary file
-        library_row.addWidget(self.saved_btn)
-        layout.addLayout(library_row)
+        for row, (text, widget) in enumerate((
+                (tr("Status", "HistoryWidget"), self.status_filter), (tr("Website", "HistoryWidget"), self.site_filter),
+                (tr("Type", "HistoryWidget"), self.kind_filter), (tr("Date", "HistoryWidget"), self.date_filter),
+                (tr("Length", "HistoryWidget"), self.length_filter), (tr("Tag", "HistoryWidget"), self.tag_filter))):
+            label = QLabel(text)
+            label.setBuddy(widget)
+            pop.addWidget(label, row, 0)
+            pop.addWidget(widget, row, 1, 1, 2)
+        pop.addWidget(self.favorites_btn, 6, 1)
+        pop.addWidget(self.watch_later_btn, 6, 2)
+        pop.addWidget(self.saved_btn, 7, 1, 1, 2)
+        clear_all = QPushButton(tr("Clear filters", "HistoryWidget"))
+        clear_all.clicked.connect(self._clear_filters)
+        pop.addWidget(clear_all, 8, 1, 1, 2)
 
         # -- Content stack: empty / cards / tree -------------------------
         self.content_stack = QStackedWidget()
@@ -649,6 +668,8 @@ class HistoryWidget(QWidget):
             tr("{count} items", "HistoryWidget").format(count=total) if shown == total
             else tr("{shown} of {total}", "HistoryWidget").format(shown=shown, total=total)
         )
+        self._refresh_filter_chips()
+        self._update_selection_actions()
 
     def _refresh_content_state(self, rows: list[dict] | None = None) -> None:
         """Switch the content stack between empty / cards / tree.
@@ -807,6 +828,54 @@ class HistoryWidget(QWidget):
         library.save_saved_searches([s for s in library.load_saved_searches(self._saved_path) if s["name"] != name],
                                     self._saved_path)
 
+    def _show_filters_popover(self) -> None:
+        pop = self.filters_popover
+        pop.adjustSize()
+        pop.move(self.filters_btn.mapToGlobal(self.filters_btn.rect().bottomLeft()))
+        pop.show()
+
+    def active_filters(self) -> list[tuple[str, str, object]]:
+        """(key, label, reset) for each filter that is not at its default; drives the chips."""
+        found: list[tuple[str, str, object]] = []
+        combos = (("status", self.status_filter, "Status"), ("site", self.site_filter, "Website"),
+                  ("kind", self.kind_filter, "Type"), ("date", self.date_filter, "Date"),
+                  ("length", self.length_filter, "Length"), ("tag", self.tag_filter, "Tag"))
+        for key, combo, name in combos:
+            if combo.currentIndex() > 0:
+                found.append((key, f"{tr(name, 'HistoryWidget')}: {combo.currentText()}", combo))
+        if self.favorites_btn.isChecked():
+            found.append(("favorites", tr("Favourites", "HistoryWidget"), self.favorites_btn))
+        if self.watch_later_btn.isChecked():
+            found.append(("watch", tr("Watch later", "HistoryWidget"), self.watch_later_btn))
+        return found
+
+    def _refresh_filter_chips(self) -> None:
+        while self._chip_layout.count():
+            item = self._chip_layout.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        active = self.active_filters()
+        for key, text, control in active:
+            chip = ui_kit.IconPushButton(text, "x", "chip", 12)
+            chip.setObjectName("historyFilterChip_" + key)
+            chip.setAccessibleName(tr("Remove filter", "HistoryWidget") + ": " + text)
+            chip.setToolTip(tr("Remove this filter", "HistoryWidget"))
+            chip.clicked.connect(lambda _c=False, ctl=control: self._reset_filter(ctl))
+            self._chip_layout.addWidget(chip)
+        self.filter_chip_row.setVisible(bool(active))
+        self.filters_btn.setText(tr("Filters", "HistoryWidget") + (f" ({len(active)})" if active else ""))
+
+    def _reset_filter(self, control) -> None:
+        if isinstance(control, QComboBox):
+            control.setCurrentIndex(0)
+        else:
+            control.setChecked(False)
+
+    def _update_selection_actions(self) -> None:
+        n = len(self._selected_entries())
+        self.download_again_btn.setEnabled(n > 0)
+        self.download_again_btn.setText(tr("Download again", "HistoryWidget") + (f" ({n})" if n else ""))
+
     def _clear_filters(self) -> None:
         self.search_edit.clear()
         self.status_filter.setCurrentIndex(0)
@@ -836,6 +905,7 @@ class HistoryWidget(QWidget):
         self._selected_entry_id = entry_id
         for eid, card in self._cards.items():
             card.set_selected(eid == entry_id)
+        self._update_selection_actions()
 
     def _selected_entries(self) -> list[dict]:
         if self._view_mode == self.VIEW_GRID:
@@ -883,6 +953,7 @@ class HistoryWidget(QWidget):
             entry = self._entry_for_item(selected[0])
             if entry:
                 self._set_selected_entry(entry.get("id"))
+        self._update_selection_actions()
 
     # ------------------------------------------------------------------
     # Actions
@@ -1415,6 +1486,7 @@ class HistoryWidget(QWidget):
         items = self.grid.selectedItems()
         if items:
             self._selected_entry_id = items[0].data(Qt.UserRole)
+        self._update_selection_actions()
 
     # ---- storage dashboard and integrity check
     def _show_storage(self) -> None:

@@ -161,6 +161,7 @@ class ChecksController:
         if hasattr(self._w, "level_switch"):
             self._w.level_switch.setValue(level, emit=False)
         self._w._enforce_file_mode_visibility()
+        self._w._sync_package_visibility()
 
     def _on_ui_level_changed(self, level) -> None:
         self._apply_ui_level(level)

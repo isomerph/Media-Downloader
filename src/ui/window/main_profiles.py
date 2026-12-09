@@ -306,8 +306,37 @@ class ProfilesMixin:
             if self._selected_url:
                 self._refresh_card_for_url(self._selected_url)
 
+    def _refresh_download_reason(self) -> None:
+        """A disabled Download button says why, as a tooltip."""
+        if not hasattr(self, "add_all_btn"):
+            return
+        total = len(self.video_tabs)
+        if self._checking_count > 0:
+            reason = tr("Waiting for the links to be checked", "MainWindow")
+        elif total == 0:
+            reason = tr("Add a link to start", "MainWindow")
+        elif not any(t.check_result and t.check_result.get("valid") for t in self.video_tabs.values()):
+            reason = tr("None of the links can be downloaded. Open a link card to see why.", "MainWindow")
+        else:
+            reason = tr("Add the checked links to the queue", "MainWindow")
+        self.add_all_btn.setToolTip(reason)
+        self.add_all_btn.setAccessibleDescription(reason)
+
+    def _sync_package_visibility(self) -> None:
+        """Simple mode hides the package name until it can matter (more than one link)."""
+        edit = getattr(self, "package_edit", None)
+        if edit is None:
+            return
+        simple = self.settings.get("ui_level") == "simple"
+        edit.setVisible(not simple or len(self.video_tabs) > 1 or bool(edit.text().strip()))
+
     def _update_add_all_button(self) -> None:
+        self._update_add_all_state()
+        self._sync_package_visibility()
+
+    def _update_add_all_state(self) -> None:
         self._refresh_format_summary()
+        self._refresh_download_reason()
         total = len(self.video_tabs)
         if self._checking_count > 0:
             done = max(0, total - self._checking_count)
