@@ -29,6 +29,13 @@ if "--native-host" in sys.argv[1:]:
 
     sys.exit(_native_host_main())
 
+if __name__ == "__main__" and "--self-test" in sys.argv[1:2]:
+    # Start-up check for a built package (see ui/selftest.py): offscreen, in memory, no network.
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ui.selftest import run as _self_test
+
+    sys.exit(_self_test())
+
 if "--serve" in sys.argv[1:]:
     # Started by the native host when the app is closed: the headless service (API + queue), no window, no Qt.
     from core.system.integration import serve_main as _serve_main

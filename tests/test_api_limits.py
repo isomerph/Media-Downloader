@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 
+import _testkit  # noqa: F401  (puts src/ on sys.path)
 from core.net import api_limits
 from core.net.api_limits import Limits, RateLimiter, clean_limits
 from core.system.integration import ApiServer, ApiService

@@ -30,6 +30,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Packaged-build self test
+
+- `MediaDownloaderUltra --self-test` (or `mdu-cli --self-test`) checks required packages, the bundled icon and browser
+  extension, settings defaults and tools, builds the main window offscreen and shows every page. It keeps everything
+  in memory and never uses the network. The Windows build runs it as an informational step.
+
 ## API limits
 
 - Each API client (the main token, and each paired phone separately) now has limits per minute on requests, links
