@@ -771,7 +771,7 @@ class MainWindowBatch8Tests(unittest.TestCase):
 
 class MainWindowLinkTests(unittest.TestCase):
     def test_skip_removes_line(self):
-        src = Path(__import__("ui.window.main_fallbacks", fromlist=["x"]).__file__).read_text(encoding="utf-8")
+        src = Path(__import__("ui.window.controllers.fallbacks", fromlist=["x"]).__file__).read_text(encoding="utf-8")
         self.assertIn("if line.strip() not in to_skip", src)
 
 

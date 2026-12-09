@@ -1,6 +1,8 @@
 """Data behind the speed graph and the connection map in the queue's detail panel (no Qt)."""
 import math
 
+from core.downloads.queue_item import QueueItem
+
 SPEED_HISTORY_MAX = 120         # samples kept per download (one a second: the last two minutes)
 SPEED_SAMPLE_SECONDS = 1.0
 MAX_SEGMENTS = 256
@@ -12,7 +14,7 @@ def _number(value) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def push_speed(item: dict, speed, now: float) -> bool:
+def push_speed(item: QueueItem, speed, now: float) -> bool:
     """Add a speed sample (bytes/s) to ``item["speed_history"]`` at most once a second. True when one was added.
 
     Junk (None, NaN, negative, not a number) is stored as 0 rather than dropped, so the graph keeps its time axis."""

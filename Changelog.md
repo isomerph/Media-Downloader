@@ -30,6 +30,18 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Maintainability (P5)
+
+- `core/base.py` lost its subscriptions and site-profile code to `core/subscriptions.py` and `core/site_profiles.py`;
+  `core.base` still exports every name, and paths are still looked up through it, so patches in tests keep working.
+- `ui/pages/torrents.py` is now the page plus `torrent_dialogs.py` and `torrent_widgets.py`; `options_panel.py` is the
+  panel plus `options_values.py` (read accessors) and `options_settings_io.py` (load and save).
+- Queue entries have a type, `QueueItem`, in `core/downloads/queue_item.py`. Adding it showed that `_status_text_override`
+  is a pair and `_last_progress_at` can be `None`; the type now says so.
+- Drop zone, completion and fallbacks moved from window mixins to controllers.
+- One `unique_path` (the post-rules one); the two `normalize_url` functions are documented as different on purpose.
+- The whole code base was formatted with `ruff format` (own commit).
+
 ## Interface: comfort, trust and guardrails (U8-U17)
 
 - Finished-download toast with Open file and Show in folder; quick finishes group into one message.

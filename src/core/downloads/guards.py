@@ -9,8 +9,9 @@ from __future__ import annotations
 import functools
 import os
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 GB = 1024 ** 3
@@ -26,7 +27,8 @@ def _is_tracking(key: str) -> bool:
 
 @functools.lru_cache(maxsize=65536)
 def normalize_url(url: str) -> str:
-    """A form of the address that is the same for links that differ only in tracking noise."""
+    """A form of the address that is the same for links that differ only in tracking noise. Used for duplicate
+    detection; the saved "ignored links" list uses the older, gentler ``core.utils.normalize_url``."""
     url = (url or "").strip()
     if url.lower().startswith("magnet:"):
         v2 = ""
@@ -108,7 +110,7 @@ def space_problem(folder, needed: int | None, reserve: int) -> str:
 
 
 # -- duplicates ------------------------------------------------------------------------------------------------
-def _queue_index(queue_items: dict[str, dict] | None, ignore_id: str = "") -> dict[str, str]:
+def _queue_index(queue_items: Mapping[str, Mapping[str, Any]] | None, ignore_id: str = "") -> dict[str, str]:
     """normalized address -> reason, for the queue items that count (a canceled or failed one does not)."""
     index: dict[str, str] = {}
     for item_id, item in (queue_items or {}).items():
@@ -131,7 +133,7 @@ def _history_reason(entries: Iterable[dict], key: str) -> str:
     return ""
 
 
-def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: dict[str, dict] | None = None,
+def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: Mapping[str, Mapping[str, Any]] | None = None,
                    history: Iterable[dict] | None = None, ignore_id: str = "") -> str:
     """"" for a new download, else why it looks like a repeat: 'In the queue', 'Already downloaded' or
     'A file with this name exists'."""

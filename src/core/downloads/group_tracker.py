@@ -5,14 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from core.downloads.queue_item import QueueItem
+
 # ============================================================================
 # group_tracker - Playlist/group bookkeeping for QueueManager, split out so grouped-download
 # ============================================================================
 
 class GroupTracker:
-    def __init__(self, queue_items: dict[str, dict[str, Any]],
+    def __init__(self, queue_items: dict[str, QueueItem],
                  cancel_item_fn: Callable[[str], None],
-                 remove_item_fn: Callable[[str], dict | None]):
+                 remove_item_fn: Callable[[str], QueueItem | None]):
         self._groups: dict[str, dict[str, Any]] = {}
         self._queue_items = queue_items
         self._cancel_item = cancel_item_fn
@@ -89,7 +91,7 @@ class GroupTracker:
             if item and item["status"] in ("Done", "Failed", "Canceled"):
                 self._remove_item(child_id)
 
-    def remove_group(self, group_id: str) -> list[dict]:
+    def remove_group(self, group_id: str) -> list[QueueItem]:
         group = self._groups.get(group_id)
         if not group:
             return []

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -87,7 +88,7 @@ def _requested_video_format_id(selector: str) -> str | None:
     return video_side
 
 
-def _log_safe(item: dict | None, value: str) -> str:
+def _log_safe(item: Mapping[str, Any] | None, value: str) -> str:
     """Return `value` for public items, "<private>" for private ones.
     For None or an empty dict, returns `value` unchanged (defensive
     call sites where the item may already have been popped)."""

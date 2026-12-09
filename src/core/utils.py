@@ -260,11 +260,6 @@ def find_ffmpeg() -> str | None:
     whatever the system PATH happens to resolve to. Used by the audio
     and video processing pipelines, which should not have to import a
     UI-adjacent module (media_tools) just to locate a binary.
-
-    media_tools.find_ffmpeg has its own copy of this exact logic and
-    predates this helper. Both are correct and both work; the
-    duplication is left in place because consolidating them would be
-    an unrelated change with its own risk surface.
     """
     bundled = find_bundled_ffmpeg()
     if bundled:
@@ -523,16 +518,8 @@ def batch_args_unsafe(args: list[str]) -> bool:
 
 
 def run_post_download_command(command: str, file_path: str, timeout: float = 60.0) -> tuple[bool, str]:
-    """Safe primitive for the (currently unused - see settings key
-    "post_download_command") idea of running a user-supplied command
-    after a download finishes.
-
-    NOTE: nothing in this app currently calls this function - there is
-    no UI to set a post-download command and no queue/worker code path
-    invokes one. It's provided so that if this feature ever does get
-    wired up, there is exactly one, already-safe way to do it, rather
-    than someone reaching for the easy but dangerous
-    `subprocess.run(command, shell=True)` / os.system() later:
+    """The one way the app runs the user's post-download command (``post_download_command``); called from
+    ``core.downloads.completion``. Never use ``shell=True`` or ``os.system`` for this:
 
       - the command string is split with shlex (POSIX-style quoting)
         into an argument list and run with shell=False, so shell
@@ -752,7 +739,10 @@ def normalize_url(url: str) -> str:
     """Strip tracking parameters from a URL's query string.
 
     Parameter order and blank values are preserved. Only keys in
-    _TRACKING_QUERY_KEYS are removed."""
+    _TRACKING_QUERY_KEYS are removed.
+
+    This is the form saved in the "ignored links" list, so its output must not change (a change would silently
+    un-ignore saved links). Duplicate detection uses the stricter ``core.downloads.guards.normalize_url``."""
     try:
         parsed = urlparse(url)
         # parse_qsl preserves order and blank values, unlike parse_qs

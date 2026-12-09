@@ -7,6 +7,9 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Done so far (short)
 
+- Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
+  into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
+  Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
 - Security passes 1–4: folder and path checks, Basic auth only over https, archive pre-checks and caps, proxy for RSS,
   `.torrent` and FTP probing, SSRF check on redirects, DPAPI prototypes and token ACL, short-lived pairing tokens,
   shutdown, thumbnails, `open_db`, and the rest of the review's Phase 2.
@@ -85,16 +88,15 @@ machine, **(decide)** needs a decision first (see the end).
 39. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
 40. SQL-backed history and statistics (measure first, item 8).
 
-## P5. Maintainability (small, behaviour-preserving)
+## P5. Maintainability (what is left)
 
-41. Finish moving window mixins to controllers.
-42. Split `base.py` (persistence, subscriptions, site profiles), `torrents.py`, `options_panel.py`.
-43. Typed models for queue state instead of loose dicts.
-44. Remove duplicate helpers (post-command runners, unique-path helpers, URL normalisers, ffmpeg discovery).
-45. Widen Ruff rules (`I`, `UP`, `S`).
-46. **`ruff format` once, as its own commit,** when no other branches are open (last).
-47. Bots table checks: branch protection (you), mypy count rule, `-W error` on the Windows job, coverage minimum,
-    `requirements-dev.txt` (may be stale now that dependencies live in `pyproject.toml` and `uv.lock`).
+41. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
+    fallbacks). The recipe: a controller class holding `self._w`, and a thin forwarding mixin.
+42. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
+    about 1,200 lines.
+43. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
+44. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
+    values; branch protection is yours.
 
 ## Not planned
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yt_dlp
 
+from core.downloads.queue_item import QueueItem
 from core.utils import sanitize_filename
 
 
@@ -170,7 +171,7 @@ class PartialFiles:
                 errors.append(f"{p}: {e}")
         return deleted, errors
 
-    def _clear_partial_download_files(self, item: dict) -> None:
+    def _clear_partial_download_files(self, item: QueueItem) -> None:
         """Remove this item's leftover partial files from disk.
 
         Called before re-starting an item so a fresh download doesn't

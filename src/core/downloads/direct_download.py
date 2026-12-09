@@ -18,6 +18,7 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from core.processing.post_rules import unique_path  # noqa: F401  (the one implementation; re-exported for callers)
 from core.utils import (
     HOST_LIMITER,
     HostLimiter,
@@ -99,16 +100,6 @@ def filename_from_headers(content_disposition: str, url: str) -> str:
         if fname:
             return safe_filename(fname.replace("%", "%25"))      # already decoded: keep a literal %41
     return safe_filename(urlparse(url).path)
-
-
-def unique_path(path: Path) -> Path:
-    if not path.exists():
-        return path
-    for i in range(1, 10000):
-        cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
-        if not cand.exists():
-            return cand
-    raise DownloadError("Could not find a free file name")
 
 
 def claim_free_file(path: Path) -> Path:

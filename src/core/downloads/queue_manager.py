@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlparse
 
 import yt_dlp
@@ -40,6 +40,7 @@ from core.base import (
 )
 from core.downloads.completion import CompletionPipeline, _log_safe
 from core.downloads.partial_files import PartialFiles
+from core.downloads.queue_item import QueueItem
 from core.downloads.retry_control import RetryControl
 from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
 from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker
@@ -171,7 +172,7 @@ class QueueManager :
         # Shutdown coordination.
         self._inflight_done_cond = threading.Condition()
 
-        self.queue_items: dict[str, dict[str, Any]] = {}
+        self.queue_items: dict[str, QueueItem] = {}
         self.pending_ids: deque[str] = deque()
         self.active_count = 0
         self.active_by_domain: dict[str, int] = {}
@@ -837,7 +838,7 @@ class QueueManager :
             for item in self.queue_items.values()
         )
 
-    def queued_item_for_video_id(self, video_id: str | None) -> dict | None:
+    def queued_item_for_video_id(self, video_id: str | None) -> QueueItem | None:
         if not video_id:
             return None
         return next((
@@ -1292,7 +1293,7 @@ class QueueManager :
         self._inflight_domains[item_id] = item.get("domain", "")
         # A retry/resume shouldn't briefly show the previous attempt's counts.
         for stale in ("downloaded_bytes", "total_bytes", "fragment_index", "fragment_count"):
-            item.pop(stale, None)
+            cast("dict[str, Any]", item).pop(stale, None)
         # Item 8: reset stall tracking for the fresh attempt. Clearing
         # _stall_kill_pending here means a stall-killed item that gets
         # auto-retried starts clean.
@@ -1437,7 +1438,7 @@ class QueueManager :
         item = self.queue_items.get(item_id)
         if item is None:
             return
-        item.update(metrics)
+        cast("dict[str, Any]", item).update(metrics)
 
     def _on_file_ready(self, item_id: str, filename: str) -> None:
         item = self.queue_items.get(item_id)
@@ -1635,7 +1636,7 @@ class QueueManager :
     # Item actions
     # ==================================================================
 
-    def get_item(self, item_id: str) -> dict | None:
+    def get_item(self, item_id: str) -> QueueItem | None:
         return self.queue_items.get(item_id)
 
     def apply_session_options(self, item_id: str, session_options: dict) -> None:
@@ -1889,7 +1890,8 @@ class QueueManager :
             return True
         if item["status"] not in ("Queued", "Paused", "Failed", "Canceled", "Done"):
             return False
-        if item["status"] == "Done" and item.get("file_path") and Path(item["file_path"]).exists():
+        done_path = item.get("file_path")
+        if item["status"] == "Done" and done_path and Path(done_path).exists():
             return False
         self._restart_item_now(item_id)
         return True
@@ -1910,8 +1912,8 @@ class QueueManager :
             "fragment_index", "fragment_count", "connection_count",
             "speed_history", "_speed_last", "segments", "segments_total",
         ):
-            item.pop(key, None)
-        item.update({
+            cast("dict[str, Any]", item).pop(key, None)
+        cast("dict[str, Any]", item).update({
             "status": "Queued", "percentage": 0, "speed": None, "eta": None,
             "average_speed": None, "peak_speed": None, "downloaded_time": 0.0,
             "retry_count": 0,
@@ -1921,7 +1923,7 @@ class QueueManager :
         for stale in ("_scan_done", "_verification_finished", "scan_status", "scan_detail", "scanner",
                       "verification_status", "verification_error", "file_sha256", "format_warning",
                       "actual_format_id", "_stall_kill_pending", "waiting_for"):
-            item.pop(stale, None)
+            cast("dict[str, Any]", item).pop(stale, None)
         item["file_path"] = None
         item["file_size_bytes"] = 0
         self.cancel_events[item_id] = threading.Event()
@@ -1944,13 +1946,13 @@ class QueueManager :
     def delete_orphaned_partials(self, paths: list) -> tuple:
         return self._partials.delete_orphaned_partials(paths)
 
-    def _clear_partial_download_files(self, item: dict) -> None:
+    def _clear_partial_download_files(self, item: QueueItem) -> None:
         self._partials._clear_partial_download_files(item)
 
     def delete_downloaded_file(self, item_id: str) -> bool:
         return self._partials.delete_downloaded_file(item_id)
 
-    def remove_item(self, item_id: str, keep_partials: bool = False) -> dict | None:
+    def remove_item(self, item_id: str, keep_partials: bool = False) -> QueueItem | None:
         """Removes the item and returns a snapshot dict (for undo), or
         None if it didn't exist.
 
@@ -1991,11 +1993,11 @@ class QueueManager :
             # Shallow copy: the caller's undo snapshot shouldn't be
             # mutated by the worker's progress handlers between now and
             # when the row actually disappears.
-            return dict(item)
+            return cast(QueueItem, dict(item))
 
         return self._remove_item_impl(item_id, keep_partials)
 
-    def _remove_item_impl(self, item_id: str, keep_partials: bool = False) -> dict | None:
+    def _remove_item_impl(self, item_id: str, keep_partials: bool = False) -> QueueItem | None:
         """The unconditional removal path. Callers must have already
         decided this item is safe to remove right now (not Downloading,
         or the worker has already stopped and _on_finished/_on_paused
@@ -2344,7 +2346,7 @@ class QueueManager :
     def clear_group_finished(self, group_id: str) -> None:
         self._groups.clear_finished(group_id)
 
-    def remove_group(self, group_id: str) -> list[dict]:
+    def remove_group(self, group_id: str) -> list[QueueItem]:
         return self._groups.remove_group(group_id)
 
     # ==================================================================
@@ -2413,7 +2415,7 @@ class QueueManager :
     def queue_total_eta(self) -> int | None:
         active = [item for item in self.queue_items.values() if item["status"] == "Downloading"]
         queued_count = sum(item["status"] == "Queued" for item in self.queue_items.values())
-        active_etas = [item["eta"] for item in active if isinstance(item.get("eta"), (int, float)) and math.isfinite(item["eta"])]
+        active_etas = [e for e in (item.get("eta") for item in active) if isinstance(e, (int, float)) and math.isfinite(e)]
         active_eta = max(active_etas) if active_etas else None
         if not queued_count:
             return math.ceil(active_eta) if active_eta is not None else None
