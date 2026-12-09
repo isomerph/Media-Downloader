@@ -56,7 +56,7 @@ Media-Downloader/
 │   ├── labeler.yml
 │   └── pull_request_template.md
 ├── assets/             # Icon and fonts
-├── docs/               # API.md, USAGE.md, plans (UPGRADE, FEATURE, UX), BROWSER_EXTENSION.md
+├── docs/               # API.md, USAGE.md, the single ranked plan is ROADMAP.md in the repo root, BROWSER_EXTENSION.md
 ├── extension/          # Browser extension (Chromium)
 ├── packaging/          # PyInstaller spec and Inno Setup script
 ├── src/

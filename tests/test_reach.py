@@ -400,6 +400,25 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(controller.server.host, "127.0.0.1")
 
 
+class LanAddressPolicyTests(unittest.TestCase):
+    def test_lan_means_private_loopback_link_local_and_shared_space(self):
+        from core.system.integration import _lan_ip
+
+        for host in (
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.3.4",
+            "127.0.0.1",
+            "169.254.1.1",
+            "fd00::1",
+            "100.64.0.1",
+            "100.127.255.254",
+        ):
+            self.assertTrue(_lan_ip(host), host)
+        for host in ("8.8.8.8", "100.63.255.255", "100.128.0.0", "example.com", "2001:4860:4860::8888", ""):
+            self.assertFalse(_lan_ip(host), host)
+
+
 if __name__ == "__main__":
     unittest.main()
 

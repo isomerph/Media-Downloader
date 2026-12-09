@@ -20,82 +20,107 @@ machine, **(decide)** needs a decision first (see the end).
   accessibility checks, finish toasts, pseudo-locale, error fixes, shortcuts editor, history paging, phone web console,
   screenshot baselines, help topics. Details in `Changelog.md` and `docs/ACCESSIBILITY.md`.
 
-## P0. Release and trust (do first)
+## Status model
 
-1. **Merge PR #18 and tag `v0.1.1`** (you). Later work stacks on it.
-2. **Check CI on macOS and Windows** for the newest commits; fix anything red.
-3. **Explain the `test_audit_fixes` crash.** One intermittent segfault, not reproduced. A flaky gate hides real failures.
-4. **Signed update manifests and release signing** (you). Ed25519 signature over a release manifest, public key in the
-   app, offline signing key, release workflow. Today the checksum comes from the same release as the file.
-5. **Windows pass** (win): Mica/acrylic, title bar, 125–200% DPI, token file ACL, behaviour of everything verified only
-   on Linux so far.
-6. **Security leftovers:**
-   - SSRF check at connect time (DNS-rebinding pinning) for the grabber and yt-dlp, and the initial host.
-   - TLS for LAN pairing (the dialog already warns the link is not encrypted).
-   - API request rate limiting.
-   - RAR password still passed with `-p` (7-Zip is fixed).
-   - Wrong-password retries.
-   - OS keyring for saved logins on macOS/Linux (decide how migration and export work).
+Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
+(you, agent, or a platform test needed), **acceptance** (what makes it finished) and **evidence** (the test, CI run or
+check that shows it). "Implemented" is not "verified": only a CI run or a manual check on the real platform counts.
 
-## P1. Prove what is already built
+## P0. Release and platform reliability (do first)
 
-7. **Accessibility testing** (win): NVDA and Narrator, 200% text, Windows high contrast, a focus-order walk, dedicated
-   tests for status glyphs and reduced motion. Also: Settings needs a horizontal scroll at 700 px.
-8. **Performance measurements:** queue of 2,000 items, history of 50,000 rows; then card virtualisation or update
-   throttling only if the numbers say so.
-9. **Docker image built and tested in CI**, plus systemd and service docs. Dockerfile and compose exist but the image
-   has never been built.
-10. **Web console on a real phone** at 360 px.
-11. **Screenshot gate:** decide whether it blocks (E4); baselines are Linux-font specific.
+| # | Item | Status | Owner | Acceptance | Evidence / note |
+|---|------|--------|-------|-----------|-----------------|
+| 1 | Merge PR #18, tag `v0.1.1` | in progress | you | PR merged, tag pushed, release workflow green | PR #18 is open; `main` has no merge yet |
+| 2 | Windows, macOS and Linux CI green on the head commit | in progress | agent | the Windows skip gate passes without lowering it | Windows failed at 194299 because two new fake-extractor tests skip on Windows (6 skips, 4 allowed). Allowed count is now 6 with the reason written in the workflow; confirm on the next run |
+| 3 | `test_audit_fixes` intermittent crash explained | planned | agent | 50 repeated runs without a crash, or a found cause | one unreproduced segfault |
+| 4 | Signed update manifests and release provenance | planned | you (key) + agent | manifest of file hashes signed with Ed25519; app verifies before install; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | today the checksum ships next to the file it checks |
+| 5 | Python support matrix | planned | agent | 3.11–3.13 (or the range we choose) install, test and package on all three systems; lockfile has conditional dependencies | the project is 3.13 only today; decide the range first |
+| 6 | Packaged-app smoke test in CI | planned | agent | build, run `--help` and diagnostics, start the GUI offscreen, find bundled tools and resources, first-run config, update path, clean shutdown | earlier PyInstaller failures passed all unit tests |
+| 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
+| 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
+
+Security leftovers under #8: connect-time SSRF pinning (DNS rebinding) for the grabber, yt-dlp and the initial host;
+RAR password (`unrar` still takes `-p`); wrong-password retries; OS keyring for saved logins (decide migration and
+export first).
+
+## P1. Prove what is built, and harden the API
+
+| # | Item | Status | Owner | Acceptance | Evidence / note |
+|---|------|--------|-------|-----------|-----------------|
+| 9 | Docker image built and smoke-tested in CI | planned | agent | CI builds the image, starts it, and checks the health endpoint over HTTP and HTTPS; systemd docs | Dockerfile has a TLS-aware health check but the image has never been built |
+| 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
+| 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
+| 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
+| 13 | Screenshot check: implemented (informational); decide whether it blocks | implemented | you (decide E4) | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
+| 14 | API hardening as one task | planned | agent | per-token requests per minute, URLs per minute and maximum API-queued items; limits on diagnostics, torrent creation and link probing; configurable, safer default for LAN pairing; tests for requests in flight at shutdown, requests waiting on the GUI thread, a client holding a connection open; drain time per server (GUI and headless) | batches of 200 URLs can be repeated without limit |
+| 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
+| 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
+| 17 | Threat model document | planned | agent | one page: desktop user trusted; local API clients, paired LAN devices, downloaded files, site metadata and the external tools (yt-dlp, FFmpeg, 7-Zip, libtorrent) are separate trust levels | |
+| 18 | Folder and file collision tests for the API | planned | agent | tests for existing executables, hidden config files, symlinks and junctions, Windows reserved names, read-only and locked files; overwrite behaviour written down | arbitrary absolute folders are allowed on purpose |
+| 19 | Durability: crash during save or restore, disk full, corrupt queue state, upgrade from an old format, interrupted update or cleanup | planned | agent | a test for each; the queue and history never disappear silently | restore keeps the old state on a failed save |
+| 20 | Settings backup and restore (no tokens, cookies or logins by default) | planned | agent | export and import settings, profiles, subscriptions, site rules and queue setup | |
 
 ## P2. UX gaps (user-visible polish)
 
-12. Undo for cancel (a cancelled item stays in the list).
-13. "Reset this group" in Settings (needs controls that write on change, not on close).
-14. Download page: "try as file download" fix for failed links; torrent links without their own button.
-15. Inline warnings instead of a chain of dialogs before queuing.
-16. Quick download on a link card; group-level controls in the queue; "Process / Edit" from History; non-modal
+21. Undo for cancel (a cancelled item stays in the list).
+22. "Reset this group" in Settings (needs controls that write on change, not on close).
+23. Download page: "try as file download" fix for failed links; torrent links without their own button.
+24. Inline warnings instead of a chain of dialogs before queuing.
+25. Quick download on a link card; group-level controls in the queue; "Process / Edit" from History; non-modal
     processing dialogs. (Check which already exist before starting.)
-17. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye.
-18. "?" help on every advanced-only control.
-19. i18n groundwork: sentences built from joined pieces, locale-aware dates, sizes and numbers, RTL review.
-20. UI gallery page in the screenshot set.
+26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye.
+27. "?" help on every advanced-only control.
+28. i18n groundwork: sentences built from joined pieces, locale-aware dates, sizes and numbers, RTL review.
+29. UI gallery page in the screenshot set.
+30. Shortcut editor: allow swapping two shortcuts (hold a conflict while editing, check everything on Save).
+31. Help links: point to the docs of the running version (or bundle the help text), not the `main` branch.
 
 ## P3. Features, by value for effort
 
-21. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
+32. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
     capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
-22. **Web console:** history, torrent details, settings; live updates over SSE.
-23. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
-24. **Per-download cookies and "refresh link"** for expired URLs.
-25. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-26. **SHA-1/MD5** for Metalink and Digest logins.
-27. **Per-download report:** why a link or file was blocked or flagged.
-28. **Aggregate queue speed graph.**
-29. **Per-device pairing management** and API rate/queue limits.
-30. **Unified RSS feeds** for video and torrents.
-31. **Background media-processing queue.**
-32. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
-33. **Batch with different logins** (pre-flight check).
-34. **SFTP** (decide D1).
-35. **Reproducible benchmarks.**
+33. **Web console:** history, torrent details, settings; live updates over SSE.
+34. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
+35. **Per-download cookies and "refresh link"** for expired URLs.
+36. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
+37. **SHA-1/MD5** for Metalink and Digest logins.
+38. **Per-download report:** why a link or file was blocked or flagged.
+39. **Aggregate queue speed graph.**
+40. **Per-device pairing management** and API rate/queue limits.
+41. **Unified RSS feeds** for video and torrents.
+42. **Background media-processing queue.**
+43. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
+44. **Batch with different logins** (pre-flight check).
+45. **SFTP** (decide D1).
+46. **Reproducible benchmarks.**
+47. **Download categories and smart destinations** (media, archives, documents, installers into folders).
+48. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
+49. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
+    limits, speed, schedule and destination saved together).
+50. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
+    this and the per-download report above can share one view with the integrity details.
+51. **Queue import and export** between machines, without secrets; portable-mode migration.
+52. **Read-only API mode** (monitor without permission to add, pause or remove).
+53. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
+    source, type, status and destination; global search across queue and history; duplicate detection by file hash;
+    automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.
 
 ## P4. Large or decision-gated
 
-36. Recursive and script-rendered site grabbing (decide D2).
-37. Plugin interface (decide D3).
-38. Cloud destinations.
-39. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
-40. SQL-backed history and statistics (measure first, item 8).
+54. Recursive and script-rendered site grabbing (decide D2).
+55. Plugin interface (decide D3).
+56. Cloud destinations.
+57. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
+58. SQL-backed history and statistics (measure first, item 11).
 
 ## P5. Maintainability (what is left)
 
-41. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
+59. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
     fallbacks). The recipe: a controller class holding `self._w`, and a thin forwarding mixin.
-42. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
+60. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
     about 1,200 lines.
-43. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
-44. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
+61. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
+62. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
     values; branch protection is yours.
 
 ## Not planned

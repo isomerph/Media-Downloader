@@ -134,15 +134,27 @@ def public_item(item_id: str, item: dict) -> dict[str, Any]:
     return out
 
 
-def _private_ip(host: str) -> bool:
-    """True for a private-network IP address typed as the host. An address cannot be used for DNS rebinding (that
-    needs a name), so with LAN access on, whatever address the PC has now is fine - even one it got after start."""
+_SHARED_ADDRESS_SPACE = None
+
+
+def _lan_ip(host: str) -> bool:
+    """True for an address that can only be reached from the local network: private (RFC 1918, IPv6 unique-local),
+    loopback, link-local, or the shared address space 100.64.0.0/10 (carrier-grade NAT, which Tailscale and some
+    ISPs use). An address cannot be used for DNS rebinding (that needs a name), so with LAN access on, whatever
+    address the PC has now is fine - even one it got after start."""
     import ipaddress
 
+    global _SHARED_ADDRESS_SPACE
+    if _SHARED_ADDRESS_SPACE is None:
+        _SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
     try:
-        return ipaddress.ip_address(host).is_private
+        ip = ipaddress.ip_address(host)
     except ValueError:
         return False
+    return ip.is_private or (ip.version == 4 and ip in _SHARED_ADDRESS_SPACE)
+
+
+_private_ip = _lan_ip  # the old name
 
 
 def _host_only(value: str) -> str:
@@ -353,7 +365,7 @@ class ApiService:
             host not in LOOPBACK_HOSTS
             and host not in self.allowed_hosts
             and "*" not in self.allowed_hosts
-            and not ("@lan" in self.allowed_hosts and _private_ip(host))
+            and not ("@lan" in self.allowed_hosts and _lan_ip(host))
         ):
             raise ApiError(403, "Host not allowed")
         origin = headers.get("origin")
