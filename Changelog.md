@@ -35,6 +35,8 @@ loosely: practical releases use date-based versions in the pattern
 - **Fix:** `python src/core/system/integration.py serve` (what the Docker image runs) failed at start-up in 0.1.1 with
   `No module named 'core'`. A test now starts the file as a script.
 - The API status call reported version `0`; it now reports the real version.
+- **Fix:** the Docker image lacked the `cryptography` package, so `MDU_TLS_SELF_SIGNED=1` could not start. It is now
+  installed.
 - New CI job `Docker image`: builds the image, starts it over HTTP and HTTPS, and checks health, authentication, the
   version, the unprivileged user, writable volumes, ffmpeg and 7-Zip, the Docker health check and a clean stop.
 
