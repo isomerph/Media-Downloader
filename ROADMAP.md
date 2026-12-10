@@ -123,8 +123,8 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 ## P5. Maintainability (what is left)
 
-57. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
-    fallbacks). The recipe: a controller class holding `self._w`, and a thin forwarding mixin.
+57. Window mixins are controllers now (20 of 20 moved). What stays in the mixins on purpose: methods that call
+    `super()` (Qt event overrides such as `paintEvent`, `closeEvent`, drag events), `__init__`, and static methods.
 58. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
     about 1,200 lines.
 59. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).

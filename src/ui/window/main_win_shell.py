@@ -1,17 +1,12 @@
-"""ShellMixin: part of DownloaderWindow (see main.py).
+"""One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all.
 
-Split out of main.py so no single file holds the whole window."""
+The code is in ui.window.controllers.shell; this mixin forwards to it."""
 
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
     QIcon,
-    QKeySequence,
     QPainter,
     QPixmap,
-    QShortcut,
-)
-from PySide6.QtWidgets import (
-    QApplication,
 )
 
 from core.base import (
@@ -22,7 +17,6 @@ from core.base import (
     load_settings,
     load_subscriptions,
     load_url_rules,
-    logger,
     tr,
 )
 from core.downloads.queue_manager import QueueManager
@@ -30,14 +24,11 @@ from ui.pages.panels import OptionsPanel, VideoTabWidget
 from ui.queue_view.lists import LinkCard
 from ui.system.tools import AppearanceManager
 from ui.toolkit import kit as ui_kit
-from ui.toolkit.kit import _extract_urls_from_mime
-from ui.window.main_parts import _NAV_ITEMS
-from ui.window.main_support import DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, _find_app_icon_path
+from ui.window.controllers.shell import ShellController
+from ui.window.main_support import MIN_WINDOW_SIZE, _find_app_icon_path
 
 
 class ShellMixin:
-    """One slice of DownloaderWindow's methods; DownloaderWindow inherits them all."""
-
     def paintEvent(self, event) -> None:  # noqa: N802
         """With a window material the window is translucent and its children are transparent, so nothing
         cleared the pixels of whatever was drawn before (doubled menu text, old pages showing through).
@@ -362,123 +353,6 @@ class ShellMixin:
         if self._previous_crash_timestamp is not None:
             QTimer.singleShot(400, self._show_crash_recovery_report)
 
-    # ------------------------------------------------------------------
-    # Keyboard paths (Phase 7)
-    # ------------------------------------------------------------------
-
-    def _install_shortcuts(self) -> None:
-        """Window-level shortcuts for the app's primary actions, so a
-        user can reach everything without a mouse. Registered on the
-        window (not on the menus) so they work regardless of which
-        child widget has focus."""
-        self._shortcut_objects: list[QShortcut] = []
-        self._bind_shortcuts()
-        QShortcut(QKeySequence("Escape"), self, self._escape_current_page)
-
-    def _shortcut_handlers(self) -> dict:
-        handlers = {
-            "url.focus": self._focus_url_box,
-            "download.focus": self._focus_download_button,
-            "filter.focus": self._focus_page_filter,
-            "palette": self._open_command_palette,
-            "dropzone": self._toggle_drop_zone,
-            "shortcuts": self._edit_shortcuts,
-            "deps.check": self._manual_dependency_check,
-        }
-        for name, _icon, _label in _NAV_ITEMS:
-            handlers[f"go.{name}"] = lambda n=name: self._show_page(n)
-        return handlers
-
-    def _bind_shortcuts(self) -> None:
-        """(Re)create the window shortcuts from the defaults plus the person's changes."""
-        from core import shortcuts
-
-        for old in getattr(self, "_shortcut_objects", []):
-            old.setEnabled(False)
-            old.setParent(None)
-            old.deleteLater()
-        self._shortcut_objects = []
-        bindings = shortcuts.effective(self.settings.get("shortcuts"))
-        for action, handler in self._shortcut_handlers().items():
-            key = bindings.get(action)
-            if key:
-                self._shortcut_objects.append(QShortcut(QKeySequence(key), self, handler))
-
-    def _edit_shortcuts(self) -> None:
-        from ui.dialogs.shortcuts_dialog import edit_shortcuts
-
-        changes = edit_shortcuts(self, self.settings.get("shortcuts"))
-        if changes is None:
-            return
-        self.settings["shortcuts"] = changes
-        self._bind_shortcuts()
-
-    def _focus_url_box(self) -> None:
-        self._show_page("download")
-        self.url_text.setFocus()
-
-    def _focus_download_button(self) -> None:
-        self._show_page("download")
-        if self.add_all_btn.isEnabled():
-            self.add_all_btn.setFocus()
-
-    def _focus_page_filter(self) -> None:
-        current = self.pages.currentIndex()
-        if current == self._nav_rows["queue"]:
-            self.queue_widget.filter_edit.setFocus()
-            self.queue_widget.filter_edit.selectAll()
-        elif current == self._nav_rows["history"]:
-            self.history_widget.search_edit.setFocus()
-            self.history_widget.search_edit.selectAll()
-
-    def _escape_current_page(self) -> None:
-        """Progressive 'back out': each press undoes one level of the
-        current page's state (filter -> selection -> nothing)."""
-        current = self.pages.currentIndex()
-        if current == self._nav_rows["queue"]:
-            if self.queue_widget.filter_edit.text():
-                self.queue_widget.filter_edit.clear()
-                return
-        if current == self._nav_rows["history"]:
-            if self.history_widget.search_edit.text():
-                self.history_widget.search_edit.clear()
-                return
-        if current == self._nav_rows["download"]:
-            if self._selected_url is not None:
-                self._selected_url = None
-                self._on_selection_changed()
-                return
-
-    # ------------------------------------------------------------------
-    # Window memory and drop-anywhere
-    # ------------------------------------------------------------------
-
-    def _current_page_name(self) -> str:
-        row = self.nav_list.currentRow() if hasattr(self, "nav_list") else -1
-        for name, index in getattr(self, "_nav_rows", {}).items():
-            if index == row:
-                return name
-        return "download"
-
-    def _restore_window_state(self) -> None:
-        """Re-apply the saved size/position and last page. Qt's
-        restoreGeometry moves a window that was on a now-missing monitor
-        back onto a visible screen; anything malformed is ignored."""
-        try:
-            text = self.settings.get("window_geometry") or ""
-            if text:
-                data = QByteArray.fromBase64(text.encode("ascii"))
-                if self.restoreGeometry(data):
-                    self.resize(
-                        max(self.width(), MIN_WINDOW_SIZE[0]),
-                        max(self.height(), MIN_WINDOW_SIZE[1]),
-                    )
-            page = self.settings.get("last_page")
-            if page in self._nav_rows:
-                self._show_page(page)
-        except Exception as error:  # noqa: BLE001
-            logger.warning(f"Could not restore window state: {error}")
-
     def dragEnterEvent(self, event) -> None:
         mime = event.mimeData()
         if mime.hasUrls() or mime.hasText():
@@ -498,53 +372,51 @@ class ShellMixin:
         self.statusBar().clearMessage()
         super().dragLeaveEvent(event)
 
-    def dropEvent(self, event) -> None:
-        """Links, text or .txt files dropped anywhere on the window go
-        into the URL box and the Download page opens."""
-        self.statusBar().clearMessage()
-        urls = _extract_urls_from_mime(event.mimeData())
-        if not urls:
-            self._toast(tr("No links found in what you dropped.", "MainWindow"), "warning")
-            event.acceptProposedAction()
-            return
-        event.acceptProposedAction()
-        added = self.url_text.add_urls(urls)
-        self._show_page("download")
-        if added:
-            self._toast(tr("Added {n} link(s).", "MainWindow").format(n=added))
-        else:
-            self._toast(tr("Those links are already in the box.", "MainWindow"))
+    @property
+    def _shell(self):
+        ctrl = self.__dict__.get("__shell_ctrl")
+        if ctrl is None:
+            ctrl = self.__dict__["__shell_ctrl"] = ShellController(self)
+        return ctrl
 
-    # ------------------------------------------------------------------
-    # Window sizing
-    # ------------------------------------------------------------------
+    def _install_shortcuts(self):
+        return self._shell._install_shortcuts()
 
-    def _initial_window_size(self) -> tuple:
-        """Largest sensible default that still fits the current screen."""
-        screen = QApplication.primaryScreen()
-        if screen is None:
-            return DEFAULT_WINDOW_SIZE
-        available = screen.availableGeometry()
-        width = min(DEFAULT_WINDOW_SIZE[0], int(available.width() * 0.9))
-        height = min(DEFAULT_WINDOW_SIZE[1], int(available.height() * 0.9))
-        return max(width, MIN_WINDOW_SIZE[0]), max(height, MIN_WINDOW_SIZE[1])
+    def _shortcut_handlers(self):
+        return self._shell._shortcut_handlers()
 
-    def _publish_default_proxy(self, *_args) -> None:
-        """Let RSS polling and .torrent fetching use the proxy typed in the options panel."""
-        from core.net.netpolicy import set_default_proxy
+    def _bind_shortcuts(self):
+        return self._shell._bind_shortcuts()
 
-        set_default_proxy(self.options_panel.proxy())
+    def _edit_shortcuts(self):
+        return self._shell._edit_shortcuts()
 
-    def _sync_proxy_pool(self, *_args) -> None:
-        """Build the proxy pool from the proxy box: two or more usable proxies make a pool, otherwise none."""
-        from core.net.proxy_pool import ProxyPool
+    def _focus_url_box(self):
+        return self._shell._focus_url_box()
 
-        try:
-            proxies = self.options_panel.proxy_list()
-        except Exception:  # noqa: BLE001 - never let a typo in the box break the window
-            proxies = []
-        current = self._core_queue_manager.proxy_pool
-        if len(proxies) < 2:
-            self._core_queue_manager.proxy_pool = None
-        elif current is None or current.proxies != proxies:  # keep the failure memory while the list is unchanged
-            self._core_queue_manager.proxy_pool = ProxyPool(proxies)
+    def _focus_download_button(self):
+        return self._shell._focus_download_button()
+
+    def _focus_page_filter(self):
+        return self._shell._focus_page_filter()
+
+    def _escape_current_page(self):
+        return self._shell._escape_current_page()
+
+    def _current_page_name(self):
+        return self._shell._current_page_name()
+
+    def _restore_window_state(self):
+        return self._shell._restore_window_state()
+
+    def dropEvent(self, event):
+        return self._shell.dropEvent(event)
+
+    def _initial_window_size(self):
+        return self._shell._initial_window_size()
+
+    def _publish_default_proxy(self, *_args):
+        return self._shell._publish_default_proxy(*_args)
+
+    def _sync_proxy_pool(self, *_args):
+        return self._shell._sync_proxy_pool(*_args)

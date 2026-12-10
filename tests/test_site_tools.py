@@ -387,7 +387,7 @@ class WindowEntryTests(unittest.TestCase):
             patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),
             patch("ui.window.controllers.update.run_in_background", lambda *a, **k: None),
             patch("ui.window.controllers.services.run_in_background", lambda *a, **k: None),
-            patch("ui.window.main_tabs.run_in_background", lambda *a, **k: None),
+            patch("ui.window.controllers.tabs.run_in_background", lambda *a, **k: None),
         ]
         for p in cls.patchers:
             p.start()

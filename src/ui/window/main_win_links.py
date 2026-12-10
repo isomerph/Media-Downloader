@@ -1,760 +1,107 @@
-"""LinksMixin: part of DownloaderWindow (see main.py).
+"""One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all.
 
-Split out of main.py so no single file holds the whole window."""
+The code is in ui.window.controllers.links; this mixin forwards to it."""
 
-import datetime
-import os
-import time
-from pathlib import Path
-
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (
-    QApplication,
-    QFileDialog,
-    QFrame,
-    QGroupBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QScrollArea,
-    QVBoxLayout,
-    QWidget,
-)
-
-from core.base import (
-    check_subscription,
-    is_due,
-    logger,
-    merge_user_edits,
-    save_subscriptions,
-    tr,
-)
-from ui.queue_view.lists import _confirm_plain
-from ui.system.tools import run_in_background
-from ui.toolkit import kit as icons
-from ui.toolkit import kit as ui_kit
-from ui.window.main_support import _muted
-from ui.window.settings_nav import SettingsCategories
-
-
-class ToolCard(QGroupBox):
-    """A whole-card button: click, Enter or Space opens the tool; Tab reaches it and shows a focus ring."""
-
-    CARD_WIDTH = 270
-    CARD_HEIGHT = 120
-
-    def __init__(self, on_click, parent=None):
-        super().__init__(parent)
-        self._on_click = on_click
-        self.setFixedSize(self.CARD_WIDTH, self.CARD_HEIGHT)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def activate(self) -> None:
-        self._on_click()
-
-    def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.activate()
-        super().mouseReleaseEvent(event)
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            self.activate()
-        else:
-            super().keyPressEvent(event)
+from ui.window.controllers.links import LinksController, ToolCard  # noqa: F401  (ToolCard is imported from here)
 
 
 class LinksMixin:
-    """One slice of DownloaderWindow's methods; DownloaderWindow inherits them all."""
+    @property
+    def _links(self):
+        ctrl = self.__dict__.get("__links_ctrl")
+        if ctrl is None:
+            ctrl = self.__dict__["__links_ctrl"] = LinksController(self)
+        return ctrl
 
-    def _build_tools_page(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.NoFrame)
+    def _build_tools_page(self):
+        return self._links._build_tools_page()
 
-        page = QWidget()
-        scroll.setWidget(page)
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(16)
+    def _build_tool_section(self, title, items):
+        return self._links._build_tool_section(title, items)
 
-        layout.addWidget(self._page_header(tr("Tools", "MainWindow")))
-        layout.addWidget(
-            _muted(
-                tr(
-                    "Utilities for diagnosing problems and managing authentication - not "
-                    "things you need for a normal download.",
-                    "MainWindow",
-                )
-            )
-        )
+    def _build_tool_card(self, icon_name, title, description, on_click):
+        return self._links._build_tool_card(icon_name, title, description, on_click)
 
-        # Phase 5: grouped into three sections so a first-time user can
-        # see at a glance what belongs to what, instead of eight equal
-        # cards in two ambiguous rows.
-        layout.addWidget(
-            self._build_tool_section(
-                tr("Diagnostics", "MainWindow"),
-                [
-                    (
-                        "stethoscope",
-                        tr("Diagnostics Center", "MainWindow"),
-                        tr("Test network access, proxy, cookies, and download dependencies.", "MainWindow"),
-                        self._manual_dependency_check,
-                    ),
-                    (
-                        "chart-column",
-                        tr("Statistics", "MainWindow"),
-                        tr("Download counts, totals, and recent activity.", "MainWindow"),
-                        self._show_stats,
-                    ),
-                    (
-                        "globe",
-                        tr("Supported Sites", "MainWindow"),
-                        tr(
-                            "Browse every site yt-dlp can download from, searchable by name, hostname, or description.",
-                            "MainWindow",
-                        ),
-                        self._open_supported_sites,
-                    ),
-                ],
-            )
-        )
+    def _open_cookie_profiles_dialog(self):
+        return self._links._open_cookie_profiles_dialog()
 
-        auth_items = [
-            (
-                "cookie",
-                tr("Cookie Profiles", "MainWindow"),
-                tr("Manage saved cookie profiles for sites that need a login.", "MainWindow"),
-                self._open_cookie_profiles_dialog,
-            ),
-        ]
-        from ui.dialogs.dialogs import webengine_available
+    def _open_url_in_browser(self, url):
+        return self._links._open_url_in_browser(url)
 
-        if webengine_available():
-            auth_items.append(
-                (
-                    "key-round",
-                    tr("Log In & Save Cookies", "MainWindow"),
-                    tr("Log into a site inside the app and save the session as a cookie profile.", "MainWindow"),
-                    self._open_login_browser,
-                ),
-            )
-        layout.addWidget(self._build_tool_section(tr("Authentication", "MainWindow"), auth_items))
+    def _on_card_fix(self, url, action_id):
+        return self._links._on_card_fix(url, action_id)
 
-        layout.addWidget(
-            self._build_tool_section(
-                tr("Media", "MainWindow"),
-                [
-                    (
-                        "scan-search",
-                        tr("Media Inspector", "MainWindow"),
-                        tr(
-                            "Explore media streams, metadata, chapters, color details, and export a report.",
-                            "MainWindow",
-                        ),
-                        self._open_media_inspector,
-                    ),
-                    (
-                        "tags",
-                        tr("Metadata Editor", "MainWindow"),
-                        tr(
-                            "Edit and preview tags, batch-edit safe copies, and reuse metadata templates.", "MainWindow"
-                        ),
-                        self._open_metadata_editor,
-                    ),
-                    (
-                        "file-json",
-                        tr("FFprobe", "MainWindow"),
-                        tr("View complete technical probe output as JSON.", "MainWindow"),
-                        self._open_ffprobe,
-                    ),
-                    (
-                        "files",
-                        tr("Duplicate File Finder", "MainWindow"),
-                        tr(
-                            "Find repeated filenames and byte-identical files by SHA-256; nothing is deleted.",
-                            "MainWindow",
-                        ),
-                        self._open_duplicate_file_finder,
-                    ),
-                    # Item 12: orphaned-partial sweep.
-                    (
-                        "trash-2",
-                        tr("Clean Up Partial Files", "MainWindow"),
-                        tr(
-                            "Find and delete .part/.ytdl/.aria2 files not owned by any current queue item.",
-                            "MainWindow",
-                        ),
-                        self._cleanup_orphaned_partials,
-                    ),
-                    # P1 (items 23-30): audio post-processing.
-                    (
-                        "sliders-horizontal",
-                        tr("Audio Processing", "MainWindow"),
-                        tr(
-                            "Apply channel, sample-rate, volume, fades, silence "
-                            "trim, loudness normalisation, and ReplayGain tags "
-                            "to audio files.",
-                            "MainWindow",
-                        ),
-                        self._open_audio_processing,
-                    ),
-                    # P2 (items 32-41): video post-processing.
-                    (
-                        "film",
-                        tr("Video Processing", "MainWindow"),
-                        tr(
-                            "Resize, re-encode, crop, rotate, deinterlace, "
-                            "tone-map HDR, split by time/size, or interpolate "
-                            "frame rate on video files.",
-                            "MainWindow",
-                        ),
-                        self._open_video_processing,
-                    ),
-                ],
-            )
-        )
+    def _on_fix_action(self, action_id, item_id):
+        return self._links._on_fix_action(action_id, item_id)
 
-        layout.addStretch(1)
-        self._refresh_tool_card_icons()
-        return scroll
+    def _open_login_browser(self):
+        return self._links._open_login_browser()
 
-    def _build_tool_section(self, title: str, items: list) -> QWidget:
-        """A titled section containing one or more tool cards.
+    def _open_media_inspector(self):
+        return self._links._open_media_inspector()
 
-        Phase 5: cards used to be laid out as one flat grid with no
-        grouping - reading order was inferred, and Diagnostics /
-        Authentication / Media were mixed together. A section header
-        makes the grouping explicit and is what the plan calls for."""
-        section = QFrame()
-        section.setProperty("toolSection", True)
-        section.setFrameShape(QFrame.NoFrame)
-        section_layout = QVBoxLayout(section)
-        section_layout.setContentsMargins(0, 0, 0, 0)
-        section_layout.setSpacing(10)
+    def _open_metadata_editor(self):
+        return self._links._open_metadata_editor()
 
-        header = QLabel(title)
-        header.setProperty("role", "title")
-        section_layout.addWidget(header)
+    def _open_ffprobe(self):
+        return self._links._open_ffprobe()
 
-        cards_row = ui_kit.FlowLayout(
-            h_spacing=12, v_spacing=12
-        )  # wraps, so a long row never forces a horizontal scrollbar
-        for icon_name, translated_title, translated_description, callback in items:
-            cards_row.addWidget(
-                self._build_tool_card(
-                    icon_name,
-                    translated_title,
-                    translated_description,
-                    callback,
-                )
-            )
-        section_layout.addLayout(cards_row)
-        return section
+    def _open_duplicate_file_finder(self):
+        return self._links._open_duplicate_file_finder()
 
-    def _build_tool_card(self, icon_name: str, title: str, description: str, on_click) -> QGroupBox:
-        box = ToolCard(on_click)
-        box.setObjectName("toolCard")  # no title, so no title gap above the content
-        box.setAccessibleName(title)
-        box.setAccessibleDescription(description)
-        box.setToolTip(description)
-        box.setStyleSheet(f"#toolCard:focus {{ border: 2px solid {ui_kit.palette()['accent']}; border-radius: 10px; }}")
-        v = QVBoxLayout(box)
+    def _open_audio_processing(self):
+        return self._links._open_audio_processing()
 
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(8)
-        icon_label = QLabel()
-        icon_label.setFixedSize(24, 24)
-        icon_label.setAlignment(Qt.AlignCenter)
-        icon_label.setPixmap(icons.pixmap(icon_name, ui_kit.palette()["accent"], 22, 2))
-        icon_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        header.addWidget(icon_label, 0, Qt.AlignVCenter)
-        title_label = QLabel(title)
-        title_label.setProperty("role", "title")
-        title_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        header.addWidget(title_label, 1)
-        v.addLayout(header)
+    def _open_video_processing(self):
+        return self._links._open_video_processing()
 
-        desc = _muted(description)
-        desc.setAttribute(Qt.WA_TransparentForMouseEvents)
-        v.addWidget(desc)
-        v.addStretch(1)
+    def _export_diagnostic_bundle(self):
+        return self._links._export_diagnostic_bundle()
 
-        self._tool_card_icons.append((icon_label, icon_name))
-        return box
+    def _cleanup_orphaned_partials(self):
+        return self._links._cleanup_orphaned_partials()
 
-    def _open_cookie_profiles_dialog(self) -> None:
-        from ui.dialogs.dialogs import CookieProfilesDialog
+    def _build_settings_page(self):
+        return self._links._build_settings_page()
 
-        CookieProfilesDialog(parent=self).exec()
+    def _refresh_settings_marks(self):
+        return self._links._refresh_settings_marks()
 
-    def _open_url_in_browser(self, url: str) -> None:
-        """Open `url` in the OS default browser.
+    def _settings_tab_texts(self):
+        return self._links._settings_tab_texts()
 
-        Used by the DRM banner's action: yt-dlp can't decrypt DRM-
-        protected content, but a browser can at least render the page
-        so the user can search for an alternative source or verify
-        what's actually on offer. Best-effort - any exception from
-        `webbrowser.open` (no default handler configured, sandboxed
-        environment, etc.) is swallowed so the user isn't blocked by
-        a secondary failure while trying to work around the first.
-        """
-        import webbrowser
+    def _settings_search_matches(self, query):
+        return self._links._settings_search_matches(query)
 
-        if not str(url or "").lower().startswith(("http://", "https://")):
-            return  # never hand file:, javascript: or custom schemes to the system
-        try:
-            webbrowser.open(url)
-        except Exception:  # noqa: BLE001
-            pass
+    def _on_settings_search(self, text):
+        return self._links._on_settings_search(text)
 
-    def _on_card_fix(self, url: str, action_id: str) -> None:
-        """One-click fix chosen on a link card whose check failed."""
-        if action_id == "open_url":
-            self._open_url_in_browser(url)
-        else:
-            self._on_fix_action(action_id, "")
+    def _focus_settings_search(self):
+        return self._links._focus_settings_search()
 
-    def _on_fix_action(self, action_id: str, item_id: str) -> None:
-        """One-click fix chosen on a failed queue item."""
-        item = self.queue_manager.get_item(item_id) or {}
-        if action_id == "login":
-            from ui.dialogs.dialogs import webengine_available
+    def _save_subscriptions(self):
+        return self._links._save_subscriptions()
 
-            if webengine_available():
-                self._open_login_browser()
-            else:
-                self._open_cookie_profiles_dialog()
-        elif action_id == "update_ytdlp":
-            self._check_ytdlp_update(silent=False)
-        elif action_id == "diagnostics":
-            self._manual_dependency_check()
-        elif action_id == "open_folder":
-            from core.utils import open_folder
+    def _find_subscription(self, sub_id):
+        return self._links._find_subscription(sub_id)
 
-            target = item.get("folder") or self.folder_edit.text()
-            if target and os.path.isdir(target):
-                open_folder(target)
-            else:
-                self._open_save_folder()
-        elif action_id == "open_url" and item.get("url"):
-            self._open_url_in_browser(item["url"])
+    def _open_library_view(self):
+        return self._links._open_library_view()
 
-    def _open_login_browser(self) -> None:
-        from ui.dialogs.dialogs import LoginBrowserDialog
+    def _open_subscriptions(self, default_url=""):
+        return self._links._open_subscriptions(default_url)
 
-        LoginBrowserDialog(parent=self).exec()
+    def _check_due_subscriptions(self):
+        return self._links._check_due_subscriptions()
 
-    def _open_media_inspector(self) -> None:
-        from ui.system.tools import MediaInspectorDialog
+    def _check_subscription(self, sub_id, manual=False):
+        return self._links._check_subscription(sub_id, manual)
 
-        MediaInspectorDialog(parent=self).exec()
+    def _on_subscription_checked(self, sub_id, result, manual=False):
+        return self._links._on_subscription_checked(sub_id, result, manual)
 
-    def _open_metadata_editor(self) -> None:
-        from ui.system.tools import MetadataEditorDialog
+    def _review_subscription(self, sub_id):
+        return self._links._review_subscription(sub_id)
 
-        MetadataEditorDialog(parent=self).exec()
-
-    def _open_ffprobe(self) -> None:
-        from ui.system.tools import FFprobeDialog
-
-        FFprobeDialog(parent=self).exec()
-
-    def _open_duplicate_file_finder(self) -> None:
-        from ui.system.tools import DuplicateFilesDialog
-
-        DuplicateFilesDialog(parent=self).exec()
-
-    def _open_audio_processing(self) -> None:
-        """P1 (items 23-30): open the audio-processing dialog."""
-        from ui.system.tools import AudioProcessingDialog
-
-        AudioProcessingDialog(
-            parent=self,
-            default_folder=self.folder_edit.text(),
-        ).exec()
-
-    def _open_video_processing(self) -> None:
-        """P2 (items 32-41): open the video-processing dialog."""
-        from ui.system.tools import VideoProcessingDialog
-
-        VideoProcessingDialog(
-            parent=self,
-            default_folder=self.folder_edit.text(),
-        ).exec()
-
-    def _export_diagnostic_bundle(self) -> None:
-        """PART 2: package logs + redacted settings + versions for a bug
-        report. The user sees exactly what will be included before the
-        file is written.
-        """
-        from core.downloads.services import create_bundle, describe_bundle_contents
-
-        preview = describe_bundle_contents(
-            self._current_settings_dict(),
-            self.queue_manager.queue_items,
-        )
-        if not _confirm_plain(
-            self,
-            tr("Export diagnostic bundle", "MainWindow"),
-            preview + "\n\n" + tr("Write the bundle now?", "MainWindow"),
-        ):
-            return
-        default_name = f"mdu-diagnostics-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            tr("Save diagnostic bundle", "MainWindow"),
-            default_name,
-            "Zip archives (*.zip)",
-        )
-        if not path:
-            return
-        ok, message = create_bundle(
-            path,
-            self._current_settings_dict(),
-            self.queue_manager.queue_items,
-        )
-        if not ok:
-            QMessageBox.critical(
-                self,
-                tr("Export diagnostic bundle", "MainWindow"),
-                message,
-            )
-            return
-        self._toast(
-            tr("Diagnostic bundle saved to {path}.", "MainWindow").format(
-                path=Path(path).name,
-            ),
-            "success",
-        )
-
-    def _cleanup_orphaned_partials(self) -> None:
-        """Item 12: scan the current download folder for .part / .ytdl /
-        .aria2 files not owned by any queue item, present the list, and
-        delete on confirmation.
-
-        Reuses the same ownership-detection logic as
-        _clear_partial_download_files via
-        QueueManager.find_orphaned_partials. Safe by construction: an
-        item whose template can't be anchored (no %(title)s and no
-        file_path) contributes nothing to the owned set, so a partial
-        that might belong to it is never flagged as orphaned."""
-        folder = self.folder_edit.text().strip()
-        if not folder:
-            QMessageBox.warning(
-                self,
-                tr("Clean Up Partial Files", "MainWindow"),
-                tr("Set a download folder first.", "MainWindow"),
-            )
-            return
-        from pathlib import Path as _Path
-
-        if not _Path(folder).is_dir():
-            QMessageBox.warning(
-                self,
-                tr("Clean Up Partial Files", "MainWindow"),
-                tr("The download folder doesn't exist:\n{folder}", "MainWindow").format(folder=folder),
-            )
-            return
-
-        orphans = self.queue_manager.find_orphaned_partials(folder)
-        if not orphans:
-            QMessageBox.information(
-                self,
-                tr("Clean Up Partial Files", "MainWindow"),
-                tr("No orphaned partial files were found in:\n{folder}", "MainWindow").format(folder=folder),
-            )
-            return
-
-        # Truncate the list for readability but show the full count.
-        preview_lines = [f"  \u2022 {p}" for p in orphans[:20]]
-        if len(orphans) > 20:
-            preview_lines.append(tr("  \u2026 and {count} more", "MainWindow").format(count=len(orphans) - 20))
-        message = tr(
-            "Found {count} orphaned partial file(s) in:\n{folder}\n\n"
-            "{preview}\n\n"
-            "These files don't belong to any item currently in the queue. "
-            "Deleting them frees space but means a future download of the "
-            "same video will start from scratch instead of resuming.",
-            "MainWindow",
-        ).format(
-            count=len(orphans),
-            folder=folder,
-            preview="\n".join(preview_lines),
-        )
-        if not _confirm_plain(self, tr("Delete Orphaned Partial Files", "MainWindow"), message):
-            return
-
-        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
-        self.log(
-            f"Orphaned partial cleanup: deleted {deleted} of "
-            f"{len(orphans)} file(s)" + (f" ({len(errors)} error(s))" if errors else "")
-        )
-        if errors:
-            QMessageBox.warning(
-                self,
-                tr("Clean Up Partial Files", "MainWindow"),
-                tr(
-                    "Deleted {deleted} of {total} file(s). {error_count} could not be removed:\n\n{first_error}",
-                    "MainWindow",
-                ).format(
-                    deleted=deleted,
-                    total=len(orphans),
-                    error_count=len(errors),
-                    first_error=errors[0],
-                ),
-            )
-        else:
-            QMessageBox.information(
-                self,
-                tr("Clean Up Partial Files", "MainWindow"),
-                tr("Deleted {count} orphaned partial file(s).", "MainWindow").format(count=deleted),
-            )
-
-    def _build_settings_page(self) -> QWidget:
-        """Phase 5: the middle nav column is gone. Categories are tabs at
-        the top of the page, so Settings no longer forms a three-column
-        layout (main sidebar + settings nav + settings content)."""
-        root = QWidget()
-        root.setObjectName("pageRoot")
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(18, 18, 18, 18)
-        outer.setSpacing(12)
-
-        outer.addWidget(self._page_header(tr("Settings", "MainWindow")))
-
-        self.settings_search_edit = QLineEdit()
-        self.settings_search_edit.setClearButtonEnabled(True)
-        self.settings_search_edit.setPlaceholderText(
-            tr("Search settings (proxy, subtitles, notifications...)", "MainWindow")
-        )
-        self.settings_search_edit.setAccessibleName(tr("Search settings", "MainWindow"))
-        self.settings_search_edit.textChanged.connect(self._on_settings_search)
-        self.settings_search_edit.returnPressed.connect(self._next_settings_search_hit)
-        outer.addWidget(self.settings_search_edit)
-
-        self.settings_tabs = SettingsCategories()
-        # L13a: key the row-lookup dict by the stable English ID, not
-        # the translated display string. _show_settings_category is
-        # called with a fixed English name ("Developer", from
-        # _show_developer_log and the AdvancedOptions dialog's
-        # "Open diagnostics" button); if the tab label were
-        # tr("Developer") and the dict keyed by that, a loaded
-        # translator would change the key and the lookup would silently
-        # return None. Keying by ID and translating only for display
-        # keeps lookups working regardless of active language.
-        categories = (
-            ("General", self._build_general_settings),
-            ("Downloads", self._build_download_settings),
-            ("Network", self._build_network_settings),
-            ("Authentication", self._build_authentication_settings),
-            ("Appearance", self._build_appearance_settings),
-            ("Automation", self._build_automation_settings),
-            ("Notifications", self._build_notifications_settings),
-            ("Privacy", self._build_privacy_settings),
-            ("Dependencies", self._build_dependencies_settings),
-            ("Developer", self._build_developer_settings),
-        )
-        self._settings_category_rows = {}
-        for stable_id, builder in categories:
-            self._settings_category_rows[stable_id] = self.settings_tabs.count()
-            self.settings_tabs.addTab(
-                builder(),
-                tr(stable_id, "SettingsNavigation"),
-                stable_id,
-            )
-        self.settings_tabs.currentChanged.connect(lambda _row: self._refresh_settings_marks())
-        self._refresh_settings_marks()
-
-        outer.addWidget(self.settings_tabs, 1)
-        return root
-
-    # -- Changed-from-default marks ---------------------------------------
-
-    def _refresh_settings_marks(self) -> None:
-        from core.base import validate_settings
-        from ui.window.settings_nav import CATEGORY_KEYS, changed_keys
-
-        defaults = validate_settings({})
-        changed = {
-            cid for cid, keys in CATEGORY_KEYS.items() if changed_keys(self._current_settings_dict(), defaults, keys)
-        }
-        self.settings_tabs.set_changed(changed)
-
-    # -- Settings search ------------------------------------------------
-
-    def _settings_tab_texts(self) -> dict:
-        """Lower-cased searchable text of every settings tab: labels,
-        checkbox and button captions, group titles, placeholders and
-        tooltips. Built once, on first use."""
-        cached = getattr(self, "_settings_text_cache", None)
-        if cached is not None:
-            return cached
-        texts = {}
-        for stable_id, row in self._settings_category_rows.items():
-            page = self.settings_tabs.widget(row)
-            parts = [stable_id, tr(stable_id, "SettingsNavigation")]
-            for w in page.findChildren(QWidget):
-                for getter in ("text", "title", "placeholderText"):
-                    fn = getattr(w, getter, None)
-                    if callable(fn):
-                        try:
-                            value = fn()
-                        except Exception:  # noqa: BLE001
-                            continue
-                        if isinstance(value, str) and value:
-                            parts.append(value)
-                if w.toolTip():
-                    parts.append(w.toolTip())
-            texts[stable_id] = " ".join(parts).lower()
-        self._settings_text_cache = texts
-        return texts
-
-    def _settings_search_matches(self, query: str) -> list:
-        query = (query or "").strip().lower()
-        if not query:
-            return []
-        texts = self._settings_tab_texts()
-        words = query.split()
-        return [
-            stable_id
-            for stable_id, _ in sorted(
-                self._settings_category_rows.items(),
-                key=lambda kv: kv[1],
-            )
-            if all(word in texts.get(stable_id, "") for word in words)
-        ]
-
-    def _on_settings_search(self, text: str) -> None:
-        hits = self._settings_search_matches(text)
-        self._settings_search_hits = hits
-        bar = self.settings_tabs.tabBar()
-        for stable_id, row in self._settings_category_rows.items():
-            label = tr(stable_id, "SettingsNavigation")
-            bar.setTabText(row, ("\u2022 " + label) if stable_id in hits else label)
-        if hits:
-            current_id = next(
-                (sid for sid, row in self._settings_category_rows.items() if row == self.settings_tabs.currentIndex()),
-                None,
-            )
-            if current_id not in hits:
-                self._show_settings_category(hits[0])
-        elif text.strip():
-            self.statusBar().showMessage(tr("No settings match that search.", "MainWindow"), 3000)
-
-    def _focus_settings_search(self) -> None:
-        self._show_page("settings")
-        self.settings_search_edit.setFocus()
-        self.settings_search_edit.selectAll()
-
-    # ---- subscriptions -------------------------------------------------
-    def _save_subscriptions(self) -> None:
-        if not save_subscriptions(self.subscriptions):
-            logger.warning("Could not save subscriptions")
-
-    def _find_subscription(self, sub_id: str):
-        return next((s for s in self.subscriptions if s["id"] == sub_id), None)
-
-    def _open_library_view(self) -> None:
-        self._show_page("history")
-        self.history_widget._switch_view(self.history_widget.VIEW_GRID)
-
-    def _open_subscriptions(self, default_url: str = "") -> None:
-        from ui.dialogs.dialogs import SubscriptionsDialog
-
-        if not default_url:
-            clip = QApplication.clipboard().text().strip() if QApplication.clipboard() else ""
-            default_url = clip if clip.startswith(("http://", "https://")) and "\n" not in clip else ""
-        dialog = SubscriptionsDialog(self.subscriptions, self, default_url=default_url)
-        dialog.check_now_requested.connect(lambda sid: self._check_subscription(sid, manual=True))
-        dialog.review_requested.connect(self._review_subscription)
-        if dialog.exec():
-            self.subscriptions = merge_user_edits(self.subscriptions, dialog.subscriptions())
-            self._save_subscriptions()
-            QTimer.singleShot(1000, self._check_due_subscriptions)
-
-    def _check_due_subscriptions(self) -> None:
-        if self._sub_check_running:
-            return
-        now = time.time()
-        for sub in self.subscriptions:
-            if is_due(sub, now):
-                self._check_subscription(sub["id"])
-                return
-
-    def _check_subscription(self, sub_id: str, manual: bool = False) -> None:
-        sub = self._find_subscription(sub_id)
-        if sub is None or self._sub_check_running:
-            return
-        self._sub_check_running = True
-        try:
-            cookie_opts = self.options_panel.cookie_ydl_options()
-        except Exception:  # noqa: BLE001
-            cookie_opts = None
-        run_in_background(
-            check_subscription,
-            dict(sub),
-            cookie_opts,
-            on_done=lambda result, sid=sub_id: self._on_subscription_checked(sid, result, manual),
-            on_error=lambda err, sid=sub_id: self._on_subscription_checked(sid, None, manual),
-        )
-
-    def _on_subscription_checked(self, sub_id: str, result, manual: bool = False) -> None:
-        self._sub_check_running = False
-        live = self._find_subscription(sub_id)
-        if live is None or not result:
-            QTimer.singleShot(1000, self._check_due_subscriptions)
-            return
-        updated, added = result
-        for key in ("seen", "pending", "initialized", "last_checked", "last_error", "found_total"):
-            live[key] = updated.get(key, live.get(key))
-        self._save_subscriptions()
-        if added:
-            if live["mode"] == "queue" and self._start_subscription_queue(live):
-                pass
-            else:
-                self._toast(
-                    tr("{n} new video(s) from {name}", "MainWindow").format(n=len(live["pending"]), name=live["name"]),
-                    "info",
-                    tr("Review", "MainWindow"),
-                    lambda sid=sub_id: self._review_subscription(sid),
-                    15000,
-                )
-        elif manual:
-            if live["last_error"]:
-                self._toast(
-                    tr("Couldn't check {name}: {error}", "MainWindow").format(
-                        name=live["name"], error=live["last_error"]
-                    ),
-                    "warning",
-                )
-            else:
-                self._toast(tr("No new videos from {name}.", "MainWindow").format(name=live["name"]))
-        QTimer.singleShot(1000, self._check_due_subscriptions)
-
-    def _review_subscription(self, sub_id: str) -> None:
-        """Put the waiting videos in the link box so they can be looked over."""
-        sub = self._find_subscription(sub_id)
-        if sub is None or not sub["pending"]:
-            return
-        urls = [p["url"] for p in sub["pending"]]
-        self.url_text.add_urls(urls)
-        sub["pending"] = []
-        self._save_subscriptions()
-        self._show_page("download")
-
-    def _start_subscription_queue(self, sub: dict) -> bool:
-        """Automatic mode: only when the link box is idle, so it never
-        mixes with something the user is working on. False means the caller
-        should fall back to telling the user."""
-        if self.url_text.toPlainText().strip() or self._checking_count > 0 or self.video_tabs or self._sub_auto_queue:
-            return False
-        urls = [p["url"] for p in sub["pending"]]
-        if not urls or not self.url_text.add_urls(urls):
-            return False
-        self._sub_auto_queue = (sub["id"], time.time() + 180)
-        return True
+    def _start_subscription_queue(self, sub):
+        return self._links._start_subscription_queue(sub)

@@ -33,9 +33,9 @@ class CommonFailureTests(unittest.TestCase):
     def test_every_fix_id_is_handled_by_the_window(self):
         import inspect
 
-        from ui.window.main_win_links import LinksMixin
+        from ui.window.controllers.links import LinksController
 
-        source = inspect.getsource(LinksMixin._on_fix_action) + inspect.getsource(LinksMixin._on_card_fix)
+        source = inspect.getsource(LinksController._on_fix_action) + inspect.getsource(LinksController._on_card_fix)
         ids = {
             a[0]
             for acts in __import__("core.history.error_actions", fromlist=["x"])._FIX_ACTIONS.values()
