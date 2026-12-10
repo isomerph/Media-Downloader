@@ -2191,6 +2191,9 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     from core.net import api_limits
 
     validated["api_limits"] = api_limits.limits_as_settings(api_limits.clean_limits(raw.get("api_limits")))
+    validated["api_allow_local_links"] = _bool_field(
+        raw, base, "api_allow_local_links", False
+    )  # phones/extension -> LAN links
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the
     # queue while the OS reports a metered connection. Default False

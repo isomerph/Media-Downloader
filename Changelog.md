@@ -33,6 +33,10 @@ loosely: practical releases use date-based versions in the pattern
 ## 0.1.2 — unreleased
 
 - Added `docs/THREAT_MODEL.md`: who and what the app trusts, and the checks at each boundary.
+- Paired phones and the browser extension can no longer send links that point at this computer or the local network;
+  turn on "Allow local-network links from phones and the extension" in the "Send from phone" window to allow them.
+- Python 3.12 is now supported besides 3.13 (source installs; the packaged builds still ship 3.13). Linux CI runs both.
+- Releases now sign `SHA256SUMS` with Sigstore (keyless); `docs/INSTALL.md` shows how to check the signature.
 
 - **Fix:** `python src/core/system/integration.py serve` (what the Docker image runs) failed at start-up in 0.1.1 with
   `No module named 'core'`. A test now starts the file as a script.

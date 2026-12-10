@@ -37,16 +37,17 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 | 1 | Merge PR #18, tag `v0.1.1` | in progress | you | PR merged, tag pushed, release workflow green | PR #18 is open; `main` has no merge yet |
 | 2 | Windows, macOS and Linux CI green on the head commit | in progress | agent | the Windows skip gate passes without lowering it | Windows failed at 194299 because two new fake-extractor tests skip on Windows (6 skips, 4 allowed). Allowed count is now 6 with the reason written in the workflow; confirm on the next run |
 | 3 | `test_audit_fixes` intermittent crash explained | verified | agent | cause found and fixed; 40 repeats without a crash | A test started a real yt-dlp worker (`enqueue` without `auto_start=False`) that kept compiling regexes in the background while other tests started threads; Python segfaulted about 1 run in 7. 40/40 clean after the fix |
-| 4 | Signed update manifests and release provenance | planned | you (key) + agent | manifest of file hashes signed with Ed25519; app verifies before install; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | today the checksum ships next to the file it checks |
-| 5 | Python support matrix | planned | agent | 3.11–3.13 (or the range we choose) install, test and package on all three systems; lockfile has conditional dependencies | the project is 3.13 only today; decide the range first |
+| 4 | Signed update manifests and release provenance | in progress | agent | done: `SHA256SUMS` is signed with Sigstore keyless signing in the release workflow (0.1.2); still to do: the app verifies a signed manifest before installing an update; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | decision taken: keyless (no private key to keep); the first signed release will show whether the workflow step works |
+| 5 | Python support matrix | in progress | agent | decision taken: source installs and CI cover 3.12 and 3.13; packaged builds ship 3.13; 3.11 is not supported | done: `requires-python >=3.12`, lockfile re-resolved, Linux CI runs 3.12 and 3.13; still to do: a first green CI run on 3.12, Windows on 3.12 |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
 | 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
 | 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
 
 Security leftovers under #8: DNS rebinding is already stopped for redirects (the address the socket really reached is
 checked after connecting, `core/net/netpolicy.py`); what is left is the first host of a link and yt-dlp's own
-connections, which need a policy decision (a link typed by the user may point inside the network on purpose; a link
-sent through the API or the browser extension arguably should not); RAR password (`unrar` still takes `-p`; needs a
+connections. Policy decided and done for the API: links that point inside the network are refused from paired phones
+and the browser extension unless the setting `api_allow_local_links` is on; the desktop user and the main token may
+use them. Still open: the same check at connect time for yt-dlp's own connections; RAR password (`unrar` still takes `-p`; needs a
 real `unrar` to test a stdin route, none is installed here); wrong-password retries (state what the intended
 behaviour is first); OS keyring for saved logins (decide migration and export first).
 
@@ -58,7 +59,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
 | 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
-| 13 | Screenshot check: implemented (informational); decide whether it blocks | implemented | you (decide E4) | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
+| 13 | Screenshot check: implemented (informational for two or three releases, then blocking for the main pages only) | implemented | agent | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); still to do: separate drain times for the GUI and headless servers, a request waiting on the GUI thread at shutdown, request timeouts per route | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
 | 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
@@ -133,7 +134,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
 
-## Open decisions (defaults in use)
+## Decisions (settled; the defaults are in use)
 
 | ID | Question | Default |
 |----|----------|---------|
@@ -146,3 +147,7 @@ are treated as the same link for the duplicate warning on purpose.)
 | E2 | UX decision 2 | yes |
 | E3 | Package name field | hide it, keep Private |
 | E4 | Screenshot check in CI | informational only |
+| P1 | Python range | source 3.12–3.13, packaged builds 3.13 |
+| P2 | Local-network links from phones and the extension | refused unless a setting allows them; desktop and main token allowed |
+| P3 | Update signing | Sigstore keyless, no private key |
+| P4 | Release PRs | merge commit for `unstable` to `main` (turn on "Allow merge commits"), squash for the rest |

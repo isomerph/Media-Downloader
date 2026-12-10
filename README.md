@@ -10,7 +10,7 @@ convert files automatically, follow channels for new uploads, and script it all 
 
 <br>
 
-![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/PySide6-Qt-41CD52?style=for-the-badge&logo=qt&logoColor=white)
 ![yt-dlp](https://img.shields.io/badge/Powered%20by-yt--dlp-red?style=for-the-badge)
 ![FFmpeg](https://img.shields.io/badge/Media%20Processing-FFmpeg-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)
@@ -73,7 +73,7 @@ uv sync
 uv run python src/ui/main.py
 ```
 
-You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 and the locked packages) and FFmpeg and FFprobe on your `PATH` (or set in the app). aria2 and Deno are optional.
+You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 or newer and the locked packages) and FFmpeg and FFprobe on your `PATH` (or set in the app). aria2 and Deno are optional.
 Where to get them: [FFmpeg](https://ffmpeg.org/download.html) · [Deno](https://deno.com/runtime) · [aria2](https://github.com/aria2/aria2/releases).
 
 ## Documentation

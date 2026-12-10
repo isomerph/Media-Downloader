@@ -77,12 +77,16 @@ jobs:
           retention-days: 14
 
   unittest-linux:
-    name: Unit tests (Linux, Python 3.13, informational)
+    name: Unit tests (Linux, Python ${{ matrix.python }}, informational)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Windows is the target platform. Linux catches platform-independent Python and Qt problems early,
     # but a failure here does not block a merge until it has been stable for a while.
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]  # the supported range: 3.12 and 3.13 (the packaged builds ship 3.13)
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: "1"
@@ -94,7 +98,7 @@ jobs:
       - name: Set up uv and Python
         uses: astral-sh/setup-uv@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: uv.lock
 
@@ -123,11 +127,12 @@ jobs:
       # tests/screenshot_baselines. Fonts differ between machines, so a difference here is a prompt to look at the
       # images, not a failure. Make it blocking with --strict once it has been stable for two weeks.
       - name: Screenshots
+        if: matrix.python == '3.13'
         continue-on-error: true
         run: python tests/screenshots.py --out screenshot-output | tee screenshot-report.txt
 
       - name: Upload the screenshots
-        if: always()
+        if: always() && matrix.python == '3.13'
         uses: actions/upload-artifact@v7
         with:
           name: screenshots-linux
@@ -141,7 +146,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-log-linux
+          name: test-log-linux-${{ matrix.python }}
           path: test-log.txt
           if-no-files-found: warn
           retention-days: 14

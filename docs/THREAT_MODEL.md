@@ -19,7 +19,7 @@ For reporting problems see `SECURITY.md`; for the API see `API.md`.
 |---|---|---|
 | The person at the desktop app | Trusted | They can pick any folder, set any setting, run post-download commands. The app only guards against mistakes (for example, it asks before leaving a folder that is not writable). |
 | A local program with the main API token | Powerful, not unlimited | It can queue downloads and change settings, so it is limited per client (`api_limits`), cannot choose sensitive folders, and cannot read the token file of another user (owner-only permissions). |
-| A paired phone or device | Restricted | Its own token, only the device scope (queue, status, history; no settings, no folders), lower limits, revocable. |
+| A paired phone or device | Restricted | Its own token, only the device scope (queue, status, history; no settings, no folders), lower limits, revocable, and no links that point inside the network. |
 | A browser extension | Restricted | Talks to the app through the native-messaging host only, which accepts links and options but not settings. |
 | A web page in the user's browser | Untrusted | Cannot reach the API: requests need a token, and the `Host` and `Origin` headers are checked, so DNS rebinding and cross-site requests fail. |
 | A remote server and its replies | Untrusted | Redirects are re-checked (scheme, address class, the address the socket really reached), sizes are capped, and `Content-Disposition` names are cleaned. |
@@ -43,11 +43,12 @@ For reporting problems see `SECURITY.md`; for the API see `API.md`.
 
 These are open on purpose or not done yet; see `ROADMAP.md` for the owner and status.
 
-- The first host of a link and yt-dlp's own connections are not checked against internal addresses at connect time.
+- yt-dlp's own connections are not checked against internal addresses at connect time. Links from phones and the
+  extension that point inside the network are refused when they are added (see `API.md`).
 - `unrar` takes the password on the command line (7-Zip does not).
 - Saved logins are only encrypted on Windows (DPAPI); elsewhere they sit in an owner-only file.
 - LAN pairing can use HTTPS with a self-signed certificate, but there is no way yet to trust it other than comparing
   the fingerprint by eye.
-- Update files are verified against a checksum that ships with the release, not against a signed manifest.
+- Releases sign `SHA256SUMS` (Sigstore, keyless) but the app does not check the signature before an update yet.
 - A full-scope API client can choose any folder that is not a sensitive system location (on purpose: people sort
   downloads into their own folders). A paired device cannot choose folders.

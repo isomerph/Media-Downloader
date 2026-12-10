@@ -357,8 +357,10 @@ class ApiService:
         allowed_hosts: Iterable[str] = (),
         pairing=None,
         limits: dict[str, Any] | None = None,
+        allow_local_links: bool | Callable[[], bool] = False,
     ):
         self.backend, self.token = backend, token
+        self.allow_local_links = allow_local_links  # a bool, or a function giving one (so a setting works at once)
         from core.net import api_limits  # not at the top: this file also runs as a script, before the path is set
 
         self.limits = limits if limits is not None else api_limits.clean_limits(None)  # see core.net.api_limits
@@ -433,6 +435,9 @@ class ApiService:
             if limits is not None:
                 self._charge_work(client, limits, method, route, query, data)
             max_queued = limits.max_queued if limits is not None else 0
+            restricted = scope == "device" or headers.get("x-mdu-client") == "extension"
+            if restricted and not self._local_links_allowed() and route == "/downloads" and method == "POST":
+                self._refuse_local_links(data)
             return 200, self.invoke(lambda: self._dispatch(method, route, query, data, max_queued))
         except ApiError as exc:
             payload: dict[str, Any] = {"error": exc.message}
@@ -671,6 +676,36 @@ class ApiService:
             except torrent.TorrentError as exc:
                 out.append({"url": source, "kind": "torrent", "status": "Rejected", "error": str(exc)})
         return out
+
+    def _local_links_allowed(self) -> bool:
+        flag = self.allow_local_links
+        return bool(flag() if callable(flag) else flag)
+
+    @staticmethod
+    def _refuse_local_links(data: dict) -> None:
+        """Phones and the browser extension may not make the app fetch from this computer or the local network.
+
+        The desktop user and the main token can (people download from their own NAS); this is the "a paired phone or a
+        web page makes the app reach an internal service" case. The setting ``api_allow_local_links`` lifts it.
+        """
+        from urllib.parse import urlparse
+
+        from core.net.netpolicy import _host_is_internal
+
+        urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
+        for u in urls if isinstance(urls, list) else []:
+            if not isinstance(u, str):
+                continue
+            try:
+                host = urlparse(u.strip()).hostname or ""
+            except ValueError:
+                continue
+            if _host_is_internal(host):
+                raise ApiError(
+                    403,
+                    "Links to this computer or the local network are not accepted from phones or the browser "
+                    'extension. Turn on "Allow local-network links from phones and the extension" in Settings.',
+                )
 
     def _add(self, mgr, data: dict, max_queued: int = 0) -> list[dict]:
         urls = data.get("urls") if "urls" in data else ([data["url"]] if "url" in data else None)
@@ -2067,6 +2102,12 @@ def _saved_api_limits():
     return api_limits.clean_limits(load_settings().get("api_limits"))
 
 
+def _saved_allow_local() -> bool:
+    from core.base import load_settings
+
+    return bool(load_settings().get("api_allow_local_links", False))
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
@@ -2201,6 +2242,7 @@ def serve_main(argv: list) -> int:
             invoke=core.scheduler.call,
             allowed_hosts=allowed_hosts,
             limits=_saved_api_limits(),
+            allow_local_links=_saved_allow_local(),
         ),
         args.port,
         args.host,

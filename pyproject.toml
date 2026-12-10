@@ -2,7 +2,7 @@
 name = "media-downloader"
 version = "0.1.1"
 description = "Media Downloader application"
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
     "altgraph==0.17.5",
     "backports-zstd==1.8.1",
@@ -65,7 +65,7 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py313"
+target-version = "py312"
 src = ["src", "tests"]
 extend-exclude = ["packaging", "extension"]
 
@@ -104,4 +104,4 @@ mypy_path = "src"
 explicit_package_bases = true
 ignore_missing_imports = true
 platform = "win32"
-python_version = "3.13"
+python_version = "3.12"
