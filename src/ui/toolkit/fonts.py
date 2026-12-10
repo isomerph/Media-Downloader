@@ -39,6 +39,7 @@ def load_bundled_fonts(fonts_dir: Path | None = None) -> list[str]:
     families: list[str] = []
     try:
         from PySide6.QtGui import QFontDatabase, QGuiApplication
+
         if QGuiApplication.instance() is None:
             # Fonts can only be registered once the application object exists.
             # Don't mark as loaded, so a later call still does the work.

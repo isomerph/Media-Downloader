@@ -5,6 +5,7 @@ The page itself holds no data and needs no token to load; it asks for the API to
 the API is written with ``textContent``, never as HTML. The Content-Security-Policy allows only this page's own
 inline script and style (by hash) and requests to the same origin.
 """
+
 from __future__ import annotations
 
 import base64
@@ -24,6 +25,7 @@ button.primary{background:var(--acc);border-color:var(--acc);color:#fff}@media (
 .title{font-weight:600;overflow-wrap:anywhere}.meta{color:var(--mut);font-size:13px;overflow-wrap:anywhere}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin:6px 0}.bar>i{display:block;height:100%;background:var(--acc)}
 .pill{font-size:12px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;color:var(--mut)}
+@media (max-width:600px){main{padding:12px}button{min-height:44px;padding:10px 16px}input,textarea{min-height:44px;padding:12px;font-size:16px}.row{gap:10px}.row.end{justify-content:stretch}.row.end>button{flex:1 1 auto}}
 .Done{color:var(--ok)}.Failed{color:var(--bad)}.err{color:var(--bad)}.hidden{display:none}.gap{margin-top:8px}
 """
 
@@ -150,10 +152,14 @@ def _hash(text: str) -> str:
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode() + "'"
 
 
-PAGE = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Media Downloader Ultra</title>"
-        f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>").encode()
+PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Media Downloader Ultra</title>'
+    f"<style>{_STYLE}</style></head><body>{_BODY}<script>{_SCRIPT}</script></body></html>"
+).encode()
 
-CSP = ("default-src 'none'; connect-src 'self'; img-src 'self' data:; "
-       f"style-src {_hash(_STYLE)}; script-src {_hash(_SCRIPT)}; base-uri 'none'; form-action 'none'; "
-       "frame-ancestors 'none'")
+CSP = (
+    "default-src 'none'; connect-src 'self'; img-src 'self' data:; "
+    f"style-src {_hash(_STYLE)}; script-src {_hash(_SCRIPT)}; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)

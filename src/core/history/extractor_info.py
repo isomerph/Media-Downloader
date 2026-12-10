@@ -11,11 +11,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-
-
-
-
-
 from core.history.error_classify import categorize_error
 
 # Cached after the first successful walk. yt-dlp's extractor package
@@ -23,7 +18,6 @@ from core.history.error_classify import categorize_error
 # the app (the update flow's own dialog requires a restart), so a plain
 # process-lifetime cache is correct.
 _EXTRACTOR_CACHE: list | None = None
-
 
 
 # Best-effort hostname extraction from a yt-dlp _VALID_URL pattern.
@@ -40,7 +34,6 @@ _EXTRACTOR_HOSTNAME_RE = re.compile(
 )
 
 
-
 def _extractor_hostname(url_pattern: str) -> str:
     """Best-effort hostname from a yt-dlp _VALID_URL regex. Returns ""
     for patterns that don't embed a recognizable host (rare — mostly
@@ -54,7 +47,6 @@ def _extractor_hostname(url_pattern: str) -> str:
     # The regex only matches [a-z0-9-] + dots, so there's no path tail
     # to strip. Return the whole match.
     return best
-
 
 
 def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
@@ -90,6 +82,7 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
     from io import StringIO
 
     import yt_dlp.extractor  # local: first call is heavy, defer it
+
     extractors = []
     _stderr_capture = StringIO()
     try:
@@ -114,10 +107,7 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
                 # Supported Sites dialog showed 1 entry instead of ~1,750,
                 # and every enqueue/library-helper test that relies on
                 # the extractor list matched only "generic".
-                name = (
-                    getattr(extractor_class, "IE_NAME", "")
-                    or getattr(extractor_class, "__name__", "")
-                )
+                name = getattr(extractor_class, "IE_NAME", "") or getattr(extractor_class, "__name__", "")
                 description = getattr(extractor_class, "IE_DESC", "") or ""
                 valid_url = getattr(extractor_class, "_VALID_URL", "") or ""
                 # _VALID_URL is usually a string but occasionally a tuple of
@@ -127,19 +117,18 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
                     valid_url = " | ".join(str(p) for p in valid_url)
                 else:
                     valid_url = str(valid_url)
-                extractors.append({
-                    "name": name,
-                    "description": description if isinstance(description, str) else "",
-                    "url_pattern": valid_url,
-                    "hostname": _extractor_hostname(valid_url),
-                })
+                extractors.append(
+                    {
+                        "name": name,
+                        "description": description if isinstance(description, str) else "",
+                        "url_pattern": valid_url,
+                        "hostname": _extractor_hostname(valid_url),
+                    }
+                )
     finally:
         _captured = _stderr_capture.getvalue()
         if _captured:
-            _kept = [
-                line for line in _captured.splitlines()
-                if "does not have attribute WORKING" not in line
-            ]
+            _kept = [line for line in _captured.splitlines() if "does not have attribute WORKING" not in line]
             if _kept:
                 try:
                     sys.stderr.write("\n".join(_kept) + "\n")
@@ -150,7 +139,6 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
     extractors.sort(key=lambda e: e["name"].lower())
     _EXTRACTOR_CACHE = extractors
     return extractors
-
 
 
 def extractors_for_host(hostname: str, extractors: list | None = None) -> list:
@@ -176,7 +164,6 @@ def extractors_for_host(hostname: str, extractors: list | None = None) -> list:
     return matches
 
 
-
 # Short user-facing hint per categorize_error category. Only the
 # categories a user can meaningfully act on have entries; anything else
 # falls through to "" (no hint appended to the card, no banner
@@ -196,12 +183,8 @@ _SITE_SUPPORT_HINTS = {
         "This content is blocked in your region. A VPN or proxy may "
         "help \u2014 configure one in Advanced options \u2192 Network."
     ),
-    "unavailable": (
-        "The video has been removed or made private. Re-check the "
-        "URL, or try a different source."
-    ),
+    "unavailable": ("The video has been removed or made private. Re-check the URL, or try a different source."),
 }
-
 
 
 def site_support_hint(url: str, error_message: str) -> str:

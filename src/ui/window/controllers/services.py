@@ -45,6 +45,7 @@ class ServicesController:
     def _api_controller(self):
         if getattr(self._w, "_api", None) is None:
             from ui.system.tools import ApiController
+
             self._w._api = ApiController(self._w)
             QApplication.instance().aboutToQuit.connect(self._w._api.stop)
         return self._w._api
@@ -65,6 +66,7 @@ class ServicesController:
         """Register the native host, turn the local API on, and show how to load the extension."""
         from core.base import APP_DATA_DIR
         from core.system import integration as browser_integration
+
         try:
             browser_integration.install(APP_DATA_DIR)
         except Exception as exc:  # noqa: BLE001
@@ -73,15 +75,21 @@ class ServicesController:
         self._w.api_check.setChecked(True)
         folder = browser_integration.extension_dir()
         QMessageBox.information(
-            self._w, tr("Browser integration", "MainWindow"),
-            tr("The app side is ready and the local API is on.\n\nNow add the extension from this folder:\n{folder}\n\n"
-               "Chrome / Edge / Brave: open the extensions page, switch on Developer mode, choose \"Load unpacked\" and "
-               "pick that folder.\nFirefox: open about:debugging, choose \"This Firefox\" > \"Load Temporary Add-on\" and "
-               "pick manifest.json in that folder.", "MainWindow").replace("{folder}", str(folder)))
+            self._w,
+            tr("Browser integration", "MainWindow"),
+            tr(
+                "The app side is ready and the local API is on.\n\nNow add the extension from this folder:\n{folder}\n\n"
+                'Chrome / Edge / Brave: open the extensions page, switch on Developer mode, choose "Load unpacked" and '
+                'pick that folder.\nFirefox: open about:debugging, choose "This Firefox" > "Load Temporary Add-on" and '
+                "pick manifest.json in that folder.",
+                "MainWindow",
+            ).replace("{folder}", str(folder)),
+        )
 
     def _build_associations_row(self) -> QWidget:
         """Which links and files open in this app, with the two buttons that change it (Windows only)."""
         from core.system import associations
+
         box = QWidget()
         col = QVBoxLayout(box)
         col.setContentsMargins(0, 0, 0, 0)
@@ -90,11 +98,21 @@ class ServicesController:
         title.setWordWrap(True)
         head.addWidget(title, 1)
         self._w.assoc_register_btn = QPushButton(tr("Register", "MainWindow"))
-        self._w.assoc_register_btn.setToolTip(tr("Adds this app to Windows' Default apps list and claims every type nobody has chosen yet. Needs no administrator rights.", "MainWindow"))
+        self._w.assoc_register_btn.setToolTip(
+            tr(
+                "Adds this app to Windows' Default apps list and claims every type nobody has chosen yet. Needs no administrator rights.",
+                "MainWindow",
+            )
+        )
         self._w.assoc_register_btn.clicked.connect(self._register_associations)
         head.addWidget(self._w.assoc_register_btn)
         self._w.assoc_default_btn = QPushButton(tr("Open Default apps", "MainWindow"))
-        self._w.assoc_default_btn.setToolTip(tr("Windows keeps the last choice you made for each type. Open the page where you can pick this app.", "MainWindow"))
+        self._w.assoc_default_btn.setToolTip(
+            tr(
+                "Windows keeps the last choice you made for each type. Open the page where you can pick this app.",
+                "MainWindow",
+            )
+        )
         self._w.assoc_default_btn.clicked.connect(self._open_default_apps)
         head.addWidget(self._w.assoc_default_btn)
         col.addLayout(head)
@@ -110,6 +128,7 @@ class ServicesController:
 
     def _refresh_associations(self) -> None:
         from core.system import associations
+
         if not associations.supported():
             self._w.assoc_status_label.setText(tr("Available on Windows.", "MainWindow"))
             return
@@ -119,11 +138,15 @@ class ServicesController:
             parts.append(("\u2713 " if current.get(key) else "\u2717 ") + tr(label, "MainWindow"))
         text = "    ".join(parts)
         if not all(current.values()):
-            text += "\n" + tr("A cross means another program is set for that type. Use Open Default apps and pick this app.", "MainWindow")
+            text += "\n" + tr(
+                "A cross means another program is set for that type. Use Open Default apps and pick this app.",
+                "MainWindow",
+            )
         self._w.assoc_status_label.setText(text)
 
     def _register_associations(self) -> None:
         from core.system import associations
+
         try:
             current = associations.register()
         except OSError as exc:
@@ -131,19 +154,29 @@ class ServicesController:
             return
         self._refresh_associations()
         if all(current.values()):
-            self._w._toast(tr("Magnet links, .torrent files and mdu:// links now open in this app.", "MainWindow"), "success")
+            self._w._toast(
+                tr("Magnet links, .torrent files and mdu:// links now open in this app.", "MainWindow"), "success"
+            )
         else:
-            self._w._toast(tr("Registered. Windows still uses another program for some types: open Default apps to switch.", "MainWindow"), "warning")
+            self._w._toast(
+                tr(
+                    "Registered. Windows still uses another program for some types: open Default apps to switch.",
+                    "MainWindow",
+                ),
+                "warning",
+            )
 
     def _open_default_setup(self) -> None:
         from core.base import save_settings
         from ui.dialogs.setup_dialog import DefaultSetupDialog
+
         dialog = DefaultSetupDialog(self._w.settings, save_settings, self._w, on_changed=self._after_default_setup)
         dialog.exec()
 
     def _apply_global_hotkey(self) -> str:
         """(Re)register the hotkey from the settings. Returns "" or the reason it could not be used."""
         from ui.system.hotkey import GlobalHotkey
+
         if getattr(self._w, "_hotkey", None) is None:
             self._w._hotkey = GlobalHotkey(self._hotkey_add_clipboard)
             QApplication.instance().aboutToQuit.connect(self._w._hotkey.unregister)
@@ -159,19 +192,27 @@ class ServicesController:
     def _configure_hotkey(self) -> None:
         from core.base import save_settings
         from ui.system.hotkey import DEFAULT_HOTKEY, parse_hotkey
+
         current = self._w.settings.get("global_hotkey", "")
         text, ok = QInputDialog.getText(
-            self._w, tr("Hotkey to add the copied link", "MainWindow"),
-            tr("Copy a link anywhere, press this key combination, and it is added to the queue without opening the "
-               "window. Example: {example}. Leave empty to turn it off.", "MainWindow").format(example=DEFAULT_HOTKEY),
+            self._w,
+            tr("Hotkey to add the copied link", "MainWindow"),
+            tr(
+                "Copy a link anywhere, press this key combination, and it is added to the queue without opening the "
+                "window. Example: {example}. Leave empty to turn it off.",
+                "MainWindow",
+            ).format(example=DEFAULT_HOTKEY),
             text=current or DEFAULT_HOTKEY,
         )
         if not ok:
             return
         text = text.strip()
         if text and parse_hotkey(text) is None:
-            QMessageBox.warning(self._w, tr("Hotkey", "MainWindow"),
-                                tr("Use Ctrl, Alt or Win plus a letter, digit or F-key.", "MainWindow"))
+            QMessageBox.warning(
+                self._w,
+                tr("Hotkey", "MainWindow"),
+                tr("Use Ctrl, Alt or Win plus a letter, digit or F-key.", "MainWindow"),
+            )
             return
         self._w.settings["global_hotkey"] = text
         error = self._apply_global_hotkey()
@@ -181,24 +222,40 @@ class ServicesController:
             QMessageBox.warning(self._w, tr("Hotkey", "MainWindow"), error)
             return
         save_settings(self._w.settings)
-        self._w._toast(tr("Hotkey is on: {k}", "MainWindow").format(k=text) if text else tr("Hotkey is off.", "MainWindow"), "success")
+        self._w._toast(
+            tr("Hotkey is on: {k}", "MainWindow").format(k=text) if text else tr("Hotkey is off.", "MainWindow"),
+            "success",
+        )
         from ui.system.hotkey import altgr_risk
+
         if text and altgr_risk(text):
-            self._w._toast(tr("On some keyboard layouts Ctrl+Alt is the AltGr key, so this combination can stop that "
-                           "character from being typed. If that happens, pick another combination.", "MainWindow"), "warning")
+            self._w._toast(
+                tr(
+                    "On some keyboard layouts Ctrl+Alt is the AltGr key, so this combination can stop that "
+                    "character from being typed. If that happens, pick another combination.",
+                    "MainWindow",
+                ),
+                "warning",
+            )
 
     def _hotkey_add_clipboard(self) -> list:
         """The hotkey was pressed: queue the links on the clipboard. Never raises or focuses the window."""
         from core.utils import extract_urls_from_text
         from ui.system.tools import WindowBackend
+
         try:
             text = QApplication.clipboard().text()
         except Exception:  # noqa: BLE001
             text = ""
-        urls = [u for u in extract_urls_from_text(text) if u.lower().startswith(("http://", "https://"))
-                and self._w._url_allowed(u)]
+        urls = [
+            u
+            for u in extract_urls_from_text(text)
+            if u.lower().startswith(("http://", "https://")) and self._w._url_allowed(u)
+        ]
         if not urls:
-            self._w._show_notification(APP_NAME, tr("No web link on the clipboard. Copy a link, then press the hotkey.", "MainWindow"), False)
+            self._w._show_notification(
+                APP_NAME, tr("No web link on the clipboard. Copy a link, then press the hotkey.", "MainWindow"), False
+            )
             return []
         return WindowBackend(self._w).add_urls(urls, None)
 
@@ -213,6 +270,7 @@ class ServicesController:
         """The user ticked "make default" in the first-run wizard: do it, then show what is left (the extension)."""
         from core.base import APP_DATA_DIR, save_settings
         from core.system import defaults
+
         errors = defaults.apply_fixes(self._w.settings, APP_DATA_DIR)
         save_settings(self._w.settings)
         self._after_default_setup()
@@ -224,11 +282,12 @@ class ServicesController:
         """Switch network access for paired phones on or off. Returns an error text or ''.
         The setting is only kept when the server accepted it."""
         from core.base import save_settings
+
         previous = bool(self._w.settings.get("lan_enabled", False))
         self._w.settings["lan_enabled"] = bool(enabled)
         port = int(self._w.settings.get("api_port", 8765) or 8765)
         if enabled and not self._w.api_check.isChecked():
-            self._w.api_check.setChecked(True)          # toggling starts the server with the new setting
+            self._w.api_check.setChecked(True)  # toggling starts the server with the new setting
             error = "" if self._w.api_check.isChecked() else tr("The local API could not start.", "MainWindow")
         else:
             error = self._api_controller().apply(self._w.api_check.isChecked(), port)
@@ -240,6 +299,7 @@ class ServicesController:
     def _set_lan_https(self, enabled: bool) -> str:
         """Encrypt (or not) the network access. Returns an error text or ''; the setting is kept only if it worked."""
         from core.base import save_settings
+
         previous = bool(self._w.settings.get("lan_https", False))
         self._w.settings["lan_https"] = bool(enabled)
         port = int(self._w.settings.get("api_port", 8765) or 8765)
@@ -252,6 +312,7 @@ class ServicesController:
 
     def _lan_fingerprint(self) -> str:
         from core.net import pairing
+
         try:
             return pairing.certificate_fingerprint(self._api_controller().tls_files()[0])
         except (RuntimeError, OSError, ValueError):
@@ -259,16 +320,25 @@ class ServicesController:
 
     def _open_pairing(self) -> None:
         from ui.dialogs.reach_dialogs import PairDialog
+
         controller = self._api_controller()
         port = int(self._w.settings.get("api_port", 8765) or 8765)
-        PairDialog(controller.pairing, port, bool(self._w.settings.get("lan_enabled", False)),
-                   self._set_lan_access, self._w, https_on=bool(self._w.settings.get("lan_https", False)),
-                   set_https=self._set_lan_https, fingerprint=self._lan_fingerprint).exec()
+        PairDialog(
+            controller.pairing,
+            port,
+            bool(self._w.settings.get("lan_enabled", False)),
+            self._set_lan_access,
+            self._w,
+            https_on=(controller.secure if controller.server else bool(self._w.settings.get("lan_https", False))),
+            set_https=self._set_lan_https,
+            fingerprint=self._lan_fingerprint,
+        ).exec()
 
     def _open_privacy(self) -> None:
         from core.base import APP_DATA_DIR, load_stats
         from core.system import integration
         from ui.dialogs.reach_dialogs import PrivacyDialog
+
         PrivacyDialog(integration.extension_dir() / "manifest.json", load_stats(), APP_DATA_DIR, self._w).exec()
 
     def _refresh_associations_safe(self) -> None:
@@ -279,17 +349,20 @@ class ServicesController:
         """A quiet health check after start: repair what is ours and stale, remind at most once a day."""
         from core.base import APP_DATA_DIR, save_settings
         from core.system import defaults
+
         try:
             repaired = defaults.repair(self._w.settings, APP_DATA_DIR)
             if repaired:
                 self._w.log("Repaired default-download-manager setup: " + ", ".join(repaired))
             from ui.dialogs.setup_dialog import maybe_nag
+
             maybe_nag(self._w, self._w.settings, save_settings)
         except Exception as exc:  # noqa: BLE001 - a health check must never break startup
             self._w.log(f"Default setup check skipped: {exc}")
 
     def _open_default_apps(self) -> None:
         from core.system import associations
+
         if not associations.open_default_apps():
             self._w._toast(tr("Could not open Windows Settings.", "MainWindow"), "error")
 
@@ -318,13 +391,11 @@ class ServicesController:
             candidate = current.strip()
             mdu_target = _extract_mdu_scheme_url(candidate)
             if mdu_target:
-                if (normalize_url(mdu_target) not in self._w._ignored_urls
-                        and self._w._url_allowed(mdu_target)):
+                if normalize_url(mdu_target) not in self._w._ignored_urls and self._w._url_allowed(mdu_target):
                     self._w._insert_url_line(mdu_target)
                     self._w.log(f"Clipboard: added {mdu_target} (from mdu:// link)")
                     self._w._toast(
-                        tr("Added from clipboard: {url}", "MainWindow").format(
-                            url=mdu_target),
+                        tr("Added from clipboard: {url}", "MainWindow").format(url=mdu_target),
                         "info",
                     )
                 return
@@ -410,6 +481,7 @@ class ServicesController:
                 # so suppressing it here avoids polluting stderr on
                 # every launch for users who can't upgrade PySide6.
                 import warnings
+
                 with warnings.catch_warnings():
                     warnings.filterwarnings(
                         "ignore",
@@ -459,9 +531,11 @@ class ServicesController:
     def _check_battery(self) -> None:
         """Hold the queue while on battery (when the setting is on); run by a timer and when the setting changes."""
         from core.utils import on_battery
+
         enabled = bool(self._w.settings.get("pause_on_battery", False))
         if enabled and getattr(self._w, "_battery_timer", None) is None:
             from PySide6.QtCore import QTimer
+
             self._w._battery_timer = QTimer(self._w)
             self._w._battery_timer.setInterval(30_000)
             self._w._battery_timer.timeout.connect(self._check_battery)
@@ -504,9 +578,13 @@ class ServicesController:
             "version": __version__,
         }
         from core.downloads.services import heavy_pool
-        proxy = self._w.options_panel.proxy()   # read on the GUI thread
+
+        proxy = self._w.options_panel.proxy()  # read on the GUI thread
         run_in_background(
-            self._post_webhook, url, payload, proxy,
+            self._post_webhook,
+            url,
+            payload,
+            proxy,
             on_done=lambda result: self._on_webhook_done(event_kind, result),
             pool=heavy_pool,
         )
@@ -523,6 +601,7 @@ class ServicesController:
         import urllib.request
 
         from core.net.netpolicy import NetworkPolicy
+
         try:
             data = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(
@@ -534,11 +613,13 @@ class ServicesController:
                     "User-Agent": f"{APP_NAME.replace(' ', '-')}/{__version__}",
                 },
             )
-            opener = NetworkPolicy.from_options({"proxy": proxy}).opener()      # refuses a redirect onto an internal address
+            opener = NetworkPolicy.from_options(
+                {"proxy": proxy}
+            ).opener()  # refuses a redirect onto an internal address
             with opener.open(req, timeout=10) as resp:
                 return True, getattr(resp, "status", 200)
         except urllib.error.HTTPError as error:
-            error.close()          # the error owns the response body; release it
+            error.close()  # the error owns the response body; release it
             return False, f"HTTP {error.code}"
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             return False, str(error)
@@ -567,17 +648,18 @@ class ServicesController:
         if action != "none":
             # Explicit confirmation so a user who clicked by accident
             # isn't surprised when their machine powers off later.
-            verb = tr("shut down", "MainWindow") if action == "shutdown" \
-                   else tr("sleep", "MainWindow")
+            verb = tr("shut down", "MainWindow") if action == "shutdown" else tr("sleep", "MainWindow")
             reply = QMessageBox.question(
-                self._w, tr("Confirm automatic action", "MainWindow"),
+                self._w,
+                tr("Confirm automatic action", "MainWindow"),
                 tr(
                     "When the queue finishes, the computer will {verb} "
                     "after the configured delay. You can cancel from the "
                     "banner on the Download page.\n\nEnable this?",
                     "MainWindow",
                 ).format(verb=verb),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 self._w.completion_action_combo.blockSignals(True)
@@ -608,8 +690,7 @@ class ServicesController:
 
     def _on_webhook_events_changed(self, _checked: bool) -> None:
         self._w.settings["webhook_events"] = [
-            key for key, check in self._w._webhook_event_checks.items()
-            if check.isChecked()
+            key for key, check in self._w._webhook_event_checks.items() if check.isChecked()
         ]
 
     def _on_storage_warning(self, folder: str, free_bytes: int) -> None:
@@ -617,7 +698,8 @@ class ServicesController:
         actionable toast. Both call _open_storage_cleanup, which
         offers three non-destructive options."""
         self._w._show_banner(
-            "low_disk", "warning",
+            "low_disk",
+            "warning",
             tr(
                 "Low disk space ({free} free at {folder}).",
                 "MainWindow",
@@ -638,8 +720,10 @@ class ServicesController:
 
     def _open_storage_cleanup(self, folder: str) -> None:
         from ui.dialogs.dialogs import StorageCleanupDialog
+
         dlg = StorageCleanupDialog(
-            folder, self._w.queue_manager,
+            folder,
+            self._w.queue_manager,
             history=self._w.history_widget.history,
             on_changed=self._w.history_widget.save_now,
             parent=self._w,
@@ -660,10 +744,7 @@ class ServicesController:
         "checked + non-empty path" that didn't go through that handler
         - most notably Browse-picking a folder after ticking the box -
         silently left the timer stopped."""
-        should_run = (
-            self._w.watch_folder_check.isChecked()
-            and bool(self._w.watch_folder_edit.text().strip())
-        )
+        should_run = self._w.watch_folder_check.isChecked() and bool(self._w.watch_folder_edit.text().strip())
         if should_run:
             if not self._w._watch_folder_timer.isActive():
                 self._w.log("Watch folder enabled - links added to files there will be queued automatically.")
@@ -704,7 +785,7 @@ class ServicesController:
             if self._w._watch_folder_seen.get(str(path)) == mtime:
                 continue
             if time.time() - mtime < WATCH_FOLDER_SETTLE_SECONDS:
-                continue                       # still being written: read it on a later poll, once it has settled
+                continue  # still being written: read it on a later poll, once it has settled
             try:
                 # R-DoS: cap the read at 1 MB, same as the drop handler
                 # (url_drop_text_edit._read_text_file_safely). A 1 GB
@@ -729,7 +810,6 @@ class ServicesController:
                     self._w._insert_url_line(url)
                 self._w.log(f"Watch folder: added {len(links)} link(s) from {path.name}")
                 self._w._toast(
-                    tr("Added {count} link(s) from {name}", "MainWindow")
-                        .format(count=len(links), name=path.name),
+                    tr("Added {count} link(s) from {name}", "MainWindow").format(count=len(links), name=path.name),
                     "info",
                 )

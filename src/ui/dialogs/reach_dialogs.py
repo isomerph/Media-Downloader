@@ -1,4 +1,5 @@
 """Phase 4 windows: "Send from phone" (pairing code and QR) and "Privacy and statistics" (all local)."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -57,9 +58,18 @@ class QrWidget(QWidget):
 class PairDialog(QDialog):
     """``set_lan(bool)`` switches network access on or off and returns an error text or ``""``."""
 
-    def __init__(self, book: pairing.PairingBook, port: int, lan_on: bool, set_lan: Callable[[bool], str],
-                 parent: QWidget | None = None, addresses: list[str] | None = None, https_on: bool = False,
-                 set_https: Callable[[bool], str] | None = None, fingerprint: Callable[[], str] | None = None):
+    def __init__(
+        self,
+        book: pairing.PairingBook,
+        port: int,
+        lan_on: bool,
+        set_lan: Callable[[bool], str],
+        parent: QWidget | None = None,
+        addresses: list[str] | None = None,
+        https_on: bool = False,
+        set_https: Callable[[bool], str] | None = None,
+        fingerprint: Callable[[], str] | None = None,
+    ):
         super().__init__(parent)
         self.book, self.port, self._set_lan = book, port, set_lan
         self._set_https, self._fingerprint, self.https_on = set_https, fingerprint, https_on
@@ -68,7 +78,12 @@ class PairDialog(QDialog):
         self.setWindowTitle(tr("Send from phone", "MainWindow"))
         self.setMinimumWidth(420)
         col = QVBoxLayout(self)
-        intro = QLabel(tr("Scan the code with your phone's camera while it is on the same Wi-Fi. The page that opens lets you send links to this PC and pause or resume downloads. Nothing else.", "MainWindow"))
+        intro = QLabel(
+            tr(
+                "Scan the code with your phone's camera while it is on the same Wi-Fi. The page that opens lets you send links to this PC and pause or resume downloads. Nothing else.",
+                "MainWindow",
+            )
+        )
         intro.setWordWrap(True)
         col.addWidget(intro)
         self.lan_check = QCheckBox(tr("Let phones and other computers on my network connect", "MainWindow"))
@@ -108,17 +123,32 @@ class PairDialog(QDialog):
         on = self.lan_check.isChecked()
         self.new_btn.setEnabled(on and bool(self.addresses))
         if not on:
-            self.note.setText(tr("Network access is off. Switch it on to make a code. Windows may ask whether to allow the app through its firewall: allow it on private networks only.", "MainWindow"))
+            self.note.setText(
+                tr(
+                    "Network access is off. Switch it on to make a code. Windows may ask whether to allow the app through its firewall: allow it on private networks only.",
+                    "MainWindow",
+                )
+            )
         elif not self.addresses:
-            self.note.setText(tr("No network address was found. Connect to Wi-Fi or a cable and reopen this window.", "MainWindow"))
+            self.note.setText(
+                tr("No network address was found. Connect to Wi-Fi or a cable and reopen this window.", "MainWindow")
+            )
         else:
             n = self.book.count()
             if self.https_on:
-                text = tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is encrypted with a certificate made on this computer: the phone's browser will warn once; compare its fingerprint with {fp}.", "MainWindow")
+                text = tr(
+                    "{n} device(s) paired. Codes last {days} days or until you close the app. The connection is encrypted with a certificate made on this computer: the phone's browser will warn once; compare its fingerprint with {fp}.",
+                    "MainWindow",
+                )
                 fp = self._fingerprint() if self._fingerprint else ""
                 self.note.setText(text.format(n=n, days=pairing.PAIRING_DAYS, fp=fp or "?"))
             else:
-                self.note.setText(tr("{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.", "MainWindow").format(n=n, days=pairing.PAIRING_DAYS))
+                self.note.setText(
+                    tr(
+                        "{n} device(s) paired. Codes last {days} days or until you close the app. The connection is not encrypted: use this on a network you trust.",
+                        "MainWindow",
+                    ).format(n=n, days=pairing.PAIRING_DAYS)
+                )
 
     def _https_toggled(self, on: bool) -> None:
         error = self._set_https(on) if self._set_https else ""
@@ -129,7 +159,7 @@ class PairDialog(QDialog):
             self.note.setText(error)
             return
         self.https_on = on
-        self.qr.set_matrix(None)                     # an earlier code points at the old scheme
+        self.qr.set_matrix(None)  # an earlier code points at the old scheme
         self.url_label.setText("")
         self.url = ""
         self._sync()
@@ -150,11 +180,20 @@ class PairDialog(QDialog):
 
     def new_code(self) -> str:
         token = self.book.create()
-        self.url = pairing.pairing_url(self.addresses[0], self.port, token, secure=self.https_on) if self.addresses else ""
+        self.url = (
+            pairing.pairing_url(self.addresses[0], self.port, token, secure=self.https_on) if self.addresses else ""
+        )
         matrix = pairing.qr_matrix(self.url) if self.url else None
         self.qr.set_matrix(matrix, tr("Opens the phone page for this computer", "MainWindow"))
         if matrix is None and self.url:
-            self.url_label.setText(self.url + "\n" + tr("(Install the 'segno' package to show a QR code; type this address on the phone instead.)", "MainWindow"))
+            self.url_label.setText(
+                self.url
+                + "\n"
+                + tr(
+                    "(Install the 'segno' package to show a QR code; type this address on the phone instead.)",
+                    "MainWindow",
+                )
+            )
         else:
             self.url_label.setText(self.url)
         self._sync()
@@ -172,8 +211,14 @@ class PairDialog(QDialog):
 class PrivacyDialog(QDialog):
     """The privacy text, every extension permission in plain words, and the local statistics."""
 
-    def __init__(self, manifest_path: Path, stats: dict, data_folder: Path, parent: QWidget | None = None,
-                 open_folder: Callable[[Path], object] | None = None):
+    def __init__(
+        self,
+        manifest_path: Path,
+        stats: dict,
+        data_folder: Path,
+        parent: QWidget | None = None,
+        open_folder: Callable[[Path], object] | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("Privacy and statistics", "MainWindow"))
         self.setMinimumSize(560, 520)
@@ -199,14 +244,24 @@ class PrivacyDialog(QDialog):
             s = privacy.summarize(stats)
         except (TypeError, ValueError, AttributeError):
             s = privacy.summarize(None)
-        lines = [tr("PRIVACY", "MainWindow"), privacy.PRIVACY_TEXT, "", tr("BROWSER EXTENSION PERMISSIONS", "MainWindow")]
+        lines = [
+            tr("PRIVACY", "MainWindow"),
+            privacy.PRIVACY_TEXT,
+            "",
+            tr("BROWSER EXTENSION PERMISSIONS", "MainWindow"),
+        ]
         try:
             for row in privacy.extension_permissions(manifest_path):
                 lines.append(f"- {row['permission']} ({row['kind']}): {row['words']}")
         except (OSError, ValueError, TypeError, AttributeError):
             lines.append(tr("The extension folder was not found.", "MainWindow"))
-        lines += ["", tr("YOUR STATISTICS (counted on this computer, never sent)", "MainWindow"),
-                  tr("Downloads: {t} ({ok} finished, {bad} failed)", "MainWindow").format(t=s["total"], ok=s["successful"], bad=s["failed"])]
+        lines += [
+            "",
+            tr("YOUR STATISTICS (counted on this computer, never sent)", "MainWindow"),
+            tr("Downloads: {t} ({ok} finished, {bad} failed)", "MainWindow").format(
+                t=s["total"], ok=s["successful"], bad=s["failed"]
+            ),
+        ]
         if s["success_rate"] is not None:
             lines.append(tr("Success rate: {r}%", "MainWindow").format(r=s["success_rate"]))
         lines.append(tr("Downloaded in total: {b}", "MainWindow").format(b=privacy.human_bytes(s["bytes"])))
@@ -218,4 +273,5 @@ class PrivacyDialog(QDialog):
 
 def _open_folder(path: Path) -> None:
     from core.utils import open_folder
+
     open_folder(str(path))

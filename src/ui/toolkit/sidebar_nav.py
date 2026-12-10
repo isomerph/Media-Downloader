@@ -37,10 +37,10 @@ from ui.toolkit.motion import Tween
 # ============================================================================
 
 
-
 # ---------------------------------------------------------------------------
 # Navigation rail
 # ---------------------------------------------------------------------------
+
 
 class NavRailDelegate(NavItemDelegate):
     """Paints a full nav row: hover layer, icon, label, badge.
@@ -58,7 +58,7 @@ class NavRailDelegate(NavItemDelegate):
         size = super().sizeHint(option, index)
         view = option.widget
         if view is not None and view.property("collapsed"):
-            return QSize(40, max(self.ROW_MIN_HEIGHT, size.height()))      # icon only: the row may be narrow
+            return QSize(40, max(self.ROW_MIN_HEIGHT, size.height()))  # icon only: the row may be narrow
         return QSize(size.width(), max(self.ROW_MIN_HEIGHT, size.height()))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
@@ -88,7 +88,7 @@ class NavRailDelegate(NavItemDelegate):
 
         icon = index.data(Qt.DecorationRole)
         left = row.left() + self.PAD_LEFT
-        collapsed = bool(view is not None and view.property("collapsed"))     # icons only, centred
+        collapsed = bool(view is not None and view.property("collapsed"))  # icons only, centred
         if icon is not None and not icon.isNull():
             size = view.iconSize() if view is not None else QSize(18, 18)
             if collapsed:
@@ -97,9 +97,9 @@ class NavRailDelegate(NavItemDelegate):
             mode = icon.Mode.Selected if selected else icon.Mode.Normal
             pixmap = icon.pixmap(size, dpr, mode)
             painter.drawPixmap(
-                QRectF(left, row.top() + (row.height() - size.height()) / 2.0,
-                       size.width(), size.height()),
-                pixmap, QRectF(pixmap.rect()),
+                QRectF(left, row.top() + (row.height() - size.height()) / 2.0, size.width(), size.height()),
+                pixmap,
+                QRectF(pixmap.rect()),
             )
             left += size.width() + self.ICON_GAP
 
@@ -116,7 +116,9 @@ class NavRailDelegate(NavItemDelegate):
             right -= self.BADGE_MIN_WIDTH + 6
         text_rect = QRectF(left, row.top(), max(0.0, right - left), row.height())
         text = painter.fontMetrics().elidedText(
-            str(index.data(Qt.DisplayRole) or ""), Qt.ElideRight, int(text_rect.width()),
+            str(index.data(Qt.DisplayRole) or ""),
+            Qt.ElideRight,
+            int(text_rect.width()),
         )
         painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
         painter.restore()
@@ -161,7 +163,9 @@ class NavRailList(QListWidget):
         super().focusInEvent(event)
         # Show the focus ring for keyboard navigation only, not after a click.
         self._keyboard_focus = event.reason() in (
-            Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason,
+            Qt.TabFocusReason,
+            Qt.BacktabFocusReason,
+            Qt.ShortcutFocusReason,
         )
         self.viewport().update()
 
@@ -192,6 +196,7 @@ class NavRailList(QListWidget):
         """Glass pill: tinted gradient, a light band on top and an accent hairline.
         Solid container colour when transparency is reduced."""
         from ui.toolkit import glass
+
         if glass.reduce_transparency():
             painter.fillPath(path, QColor(palette["container"]))
             return
@@ -234,7 +239,9 @@ class NavRailList(QListWidget):
                 painter.setPen(QColor(palette["accent"]))
                 painter.setBrush(Qt.NoBrush)
                 painter.drawRoundedRect(
-                    rect.adjusted(1, 1, -1, -1), rect.height() / 2.0, rect.height() / 2.0,
+                    rect.adjusted(1, 1, -1, -1),
+                    rect.height() / 2.0,
+                    rect.height() / 2.0,
                 )
             painter.end()
         super().paintEvent(event)

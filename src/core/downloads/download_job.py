@@ -12,6 +12,7 @@ from core.base import (
 # download_job - DownloadJob: the thing the UI actually edits, instead of threading a
 # ============================================================================
 
+
 @dataclass
 class DownloadJob:
     url: str

@@ -2,7 +2,6 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -27,7 +26,9 @@ class ExportsController:
         self._w = window
 
     def _export_urls(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self._w, tr("Export URLs", "MainWindow"), "urls.txt", tr("Text files (*.txt)", "MainWindow"))
+        path, _ = QFileDialog.getSaveFileName(
+            self._w, tr("Export URLs", "MainWindow"), "urls.txt", tr("Text files (*.txt)", "MainWindow")
+        )
         if not path:
             return
         try:
@@ -45,17 +46,23 @@ class ExportsController:
         a small format chooser opens.
         """
         from core.processing.media import generate_report
+
         if not fmt:
             formats = ["JSON", "CSV", "HTML"]
             choice, ok = QInputDialog.getItem(
-                self._w, tr("Queue Report", "MainWindow"),
-                tr("Format:", "MainWindow"), formats, 0, False,
+                self._w,
+                tr("Queue Report", "MainWindow"),
+                tr("Format:", "MainWindow"),
+                formats,
+                0,
+                False,
             )
             if not ok:
                 return
             fmt = choice.lower()
         path, _ = QFileDialog.getSaveFileName(
-            self._w, tr("Save queue report", "MainWindow"),
+            self._w,
+            tr("Save queue report", "MainWindow"),
             f"queue-report.{fmt}",
             f"{fmt.upper()} (*.{fmt})",
         )
@@ -65,7 +72,9 @@ class ExportsController:
             content = generate_report(self._w.queue_manager.queue_items, fmt)
         except ValueError as e:
             QMessageBox.critical(
-                self._w, tr("Queue Report", "MainWindow"), str(e),
+                self._w,
+                tr("Queue Report", "MainWindow"),
+                str(e),
             )
             return
         try:
@@ -73,7 +82,9 @@ class ExportsController:
                 f.write(content)
         except OSError as e:
             QMessageBox.critical(
-                self._w, tr("Queue Report", "MainWindow"), str(e),
+                self._w,
+                tr("Queue Report", "MainWindow"),
+                str(e),
             )
             return
         self._w.log(f"Queue report exported to {path}.")
@@ -82,27 +93,35 @@ class ExportsController:
         """Item 48: write the current URL box + panel snapshot as a
         reusable job file."""
         from core.downloads.queue_manager import export_job_file
+
         urls = self._w._extract_url_candidates(self._w.url_text.toPlainText())
         if not urls:
             QMessageBox.information(
-                self._w, tr("Export Job File", "MainWindow"),
+                self._w,
+                tr("Export Job File", "MainWindow"),
                 tr("No URLs to export.", "MainWindow"),
             )
             return
         path, _ = QFileDialog.getSaveFileName(
-            self._w, tr("Export job file", "MainWindow"),
-            "batch.jobs.json", "JSON (*.json)",
+            self._w,
+            tr("Export job file", "MainWindow"),
+            "batch.jobs.json",
+            "JSON (*.json)",
         )
         if not path:
             return
-        panel_settings = _scrub_download_settings({
-            "panel": self._w.options_panel.current_settings_dict(),
-            "folder": self._w.folder_edit.text(),
-        })
+        panel_settings = _scrub_download_settings(
+            {
+                "panel": self._w.options_panel.current_settings_dict(),
+                "folder": self._w.folder_edit.text(),
+            }
+        )
         ok, message = export_job_file(path, urls, panel_settings)
         if not ok:
             QMessageBox.critical(
-                self._w, tr("Export Job File", "MainWindow"), message,
+                self._w,
+                tr("Export Job File", "MainWindow"),
+                message,
             )
             return
         self._w.log(message)
@@ -110,16 +129,21 @@ class ExportsController:
     def _import_job_file(self) -> None:
         """Item 48: load URLs and options from a saved job file."""
         from core.downloads.queue_manager import import_job_file
+
         path, _ = QFileDialog.getOpenFileName(
-            self._w, tr("Import job file", "MainWindow"),
-            "", "JSON (*.json);;All files (*)",
+            self._w,
+            tr("Import job file", "MainWindow"),
+            "",
+            "JSON (*.json);;All files (*)",
         )
         if not path:
             return
         ok, message, payload = import_job_file(path)
         if not ok or payload is None:
             QMessageBox.critical(
-                self._w, tr("Import Job File", "MainWindow"), message,
+                self._w,
+                tr("Import Job File", "MainWindow"),
+                message,
             )
             return
         # Apply the options first so subsequent URL checks reflect them.
@@ -154,14 +178,9 @@ class ExportsController:
                 )
                 if reply == QMessageBox.Yes:
                     self._w.folder_edit.setText(imported_folder)
-                    self._w.log(
-                        f"Imported job file: folder changed to {imported_folder}."
-                    )
+                    self._w.log(f"Imported job file: folder changed to {imported_folder}.")
                 else:
-                    self._w.log(
-                        "Imported job file: folder kept (job file suggested "
-                        f"{imported_folder})."
-                    )
+                    self._w.log(f"Imported job file: folder kept (job file suggested {imported_folder}).")
         # Then add the URLs. _insert_url_line deduplicates.
         added = 0
         for job in payload["jobs"]:
@@ -172,7 +191,8 @@ class ExportsController:
         self._w._show_page("download")
         self._w._toast(
             tr("Imported {n} job(s) from {name}.", "MainWindow").format(
-                n=added, name=Path(path).name,
+                n=added,
+                name=Path(path).name,
             ),
             "success",
         )
@@ -180,8 +200,10 @@ class ExportsController:
 
     def _export_everything(self) -> None:
         from core.downloads.services import export_all
+
         path, _ = QFileDialog.getSaveFileName(
-            self._w, tr("Export Everything", "MainWindow"),
+            self._w,
+            tr("Export Everything", "MainWindow"),
             "media-downloader-export.json",
             "JSON (*.json);;All files (*)",
         )
@@ -190,13 +212,14 @@ class ExportsController:
         ok, message = export_all(self._w._current_settings_dict(), path)
         if not ok:
             QMessageBox.critical(
-                self._w, tr("Export Everything", "MainWindow"), message,
+                self._w,
+                tr("Export Everything", "MainWindow"),
+                message,
             )
             return
         self._w._toast(
             tr(
-                "Exported settings, profiles, rules, and site defaults "
-                "to {path}. Credentials have been stripped.",
+                "Exported settings, profiles, rules, and site defaults to {path}. Credentials have been stripped.",
                 "MainWindow",
             ).format(path=Path(path).name),
             "success",
@@ -205,21 +228,27 @@ class ExportsController:
 
     def _import_everything(self) -> None:
         from core.downloads.services import describe_payload, load_export_file
+
         path, _ = QFileDialog.getOpenFileName(
-            self._w, tr("Import Everything", "MainWindow"),
-            "", "JSON (*.json);;All files (*)",
+            self._w,
+            tr("Import Everything", "MainWindow"),
+            "",
+            "JSON (*.json);;All files (*)",
         )
         if not path:
             return
         ok, message, payload = load_export_file(path)
         if not ok or payload is None:
             QMessageBox.critical(
-                self._w, tr("Import Everything", "MainWindow"), message,
+                self._w,
+                tr("Import Everything", "MainWindow"),
+                message,
             )
             return
         summary = describe_payload(payload)
         reply = QMessageBox.question(
-            self._w, tr("Import Everything", "MainWindow"),
+            self._w,
+            tr("Import Everything", "MainWindow"),
             tr(
                 "The file at {name} contains:\n\n{summary}\n\n"
                 "Importing will overwrite your current settings, "
@@ -229,16 +258,20 @@ class ExportsController:
                 "Proceed?",
                 "MainWindow",
             ).format(name=Path(path).name, summary=summary),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
         failed = self._apply_export_payload(payload)
         if failed:
             self._w._toast(
-                tr("Imported from {name}, but these parts could not be applied: {parts}. "
-                   "See the log for details.", "MainWindow").format(
-                    name=Path(path).name, parts=", ".join(failed),
+                tr(
+                    "Imported from {name}, but these parts could not be applied: {parts}. See the log for details.",
+                    "MainWindow",
+                ).format(
+                    name=Path(path).name,
+                    parts=", ".join(failed),
                 ),
                 "warning",
             )
@@ -263,6 +296,7 @@ class ExportsController:
             save_url_rules,
             validate_settings,
         )
+
         failed: list = []
         # 1. Settings.
         try:
@@ -281,8 +315,8 @@ class ExportsController:
             # the profiles you already have.
             from core.base import load_download_profiles as _load_profiles
             from core.downloads.services import merge_download_profiles
-            if save_download_profiles(merge_download_profiles(
-                    _load_profiles(), payload.get("download_profiles"))):
+
+            if save_download_profiles(merge_download_profiles(_load_profiles(), payload.get("download_profiles"))):
                 self._w._refresh_download_profile_combo()
                 self._w.log("Comprehensive import: download profiles applied.")
             else:
@@ -302,10 +336,8 @@ class ExportsController:
         # that the user is actively using.
         try:
             from core.base import load_cookie_profiles as _load_cookie_profiles
-            existing_profiles = {
-                p["id"]: p for p in _load_cookie_profiles()
-                if isinstance(p, dict) and p.get("id")
-            }
+
+            existing_profiles = {p["id"]: p for p in _load_cookie_profiles() if isinstance(p, dict) and p.get("id")}
             merged_profiles = []
             for incoming in payload["cookie_profiles"]:
                 if not isinstance(incoming, dict):
@@ -329,7 +361,7 @@ class ExportsController:
                 self._w._url_rules = load_url_rules()
                 self._w._schedule_scan()
                 self._w.log("Comprehensive import: URL rules applied.")
-            else :
+            else:
                 failed.append(tr("URL rules", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self._w.log(f"Comprehensive import: URL rules failed: {e}")
@@ -337,9 +369,10 @@ class ExportsController:
         # 5. Site profiles.
         try:
             from core.base import save_site_profiles
+
             if save_site_profiles(payload["site_profiles"]):
                 self._w.log("Comprehensive import: site profiles applied.")
-            else :
+            else:
                 failed.append(tr("site profiles", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self._w.log(f"Comprehensive import: site profiles failed: {e}")
@@ -349,7 +382,7 @@ class ExportsController:
             if save_ignored_urls(payload["ignored_urls"]):
                 self._w._ignored_urls = set(load_ignored_urls())
                 self._w.log("Comprehensive import: ignored URLs applied.")
-            else :
+            else:
                 failed.append(tr("ignored URLs", "MainWindow"))
         except Exception as e:  # noqa: BLE001
             self._w.log(f"Comprehensive import: ignored URLs failed: {e}")

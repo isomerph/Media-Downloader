@@ -17,7 +17,6 @@ from core.utils import (
 )
 from ui.dialogs.dialogs import (
     format_summary_text,
-    show_shortcuts_dialog,
 )
 from ui.pages.panels import RawOptionsDialog
 from ui.system.tools import AppearanceDialog
@@ -62,14 +61,13 @@ class ChecksController:
         self._sync_simple_picker()
         tab = self._w._selected_tab()
         if tab is None:
-            self._w._format_summary_label.setText(
-                tr("Add a link to choose its format", "MainWindow")
-            )
+            self._w._format_summary_label.setText(tr("Add a link to choose its format", "MainWindow"))
             return
         result = tab.check_result or {}
         if result.get("valid") and result.get("direct"):
             self._w._format_summary_label.setText(
-                tr("Saved as it is: {summary}", "MainWindow").format(summary=self._w._file_summary(result)))
+                tr("Saved as it is: {summary}", "MainWindow").format(summary=self._w._file_summary(result))
+            )
             return
         self._w._format_summary_label.setText(
             tr("Selected: {summary}", "MainWindow").format(
@@ -81,60 +79,163 @@ class ChecksController:
         Command = command_search.Command
         nav = tr("Go to", "MainWindow")
         commands = [
-            Command(f"go.{name}", f"{nav} {tr(label, 'MainWindow')}", tr("Navigate", "MainWindow"),
-                    (name,), f"Ctrl+{index}", icon_name,
-                    lambda n=name: self._w._show_page(n))
+            Command(
+                f"go.{name}",
+                f"{nav} {tr(label, 'MainWindow')}",
+                tr("Navigate", "MainWindow"),
+                (name,),
+                f"Ctrl+{index}",
+                icon_name,
+                lambda n=name: self._w._show_page(n),
+            )
             for index, (name, icon_name, label) in enumerate(_NAV_ITEMS, 1)
         ]
         commands += [
-            Command("url.focus", tr("Paste or type a link", "MainWindow"), tr("Download", "MainWindow"),
-                    ("add", "url", "new"), "Ctrl+N", "link",
-                    lambda: (self._w._show_page("download"), self._w._focus_url_box())),
-            Command("url.clear", tr("Clear all links", "MainWindow"), tr("Download", "MainWindow"),
-                    ("remove", "reset"), "", "trash-2", self._w._clear_urls),
-            Command("level.simple", tr("Use the Simple download screen", "MainWindow"),
-                    tr("Interface", "MainWindow"), ("easy", "basic"), "", "sparkles",
-                    lambda: self._w.level_switch.setValue("simple"),
-                    lambda: self._w.level_switch.value() != "simple"),
-            Command("level.advanced", tr("Use the Advanced download screen", "MainWindow"),
-                    tr("Interface", "MainWindow"), ("power", "expert", "profile"), "", "sliders-horizontal",
-                    lambda: self._w.level_switch.setValue("advanced"),
-                    lambda: self._w.level_switch.value() != "advanced"),
-            Command("options.advanced", tr("Advanced options...", "MainWindow"),
-                    tr("Download", "MainWindow"), ("settings", "format", "subtitles"), "", "settings",
-                    self._w._open_advanced_options),
-            Command("settings.search", tr("Search settings", "MainWindow"),
-                    tr("Settings", "MainWindow"), ("find", "option", "preferences"), "", "search",
-                    self._w._focus_settings_search),
-            Command("subscriptions.open", tr("Subscriptions...", "MainWindow"),
-                    tr("Download", "MainWindow"), ("channel", "playlist", "watch", "new videos", "follow"), "", "bell",
-                    self._w._open_subscriptions),
-            Command("library.open", tr("Open the Library (thumbnail grid)", "MainWindow"),
-                    tr("History", "MainWindow"), ("thumbnails", "grid", "browse", "downloads", "favourites", "tags"), "", "folder-open",
-                    self._w._open_library_view),
-            Command("library.storage", tr("Storage and clean-up...", "MainWindow"),
-                    tr("History", "MainWindow"), ("disk", "space", "largest", "delete"), "", "folder-open",
-                    lambda: (self._w._show_page("history"), self._w.history_widget._show_storage())),
-            Command("library.check", tr("Check a folder for damaged files...", "MainWindow"),
-                    tr("History", "MainWindow"), ("integrity", "verify", "corrupt", "truncated"), "", "folder-open",
-                    lambda: (self._w._show_page("history"), self._w.history_widget._check_folder())),
-            Command("raw.options", tr("Raw yt-dlp options...", "MainWindow"),
-                    tr("Power", "MainWindow"), ("flags", "cli", "command line", "arguments"), "", "terminal",
-                    self._open_raw_options),
-            Command("ui.toolkit.kit.toggle", tr("Switch light / dark theme", "MainWindow"),
-                    tr("Appearance", "MainWindow"), ("dark mode", "light mode", "theme"), "", "moon",
-                    self._w._toggle_theme),
-            Command("appearance", tr("Colour and effects...", "MainWindow"), tr("Appearance", "MainWindow"),
-                    ("accent", "mica", "acrylic", "color", "colour", "wallpaper", "material"), "", "palette",
-                    self._open_appearance_dialog),
-            Command("deps.check", tr("Check dependencies", "MainWindow"), tr("Tools", "MainWindow"),
-                    ("ffmpeg", "yt-dlp", "update"), "F5", "stethoscope",
-                    self._w._manual_dependency_check),
-            Command("shortcuts", tr("Keyboard shortcuts", "MainWindow"), tr("Help", "MainWindow"),
-                    ("keys", "hotkeys", "help"), "F1", "keyboard",
-                    lambda: show_shortcuts_dialog(self._w)),
+            Command(
+                "url.focus",
+                tr("Paste or type a link", "MainWindow"),
+                tr("Download", "MainWindow"),
+                ("add", "url", "new"),
+                "Ctrl+N",
+                "link",
+                lambda: (self._w._show_page("download"), self._w._focus_url_box()),
+            ),
+            Command(
+                "url.clear",
+                tr("Clear all links", "MainWindow"),
+                tr("Download", "MainWindow"),
+                ("remove", "reset"),
+                "",
+                "trash-2",
+                self._w._clear_urls,
+            ),
+            Command(
+                "level.simple",
+                tr("Use the Simple download screen", "MainWindow"),
+                tr("Interface", "MainWindow"),
+                ("easy", "basic"),
+                "",
+                "sparkles",
+                lambda: self._w.level_switch.setValue("simple"),
+                lambda: self._w.level_switch.value() != "simple",
+            ),
+            Command(
+                "level.advanced",
+                tr("Use the Advanced download screen", "MainWindow"),
+                tr("Interface", "MainWindow"),
+                ("power", "expert", "profile"),
+                "",
+                "sliders-horizontal",
+                lambda: self._w.level_switch.setValue("advanced"),
+                lambda: self._w.level_switch.value() != "advanced",
+            ),
+            Command(
+                "options.advanced",
+                tr("Advanced options...", "MainWindow"),
+                tr("Download", "MainWindow"),
+                ("settings", "format", "subtitles"),
+                "",
+                "settings",
+                self._w._open_advanced_options,
+            ),
+            Command(
+                "settings.search",
+                tr("Search settings", "MainWindow"),
+                tr("Settings", "MainWindow"),
+                ("find", "option", "preferences"),
+                "",
+                "search",
+                self._w._focus_settings_search,
+            ),
+            Command(
+                "subscriptions.open",
+                tr("Subscriptions...", "MainWindow"),
+                tr("Download", "MainWindow"),
+                ("channel", "playlist", "watch", "new videos", "follow"),
+                "",
+                "bell",
+                self._w._open_subscriptions,
+            ),
+            Command(
+                "library.open",
+                tr("Open the Library (thumbnail grid)", "MainWindow"),
+                tr("History", "MainWindow"),
+                ("thumbnails", "grid", "browse", "downloads", "favourites", "tags"),
+                "",
+                "folder-open",
+                self._w._open_library_view,
+            ),
+            Command(
+                "library.storage",
+                tr("Storage and clean-up...", "MainWindow"),
+                tr("History", "MainWindow"),
+                ("disk", "space", "largest", "delete"),
+                "",
+                "folder-open",
+                lambda: (self._w._show_page("history"), self._w.history_widget._show_storage()),
+            ),
+            Command(
+                "library.check",
+                tr("Check a folder for damaged files...", "MainWindow"),
+                tr("History", "MainWindow"),
+                ("integrity", "verify", "corrupt", "truncated"),
+                "",
+                "folder-open",
+                lambda: (self._w._show_page("history"), self._w.history_widget._check_folder()),
+            ),
+            Command(
+                "raw.options",
+                tr("Raw yt-dlp options...", "MainWindow"),
+                tr("Power", "MainWindow"),
+                ("flags", "cli", "command line", "arguments"),
+                "",
+                "terminal",
+                self._open_raw_options,
+            ),
+            Command(
+                "ui.toolkit.kit.toggle",
+                tr("Switch light / dark theme", "MainWindow"),
+                tr("Appearance", "MainWindow"),
+                ("dark mode", "light mode", "theme"),
+                "",
+                "moon",
+                self._w._toggle_theme,
+            ),
+            Command(
+                "appearance",
+                tr("Colour and effects...", "MainWindow"),
+                tr("Appearance", "MainWindow"),
+                ("accent", "mica", "acrylic", "color", "colour", "wallpaper", "material"),
+                "",
+                "palette",
+                self._open_appearance_dialog,
+            ),
+            Command(
+                "deps.check",
+                tr("Check dependencies", "MainWindow"),
+                tr("Tools", "MainWindow"),
+                ("ffmpeg", "yt-dlp", "update"),
+                "F5",
+                "stethoscope",
+                self._w._manual_dependency_check,
+            ),
+            Command(
+                "shortcuts",
+                tr("Keyboard shortcuts", "MainWindow"),
+                tr("Help", "MainWindow"),
+                ("keys", "hotkeys", "help"),
+                "F1",
+                "keyboard",
+                self._w._edit_shortcuts,
+            ),
         ]
-        return commands
+        # Show the keys the person actually uses (they can change them under Settings > General).
+        import dataclasses
+
+        from core import shortcuts
+
+        bindings = shortcuts.effective(self._w.settings.get("shortcuts"))
+        return [dataclasses.replace(c, shortcut=bindings[c.id]) if c.id in bindings else c for c in commands]
 
     def _open_appearance_dialog(self) -> None:
         AppearanceDialog(self._w.appearance, self._w).exec()
@@ -147,7 +248,8 @@ class ChecksController:
         self._w.settings["raw_ydl_options"] = text
         raw_options.set_active(text)
         self._w.log(
-            "Raw yt-dlp options cleared." if not text
+            "Raw yt-dlp options cleared."
+            if not text
             else f"Raw yt-dlp options saved ({raw_options.active().count} applied)."
         )
 
@@ -161,6 +263,7 @@ class ChecksController:
         if hasattr(self._w, "level_switch"):
             self._w.level_switch.setValue(level, emit=False)
         self._w._enforce_file_mode_visibility()
+        self._w._sync_package_visibility()
 
     def _on_ui_level_changed(self, level) -> None:
         self._apply_ui_level(level)
@@ -177,11 +280,11 @@ class ChecksController:
         elif self._w.options_panel.media_type() == "audio":
             picker.set_unavailable(tr("Audio only: the best audio quality is used.", "MainWindow"))
         elif self._w.options_panel.advanced_formats() or tab.preset_format_selector:
-            picker.set_unavailable(tr(
-                "A custom format is active. Switch to Advanced to change it.", "MainWindow"))
+            picker.set_unavailable(tr("A custom format is active. Switch to Advanced to change it.", "MainWindow"))
         else:
             picker.set_state(
-                result.get("formats") or [], tab.quality_combo.currentText() or "Best",
+                result.get("formats") or [],
+                tab.quality_combo.currentText() or "Best",
                 self._w.options_panel.container(),
             )
 
@@ -240,7 +343,8 @@ class ChecksController:
             if category in ("network", "timeout"):
                 self._w._failed_check_urls.add(url)
                 self._w._show_banner(
-                    "check_failed", "error",
+                    "check_failed",
+                    "error",
                     tr(
                         "{count} link check(s) failed due to a network problem.",
                         "MainWindow",
@@ -259,18 +363,21 @@ class ChecksController:
                 # video page).
                 try:
                     from urllib.parse import urlparse as _urlparse
+
                     host = (_urlparse(url).hostname or "").lower()
                 except (ValueError, AttributeError):
                     host = ""
                 if host.startswith("www."):
                     host = host[4:]
                 self._w._show_banner(
-                    "unsupported_url", "warning",
+                    "unsupported_url",
+                    "warning",
                     tr(
                         "yt-dlp couldn't find an extractor for "
                         "{host_or_url}. The URL may be to a page "
                         "yt-dlp doesn't handle, or the site isn't "
-                        "supported at all.", "MainWindow",
+                        "supported at all.",
+                        "MainWindow",
                     ).format(host_or_url=host or url),
                     tr("View supported sites", "MainWindow"),
                     lambda h=host: self._w._open_supported_sites(h),
@@ -292,7 +399,8 @@ class ChecksController:
                         "into the site (or save cookies from a browser "
                         "where you're already age-verified) and pick "
                         "the resulting profile in Advanced options "
-                        "\u2192 Authentication.", "MainWindow",
+                        "\u2192 Authentication.",
+                        "MainWindow",
                     )
                     banner_id = "age_restricted"
                 else:
@@ -301,21 +409,23 @@ class ChecksController:
                         "(or save cookies from a browser where you're "
                         "already signed in) and pick the resulting "
                         "profile in Advanced options \u2192 "
-                        "Authentication.", "MainWindow",
+                        "Authentication.",
+                        "MainWindow",
                     )
                     banner_id = "login_required"
                 from ui.dialogs.dialogs import webengine_available
+
                 if webengine_available():
                     action_text = tr("Log in & save cookies", "MainWindow")
                     action = self._w._open_login_browser
                 else:
                     action_text = tr("Manage cookie profiles", "MainWindow")
                     action = self._w._open_cookie_profiles_dialog
-                self._w._show_banner(banner_id, "warning", message,
-                                  action_text, action)
+                self._w._show_banner(banner_id, "warning", message, action_text, action)
             elif category == "extraction":
                 self._w._show_banner(
-                    "extraction_failed", "warning",
+                    "extraction_failed",
+                    "warning",
                     tr(
                         "yt-dlp couldn't parse this page. The site may "
                         "have changed since your yt-dlp was last updated.",
@@ -326,10 +436,10 @@ class ChecksController:
                 )
             elif category == "drm":
                 self._w._show_banner(
-                    "drm_protected", "warning",
+                    "drm_protected",
+                    "warning",
                     tr(
-                        "This content is DRM-protected, which yt-dlp "
-                        "can't download. Try a different source.",
+                        "This content is DRM-protected, which yt-dlp can't download. Try a different source.",
                         "MainWindow",
                     ),
                     tr("Open page in browser", "MainWindow"),
@@ -341,31 +451,35 @@ class ChecksController:
                 # banner for the same reasoning).
                 self._w._dismiss_banner("expired_url")
                 self._w._show_banner(
-                    "expired_url", "warning",
+                    "expired_url",
+                    "warning",
                     tr(
-                        "This link's signed URL has expired. Re-check "
-                        "it to fetch a fresh signed URL.", "MainWindow",
+                        "This link's signed URL has expired. Re-check it to fetch a fresh signed URL.",
+                        "MainWindow",
                     ),
                     tr("Re-check link", "MainWindow"),
                     lambda u=url: self._w._recheck_url(u),
                 )
             elif category == "rate_limit":
                 self._w._show_banner(
-                    "rate_limit", "warning",
+                    "rate_limit",
+                    "warning",
                     tr(
                         "The server is rate-limiting requests. Wait a "
                         "few minutes before retrying, or open network "
-                        "options to lower the parallelism.", "MainWindow",
+                        "options to lower the parallelism.",
+                        "MainWindow",
                     ),
                     tr("Open network options", "MainWindow"),
                     lambda: self._w._open_advanced_options("Network"),
                 )
             elif category == "region":
                 self._w._show_banner(
-                    "region_blocked", "warning",
+                    "region_blocked",
+                    "warning",
                     tr(
-                        "This content is blocked in your region. A VPN "
-                        "or proxy may help.", "MainWindow",
+                        "This content is blocked in your region. A VPN or proxy may help.",
+                        "MainWindow",
                     ),
                     tr("Open network options", "MainWindow"),
                     lambda: self._w._open_advanced_options("Network"),

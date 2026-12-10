@@ -2,7 +2,6 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-
 import math
 
 from PySide6.QtCore import Qt, QTimer
@@ -38,11 +37,13 @@ class ThemeMixin:
         def again():
             self._glass_reapply_pending = False
             self._apply_theme(bool(getattr(self, "dark_mode", False)))
+
         QTimer.singleShot(0, again)
 
     def _apply_theme(self, dark: bool) -> None:
         if not getattr(self, "_glass_hooked", False):
             from ui.toolkit import glass
+
             glass.options_changed().connect(self._glass_options_changed)
             self._glass_hooked = True
         veil = self.appearance.begin_fade()
@@ -62,16 +63,20 @@ class ThemeMixin:
             scale = 1.0
         if not math.isfinite(scale) or scale <= 0:
             scale = 1.0
-        qss = self.appearance.decorate(theme.apply_density(
-            theme.build_stylesheet(name, scale),
-            str(self.settings.get("ui_density", "comfortable")),
-        ))
+        qss = self.appearance.decorate(
+            theme.apply_density(
+                theme.build_stylesheet(name, scale),
+                str(self.settings.get("ui_density", "comfortable")),
+            )
+        )
         if qss != getattr(self, "_applied_qss", None):
             QApplication.instance().setStyleSheet(qss)
             self._applied_qss = qss
         ui_kit.set_theme(name)
         self.appearance.apply_window(name)
-        self.theme_btn.setText(("\u2600  " + tr("Light mode", "MainWindow")) if dark else ("\U0001f319  " + tr("Dark mode", "MainWindow")))
+        self.theme_btn.setText(
+            ("\u2600  " + tr("Light mode", "MainWindow")) if dark else ("\U0001f319  " + tr("Dark mode", "MainWindow"))
+        )
         # PART 2: layout direction. Applied here so every theme change
         # also re-syncs it; the setting itself is read via .get() because
         # __init__ calls _apply_theme before the Appearance widgets exist.
@@ -155,7 +160,7 @@ class ThemeMixin:
             self.log(
                 "App update check skipped: constants.APP_UPDATE_REPO is still "
                 "the shipped placeholder. Set it to the real GitHub "
-                "\"owner/repo\" before publishing a release."
+                '"owner/repo" before publishing a release.'
             )
             return
         super()._maybe_auto_check_app_update()

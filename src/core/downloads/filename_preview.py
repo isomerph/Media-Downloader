@@ -63,15 +63,26 @@ def preview_filename(template: str, info: dict | None = None) -> tuple[str | Non
     data.update(info or {})
     try:
         import yt_dlp
+
         # Never let yt-dlp print its own error: capture and report.
         class _Quiet:
-            def debug(self, msg): pass
-            def warning(self, msg): pass
-            def error(self, msg): warnings.append(str(msg))
-        ydl = yt_dlp.YoutubeDL({
-            "outtmpl": template, "quiet": True, "no_warnings": True,
-            "logger": _Quiet(),
-        })
+            def debug(self, msg):
+                pass
+
+            def warning(self, msg):
+                pass
+
+            def error(self, msg):
+                warnings.append(str(msg))
+
+        ydl = yt_dlp.YoutubeDL(
+            {
+                "outtmpl": template,
+                "quiet": True,
+                "no_warnings": True,
+                "logger": _Quiet(),
+            }
+        )
         name = ydl.prepare_filename(data)
     except Exception as error:  # noqa: BLE001
         text = str(error).replace("ERROR: ", "")
@@ -79,16 +90,11 @@ def preview_filename(template: str, info: dict | None = None) -> tuple[str | Non
     if not name:
         return None, ["This template produces an empty name."]
     if "%(ext)s" not in template and not re.search(r"\.\w{2,4}$", name):
-        warnings.append(
-            "No %(ext)s in the template, so files will be saved without an extension."
-        )
+        warnings.append("No %(ext)s in the template, so files will be saved without an extension.")
     known = {k for k in data}
     for field_name in re.findall(r"%\(([A-Za-z_][\w]*)", template):
         if field_name not in known:
-            warnings.append(
-                f"%({field_name})s isn't a field this preview knows; it may be empty (NA) "
-                "for some videos."
-            )
+            warnings.append(f"%({field_name})s isn't a field this preview knows; it may be empty (NA) for some videos.")
     if "/" in name or "\\" in name:
         warnings.append("The / in the template creates subfolders.")
     return name, warnings

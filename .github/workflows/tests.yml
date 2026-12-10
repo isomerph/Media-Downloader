@@ -61,9 +61,10 @@ jobs:
         shell: pwsh
 
       # A skipped test counts as a pass for GitHub. The expected skips on Windows are the two POSIX
-      # file-permission tests in test_audit_fixes and the two non-Windows file-route tests in test_cross_platform.
+      # file-permission tests in test_audit_fixes and the two non-Windows file-route tests in test_cross_platform, and the two fake-extractor tests
+      # in test_site_tools (the fake extractor is a shell script).
       - name: Fail on unexpected skipped tests
-        run: python .github/scripts/check_test_log.py test-log.txt 4
+        run: python .github/scripts/check_test_log.py test-log.txt 6
         shell: pwsh
 
       - name: Upload the test log
@@ -117,6 +118,24 @@ jobs:
 
       - name: Fail on skipped tests
         run: python .github/scripts/check_test_log.py test-log.txt 0
+
+      # Screenshot gate (informational): every page in light and dark at two sizes, compared with
+      # tests/screenshot_baselines. Fonts differ between machines, so a difference here is a prompt to look at the
+      # images, not a failure. Make it blocking with --strict once it has been stable for two weeks.
+      - name: Screenshots
+        continue-on-error: true
+        run: python tests/screenshots.py --out screenshot-output | tee screenshot-report.txt
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-linux
+          path: |
+            screenshot-output
+            screenshot-report.txt
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload the test log
         if: always()

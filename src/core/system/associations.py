@@ -9,6 +9,7 @@ a program is allowed to do: it makes the app a choice that appears in the Defaul
 "Capabilities" key), and it claims the type when nobody has chosen yet. ``status`` then tells the truth about who
 currently owns each type, and ``default_apps_uri`` opens the Settings page where the user makes the final pick.
 """
+
 from __future__ import annotations
 
 import os
@@ -38,11 +39,13 @@ class WinRegistry:
 
     def set(self, path: str, name: str, value: str) -> None:
         import winreg
+
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
 
     def get(self, path: str, name: str) -> str | None:
         import winreg
+
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
                 value, _ = winreg.QueryValueEx(key, name)
@@ -54,7 +57,8 @@ class WinRegistry:
         """Like ``get`` but through HKEY_CLASSES_ROOT, which merges the machine-wide and the per-user handlers.
         ``path`` is written as under ``Software\\Classes``."""
         import winreg
-        sub = path[len(CLASSES) + 1:] if path.lower().startswith(CLASSES.lower() + "\\") else path
+
+        sub = path[len(CLASSES) + 1 :] if path.lower().startswith(CLASSES.lower() + "\\") else path
         try:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, sub) as key:
                 value, _ = winreg.QueryValueEx(key, name)
@@ -64,6 +68,7 @@ class WinRegistry:
 
     def delete_value(self, path: str, name: str) -> None:
         import winreg
+
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.DeleteValue(key, name)
@@ -89,6 +94,7 @@ class WinRegistry:
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
             except OSError:
                 pass
+
         walk(path)
 
 
@@ -116,6 +122,7 @@ def _icon_path() -> str:
         return f"{sys.executable},0"
     try:
         from core.base import APP_ICON_PATH
+
         return str(APP_ICON_PATH) if APP_ICON_PATH else ""
     except Exception:  # noqa: BLE001 - an icon is cosmetic
         return ""
@@ -201,7 +208,7 @@ def repair(reg=None, command: str | None = None) -> bool:
     for _key, _label, kind, name in ASSOCIATIONS:
         if kind != "url":
             continue
-        existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")      # only what we wrote ourselves
+        existing = reg.get(f"{CLASSES}\\{name}\\shell\\open\\command", "")  # only what we wrote ourselves
         if existing and _is_ours(existing) and existing != command:
             _write_url_protocol(reg, name, command)
             changed = True
@@ -244,6 +251,7 @@ def _delete_value(reg, path: str, name: str) -> None:
     if sys.platform == "win32":
         try:
             import winreg
+
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.DeleteValue(key, name)
         except OSError:
@@ -258,7 +266,7 @@ def _is_ours(command: str | None) -> bool:
     if "mediadownloaderultra" in lowered.replace(" ", ""):
         return True
     if getattr(sys, "frozen", False) and sys.executable.lower() in lowered:
-        return True                               # a renamed or portable copy of the program
+        return True  # a renamed or portable copy of the program
     script = str(Path(__file__).resolve().parents[2] / "ui" / "main.py").lower()
     return script in lowered
 
@@ -266,8 +274,9 @@ def _is_ours(command: str | None) -> bool:
 def user_choice(reg, kind: str, name: str) -> str:
     """The ProgID the user picked in Settings > Default apps for this type ('' when they never picked).
     Windows 10 and 11 honour this over everything under Software\\Classes."""
-    path = (f"{_ASSOC_ROOT}\\UrlAssociations\\{name}\\UserChoice" if kind == "url"
-            else f"{_FILEEXTS}\\{name}\\UserChoice")
+    path = (
+        f"{_ASSOC_ROOT}\\UrlAssociations\\{name}\\UserChoice" if kind == "url" else f"{_FILEEXTS}\\{name}\\UserChoice"
+    )
     # Recent Windows 11 builds keep the pick under UserChoiceLatest as well.
     return reg.get(path, "ProgId") or reg.get(path + "Latest", "ProgId") or ""
 
@@ -319,6 +328,9 @@ def _notify_shell() -> None:
         return
     try:
         import ctypes
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x3000, None, None)   # SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT: never waits for Explorer
+
+        ctypes.windll.shell32.SHChangeNotify(
+            0x08000000, 0x3000, None, None
+        )  # SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT: never waits for Explorer
     except (AttributeError, OSError):
         pass

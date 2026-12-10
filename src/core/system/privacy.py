@@ -1,4 +1,5 @@
 """What the app and its browser extension can do, in plain words, plus the statistics that never leave this computer."""
+
 from __future__ import annotations
 
 import json
@@ -37,15 +38,22 @@ def extension_permissions(manifest_path: Path) -> list[dict]:
     if not isinstance(manifest, dict):
         raise ValueError("The extension manifest is not valid.")
     rows = []
-    for kind, keys in (("required", manifest.get("permissions", [])),
-                       ("optional", manifest.get("optional_permissions", []) + manifest.get("optional_host_permissions", []))):
+    for kind, keys in (
+        ("required", manifest.get("permissions", [])),
+        ("optional", manifest.get("optional_permissions", []) + manifest.get("optional_host_permissions", [])),
+    ):
         for key in keys:
             rows.append({"permission": key, "kind": kind, "words": PERMISSION_WORDS.get(key, "")})
     for item in manifest.get("content_scripts", []):
         for match in item.get("matches", []):
-            rows.append({"permission": f"content script on {match}", "kind": "required",
-                         "words": "Runs on every web page only to find videos and show a small Download button over them. "
-                                  "Nothing is sent until you click that button."})
+            rows.append(
+                {
+                    "permission": f"content script on {match}",
+                    "kind": "required",
+                    "words": "Runs on every web page only to find videos and show a small Download button over them. "
+                    "Nothing is sent until you click that button.",
+                }
+            )
     return rows
 
 
@@ -59,13 +67,21 @@ def _whole(value) -> int:
 def summarize(stats: dict | None) -> dict[str, object]:
     """Totals for the statistics page, from the local stats file. Pure arithmetic on what is already on disk."""
     stats = stats or {}
-    total, ok, failed = _whole(stats.get("total_downloads")), _whole(stats.get("successful")), _whole(stats.get("failed"))
+    total, ok, failed = (
+        _whole(stats.get("total_downloads")),
+        _whole(stats.get("successful")),
+        _whole(stats.get("failed")),
+    )
     raw_sites = stats.get("by_website")
     sites: dict = raw_sites if isinstance(raw_sites, dict) else {}
-    top = sorted(((str(k), _whole(v)) for k, v in sites.items() if isinstance(v, (int, float)) and not isinstance(v, bool)),
-                 key=lambda kv: -kv[1])[:5]
+    top = sorted(
+        ((str(k), _whole(v)) for k, v in sites.items() if isinstance(v, (int, float)) and not isinstance(v, bool)),
+        key=lambda kv: -kv[1],
+    )[:5]
     return {
-        "total": total, "successful": ok, "failed": failed,
+        "total": total,
+        "successful": ok,
+        "failed": failed,
         "success_rate": round(100.0 * ok / (ok + failed), 1) if ok + failed else None,
         "bytes": _whole(stats.get("total_bytes")),
         "seconds": _whole(stats.get("total_time")),

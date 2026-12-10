@@ -45,7 +45,8 @@ class ProfilesMixin:
         if quality and tab.quality_combo.findText(quality) >= 0:
             tab.quality_combo.setCurrentText(quality)
         tab.update_size_estimate(
-            self.options_panel.media_type(), self.options_panel.advanced_formats(),
+            self.options_panel.media_type(),
+            self.options_panel.advanced_formats(),
         )
 
     def _on_media_type_choice_changed(self, _index: int) -> None:
@@ -119,12 +120,13 @@ class ProfilesMixin:
             self.download_preset_combo.addItem(preset, preset)
         for bid, bprofile in BUILTIN_DOWNLOAD_PROFILES.items():
             self.download_preset_combo.addItem(
-                bprofile["name"], f"builtin:{bid}",
+                bprofile["name"],
+                f"builtin:{bid}",
             )
         for profile in profiles:
             self.download_preset_combo.addItem(profile["name"], f"custom:{profile['id']}")
-        wanted = current if self.download_preset_combo.findData(current) >= 0 else (
-            f"custom:{saved_id}" if saved_id else ""
+        wanted = (
+            current if self.download_preset_combo.findData(current) >= 0 else (f"custom:{saved_id}" if saved_id else "")
         )
         self.download_preset_combo.setCurrentIndex(max(0, self.download_preset_combo.findData(wanted)))
         self.download_preset_combo.blockSignals(False)
@@ -136,8 +138,10 @@ class ProfilesMixin:
             None,
         )
         name, ok = QInputDialog.getText(
-            self, tr("Save Download Profile", "MainWindow"),
-            tr("Profile name:", "MainWindow"), text=existing["name"] if existing else "",
+            self,
+            tr("Save Download Profile", "MainWindow"),
+            tr("Profile name:", "MainWindow"),
+            text=existing["name"] if existing else "",
         )
         name = name.strip()
         if not ok or not name:
@@ -147,7 +151,8 @@ class ProfilesMixin:
         same_name = next((p for p in profiles if p["name"].casefold() == name.casefold()), None)
         if same_name and (existing is None or same_name["id"] != existing["id"]):
             answer = QMessageBox.question(
-                self, tr("Replace Profile", "MainWindow"),
+                self,
+                tr("Replace Profile", "MainWindow"),
                 tr("A profile named '{name}' already exists. Replace it?", "MainWindow").format(name=name),
             )
             if answer != QMessageBox.Yes:
@@ -157,7 +162,10 @@ class ProfilesMixin:
         settings = self.options_panel.current_settings_dict()
         settings["folder"] = self.folder_edit.text()
         tab = self._selected_tab()
-        format_intent = {key: "" for key in ("quality", "height", "bitrate", "vbr", "selector", "fps", "vcodec", "acodec", "format_id")}
+        format_intent = {
+            key: ""
+            for key in ("quality", "height", "bitrate", "vbr", "selector", "fps", "vcodec", "acodec", "format_id")
+        }
         if tab is not None:
             format_intent["quality"] = tab.quality_combo.currentText()
             format_intent["selector"] = tab.preset_format_selector or ""
@@ -171,8 +179,11 @@ class ProfilesMixin:
             else:
                 format_id = tab.audio_format_map.get(tab.quality_combo.currentText())
                 audio_info = next(
-                    (item for item in (tab.check_result or {}).get("audio_formats", [])
-                     if item.get("format_id") == format_id),
+                    (
+                        item
+                        for item in (tab.check_result or {}).get("audio_formats", [])
+                        if item.get("format_id") == format_id
+                    ),
                     {},
                 )
                 format_intent["bitrate"] = str(audio_info.get("abr") or "")
@@ -195,6 +206,7 @@ class ProfilesMixin:
 
     def _manage_download_profiles(self) -> None:
         from ui.dialogs.dialogs import DownloadProfilesDialog
+
         DownloadProfilesDialog(self).exec()
         selected = self.download_preset_combo.currentData() or ""
         self._refresh_download_profile_combo()
@@ -205,6 +217,7 @@ class ProfilesMixin:
         # Item 49: accept a "builtin:<id>" prefix for shipped profiles.
         if profile_id.startswith("builtin:"):
             from core.base import BUILTIN_DOWNLOAD_PROFILES
+
             profile = BUILTIN_DOWNLOAD_PROFILES.get(
                 profile_id.split(":", 1)[1],
             )
@@ -226,9 +239,7 @@ class ProfilesMixin:
         # to "Recommended". See constants.LEGACY_QUALITY_PRESET_ALIASES.
         quick_preset = normalize_quality_preset(profile.get("quick_preset", ""))
         self.options_panel.apply_settings(profile["settings"])
-        self.media_type_combo.setCurrentIndex(
-            self.media_type_combo.findData(self.options_panel.media_type())
-        )
+        self.media_type_combo.setCurrentIndex(self.media_type_combo.findData(self.options_panel.media_type()))
         self.folder_edit.setText(profile.get("destination") or profile["settings"].get("folder", ""))
         self.options_panel.quality_preset_combo.setCurrentText(quick_preset)
         format_intent = profile.get("format", {})
@@ -242,7 +253,9 @@ class ProfilesMixin:
         for url, tab in self.video_tabs.items():
             if not tab.check_result or not tab.check_result.get("valid"):
                 tab.apply_preset_format_selector(selector)
-                tab.video_bitrate_limit = int(format_intent["vbr"]) if _ascii_digits(format_intent.get("vbr", "")) else None
+                tab.video_bitrate_limit = (
+                    int(format_intent["vbr"]) if _ascii_digits(format_intent.get("vbr", "")) else None
+                )
                 continue
             tab.apply_preset_format_selector(selector)
             tab.video_bitrate_limit = int(format_intent["vbr"]) if _ascii_digits(format_intent.get("vbr", "")) else None
@@ -277,12 +290,14 @@ class ProfilesMixin:
                     wanted_bitrate = float(format_intent.get("bitrate") or 0)
                     if not math.isfinite(wanted_bitrate):
                         wanted_bitrate = 0.0
-                except (TypeError, ValueError, OverflowError):     # hand-edited / imported profile
+                except (TypeError, ValueError, OverflowError):  # hand-edited / imported profile
                     wanted_bitrate = 0.0
                 audio_formats = tab.check_result.get("audio_formats", [])
                 if wanted_bitrate and audio_formats:
                     nearest = min(audio_formats, key=lambda item: abs((item.get("abr") or 0) - wanted_bitrate))
-                    label = next((name for name, fid in tab.audio_format_map.items() if fid == nearest.get("format_id")), None)
+                    label = next(
+                        (name for name, fid in tab.audio_format_map.items() if fid == nearest.get("format_id")), None
+                    )
                     if label:
                         tab.quality_combo.setCurrentText(label)
             tab.update_size_estimate(media_type, advanced)
@@ -290,12 +305,12 @@ class ProfilesMixin:
 
         self._refresh_all_quality_options()
 
-
     def _open_format_dialog(self) -> None:
         tab = self._selected_tab()
         if tab is None:
             QMessageBox.information(
-                self, tr("Format", "MainWindow"),
+                self,
+                tr("Format", "MainWindow"),
                 tr("Select a link card first.", "MainWindow"),
             )
             return
@@ -306,8 +321,37 @@ class ProfilesMixin:
             if self._selected_url:
                 self._refresh_card_for_url(self._selected_url)
 
+    def _refresh_download_reason(self) -> None:
+        """A disabled Download button says why, as a tooltip."""
+        if not hasattr(self, "add_all_btn"):
+            return
+        total = len(self.video_tabs)
+        if self._checking_count > 0:
+            reason = tr("Waiting for the links to be checked", "MainWindow")
+        elif total == 0:
+            reason = tr("Add a link to start", "MainWindow")
+        elif not any(t.check_result and t.check_result.get("valid") for t in self.video_tabs.values()):
+            reason = tr("None of the links can be downloaded. Open a link card to see why.", "MainWindow")
+        else:
+            reason = tr("Add the checked links to the queue", "MainWindow")
+        self.add_all_btn.setToolTip(reason)
+        self.add_all_btn.setAccessibleDescription(reason)
+
+    def _sync_package_visibility(self) -> None:
+        """Simple mode hides the package name until it can matter (more than one link)."""
+        edit = getattr(self, "package_edit", None)
+        if edit is None:
+            return
+        simple = self.settings.get("ui_level") == "simple"
+        edit.setVisible(not simple or len(self.video_tabs) > 1 or bool(edit.text().strip()))
+
     def _update_add_all_button(self) -> None:
+        self._update_add_all_state()
+        self._sync_package_visibility()
+
+    def _update_add_all_state(self) -> None:
         self._refresh_format_summary()
+        self._refresh_download_reason()
         total = len(self.video_tabs)
         if self._checking_count > 0:
             done = max(0, total - self._checking_count)
@@ -318,7 +362,8 @@ class ProfilesMixin:
             self.add_all_btn.setEnabled(False)
             self._sticky_summary.setText(
                 tr("Checking {checking} of {total} link(s)...", "MainWindow").format(
-                    checking=self._checking_count, total=total,
+                    checking=self._checking_count,
+                    total=total,
                 )
             )
             return
@@ -328,9 +373,7 @@ class ProfilesMixin:
             self.add_all_btn.setEnabled(False)
             self._sticky_summary.setText("")
             return
-        valid_count = sum(
-            1 for t in self.video_tabs.values() if t.check_result and t.check_result.get("valid")
-        )
+        valid_count = sum(1 for t in self.video_tabs.values() if t.check_result and t.check_result.get("valid"))
         if valid_count == 0:
             self.add_all_btn.set_icon_name("download")
             self.add_all_btn.setText(tr("Download", "MainWindow"))
@@ -338,15 +381,14 @@ class ProfilesMixin:
             self._sticky_summary.setText(tr("No valid links.", "MainWindow"))
         else:
             label = (
-                tr("Download ({count} video)", "MainWindow") if valid_count == 1
+                tr("Download ({count} video)", "MainWindow")
+                if valid_count == 1
                 else tr("Download ({count} videos)", "MainWindow")
             )
             self.add_all_btn.set_icon_name("download")
             self.add_all_btn.setText(label.format(count=valid_count))
             self.add_all_btn.setEnabled(True)
-            self._sticky_summary.setText(
-                tr("{count} link(s) ready.", "MainWindow").format(count=valid_count)
-            )
+            self._sticky_summary.setText(tr("{count} link(s) ready.", "MainWindow").format(count=valid_count))
 
     def _retry_failed_checks(self) -> None:
         """Drops the cached failure for each failed URL so _scan_urls
@@ -432,7 +474,8 @@ class ProfilesMixin:
             return
         target = self.options_panel.preferred_quality()
         applied = sum(
-            1 for tab in self.video_tabs.values()
+            1
+            for tab in self.video_tabs.values()
             if tab.apply_preferred_quality(self.options_panel.media_type(), False, target)
         )
         if applied:
@@ -495,21 +538,27 @@ class ProfilesMixin:
             else:
                 source_id = source.audio_format_map.get(source_quality)
                 source_format = next(
-                    (fmt for fmt in source.check_result.get("audio_formats", [])
-                     if fmt.get("format_id") == source_id),
+                    (fmt for fmt in source.check_result.get("audio_formats", []) if fmt.get("format_id") == source_id),
                     None,
                 )
                 if source_format and target.audio_format_map:
                     source_bitrate = source_format.get("abr") or 0
                     target_formats = target.check_result.get("audio_formats", [])
-                    nearest_format = min(
-                        target_formats,
-                        key=lambda fmt: abs((fmt.get("abr") or 0) - source_bitrate),
-                    ) if target_formats else None
+                    nearest_format = (
+                        min(
+                            target_formats,
+                            key=lambda fmt: abs((fmt.get("abr") or 0) - source_bitrate),
+                        )
+                        if target_formats
+                        else None
+                    )
                     if nearest_format:
                         label = next(
-                            (name for name, format_id in target.audio_format_map.items()
-                             if format_id == nearest_format.get("format_id")),
+                            (
+                                name
+                                for name, format_id in target.audio_format_map.items()
+                                if format_id == nearest_format.get("format_id")
+                            ),
                             None,
                         )
                         if label:
@@ -519,7 +568,8 @@ class ProfilesMixin:
             # Re-render every affected card so its format summary chip
             # reflects the newly-copied format.
             url_for_target = next(
-                (u for u, t in self.video_tabs.items() if t is target), None,
+                (u for u, t in self.video_tabs.items() if t is target),
+                None,
             )
             if url_for_target:
                 self._refresh_card_for_url(url_for_target)

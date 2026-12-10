@@ -50,18 +50,53 @@ DENIED_FLAGS = {
 
 # Keys the app manages itself; a raw flag that sets one is dropped.
 PROTECTED_KEYS = {
-    "outtmpl", "paths", "progress_hooks", "postprocessor_hooks", "logger", "simulate",
-    "skip_download_archive", "download_archive", "cookiefile", "cookiesfrombrowser",
-    "ffmpeg_location", "quiet", "no_warnings", "noprogress", "consoletitle",
-    "load_info_filename", "batchfile", "listformats", "dump_single_json", "forcejson",
-    "forceurl", "forceprint", "print_to_file", "exec_cmd", "update_self", "plugin_dirs",
-    "ignoreerrors", "color", "noplaylist", "playlist_items",
-    "netrc_cmd", "netrc_location", "external_downloader", "external_downloader_args", "write_pages", "dump_intermediate_pages",
+    "outtmpl",
+    "paths",
+    "progress_hooks",
+    "postprocessor_hooks",
+    "logger",
+    "simulate",
+    "skip_download_archive",
+    "download_archive",
+    "cookiefile",
+    "cookiesfrombrowser",
+    "ffmpeg_location",
+    "quiet",
+    "no_warnings",
+    "noprogress",
+    "consoletitle",
+    "load_info_filename",
+    "batchfile",
+    "listformats",
+    "dump_single_json",
+    "forcejson",
+    "forceurl",
+    "forceprint",
+    "print_to_file",
+    "exec_cmd",
+    "update_self",
+    "plugin_dirs",
+    "ignoreerrors",
+    "color",
+    "noplaylist",
+    "playlist_items",
+    "netrc_cmd",
+    "netrc_location",
+    "external_downloader",
+    "external_downloader_args",
+    "write_pages",
+    "dump_intermediate_pages",
     "cachedir",
 }
 # Keys a power user is allowed to replace outright.
-OVERRIDABLE_KEYS = {"format", "format_sort", "format_sort_force", "merge_output_format",
-                    "allow_multiple_video_streams", "allow_multiple_audio_streams"}
+OVERRIDABLE_KEYS = {
+    "format",
+    "format_sort",
+    "format_sort_force",
+    "merge_output_format",
+    "allow_multiple_video_streams",
+    "allow_multiple_audio_streams",
+}
 _AUDIO_KEYS = {"final_ext"}
 # Postprocessors that are yt-dlp bookkeeping, not something the user asked for.
 _NOISE_POSTPROCESSORS = {"FFmpegConcat"}
@@ -72,8 +107,8 @@ _BLOCKED_POSTPROCESSORS = {"Exec"}
 @dataclass
 class RawOptions:
     options: dict = field(default_factory=dict)
-    errors: list[str] = field(default_factory=list)       # make the text invalid
-    warnings: list[str] = field(default_factory=list)     # parsed, but something was dropped
+    errors: list[str] = field(default_factory=list)  # make the text invalid
+    warnings: list[str] = field(default_factory=list)  # parsed, but something was dropped
 
     @property
     def ok(self) -> bool:
@@ -107,6 +142,7 @@ def _canonical_tokens(tokens: list[str]) -> list[str]:
     long flag in full first, so the block list below sees the real name and cannot be walked around."""
     try:
         from yt_dlp.options import create_parser
+
         parser = create_parser()
         match = parser._match_long_opt
     except Exception:  # noqa: BLE001 - without the parser, fall back to the tokens as typed
@@ -133,6 +169,7 @@ def _denied_short_in_cluster(token: str):
         return None
     try:
         from yt_dlp.options import create_parser
+
         short_opts = create_parser()._short_opt
     except Exception:  # noqa: BLE001 - fall back to the old two-character check
         return None
@@ -148,6 +185,7 @@ def _denied_short_in_cluster(token: str):
 
 def _baseline() -> dict:
     import yt_dlp
+
     return yt_dlp.parse_options([]).ydl_opts
 
 
@@ -178,6 +216,7 @@ def parse(text: str) -> RawOptions:
 
     try:
         import yt_dlp
+
         parsed = yt_dlp.parse_options(tokens)
     except SystemExit:
         result.errors.append("yt-dlp could not read these options.")
@@ -188,8 +227,8 @@ def parse(text: str) -> RawOptions:
         return result
     if parsed.urls:
         result.errors.append(
-            "Links do not belong here (found: {}). Paste links on the Download page.".format(
-                ", ".join(parsed.urls[:2])))
+            "Links do not belong here (found: {}). Paste links on the Download page.".format(", ".join(parsed.urls[:2]))
+        )
         return result
 
     base = _baseline()
@@ -198,7 +237,7 @@ def parse(text: str) -> RawOptions:
         if key == "postprocessors":
             continue
         if key.startswith("_") or base.get(key) == value:
-            continue          # yt-dlp's own notes, or unchanged defaults
+            continue  # yt-dlp's own notes, or unchanged defaults
         if key in _AUDIO_KEYS:
             result.warnings.append("Audio extraction is set under Audio format in the app; the flag was ignored.")
             continue
@@ -264,6 +303,7 @@ def apply(options: dict) -> dict:
                 if marker not in seen:
                     existing.append(dict(pp))
         elif key in OVERRIDABLE_KEYS or key not in options:
-            options[key] = list(value) if isinstance(value, list) else (
-                dict(value) if isinstance(value, dict) else value)
+            options[key] = (
+                list(value) if isinstance(value, list) else (dict(value) if isinstance(value, dict) else value)
+            )
     return options

@@ -127,7 +127,7 @@ class QueueActionsMixin:
         for i, widget in enumerate(ordered_widgets):
             current = self._cards_layout.itemAt(i)
             if current is not None and current.widget() is widget:
-                continue                      # already in place: re-inserting a thousand cards per add made adding quadratic
+                continue  # already in place: re-inserting a thousand cards per add made adding quadratic
             self._cards_layout.insertWidget(i, widget)
 
     # ------------------------------------------------------------------
@@ -148,10 +148,15 @@ class QueueActionsMixin:
     def _apply_thumbnail_to_card(self, item_id: str) -> None:
         card = self._cards.get(item_id)
         item = self.manager.get_item(item_id)
-        if card is not None and item is not None and not card.has_thumbnail \
-                and (item.get("options") or {}).get("_job_kind") == "direct":
+        if (
+            card is not None
+            and item is not None
+            and not card.has_thumbnail
+            and (item.get("options") or {}).get("_job_kind") == "direct"
+        ):
             # A plain file never has a thumbnail: give it its type icon instead of a grey box.
             from core.utils import link_file_kind
+
             card.set_kind_icon(link_file_kind(item.get("url", "")))
             return
         if card is None or item is None or self.thumbnail_provider is None:
@@ -187,26 +192,16 @@ class QueueActionsMixin:
         #                 attempt ends, e.g. during Verifying)
         #   nothing    -> em dash
         if status == "Done":
-            size_text = (
-                format_size(item["file_size_bytes"])
-                if item.get("file_size_bytes") else "\u2014"
-            )
+            size_text = format_size(item["file_size_bytes"]) if item.get("file_size_bytes") else "\u2014"
         else:
-            downloaded = (
-                item.get("downloaded_bytes")
-                or item.get("final_downloaded_bytes")
-            )
-            total = (
-                item.get("total_bytes")
-                or item.get("file_size_bytes")
-            )
+            downloaded = item.get("downloaded_bytes") or item.get("final_downloaded_bytes")
+            total = item.get("total_bytes") or item.get("file_size_bytes")
             size_text = format_bytes_progress(downloaded, total) or "\u2014"
             # B2: a queued item has no bytes yet, so the progress
             # formatter returns the "—" placeholder. Surface the
             # enqueue-time estimate instead, tagged so the user knows
             # it's not a measurement.
-            if (size_text == "\u2014" and status in ("Queued", "Paused")
-                    and item.get("estimated_size_bytes")):
+            if size_text == "\u2014" and status in ("Queued", "Paused") and item.get("estimated_size_bytes"):
                 size_text = format_size(item["estimated_size_bytes"]) + " (est.)"
         return (
             f"{item['title']}\n{site}",
@@ -220,8 +215,13 @@ class QueueActionsMixin:
 
     def _status_tag(self, status: str) -> str:
         return {
-            "Queued": "queued", "Downloading": "downloading", "Verifying": "downloading",
-            "Done": "done", "Failed": "failed", "Canceled": "canceled", "Paused": "paused",
+            "Queued": "queued",
+            "Downloading": "downloading",
+            "Verifying": "downloading",
+            "Done": "done",
+            "Failed": "failed",
+            "Canceled": "canceled",
+            "Paused": "paused",
         }.get(status, "queued")
 
     def _update_row_progress(self, key: str, row: QTreeWidgetItem, item: dict) -> None:
@@ -348,8 +348,7 @@ class QueueActionsMixin:
         initial_summary = self.manager.group_summary(group_id)
         row.setText(
             1,
-            _group_status_display(initial_summary) if initial_summary
-            else tr("Queued", "QueueWidget"),
+            _group_status_display(initial_summary) if initial_summary else tr("Queued", "QueueWidget"),
         )
         self.tree.addTopLevelItem(row)
         row.setExpanded(True)
@@ -366,11 +365,18 @@ class QueueActionsMixin:
         if summary is None:
             return
         if row is not None:
-            extra = tr(", {failed} failed", "QueueWidget").format(failed=summary['failed']) if summary["failed"] else ""
+            extra = tr(", {failed} failed", "QueueWidget").format(failed=summary["failed"]) if summary["failed"] else ""
             eta_note = f" \u00b7 ~{format_eta(summary['max_eta'])} left" if summary["max_eta"] else ""
-            row.setText(0, tr("{title}  ({done}/{total} done{extra}{eta})", "QueueWidget").format(
-                title=summary['title'], done=summary['done'], total=summary['total'], extra=extra, eta=eta_note,
-            ))
+            row.setText(
+                0,
+                tr("{title}  ({done}/{total} done{extra}{eta})", "QueueWidget").format(
+                    title=summary["title"],
+                    done=summary["done"],
+                    total=summary["total"],
+                    extra=extra,
+                    eta=eta_note,
+                ),
+            )
             row.setText(1, _group_status_display(summary))
             row.setText(3, f"{_safe_pct(summary['pct']):.0f}%")
             row.setForeground(1, self._status_tag_color(summary["tag"]))
@@ -430,18 +436,21 @@ class QueueActionsMixin:
             text = tr(
                 "Active: {active}   |   Queued: {queued}   |   "
                 "Paused: {paused}   |   Done: {done}   |   "
-                "Failed/Canceled: {failed}", "QueueWidget",
+                "Failed/Canceled: {failed}",
+                "QueueWidget",
             ).format(
-                active=counts['active'], queued=counts['queued'], paused=counts['paused'],
-                done=counts['done'], failed=counts['failed'],
+                active=counts["active"],
+                queued=counts["queued"],
+                paused=counts["paused"],
+                done=counts["done"],
+                failed=counts["failed"],
             )
         # #27: colour-blind-safe glyph prefix on the queue summary.
         # Same glyphs as the queue card status chips and the status
         # bar, so the paused / active / idle states read consistently
         # without relying on the label wording alone.
         if self.manager.queue_paused:
-            text = tr("\u23f8 Queue paused \u2014 {summary}",
-                      "QueueWidget").format(summary=text)
+            text = tr("\u23f8 Queue paused \u2014 {summary}", "QueueWidget").format(summary=text)
         self.summary_label.setText(text)
 
     def _refresh_overall_progress(self) -> None:
@@ -450,9 +459,10 @@ class QueueActionsMixin:
             self.overall_progress_label.setText("")
             self.overall_progress_bar.setValue(0)
             return
-        text = tr("Overall: {done}/{total} done", "QueueWidget").format(done=p['done'], total=p['total'])
+        text = tr("Overall: {done}/{total} done", "QueueWidget").format(done=p["done"], total=p["total"])
         if p["downloading"]:
-            text += tr(" \u2022 {active} active", "QueueWidget").format(active=p['downloading'])
+            text += tr(" \u2022 {active} active", "QueueWidget").format(active=p["downloading"])
+
         # B2: remaining bytes across Downloading / Verifying / Paused
         # / Queued items. When total_bytes is known (an active or
         # paused item), use the real figure. When it isn't (a queued
@@ -474,9 +484,7 @@ class QueueActionsMixin:
                 return max(0, estimate - downloaded)
             return 0
 
-        remaining_bytes = sum(
-            _remaining_bytes(item) for item in self.manager.queue_items.values()
-        )
+        remaining_bytes = sum(_remaining_bytes(item) for item in self.manager.queue_items.values())
         if remaining_bytes > 0:
             text += tr(" \u2022 {size} left", "QueueWidget").format(
                 size=format_size(remaining_bytes),
@@ -596,9 +604,13 @@ class QueueActionsMixin:
                 self.speed_graph.setVisible(False)
                 self.segment_map.setVisible(False)
                 self.detail_progress.setValue(int(_safe_pct(summary["pct"])))
-                self.detail_label.setText(tr("{title} - {done}/{total} videos done", "QueueWidget").format(
-                    title=summary['title'], done=summary['done'], total=summary['total'],
-                ))
+                self.detail_label.setText(
+                    tr("{title} - {done}/{total} videos done", "QueueWidget").format(
+                        title=summary["title"],
+                        done=summary["done"],
+                        total=summary["total"],
+                    )
+                )
                 self.detail_container.setVisible(True)
             return
         item = self.manager.get_item(key)
@@ -634,9 +646,12 @@ class QueueActionsMixin:
         parts.append(tr("ETA {eta}", "QueueWidget").format(eta=format_eta(item.get("eta"))))
         fragment_count = item.get("fragment_count")
         if fragment_count:
-            parts.append(tr("Fragment {index}/{count}", "QueueWidget").format(
-                index=item.get("fragment_index") or 0, count=fragment_count,
-            ))
+            parts.append(
+                tr("Fragment {index}/{count}", "QueueWidget").format(
+                    index=item.get("fragment_index") or 0,
+                    count=fragment_count,
+                )
+            )
         detail = [" - ".join(parts)]
         total = item.get("total_bytes") or item.get("final_total_bytes")
         downloaded = item.get("downloaded_bytes")
@@ -655,9 +670,11 @@ class QueueActionsMixin:
             stats.append(tr("Peak {speed}", "QueueWidget").format(speed=format_speed(item["peak_speed"])))
         elapsed = item.get("downloaded_time")
         if isinstance(elapsed, (int, float)) and math.isfinite(elapsed):
-            stats.append(tr("Downloaded {time}", "QueueWidget").format(
-                time=format_duration(max(1, int(elapsed))),
-            ))
+            stats.append(
+                tr("Downloaded {time}", "QueueWidget").format(
+                    time=format_duration(max(1, int(elapsed))),
+                )
+            )
         connections = item.get("connection_count")
         if connections is not None:
             stats.append(tr("Connections {count}", "QueueWidget").format(count=connections))
@@ -676,10 +693,7 @@ class QueueActionsMixin:
                 "held - new downloads will wait until you click Resume All."
             )
         else:
-            self.manager.log.emit(
-                f"Pause All: pausing {n} download(s). The queue is held "
-                "until you click Resume All."
-            )
+            self.manager.log.emit(f"Pause All: pausing {n} download(s). The queue is held until you click Resume All.")
 
     def _resume_all(self) -> None:
         n = self.manager.resume_all()
@@ -690,6 +704,7 @@ class QueueActionsMixin:
             self.manager.log.emit("Resume All: the queue is no longer held.")
         else:
             self.manager.log.emit(f"Resume All: resumed {n} download(s).")
+
     def _cancel_all(self) -> None:
         # M9: cancel_all now covers Verifying and Paused and
         # Failed-with-retry-pending too, so the second return value is
@@ -698,10 +713,7 @@ class QueueActionsMixin:
         if active == 0 and removed == 0:
             self.manager.log.emit("Cancel All: nothing in the queue to cancel.")
         else:
-            self.manager.log.emit(
-                f"Cancel All: cancelled {active} active download(s) "
-                f"and removed {removed} item(s)."
-            )
+            self.manager.log.emit(f"Cancel All: cancelled {active} active download(s) and removed {removed} item(s).")
 
     def _retry_all_failed(self) -> None:
         n = self.manager.retry_all_failed()

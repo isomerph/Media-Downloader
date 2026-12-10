@@ -9,6 +9,7 @@ solid tonal surfaces so lists stay readable.
 
 "Reduce transparency" swaps every glass surface for a solid tonal fill.
 """
+
 from __future__ import annotations
 
 import time
@@ -35,7 +36,7 @@ class _Options(QObject):
 _options: _Options | None = None
 _strength = DEFAULT_STRENGTH
 _reduced = False
-_HC_SECONDS = 2.0                                   # how long the OS answer for "high contrast" is reused
+_HC_SECONDS = 2.0  # how long the OS answer for "high contrast" is reused
 _hc = {"at": 0.0, "value": False, "known": False}
 
 
@@ -88,7 +89,7 @@ def reduce_transparency() -> bool:
 
 
 def _alpha(color: QColor, value: float) -> QColor:
-    color.setAlphaF(max(0.0, min(1.0, value)))      # an out-of-range value would only make Qt print a warning
+    color.setAlphaF(max(0.0, min(1.0, value)))  # an out-of-range value would only make Qt print a warning
     return color
 
 
@@ -106,13 +107,26 @@ def tokens(palette: dict | None = None, name: str | None = None) -> dict[str, ob
     border_lo = _alpha(QColor(light), s["border"] * (0.35 if dark else 0.45))
     highlight = _alpha(QColor("#FFFFFF"), s["highlight"] * (1.0 if dark else 3.0))
     shadow = _alpha(QColor(p["shadow"]), s["shadow"])
-    return {"tint_top": tint_top, "tint_bottom": tint_bottom, "border_hi": border_hi, "border_lo": border_lo,
-            "highlight": highlight, "shadow": shadow, "solid": QColor(p["surface_container_high"]),
-            "solid_border": QColor(p["outline_variant"])}
+    return {
+        "tint_top": tint_top,
+        "tint_bottom": tint_bottom,
+        "border_hi": border_hi,
+        "border_lo": border_lo,
+        "highlight": highlight,
+        "shadow": shadow,
+        "solid": QColor(p["surface_container_high"]),
+        "solid_border": QColor(p["outline_variant"]),
+    }
 
 
-def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: dict | None = None,
-                solid: bool | None = None, floor: float = 0.0) -> None:
+def paint_glass(
+    painter: QPainter,
+    rect: QRectF,
+    radius: float,
+    palette: dict | None = None,
+    solid: bool | None = None,
+    floor: float = 0.0,
+) -> None:
     """Draw one glass panel into ``rect``. ``solid`` forces the reduced-transparency look.
 
     ``floor`` is the least opacity the tint may have: dialogs pass about 0.85 so
@@ -123,8 +137,14 @@ def paint_glass(painter: QPainter, rect: QRectF, radius: float, palette: dict | 
     paint_glass_path(painter, path, inner, palette, solid, floor)
 
 
-def paint_glass_path(painter: QPainter, path: QPainterPath, inner: QRectF, palette: dict | None = None,
-                     solid: bool | None = None, floor: float = 0.0) -> None:
+def paint_glass_path(
+    painter: QPainter,
+    path: QPainterPath,
+    inner: QRectF,
+    palette: dict | None = None,
+    solid: bool | None = None,
+    floor: float = 0.0,
+) -> None:
     """Glass fill, top highlight and hairline border for any closed ``path`` inside ``inner``."""
     t = tokens(palette)
     for key in ("tint_top", "tint_bottom"):
@@ -215,36 +235,39 @@ def glass_qss(palette: dict, material_on: bool) -> str:
     window colour, so the glass falls back to a lightly tinted solid.
     """
     from core.base import with_alpha
+
     if reduce_transparency():
-        return (f"#sidebar, #topBar {{ background: {palette['surface_container_high']}; }}\n"
-                f"QGroupBox#addBox, QTabWidget#torrentTabs::pane {{ background: {palette['surface_container_high']}; }}")
+        return (
+            f"#sidebar, #topBar {{ background: {palette['surface_container_high']}; }}\n"
+            f"QGroupBox#addBox, QTabWidget#torrentTabs::pane {{ background: {palette['surface_container_high']}; }}"
+        )
     s = STRENGTHS[_strength]
     alpha = s["tint_top"] if material_on else max(s["tint_top"], 0.9)
     edge = with_alpha("#FFFFFF" if QColor(palette["bg"]).lightness() < 128 else palette["fg"], s["border"] * 0.8)
     return f"""
     /* ---- glass layers ---- */
-    #sidebar, #topBar {{ background: {with_alpha(palette['surface_container_high'], alpha)}; }}
+    #sidebar, #topBar {{ background: {with_alpha(palette["surface_container_high"], alpha)}; }}
     #sidebar {{ border-right: 1px solid {edge}; }}
     #topBar {{ border-bottom: 1px solid {edge}; }}
     QGroupBox#addBox {{
-        background: {with_alpha(palette['surface_container_high'], alpha)};
+        background: {with_alpha(palette["surface_container_high"], alpha)};
         border: 1px solid {edge};
         border-radius: 24px;
         margin-top: 14px;
         padding-top: 10px;
     }}
-    QMenu {{ background: {with_alpha(palette['surface_container'], max(alpha, 0.9))}; border: 1px solid {edge}; }}
+    QMenu {{ background: {with_alpha(palette["surface_container"], max(alpha, 0.9))}; border: 1px solid {edge}; }}
     QFrame[toast="true"] {{
-        background: {with_alpha(palette['surface_container_highest'], max(alpha, 0.9))};
+        background: {with_alpha(palette["surface_container_highest"], max(alpha, 0.9))};
         border: 1px solid {edge};
         border-radius: 20px;
     }}
-    QFrame[toast="true"][level="success"] {{ border-left: 3px solid {palette['success']}; }}
-    QFrame[toast="true"][level="warning"] {{ border-left: 3px solid {palette['warning']}; }}
-    QFrame[toast="true"][level="error"] {{ border-left: 3px solid {palette['danger']}; }}
-    QFrame[toast="true"][level="info"] {{ border-left: 3px solid {palette['accent']}; }}
+    QFrame[toast="true"][level="success"] {{ border-left: 3px solid {palette["success"]}; }}
+    QFrame[toast="true"][level="warning"] {{ border-left: 3px solid {palette["warning"]}; }}
+    QFrame[toast="true"][level="error"] {{ border-left: 3px solid {palette["danger"]}; }}
+    QFrame[toast="true"][level="info"] {{ border-left: 3px solid {palette["accent"]}; }}
     QTabWidget#settingsTabs QGroupBox {{
-        background: {with_alpha(palette['surface_container'], max(alpha, 0.85))};
+        background: {with_alpha(palette["surface_container"], max(alpha, 0.85))};
         border: 1px solid {edge};
         border-radius: 20px;
         margin-top: 16px;
@@ -252,7 +275,7 @@ def glass_qss(palette: dict, material_on: bool) -> str:
     }}
     QTabWidget#settingsTabs QGroupBox::title {{ subcontrol-origin: margin; left: 16px; padding: 0 8px; font-weight: 600; }}
     QTabWidget#torrentTabs::pane {{
-        background: {with_alpha(palette['surface_container_high'], alpha)};
+        background: {with_alpha(palette["surface_container_high"], alpha)};
         border: 1px solid {edge};
         border-radius: 20px;
         top: 8px;

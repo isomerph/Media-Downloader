@@ -31,7 +31,26 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 Magnet links and links ending in `.torrent` sent to `POST /v1/downloads` go to the torrent engine automatically (the item
 shows `"kind": "torrent"`). Torrents need the `libtorrent` package; without it these routes answer 501 with a clear message.
 
-Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host or origin), 404, 413 or 500.
+Errors are JSON `{"error": "..."}` with 400 (bad input), 401 (token), 403 (host or origin), 404, 413, 429 (a limit, see
+below) or 500.
+
+### Limits
+
+Each client is counted on its own: the main token, and every paired phone separately. `/v1/health` and calls that fail
+authentication use no allowance.
+
+| Limit (per minute unless noted) | Main token | Paired device | What counts |
+|---|---|---|---|
+| `requests_per_minute` | 1200 | 120 | every authenticated call |
+| `urls_per_minute` | 4000 | 300 | links sent to `POST /v1/downloads` and `POST /v1/torrents` |
+| `expensive_per_minute` | 120 | 20 | torrent additions, `PUT /v1/torrents/settings`, history searches with `q` |
+| `max_queued` (at one time) | 10000 | 500 | unfinished downloads in the queue; a request that would go over is refused whole |
+
+A refused call answers **429** with a `Retry-After` header and `{"error": "...", "retry_after": seconds}`, and adds
+nothing. To change a number, set `api_limits` in the settings file, for example
+`{"device": {"requests_per_minute": 60}, "full": {"urls_per_minute": 0}}`; `0` turns that limit off. Values that are
+missing or invalid keep their defaults. A request body is at most 1 MiB, at most 200 links per request, and at most 64
+connections are served at once.
 
 ## MCP (AI assistants)
 

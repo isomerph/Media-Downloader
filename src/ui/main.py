@@ -5,6 +5,7 @@ Settings pages), wiring the options panel, per-URL tabs with live
 quality/size info and debounced background link-checking, the queue
 manager, history, menu bar, and settings import/export.
 """
+
 import os
 import sys
 
@@ -12,32 +13,53 @@ import sys
 # started as `python src/ui/main.py` (Python then puts `src/ui/` first, not `src/`) or as `python -m ui.main` from `src/`.
 # `src/ui/` itself is taken off the path again: every module is imported by its package name (`ui.toolkit.kit`), and
 # a second route to the same file would load it twice.
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_SRC = os.path.dirname(_HERE)
-sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
-if _SRC not in sys.path:
-    sys.path.insert(0, _SRC)
+# A packaged build (PyInstaller) must be left alone: there `__file__` sits in the bundle root, which is exactly the
+# path entry that serves every bundled module, so taking it off sys.path makes `import core` fail.
+if not getattr(sys, "frozen", False):
+    _HERE = os.path.dirname(os.path.abspath(__file__))
+    _SRC = os.path.dirname(_HERE)
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or ".") != _HERE]
+    if _SRC not in sys.path:
+        sys.path.insert(0, _SRC)
 
 if "--native-host" in sys.argv[1:]:
     # Started by the browser extension: speak native messaging on stdin/stdout. Done before the heavy
     # imports below so the browser gets an answer quickly, and no Qt is loaded.
     from core.system.integration import native_host_main as _native_host_main
+
     sys.exit(_native_host_main())
+
+if __name__ == "__main__" and "--self-test" in sys.argv[1:2]:
+    # Start-up check for a built package (see ui/selftest.py): offscreen, in memory, no network.
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from ui.selftest import run as _self_test
+
+    sys.exit(_self_test())
 
 if "--serve" in sys.argv[1:]:
     # Started by the native host when the app is closed: the headless service (API + queue), no window, no Qt.
     from core.system.integration import serve_main as _serve_main
+
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
 
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM
 # afterwards has no effect.
-if __name__ == "__main__" and sys.argv[1:2] and (sys.argv[1].startswith("--") or sys.argv[1] == "-h") and any(a in sys.argv[1:] for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild", "--help", "-h")):
+if (
+    __name__ == "__main__"
+    and sys.argv[1:2]
+    and (sys.argv[1].startswith("--") or sys.argv[1] == "-h")
+    and any(
+        a in sys.argv[1:]
+        for a in ("--cli", "--url", "--urls-file", "--dry-run", "--db-check", "--db-rebuild", "--help", "-h")
+    )
+):
     # Only when the command line STARTS with a flag. A link or file handed over by Windows ("%1") comes first, so a
     # quote inside it that splits into extra arguments can never switch the app into headless mode.
     # Command-line runs never touch Qt: the core works on its own, so exit before PySide6 is imported.
     from core.system.integration import cli_main
+
     sys.exit(cli_main([a for a in sys.argv[1:] if a]))
 
 import datetime
@@ -174,7 +196,19 @@ from ui.window.main_win_settings import SettingsMixin
 from ui.window.main_win_shell import ShellMixin
 
 
-class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueMixin, SettingsMixin, DialogsMixin, EventsMixin, MiscMixin, QMainWindow, DownloaderWindowParts):
+class DownloaderWindow(
+    DropZoneMixin,
+    ShellMixin,
+    PagesMixin,
+    LinksMixin,
+    QueueMixin,
+    SettingsMixin,
+    DialogsMixin,
+    EventsMixin,
+    MiscMixin,
+    QMainWindow,
+    DownloaderWindowParts,
+):
     """DownloaderWindow
 
     The methods live in the mixins above, one file per area; the order matters only for super() calls."""
@@ -185,6 +219,7 @@ class DownloaderWindow(DropZoneMixin, ShellMixin, PagesMixin, LinksMixin, QueueM
 def _cli_main(argv: list) -> int:
     """Headless batch download (no Qt at all); see ``core.system.integration.cli_main``."""
     from core.system.integration import cli_main
+
     return cli_main(argv)
 
 
@@ -192,6 +227,7 @@ def _unregister_defaults() -> int:
     """Run by the uninstaller: take back everything the app wrote for default-app handling, the autostart entry
     and the browser hand-off registration. Best effort; never opens a window."""
     from core.system import associations, autostart, integration
+
     for step in (associations.unregister, lambda: autostart.set_enabled(False), integration.uninstall):
         try:
             step()
@@ -203,10 +239,11 @@ def _unregister_defaults() -> int:
 def main() -> None:
     # CLI dispatch: `--cli` is explicit; `--url`/`--urls-file` imply it.
     _argv = [a for a in sys.argv[1:] if a]
-    if _argv and (_argv[0] in ("-h", "--help") or _argv[0].startswith("--") and (
-        "--cli" in _argv
-        or any(a in ("--url", "--urls-file", "--dry-run") for a in _argv)
-    )):
+    if _argv and (
+        _argv[0] in ("-h", "--help")
+        or _argv[0].startswith("--")
+        and ("--cli" in _argv or any(a in ("--url", "--urls-file", "--dry-run") for a in _argv))
+    ):
         sys.exit(_cli_main(_argv))
     if "--unregister-defaults" in _argv:
         sys.exit(_unregister_defaults())
@@ -216,12 +253,14 @@ def main() -> None:
     # (already-deleted) _MEIPASS extraction directory. See
     # utils.get_app_install_dir for the full distinction.
     from core.utils import apply_pending_app_update, get_app_install_dir
+
     apply_pending_app_update(get_app_install_dir())
 
     # Configure logging now that we know we're starting the app (and
     # not just importing a module for tests). See
     # persistence.configure_logging.
     from core.base import configure_logging
+
     configure_logging()
 
     # Windows taskbar icon: set a unique AppUserModelID *before*
@@ -238,9 +277,8 @@ def main() -> None:
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "media-downloader-ultra"
-            )
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("media-downloader-ultra")
         except (ImportError, AttributeError, OSError):
             # Non-Windows (ImportError on some builds) or a very
             # old / sandboxed Windows where the API isn't callable.
@@ -248,13 +286,18 @@ def main() -> None:
             # taskbar grouping falls back to python.exe.
             pass
 
+    from core.pseudo import install as install_pseudo_locale
+
+    install_pseudo_locale()  # MDU_PSEUDO_LOCALE=1: bracketed, 40% longer strings to expose clipping
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     from ui.system.tools import install_qt_translator
+
     install_qt_translator()
     # Material-style hover / press / focus layers and a click ripple on every
     # button, with no change to any button's size, style rules or behaviour.
     from ui.toolkit.kit import ButtonEffects, install_accessibility_namer
+
     ButtonEffects.install(app)
     install_accessibility_namer(app)
     install_menu_style(app)
@@ -270,6 +313,7 @@ def main() -> None:
         app.setWindowIcon(QIcon(str(_app_icon_path)))
 
     from core.base import APP_DATA_DIR, CONFIG_PATH, IS_PORTABLE
+
     # Item 55: portable mode needs its data directory to exist before
     # the single-instance lock file (which lives in it) can be created.
     # In normal mode `Path.home()` always exists, so mkdir(exist_ok=True)
@@ -278,7 +322,8 @@ def main() -> None:
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
     except OSError:
         QMessageBox.critical(
-            None, tr("Cannot start", "MainWindow"),
+            None,
+            tr("Cannot start", "MainWindow"),
             tr(
                 "The app's data folder could not be created:\n\n"
                 "    {path}\n\n"
@@ -311,8 +356,9 @@ def main() -> None:
     if not instance_lock.tryLock(1000):
         # A magnet link, .torrent file or browser hand-off started this copy: give it to the running one.
         from ui.system.instance import send_to_running, socket_name
+
         if "--background" in sys.argv[1:]:
-            return          # started by Windows at sign-in while a copy is already running: nothing to do
+            return  # started by Windows at sign-in while a copy is already running: nothing to do
         # The running copy takes the lock before it starts listening, so try again for a few seconds.
         if send_to_running(socket_name(str(APP_DATA_DIR)), [a for a in sys.argv[1:] if a], attempts=10, pause_ms=500):
             return
@@ -331,13 +377,18 @@ def main() -> None:
     _ = instance_lock
     # The headless server (--serve) takes this same lock, so the two can never run on one data folder together.
     from core.system.integration import acquire_process_lock
+
     serve_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
     if serve_lock is None:
         QMessageBox.critical(
-            None, tr("Already running", "MainWindow"),
-            tr("The background download service is running with the same data folder. "
-               "Close it first (it stops itself when its downloads finish), then open {app} again.",
-               "MainWindow").format(app=APP_NAME))
+            None,
+            tr("Already running", "MainWindow"),
+            tr(
+                "The background download service is running with the same data folder. "
+                "Close it first (it stops itself when its downloads finish), then open {app} again.",
+                "MainWindow",
+            ).format(app=APP_NAME),
+        )
         return
     _ = serve_lock
 
@@ -346,21 +397,21 @@ def main() -> None:
     # migrated would be shown the first-run wizard, which would
     # overwrite their migrated settings with fresh defaults.
     from core.base import migrate_linux_legacy_data
+
     _migrated_files = migrate_linux_legacy_data()
     if _migrated_files:
-        logger.info(
-            f"Migrated {len(_migrated_files)} legacy data item(s) from "
-            f"~ to {APP_DATA_DIR}"
-        )
+        logger.info(f"Migrated {len(_migrated_files)} legacy data item(s) from ~ to {APP_DATA_DIR}")
 
     first_run = not CONFIG_PATH.exists()
     wizard_make_default = False
     if first_run:
         from ui.dialogs.dialogs import run_first_run_wizard
+
         result = run_first_run_wizard()
         if result is None:
             return
         from core.base import validate_settings as _validate_settings
+
         wizard_make_default = bool(result.pop("make_default", False))
         save_settings(_validate_settings(result))
 
@@ -375,6 +426,7 @@ def main() -> None:
             save_settings(settings_for_whats_new)
     else:
         from ui.dialogs.dialogs import maybe_show_whats_new
+
         shown_version = maybe_show_whats_new(load_settings())
         if shown_version:
             settings_for_whats_new = load_settings()
@@ -389,10 +441,11 @@ def main() -> None:
     # flag), then mark the new session.
     window = DownloaderWindow()
     from core.base import mark_session_active
+
     mark_session_active()
     background = "--background" in sys.argv[1:]
     if background and getattr(window, "_tray_icon", None) is not None:
-        pass                # start in the tray: no window, no focus change
+        pass  # start in the tray: no window, no focus change
     elif background:
         window.showMinimized()
     else:
@@ -404,13 +457,16 @@ def main() -> None:
     # C4: tell the user about the migration (deferred so the toast
     # manager exists — it's built during DownloaderWindow.__init__).
     if _migrated_files:
-        QTimer.singleShot(1500, lambda: window._toast(
-            tr(
-                "Migrated {n} legacy data item(s) from your home folder to {path}.",
-                "MainWindow",
-            ).format(n=len(_migrated_files), path=APP_DATA_DIR),
-            "info",
-        ))
+        QTimer.singleShot(
+            1500,
+            lambda: window._toast(
+                tr(
+                    "Migrated {n} legacy data item(s) from your home folder to {path}.",
+                    "MainWindow",
+                ).format(n=len(_migrated_files), path=APP_DATA_DIR),
+                "info",
+            ),
+        )
     # Item 57: process command-line args (URLs, .urls files, job files)
     # on the next event-loop tick, once the window is up. Using a
     # singleShot rather than a direct call means a slow arg file
@@ -419,11 +475,17 @@ def main() -> None:
     if cli_args:
         QTimer.singleShot(100, lambda: window._handle_cli_args(cli_args))
     from ui.system.instance import InstanceServer, socket_name
+
     instance_server = InstanceServer(socket_name(str(APP_DATA_DIR)), window)
     if not instance_server.listening:
         import logging
-        logging.getLogger(__name__).warning("Second launches cannot hand links over: %s", instance_server._server.errorString())
-        window.statusBar().showMessage(tr("Links opened from other programs may not reach this window.", "MainWindow"), 15000)
+
+        logging.getLogger(__name__).warning(
+            "Second launches cannot hand links over: %s", instance_server._server.errorString()
+        )
+        window.statusBar().showMessage(
+            tr("Links opened from other programs may not reach this window.", "MainWindow"), 15000
+        )
     instance_server.received.connect(window._on_second_launch)
     sys.exit(app.exec())
 

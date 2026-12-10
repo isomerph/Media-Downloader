@@ -102,9 +102,23 @@ class MonthlyBars(QWidget):
                 painter.setBrush(accent)
                 painter.drawRoundedRect(int(x), int(height - bottom - bar_h), int(bar_w), max(2, int(bar_h)), 3, 3)
                 painter.setPen(text)
-                painter.drawText(int(x - 12), int(height - bottom - bar_h - 20), int(bar_w + 24), 18, Qt.AlignCenter, format_size(size))
+                painter.drawText(
+                    int(x - 12),
+                    int(height - bottom - bar_h - 20),
+                    int(bar_w + 24),
+                    18,
+                    Qt.AlignCenter,
+                    format_size(size),
+                )
             painter.setPen(text)
-            painter.drawText(int(i * slot), height - bottom + 4, int(slot), 28, Qt.AlignHCenter | Qt.AlignTop, key[2:] if slot < 60 else key)
+            painter.drawText(
+                int(i * slot),
+                height - bottom + 4,
+                int(slot),
+                28,
+                Qt.AlignHCenter | Qt.AlignTop,
+                key[2:] if slot < 60 else key,
+            )
 
 
 class StorageDashboardDialog(QDialog):
@@ -158,9 +172,13 @@ class StorageDashboardDialog(QDialog):
     def _build_cleanup_tab(self) -> QWidget:
         host = QWidget()
         layout = QVBoxLayout(host)
-        hint = QLabel(tr(
-            "Find files you probably don't need. Nothing is deleted until you tick files and confirm. "
-            "Favourites and Watch later items are kept unless you untick the box.", "Library"))
+        hint = QLabel(
+            tr(
+                "Find files you probably don't need. Nothing is deleted until you tick files and confirm. "
+                "Favourites and Watch later items are kept unless you untick the box.",
+                "Library",
+            )
+        )
         hint.setWordWrap(True)
         hint.setProperty("role", "muted")
         layout.addWidget(hint)
@@ -187,7 +205,9 @@ class StorageDashboardDialog(QDialog):
         find.clicked.connect(self.find_candidates)
         rules.addWidget(find)
         dupes = QPushButton(tr("Find duplicate copies", "Library"))
-        dupes.setToolTip(tr("Finds files with identical content. The oldest copy of each is kept; the others are listed.", "Library"))
+        dupes.setToolTip(
+            tr("Finds files with identical content. The oldest copy of each is kept; the others are listed.", "Library")
+        )
         dupes.clicked.connect(self.find_duplicates)
         rules.addWidget(dupes)
         rules.addStretch(1)
@@ -212,7 +232,8 @@ class StorageDashboardDialog(QDialog):
         info = library.storage_breakdown(self._entries)
         self.info = info
         text = tr("{size} in {files} file(s)", "Library").format(
-            size=format_size(info["total_bytes"]) if info["total_bytes"] else "0 B", files=info["files"])
+            size=format_size(info["total_bytes"]) if info["total_bytes"] else "0 B", files=info["files"]
+        )
         if info["missing"]:
             text += "  ·  " + tr("{n} missing from disk", "Library").format(n=info["missing"])
         self.summary_label.setText(text)
@@ -238,10 +259,15 @@ class StorageDashboardDialog(QDialog):
 
     # ---- clean-up wizard
     def find_candidates(self) -> None:
-        self._show_candidates(library.cleanup_candidates(
-            self._entries, older_than_days=self.age_spin.value(),
-            min_bytes=self.size_spin.value() * 1024 * 1024,
-            only_watched=self.watched_check.isChecked(), keep_favorites=self.keep_check.isChecked()))
+        self._show_candidates(
+            library.cleanup_candidates(
+                self._entries,
+                older_than_days=self.age_spin.value(),
+                min_bytes=self.size_spin.value() * 1024 * 1024,
+                only_watched=self.watched_check.isChecked(),
+                keep_favorites=self.keep_check.isChecked(),
+            )
+        )
 
     def find_duplicates(self) -> None:
         """List every extra copy of a file that exists twice or more; the oldest copy is not listed."""
@@ -270,7 +296,9 @@ class StorageDashboardDialog(QDialog):
             title_cell.setToolTip(str(entry.get("file_path") or ""))
             self.cleanup_table.setItem(r, 1, title_cell)
             if same_as and id(entry) in same_as:
-                self.cleanup_table.setItem(r, 2, _cell(tr("Copy of: {title}", "Library").format(title=same_as[id(entry)])))
+                self.cleanup_table.setItem(
+                    r, 2, _cell(tr("Copy of: {title}", "Library").format(title=same_as[id(entry)]))
+                )
             else:
                 self.cleanup_table.setItem(r, 2, _cell(str(entry.get("date") or "")))
             self.cleanup_table.setItem(r, 3, _cell(format_size(size), True))
@@ -278,15 +306,20 @@ class StorageDashboardDialog(QDialog):
         self._update_cleanup_label()
 
     def _ticked_rows(self) -> list[int]:
-        return [r for r in range(self.cleanup_table.rowCount())
-                if self.cleanup_table.item(r, 0) and self.cleanup_table.item(r, 0).checkState() == Qt.Checked]
+        return [
+            r
+            for r in range(self.cleanup_table.rowCount())
+            if self.cleanup_table.item(r, 0) and self.cleanup_table.item(r, 0).checkState() == Qt.Checked
+        ]
 
     def _update_cleanup_label(self) -> None:
         rows = self._ticked_rows()
         total = sum(self._candidates[r][1] for r in rows if r < len(self._candidates))
         self.cleanup_label.setText(
             tr("{n} file(s) ticked · {size} would be freed", "Library").format(n=len(rows), size=format_size(total))
-            if rows else tr("{n} candidate(s) found", "Library").format(n=len(self._candidates)))
+            if rows
+            else tr("{n} candidate(s) found", "Library").format(n=len(self._candidates))
+        )
         self.delete_btn.setEnabled(bool(rows))
 
     def delete_ticked(self, confirm: bool = True) -> list[str]:
@@ -294,10 +327,13 @@ class StorageDashboardDialog(QDialog):
         if not rows:
             return []
         if confirm and not _confirm_plain(
-                self, tr("Delete files", "Library"),
-                tr("Permanently delete {n} file(s) from disk? This cannot be undone.", "Library").format(n=len(rows))
-                + "\n\n" + "\n".join(str(self._candidates[r][0].get("file_path") or "") for r in rows[:8])
-                + ("\n..." if len(rows) > 8 else "")):
+            self,
+            tr("Delete files", "Library"),
+            tr("Permanently delete {n} file(s) from disk? This cannot be undone.", "Library").format(n=len(rows))
+            + "\n\n"
+            + "\n".join(str(self._candidates[r][0].get("file_path") or "") for r in rows[:8])
+            + ("\n..." if len(rows) > 8 else ""),
+        ):
             return []
         removed, failed = [], 0
         for r in rows:
@@ -315,8 +351,9 @@ class StorageDashboardDialog(QDialog):
             self.reload()
             self.find_candidates()
         if failed:
-            QMessageBox.warning(self, tr("Delete files", "Library"),
-                                tr("{n} file(s) could not be deleted.", "Library").format(n=failed))
+            QMessageBox.warning(
+                self, tr("Delete files", "Library"), tr("{n} file(s) could not be deleted.", "Library").format(n=failed)
+            )
         return removed
 
 
@@ -339,9 +376,13 @@ class FolderIntegrityDialog(QDialog):
         self._bridge = _ScanBridge(self)
         self._bridge.progress.connect(self._on_progress)
         layout = QVBoxLayout(self)
-        intro = QLabel(tr(
-            "Decodes every audio and video file in the folder to find corrupt or truncated downloads. "
-            "Large folders take a while; you can stop at any time.", "Library"))
+        intro = QLabel(
+            tr(
+                "Decodes every audio and video file in the folder to find corrupt or truncated downloads. "
+                "Large folders take a while; you can stop at any time.",
+                "Library",
+            )
+        )
         intro.setWordWrap(True)
         intro.setProperty("role", "muted")
         layout.addWidget(intro)
@@ -406,19 +447,24 @@ class FolderIntegrityDialog(QDialog):
         self.stop_btn.setEnabled(True)
         bridge = self._bridge
         run_in_background(
-            library.scan_folder_integrity, self._folder, self.recursive_check.isChecked(), self._abort,
+            library.scan_folder_integrity,
+            self._folder,
+            self.recursive_check.isChecked(),
+            self._abort,
             lambda i, n, p: bridge.progress.emit(i, n, p),
             on_done=self._on_done,
-            on_error=lambda err: self._on_done({"results": [], "partial": [], "checked": 0,
-                                                "aborted": False, "error": str(err)}),
+            on_error=lambda err: self._on_done(
+                {"results": [], "partial": [], "checked": 0, "aborted": False, "error": str(err)}
+            ),
             pool=heavy_pool,
         )
 
     def _on_progress(self, index: int, total: int, path: str) -> None:
         self.progress.setRange(0, max(1, total))
         self.progress.setValue(index)
-        self.status_label.setText(tr("Checking {i} of {n}: {name}", "Library").format(
-            i=index, n=total, name=os.path.basename(path)))
+        self.status_label.setText(
+            tr("Checking {i} of {n}: {name}", "Library").format(i=index, n=total, name=os.path.basename(path))
+        )
 
     def _on_done(self, scan: dict) -> None:
         self._running = False
@@ -432,8 +478,11 @@ class FolderIntegrityDialog(QDialog):
         rows = [(r["status"], r["path"], r.get("error") or "") for r in bad]
         rows += [("partial", p, tr("Unfinished download left behind", "Library")) for p in scan.get("partial", [])]
         self.result_table.setRowCount(len(rows))
-        labels = {"failed": tr("Damaged", "Library"), "unavailable": tr("Could not check", "Library"),
-                  "partial": tr("Unfinished", "Library")}
+        labels = {
+            "failed": tr("Damaged", "Library"),
+            "unavailable": tr("Could not check", "Library"),
+            "partial": tr("Unfinished", "Library"),
+        }
         for r, (status, path, problem) in enumerate(rows):
             self.result_table.setItem(r, 0, _cell(labels.get(status, status)))
             self.result_table.setItem(r, 1, _cell(path))
@@ -442,7 +491,8 @@ class FolderIntegrityDialog(QDialog):
             summary = tr("The check could not run: {error}", "Library").format(error=scan["error"])
         else:
             summary = tr("Checked {n} file(s): {ok} fine, {bad} with problems.", "Library").format(
-                n=len(results), ok=len(results) - len(bad), bad=len(bad))
+                n=len(results), ok=len(results) - len(bad), bad=len(bad)
+            )
             if scan.get("aborted"):
                 summary += " " + tr("(stopped early)", "Library")
         self.status_label.setText(summary)
@@ -461,8 +511,11 @@ class FolderIntegrityDialog(QDialog):
 def preview_available() -> bool:
     try:
         import importlib.util
-        return (importlib.util.find_spec("PySide6.QtMultimedia") is not None
-                and importlib.util.find_spec("PySide6.QtMultimediaWidgets") is not None)
+
+        return (
+            importlib.util.find_spec("PySide6.QtMultimedia") is not None
+            and importlib.util.find_spec("PySide6.QtMultimediaWidgets") is not None
+        )
     except (ImportError, ValueError):
         return False
 
@@ -474,6 +527,7 @@ class PreviewDialog(QDialog):
         super().__init__(parent)
         from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
         from PySide6.QtMultimediaWidgets import QVideoWidget
+
         self.setWindowTitle(title or os.path.basename(path))
         self.resize(720, 460)
         layout = QVBoxLayout(self)
@@ -501,6 +555,7 @@ class PreviewDialog(QDialog):
 
     def _toggle(self) -> None:
         from PySide6.QtMultimedia import QMediaPlayer
+
         if self.player.playbackState() == QMediaPlayer.PlayingState:
             self.player.pause()
         else:
@@ -508,8 +563,12 @@ class PreviewDialog(QDialog):
 
     def _on_state(self, _state) -> None:
         from PySide6.QtMultimedia import QMediaPlayer
-        self.toggle_btn.setText(tr("Pause", "Library") if self.player.playbackState() == QMediaPlayer.PlayingState
-                                else tr("Play", "Library"))
+
+        self.toggle_btn.setText(
+            tr("Pause", "Library")
+            if self.player.playbackState() == QMediaPlayer.PlayingState
+            else tr("Play", "Library")
+        )
 
     def _on_position(self, ms: int) -> None:
         if not self.position.isSliderDown():

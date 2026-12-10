@@ -42,11 +42,20 @@ def setUpModule():
 class KindDetectionTests(unittest.TestCase):
     def test_kinds_by_extension(self):
         cases = {
-            "https://h/Ubuntu-24.04.ISO?mirror=1": "disc", "disk.img": "disc",
-            "https://h/a/b.zip": "archive", "x.tar.gz": "archive", "x.7z": "archive",
-            "setup.exe": "installer", "tool.msi": "installer", "paper.pdf": "document",
-            "song.mp3": "audio", "clip.mp4": "video", "pic.png": "image",
-            "mystery": "other", "https://h/download?id=3": "other", "x.torrent": "torrent",
+            "https://h/Ubuntu-24.04.ISO?mirror=1": "disc",
+            "disk.img": "disc",
+            "https://h/a/b.zip": "archive",
+            "x.tar.gz": "archive",
+            "x.7z": "archive",
+            "setup.exe": "installer",
+            "tool.msi": "installer",
+            "paper.pdf": "document",
+            "song.mp3": "audio",
+            "clip.mp4": "video",
+            "pic.png": "image",
+            "mystery": "other",
+            "https://h/download?id=3": "other",
+            "x.torrent": "torrent",
         }
         for name, kind in cases.items():
             self.assertEqual(link_file_kind(name), kind, name)
@@ -54,7 +63,7 @@ class KindDetectionTests(unittest.TestCase):
     def test_every_direct_extension_has_a_known_kind(self):
         for ext in DIRECT_EXTENSIONS:
             self.assertIn(link_file_kind("file" + ext), FILE_KIND_LABELS)
-            if ext not in (".bin", ".dat"):          # genuinely unknown contents
+            if ext not in (".bin", ".dat"):  # genuinely unknown contents
                 self.assertNotEqual(link_file_kind("file" + ext), "other", ext)
 
     def test_check_result_carries_the_kind(self):
@@ -81,19 +90,39 @@ class IconTests(unittest.TestCase):
         self.assertNotEqual(a, b)
 
 
-FILE_RESULT = {"valid": True, "direct": True, "file_kind": "disc", "is_playlist": False, "url_type": "file",
-               "size_bytes": 4_700_000_000, "formats": [], "audio_formats": [], "resolutions": [],
-               "info": {"title": "distro.iso", "uploader": "h", "duration": None}, "website": "h"}
-MEDIA_RESULT = {"valid": True, "is_playlist": False, "url_type": "video", "formats": [], "audio_formats": [],
-                "resolutions": [], "info": {"title": "A video", "uploader": "u", "duration": 60}, "website": "y"}
+FILE_RESULT = {
+    "valid": True,
+    "direct": True,
+    "file_kind": "disc",
+    "is_playlist": False,
+    "url_type": "file",
+    "size_bytes": 4_700_000_000,
+    "formats": [],
+    "audio_formats": [],
+    "resolutions": [],
+    "info": {"title": "distro.iso", "uploader": "h", "duration": None},
+    "website": "h",
+}
+MEDIA_RESULT = {
+    "valid": True,
+    "is_playlist": False,
+    "url_type": "video",
+    "formats": [],
+    "audio_formats": [],
+    "resolutions": [],
+    "info": {"title": "A video", "uploader": "u", "duration": 60},
+    "website": "y",
+}
 
 
 class WindowFileModeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from ui.toolkit.kit import ButtonEffects
+
         ButtonEffects.install(app)
         from ui import main
+
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
@@ -150,7 +179,9 @@ class WindowFileModeTests(unittest.TestCase):
         card = w._link_cards["https://h/distro.iso"]
         self.assertTrue(card.change_btn.isHidden())
         shown = card.thumbnail.pixmap().toImage()
-        expected = ui_kit.file_kind_pixmap("disc", card.THUMB_WIDTH, card.THUMB_HEIGHT, card._device_pixel_ratio()).toImage()
+        expected = ui_kit.file_kind_pixmap(
+            "disc", card.THUMB_WIDTH, card.THUMB_HEIGHT, card._device_pixel_ratio()
+        ).toImage()
         self.assertEqual(shown, expected)
 
     def test_menus_come_back_when_a_video_joins(self):
@@ -170,9 +201,9 @@ class WindowFileModeTests(unittest.TestCase):
     def _add_removal_check(self):
         w = self.win
         w._remove_video_tab("https://y/watch?v=1")
-        self.assertTrue(w._file_mode)           # only the file is left
+        self.assertTrue(w._file_mode)  # only the file is left
         w._remove_video_tab("https://h/distro.iso")
-        self.assertFalse(w._file_mode)          # nothing left: normal menus
+        self.assertFalse(w._file_mode)  # nothing left: normal menus
         self.assertFalse(w.media_type_combo.isHidden())
 
     def test_settings_providers_reach_the_core_queue(self):
@@ -201,7 +232,7 @@ class WindowFileModeTests(unittest.TestCase):
         w = self.win
         self._add("https://h/a.zip", dict(FILE_RESULT, file_kind="archive"))
         self.assertTrue(w._file_mode)
-        w._add_video_tab("https://h/unchecked.zip")      # no result yet
+        w._add_video_tab("https://h/unchecked.zip")  # no result yet
         w._sync_file_mode()
         self.assertTrue(w._file_mode)
 

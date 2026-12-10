@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit
 
-_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+_testkit.install_quiet_qt_handler()  # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QEnterEvent, QMouseEvent
@@ -185,8 +185,9 @@ class ButtonEffectsTests(unittest.TestCase):
         self.assertEqual(overlay._hover.value, 1.0)
         _app.sendEvent(self.button, QEvent(QEvent.Leave))
         self.assertEqual(overlay._hover.value, 0.0)
-        press = QMouseEvent(QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
-                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        press = QMouseEvent(
+            QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier
+        )
         _app.sendEvent(self.button, press)
         self.assertEqual(overlay._press.value, 1.0)
 
@@ -205,8 +206,9 @@ class ButtonEffectsTests(unittest.TestCase):
         self.host.show()
         _pump()
         overlay = self.button.findChild(ui.toolkit.kit.StateLayerOverlay)
-        press = QMouseEvent(QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10),
-                            Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        press = QMouseEvent(
+            QEvent.MouseButtonPress, QPointF(10, 10), QPointF(10, 10), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier
+        )
         _app.sendEvent(self.button, press)
         self.assertEqual(overlay._ripple_alpha.value, 0.0)  # reduced motion: no ripple
         _reduced(False)
@@ -312,8 +314,7 @@ class ChipTests(unittest.TestCase):
         self.assertEqual(chip._check.value, 1.0)
 
     def test_chip_with_caption_is_taller(self):
-        self.assertGreater(FilterChip("1080p", "~96 MB").sizeHint().height(),
-                           FilterChip("1080p").sizeHint().height())
+        self.assertGreater(FilterChip("1080p", "~96 MB").sizeHint().height(), FilterChip("1080p").sizeHint().height())
 
     def test_exclusive_group_allows_one_and_never_empties(self):
         group = ChipGroup(exclusive=True)
@@ -457,8 +458,7 @@ class TextFieldTests(unittest.TestCase):
         field.resize(300, field.sizeHint().height())
         field.show()
         rect = field._clear_rect()
-        QTest.mouseClick(field, Qt.LeftButton, Qt.NoModifier,
-                         QPoint(int(rect.center().x()), int(rect.center().y())))
+        QTest.mouseClick(field, Qt.LeftButton, Qt.NoModifier, QPoint(int(rect.center().x()), int(rect.center().y())))
         self.assertEqual(field.text(), "")
         field.close()
 
@@ -575,14 +575,25 @@ class SkeletonAndCardTests(unittest.TestCase):
 class ThemeIntegrationTests(unittest.TestCase):
     def test_new_palette_roles_exist_in_both_themes(self):
         from core.base import THEMES
+
         for name, palette in THEMES.items():
-            for role in ("surface_container_lowest", "surface_container_low", "surface_container",
-                         "surface_container_high", "surface_container_highest", "outline",
-                         "outline_variant", "error", "inverse_surface", "shadow"):
+            for role in (
+                "surface_container_lowest",
+                "surface_container_low",
+                "surface_container",
+                "surface_container_high",
+                "surface_container_highest",
+                "outline",
+                "outline_variant",
+                "error",
+                "inverse_surface",
+                "shadow",
+            ):
                 self.assertIn(role, palette, f"{name}: {role}")
 
     def test_elevated_card_rule_in_stylesheet(self):
         self.assertIn('[elevated="true"]', ui.toolkit.kit.build_stylesheet("light"))
+
 
 class TeardownRobustnessTests(unittest.TestCase):
     def test_overlay_filter_survives_missing_button(self):
@@ -590,6 +601,7 @@ class TeardownRobustnessTests(unittest.TestCase):
         from PySide6.QtWidgets import QPushButton
 
         from ui.toolkit.kit import StateLayerOverlay
+
         button = QPushButton("hello world")
         button.resize(200, 40)
         overlay = StateLayerOverlay(button)
@@ -600,6 +612,7 @@ class TeardownRobustnessTests(unittest.TestCase):
         from PySide6.QtCore import QObject
 
         from ui.toolkit.kit import Tween
+
         owner = QObject()
         tween = Tween(owner, 0.0, lambda: None)
         tween._anim.valueChanged.emit(0.5)
@@ -626,6 +639,7 @@ class ShapeConsistencyTests(unittest.TestCase):
 
     def test_focus_ring_is_drawn_fully_inside_the_widget(self):
         from PySide6.QtGui import QColor
+
         seg = Segmented([("a", "Standard"), ("b", "Medium"), ("c", "High")], value="a")
         seg.show()
         seg.setFocus(Qt.TabFocusReason)
@@ -637,12 +651,19 @@ class ShapeConsistencyTests(unittest.TestCase):
         # The ring is two logical pixels wide: both of the outermost columns carry the accent colour.
         for x in (0, int(ratio), image.width() - 1, image.width() - int(ratio) - 1):
             got = QColor(image.pixel(x, mid))
-            self.assertLess(abs(got.red() - accent.red()) + abs(got.green() - accent.green()) + abs(got.blue() - accent.blue()), 90, x)
+            self.assertLess(
+                abs(got.red() - accent.red()) + abs(got.green() - accent.green()) + abs(got.blue() - accent.blue()),
+                90,
+                x,
+            )
         seg.close()
 
     def test_translucent_main_window_clears_what_it_painted_before(self):
         from ui import main as main_module
-        self.assertIn("CompositionMode_Source", __import__("inspect").getsource(main_module.DownloaderWindow.paintEvent))
+
+        self.assertIn(
+            "CompositionMode_Source", __import__("inspect").getsource(main_module.DownloaderWindow.paintEvent)
+        )
 
 
 if __name__ == "__main__":

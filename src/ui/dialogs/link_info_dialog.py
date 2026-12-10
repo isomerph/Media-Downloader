@@ -1,6 +1,5 @@
 """Link Info dialog: a read-only technical breakdown of a checked link (split out of panels.py)."""
 
-
 from PySide6.QtCore import (
     Qt,
 )
@@ -126,24 +125,27 @@ class LinkInfoDialog(QDialog):
         # has nothing to preview, and an empty tab is noise.
         if (self.result.get("info") or {}).get("chapters"):
             self.tabs.addTab(
-                self._build_chapters_tab(), tr("Chapters", "LinkInfoDialog"),
+                self._build_chapters_tab(),
+                tr("Chapters", "LinkInfoDialog"),
             )
 
         layout.addWidget(self.tabs, 1)
 
     def _build_formats_tab(self) -> QWidget:
         table = QTableWidget(len(self._rows), 9)
-        table.setHorizontalHeaderLabels([
-            tr("ID", "LinkInfoDialog"),
-            tr("Type", "LinkInfoDialog"),
-            tr("Resolution", "LinkInfoDialog"),
-            tr("FPS", "LinkInfoDialog"),
-            tr("Video codec", "LinkInfoDialog"),
-            tr("Audio codec", "LinkInfoDialog"),
-            tr("Bitrate", "LinkInfoDialog"),
-            tr("Size", "LinkInfoDialog"),
-            tr("Container", "LinkInfoDialog"),
-        ])
+        table.setHorizontalHeaderLabels(
+            [
+                tr("ID", "LinkInfoDialog"),
+                tr("Type", "LinkInfoDialog"),
+                tr("Resolution", "LinkInfoDialog"),
+                tr("FPS", "LinkInfoDialog"),
+                tr("Video codec", "LinkInfoDialog"),
+                tr("Audio codec", "LinkInfoDialog"),
+                tr("Bitrate", "LinkInfoDialog"),
+                tr("Size", "LinkInfoDialog"),
+                tr("Container", "LinkInfoDialog"),
+            ]
+        )
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -199,10 +201,14 @@ class LinkInfoDialog(QDialog):
         host = QWidget()
         host_layout = QVBoxLayout(host)
         host_layout.setContentsMargins(0, 0, 0, 0)
-        host_layout.addWidget(_muted(tr(
-            "Every format yt-dlp reported for this link. Hover a row for "
-            "the raw codec string.", "LinkInfoDialog",
-        )))
+        host_layout.addWidget(
+            _muted(
+                tr(
+                    "Every format yt-dlp reported for this link. Hover a row for the raw codec string.",
+                    "LinkInfoDialog",
+                )
+            )
+        )
         host_layout.addWidget(table, 1)
         return host
 
@@ -213,27 +219,38 @@ class LinkInfoDialog(QDialog):
         host_layout.setContentsMargins(0, 0, 0, 0)
 
         if not audio_formats:
-            host_layout.addWidget(_muted(tr(
-                "This extractor didn't report any standalone audio streams.",
-                "LinkInfoDialog",
-            )))
+            host_layout.addWidget(
+                _muted(
+                    tr(
+                        "This extractor didn't report any standalone audio streams.",
+                        "LinkInfoDialog",
+                    )
+                )
+            )
             return host
 
-        host_layout.addWidget(_muted(tr(
-            "The standalone audio streams the site offers. In a "
-            "video+audio download the app picks the best available one "
-            "automatically.", "LinkInfoDialog",
-        )))
+        host_layout.addWidget(
+            _muted(
+                tr(
+                    "The standalone audio streams the site offers. In a "
+                    "video+audio download the app picks the best available one "
+                    "automatically.",
+                    "LinkInfoDialog",
+                )
+            )
+        )
 
         table = QTableWidget(len(audio_formats), 6)
-        table.setHorizontalHeaderLabels([
-            tr("Format ID", "LinkInfoDialog"),
-            tr("Codec", "LinkInfoDialog"),
-            tr("Bitrate", "LinkInfoDialog"),
-            tr("Sample rate", "LinkInfoDialog"),
-            tr("Channels", "LinkInfoDialog"),
-            tr("Size", "LinkInfoDialog"),
-        ])
+        table.setHorizontalHeaderLabels(
+            [
+                tr("Format ID", "LinkInfoDialog"),
+                tr("Codec", "LinkInfoDialog"),
+                tr("Bitrate", "LinkInfoDialog"),
+                tr("Sample rate", "LinkInfoDialog"),
+                tr("Channels", "LinkInfoDialog"),
+                tr("Size", "LinkInfoDialog"),
+            ]
+        )
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setAlternatingRowColors(True)
@@ -248,8 +265,12 @@ class LinkInfoDialog(QDialog):
         for r, fmt in enumerate(audio_formats):
             acodec = (fmt.get("acodec") or "").lower()
             codec_label = {
-                "aac": "AAC", "opus": "Opus", "vorbis": "Vorbis",
-                "mp3": "MP3", "flac": "FLAC", "wav": "WAV",
+                "aac": "AAC",
+                "opus": "Opus",
+                "vorbis": "Vorbis",
+                "mp3": "MP3",
+                "flac": "FLAC",
+                "wav": "WAV",
             }.get(acodec.split(".")[0], fmt.get("acodec") or "—")
             abr = fmt.get("abr")
             sample_rate = fmt.get("asr") or fmt.get("sample_rate")
@@ -276,17 +297,26 @@ class LinkInfoDialog(QDialog):
         host_layout.setContentsMargins(0, 0, 0, 0)
 
         if not langs:
-            host_layout.addWidget(_muted(tr(
-                "No subtitle tracks reported for this link.",
-                "LinkInfoDialog",
-            )))
+            host_layout.addWidget(
+                _muted(
+                    tr(
+                        "No subtitle tracks reported for this link.",
+                        "LinkInfoDialog",
+                    )
+                )
+            )
             return host
 
-        host_layout.addWidget(_muted(tr(
-            "Subtitle languages the extractor offers, including "
-            "auto-generated captions. Pick the ones you want in Advanced "
-            "options.", "LinkInfoDialog",
-        )))
+        host_layout.addWidget(
+            _muted(
+                tr(
+                    "Subtitle languages the extractor offers, including "
+                    "auto-generated captions. Pick the ones you want in Advanced "
+                    "options.",
+                    "LinkInfoDialog",
+                )
+            )
+        )
         list_widget = QListWidget()
         list_widget.setAlternatingRowColors(True)
         for lang in langs:
@@ -309,26 +339,36 @@ class LinkInfoDialog(QDialog):
         host_layout.setContentsMargins(0, 0, 0, 0)
 
         if not chapters:
-            host_layout.addWidget(_muted(tr(
-                "This link has no chapter markers.",
-                "LinkInfoDialog",
-            )))
+            host_layout.addWidget(
+                _muted(
+                    tr(
+                        "This link has no chapter markers.",
+                        "LinkInfoDialog",
+                    )
+                )
+            )
             return host
 
-        host_layout.addWidget(_muted(tr(
-            "Chapter markers reported by the extractor. Enable "
-            "\u201cSplit into separate files by chapter\u201d in "
-            "Advanced options to produce one file per chapter.",
-            "LinkInfoDialog",
-        )))
+        host_layout.addWidget(
+            _muted(
+                tr(
+                    "Chapter markers reported by the extractor. Enable "
+                    "\u201cSplit into separate files by chapter\u201d in "
+                    "Advanced options to produce one file per chapter.",
+                    "LinkInfoDialog",
+                )
+            )
+        )
 
         table = QTableWidget(len(chapters), 4)
-        table.setHorizontalHeaderLabels([
-            tr("#", "LinkInfoDialog"),
-            tr("Title", "LinkInfoDialog"),
-            tr("Start", "LinkInfoDialog"),
-            tr("Duration", "LinkInfoDialog"),
-        ])
+        table.setHorizontalHeaderLabels(
+            [
+                tr("#", "LinkInfoDialog"),
+                tr("Title", "LinkInfoDialog"),
+                tr("Start", "LinkInfoDialog"),
+                tr("Duration", "LinkInfoDialog"),
+            ]
+        )
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setAlternatingRowColors(True)
@@ -347,7 +387,8 @@ class LinkInfoDialog(QDialog):
             except (TypeError, ValueError):
                 duration = None
             title = (ch.get("title") or "").strip() or tr(
-                "(untitled)", "LinkInfoDialog",
+                "(untitled)",
+                "LinkInfoDialog",
             )
             values = [
                 str(r + 1),
@@ -366,10 +407,12 @@ class LinkInfoDialog(QDialog):
         row.addStretch(1)
 
         copy_btn = QPushButton(tr("Copy as text", "LinkInfoDialog"))
-        copy_btn.setToolTip(tr(
-            "Copy every format as a plain-text table for pasting elsewhere.",
-            "LinkInfoDialog",
-        ))
+        copy_btn.setToolTip(
+            tr(
+                "Copy every format as a plain-text table for pasting elsewhere.",
+                "LinkInfoDialog",
+            )
+        )
         copy_btn.clicked.connect(self._copy_as_text)
         row.addWidget(copy_btn)
 
@@ -379,6 +422,7 @@ class LinkInfoDialog(QDialog):
         row.addWidget(close_btn)
         layout.addLayout(row)
         self.finished.connect(self.deleteLater)
+
     # ------------------------------------------------------------------
     # Copy-to-clipboard
     # ------------------------------------------------------------------
@@ -393,21 +437,23 @@ class LinkInfoDialog(QDialog):
         if self._rows:
             # Column headers mirror the table's, minus the friendly
             # "Video+Audio" wording (use V+A / V / A for the text form).
-            header = ["ID", "Type", "Resolution", "FPS", "Vcodec",
-                      "Acodec", "Bitrate", "Size", "Container"]
+            header = ["ID", "Type", "Resolution", "FPS", "Vcodec", "Acodec", "Bitrate", "Size", "Container"]
             cell_rows = []
             for row in self._rows:
-                cell_rows.append([
-                    row["format_id"],
-                    {"video_audio": "V+A", "video": "V", "audio": "A"}.get(row["type"], str(row["type"])),
-                    row["resolution"], row["fps_label"], row["vcodec"],
-                    row["acodec"], row["bitrate_label"], row["size"],
-                    row["container"],
-                ])
-            widths = [
-                max(len(header[i]), *(len(str(r[i])) for r in cell_rows))
-                for i in range(len(header))
-            ]
+                cell_rows.append(
+                    [
+                        row["format_id"],
+                        {"video_audio": "V+A", "video": "V", "audio": "A"}.get(row["type"], str(row["type"])),
+                        row["resolution"],
+                        row["fps_label"],
+                        row["vcodec"],
+                        row["acodec"],
+                        row["bitrate_label"],
+                        row["size"],
+                        row["container"],
+                    ]
+                )
+            widths = [max(len(header[i]), *(len(str(r[i])) for r in cell_rows)) for i in range(len(header))]
 
             def _fmt(cells):
                 return "  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(cells))
@@ -423,9 +469,7 @@ class LinkInfoDialog(QDialog):
             lines.append("Audio streams:")
             for fmt in audio_formats:
                 abr_text = _kbps(fmt.get("abr"))
-                lines.append(
-                    f"  {fmt.get('format_id','')}  {fmt.get('acodec','')}  {abr_text}"
-                )
+                lines.append(f"  {fmt.get('format_id', '')}  {fmt.get('acodec', '')}  {abr_text}")
 
         langs = self.result.get("subtitle_langs") or []
         if langs:

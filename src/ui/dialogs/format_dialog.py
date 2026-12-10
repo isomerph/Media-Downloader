@@ -2,7 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -128,7 +127,9 @@ class FormatDialog(QDialog):
         form = QGridLayout()
         r = 0
 
-        form.addWidget(QLabel(tr("Quality:", "FormatDialog") if is_video else tr("Audio quality:", "FormatDialog")), r, 0)
+        form.addWidget(
+            QLabel(tr("Quality:", "FormatDialog") if is_video else tr("Audio quality:", "FormatDialog")), r, 0
+        )
         self.quality_combo = QComboBox()
         self.quality_combo.addItems([tab.quality_combo.itemText(i) for i in range(tab.quality_combo.count())])
         self.quality_combo.setCurrentText(tab.quality_combo.currentText())
@@ -182,7 +183,8 @@ class FormatDialog(QDialog):
             self.audio_format_combo = QComboBox()
             for fmt in AUDIO_FORMAT_OPTIONS:
                 self.audio_format_combo.addItem(
-                    tr("Auto (keep original)", "FormatDialog") if fmt == "Auto" else fmt, fmt,
+                    tr("Auto (keep original)", "FormatDialog") if fmt == "Auto" else fmt,
+                    fmt,
                 )
             idx = self.audio_format_combo.findData(options_panel.audio_format())
             if idx >= 0:
@@ -194,7 +196,8 @@ class FormatDialog(QDialog):
             self.bitrate_combo = QComboBox()
             for bitrate in AUDIO_BITRATES:
                 self.bitrate_combo.addItem(
-                    tr("Auto (keep source quality)", "FormatDialog") if bitrate == "Auto" else bitrate, bitrate,
+                    tr("Auto (keep source quality)", "FormatDialog") if bitrate == "Auto" else bitrate,
+                    bitrate,
                 )
             idx = self.bitrate_combo.findData(options_panel.mp3_quality())
             if idx >= 0:
@@ -234,6 +237,7 @@ class FormatDialog(QDialog):
         if not self.tab.check_result or not self.tab.check_result.get("valid"):
             return
         from ui.dialogs.dialogs import FormatExplorerDialog
+
         dlg = FormatExplorerDialog(self.tab.check_result.get("formats") or [], self)
         if dlg.exec() and dlg.chosen_selector():
             self.custom_selector_edit.setText(dlg.chosen_selector())
@@ -319,8 +323,7 @@ class FormatDialog(QDialog):
         if idx >= 0:
             self.options_panel.mp3_quality_combo.setCurrentIndex(idx)
 
-    def _confirm_global_change(self, label: str, old: str, new: str,
-                                apply_callable) -> None:
+    def _confirm_global_change(self, label: str, old: str, new: str, apply_callable) -> None:
         """Ask whether a container / audio setting change should apply
         to all links or just be dropped. Applying writes to the shared
         OptionsPanel; declining leaves the previous global value in
@@ -332,11 +335,12 @@ class FormatDialog(QDialog):
             tr("Apply to all downloads?", "FormatDialog"),
             tr(
                 "{label} is a global setting, shared with every other "
-                "link.\n\nChange it from \"{old}\" to \"{new}\" for all "
+                'link.\n\nChange it from "{old}" to "{new}" for all '
                 "of them?",
                 "FormatDialog",
             ).format(label=label, old=old, new=new),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
         )
         if reply == QMessageBox.Yes:
             apply_callable()

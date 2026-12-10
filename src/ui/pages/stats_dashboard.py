@@ -45,13 +45,11 @@ def _section_title(text: str) -> QLabel:
     return lbl
 
 
-
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
     lbl.setProperty("role", "muted")
     lbl.setWordWrap(True)
     return lbl
-
 
 
 def _ranges() -> list:
@@ -70,7 +68,6 @@ def _ranges() -> list:
         (tr("Last 90 days", "StatsDashboard"), 90),
         (tr("All time", "StatsDashboard"), None),
     ]
-
 
 
 class KpiCard(QFrame):
@@ -96,7 +93,6 @@ class KpiCard(QFrame):
 
     def set_value(self, text: str) -> None:
         self.value_label.animate_to(text)
-
 
 
 class StatisticsDashboard(QDialog):
@@ -169,10 +165,14 @@ class StatisticsDashboard(QDialog):
         heading = QLabel(tr("Statistics", "StatsDashboard"))
         heading.setProperty("role", "header")
         layout.addWidget(heading)
-        layout.addWidget(_muted(tr(
-            "Aggregated from your local download history. Every chart "
-            "updates when you change the range below.", "StatsDashboard",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Aggregated from your local download history. Every chart updates when you change the range below.",
+                    "StatsDashboard",
+                )
+            )
+        )
         return host
 
     def _build_range_row(self) -> QWidget:
@@ -211,33 +211,41 @@ class StatisticsDashboard(QDialog):
         self._body_layout.addLayout(row)
 
     def _build_downloads_over_time_section(self) -> None:
-        self._body_layout.addWidget(_section_title(
-            tr("Downloads over time", "StatsDashboard"),
-        ))
+        self._body_layout.addWidget(
+            _section_title(
+                tr("Downloads over time", "StatsDashboard"),
+            )
+        )
         self._downloads_chart = LineChart()
         self._downloads_chart.setMinimumHeight(220)
         self._body_layout.addWidget(self._downloads_chart)
 
     def _build_success_failure_section(self) -> None:
-        self._body_layout.addWidget(_section_title(
-            tr("Success vs failure", "StatsDashboard"),
-        ))
+        self._body_layout.addWidget(
+            _section_title(
+                tr("Success vs failure", "StatsDashboard"),
+            )
+        )
         self._success_chart = StackedBarChart()
         self._success_chart.setMinimumHeight(200)
         self._body_layout.addWidget(self._success_chart)
 
     def _build_data_section(self) -> None:
-        self._body_layout.addWidget(_section_title(
-            tr("Data downloaded", "StatsDashboard"),
-        ))
+        self._body_layout.addWidget(
+            _section_title(
+                tr("Data downloaded", "StatsDashboard"),
+            )
+        )
         self._data_chart = BarChart()
         self._data_chart.setMinimumHeight(200)
         self._body_layout.addWidget(self._data_chart)
 
     def _build_breakdown_section(self) -> None:
-        self._body_layout.addWidget(_section_title(
-            tr("Breakdowns", "StatsDashboard"),
-        ))
+        self._body_layout.addWidget(
+            _section_title(
+                tr("Breakdowns", "StatsDashboard"),
+            )
+        )
         row = QHBoxLayout()
         row.setSpacing(18)
 
@@ -264,9 +272,11 @@ class StatisticsDashboard(QDialog):
         self._body_layout.addWidget(self._bytes_by_site_chart)
 
     def _build_performance_section(self) -> None:
-        self._body_layout.addWidget(_section_title(
-            tr("Performance", "StatsDashboard"),
-        ))
+        self._body_layout.addWidget(
+            _section_title(
+                tr("Performance", "StatsDashboard"),
+            )
+        )
 
         row = QHBoxLayout()
         row.setSpacing(12)
@@ -292,9 +302,12 @@ class StatisticsDashboard(QDialog):
 
     def _repaint_charts(self, *_args) -> None:
         for chart in (
-            self._downloads_chart, self._success_chart,
-            self._data_chart, self._website_chart,
-            self._format_chart, self._bytes_by_site_chart,
+            self._downloads_chart,
+            self._success_chart,
+            self._data_chart,
+            self._website_chart,
+            self._format_chart,
+            self._bytes_by_site_chart,
             self._perf_site_chart,
         ):
             chart.update()
@@ -314,6 +327,7 @@ class StatisticsDashboard(QDialog):
 
     def _refresh_kpis(self, entries: list) -> None:
         from core.utils import format_count_localized
+
         k = kpis(entries)
         self._kpi_total.set_value(format_count_localized(k["total"]))
         self._kpi_bytes.set_value(format_bytes_short(k["total_bytes"]))
@@ -338,7 +352,9 @@ class StatisticsDashboard(QDialog):
         granularity, series = auto_series(entries, self._selected_days)
         points = [(key, bucket["bytes"]) for key, bucket in series]
         self._data_chart.set_data(
-            points, self._label_formatter(granularity), bar_color="accent",
+            points,
+            self._label_formatter(granularity),
+            bar_color="accent",
         )
 
     def _refresh_breakdowns(self, entries: list) -> None:
@@ -374,7 +390,8 @@ class StatisticsDashboard(QDialog):
             value_formatter=format_speed_short,
             bar_color="accent",
             empty_message=tr(
-                "No per-website timing information yet.", "StatsDashboard",
+                "No per-website timing information yet.",
+                "StatsDashboard",
             ),
         )
 
@@ -387,16 +404,13 @@ class StatisticsDashboard(QDialog):
         return _short_month_label
 
 
-
-_MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-
+_MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
 def _fmt_axis_bytes(value: float) -> str:
     from core.downloads.services import format_bytes_short
-    return format_bytes_short(value)
 
+    return format_bytes_short(value)
 
 
 def _nice_axis(y_max: float, target_ticks: int = 6) -> tuple[float, float]:
@@ -423,7 +437,7 @@ def _nice_axis(y_max: float, target_ticks: int = 6) -> tuple[float, float]:
         return 1.0, float(math.ceil(y_max))
     raw_step = y_max / (target_ticks - 1)
     exp = math.floor(math.log10(raw_step))
-    base = 10 ** exp
+    base = 10**exp
     for mult in (1, 2, 5, 10):
         step = mult * base
         if step >= raw_step:
@@ -434,14 +448,12 @@ def _nice_axis(y_max: float, target_ticks: int = 6) -> tuple[float, float]:
     return step, top
 
 
-
 def _fmt_tick_label(value: float) -> str:
     """Format a y-axis tick label without trailing zeros - "0" and "2"
     rather than "0.0" and "2.0" for integer-valued ticks."""
     if value == int(value):
         return str(int(value))
     return f"{value:.2f}".rstrip("0").rstrip(".")
-
 
 
 def _short_day_label(iso_date: str) -> str:
@@ -453,7 +465,6 @@ def _short_day_label(iso_date: str) -> str:
         return iso_date
 
 
-
 def _short_week_label(iso_date: str) -> str:
     # Monday ISO date -> "wk 1/13"
     try:
@@ -461,7 +472,6 @@ def _short_week_label(iso_date: str) -> str:
         return f"wk {int(m)}/{int(d)}"
     except (ValueError, AttributeError):
         return iso_date
-
 
 
 def _short_month_label(iso_month: str) -> str:
@@ -473,10 +483,9 @@ def _short_month_label(iso_month: str) -> str:
         return iso_month
 
 
-
-def _draw_chart_legend(painter: QPainter, palette: dict, items: list,
-                        width: int, right_margin: int = 16,
-                        top: int = 13) -> None:
+def _draw_chart_legend(
+    painter: QPainter, palette: dict, items: list, width: int, right_margin: int = 16, top: int = 13
+) -> None:
     """Draw a compact legend in the top-right corner of the widget.
 
     `items` is a list of (text, palette_role) pairs; each item's text
@@ -502,7 +511,6 @@ def _draw_chart_legend(painter: QPainter, palette: dict, items: list,
         painter.setPen(QColor(palette[role]))
         painter.drawText(x_cursor, top, text)
         x_cursor -= gap
-
 
 
 class _ChartBase(QWidget):
@@ -547,14 +555,16 @@ class _ChartBase(QWidget):
 
     def _draw_legend(self, painter: QPainter, palette: dict) -> None:
         _draw_chart_legend(
-            painter, palette, self._legend_items(),
-            self.width(), self.RIGHT_MARGIN,
+            painter,
+            palette,
+            self._legend_items(),
+            self.width(),
+            self.RIGHT_MARGIN,
         )
 
     def _draw_empty(self, painter: QPainter, palette: dict, message: str = "No data yet") -> None:
         painter.setPen(QColor(palette["muted"]))
         painter.drawText(self.rect(), Qt.AlignCenter, message)
-
 
 
 class LineChart(_ChartBase):
@@ -616,10 +626,7 @@ class LineChart(_ChartBase):
         else:
             step = plot.width() / (len(self._values) - 1)
             xs = [plot.left() + int(i * step) for i in range(len(self._values))]
-        ys = [
-            plot.bottom() - int((v / y_top) * plot.height())
-            for v in self._values
-        ]
+        ys = [plot.bottom() - int((v / y_top) * plot.height()) for v in self._values]
 
         line_pen = QPen(QColor(palette["accent"]))
         line_pen.setWidth(2)
@@ -648,12 +655,12 @@ class LineChart(_ChartBase):
             w = metrics.horizontalAdvance(text)
             painter.drawText(
                 QRect(xs[i] - w // 2, plot.bottom() + 6, w, 16),
-                Qt.AlignCenter, text,
+                Qt.AlignCenter,
+                text,
             )
 
         # 2.3: colour-blind-safe legend in the top-right corner.
         self._draw_legend(painter, palette)
-
 
 
 class BarChart(_ChartBase):
@@ -674,8 +681,7 @@ class BarChart(_ChartBase):
         # tell "bytes" from "count" (LineChart's legend).
         return [("\u25b0  " + tr("Bytes", "StatsDashboard"), "accent")]
 
-    def set_data(self, series: list[tuple[str, float]],
-                 label_formatter=None, bar_color: str = "accent") -> None:
+    def set_data(self, series: list[tuple[str, float]], label_formatter=None, bar_color: str = "accent") -> None:
         self._labels = [k for k, _ in series]
         self._values = [v for _, v in series]
         if label_formatter is not None:
@@ -742,12 +748,12 @@ class BarChart(_ChartBase):
             x_center = plot.left() + i * (bar_width + bar_gap) + bar_width // 2
             painter.drawText(
                 QRect(x_center - w // 2, plot.bottom() + 6, w, 16),
-                Qt.AlignCenter, text,
+                Qt.AlignCenter,
+                text,
             )
 
         # 2.3: colour-blind-safe legend in the top-right corner.
         self._draw_legend(painter, palette)
-
 
 
 class StackedBarChart(_ChartBase):
@@ -832,12 +838,10 @@ class StackedBarChart(_ChartBase):
             # Success at bottom, failure on top.
             if s_height:
                 painter.setBrush(success_color)
-                painter.drawRoundedRect(x, plot.bottom() - s_height,
-                                        bar_width, s_height, 2, 2)
+                painter.drawRoundedRect(x, plot.bottom() - s_height, bar_width, s_height, 2, 2)
             if f_height:
                 painter.setBrush(fail_color)
-                painter.drawRoundedRect(x, plot.bottom() - s_height - f_height,
-                                        bar_width, f_height, 2, 2)
+                painter.drawRoundedRect(x, plot.bottom() - s_height - f_height, bar_width, f_height, 2, 2)
 
         # --- x-axis labels ----------------------------------------------
         painter.setPen(muted)
@@ -852,14 +856,14 @@ class StackedBarChart(_ChartBase):
             x_center = plot.left() + i * (bar_width + bar_gap) + bar_width // 2
             painter.drawText(
                 QRect(x_center - w // 2, plot.bottom() + 6, w, 16),
-                Qt.AlignCenter, text,
+                Qt.AlignCenter,
+                text,
             )
 
         # 2.3: shared legend helper; contents come from
         # `_legend_items` above (the ✓/✗ glyphs make the two series
         # distinguishable without relying on red/green alone).
         self._draw_legend(painter, palette)
-
 
 
 class HorizontalBarList(QWidget):
@@ -892,17 +896,19 @@ class HorizontalBarList(QWidget):
     def _legend_items(self) -> list:
         return self._legend
 
-    def set_data(self, rows: list[tuple[str, float]],
-                 value_formatter=None, bar_color: str = "accent",
-                 empty_message: str = "No data yet") -> None:
+    def set_data(
+        self,
+        rows: list[tuple[str, float]],
+        value_formatter=None,
+        bar_color: str = "accent",
+        empty_message: str = "No data yet",
+    ) -> None:
         self._rows = list(rows)
         if value_formatter is not None:
             self._value_formatter = value_formatter
         self._bar_color = bar_color
         self._empty_message = empty_message
-        self.setMinimumHeight(
-            max(60, len(self._rows) * self.ROW_HEIGHT + 2 * self.PADDING)
-        )
+        self.setMinimumHeight(max(60, len(self._rows) * self.ROW_HEIGHT + 2 * self.PADDING))
         self.update()
 
     def sizeHint(self) -> QSize:
@@ -939,7 +945,8 @@ class HorizontalBarList(QWidget):
             elided = metrics.elidedText(label, Qt.ElideRight, label_rect.width())
             painter.drawText(
                 label_rect,
-                Qt.AlignLeft | Qt.AlignVCenter, elided,
+                Qt.AlignLeft | Qt.AlignVCenter,
+                elided,
             )
 
             # Bar track + fill
@@ -956,8 +963,7 @@ class HorizontalBarList(QWidget):
 
             # Value
             painter.setPen(muted)
-            value_rect = QRect(self.width() - self.VALUE_WIDTH, y,
-                               self.VALUE_WIDTH - 4, self.ROW_HEIGHT)
+            value_rect = QRect(self.width() - self.VALUE_WIDTH, y, self.VALUE_WIDTH - 4, self.ROW_HEIGHT)
             painter.drawText(
                 value_rect,
                 Qt.AlignRight | Qt.AlignVCenter,
@@ -968,7 +974,10 @@ class HorizontalBarList(QWidget):
 
         # 2.3: draw the legend (if any) in the top-right corner.
         _draw_chart_legend(
-            painter, palette, self._legend_items(),
-            self.width(), right_margin=self.PADDING,
+            painter,
+            palette,
+            self._legend_items(),
+            self.width(),
+            right_margin=self.PADDING,
         )
         painter.end()

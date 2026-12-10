@@ -50,7 +50,6 @@ class AudioProcessingDialog(QDialog):
     # the worker thread doesn't have - so the callbacks never fired
     # and the dialog stayed "running" forever.
 
-
     def __init__(self, parent=None, default_folder: str = ""):
         super().__init__(parent)
         self._signals = _DialogSignals()
@@ -134,15 +133,15 @@ class AudioProcessingDialog(QDialog):
         form.addRow(tr("Channels:", "AudioProcessing"), self.channels_combo)
 
         self.channel_map_edit = QLineEdit()
-        self.channel_map_edit.setPlaceholderText(
-            tr("Optional FFmpeg pan expression", "AudioProcessing")
+        self.channel_map_edit.setPlaceholderText(tr("Optional FFmpeg pan expression", "AudioProcessing"))
+        self.channel_map_edit.setToolTip(
+            tr(
+                "Advanced: a raw FFmpeg pan filter, e.g. "
+                '"stereo|c0=FL|c1=FR" or "mono|c0=0.5*FL+0.5*FR". '
+                "Overrides the Channels dropdown.",
+                "AudioProcessing",
+            )
         )
-        self.channel_map_edit.setToolTip(tr(
-            "Advanced: a raw FFmpeg pan filter, e.g. "
-            "\"stereo|c0=FL|c1=FR\" or \"mono|c0=0.5*FL+0.5*FR\". "
-            "Overrides the Channels dropdown.",
-            "AudioProcessing",
-        ))
         form.addRow(tr("Channel map:", "AudioProcessing"), self.channel_map_edit)
 
         # Item 24: sample rate.
@@ -173,17 +172,14 @@ class AudioProcessingDialog(QDialog):
         form.addRow(tr("Fade out:", "AudioProcessing"), self.fade_out_spin)
 
         # Item 27: silence trim.
-        self.trim_silence_check = QCheckBox(
-            tr("Trim leading and trailing silence", "AudioProcessing")
-        )
+        self.trim_silence_check = QCheckBox(tr("Trim leading and trailing silence", "AudioProcessing"))
         form.addRow(self.trim_silence_check)
 
         self.silence_threshold_spin = QDoubleSpinBox()
         self.silence_threshold_spin.setRange(-90.0, -10.0)
         self.silence_threshold_spin.setValue(-50.0)
         self.silence_threshold_spin.setSuffix(" dB")
-        form.addRow(tr("Silence threshold:", "AudioProcessing"),
-                    self.silence_threshold_spin)
+        form.addRow(tr("Silence threshold:", "AudioProcessing"), self.silence_threshold_spin)
 
         # L1: the "min silence duration" spin box has been removed.
         # silenceremove has no "only trim silences longer than N"
@@ -195,40 +191,38 @@ class AudioProcessingDialog(QDialog):
         # still round-trip. See _populate_from_options / _read_options.
 
         # Item 28: loudness.
-        self.loudnorm_check = QCheckBox(
-            tr("Normalize loudness (EBU R128)", "AudioProcessing")
+        self.loudnorm_check = QCheckBox(tr("Normalize loudness (EBU R128)", "AudioProcessing"))
+        self.loudnorm_check.setToolTip(
+            tr(
+                "Two-pass normalisation to a target loudness. Output volume "
+                "is altered - distinct from ReplayGain, which only writes tags.",
+                "AudioProcessing",
+            )
         )
-        self.loudnorm_check.setToolTip(tr(
-            "Two-pass normalisation to a target loudness. Output volume "
-            "is altered - distinct from ReplayGain, which only writes tags.",
-            "AudioProcessing",
-        ))
         form.addRow(self.loudnorm_check)
 
         self.loudnorm_target_spin = QDoubleSpinBox()
         self.loudnorm_target_spin.setRange(-30.0, -5.0)
         self.loudnorm_target_spin.setValue(-16.0)
         self.loudnorm_target_spin.setSuffix(" LUFS")
-        form.addRow(tr("Target loudness:", "AudioProcessing"),
-                    self.loudnorm_target_spin)
+        form.addRow(tr("Target loudness:", "AudioProcessing"), self.loudnorm_target_spin)
 
         self.loudnorm_tp_spin = QDoubleSpinBox()
         self.loudnorm_tp_spin.setRange(-10.0, 0.0)
         self.loudnorm_tp_spin.setValue(-1.5)
         self.loudnorm_tp_spin.setSuffix(" dBTP")
-        form.addRow(tr("True peak limit:", "AudioProcessing"),
-                    self.loudnorm_tp_spin)
+        form.addRow(tr("True peak limit:", "AudioProcessing"), self.loudnorm_tp_spin)
 
         # Item 29: ReplayGain.
-        self.rg_check = QCheckBox(
-            tr("Write ReplayGain tags (non-destructive)", "AudioProcessing")
+        self.rg_check = QCheckBox(tr("Write ReplayGain tags (non-destructive)", "AudioProcessing"))
+        self.rg_check.setToolTip(
+            tr(
+                "Analyzes the final audio with EBU R128 and writes "
+                "REPLAYGAIN_TRACK_GAIN / REPLAYGAIN_TRACK_PEAK tags. "
+                "Volume is not altered - player support varies by format.",
+                "AudioProcessing",
+            )
         )
-        self.rg_check.setToolTip(tr(
-            "Analyzes the final audio with EBU R128 and writes "
-            "REPLAYGAIN_TRACK_GAIN / REPLAYGAIN_TRACK_PEAK tags. "
-            "Volume is not altered - player support varies by format.",
-            "AudioProcessing",
-        ))
         form.addRow(self.rg_check)
 
         layout.addWidget(options_box)
@@ -269,11 +263,13 @@ class AudioProcessingDialog(QDialog):
 
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, tr("Select audio files", "AudioProcessing"),
+            self,
+            tr("Select audio files", "AudioProcessing"),
             self._default_folder,
-            tr("Media (*.mp3 *.m4a *.aac *.opus *.ogg *.oga *.flac *.wav "
-               "*.mp4 *.mkv *.webm);;All files (*)",
-               "AudioProcessing"),
+            tr(
+                "Media (*.mp3 *.m4a *.aac *.opus *.ogg *.oga *.flac *.wav *.mp4 *.mkv *.webm);;All files (*)",
+                "AudioProcessing",
+            ),
         )
         if not paths:
             return
@@ -293,13 +289,12 @@ class AudioProcessingDialog(QDialog):
         elif n == 1:
             self.files_label.setText(Path(self._files[0]).name)
         else:
-            self.files_label.setText(
-                tr("{n} files selected", "AudioProcessing").format(n=n)
-            )
+            self.files_label.setText(tr("{n} files selected", "AudioProcessing").format(n=n))
 
     def _browse_output(self) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, tr("Choose output folder", "AudioProcessing"),
+            self,
+            tr("Choose output folder", "AudioProcessing"),
             self.output_edit.text() or self._default_folder,
         )
         if folder:
@@ -356,10 +351,7 @@ class AudioProcessingDialog(QDialog):
             # not exposed in the UI because the current trim filter
             # ignores it.
             silence_min_duration=self._silence_min_duration,
-            loudnorm_target_lufs=(
-                self.loudnorm_target_spin.value()
-                if self.loudnorm_check.isChecked() else None
-            ),
+            loudnorm_target_lufs=(self.loudnorm_target_spin.value() if self.loudnorm_check.isChecked() else None),
             loudnorm_true_peak=float(self.loudnorm_tp_spin.value()),
             write_replaygain=self.rg_check.isChecked(),
         )
@@ -373,14 +365,16 @@ class AudioProcessingDialog(QDialog):
             return
         if not self._files:
             QMessageBox.information(
-                self, tr("Audio Processing", "AudioProcessing"),
+                self,
+                tr("Audio Processing", "AudioProcessing"),
                 tr("Select at least one file first.", "AudioProcessing"),
             )
             return
         opts = self._read_options()
         if not self._has_any_effect(opts):
             QMessageBox.information(
-                self, tr("Audio Processing", "AudioProcessing"),
+                self,
+                tr("Audio Processing", "AudioProcessing"),
                 tr(
                     "No processing options are enabled. Pick a profile, "
                     "adjust a setting, or choose ReplayGain to write tags.",
@@ -392,9 +386,9 @@ class AudioProcessingDialog(QDialog):
         out_folder = self.output_edit.text().strip()
         if out_folder and not Path(out_folder).is_dir():
             QMessageBox.warning(
-                self, tr("Audio Processing", "AudioProcessing"),
-                tr("Output folder does not exist: {p}", "AudioProcessing")
-                    .format(p=out_folder),
+                self,
+                tr("Audio Processing", "AudioProcessing"),
+                tr("Output folder does not exist: {p}", "AudioProcessing").format(p=out_folder),
             )
             return
 
@@ -406,20 +400,21 @@ class AudioProcessingDialog(QDialog):
         self._process_sequential(list(self._files), opts, out_folder)
 
     def _has_any_effect(self, opts: AudioProcessingOptions) -> bool:
-        return any([
-            opts.channels is not None,
-            bool(opts.channel_map),
-            opts.sample_rate is not None,
-            abs(opts.volume_db) > 0.01,
-            opts.fade_in_seconds > 0.0,
-            opts.fade_out_seconds > 0.0,
-            opts.trim_silence,
-            opts.loudnorm_target_lufs is not None,
-            opts.write_replaygain,
-        ])
+        return any(
+            [
+                opts.channels is not None,
+                bool(opts.channel_map),
+                opts.sample_rate is not None,
+                abs(opts.volume_db) > 0.01,
+                opts.fade_in_seconds > 0.0,
+                opts.fade_out_seconds > 0.0,
+                opts.trim_silence,
+                opts.loudnorm_target_lufs is not None,
+                opts.write_replaygain,
+            ]
+        )
 
-    def _process_sequential(self, files: list, opts: AudioProcessingOptions,
-                             out_folder: str) -> None:
+    def _process_sequential(self, files: list, opts: AudioProcessingOptions, out_folder: str) -> None:
         """Process one file at a time via a background thread so the
         dialog stays responsive. Each file completes or fails before
         the next begins; a failure does not stop the batch."""
@@ -448,13 +443,15 @@ class AudioProcessingDialog(QDialog):
         out_folder = self._current_out
         if out_folder:
             from core.downloads.queue_manager import unique_output_path
+
             dst = str(unique_output_path(out_folder, src, self._used_output_names))
         else:
             dst = src  # in-place (temp file + atomic rename inside runner)
         self.progress.setValue(0)
         self._append_log(
             tr("[{i}/{n}] Processing: {name}", "AudioProcessing").format(
-                i=self._current_index + 1, n=len(self._current_files),
+                i=self._current_index + 1,
+                n=len(self._current_files),
                 name=Path(src).name,
             )
         )
@@ -471,7 +468,10 @@ class AudioProcessingDialog(QDialog):
         def worker():
             try:
                 result = run_audio_processing(
-                    opts, src, dst, abort_event=abort_event,
+                    opts,
+                    src,
+                    dst,
+                    abort_event=abort_event,
                     on_progress=progress_cb,
                 )
             except Exception as e:  # noqa: BLE001
@@ -479,7 +479,8 @@ class AudioProcessingDialog(QDialog):
                 # propagate into the (daemon) thread and vanish - the
                 # dialog would hang forever waiting for _done_signal.
                 result = {
-                    "ok": False, "aborted": False,
+                    "ok": False,
+                    "aborted": False,
                     "error": f"Unexpected error: {e}",
                     "output_path": dst,
                 }
@@ -524,9 +525,9 @@ class AudioProcessingDialog(QDialog):
             self._append_log(tr("Batch canceled.", "AudioProcessing"))
         else:
             self._append_log(
-                tr("Batch complete: {ok} done, {fail} failed.",
-                   "AudioProcessing").format(
-                    ok=self._success_count, fail=self._fail_count,
+                tr("Batch complete: {ok} done, {fail} failed.", "AudioProcessing").format(
+                    ok=self._success_count,
+                    fail=self._fail_count,
                 )
             )
 
@@ -549,9 +550,11 @@ class AudioProcessingDialog(QDialog):
         and left the FFmpeg worker running."""
         if self._running and self._abort_event is not None:
             reply = QMessageBox.question(
-                self, tr("Processing in progress", "AudioProcessing"),
+                self,
+                tr("Processing in progress", "AudioProcessing"),
                 tr("Cancel the current batch and close?", "AudioProcessing"),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return

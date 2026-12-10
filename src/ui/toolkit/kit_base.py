@@ -44,14 +44,17 @@ STATE = core.base.STATE_OPACITY
 
 # --- palette helpers ------------------------------------------------------------
 
+
 def pal() -> dict:
     """Current theme palette (lazy import avoids a cycle with ui_kit)."""
     from ui.toolkit import kit as ui_kit
+
     return ui_kit.palette()
 
 
 def theme_signal():
     from ui.toolkit import kit as ui_kit
+
     return ui_kit.theme_changed()
 
 
@@ -70,15 +73,20 @@ def rounded(rect: QRectF, radius: float) -> QPainterPath:
 # Which palette role is the *content* colour on each button variant; the state
 # layer and ripple use it, so they stay visible on light and dark surfaces.
 _CONTENT_ROLE = {
-    "accent": "accent_fg", "tonal": "on_secondary_container", "text": "accent",
-    "danger": "bg", "icon": "fg",
+    "accent": "accent_fg",
+    "tonal": "on_secondary_container",
+    "text": "accent",
+    "danger": "bg",
+    "icon": "fg",
 }
 
 
 # --- state layer + ripple -------------------------------------------------------
 
+
 def _app_closing() -> bool:
     from PySide6.QtCore import QCoreApplication
+
     return QCoreApplication.closingDown()
 
 
@@ -176,7 +184,8 @@ class StateLayerOverlay(QWidget):
         if self._ripple_alpha.value > 0.001 and self._ripple_size.value > 0.001:
             far = max(
                 math.hypot(self._ripple_center.x() - x, self._ripple_center.y() - y)
-                for x in (0, self.width()) for y in (0, self.height())
+                for x in (0, self.width())
+                for y in (0, self.height())
             )
             radius = far * min(1.0, self._ripple_size.value)
             painter.setPen(Qt.NoPen)
@@ -203,11 +212,10 @@ class ButtonEffects(QObject):
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         try:
-            if (event.type() == QEvent.Show and isinstance(obj, (QPushButton, QToolButton))
-                    and not _app_closing()):
+            if event.type() == QEvent.Show and isinstance(obj, (QPushButton, QToolButton)) and not _app_closing():
                 self._attach(obj)
         except RuntimeError:
-            pass          # widget deleted underneath us
+            pass  # widget deleted underneath us
         return False
 
     @staticmethod
@@ -224,6 +232,7 @@ class ButtonEffects(QObject):
 
 
 # --- hover lift -------------------------------------------------------------------
+
 
 class _HoverLift(QObject):
     def __init__(self, widget: QWidget, rest: int, hover: int):

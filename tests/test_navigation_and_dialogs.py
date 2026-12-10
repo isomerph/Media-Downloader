@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _testkit
 
-_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+_testkit.install_quiet_qt_handler()  # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
@@ -62,6 +62,7 @@ def setUpModule():
     surfaces.install_menu_style(app)
     _reduced()
     from ui import main
+
     _patchers = [
         patch("ui.queue_view.lists_history.save_history", return_value=True),
         main_patch("load_settings", return_value={}),
@@ -82,8 +83,7 @@ def tearDownModule():
     global _window
     if _window is not None:
         _window._force_exit = True
-        for name in ("_scan_timer", "_clipboard_timer", "_watch_folder_timer",
-                     "_theme_sync_timer", "_autosave_timer"):
+        for name in ("_scan_timer", "_clipboard_timer", "_watch_folder_timer", "_theme_sync_timer", "_autosave_timer"):
             timer = getattr(_window, name, None)
             if timer is not None:
                 timer.stop()
@@ -105,9 +105,11 @@ def tearDownModule():
 # Navigation rail
 # ---------------------------------------------------------------------------
 
+
 def _colour_distance(pixel, hex_value: str) -> int:
     """Largest per-channel gap between a painted pixel and a palette colour."""
     from PySide6.QtGui import QColor
+
     want = QColor(hex_value)
     return max(abs(pixel.red() - want.red()), abs(pixel.green() - want.green()), abs(pixel.blue() - want.blue()))
 
@@ -160,7 +162,7 @@ class NavRailTests(unittest.TestCase):
         _wait(600)
         rail.setCurrentRow(4)
         mid = rail.pill_position
-        for _ in range(40):                 # a slow machine may start the spring late; sample until it moves
+        for _ in range(40):  # a slow machine may start the spring late; sample until it moves
             _wait(10)
             mid = rail.pill_position
             if mid > 0.0:
@@ -187,9 +189,10 @@ class NavRailTests(unittest.TestCase):
         image = rail.grab().toImage()
         row = rail.visualRect(rail.model().index(_window._nav_rows["tools"], 0))
         probe = image.pixelColor(row.right() - 40, row.center().y())
-        want = QColor(ui_kit.palette()["container"])   # the glass pill is a gradient, so allow a few shades of drift
-        self.assertLessEqual(max(abs(probe.red() - want.red()), abs(probe.green() - want.green()),
-                                 abs(probe.blue() - want.blue())), 24)
+        want = QColor(ui_kit.palette()["container"])  # the glass pill is a gradient, so allow a few shades of drift
+        self.assertLessEqual(
+            max(abs(probe.red() - want.red()), abs(probe.green() - want.green()), abs(probe.blue() - want.blue())), 24
+        )
         other = rail.visualRect(rail.model().index(_window._nav_rows["download"], 0))
         idle = image.pixelColor(other.right() - 40, other.center().y())
         self.assertNotEqual(idle.name().upper(), ui_kit.palette()["container"].upper())
@@ -213,6 +216,7 @@ class NavRailTests(unittest.TestCase):
 
     def test_delegate_works_on_a_plain_list_widget(self):
         from PySide6.QtWidgets import QListWidget, QListWidgetItem
+
         plain = QListWidget()
         plain.setItemDelegate(NavRailDelegate(plain))
         plain.addItem(QListWidgetItem("One"))
@@ -225,6 +229,7 @@ class NavRailTests(unittest.TestCase):
 
     def test_old_delegate_still_paints_a_badge(self):
         from PySide6.QtWidgets import QListWidget, QListWidgetItem
+
         plain = QListWidget()
         delegate = NavItemDelegate(plain)
         plain.setItemDelegate(delegate)
@@ -244,6 +249,7 @@ class NavRailTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Page transitions
 # ---------------------------------------------------------------------------
+
 
 class FadeStackTests(unittest.TestCase):
     def _stack(self):
@@ -341,6 +347,7 @@ class FadeStackTests(unittest.TestCase):
 # Dialog base
 # ---------------------------------------------------------------------------
 
+
 class ExpressiveDialogTests(unittest.TestCase):
     def setUp(self):
         _reduced()
@@ -417,7 +424,9 @@ class ExpressiveDialogTests(unittest.TestCase):
             app.processEvents()
             image = dialog.surface.grab().toImage()
             centre = image.pixelColor(image.width() // 2, image.height() // 2)
-            self.assertLessEqual(_colour_distance(centre, ui_kit.palette()["surface_container_high"]), 24)   # glass gradient
+            self.assertLessEqual(
+                _colour_distance(centre, ui_kit.palette()["surface_container_high"]), 24
+            )  # glass gradient
             dialog.close()
         ui_kit.set_theme("light")
 
@@ -460,6 +469,7 @@ class ExpressiveDialogTests(unittest.TestCase):
                     for button in widget.footer.findChildren(type(widget.close_button).__mro__[1]):
                         pass
                     from PySide6.QtWidgets import QPushButton
+
                     for button in widget.footer.findChildren(QPushButton):
                         if button.text() == role_text:
                             button.click()
@@ -483,6 +493,7 @@ class ExpressiveDialogTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Bottom sheet
 # ---------------------------------------------------------------------------
+
 
 class BottomSheetTests(unittest.TestCase):
     def setUp(self):
@@ -530,7 +541,14 @@ class BottomSheetTests(unittest.TestCase):
         QTest.mouseClick(sheet, Qt.LeftButton, Qt.NoModifier, sheet.panel.geometry().center())
         app.processEvents()
         self.assertTrue(sheet.isVisible())
-        QTest.mouseClick(sheet, Qt.LeftButton, Qt.NoModifier, sheet.rect().topLeft() + sheet.rect().center() * 0 + __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(10, 10))
+        QTest.mouseClick(
+            sheet,
+            Qt.LeftButton,
+            Qt.NoModifier,
+            sheet.rect().topLeft()
+            + sheet.rect().center() * 0
+            + __import__("PySide6.QtCore", fromlist=["QPoint"]).QPoint(10, 10),
+        )
         app.processEvents()
         self.assertFalse(sheet.isVisible())
 
@@ -556,7 +574,7 @@ class BottomSheetTests(unittest.TestCase):
         sheet = surfaces.BottomSheet(self.host, "Options")
         sheet.open()
         top_mid = sheet.panel.geometry().top()
-        for _ in range(40):                 # a slow machine may start the slide late; sample until it moves
+        for _ in range(40):  # a slow machine may start the slide late; sample until it moves
             _wait(10)
             top_mid = sheet.panel.geometry().top()
             if top_mid > 0:
@@ -589,12 +607,15 @@ class BottomSheetTests(unittest.TestCase):
         plain.resize(800, 600)
         self.assertLess(scrim.lightness(), 250)
         panel_pixel = image.pixelColor(400, 590)
-        self.assertLessEqual(_colour_distance(panel_pixel, ui_kit.palette()["surface_container_low"]), 24)   # glass gradient
+        self.assertLessEqual(
+            _colour_distance(panel_pixel, ui_kit.palette()["surface_container_low"]), 24
+        )  # glass gradient
 
 
 # ---------------------------------------------------------------------------
 # Menus
 # ---------------------------------------------------------------------------
+
 
 class MenuStyleTests(unittest.TestCase):
     def test_new_menus_become_frameless_and_translucent(self):
@@ -634,6 +655,7 @@ class MenuStyleTests(unittest.TestCase):
 # Reduced motion applies everywhere
 # ---------------------------------------------------------------------------
 
+
 class ReducedMotionTests(unittest.TestCase):
     def test_nothing_animates_when_reduced(self):
         _reduced()
@@ -661,15 +683,17 @@ class FirstRunWizardTests(unittest.TestCase):
         import tempfile
 
         from ui.dialogs.dialogs import setup_check_lines
+
         rows = setup_check_lines(tempfile.gettempdir(), "/usr/bin/ffmpeg")
         self.assertEqual([r[0] for r in rows], ["ok", "ok"])
         rows = setup_check_lines(os.path.join(tempfile.gettempdir(), "new", "sub"), None)
-        self.assertEqual(rows[0][0], "ok")            # not created yet, but its parent is writable
+        self.assertEqual(rows[0][0], "ok")  # not created yet, but its parent is writable
         self.assertEqual(rows[1][0], "warn")
         self.assertEqual(setup_check_lines("", "x")[0][0], "warn")
 
     def test_wizard_has_tour_page_with_check(self):
         from ui.dialogs.dialogs import FirstRunWizard
+
         w = FirstRunWizard()
         self.addCleanup(w.deleteLater)
         self.assertEqual(w.pages.count(), w.TOTAL_STEPS)

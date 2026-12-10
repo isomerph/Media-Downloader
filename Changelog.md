@@ -30,6 +30,74 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## 0.1.1 — 2026-12-10
+
+A large interface, accessibility and safety release. The main changes:
+
+- **New look and flow:** the Queue, Torrents, History, Settings, Download and Tools pages were reorganised (one
+  toolbar, queue settings in a popover, filter chips, a category list in Settings, tool cards), with toasts when a
+  download finishes, an editable keyboard shortcuts dialog, "?" help on advanced settings and a phone-friendly web
+  console.
+- **Accessibility:** contrast checked on every colour preset, names for every control, a pseudo-locale for finding
+  text that does not translate.
+- **Local API:** per-client limits (requests, links, expensive operations, queue size) with `429` and `Retry-After`.
+- **Reliability:** History stays fast with tens of thousands of entries; fewer false "failed" reports; a start-up
+  self test for packaged builds (`--self-test`).
+- **Under the hood:** the large modules were split into smaller ones, queue entries are typed, and the code base is
+  formatted with `ruff format`.
+
+### Small fixes
+
+- Keyboard shortcuts: giving an action a key another action already uses now swaps the two; fixed keys are still refused.
+- "?" and the user guide link open the guide for the running version (the tag for a packaged build, `main` from source).
+
+### Packaged-build self test
+
+- `MediaDownloaderUltra --self-test` (or `mdu-cli --self-test`) checks required packages, the bundled icon and browser
+  extension, settings defaults and tools, builds the main window offscreen and shows every page. It keeps everything
+  in memory and never uses the network. The Windows build runs it as an informational step.
+
+### API limits
+
+- Each API client (the main token, and each paired phone separately) now has limits per minute on requests, links
+  sent, and expensive operations (torrent additions, torrent settings, history searches), plus a cap on unfinished
+  downloads the API may leave in the queue. Paired devices get much lower defaults. A refused call answers 429 with
+  `Retry-After` and adds nothing. Set `api_limits` in the settings file to change them; 0 turns a limit off.
+- `@lan` also accepts the shared address space 100.64.0.0/10 (Tailscale, carrier-grade NAT).
+- The Windows skip gate allows the two new fake-extractor skips (6 instead of 4).
+
+### Maintainability (P5)
+
+- `core/base.py` lost its subscriptions and site-profile code to `core/subscriptions.py` and `core/site_profiles.py`;
+  `core.base` still exports every name, and paths are still looked up through it, so patches in tests keep working.
+- `ui/pages/torrents.py` is now the page plus `torrent_dialogs.py` and `torrent_widgets.py`; `options_panel.py` is the
+  panel plus `options_values.py` (read accessors) and `options_settings_io.py` (load and save).
+- Queue entries have a type, `QueueItem`, in `core/downloads/queue_item.py`. Adding it showed that `_status_text_override`
+  is a pair and `_last_progress_at` can be `None`; the type now says so.
+- Drop zone, completion and fallbacks moved from window mixins to controllers.
+- One `unique_path` (the post-rules one); the two `normalize_url` functions are documented as different on purpose.
+- The whole code base was formatted with `ruff format` (own commit).
+
+### Interface: comfort, trust and guardrails (U8-U17)
+
+- Finished-download toast with Open file and Show in folder; quick finishes group into one message.
+- Keyboard shortcuts can be changed (Settings > General); conflicts are refused; the palette shows the current keys.
+- More failures get a one-click fix (network and proxy test, open page); more geo-block wordings recognised.
+- History stays fast with large lists: cards load 100 at a time, the table is built when shown.
+- A "?" beside rarely understood settings opens the user guide; Help menu gets User guide and Replay the first-run tour.
+- Porcelain muted text colour darkened to meet WCAG AA; contrast and hard-coded-colour checks added.
+- Web console: bigger touch targets on phones. Pseudo-language mode (`MDU_PSEUDO_LOCALE=1`) for finding clipped text.
+- Screenshot script `tests/screenshots.py` with baselines and an informational CI step.
+
+### Interface: Queue, Torrents, History, Settings, Download and Tools pages (U1-U7)
+
+- Queue: list first, one labelled toolbar, rarely changed settings in a "Queue settings" popover.
+- Torrents: one primary action, a More menu, a first-run empty state; selection buttons are disabled until something is selected.
+- History: search plus a Filters popover, removable filter chips, "Download again (n)".
+- Settings: categories as a list on the left; a dot marks categories changed from the defaults.
+- Download: one hint, a reason on the disabled Download button, Package name appears in Simple mode with two or more links.
+- Tools: uniform clickable cards with keyboard support. Link cards show a Video / Playlist / File chip.
+
 ## Unreleased
 
 ### Reliability and security (second review)
@@ -55,6 +123,15 @@ loosely: practical releases use date-based versions in the pattern
 - `ui/toolkit/kit.py` (4,946 lines) is split into `theme`, `fonts`, `icons`, `motion`, `accessibility`, `ui_kit`, `kit_base`,
   `kit_widgets`, `surfaces`, `status_widgets`, `card_nav` and `sidebar_nav`; `kit.py` re-exports everything.
 - `QueueManager` is split by composition: `PartialFiles`, `StateStore`, `ScheduleControl`, `RetryControl` and `CompletionPipeline` (about 1,700 lines moved out). The manager's public methods are unchanged.
+- Fixes from the third review: packaged builds start again (`ui/main.py` no longer edits `sys.path` when frozen); turning
+  HTTPS on or off restarts the running API server; the self-signed certificate is made again when the computer has a
+  new address; an archive extraction can no longer delete another extraction's folder (destinations are claimed with
+  `mkdir`/`O_EXCL`); the API drains running requests before the queue stops and a full server answers 503 with
+  `Retry-After`; the headless queue is shut down on its own thread and the saved queue is kept until a new save works;
+  direct and FTP downloads reserve their fallback file name and back off when the shared per-server cap is full;
+  `MDU_NO_RESTORE=0` means off; `MDU_TLS_SELF_SIGNED` and `MDU_PORT` for Docker, with a transport-aware health check;
+  the API token and staged update files are written privately from the first byte; an https origin is not same-origin
+  for an http listener; the home folder and hidden config folders are refused as API save folders.
 - Four window mixins (update, exports, checks, services) are now controller classes in `ui/window/controllers/`; the window forwards to them, so menus and signals work as before.
 - The Python 3.15 lazy-import repair runs once from `ui/__init__.py`; the five copies of the queue-view facade proxy are one.
 

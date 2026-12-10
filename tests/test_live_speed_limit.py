@@ -1,4 +1,5 @@
 """A speed limit that changes while a download runs (time-of-day schedule starting or ending)."""
+
 import sys
 import threading
 import unittest
@@ -38,7 +39,7 @@ class LiveSpeedFollowerTests(unittest.TestCase):
         f = self.follower()
         self.value = 500
         self.clock.now = 5
-        self.assertFalse(f.check(0))            # too soon
+        self.assertFalse(f.check(0))  # too soon
         self.clock.now = 11
         self.assertTrue(f.check(0))
         self.assertEqual(f.limit, 500)
@@ -49,7 +50,7 @@ class LiveSpeedFollowerTests(unittest.TestCase):
         self.clock.now = 11
         self.assertTrue(f.check(5_000))
         # 300 bytes since the change at 100 B/s is 3 s of budget; no time has passed
-        self.assertEqual(f.delay(5_300), 2.0)    # capped so cancel and pause stay responsive
+        self.assertEqual(f.delay(5_300), 2.0)  # capped so cancel and pause stay responsive
         self.assertEqual(f.delay(5_050), 0.5)
 
     def test_unlimited_removes_the_wait(self):
@@ -63,6 +64,7 @@ class LiveSpeedFollowerTests(unittest.TestCase):
     def test_broken_getter_keeps_the_current_limit(self):
         def boom():
             raise RuntimeError("provider failed")
+
         f = LiveSpeedFollower(boom, 1000, clock=self.clock)
         self.clock.now = 11
         self.assertFalse(f.check(0))
@@ -88,7 +90,7 @@ class WorkerHookupTests(unittest.TestCase):
         clock = FakeClock()
         worker._follower = LiveSpeedFollower(worker.speed_limit_getter, 1000, clock=clock)
         clock.now = 11
-        worker.cancel_event.set()                 # so the wait returns at once
+        worker.cancel_event.set()  # so the wait returns at once
         worker._follow_speed_limit(0)
         self.assertNotIn("ratelimit", worker._ydl.params)
         self.assertEqual(worker._follower.limit, 50)
@@ -122,10 +124,10 @@ class ManagerProviderTests(unittest.TestCase):
         manager = QueueManager(scheduler=SynchronousScheduler())
         calls = []
         manager.set_speed_limit_provider(lambda url="": calls.append(url) or 4096)
-        self.assertEqual(manager._live_speed_limit("http://a/b"), 4096)   # the synchronous scheduler answers at once
+        self.assertEqual(manager._live_speed_limit("http://a/b"), 4096)  # the synchronous scheduler answers at once
         self.assertEqual(calls, ["http://a/b"])
         manager._live_limits.clear()
-        manager.scheduler = MagicMock()                 # a real scheduler answers later: no opinion yet
+        manager.scheduler = MagicMock()  # a real scheduler answers later: no opinion yet
         with self.assertRaises(KeyError):
             manager._live_speed_limit("http://a/b")
         manager.scheduler.post.assert_called_once()
@@ -135,14 +137,16 @@ class ManagerProviderTests(unittest.TestCase):
 
         def boom(url=""):
             raise RuntimeError("x")
+
         manager.set_speed_limit_provider(boom)
-        with self.assertRaises(KeyError):                # no answer is stored, so the worker keeps its limit
+        with self.assertRaises(KeyError):  # no answer is stored, so the worker keeps its limit
             manager._live_speed_limit("http://a/b")
 
 
 class ScheduleDaysTests(unittest.TestCase):
     def test_parse_days(self):
         from core.base import parse_days
+
         self.assertEqual(parse_days(""), [])
         self.assertEqual(parse_days("Mon-Fri"), [0, 1, 2, 3, 4])
         self.assertEqual(parse_days("sat, sun"), [5, 6])
@@ -154,6 +158,7 @@ class ScheduleDaysTests(unittest.TestCase):
 
     def test_format_days_round_trips(self):
         from core.base import format_days, parse_days
+
         for days in ([0, 1, 2, 3, 4], [5, 6], [0, 2], [1, 2, 3, 6]):
             self.assertEqual(parse_days(format_days(days)), days)
         self.assertEqual(format_days([0, 1, 2, 3, 4]), "Mon-Fri")
@@ -163,8 +168,9 @@ class ScheduleDaysTests(unittest.TestCase):
         from datetime import datetime
 
         from core.base import current_schedule
+
         rule = [{"start": "09:00", "end": "17:00", "limit_kbps": 100, "days": [0, 1, 2, 3, 4]}]
-        monday = datetime(2026, 12, 7, 12, 0)          # a Monday
+        monday = datetime(2026, 12, 7, 12, 0)  # a Monday
         saturday = datetime(2026, 12, 12, 12, 0)
         self.assertEqual(current_schedule(rule, monday), (True, 100 * 1024))
         self.assertEqual(current_schedule(rule, saturday), (False, None))
@@ -173,16 +179,18 @@ class ScheduleDaysTests(unittest.TestCase):
         from datetime import datetime
 
         from core.base import current_schedule
-        rule = [{"start": "22:00", "end": "06:00", "limit_kbps": 0, "days": [4]}]      # Friday night
-        self.assertEqual(current_schedule(rule, datetime(2026, 12, 11, 23, 0)), (True, None))   # Fri 23:00
-        self.assertEqual(current_schedule(rule, datetime(2026, 12, 12, 3, 0)), (True, None))    # Sat 03:00
-        self.assertEqual(current_schedule(rule, datetime(2026, 12, 11, 3, 0)), (False, None))   # Fri 03:00
+
+        rule = [{"start": "22:00", "end": "06:00", "limit_kbps": 0, "days": [4]}]  # Friday night
+        self.assertEqual(current_schedule(rule, datetime(2026, 12, 11, 23, 0)), (True, None))  # Fri 23:00
+        self.assertEqual(current_schedule(rule, datetime(2026, 12, 12, 3, 0)), (True, None))  # Sat 03:00
+        self.assertEqual(current_schedule(rule, datetime(2026, 12, 11, 3, 0)), (False, None))  # Fri 03:00
         self.assertEqual(current_schedule(rule, datetime(2026, 12, 12, 23, 0)), (False, None))  # Sat 23:00
 
     def test_rule_without_days_still_runs_every_day(self):
         from datetime import datetime
 
         from core.base import current_schedule
+
         rule = [{"start": "00:00", "end": "00:00", "limit_kbps": 50}]
         self.assertEqual(current_schedule(rule, datetime(2026, 12, 13, 5, 0)), (True, 50 * 1024))
 

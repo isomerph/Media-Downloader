@@ -40,12 +40,12 @@ from core.utils import (
 # Aria2cProgressFD becomes None so callers can skip the install step.
 try:
     from yt_dlp.downloader.external import _BY_NAME, Aria2cFD
+
     _ARIA2_ADAPTER_AVAILABLE = True
 except ImportError:
     Aria2cFD = None  # type: ignore[assignment,misc]
     _BY_NAME = None  # type: ignore[assignment]
     _ARIA2_ADAPTER_AVAILABLE = False
-
 
 
 # ---------------------------------------------------------------------------
@@ -58,10 +58,12 @@ except ImportError:
 # verifications can't peg the CPU alongside the download pipeline.
 
 helper_pool = ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="mdu-helper",
+    max_workers=4,
+    thread_name_prefix="mdu-helper",
 )
 heavy_pool = ThreadPoolExecutor(
-    max_workers=2, thread_name_prefix="mdu-heavy",
+    max_workers=2,
+    thread_name_prefix="mdu-heavy",
 )
 
 
@@ -79,10 +81,15 @@ _ARIA2_PROGRESS_RE = re.compile(
 _ARIA2_CONNECTIONS_RE = re.compile(r"\bCN:(?P<connections>\d+)", re.IGNORECASE)
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _SIZE_UNITS = {
-    "B": 1, "KB": 1000, "KIB": 1024,
-    "MB": 1000 ** 2, "MIB": 1024 ** 2,
-    "GB": 1000 ** 3, "GIB": 1024 ** 3,
-    "TB": 1000 ** 4, "TIB": 1024 ** 4,
+    "B": 1,
+    "KB": 1000,
+    "KIB": 1024,
+    "MB": 1000**2,
+    "MIB": 1024**2,
+    "GB": 1000**3,
+    "GIB": 1024**3,
+    "TB": 1000**4,
+    "TIB": 1024**4,
 }
 
 
@@ -116,12 +123,16 @@ def parse_aria2c_progress(line: str) -> dict | None:
 
 
 if _ARIA2_ADAPTER_AVAILABLE:
+
     class Aria2cProgressFD(Aria2cFD):
         """Capture aria2c's console readout and forward it to yt-dlp hooks."""
 
         def _call_process(self, cmd, info_dict):
             process = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
                 **_subprocess_creation_flags(),
             )
             stderr_chunks = deque(maxlen=64)
@@ -149,14 +160,22 @@ if _ARIA2_ADAPTER_AVAILABLE:
                         # suppresses redundant progress updates; it just no
                         # longer suppresses the cancel check.
                         self._hook_progress(status, info_dict)
-                        signature = tuple(progress[key] for key in (
-                            "downloaded_bytes", "total_bytes", "speed", "eta",
-                        ))
+                        signature = tuple(
+                            progress[key]
+                            for key in (
+                                "downloaded_bytes",
+                                "total_bytes",
+                                "speed",
+                                "eta",
+                            )
+                        )
                         if signature == last_progress:
                             return
-                        if (last_progress is not None
-                                and progress["total_bytes"] == last_progress[1]
-                                and progress["downloaded_bytes"] < last_progress[0]):
+                        if (
+                            last_progress is not None
+                            and progress["total_bytes"] == last_progress[1]
+                            and progress["downloaded_bytes"] < last_progress[0]
+                        ):
                             return
                         last_progress = signature
                 except BaseException as error:  # pass pause/cancel back to DownloadWorker
@@ -177,7 +196,7 @@ if _ARIA2_ADAPTER_AVAILABLE:
                     if on_line is None:
                         continue
                     pending += chunk
-                    lines = re.split(br"[\r\n]+", pending)
+                    lines = re.split(rb"[\r\n]+", pending)
                     pending = lines.pop()
                     for line in lines:
                         if line:
@@ -186,10 +205,14 @@ if _ARIA2_ADAPTER_AVAILABLE:
                     on_line(pending)
 
             stdout_thread = threading.Thread(
-                target=read_stream, args=(process.stdout, consume), daemon=True,
+                target=read_stream,
+                args=(process.stdout, consume),
+                daemon=True,
             )
             stderr_thread = threading.Thread(
-                target=read_stream, args=(process.stderr, consume, stderr_chunks), daemon=True,
+                target=read_stream,
+                args=(process.stderr, consume, stderr_chunks),
+                daemon=True,
             )
             stdout_thread.start()
             stderr_thread.start()
@@ -240,11 +263,24 @@ def burn_subtitles_command(ffmpeg: str, video: str, subtitle: str, output: str) 
     for ch in ("\\", "'", ",", ";", "[", "]"):
         sub_for_filter = sub_for_filter.replace(ch, "\\" + ch)
     return [
-        ffmpeg, "-y", "-i", str(video),
-        "-map", "0:v:0", "-map", "0:a?",
-        "-vf", f"subtitles=filename={sub_for_filter}",
-        "-c:a", "copy", "-c:v", "libx264",
-        "-preset", "fast", "-crf", "18",
+        ffmpeg,
+        "-y",
+        "-i",
+        str(video),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-vf",
+        f"subtitles=filename={sub_for_filter}",
+        "-c:a",
+        "copy",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "18",
         str(output),
     ]
 
@@ -300,9 +336,7 @@ def _install_burn_subtitles_pp() -> None:
             video = Path(video_path)
             sub = video.with_suffix(f".{self._lang}.{self._sub_format}")
             if not sub.exists():
-                self.report_warning(
-                    f"BurnSubtitles: no subtitle at {sub.name}; skipping"
-                )
+                self.report_warning(f"BurnSubtitles: no subtitle at {sub.name}; skipping")
                 return [], info
 
             ffmpeg = find_ffmpeg()
@@ -314,14 +348,18 @@ def _install_burn_subtitles_pp() -> None:
             cmd = burn_subtitles_command(ffmpeg, video, sub, burned)
             try:
                 result = subprocess.run(
-                    cmd, capture_output=True, text=True,
-                    encoding="utf-8", errors="replace", timeout=3600,
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=3600,
                     **_subprocess_creation_flags(),
                 )
             except (OSError, subprocess.TimeoutExpired) as e:
                 self.report_error(f"BurnSubtitles: {e}")
                 try:
-                    burned.unlink(missing_ok=True)   # partial output
+                    burned.unlink(missing_ok=True)  # partial output
                 except OSError:
                     pass
                 return [], info
@@ -369,13 +407,13 @@ def _install_aria2c_progress_adapter() -> None:
 # Generic one-shot background function runner
 # ---------------------------------------------------------------------------
 
+
 class _FunctionTask:
     """Runs `fn(*args, **kwargs)` on the pool thread. Callbacks fire on
     that same thread; if a scheduler was supplied to run_in_background,
     it wraps them so they marshal to the caller's thread."""
 
-    def __init__(self, fn: Callable[..., Any], *args,
-                 on_done=None, on_error=None, **kwargs) -> None:
+    def __init__(self, fn: Callable[..., Any], *args, on_done=None, on_error=None, **kwargs) -> None:
         self._fn = fn
         self._args = args
         self._kwargs = kwargs
@@ -393,12 +431,15 @@ class _FunctionTask:
             self.on_done(result)
 
 
-def run_in_background(fn: Callable, *args,
-                       on_done: Callable | None = None,
-                       on_error: Callable[[str], None] | None = None,
-                       pool: ThreadPoolExecutor | None = None,
-                       scheduler: Scheduler | None = None,
-                       **kwargs) -> _FunctionTask:
+def run_in_background(
+    fn: Callable,
+    *args,
+    on_done: Callable | None = None,
+    on_error: Callable[[str], None] | None = None,
+    pool: ThreadPoolExecutor | None = None,
+    scheduler: Scheduler | None = None,
+    **kwargs,
+) -> _FunctionTask:
     """Run `fn(*args, **kwargs)` on a background thread.
 
     When `scheduler` is supplied, `on_done` and `on_error` are
@@ -423,6 +464,7 @@ def run_in_background(fn: Callable, *args,
 # Download worker
 # ---------------------------------------------------------------------------
 
+
 class DownloadSignals:
     """Events for a single queue item's download lifecycle.
 
@@ -431,14 +473,14 @@ class DownloadSignals:
     land on the caller's thread (the GUI thread in the app)."""
 
     def __init__(self) -> None:
-        self.debug_message = Event()          # item_id, message
-        self.progress = Event()               # item_id, pct, title, status, speed, eta
-        self.progress_detail = Event()        # item_id, downloaded, total, frag_i, frag_n
-        self.metrics = Event()                # item_id, metrics_dict
-        self.postprocessor_progress = Event() # item_id, pp_hook_dict
-        self.file_ready = Event()             # item_id, filename
-        self.finished = Event()               # item_id, ok, err, canceled, duration
-        self.paused = Event()                 # item_id
+        self.debug_message = Event()  # item_id, message
+        self.progress = Event()  # item_id, pct, title, status, speed, eta
+        self.progress_detail = Event()  # item_id, downloaded, total, frag_i, frag_n
+        self.metrics = Event()  # item_id, metrics_dict
+        self.postprocessor_progress = Event()  # item_id, pp_hook_dict
+        self.file_ready = Event()  # item_id, filename
+        self.finished = Event()  # item_id, ok, err, canceled, duration
+        self.paused = Event()  # item_id
 
 
 class _ThumbnailAwareLogger(QuietLogger):
@@ -458,7 +500,10 @@ class _ThumbnailAwareLogger(QuietLogger):
     receiver can't crash the worker thread."""
 
     THUMBNAIL_HINTS = (
-        "thumbnail", "embed", "cover", "attached_pic",
+        "thumbnail",
+        "embed",
+        "cover",
+        "attached_pic",
         "ffmpegthumbnailsconvertor",
     )
 
@@ -472,7 +517,8 @@ class _ThumbnailAwareLogger(QuietLogger):
         if not any(hint in lowered for hint in self.THUMBNAIL_HINTS):
             return
         self._debug_signal.emit(
-            self._item_id, f"yt-dlp: {text.strip()[:300]}",
+            self._item_id,
+            f"yt-dlp: {text.strip()[:300]}",
         )
 
     def warning(self, msg):
@@ -497,12 +543,13 @@ class LiveSpeedFollower:
 
     CHECK_SECONDS = 10.0
 
-    def __init__(self, getter: Callable[[], int | None], initial: int | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, getter: Callable[[], int | None], initial: int | None = None, clock: Callable[[], float] = time.monotonic
+    ):
         self._getter, self._clock = getter, clock
         self.limit: int | None = int(initial) if initial else None
         self._last_check = clock()
-        self._bucket: tuple[float, int] | None = None      # (time, bytes) when the lowered limit began
+        self._bucket: tuple[float, int] | None = None  # (time, bytes) when the lowered limit began
 
     def check(self, downloaded: int) -> bool:
         """Ask for the current limit. True when it changed."""
@@ -541,9 +588,14 @@ class DownloadWorker:
     Started via threading.Thread(target=worker.run, daemon=True) from
     QueueManager._start_worker."""
 
-    def __init__(self, item_id: str, url: str, options: dict,
-                 cancel_event: threading.Event,
-                 pause_flag_getter: Callable[[], bool]):
+    def __init__(
+        self,
+        item_id: str,
+        url: str,
+        options: dict,
+        cancel_event: threading.Event,
+        pause_flag_getter: Callable[[], bool],
+    ):
         self.item_id = item_id
         self.url = url
         self.options = dict(options)
@@ -612,15 +664,21 @@ class DownloadWorker:
             elapsed = max(0.0, now - self._download_started_at)
             if speed is not None:
                 self._peak_speed = max(self._peak_speed, speed)
-            self.signals.metrics.emit(self.item_id, {
-                "average_speed": downloaded / elapsed if elapsed > 0 and downloaded else None,
-                "peak_speed": self._peak_speed or None,
-                "downloaded_time": elapsed,
-                "connection_count": d.get("connection_count"),
-            })
+            self.signals.metrics.emit(
+                self.item_id,
+                {
+                    "average_speed": downloaded / elapsed if elapsed > 0 and downloaded else None,
+                    "peak_speed": self._peak_speed or None,
+                    "downloaded_time": elapsed,
+                    "connection_count": d.get("connection_count"),
+                },
+            )
             self.signals.progress_detail.emit(
-                self.item_id, downloaded, total,
-                d.get("fragment_index"), d.get("fragment_count"),
+                self.item_id,
+                downloaded,
+                total,
+                d.get("fragment_index"),
+                d.get("fragment_count"),
             )
             self.signals.progress.emit(self.item_id, percentage, title, None, speed, eta)
         elif d["status"] == "finished":
@@ -674,11 +732,13 @@ class DownloadWorker:
         options["progress_hooks"] = [self._progress_hook]
         options["postprocessor_hooks"] = [self._postprocessor_hook]
         options["logger"] = _ThumbnailAwareLogger(
-            self.item_id, self.signals.debug_message,
+            self.item_id,
+            self.signals.debug_message,
         )
 
         try:
             from core.base import repair_lazy_imports
+
             repair_lazy_imports()
             # One slot on the shared per-host cap while this job runs, so yt-dlp jobs and direct files
             # to the same server count against each other. Never refused: a media job always starts.
@@ -687,7 +747,7 @@ class DownloadWorker:
             try:
                 saved = login_for(self.url)
                 if saved and not options.get("username"):
-                    options["username"], options["password"] = saved       # for sites whose extractor logs in
+                    options["username"], options["password"] = saved  # for sites whose extractor logs in
                 self._ydl = yt_dlp.YoutubeDL(options)
                 self._ydl.download([self.url])
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
@@ -701,14 +761,22 @@ class DownloadWorker:
         except CancelledError:
             duration = time.time() - start_time
             self.signals.finished.emit(
-                self.item_id, False, "Canceled by user", True, duration,
+                self.item_id,
+                False,
+                "Canceled by user",
+                True,
+                duration,
             )
         except Exception as e:  # noqa: BLE001
             msg = clean_error_text(str(e))
             canceled = "canceled by user" in msg.lower()
             duration = time.time() - start_time
             self.signals.finished.emit(
-                self.item_id, False, msg, canceled, duration,
+                self.item_id,
+                False,
+                msg,
+                canceled,
+                duration,
             )
         else:
             duration = time.time() - start_time
@@ -720,11 +788,19 @@ class DownloadWorker:
             # discoverable in the queue state.
             if self.cancel_event.is_set():
                 self.signals.finished.emit(
-                    self.item_id, False, "Canceled by user", True, duration,
+                    self.item_id,
+                    False,
+                    "Canceled by user",
+                    True,
+                    duration,
                 )
             elif self.pause_flag_getter():
                 self.signals.paused.emit(self.item_id)
             else:
                 self.signals.finished.emit(
-                    self.item_id, True, "", False, duration,
+                    self.item_id,
+                    True,
+                    "",
+                    False,
+                    duration,
                 )

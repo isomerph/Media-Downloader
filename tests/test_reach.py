@@ -99,18 +99,35 @@ class DeviceScopeTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/queue/resume", self.device)[0], 200)
 
     def test_a_phone_cannot_do_anything_else(self):
-        for method, path in (("GET", "/history"), ("GET", "/queues"), ("PUT", "/queues"), ("GET", "/torrents"),
-                             ("POST", "/queue/cancel"), ("POST", "/queue/retry-failed"), ("DELETE", "/pair"),
-                             ("POST", "/pair"), ("DELETE", "/downloads/abc"), ("POST", "/downloads/abc/cancel")):
+        for method, path in (
+            ("GET", "/history"),
+            ("GET", "/queues"),
+            ("PUT", "/queues"),
+            ("GET", "/torrents"),
+            ("POST", "/queue/cancel"),
+            ("POST", "/queue/retry-failed"),
+            ("DELETE", "/pair"),
+            ("POST", "/pair"),
+            ("DELETE", "/downloads/abc"),
+            ("POST", "/downloads/abc/cancel"),
+        ):
             status, payload = self.call(method, path, self.device, {})
             self.assertEqual(status, 403, (method, path, payload))
 
     def test_options_a_phone_sends_beyond_urls_are_dropped(self):
         seen = []
         self.backend.add_urls = lambda urls, folder, **kw: seen.append((urls, folder, kw)) or []
-        self.call("POST", "/downloads", self.device,
-                  {"urls": ["https://example.com/a"], "folder": "C:\\Windows", "headers": {"Cookie": "x"},
-                   "mirrors": ["https://evil.example/a"]})
+        self.call(
+            "POST",
+            "/downloads",
+            self.device,
+            {
+                "urls": ["https://example.com/a"],
+                "folder": "C:\\Windows",
+                "headers": {"Cookie": "x"},
+                "mirrors": ["https://evil.example/a"],
+            },
+        )
         self.assertTrue(seen)
         urls, folder, extras = seen[0]
         self.assertEqual(urls, ["https://example.com/a"])
@@ -148,6 +165,7 @@ class RealServerTests(unittest.TestCase):
     def test_a_phone_token_works_over_real_http_and_stays_limited(self):
         import urllib.error
         import urllib.request
+
         book = pairing.PairingBook()
         server = integration.ApiServer(ApiService(FakeBackend(), TOKEN, pairing=book), 0)
         port = server.start()
@@ -155,15 +173,19 @@ class RealServerTests(unittest.TestCase):
         device = book.create()
 
         def call(method, path, body=None):
-            request = urllib.request.Request(f"http://127.0.0.1:{port}/v1{path}", method=method,
-                                             data=json.dumps(body).encode() if body is not None else None,
-                                             headers={"Authorization": f"Bearer {device}", "Content-Type": "application/json"})
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1{path}",
+                method=method,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={"Authorization": f"Bearer {device}", "Content-Type": "application/json"},
+            )
             try:
                 with urllib.request.urlopen(request, timeout=5) as response:
                     return response.status
             except urllib.error.HTTPError as exc:
                 exc.close()
                 return exc.code
+
         self.assertEqual(call("GET", "/status"), 200)
         self.assertEqual(call("POST", "/downloads", {"urls": ["https://example.com/x"]}), 200)
         self.assertEqual(call("GET", "/history"), 403)
@@ -172,10 +194,21 @@ class RealServerTests(unittest.TestCase):
 class ConsolePageTests(unittest.TestCase):
     def test_page_reads_the_pairing_token_from_the_link_and_hides_it(self):
         from core.net.webconsole import _SCRIPT, CSP, PAGE, _hash
+
         self.assertIn("location.hash", _SCRIPT)
         self.assertIn("history.replaceState", _SCRIPT)
         self.assertIn(_hash(_SCRIPT), CSP, "the script hash must match or browsers block the page")
         self.assertIn(b"QR code", PAGE)
+
+    def test_page_is_usable_on_a_phone(self):
+        from core.net.webconsole import _STYLE, CSP, PAGE, _hash
+
+        self.assertIn(b"width=device-width", PAGE)
+        self.assertIn("@media (max-width:600px)", _STYLE)
+        self.assertIn("min-height:44px", _STYLE)  # touch targets
+        self.assertIn("font-size:16px", _STYLE)  # no zoom-on-focus on phones
+        self.assertIn("prefers-color-scheme:dark", _STYLE)
+        self.assertIn(_hash(_STYLE), CSP, "the style hash must match too")
 
 
 class PrivacyTests(unittest.TestCase):
@@ -195,14 +228,30 @@ class PrivacyTests(unittest.TestCase):
 
     def test_summary_survives_bad_data(self):
         self.assertEqual(privacy.summarize(None)["total"], 0)
-        s = privacy.summarize({"total_downloads": 4, "successful": 3, "failed": 1, "total_bytes": 2048,
-                               "by_website": {"a.com": 3, "b.com": 1, "bad": "x"}})
+        s = privacy.summarize(
+            {
+                "total_downloads": 4,
+                "successful": 3,
+                "failed": 1,
+                "total_bytes": 2048,
+                "by_website": {"a.com": 3, "b.com": 1, "bad": "x"},
+            }
+        )
         self.assertEqual((s["success_rate"], s["top_sites"][0]), (75.0, ("a.com", 3)))
         self.assertEqual(privacy.human_bytes(2048), "2.0 KB")
-        self.assertEqual(privacy.human_bytes(1_048_570), "1.0 MB")            # not "1024.0 KB"
-        self.assertEqual((privacy.human_bytes(0), privacy.human_bytes(-5), privacy.human_bytes(float("nan"))), ("0 B",) * 3)
-        bad = privacy.summarize({"total_downloads": "x", "successful": None, "failed": [1], "total_bytes": float("inf"),
-                                 "by_website": {"a": True, "b": 2}})
+        self.assertEqual(privacy.human_bytes(1_048_570), "1.0 MB")  # not "1024.0 KB"
+        self.assertEqual(
+            (privacy.human_bytes(0), privacy.human_bytes(-5), privacy.human_bytes(float("nan"))), ("0 B",) * 3
+        )
+        bad = privacy.summarize(
+            {
+                "total_downloads": "x",
+                "successful": None,
+                "failed": [1],
+                "total_bytes": float("inf"),
+                "by_website": {"a": True, "b": 2},
+            }
+        )
         self.assertEqual((bad["total"], bad["successful"], bad["bytes"], bad["top_sites"]), (0, 0, 0, [("b", 2)]))
 
     def test_the_privacy_text_mentions_torrent_peers_and_the_content_script_is_described(self):
@@ -221,6 +270,7 @@ class PrivacyTests(unittest.TestCase):
 
     def test_safety_defaults_stay_on_for_every_download(self):
         from core.base import validate_settings
+
         d = validate_settings({})
         self.assertEqual(d["virus_scan"], "Risky files")
         self.assertGreaterEqual(d["min_free_space_mb"], 100)
@@ -240,6 +290,7 @@ class PrivacyTests(unittest.TestCase):
 class DialogTests(unittest.TestCase):
     def test_pair_dialog_needs_network_access_then_shows_a_code(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         calls = []
         book = pairing.PairingBook()
         dialog = PairDialog(book, 8765, False, lambda on: calls.append(on) or "", None, addresses=["192.168.1.20"])
@@ -258,6 +309,7 @@ class DialogTests(unittest.TestCase):
 
     def test_pair_dialog_without_segno_shows_the_address_as_text(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
         self.addCleanup(dialog.deleteLater)
         with patch.object(pairing, "qr_matrix", return_value=None):
@@ -267,6 +319,7 @@ class DialogTests(unittest.TestCase):
 
     def test_pair_dialog_reverts_the_switch_when_the_server_cannot_start(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         dialog = PairDialog(pairing.PairingBook(), 8765, False, lambda on: "port busy", None, addresses=["10.0.0.5"])
         self.addCleanup(dialog.deleteLater)
         dialog.lan_check.setChecked(True)
@@ -275,6 +328,7 @@ class DialogTests(unittest.TestCase):
 
     def test_pair_dialog_without_an_address_cannot_make_a_code(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=[])
         self.addCleanup(dialog.deleteLater)
         self.assertFalse(dialog.new_btn.isEnabled())
@@ -282,9 +336,12 @@ class DialogTests(unittest.TestCase):
 
     def test_privacy_dialog_lists_permissions_and_statistics(self):
         from ui.dialogs.reach_dialogs import PrivacyDialog
-        dialog = PrivacyDialog(ROOT / "extension" / "manifest.json",
-                               {"total_downloads": 2, "successful": 1, "failed": 1, "total_bytes": 1024 * 1024},
-                               Path(tempfile.gettempdir()))
+
+        dialog = PrivacyDialog(
+            ROOT / "extension" / "manifest.json",
+            {"total_downloads": 2, "successful": 1, "failed": 1, "total_bytes": 1024 * 1024},
+            Path(tempfile.gettempdir()),
+        )
         self.addCleanup(dialog.deleteLater)
         text = dialog.text.toPlainText()
         for needle in ("nativeMessaging", "downloads", "never sent", "Success rate: 50.0%", "1.0 MB"):
@@ -292,6 +349,7 @@ class DialogTests(unittest.TestCase):
 
     def test_new_widgets_have_accessible_names(self):
         from ui.dialogs.reach_dialogs import PairDialog, PrivacyDialog
+
         pair = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
         priv = PrivacyDialog(ROOT / "extension" / "manifest.json", {}, Path(tempfile.gettempdir()))
         self.addCleanup(pair.deleteLater)
@@ -308,6 +366,7 @@ class ControllerTests(unittest.TestCase):
 
         class Window(QWidget):
             pass
+
         window = Window()
         window.settings = settings
         self.addCleanup(window.deleteLater)
@@ -341,12 +400,32 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(controller.server.host, "127.0.0.1")
 
 
+class LanAddressPolicyTests(unittest.TestCase):
+    def test_lan_means_private_loopback_link_local_and_shared_space(self):
+        from core.system.integration import _lan_ip
+
+        for host in (
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.3.4",
+            "127.0.0.1",
+            "169.254.1.1",
+            "fd00::1",
+            "100.64.0.1",
+            "100.127.255.254",
+        ):
+            self.assertTrue(_lan_ip(host), host)
+        for host in ("8.8.8.8", "100.63.255.255", "100.128.0.0", "example.com", "2001:4860:4860::8888", ""):
+            self.assertFalse(_lan_ip(host), host)
+
+
 if __name__ == "__main__":
     unittest.main()
 
 
 try:
     import cryptography  # noqa: F401
+
     HAVE_CRYPTO = True
 except ImportError:
     HAVE_CRYPTO = False
@@ -356,6 +435,7 @@ except ImportError:
 class HttpsServerTests(unittest.TestCase):
     def setUp(self):
         import tempfile
+
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.cert, self.key = self.tmp / "c.pem", self.tmp / "k.pem"
@@ -371,23 +451,81 @@ class HttpsServerTests(unittest.TestCase):
         import ssl
         import urllib.error
         import urllib.request
+
         book = pairing.PairingBook()
-        server = integration.ApiServer(ApiService(FakeBackend(), TOKEN, pairing=book), 0, tls=(str(self.cert), str(self.key)))
+        server = integration.ApiServer(
+            ApiService(FakeBackend(), TOKEN, pairing=book), 0, tls=(str(self.cert), str(self.key))
+        )
         port = server.start()
         self.addCleanup(server.stop)
-        context = ssl.create_default_context(cafile=str(self.cert))           # pinned: only this certificate is trusted
-        request = urllib.request.Request(f"https://127.0.0.1:{port}/v1/history",
-                                         headers={"Authorization": f"Bearer {TOKEN}"})
+        context = ssl.create_default_context(cafile=str(self.cert))  # pinned: only this certificate is trusted
+        request = urllib.request.Request(
+            f"https://127.0.0.1:{port}/v1/history", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
         with urllib.request.urlopen(request, timeout=5, context=context) as response:
             self.assertEqual(response.status, 200)
         with self.assertRaises((urllib.error.URLError, ConnectionError, OSError)):
             urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/history", timeout=5).close()
-        with self.assertRaises(urllib.error.URLError) as untrusted:            # an unknown certificate is not trusted
+        with self.assertRaises(urllib.error.URLError) as untrusted:  # an unknown certificate is not trusted
             urllib.request.urlopen(request, timeout=5, context=ssl.create_default_context()).close()
         self.assertIsInstance(untrusted.exception.reason, ssl.SSLError)
 
+    def test_a_new_lan_address_renews_the_certificate_and_a_covering_one_is_kept(self):
+        before = pairing.certificate_fingerprint(self.cert)
+        names = ["localhost", "127.0.0.1", "192.168.1.20"]
+        self.assertFalse(pairing.ensure_self_signed_certificate(self.cert, self.key, names))
+        self.assertEqual(pairing.certificate_fingerprint(self.cert), before)
+        self.assertTrue(pairing.ensure_self_signed_certificate(self.cert, self.key, names + ["192.168.1.77"]))
+        self.assertNotEqual(pairing.certificate_fingerprint(self.cert), before)
+        self.assertIn("192.168.1.77", pairing.certificate_names(self.cert))
+        self.assertFalse(pairing.ensure_self_signed_certificate(self.cert, self.key, names + ["192.168.1.77"]))
+
+    def test_a_missing_or_nearly_expired_certificate_is_made_again(self):
+        names = ["localhost", "127.0.0.1"]
+        gone = self.tmp / "none.pem"
+        self.assertTrue(pairing.ensure_self_signed_certificate(gone, self.tmp / "none-key.pem", names))
+        self.assertTrue(pairing.ensure_self_signed_certificate(self.cert, self.key, names, renew_days=10_000))
+
+    def test_switching_https_on_or_off_restarts_the_running_server(self):
+        import socket
+
+        from ui.system.tools import ApiController
+
+        class Window(QWidget):
+            pass
+
+        window = Window()
+        window.settings = {"lan_enabled": True}
+        self.addCleanup(window.deleteLater)
+        with patch("ui.system.qt_bridge.API_TOKEN_PATH", self.tmp / "token"):
+            controller = ApiController(window)
+        self.addCleanup(controller.stop)
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()
+        with (
+            patch.object(pairing, "lan_addresses", return_value=["192.168.1.20"]),
+            patch.object(ApiController, "tls_files", staticmethod(lambda: (str(self.cert), str(self.key)))),
+        ):
+            self.assertEqual(controller.apply(True, port), "")
+            first = controller.server
+            self.assertFalse(controller.secure)
+            window.settings["lan_https"] = True
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIsNot(controller.server, first, "HTTPS was turned on but the old HTTP server kept running")
+            self.assertTrue(controller.secure)
+            second = controller.server
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIs(controller.server, second, "nothing changed, so the server is kept")
+            window.settings["lan_https"] = False
+            self.assertEqual(controller.apply(True, port), "")
+            self.assertIsNot(controller.server, second)
+            self.assertFalse(controller.secure)
+
     def test_a_bad_certificate_stops_the_server_from_starting(self):
         import ssl
+
         bad = self.tmp / "bad.pem"
         bad.write_text("not a certificate")
         server = integration.ApiServer(ApiService(FakeBackend(), TOKEN), 0, tls=(str(bad), str(self.key)))
@@ -404,25 +542,44 @@ class PairDialogHttpsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_the_https_switch_changes_the_pairing_link_and_reverts_on_error(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         calls = []
-        dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"],
-                            https_on=False, set_https=lambda on: calls.append(on) or "", fingerprint=lambda: "AB:CD")
+        dialog = PairDialog(
+            pairing.PairingBook(),
+            8765,
+            True,
+            lambda on: "",
+            None,
+            addresses=["10.0.0.5"],
+            https_on=False,
+            set_https=lambda on: calls.append(on) or "",
+            fingerprint=lambda: "AB:CD",
+        )
         self.assertTrue(dialog.new_code().startswith("http://"))
         dialog.https_check.setChecked(True)
         self.assertEqual(calls, [True])
         self.assertTrue(dialog.new_code().startswith("https://"))
         self.assertIn("AB:CD", dialog.note.text())
-        failing = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"],
-                             set_https=lambda on: "no certificate")
+        failing = PairDialog(
+            pairing.PairingBook(),
+            8765,
+            True,
+            lambda on: "",
+            None,
+            addresses=["10.0.0.5"],
+            set_https=lambda on: "no certificate",
+        )
         failing.https_check.setChecked(True)
         self.assertFalse(failing.https_check.isChecked())
         self.assertIn("no certificate", failing.note.text())
 
     def test_without_the_callback_the_switch_is_hidden(self):
         from ui.dialogs.reach_dialogs import PairDialog
+
         dialog = PairDialog(pairing.PairingBook(), 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
         self.assertTrue(dialog.https_check.isHidden())

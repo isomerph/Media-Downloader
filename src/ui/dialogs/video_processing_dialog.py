@@ -56,9 +56,9 @@ class _DialogSignals(QObject):
     """Cross-thread signal carrier. Qt auto-queues emissions from the
     worker thread onto the GUI thread because this QObject lives
     there."""
+
     progress = Signal(int)
     done = Signal(dict)
-
 
 
 class VideoProcessingDialog(QDialog):
@@ -156,7 +156,8 @@ class VideoProcessingDialog(QDialog):
         self.codec_combo = QComboBox()
         for key in ("copy", "h264", "h265", "vp9", "av1"):
             self.codec_combo.addItem(
-                tr(CODEC_DISPLAY[key], "VideoProcessing"), key,
+                tr(CODEC_DISPLAY[key], "VideoProcessing"),
+                key,
             )
         self.codec_combo.setCurrentIndex(0)  # copy
         recode_form.addWidget(self.codec_combo, r, 1)
@@ -165,17 +166,21 @@ class VideoProcessingDialog(QDialog):
         self.hw_check = QCheckBox(
             tr("Use hardware encoder when available", "VideoProcessing"),
         )
-        self.hw_check.setToolTip(tr(
-            "Automatically picks NVENC / QSV / AMF / VideoToolbox if "
-            "the ffmpeg binary supports it. Falls back to software on "
-            "a machine without hardware encoders.",
-            "VideoProcessing",
-        ))
+        self.hw_check.setToolTip(
+            tr(
+                "Automatically picks NVENC / QSV / AMF / VideoToolbox if "
+                "the ffmpeg binary supports it. Falls back to software on "
+                "a machine without hardware encoders.",
+                "VideoProcessing",
+            )
+        )
         recode_form.addWidget(self.hw_check, r, 0, 1, 2)
         r += 1
 
         recode_form.addWidget(
-            QLabel(tr("Quality mode:", "VideoProcessing")), r, 0,
+            QLabel(tr("Quality mode:", "VideoProcessing")),
+            r,
+            0,
         )
         mode_row = QHBoxLayout()
         self.crf_radio = QRadioButton(tr("CRF", "VideoProcessing"))
@@ -204,7 +209,9 @@ class VideoProcessingDialog(QDialog):
         self.bitrate_spin.setSuffix(" kbps")
         self.bitrate_spin.valueChanged.connect(self._refresh_estimate)
         recode_form.addWidget(
-            QLabel(tr("Bitrate:", "VideoProcessing")), r, 0,
+            QLabel(tr("Bitrate:", "VideoProcessing")),
+            r,
+            0,
         )
         recode_form.addWidget(self.bitrate_spin, r, 1)
         r += 1
@@ -215,7 +222,9 @@ class VideoProcessingDialog(QDialog):
         self.size_spin.setSuffix(" MB")
         self.size_spin.valueChanged.connect(self._refresh_estimate)
         recode_form.addWidget(
-            QLabel(tr("Target file size:", "VideoProcessing")), r, 0,
+            QLabel(tr("Target file size:", "VideoProcessing")),
+            r,
+            0,
         )
         recode_form.addWidget(self.size_spin, r, 1)
         r += 1
@@ -251,7 +260,9 @@ class VideoProcessingDialog(QDialog):
         rr += 1
 
         res_form.addWidget(
-            QLabel(tr("Scaling mode:", "VideoProcessing")), rr, 0,
+            QLabel(tr("Scaling mode:", "VideoProcessing")),
+            rr,
+            0,
         )
         self.scale_mode_combo = QComboBox()
         self.scale_mode_combo.addItem(
@@ -329,7 +340,9 @@ class VideoProcessingDialog(QDialog):
         fr = 0
 
         filt_form.addWidget(
-            QLabel(tr("Deinterlace:", "VideoProcessing")), fr, 0,
+            QLabel(tr("Deinterlace:", "VideoProcessing")),
+            fr,
+            0,
         )
         self.deint_combo = QComboBox()
         self.deint_combo.addItem(tr("Off", "VideoProcessing"), "")
@@ -339,7 +352,9 @@ class VideoProcessingDialog(QDialog):
         fr += 1
 
         filt_form.addWidget(
-            QLabel(tr("HDR→SDR tone-map:", "VideoProcessing")), fr, 0,
+            QLabel(tr("HDR→SDR tone-map:", "VideoProcessing")),
+            fr,
+            0,
         )
         self.tonemap_combo = QComboBox()
         self.tonemap_combo.addItem(tr("Off", "VideoProcessing"), "")
@@ -349,19 +364,23 @@ class VideoProcessingDialog(QDialog):
         fr += 1
 
         filt_form.addWidget(
-            QLabel(tr("Frame interpolation:", "VideoProcessing")), fr, 0,
+            QLabel(tr("Frame interpolation:", "VideoProcessing")),
+            fr,
+            0,
         )
         self.interp_combo = QComboBox()
         self.interp_combo.addItem(tr("Off", "VideoProcessing"), None)
         for fps in INTERPOLATE_TARGETS:
             self.interp_combo.addItem(f"{fps} fps", fps)
-        self.interp_combo.setToolTip(tr(
-            "minterpolate synthesizes new frames. Very slow: expect "
-            "10-100× the source duration even on modern hardware. "
-            "Not recommended unless you specifically need smooth "
-            "motion at a higher frame rate.",
-            "VideoProcessing",
-        ))
+        self.interp_combo.setToolTip(
+            tr(
+                "minterpolate synthesizes new frames. Very slow: expect "
+                "10-100× the source duration even on modern hardware. "
+                "Not recommended unless you specifically need smooth "
+                "motion at a higher frame rate.",
+                "VideoProcessing",
+            )
+        )
         filt_form.addWidget(self.interp_combo, fr, 1)
         fr += 1
 
@@ -373,7 +392,9 @@ class VideoProcessingDialog(QDialog):
         sr = 0
 
         split_form.addWidget(
-            QLabel(tr("Split mode:", "VideoProcessing")), sr, 0,
+            QLabel(tr("Split mode:", "VideoProcessing")),
+            sr,
+            0,
         )
         self.split_combo = QComboBox()
         self.split_combo.addItem(tr("Do not split", "VideoProcessing"), "none")
@@ -392,12 +413,14 @@ class VideoProcessingDialog(QDialog):
         # stream is copied. A 2-second target on a 4-second clip with
         # one keyframe produces one 4-second segment, not two 2-second
         # ones. Say so in the tooltip so the result isn't surprising.
-        self.split_seconds_spin.setToolTip(tr(
-            "Target length per part. With stream copy, cuts snap to the "
-            "nearest keyframe, so actual part lengths may differ from "
-            "the target. Re-encode the video to cut at exact times.",
-            "VideoProcessing",
-        ))
+        self.split_seconds_spin.setToolTip(
+            tr(
+                "Target length per part. With stream copy, cuts snap to the "
+                "nearest keyframe, so actual part lengths may differ from "
+                "the target. Re-encode the video to cut at exact times.",
+                "VideoProcessing",
+            )
+        )
         split_form.addWidget(self.split_seconds_spin, sr, 1)
         sr += 1
 
@@ -406,12 +429,14 @@ class VideoProcessingDialog(QDialog):
         self.split_mb_spin.setRange(1, 100_000)
         self.split_mb_spin.setValue(100)
         self.split_mb_spin.setSuffix(" MB")
-        self.split_mb_spin.setToolTip(tr(
-            "Target size per part. Cuts happen at keyframes with stream "
-            "copy, so actual sizes may exceed the target - the next "
-            "keyframe after the target is reached marks the cut.",
-            "VideoProcessing",
-        ))
+        self.split_mb_spin.setToolTip(
+            tr(
+                "Target size per part. Cuts happen at keyframes with stream "
+                "copy, so actual sizes may exceed the target - the next "
+                "keyframe after the target is reached marks the cut.",
+                "VideoProcessing",
+            )
+        )
         split_form.addWidget(self.split_mb_spin, sr, 1)
         sr += 1
 
@@ -454,10 +479,12 @@ class VideoProcessingDialog(QDialog):
         self._available_encoders = detect_hardware_encoders()
         self.hw_check.setEnabled(bool(self._available_encoders))
         if not self._available_encoders:
-            self.hw_check.setToolTip(tr(
-                "No hardware encoders found in this ffmpeg build.",
-                "VideoProcessing",
-            ))
+            self.hw_check.setToolTip(
+                tr(
+                    "No hardware encoders found in this ffmpeg build.",
+                    "VideoProcessing",
+                )
+            )
 
     # ------------------------------------------------------------------
     # Reactive UI
@@ -540,13 +567,11 @@ class VideoProcessingDialog(QDialog):
             )
         elif len(self._files) > 1:
             self.estimate_label.setText(
-                tr("Estimated output size: ~{n:.1f} MB (based on the first file)",
-                   "VideoProcessing").format(n=size_mb),
+                tr("Estimated output size: ~{n:.1f} MB (based on the first file)", "VideoProcessing").format(n=size_mb),
             )
         else:
             self.estimate_label.setText(
-                tr("Estimated output size: ~{n:.1f} MB per file",
-                   "VideoProcessing").format(n=size_mb),
+                tr("Estimated output size: ~{n:.1f} MB per file", "VideoProcessing").format(n=size_mb),
             )
 
     # ------------------------------------------------------------------
@@ -574,10 +599,10 @@ class VideoProcessingDialog(QDialog):
 
     def _add_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, tr("Select video files", "VideoProcessing"),
+            self,
+            tr("Select video files", "VideoProcessing"),
             self._default_folder,
-            tr("Video (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.ts *.wmv);;"
-               "All files (*)", "VideoProcessing"),
+            tr("Video (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.ts *.wmv);;All files (*)", "VideoProcessing"),
         )
         if not paths:
             return
@@ -607,7 +632,8 @@ class VideoProcessingDialog(QDialog):
 
     def _browse_output(self) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, tr("Choose output folder", "VideoProcessing"),
+            self,
+            tr("Choose output folder", "VideoProcessing"),
             self.output_edit.text() or self._default_folder,
         )
         if folder:
@@ -618,28 +644,17 @@ class VideoProcessingDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _read_options(self) -> VideoProcessingOptions:
-        mode = (
-            "crf" if self.crf_radio.isChecked()
-            else "bitrate" if self.bitrate_radio.isChecked()
-            else "size"
-        )
+        mode = "crf" if self.crf_radio.isChecked() else "bitrate" if self.bitrate_radio.isChecked() else "size"
         preset_name = self.preset_combo.currentData()
         preset = COMPRESSION_PRESETS.get(preset_name or "", {}) if preset_name else {}
         return VideoProcessingOptions(
             video_codec=self.codec_combo.currentData() or "copy",
             quality_mode=mode,
             crf=int(self.crf_spin.value()),
-            bitrate_kbps=(
-                int(self.bitrate_spin.value())
-                if self.bitrate_radio.isChecked() else None
-            ),
-            target_size_mb=(
-                float(self.size_spin.value())
-                if self.size_radio.isChecked() else None
-            ),
+            bitrate_kbps=(int(self.bitrate_spin.value()) if self.bitrate_radio.isChecked() else None),
+            target_size_mb=(float(self.size_spin.value()) if self.size_radio.isChecked() else None),
             encoder_preset=preset.get("encoder_preset"),
-            use_hardware_encoder=self.hw_check.isChecked()
-                and self.hw_check.isEnabled(),
+            use_hardware_encoder=self.hw_check.isChecked() and self.hw_check.isEnabled(),
             target_width=self.width_spin.value() or None,
             target_height=self.height_spin.value() or None,
             scale_mode=self.scale_mode_combo.currentData() or "fit",
@@ -652,14 +667,8 @@ class VideoProcessingDialog(QDialog):
             crop_x=int(self.crop_x_spin.value()),
             crop_y=int(self.crop_y_spin.value()),
             split_mode=self.split_combo.currentData() or "none",
-            split_seconds=(
-                int(self.split_seconds_spin.value())
-                if self.split_combo.currentData() == "time" else None
-            ),
-            split_size_mb=(
-                int(self.split_mb_spin.value())
-                if self.split_combo.currentData() == "size" else None
-            ),
+            split_seconds=(int(self.split_seconds_spin.value()) if self.split_combo.currentData() == "time" else None),
+            split_size_mb=(int(self.split_mb_spin.value()) if self.split_combo.currentData() == "size" else None),
             tonemap_hdr=bool(self.tonemap_combo.currentData()),
             tonemap_method=self.tonemap_combo.currentData() or "zscale",
             deinterlace=bool(self.deint_combo.currentData()),
@@ -670,24 +679,26 @@ class VideoProcessingDialog(QDialog):
         )
 
     def _has_any_effect(self, opts: VideoProcessingOptions) -> bool:
-        return any([
-            opts.video_codec != "copy",
-            opts.quality_mode == "size",
-            opts.quality_mode == "bitrate" and opts.bitrate_kbps,
-            opts.quality_mode == "crf" and opts.crf != 23 and opts.video_codec != "copy",
-            bool(opts.target_width),
-            bool(opts.target_height),
-            bool(opts.target_fps),
-            opts.rotate != 0,
-            opts.flip_horizontal,
-            opts.flip_vertical,
-            bool(opts.crop_width),
-            bool(opts.crop_height),
-            opts.split_mode != "none",
-            opts.tonemap_hdr,
-            opts.deinterlace,
-            bool(opts.interpolate_to_fps),
-        ])
+        return any(
+            [
+                opts.video_codec != "copy",
+                opts.quality_mode == "size",
+                opts.quality_mode == "bitrate" and opts.bitrate_kbps,
+                opts.quality_mode == "crf" and opts.crf != 23 and opts.video_codec != "copy",
+                bool(opts.target_width),
+                bool(opts.target_height),
+                bool(opts.target_fps),
+                opts.rotate != 0,
+                opts.flip_horizontal,
+                opts.flip_vertical,
+                bool(opts.crop_width),
+                bool(opts.crop_height),
+                opts.split_mode != "none",
+                opts.tonemap_hdr,
+                opts.deinterlace,
+                bool(opts.interpolate_to_fps),
+            ]
+        )
 
     # ------------------------------------------------------------------
     # Run / cancel
@@ -698,17 +709,18 @@ class VideoProcessingDialog(QDialog):
             return
         if not self._files:
             QMessageBox.information(
-                self, tr("Video Processing", "VideoProcessing"),
+                self,
+                tr("Video Processing", "VideoProcessing"),
                 tr("Select at least one file first.", "VideoProcessing"),
             )
             return
         opts = self._read_options()
         if not self._has_any_effect(opts):
             QMessageBox.information(
-                self, tr("Video Processing", "VideoProcessing"),
+                self,
+                tr("Video Processing", "VideoProcessing"),
                 tr(
-                    "No processing options are enabled. Pick a preset, "
-                    "adjust a setting, or change the codec.",
+                    "No processing options are enabled. Pick a preset, adjust a setting, or change the codec.",
                     "VideoProcessing",
                 ),
             )
@@ -735,9 +747,9 @@ class VideoProcessingDialog(QDialog):
         out_folder = self.output_edit.text().strip()
         if out_folder and not Path(out_folder).is_dir():
             QMessageBox.warning(
-                self, tr("Video Processing", "VideoProcessing"),
-                tr("Output folder does not exist: {p}", "VideoProcessing")
-                    .format(p=out_folder),
+                self,
+                tr("Video Processing", "VideoProcessing"),
+                tr("Output folder does not exist: {p}", "VideoProcessing").format(p=out_folder),
             )
             return
 
@@ -756,7 +768,8 @@ class VideoProcessingDialog(QDialog):
 
     def _confirm_quality_loss(self, opts: VideoProcessingOptions) -> bool:
         reply = QMessageBox.question(
-            self, tr("Re-encoding will lose some quality", "VideoProcessing"),
+            self,
+            tr("Re-encoding will lose some quality", "VideoProcessing"),
             tr(
                 "The chosen settings require a full re-encode, which "
                 "cannot preserve the source quality exactly.\n\n"
@@ -765,25 +778,27 @@ class VideoProcessingDialog(QDialog):
                 "filters for a no-loss remux.\n\nContinue?",
                 "VideoProcessing",
             ),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         return reply == QMessageBox.Yes
 
     def _confirm_interpolation(self, opts: VideoProcessingOptions) -> bool:
         reply = QMessageBox.question(
-            self, tr("Frame interpolation is slow", "VideoProcessing"),
+            self,
+            tr("Frame interpolation is slow", "VideoProcessing"),
             tr(
                 "Frame interpolation (minterpolate) is very slow - often "
                 "10-100× the source duration. A 10-minute video can take "
                 "several hours.\n\nProceed?",
                 "VideoProcessing",
             ),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
         return reply == QMessageBox.Yes
 
-    def _process_sequential(self, files: list, opts: VideoProcessingOptions,
-                             out_folder: str) -> None:
+    def _process_sequential(self, files: list, opts: VideoProcessingOptions, out_folder: str) -> None:
         self._current_files = files
         self._current_index = 0
         self._current_opts = opts
@@ -806,9 +821,14 @@ class VideoProcessingDialog(QDialog):
         if not self._current_out:
             return src
         from core.downloads.queue_manager import unique_output_path
-        return str(unique_output_path(
-            self._current_out, src, self._used_output_names,
-        ))
+
+        return str(
+            unique_output_path(
+                self._current_out,
+                src,
+                self._used_output_names,
+            )
+        )
 
     def _next_file(self) -> None:
         if self._abort_event is not None and self._abort_event.is_set():
@@ -824,7 +844,8 @@ class VideoProcessingDialog(QDialog):
             self.progress.setValue(0)
         self._append_log(
             tr("[{i}/{n}] Processing: {name}", "VideoProcessing").format(
-                i=self._current_index + 1, n=len(self._current_files),
+                i=self._current_index + 1,
+                n=len(self._current_files),
                 name=Path(src).name,
             )
         )
@@ -838,14 +859,19 @@ class VideoProcessingDialog(QDialog):
         def worker():
             try:
                 result = run_video_processing(
-                    opts, src, dst, abort_event=abort_event,
+                    opts,
+                    src,
+                    dst,
+                    abort_event=abort_event,
                     on_progress=progress_cb,
                 )
             except Exception as e:  # noqa: BLE001
                 result = {
-                    "ok": False, "aborted": False,
+                    "ok": False,
+                    "aborted": False,
                     "error": f"Unexpected error: {e}",
-                    "output_path": dst, "outputs": [],
+                    "output_path": dst,
+                    "outputs": [],
                 }
             self._signals.done.emit(result)
 
@@ -876,8 +902,7 @@ class VideoProcessingDialog(QDialog):
                 )
             else:
                 self._append_log(
-                    tr("Done: {n} files written to {folder}",
-                       "VideoProcessing").format(
+                    tr("Done: {n} files written to {folder}", "VideoProcessing").format(
                         n=len(outputs),
                         folder=str(Path(outputs[0]).parent),
                     )
@@ -904,9 +929,9 @@ class VideoProcessingDialog(QDialog):
             self._append_log(tr("Batch canceled.", "VideoProcessing"))
         else:
             self._append_log(
-                tr("Batch complete: {ok} done, {fail} failed.",
-                   "VideoProcessing").format(
-                    ok=self._success_count, fail=self._fail_count,
+                tr("Batch complete: {ok} done, {fail} failed.", "VideoProcessing").format(
+                    ok=self._success_count,
+                    fail=self._fail_count,
                 )
             )
 
@@ -929,9 +954,11 @@ class VideoProcessingDialog(QDialog):
         and left the FFmpeg worker running."""
         if self._running and self._abort_event is not None:
             reply = QMessageBox.question(
-                self, tr("Processing in progress", "VideoProcessing"),
+                self,
+                tr("Processing in progress", "VideoProcessing"),
                 tr("Cancel the current batch and close?", "VideoProcessing"),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return

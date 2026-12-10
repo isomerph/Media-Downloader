@@ -2,7 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -29,11 +28,10 @@ from core.downloads.services import describe_status as describe_status  # noqa: 
 
 
 class SubscriptionsDialog(QDialog):
-    check_now_requested = Signal(str)     # subscription id
-    review_requested = Signal(str)        # subscription id
+    check_now_requested = Signal(str)  # subscription id
+    review_requested = Signal(str)  # subscription id
 
-    def __init__(self, subs: list[dict] | None = None, parent: QWidget | None = None,
-                 default_url: str = ""):
+    def __init__(self, subs: list[dict] | None = None, parent: QWidget | None = None, default_url: str = ""):
         super().__init__(parent)
         self.setWindowTitle(tr("Subscriptions", "Dialogs"))
         self.resize(780, 520)
@@ -42,9 +40,13 @@ class SubscriptionsDialog(QDialog):
         self._loading = False
 
         outer = QVBoxLayout(self)
-        intro = QLabel(tr(
-            "Watch a channel or playlist for new uploads. The first check only notes what "
-            "is already there, so nothing downloads until something new appears.", "Dialogs"))
+        intro = QLabel(
+            tr(
+                "Watch a channel or playlist for new uploads. The first check only notes what "
+                "is already there, so nothing downloads until something new appears.",
+                "Dialogs",
+            )
+        )
         intro.setWordWrap(True)
         intro.setProperty("role", "muted")
         outer.addWidget(intro)
@@ -80,9 +82,13 @@ class SubscriptionsDialog(QDialog):
         self.mode_combo = QComboBox()
         self.mode_combo.addItem(tr("Tell me, I'll review", "Dialogs"), "notify")
         self.mode_combo.addItem(tr("Add to the queue automatically", "Dialogs"), "queue")
-        self.mode_combo.setToolTip(tr(
-            "Automatic mode uses your current download options. It only starts when the "
-            "Download page's link box is empty; otherwise you're told instead.", "Dialogs"))
+        self.mode_combo.setToolTip(
+            tr(
+                "Automatic mode uses your current download options. It only starts when the "
+                "Download page's link box is empty; otherwise you're told instead.",
+                "Dialogs",
+            )
+        )
         form.addRow(tr("New videos", "Dialogs"), self.mode_combo)
         self.include_edit = QLineEdit()
         self.include_edit.setPlaceholderText(tr("only titles containing any of: word, word", "Dialogs"))
@@ -103,12 +109,13 @@ class SubscriptionsDialog(QDialog):
         self.backfill_spin = QSpinBox()
         self.backfill_spin.setRange(0, 50)
         self.backfill_spin.setSpecialValueText(tr("none", "Dialogs"))
-        self.backfill_spin.setToolTip(tr(
-            "On the first check, also take this many of the most recent videos.", "Dialogs"))
+        self.backfill_spin.setToolTip(
+            tr("On the first check, also take this many of the most recent videos.", "Dialogs")
+        )
         form.addRow(tr("Also grab the latest", "Dialogs"), self.backfill_spin)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
-        self.status_label.setTextFormat(Qt.PlainText)    # last_error comes from yt-dlp / the site
+        self.status_label.setTextFormat(Qt.PlainText)  # last_error comes from yt-dlp / the site
         self.status_label.setProperty("role", "muted")
         form.addRow(self.status_label)
         actions = QHBoxLayout()
@@ -124,10 +131,15 @@ class SubscriptionsDialog(QDialog):
         outer.addLayout(body, 1)
 
         for signal in (
-            self.name_edit.textChanged, self.url_edit.textChanged, self.include_edit.textChanged,
-            self.exclude_edit.textChanged, self.interval_spin.valueChanged,
-            self.mode_combo.currentIndexChanged, self.min_spin.valueChanged,
-            self.max_spin.valueChanged, self.backfill_spin.valueChanged,
+            self.name_edit.textChanged,
+            self.url_edit.textChanged,
+            self.include_edit.textChanged,
+            self.exclude_edit.textChanged,
+            self.interval_spin.valueChanged,
+            self.mode_combo.currentIndexChanged,
+            self.min_spin.valueChanged,
+            self.max_spin.valueChanged,
+            self.backfill_spin.valueChanged,
         ):
             signal.connect(self._on_edited)
 
@@ -219,7 +231,8 @@ class SubscriptionsDialog(QDialog):
         self.review_btn.setEnabled(bool(sub.get("pending")))
         self.review_btn.setText(
             tr("Review {n} new video(s)", "Dialogs").format(n=len(sub["pending"]))
-            if sub.get("pending") else tr("Review new videos", "Dialogs")
+            if sub.get("pending")
+            else tr("Review new videos", "Dialogs")
         )
 
     def _on_edited(self, *_args) -> None:
@@ -229,15 +242,19 @@ class SubscriptionsDialog(QDialog):
         if not (0 <= row < len(self._subs)):
             return
         sub = self._subs[row]
-        sub.update({
-            "name": self.name_edit.text().strip() or sub["name"],
-            "url": self.url_edit.text().strip(),
-            "interval_hours": self.interval_spin.value(),
-            "mode": self.mode_combo.currentData(),
-            "include": self.include_edit.text(), "exclude": self.exclude_edit.text(),
-            "min_minutes": self.min_spin.value(), "max_minutes": self.max_spin.value(),
-            "backfill": self.backfill_spin.value(),
-        })
+        sub.update(
+            {
+                "name": self.name_edit.text().strip() or sub["name"],
+                "url": self.url_edit.text().strip(),
+                "interval_hours": self.interval_spin.value(),
+                "mode": self.mode_combo.currentData(),
+                "include": self.include_edit.text(),
+                "exclude": self.exclude_edit.text(),
+                "min_minutes": self.min_spin.value(),
+                "max_minutes": self.max_spin.value(),
+                "backfill": self.backfill_spin.value(),
+            }
+        )
         item = self.list_widget.item(row)
         if item is not None and item.text() != sub["name"]:
             self._loading = True

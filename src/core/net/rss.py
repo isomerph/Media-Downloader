@@ -6,6 +6,7 @@ a pattern with * or ? must match the whole title, a plain word matches anywhere 
 An empty ``include`` matches every item. The first time a feed is read its current items are only marked as
 seen, so a long back catalogue is not downloaded, unless ``add_existing`` is ticked.
 """
+
 from __future__ import annotations
 
 import functools
@@ -54,6 +55,7 @@ def parse_feed(data: bytes) -> list[dict]:
 
     def refuse(*_args):
         raise FeedError("The feed uses features that are not allowed.")
+
     # The XML parser itself reports entity declarations, in any encoding (a UTF-16 feed hides "<!ENTITY" from a
     # byte search). ElementTree is only given the feed once the first pass found none.
     scan = expat.ParserCreate()
@@ -67,7 +69,7 @@ def parse_feed(data: bytes) -> list[dict]:
     for node in root.iter():
         if _local(node.tag) not in ("item", "entry"):
             continue
-        title, guid, candidates = "", "", []         # candidates: (address, certainly a torrent)
+        title, guid, candidates = "", "", []  # candidates: (address, certainly a torrent)
         for child in node:
             name = _local(child.tag)
             if name == "title":
@@ -76,11 +78,15 @@ def parse_feed(data: bytes) -> list[dict]:
                 guid = _text(child)
                 candidates.append((guid, False))
             elif name in ("enclosure", "link"):
-                address = (child.get("url") or child.get("href") or "").strip() or (_text(child) if name == "link" else "")
-                typed = "bittorrent" in (child.get("type") or "").lower() and bool(re.match(r"https?://", address, re.I))
-                candidates.append((address, typed))          # typed as a torrent: no ".torrent" in the address needed
+                address = (child.get("url") or child.get("href") or "").strip() or (
+                    _text(child) if name == "link" else ""
+                )
+                typed = "bittorrent" in (child.get("type") or "").lower() and bool(
+                    re.match(r"https?://", address, re.I)
+                )
+                candidates.append((address, typed))  # typed as a torrent: no ".torrent" in the address needed
             elif name == "attr" and (child.get("name") or "").lower() == "magneturl":
-                candidates.append(((child.get("value") or "").strip(), False))        # Torznab
+                candidates.append(((child.get("value") or "").strip(), False))  # Torznab
             elif name in ("description", "summary", "content"):
                 found = _MAGNET.search(_text(child))
                 if found:
@@ -134,6 +140,7 @@ def fetch_feed(url: str) -> bytes:
         raise FeedError("A feed address must start with http:// or https://")
     try:
         from core.net.netpolicy import NetworkPolicy, default_proxy
+
         opener = NetworkPolicy.from_options({"proxy": default_proxy()}).opener()
     except Exception:  # noqa: BLE001
         opener = urllib.request.build_opener()
@@ -158,18 +165,29 @@ def clean_feed(raw) -> dict | None:
         interval = max(MIN_INTERVAL, min(10080, int(float(raw.get("interval_min") or 30))))
     except (TypeError, ValueError):
         interval = 30
-    seen = [str(x)[:500] for x in raw.get("seen", []) if isinstance(x, (str, int))] if isinstance(raw.get("seen"), list) else []
+    seen = (
+        [str(x)[:500] for x in raw.get("seen", []) if isinstance(x, (str, int))]
+        if isinstance(raw.get("seen"), list)
+        else []
+    )
     try:
         checked = max(0.0, float(raw.get("last_checked") or 0))
     except (TypeError, ValueError):
         checked = 0.0
     return {
-        "id": str(raw.get("id") or uuid.uuid4().hex[:10])[:20], "name": str(raw.get("name") or urlsplit(url).netloc)[:100],
-        "url": url, "enabled": raw.get("enabled", True) is not False,
-        "include": str(raw.get("include") or "")[:2000], "exclude": str(raw.get("exclude") or "")[:2000],
-        "label": str(raw.get("label") or "")[:60], "folder": str(raw.get("folder") or "")[:500],
-        "interval_min": interval, "add_existing": raw.get("add_existing") is True,
-        "seen": seen[-MAX_SEEN:], "last_checked": checked, "last_error": str(raw.get("last_error") or "")[:300],
+        "id": str(raw.get("id") or uuid.uuid4().hex[:10])[:20],
+        "name": str(raw.get("name") or urlsplit(url).netloc)[:100],
+        "url": url,
+        "enabled": raw.get("enabled", True) is not False,
+        "include": str(raw.get("include") or "")[:2000],
+        "exclude": str(raw.get("exclude") or "")[:2000],
+        "label": str(raw.get("label") or "")[:60],
+        "folder": str(raw.get("folder") or "")[:500],
+        "interval_min": interval,
+        "add_existing": raw.get("add_existing") is True,
+        "seen": seen[-MAX_SEEN:],
+        "last_checked": checked,
+        "last_error": str(raw.get("last_error") or "")[:300],
     }
 
 
@@ -227,8 +245,9 @@ def check_feed(feed: dict, fetch: Callable[[str], bytes] = fetch_feed, now: floa
     return fresh
 
 
-def check_due(feeds: list[dict], fetch: Callable[[str], bytes] = fetch_feed,
-              now: float | None = None) -> list[tuple[dict, list[dict]]]:
+def check_due(
+    feeds: list[dict], fetch: Callable[[str], bytes] = fetch_feed, now: float | None = None
+) -> list[tuple[dict, list[dict]]]:
     """Check every feed that is due; returns [(feed, new items)] for the ones that have something."""
     out = []
     for feed in feeds:
@@ -255,7 +274,7 @@ def forget_items(feed_id: str, item_ids: list[str], path: Path | None = None) ->
 
 def save_state(checked: list[dict], path: Path | None = None) -> bool:
     """Write back what a check learned (seen items, time, error) without undoing edits made meanwhile."""
-    with _lock:                              # one lock across read and write: an edit cannot slip in between
+    with _lock:  # one lock across read and write: an edit cannot slip in between
         latest = {f["id"]: f for f in load_feeds(path)}
         for feed in checked:
             if feed["id"] in latest:

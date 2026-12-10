@@ -157,10 +157,14 @@ class StateStore:
                     saved_reserved_folder = saved.get("reserved_folder")
                     saved_reserved_title = saved.get("reserved_title")
                     new_id = self._m.enqueue(
-                        saved["url"], options, saved.get("title", saved["url"]),
-                        saved.get("folder"), group_id=saved.get("group_id"),
+                        saved["url"],
+                        options,
+                        saved.get("title", saved["url"]),
+                        saved.get("folder"),
+                        group_id=saved.get("group_id"),
                         group_title=saved.get("group_title") or None,
-                        priority=saved.get("priority"), video_id=saved.get("video_id"),
+                        priority=saved.get("priority"),
+                        video_id=saved.get("video_id"),
                         download_settings=saved.get("download_settings"),
                         retry_policy=saved.get("retry_policy"),
                         reserved_folder=saved_reserved_folder,
@@ -230,8 +234,5 @@ class StateStore:
             # Plain-text log line to match the other log.emit() calls in
             # this file (the tr() calls are reserved for the user-facing
             # notification signals main.py wires up to dialogs).
-            self._m.log.emit(
-                f"{skipped} private download(s) were not restored "
-                "(private items aren't saved to disk)."
-            )
+            self._m.log.emit(f"{skipped} private download(s) were not restored (private items aren't saved to disk).")
         return restored, skipped

@@ -46,13 +46,27 @@ class DependencyDialog(QDialog):
     results_ready = Signal(list)
 
     _CHECK_NAMES = (
-        "Internet test", "DNS test", "Website reachability test", "Proxy test",
-        "Cookie test", "yt-dlp test", "FFmpeg test", "FFprobe test",
-        "aria2c test", "Deno test", "Download folder",
+        "Internet test",
+        "DNS test",
+        "Website reachability test",
+        "Proxy test",
+        "Cookie test",
+        "yt-dlp test",
+        "FFmpeg test",
+        "FFprobe test",
+        "aria2c test",
+        "Deno test",
+        "Download folder",
     )
 
-    def __init__(self, folder: str, proxy: str = "", cookie_opts: dict | None = None,
-                 parent: QWidget | None = None, startup: bool = False):
+    def __init__(
+        self,
+        folder: str,
+        proxy: str = "",
+        cookie_opts: dict | None = None,
+        parent: QWidget | None = None,
+        startup: bool = False,
+    ):
         super().__init__(parent)
         self.folder = folder
         self.proxy = proxy
@@ -124,8 +138,12 @@ class DependencyDialog(QDialog):
         self.recheck_btn.setEnabled(False)
         self.run_all_btn.setEnabled(False)
         run_in_background(
-            run_diagnostic_checks, self.folder, self.proxy, self.cookie_opts,
-            self.website_edit.text().strip() or "https://www.youtube.com/", selected_tests,
+            run_diagnostic_checks,
+            self.folder,
+            self.proxy,
+            self.cookie_opts,
+            self.website_edit.text().strip() or "https://www.youtube.com/",
+            selected_tests,
             on_done=_guarded(self, self._on_results),
             on_error=_guarded(self, self._on_check_failed),
         )
@@ -169,7 +187,7 @@ class DependencyDialog(QDialog):
             header = QLabel(f"{icon} <b>{result['name']}</b>: <span style='color:{color}'>{status_text}</span>")
             row_layout.addWidget(header)
             detail = QLabel(result["detail"])
-            detail.setTextFormat(Qt.PlainText)          # text can come from a server or a proxy; never render it as HTML
+            detail.setTextFormat(Qt.PlainText)  # text can come from a server or a proxy; never render it as HTML
             detail.setProperty("role", "muted")
             detail.setWordWrap(True)
             row_layout.addWidget(detail)
@@ -189,10 +207,13 @@ class DependencyDialog(QDialog):
             self._rows_layout.addWidget(row)
 
         if any_required_missing:
-            warn = QLabel(tr(
-                "Something required is missing. The app will still open, but related "
-                "checks/downloads will likely fail until this is fixed.", "Dialogs",
-            ))
+            warn = QLabel(
+                tr(
+                    "Something required is missing. The app will still open, but related "
+                    "checks/downloads will likely fail until this is fixed.",
+                    "Dialogs",
+                )
+            )
             warn.setProperty("role", "muted")
             warn.setWordWrap(True)
             self._rows_layout.addWidget(warn)
@@ -203,10 +224,14 @@ class DependencyDialog(QDialog):
 
     def _export_report(self) -> None:
         if not self._last_results:
-            QMessageBox.information(self, tr("Diagnostics Report", "Dialogs"), tr("Run diagnostics before exporting a report.", "Dialogs"))
+            QMessageBox.information(
+                self, tr("Diagnostics Report", "Dialogs"), tr("Run diagnostics before exporting a report.", "Dialogs")
+            )
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, tr("Save Diagnostics Report", "Dialogs"), "diagnostics.txt",
+            self,
+            tr("Save Diagnostics Report", "Dialogs"),
+            "diagnostics.txt",
             tr("Text files (*.txt)", "Dialogs"),
         )
         if not path:
@@ -249,8 +274,7 @@ class SupportedSitesDialog(QDialog):
     promises when it labels its action "View supported sites".
     """
 
-    def __init__(self, parent: QWidget | None = None,
-                 initial_filter: str = "") -> None:
+    def __init__(self, parent: QWidget | None = None, initial_filter: str = "") -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Supported Sites", "Dialogs"))
         self.resize(780, 640)
@@ -260,25 +284,39 @@ class SupportedSitesDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        layout.addWidget(_muted(tr(
-            "Every site yt-dlp has an extractor for, straight from the "
-            "installed yt-dlp package. Filter by name, hostname, or "
-            "description.", "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Every site yt-dlp has an extractor for, straight from the "
+                    "installed yt-dlp package. Filter by name, hostname, or "
+                    "description.",
+                    "Dialogs",
+                )
+            )
+        )
 
         self.filter_edit = QLineEdit(self._initial_filter)
-        self.filter_edit.setPlaceholderText(tr(
-            "Filter by name, hostname, or description…", "Dialogs",
-        ))
-        self.filter_edit.setAccessibleName(tr(
-            "Filter extractors", "Dialogs",
-        ))
+        self.filter_edit.setPlaceholderText(
+            tr(
+                "Filter by name, hostname, or description…",
+                "Dialogs",
+            )
+        )
+        self.filter_edit.setAccessibleName(
+            tr(
+                "Filter extractors",
+                "Dialogs",
+            )
+        )
         self.filter_edit.textChanged.connect(self._apply_filter)
         layout.addWidget(self.filter_edit)
 
-        self.count_label = _muted(tr(
-            "Loading extractor list…", "Dialogs",
-        ))
+        self.count_label = _muted(
+            tr(
+                "Loading extractor list…",
+                "Dialogs",
+            )
+        )
         layout.addWidget(self.count_label)
 
         self.list_widget = QListWidget()
@@ -289,10 +327,12 @@ class SupportedSitesDialog(QDialog):
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
         self.detail.setMaximumHeight(110)
-        self.detail.setPlaceholderText(tr(
-            "Select an extractor to see the URL pattern it matches.",
-            "Dialogs",
-        ))
+        self.detail.setPlaceholderText(
+            tr(
+                "Select an extractor to see the URL pattern it matches.",
+                "Dialogs",
+            )
+        )
         layout.addWidget(self.detail)
 
         buttons = QHBoxLayout()
@@ -316,6 +356,7 @@ class SupportedSitesDialog(QDialog):
 
     def _load_extractors_async(self) -> None:
         from core.utils import list_yt_dlp_extractors
+
         run_in_background(
             list_yt_dlp_extractors,
             on_done=_guarded(self, self._on_extractors_loaded),
@@ -327,9 +368,12 @@ class SupportedSitesDialog(QDialog):
         self._apply_filter()
 
     def _on_extractors_failed(self, message: str) -> None:
-        self.count_label.setText(tr(
-            "Couldn't load the extractor list: {err}", "Dialogs",
-        ).format(err=message))
+        self.count_label.setText(
+            tr(
+                "Couldn't load the extractor list: {err}",
+                "Dialogs",
+            ).format(err=message)
+        )
 
     # ------------------------------------------------------------------
     # Filtering + selection
@@ -341,7 +385,8 @@ class SupportedSitesDialog(QDialog):
             rows = self._all_rows
         else:
             rows = [
-                r for r in self._all_rows
+                r
+                for r in self._all_rows
                 if needle in r["name"].lower()
                 or needle in r["description"].lower()
                 or needle in r["hostname"].lower()
@@ -363,13 +408,19 @@ class SupportedSitesDialog(QDialog):
 
         total = len(self._all_rows)
         if total == 0:
-            self.count_label.setText(tr(
-                "No extractors found.", "Dialogs",
-            ))
+            self.count_label.setText(
+                tr(
+                    "No extractors found.",
+                    "Dialogs",
+                )
+            )
         else:
-            self.count_label.setText(tr(
-                "{shown} of {total} extractors", "Dialogs",
-            ).format(shown=len(rows), total=total))
+            self.count_label.setText(
+                tr(
+                    "{shown} of {total} extractors",
+                    "Dialogs",
+                ).format(shown=len(rows), total=total)
+            )
         self.detail.clear()
         self.copy_btn.setEnabled(False)
 
@@ -390,9 +441,7 @@ class SupportedSitesDialog(QDialog):
         row = item.data(Qt.UserRole) or {}
         parts = []
         if row.get("hostname"):
-            parts.append(
-                tr("Hostname: {host}", "Dialogs").format(host=row["hostname"])
-            )
+            parts.append(tr("Hostname: {host}", "Dialogs").format(host=row["hostname"]))
         parts.append(
             tr("URL pattern: {pattern}", "Dialogs").format(
                 pattern=row.get("url_pattern") or "(none)",
@@ -411,10 +460,12 @@ class SupportedSitesDialog(QDialog):
 
 
 def show_about_dialog(parent: QWidget | None = None) -> None:
-    
+
     QMessageBox.information(
-        parent, tr("About {app_name}", "Dialogs").format(app_name=APP_NAME),
-        f"{APP_NAME} {__version__}\n\n" + tr(
+        parent,
+        tr("About {app_name}", "Dialogs").format(app_name=APP_NAME),
+        f"{APP_NAME} {__version__}\n\n"
+        + tr(
             "A comprehensive yt-dlp GUI with:\n"
             "- Advanced format selection\n"
             "- Playlist handling\n"
@@ -429,12 +480,14 @@ def show_about_dialog(parent: QWidget | None = None) -> None:
         ),
     )
 
+
 def show_shortcuts_dialog(parent: QWidget | None = None) -> None:
     QMessageBox.information(
-        parent, tr("Keyboard Shortcuts", "Dialogs"),
+        parent,
+        tr("Keyboard Shortcuts", "Dialogs"),
         tr(
             "Global:\n"
-            "  Ctrl+1..5 - Switch to Download / Queue / History / Tools / Settings\n"
+            "  Ctrl+1..6 - Switch to Download / Queue / Torrents / History / Tools / Settings\n"
             "  Ctrl+N - Focus the URL box\n"
             "  Ctrl+O - Import URLs\n"
             "  Ctrl+S - Export URLs\n"

@@ -1,6 +1,7 @@
 """Secondary dialogs: dependency checker, download statistics, about box,.
 
 Split into modules; this file re-exports everything."""
+
 # ruff: noqa: F401
 from ui.dialogs.dialogs_common import (
     _REPAIR_HINTS,

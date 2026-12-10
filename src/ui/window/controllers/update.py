@@ -24,7 +24,7 @@ from core.utils import (
 )
 from ui.system.tools import run_in_background
 
-_ascii_digits = ascii_digits   # shared helper in core/safe.py
+_ascii_digits = ascii_digits  # shared helper in core/safe.py
 
 
 class UpdateController:
@@ -43,31 +43,34 @@ class UpdateController:
         DownloaderWindow.__init__ *before* _build_menu, otherwise
         _build_update_menu has nothing to add."""
         self._w._check_ytdlp_action = QAction(
-            tr("Check for yt-dlp Update...", "MenuBar"), self._w,
+            tr("Check for yt-dlp Update...", "MenuBar"),
+            self._w,
             triggered=lambda: self._check_ytdlp_update(silent=False),
         )
         self._w._auto_update_action = QAction(
-            tr("Auto-check for yt-dlp updates daily", "MenuBar"), self._w, checkable=True,
+            tr("Auto-check for yt-dlp updates daily", "MenuBar"),
+            self._w,
+            checkable=True,
         )
-        self._w._auto_update_action.setChecked(
-            self._w.settings.get("auto_check_ytdlp_updates", True)
-        )
+        self._w._auto_update_action.setChecked(self._w.settings.get("auto_check_ytdlp_updates", True))
         self._w._auto_update_action.toggled.connect(self._on_auto_update_toggled)
 
         self._w._check_app_update_action = QAction(
-            f"Check for {APP_NAME} Update...", self._w,
+            f"Check for {APP_NAME} Update...",
+            self._w,
             triggered=lambda: self._check_app_update(silent=False),
         )
         self._w._auto_app_update_action = QAction(
-            f"Auto-check for {APP_NAME} updates daily", self._w, checkable=True,
+            f"Auto-check for {APP_NAME} updates daily",
+            self._w,
+            checkable=True,
         )
-        self._w._auto_app_update_action.setChecked(
-            self._w.settings.get("auto_check_app_updates", True)
-        )
+        self._w._auto_app_update_action.setChecked(self._w.settings.get("auto_check_app_updates", True))
         self._w._auto_app_update_action.toggled.connect(self._on_auto_app_update_toggled)
 
         self._w._restore_version_action = QAction(
-            tr("Go back to the previous version...", "MenuBar"), self._w,
+            tr("Go back to the previous version...", "MenuBar"),
+            self._w,
             triggered=self._restore_previous_version,
         )
         self._w._app_update_channel_group = QActionGroup(self._w)
@@ -75,12 +78,8 @@ class UpdateController:
         self._w._app_update_channel_actions = {}
         for channel in APP_UPDATE_CHANNELS:
             action = QAction(channel, self._w, checkable=True)
-            action.setChecked(
-                self._w.settings.get("app_update_channel", "Stable") == channel
-            )
-            action.triggered.connect(
-                lambda _checked, c=channel: self._on_app_update_channel_changed(c)
-            )
+            action.setChecked(self._w.settings.get("app_update_channel", "Stable") == channel)
+            action.triggered.connect(lambda _checked, c=channel: self._on_app_update_channel_changed(c))
             self._w._app_update_channel_group.addAction(action)
             self._w._app_update_channel_actions[channel] = action
 
@@ -152,14 +151,16 @@ class UpdateController:
         last_ytdlp_update_check, so the 24-hour gate measures time
         since a real check rather than time since an attempted one."""
         import yt_dlp
+
         current = getattr(yt_dlp.version, "__version__", "unknown")
 
-        proxy = self._w.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
+        proxy = self._w.options_panel.proxy()  # read on the GUI thread; the worker must not touch widgets
 
         def worker():
             import json
 
             from core.utils import build_proxy_opener
+
             opener = build_proxy_opener(proxy)
             with opener.open("https://pypi.org/pypi/yt-dlp/json", timeout=8) as resp:
                 return json.load(resp).get("info", {}).get("version")
@@ -187,7 +188,8 @@ class UpdateController:
             self._w.log(f"yt-dlp update check failed: {err}")
             if not silent:
                 QMessageBox.critical(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("Couldn't check for updates:\n{err}", "MainWindow").format(err=err),
                 )
 
@@ -198,7 +200,11 @@ class UpdateController:
 
         if not latest:
             if not silent:
-                QMessageBox.information(self._w, tr("Update Check", "MainWindow"), tr("Couldn't determine the latest version.", "MainWindow"))
+                QMessageBox.information(
+                    self._w,
+                    tr("Update Check", "MainWindow"),
+                    tr("Couldn't determine the latest version.", "MainWindow"),
+                )
             return
 
         # Numeric comparison, not string equality (M4). PyPI returns
@@ -212,7 +218,8 @@ class UpdateController:
         if parse_version(latest) <= parse_version(current):
             if not silent:
                 QMessageBox.information(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("yt-dlp is up to date ({version}).", "MainWindow").format(version=current),
                 )
             return
@@ -226,8 +233,11 @@ class UpdateController:
             )
             return
         reply = QMessageBox.question(
-            self._w, tr("Update Available", "MainWindow"),
-            tr("yt-dlp {latest} is available (you have {current}).\n\nUpdate now?", "MainWindow").format(latest=latest, current=current)
+            self._w,
+            tr("Update Available", "MainWindow"),
+            tr("yt-dlp {latest} is available (you have {current}).\n\nUpdate now?", "MainWindow").format(
+                latest=latest, current=current
+            ),
         )
         if reply == QMessageBox.Yes:
             self._run_ytdlp_update()
@@ -271,12 +281,14 @@ class UpdateController:
             bundled = find_bundled_ytdlp()
             if bundled is None:
                 QMessageBox.information(
-                    self._w, tr("Update", "MainWindow"),
+                    self._w,
+                    tr("Update", "MainWindow"),
                     tr(
                         "yt-dlp is bundled into this packaged build, so it "
                         "can't be updated on its own.\n\n"
                         "Download the latest release of {app} to get the "
-                        "newest yt-dlp.", "MainWindow",
+                        "newest yt-dlp.",
+                        "MainWindow",
                     ).format(app=APP_NAME),
                 )
                 return
@@ -288,11 +300,15 @@ class UpdateController:
                 # packager would drop into bin/) — a pip-installed
                 # console script would not support this.
                 from core.utils import _subprocess_creation_flags
+
                 try:
                     result = subprocess.run(
                         [bundled, "-U"],
-                        capture_output=True, text=True,
-                        encoding="utf-8", errors="replace", timeout=180,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=180,
                         **_subprocess_creation_flags(),
                     )
                 except (OSError, subprocess.TimeoutExpired) as e:
@@ -304,13 +320,15 @@ class UpdateController:
                 ok, output = result
                 if ok:
                     QMessageBox.information(
-                        self._w, tr("Update", "MainWindow"),
+                        self._w,
+                        tr("Update", "MainWindow"),
                         tr("yt-dlp updated. Restart the app to use the new version.", "MainWindow"),
                     )
                 else:
                     tail = output.strip()[-800:] or "(no output)"
                     QMessageBox.critical(
-                        self._w, tr("Update Failed", "MainWindow"),
+                        self._w,
+                        tr("Update Failed", "MainWindow"),
                         tr("Couldn't update yt-dlp:\n\n{output}", "MainWindow").format(output=tail),
                     )
 
@@ -327,7 +345,8 @@ class UpdateController:
                 # avoid.
                 self._w.log(f"yt-dlp update failed unexpectedly: {err}")
                 QMessageBox.critical(
-                    self._w, tr("Update Failed", "MainWindow"),
+                    self._w,
+                    tr("Update Failed", "MainWindow"),
                     tr("Couldn't update yt-dlp:\n\n{error}", "MainWindow").format(error=err),
                 )
 
@@ -353,8 +372,10 @@ class UpdateController:
         #     console via self.log().
         def worker():
             from core.utils import update_ytdlp_with_rollback
+
             try:
                 import yt_dlp as _yt
+
                 previous = getattr(_yt.version, "__version__", "")
             except Exception:  # noqa: BLE001
                 previous = ""
@@ -370,19 +391,23 @@ class UpdateController:
                     import importlib
 
                     import yt_dlp as _ytdlp
+
                     importlib.reload(_ytdlp)
                     current = getattr(
-                        getattr(_ytdlp, "version", None), "__version__", None,
+                        getattr(_ytdlp, "version", None),
+                        "__version__",
+                        None,
                     )
                 except Exception:  # noqa: BLE001
                     current = None
                 if current:
                     self._w.log(f"yt-dlp updated to {current}.")
                 QMessageBox.information(
-                    self._w, tr("Update", "MainWindow"),
+                    self._w,
+                    tr("Update", "MainWindow"),
                     tr(
-                        "yt-dlp updated{to}. Restart the app to use the "
-                        "new version.", "MainWindow",
+                        "yt-dlp updated{to}. Restart the app to use the new version.",
+                        "MainWindow",
                     ).format(
                         to=f" to {current}" if current else "",
                     ),
@@ -400,33 +425,36 @@ class UpdateController:
                     "668), so pip refuses to install packages into it. "
                     "Install yt-dlp inside a virtual environment (python "
                     "-m venv), or use pipx to manage it, then re-run this "
-                    "check.", "MainWindow",
+                    "check.",
+                    "MainWindow",
                 )
             elif "no matching distribution" in tail.lower():
                 reason = tr(
-                    "PyPI doesn't have a yt-dlp release that matches this "
-                    "Python version, or the network is offline.", "MainWindow",
+                    "PyPI doesn't have a yt-dlp release that matches this Python version, or the network is offline.",
+                    "MainWindow",
                 )
             elif "could not find a version" in tail.lower():
                 reason = tr(
-                    "PyPI couldn't be reached, or no compatible yt-dlp "
-                    "release was found.", "MainWindow",
+                    "PyPI couldn't be reached, or no compatible yt-dlp release was found.",
+                    "MainWindow",
                 )
             else:
                 reason = tr("pip exited with an error.", "MainWindow")
 
             QMessageBox.critical(
-                self._w, tr("Update Failed", "MainWindow"),
+                self._w,
+                tr("Update Failed", "MainWindow"),
                 tr(
-                    "Couldn't update yt-dlp.\n\n{reason}\n\n"
-                    "Last part of pip's output:\n{tail}", "MainWindow",
+                    "Couldn't update yt-dlp.\n\n{reason}\n\nLast part of pip's output:\n{tail}",
+                    "MainWindow",
                 ).format(reason=reason, tail=tail),
             )
 
         def on_error(err):
             self._w.log(f"yt-dlp update failed: {err}")
             QMessageBox.critical(
-                self._w, tr("Update Failed", "MainWindow"),
+                self._w,
+                tr("Update Failed", "MainWindow"),
                 tr("Couldn't update yt-dlp:\n\n{error}", "MainWindow").format(error=err),
             )
 
@@ -456,7 +484,7 @@ class UpdateController:
                 combo.blockSignals(False)
         if hasattr(self._w, "_app_update_channel_actions"):
             for name, action in self._w._app_update_channel_actions.items():
-                wanted = (name == channel)
+                wanted = name == channel
                 if action.isChecked() != wanted:
                     action.blockSignals(True)
                     action.setChecked(wanted)
@@ -509,20 +537,23 @@ class UpdateController:
         shape so a future fix to one is easy to keep in sync."""
         self._w.settings["last_app_update_check"] = datetime.now().isoformat()
 
-    def _check_app_update(self, silent: bool = False,
-                          on_success: Callable[[], None] | None = None) -> None:
+    def _check_app_update(self, silent: bool = False, on_success: Callable[[], None] | None = None) -> None:
         from core.utils import check_app_update
+
         if not app_update_repo_configured():
             if not silent:
                 QMessageBox.information(
-                    self._w, tr("Update Check", "MainWindow"),
-                    tr("{app} update checking isn't configured yet (no release repo set).", "MainWindow").format(app=APP_NAME),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
+                    tr("{app} update checking isn't configured yet (no release repo set).", "MainWindow").format(
+                        app=APP_NAME
+                    ),
                 )
             return
 
         channel = self._w.settings.get("app_update_channel", "Stable")
         current = __version__
-        proxy = self._w.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
+        proxy = self._w.options_panel.proxy()  # read on the GUI thread; the worker must not touch widgets
 
         def worker():
             # check_app_update returns a typed result dict instead of
@@ -538,9 +569,11 @@ class UpdateController:
             # path's on_success handling; a non-dict result (which
             # shouldn't happen but is possible if the worker returns
             # garbage) is treated the same as an error: don't stamp.
-            if (on_success is not None
-                    and isinstance(result, dict)
-                    and result.get("status") in ("up_to_date", "update_available")):
+            if (
+                on_success is not None
+                and isinstance(result, dict)
+                and result.get("status") in ("up_to_date", "update_available")
+            ):
                 try:
                     on_success()
                 except Exception as e:  # noqa: BLE001
@@ -551,7 +584,8 @@ class UpdateController:
             self._w.log(f"{APP_NAME} update check failed unexpectedly: {err}")
             if not silent:
                 QMessageBox.critical(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("Couldn't check for updates:\n{err}", "MainWindow").format(err=err),
                 )
 
@@ -564,7 +598,8 @@ class UpdateController:
             self._w.log(f"{APP_NAME} update check returned an unexpected result: {result!r}")
             if not silent:
                 QMessageBox.critical(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("Couldn't check for updates.", "MainWindow"),
                 )
             return
@@ -576,7 +611,8 @@ class UpdateController:
             self._w.log(f"{APP_NAME} update check failed: {message}")
             if not silent:
                 QMessageBox.critical(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("Couldn't check for updates:\n{err}", "MainWindow").format(err=message),
                 )
             return
@@ -584,7 +620,8 @@ class UpdateController:
         if status == "up_to_date":
             if not silent:
                 QMessageBox.information(
-                    self._w, tr("Update Check", "MainWindow"),
+                    self._w,
+                    tr("Update Check", "MainWindow"),
                     tr("{app} is up to date ({version}).", "MainWindow").format(app=APP_NAME, version=current),
                 )
             return
@@ -594,7 +631,8 @@ class UpdateController:
             if parse_version(release.get("version", "")) <= parse_version(current):
                 if not silent:
                     QMessageBox.information(
-                        self._w, tr("Update Check", "MainWindow"),
+                        self._w,
+                        tr("Update Check", "MainWindow"),
                         tr("{app} is up to date ({version}).", "MainWindow").format(app=APP_NAME, version=current),
                     )
                 return
@@ -604,7 +642,8 @@ class UpdateController:
                 self._w._show_notification(
                     tr("App Update Available", "MainWindow"),
                     tr("{app} {version} is available.", "MainWindow").format(
-                        app=APP_NAME, version=release.get("version", ""),
+                        app=APP_NAME,
+                        version=release.get("version", ""),
                     ),
                     True,
                 )
@@ -615,7 +654,8 @@ class UpdateController:
         self._w.log(f"{APP_NAME} update check returned an unexpected status: {status!r}")
         if not silent:
             QMessageBox.critical(
-                self._w, tr("Update Check", "MainWindow"),
+                self._w,
+                tr("Update Check", "MainWindow"),
                 tr("Couldn't check for updates.", "MainWindow"),
             )
 
@@ -631,7 +671,9 @@ class UpdateController:
         box.setWindowTitle(tr("Update Available", "MainWindow"))
         box.setText(
             tr("{app} {version} is available (you have {current}).", "MainWindow").format(
-                app=APP_NAME, version=release.get("version", "?"), current=current,
+                app=APP_NAME,
+                version=release.get("version", "?"),
+                current=current,
             )
         )
         if notes:
@@ -646,32 +688,43 @@ class UpdateController:
         clicked = box.clickedButton()
         if clicked is view_btn:
             if release.get("html_url"):
-                self._w._open_url_in_browser(release["html_url"])         # only http(s) addresses reach the system
+                self._w._open_url_in_browser(release["html_url"])  # only http(s) addresses reach the system
         elif install_btn is not None and clicked is install_btn:
             self._run_app_update(release["asset_url"], release.get("expected_sha256"))
 
     def _restore_previous_version(self) -> None:
         from core.utils import get_app_install_dir, list_app_backups, restore_app_backup
+
         app_dir = get_app_install_dir()
         backups = list_app_backups(app_dir)
         if not backups:
-            QMessageBox.information(self._w, tr("Previous version", "MainWindow"),
-                                    tr("No earlier version is saved. A copy is kept each time the app updates itself.", "MainWindow"))
+            QMessageBox.information(
+                self._w,
+                tr("Previous version", "MainWindow"),
+                tr("No earlier version is saved. A copy is kept each time the app updates itself.", "MainWindow"),
+            )
             return
         newest = backups[0]
         reply = QMessageBox.question(
-            self._w, tr("Previous version", "MainWindow"),
-            tr("Go back to the version from before the update of {when}?\n\n"
-               "Your downloads and settings are not touched. The files being replaced are saved first, so you can "
-               "switch forward again the same way. The app must be restarted afterwards.", "MainWindow").format(when=newest["when"]),
+            self._w,
+            tr("Previous version", "MainWindow"),
+            tr(
+                "Go back to the version from before the update of {when}?\n\n"
+                "Your downloads and settings are not touched. The files being replaced are saved first, so you can "
+                "switch forward again the same way. The app must be restarted afterwards.",
+                "MainWindow",
+            ).format(when=newest["when"]),
         )
         if reply != QMessageBox.Yes:
             return
         ok, message = restore_app_backup(app_dir, newest["name"])
-        (QMessageBox.information if ok else QMessageBox.critical)(self._w, tr("Previous version", "MainWindow"), message)
+        (QMessageBox.information if ok else QMessageBox.critical)(
+            self._w, tr("Previous version", "MainWindow"), message
+        )
 
     def _run_app_update(self, asset_url: str, expected_sha256: str | None = None) -> None:
         from core.utils import download_and_apply_app_update, get_app_install_dir
+
         if expected_sha256:
             verification_note = tr(
                 "Its checksum will be verified against the one the release published before anything is installed.",
@@ -684,12 +737,14 @@ class UpdateController:
                 "MainWindow",
             )
         reply = QMessageBox.question(
-            self._w, tr("Install Update", "MainWindow"),
+            self._w,
+            tr("Install Update", "MainWindow"),
             tr(
                 "This will download the update and overwrite the app's files "
                 "(a backup of what's replaced is kept in a 'backups' folder next "
                 "to the app). {note}\n\n"
-                "The app will need to be restarted afterward.\n\nContinue?", "MainWindow",
+                "The app will need to be restarted afterward.\n\nContinue?",
+                "MainWindow",
             ).format(note=verification_note),
         )
         if reply != QMessageBox.Yes:
@@ -699,18 +754,24 @@ class UpdateController:
         # into _MEIPASS on a one-file build would vanish with the
         # temp extraction directory before the user reopened the app.
         app_dir = get_app_install_dir()
-        proxy = self._w.options_panel.proxy()           # read on the GUI thread; the worker must not touch widgets
+        proxy = self._w.options_panel.proxy()  # read on the GUI thread; the worker must not touch widgets
 
         def worker():
             return download_and_apply_app_update(
-                asset_url, app_dir, expected_sha256,
+                asset_url,
+                app_dir,
+                expected_sha256,
                 proxy=proxy,
             )
 
         def on_done(result):
             ok, msg = result
             if ok:
-                QMessageBox.information(self._w, tr("Update Installed", "MainWindow"), tr("{msg}\n\nPlease restart {app}.", "MainWindow").format(msg=msg, app=APP_NAME))
+                QMessageBox.information(
+                    self._w,
+                    tr("Update Installed", "MainWindow"),
+                    tr("{msg}\n\nPlease restart {app}.", "MainWindow").format(msg=msg, app=APP_NAME),
+                )
             else:
                 QMessageBox.critical(self._w, tr("Update Failed", "MainWindow"), msg)
 

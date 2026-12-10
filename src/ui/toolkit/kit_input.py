@@ -1,4 +1,5 @@
 """Kit pieces with no theme dependency: flow layout, URL drop box, nav delegate (split from kit.py)."""
+
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -85,10 +86,7 @@ class NavItemDelegate(QStyledItemDelegate):
         if not count:
             return
 
-        text = (
-            f"{self.BADGE_MAX_DISPLAY}+"
-            if count > self.BADGE_MAX_DISPLAY else str(count)
-        )
+        text = f"{self.BADGE_MAX_DISPLAY}+" if count > self.BADGE_MAX_DISPLAY else str(count)
 
         # Derived from the item's own font so a user with a scaled system
         # font gets a proportional badge, not one clipped inside a
@@ -157,9 +155,7 @@ def _extract_urls_from_mime(mime) -> list[str]:
         urls.extend(extracted)
         if not extracted:
             urls.extend(
-                validate_url(line.strip())[1]
-                for line in mime.text().splitlines()
-                if validate_url(line.strip())[0]
+                validate_url(line.strip())[1] for line in mime.text().splitlines() if validate_url(line.strip())[0]
             )
 
     # M19: normalize and validate each candidate, then keep the
@@ -169,6 +165,7 @@ def _extract_urls_from_mime(mime) -> list[str]:
     # typed into the box, so a URL pasted via drag-and-drop ends up
     # in the same shape as one typed by hand.
     from urllib.parse import urlparse as _urlparse
+
     unique = []
     seen = set()
     for url in urls:
@@ -291,7 +288,7 @@ class FlowLayout(QLayout):
             if item.widget() is not None and item.widget().isHidden():
                 continue
             hint = item.sizeHint()
-            if item.hasHeightForWidth():          # word-wrapped text needs more height at this width
+            if item.hasHeightForWidth():  # word-wrapped text needs more height at this width
                 hint.setHeight(max(hint.height(), item.heightForWidth(hint.width())))
             if x + hint.width() > area.right() + 1 and row_height > 0:
                 x = area.x()

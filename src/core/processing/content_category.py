@@ -10,13 +10,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-
-
-
-
-
-
-
 # Keyword sets used by detect_content_category() when the extractor
 # doesn't report an explicit category. Deliberately small and
 # lowercase - a false positive just routes a download to "Other"
@@ -65,24 +58,41 @@ _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGN
 # featuring credits ("feat. Drake", "feat Drake"), and the "episode"
 # keyword still covers spelled-out episode titles.
 _MUSIC_KEYWORDS = (
-    "official audio", "official video", "music video", "lyric video",
-    "lyrics video", "feat", "remix", "remastered",
-    "album", "soundtrack", "ost",
+    "official audio",
+    "official video",
+    "music video",
+    "lyric video",
+    "lyrics video",
+    "feat",
+    "remix",
+    "remastered",
+    "album",
+    "soundtrack",
+    "ost",
 )
-
 
 
 _PODCAST_KEYWORDS = (
-    "episode", "podcast", "interview", "talk show", "conversation",
+    "episode",
+    "podcast",
+    "interview",
+    "talk show",
+    "conversation",
 )
-
 
 
 _TUTORIAL_KEYWORDS = (
-    "how to", "tutorial", "guide", "walkthrough", "step by step",
-    "masterclass", "course", "lesson", "learn", "explainer",
+    "how to",
+    "tutorial",
+    "guide",
+    "walkthrough",
+    "step by step",
+    "masterclass",
+    "course",
+    "lesson",
+    "learn",
+    "explainer",
 )
-
 
 
 # Contextual patterns for words that are too ambiguous to match on
@@ -122,14 +132,10 @@ _CONTEXTUAL_MUSIC_PATTERNS = (
 )
 
 
-
 # Podcast episode-number pattern. Requires a digit after the "ep" or
 # "ep." so it matches "Ep. 42", "ep 12", "EP 5" but not "New EP",
 # "Debut EP", "step. by step" (which wouldn't match anyway).
-_CONTEXTUAL_PODCAST_PATTERNS = (
-    re.compile(r"\b[Ee][Pp]\.?\s*\d"),
-)
-
+_CONTEXTUAL_PODCAST_PATTERNS = (re.compile(r"\b[Ee][Pp]\.?\s*\d"),)
 
 
 def _contextual_match(raw_title: str, patterns: tuple) -> bool:
@@ -141,7 +147,6 @@ def _contextual_match(raw_title: str, patterns: tuple) -> bool:
         if pattern.search(raw_title):
             return True
     return False
-
 
 
 def detect_content_category(info: dict | None) -> str:
@@ -168,9 +173,7 @@ def detect_content_category(info: dict | None) -> str:
     if not info:
         return "other"
     # Extractor-reported category wins outright.
-    raw_category = (
-        info.get("categories") or info.get("category") or ""
-    )
+    raw_category = info.get("categories") or info.get("category") or ""
     if isinstance(raw_category, list):
         category_text = " ".join(str(c) for c in raw_category).lower()
     else:
@@ -190,13 +193,11 @@ def detect_content_category(info: dict | None) -> str:
     raw_title = str(info.get("title") or "")
     title = raw_title.lower()
     if title:
-        if (_keyword_match(title, _MUSIC_KEYWORDS)
-                or _contextual_match(raw_title, _CONTEXTUAL_MUSIC_PATTERNS)):
+        if _keyword_match(title, _MUSIC_KEYWORDS) or _contextual_match(raw_title, _CONTEXTUAL_MUSIC_PATTERNS):
             return "music"
         if _keyword_match(title, _TUTORIAL_KEYWORDS):
             return "tutorial"
-        if (_keyword_match(title, _PODCAST_KEYWORDS)
-                or _contextual_match(raw_title, _CONTEXTUAL_PODCAST_PATTERNS)):
+        if _keyword_match(title, _PODCAST_KEYWORDS) or _contextual_match(raw_title, _CONTEXTUAL_PODCAST_PATTERNS):
             return "podcast"
 
     # C2: a bare long duration is NOT a podcast signal. A 2-hour
@@ -216,18 +217,20 @@ def detect_content_category(info: dict | None) -> str:
         # Cheap concatenation of the three fields a podcast would
         # plausibly name itself in. Description is capped so a huge
         # metadata blob doesn't dominate the match cost.
-        combined = " ".join([
-            str(info.get("uploader") or ""),
-            str(info.get("channel") or ""),
-            str(info.get("description") or "")[:200],
-        ]).lower()
+        combined = " ".join(
+            [
+                str(info.get("uploader") or ""),
+                str(info.get("channel") or ""),
+                str(info.get("description") or "")[:200],
+            ]
+        ).lower()
         if combined and _keyword_match(
-            combined, ("podcast", "episode", "radio show", "talk show"),
+            combined,
+            ("podcast", "episode", "radio show", "talk show"),
         ):
             return "podcast"
 
     return "other"
-
 
 
 def _keyword_match(text: str, keywords: tuple) -> bool:

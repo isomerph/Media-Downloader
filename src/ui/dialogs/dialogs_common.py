@@ -10,20 +10,24 @@ from PySide6.QtWidgets import (
 def _guarded(dialog, fn):
     """Wrap a worker callback so it does nothing once the dialog has been closed and freed
     (deleteLater runs when a dialog finishes, but a background task can still be running)."""
+
     def run(*args):
         try:
             from shiboken6 import isValid
+
             if not isValid(dialog):
                 return None
         except ImportError:
             pass
         return fn(*args)
+
     return run
 
 
 def _number_sort_key(text: str) -> float:
     """Sort key for labels like "1080p", "1080.0p" or "60": the number in them, 0 when there is none."""
     import re
+
     match = re.search(r"\d+(?:\.\d+)?", str(text))
     return float(match.group()) if match else 0.0
 
@@ -87,13 +91,9 @@ _REPAIR_HINTS = {
         "runtime to resolve media URLs. Download from "
         "https://deno.land/ and place `deno.exe` in `bin\\`."
     ),
-    "Deno test": (
-        "Optional. Download from https://deno.land/ and place "
-        "`deno.exe` in `bin\\`."
-    ),
+    "Deno test": ("Optional. Download from https://deno.land/ and place `deno.exe` in `bin\\`."),
     "Download folder": (
-        "Choose a folder you have write access to via Settings \u2192 "
-        "Downloads \u2192 Default destination."
+        "Choose a folder you have write access to via Settings \u2192 Downloads \u2192 Default destination."
     ),
     "Internet test": (
         "Check your network connection, VPN, or proxy. If you're "
@@ -105,8 +105,7 @@ _REPAIR_HINTS = {
         "network is interfering."
     ),
     "Website reachability test": (
-        "The test website is unreachable. Check whether the site is "
-        "up, or use a different URL in the test field above."
+        "The test website is unreachable. Check whether the site is up, or use a different URL in the test field above."
     ),
     "Proxy test": (
         "The proxy didn't respond. Verify the proxy URL in Advanced "

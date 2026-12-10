@@ -2,7 +2,6 @@
 
 Split out of lists.py; everything here is still importable from lists."""
 
-
 from PySide6.QtCore import QPropertyAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -115,11 +114,21 @@ class LinkCard(QFrame):
         self.meta_label.setWordWrap(True)
         text_column.addWidget(self.meta_label)
 
+        chips = QHBoxLayout()
+        chips.setContentsMargins(0, 0, 0, 0)
+        chips.setSpacing(6)
+        self.type_label = QLabel("")  # what the link is: Video, Playlist or File
+        self.type_label.setTextFormat(Qt.PlainText)
+        self.type_label.setProperty("role", "chip")
+        self.type_label.setVisible(False)
+        chips.addWidget(self.type_label)
         self.format_label = QLabel("")
         self.format_label.setTextFormat(Qt.PlainText)
         self.format_label.setProperty("role", "chip")
         self.format_label.setVisible(False)
-        text_column.addWidget(self.format_label, 0, Qt.AlignLeft)
+        chips.addWidget(self.format_label)
+        chips.addStretch(1)
+        text_column.addLayout(chips)
 
         # C3 (from PART 2): warning chip row. Always constructed, so
         # set_result(..., warnings=...) can just set text + visibility;
@@ -137,25 +146,19 @@ class LinkCard(QFrame):
         self.fix_btn = QPushButton("")
         self.fix_btn.setVisible(False)
         self._fix_action = ""
-        self.fix_btn.clicked.connect(
-            lambda: self.fix_requested.emit(self.url, self._fix_action)
-        )
+        self.fix_btn.clicked.connect(lambda: self.fix_requested.emit(self.url, self._fix_action))
         layout.addWidget(self.fix_btn, 0, Qt.AlignVCenter)
 
         self.more_info_btn = QPushButton(tr("More info", "LinkCard"))
         self.more_info_btn.setProperty("variant", "text")
         self.more_info_btn.setVisible(False)
-        self.more_info_btn.clicked.connect(
-            lambda: self.more_info_requested.emit(self.url)
-        )
+        self.more_info_btn.clicked.connect(lambda: self.more_info_requested.emit(self.url))
         layout.addWidget(self.more_info_btn, 0, Qt.AlignVCenter)
 
         self.change_btn = QPushButton(tr("Change format", "LinkCard"))
         self.change_btn.setProperty("variant", "text")
         self.change_btn.setVisible(False)
-        self.change_btn.clicked.connect(
-            lambda: self.change_format_requested.emit(self.url)
-        )
+        self.change_btn.clicked.connect(lambda: self.change_format_requested.emit(self.url))
         layout.addWidget(self.change_btn, 0, Qt.AlignVCenter)
 
     # ------------------------------------------------------------------
@@ -178,6 +181,7 @@ class LinkCard(QFrame):
         if motion.reduced() or getattr(self, "_pulse", None) is not None:
             return
         from PySide6.QtWidgets import QGraphicsOpacityEffect
+
         effect = QGraphicsOpacityEffect(self.title_label)
         self.title_label.setGraphicsEffect(effect)
         pulse = QPropertyAnimation(effect, b"opacity", self)
@@ -202,6 +206,7 @@ class LinkCard(QFrame):
         self.title_label.setText(tr("Checking link...", "LinkCard"))
         self.meta_label.setText(self.url)
         self.format_label.setVisible(False)
+        self.type_label.setVisible(False)
         self.clear_warnings()
         self.change_btn.setVisible(False)
         self.more_info_btn.setVisible(False)
@@ -236,8 +241,7 @@ class LinkCard(QFrame):
         self.warning_label.setVisible(False)
         self.warning_label.setText("")
 
-    def set_result(self, result: dict | None, format_summary: str = "",
-                   warnings: list | None = None) -> None:
+    def set_result(self, result: dict | None, format_summary: str = "", warnings: list | None = None) -> None:
         """Populates the card from a check_link_status() result.
 
         `warnings` (PART 2): a list of short warning strings rendered as
@@ -263,6 +267,7 @@ class LinkCard(QFrame):
             fixes = fix_actions_for(info.get("category"))
             self._set_fix(fixes[0] if fixes else None)
             self.format_label.setVisible(False)
+            self.type_label.setVisible(False)
             self.clear_warnings()
             self.change_btn.setVisible(False)
             self.more_info_btn.setVisible(False)
@@ -296,14 +301,10 @@ class LinkCard(QFrame):
         if not result.get("is_playlist"):
             view_count = info.get("view_count")
             if view_count is not None:
-                parts.append(
-                    tr("{count} views", "LinkCard").format(count=format_count(view_count))
-                )
+                parts.append(tr("{count} views", "LinkCard").format(count=format_count(view_count)))
             like_count = result.get("like_count")
             if like_count is not None:
-                parts.append(
-                    tr("{count} likes", "LinkCard").format(count=format_count(like_count))
-                )
+                parts.append(tr("{count} likes", "LinkCard").format(count=format_count(like_count)))
             upload_date = result.get("upload_date")
             if upload_date:
                 formatted_date = format_upload_date(upload_date)
@@ -313,6 +314,14 @@ class LinkCard(QFrame):
 
         self.format_label.setText(format_summary or "")
         self.format_label.setVisible(bool(format_summary))
+        if result.get("is_playlist"):
+            kind = tr("Playlist", "LinkCard")
+        elif result.get("direct"):
+            kind = tr("File", "LinkCard")
+        else:
+            kind = tr("Video", "LinkCard")
+        self.type_label.setText(kind)
+        self.type_label.setVisible(True)
         # A plain file has no format to change: show its type icon, not a thumbnail.
         is_file = bool(result.get("direct"))
         self.change_btn.setVisible(not is_file)
@@ -369,7 +378,10 @@ class LinkCard(QFrame):
             source.setDevicePixelRatio(1.0)
 
         scaled = source.scaled(
-            physical_w, physical_h, Qt.KeepAspectRatio, Qt.SmoothTransformation,
+            physical_w,
+            physical_h,
+            Qt.KeepAspectRatio,
+            Qt.SmoothTransformation,
         )
         # Tag the scaled pixmap with the display DPR, so that on the
         # canvas below drawPixmap draws it at physical_w x physical_h
@@ -422,8 +434,7 @@ class LinkCard(QFrame):
         # Only treat a release as a click if it lands inside the card
         # rect - matches ui_kit.Card's behavior so a drag-away doesn't
         # spuriously select.
-        if (event.button() == Qt.LeftButton
-                and self.rect().contains(event.position().toPoint())):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.clicked.emit(self.url)
         super().mouseReleaseEvent(event)
 

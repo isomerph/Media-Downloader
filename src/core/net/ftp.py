@@ -4,6 +4,7 @@ One control connection per file, passive mode, resume from the ``.part`` file wi
 progress, speed limit, cancel and checksum behaviour as the HTTP engine. FTPS is explicit TLS (``ftps://``,
 port 21, ``AUTH TLS``). SFTP is not supported (it needs an SSH library).
 """
+
 from __future__ import annotations
 
 import ftplib
@@ -23,8 +24,9 @@ from core.downloads.services import (
     DownloadError,
     Result,
     _RateLimiter,
+    claim_free_file,
+    release_free_file,
     safe_filename,
-    unique_path,
 )
 
 FTP_SCHEMES = ("ftp", "ftps")
@@ -41,6 +43,7 @@ def is_ftp_url(url: str) -> bool:
 def split_ftp_url(url: str) -> dict:
     """host, port, path, file name and the login for an ftp(s) address."""
     from core.net.logins import login_for, strip_url_credentials
+
     try:
         parts = urlsplit(url.strip())
         port = parts.port
@@ -50,23 +53,44 @@ def split_ftp_url(url: str) -> dict:
         raise DownloadError("Not an FTP address")
     path = unquote(parts.path or "")
     if any(ord(c) < 32 or ord(c) == 127 for c in path):
-        raise DownloadError("This FTP address contains control characters")        # %0d%0a would end the command
+        raise DownloadError("This FTP address contains control characters")  # %0d%0a would end the command
     name = path.rsplit("/", 1)[-1]
     if not name:
         raise DownloadError("This FTP address is a folder, not a file")
     login = login_for(url)
     user, password = login if login else ("anonymous", "anonymous@")
-    return {"tls": parts.scheme.lower() == "ftps", "host": parts.hostname, "port": port or 21,
-            "path": path, "name": safe_filename(name), "user": user, "password": password,
-            "clean": strip_url_credentials(url)}
+    return {
+        "tls": parts.scheme.lower() == "ftps",
+        "host": parts.hostname,
+        "port": port or 21,
+        "path": path,
+        "name": safe_filename(name),
+        "user": user,
+        "password": password,
+        "clean": strip_url_credentials(url),
+    }
 
 
 class FtpDownloader:
-    def __init__(self, url: str, folder, filename: str | None = None, timeout: float = 20.0, retries: int = 5,
-                 speed_limit: int = 0, progress: Callable[[dict], None] | None = None, cancel=None,
-                 expected_sha256: str = "", backoff: float = 1.0, policy: Any = None, overwrite: bool = False,
-                 expected_hash: str = "", **_ignored):
+    def __init__(
+        self,
+        url: str,
+        folder,
+        filename: str | None = None,
+        timeout: float = 20.0,
+        retries: int = 5,
+        speed_limit: int = 0,
+        progress: Callable[[dict], None] | None = None,
+        cancel=None,
+        expected_sha256: str = "",
+        backoff: float = 1.0,
+        policy: Any = None,
+        overwrite: bool = False,
+        expected_hash: str = "",
+        **_ignored,
+    ):
         import threading
+
         self.info = split_ftp_url(url)
         if policy is not None and getattr(policy, "proxy", None):
             raise DownloadError("FTP cannot use the proxy setting. Turn the proxy off for this download.")
@@ -76,7 +100,7 @@ class FtpDownloader:
         self.limiter = _RateLimiter(speed_limit)
         self.progress, self.cancel = progress, cancel or threading.Event()
         self.expected_sha256 = (expected_sha256 or "").lower().strip()
-        self.expected_hash = (expected_hash or "").lower().strip()      # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
+        self.expected_hash = (expected_hash or "").lower().strip()  # "sha1:<hex>", "sha512:<hex>" or "md5:<hex>"
         self.overwrite = overwrite
         self._restarted = False
         self._downloaded = 0
@@ -99,8 +123,10 @@ class FtpDownloader:
             ftp.voidcmd("TYPE I")
         except ssl.SSLCertVerificationError as exc:
             self._close(ftp)
-            raise DownloadError(f"The server's security certificate could not be verified, so nothing was sent: "
-                                f"{exc.verify_message or exc}") from exc
+            raise DownloadError(
+                f"The server's security certificate could not be verified, so nothing was sent: "
+                f"{exc.verify_message or exc}"
+            ) from exc
         except ftplib.error_perm as exc:
             self._close(ftp)
             raise DownloadError(f"The FTP server refused the login: {exc}") from exc
@@ -128,8 +154,16 @@ class FtpDownloader:
         speed = (self._downloaded - b0) / (now - t0) if now > t0 else 0.0
         eta = int((total - self._downloaded) / speed) if total and speed > 1 else None
         try:
-            self.progress({"state": state, "downloaded": self._downloaded, "total": total, "speed": speed,
-                           "eta": eta, "connections": 1})
+            self.progress(
+                {
+                    "state": state,
+                    "downloaded": self._downloaded,
+                    "total": total,
+                    "speed": speed,
+                    "eta": eta,
+                    "connections": 1,
+                }
+            )
         except Exception:  # noqa: BLE001
             pass
 
@@ -170,9 +204,9 @@ class FtpDownloader:
                 self._restarted = False
                 self._transfer(ftp, part, have, total, started)
                 if self._restarted:
-                    resumed = False                      # the server would not resume; everything came again
+                    resumed = False  # the server would not resume; everything came again
                 if total is not None and part.stat().st_size < total:
-                    raise EOFError("The server ended the transfer early")      # retried: the part file is resumed
+                    raise EOFError("The server ended the transfer early")  # retried: the part file is resumed
                 break
             except Cancelled:
                 raise
@@ -201,13 +235,20 @@ class FtpDownloader:
                 if extra is not None:
                     extra.update(block)
         hexdigest = digest.hexdigest()
-        if ((self.expected_sha256 and hexdigest != self.expected_sha256)
-                or (extra is not None and extra.hexdigest() != wanted)):
+        if (self.expected_sha256 and hexdigest != self.expected_sha256) or (
+            extra is not None and extra.hexdigest() != wanted
+        ):
             part.unlink(missing_ok=True)
             raise DownloadError("Checksum mismatch: the file is damaged or was changed")
+        claimed = None
         if final.exists() and not self.overwrite:
-            final = unique_path(final)                   # a file of this name appeared while we were downloading
-        os.replace(part, final)
+            final = claimed = claim_free_file(final)  # a file of this name appeared while we were downloading
+        try:
+            os.replace(part, final)
+        except OSError:
+            if claimed is not None:
+                release_free_file(claimed)
+            raise
         self._report("done", started, total or size)
         return Result(final, size, hexdigest, resumed, 1)
 
@@ -221,25 +262,28 @@ class FtpDownloader:
     def _transfer(self, ftp: ftplib.FTP, part: Path, have: int, total: int | None, started: float) -> None:
         last = 0.0
         with open(part, "ab" if have else "wb") as out:
+
             def on_block(block: bytes) -> None:
                 nonlocal last
                 if self.cancel.is_set():
                     raise Cancelled("Download cancelled")
                 try:
                     out.write(block)
-                except OSError as exc:                   # not a network problem: retrying cannot help
-                    raise DownloadError(f"Could not write the file ({exc.strerror or exc}). Check the free space "
-                                        f"and the folder.") from exc
+                except OSError as exc:  # not a network problem: retrying cannot help
+                    raise DownloadError(
+                        f"Could not write the file ({exc.strerror or exc}). Check the free space and the folder."
+                    ) from exc
                 self._downloaded += len(block)
                 self.limiter.wait(len(block), self.cancel)
                 now = time.monotonic()
                 if now - last >= 0.25:
                     last = now
                     self._report("downloading", started, total)
+
             try:
                 ftp.retrbinary(f"RETR {self.info['path']}", on_block, blocksize=BLOCK, rest=have or None)
             except ftplib.error_perm as exc:
-                if str(exc).startswith(("500", "501", "502", "504")) and have:     # REST refused: start over
+                if str(exc).startswith(("500", "501", "502", "504")) and have:  # REST refused: start over
                     out.truncate(0)
                     out.seek(0)
                     self._downloaded = 0

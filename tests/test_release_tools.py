@@ -1,4 +1,5 @@
 """The release helpers: tag/version check, release notes from Changelog.md, checksums."""
+
 import hashlib
 import importlib.util
 import tempfile
@@ -44,7 +45,7 @@ class VersionCheck(unittest.TestCase):
         base = self._base("0.2.0")
         self.assertEqual(tools.check_version("v0.2.0", base), "")
         self.assertNotEqual(tools.check_version("v0.3.0", base), "")
-        self.assertNotEqual(tools.check_version("0.2.0", base), "")        # no leading v
+        self.assertNotEqual(tools.check_version("0.2.0", base), "")  # no leading v
         self.assertNotEqual(tools.check_version("v1", base), "")
 
     def test_real_source_has_a_version(self):
@@ -87,9 +88,14 @@ class Checksums(unittest.TestCase):
             (Path(tmp) / "c.tar.gz").write_bytes(b"three")
             (Path(tmp) / "notes.txt").write_bytes(b"skip")
             rows = tools.checksums(Path(tmp)).splitlines()
-            self.assertEqual(rows, [f"{hashlib.sha256(b'one').hexdigest()}  a.zip",
-                                    f"{hashlib.sha256(b'two').hexdigest()}  b.zip",
-                                    f"{hashlib.sha256(b'three').hexdigest()}  c.tar.gz"])
+            self.assertEqual(
+                rows,
+                [
+                    f"{hashlib.sha256(b'one').hexdigest()}  a.zip",
+                    f"{hashlib.sha256(b'two').hexdigest()}  b.zip",
+                    f"{hashlib.sha256(b'three').hexdigest()}  c.tar.gz",
+                ],
+            )
             self.assertEqual(tools.checksums(Path(tmp) / "none"), "")
 
 

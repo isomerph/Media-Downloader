@@ -76,6 +76,20 @@ jobs:
           }
         shell: pwsh
 
+      # Builds the main window offscreen and checks resources, packages and tools. New and not yet seen on a real
+      # runner, so it only reports for now; remove continue-on-error once it has passed on a few builds.
+      - name: Self test of the packaged program (informational)
+        continue-on-error: true
+        run: |
+          $exe = (Resolve-Path "packaging/dist/MediaDownloaderUltra/mdu-cli.exe").Path
+          $out = New-TemporaryFile; $err = New-TemporaryFile
+          $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -PassThru -NoNewWindow `
+               -RedirectStandardOutput $out -RedirectStandardError $err -RedirectStandardInput (New-TemporaryFile)
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "::error::--self-test did not finish in 180 s"; Get-Content $out, $err; exit 1 }
+          Get-Content $out, $err
+          exit $p.ExitCode
+        shell: pwsh
+
       # Signing runs only when the repository has a certificate stored as secrets (CODE_SIGN_PFX_BASE64 is the
       # .pfx file in base64, CODE_SIGN_PASSWORD its password). Without them the build is simply unsigned.
       - name: Sign the executables (only when a certificate is configured)

@@ -111,9 +111,9 @@ class LocalApiTests(unittest.TestCase):
                 # recv_into, not recv: asking for bytes and getting none back crashes CPython 3.13 with -X dev on
                 # Windows and macOS ("Fatal Python error: Aborted"); the server closing is exactly that case.
                 got = sock.recv_into(bytearray(100))
-                data = b"" if got == 0 else b"x"   # 0 bytes: the server gave up and closed, well before our timeout
+                data = b"" if got == 0 else b"x"  # 0 bytes: the server gave up and closed, well before our timeout
             except ConnectionError:
-                data = b""                         # Windows may report the close as a reset instead
+                data = b""  # Windows may report the close as a reset instead
             self.assertEqual(data, b"")
             self.assertLess(time.monotonic() - started, 4)
 
@@ -141,6 +141,7 @@ class CoreFixTests(unittest.TestCase):
 
             class R:
                 returncode, stdout, stderr = 0, "", ""
+
             return R()
 
         command = '"C:\\Program Files\\Tool\\t.exe" {file} --out C:\\temp\\x'
@@ -170,7 +171,7 @@ class CoreFixTests(unittest.TestCase):
         release.set()
         time.sleep(0.2)
         timer.stop()
-        self.assertEqual(len(set(runs)), 2)          # the old thread ended; exactly one new thread ran
+        self.assertEqual(len(set(runs)), 2)  # the old thread ended; exactly one new thread ran
 
     def test_bug29_stale_temp_file_does_not_keep_loose_permissions(self):
         if os.name == "nt":
@@ -185,8 +186,13 @@ class CoreFixTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o077, 0)
 
     def test_bug30_export_scrub_reaches_nested_secrets(self):
-        out = base.scrub_settings_for_export({"keep": 1, "sites": {"a": {"proxy": "http://u:p@h", "speed": 5}},
-                                              "list": [{"webhook_url": "https://x/token", "n": 2}]})
+        out = base.scrub_settings_for_export(
+            {
+                "keep": 1,
+                "sites": {"a": {"proxy": "http://u:p@h", "speed": 5}},
+                "list": [{"webhook_url": "https://x/token", "n": 2}],
+            }
+        )
         self.assertEqual(out, {"keep": 1, "sites": {"a": {"speed": 5}}, "list": [{"n": 2}]})
 
     def test_l2_settings_saved_with_a_bom_are_still_read(self):
@@ -200,16 +206,19 @@ class CoreFixTests(unittest.TestCase):
 
 class ServiceFixTests(unittest.TestCase):
     def test_bug12_history_rows_with_a_missing_duration_do_not_break_the_stats(self):
-        result = services.kpis([{"success": True, "duration": None, "size": "12"},
-                                {"success": True, "duration": 2, "size": 8}])
+        result = services.kpis(
+            [{"success": True, "duration": None, "size": "12"}, {"success": True, "duration": 2, "size": 8}]
+        )
         self.assertEqual(result["total"], 2)
 
     def test_bug13_same_file_with_different_spelling_is_counted_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "a.bin"
             path.write_bytes(b"x" * 10)
-            rows = [{"status": "Completed", "file_path": str(path), "website": "s"},
-                    {"status": "Completed", "file_path": str(Path(tmp) / "." / "a.bin"), "website": "s"}]
+            rows = [
+                {"status": "Completed", "file_path": str(path), "website": "s"},
+                {"status": "Completed", "file_path": str(Path(tmp) / "." / "a.bin"), "website": "s"},
+            ]
             self.assertEqual(services.storage_breakdown(rows)["total_bytes"], 10)
 
     def test_bug14_unknown_length_matches_nothing(self):
@@ -246,6 +255,7 @@ class ServiceFixTests(unittest.TestCase):
 
             def aria2c_requested(self):
                 return True
+
         self.assertTrue(Panel().aria2c_requested())
         self.assertIn("aria2c_requested", services.build_base_options.__code__.co_names)
 
@@ -260,6 +270,7 @@ class ArchiveFixTests(unittest.TestCase):
 
     def test_bug20_zip_count_is_the_files_on_disk(self):
         import zipfile
+
         with tempfile.TemporaryDirectory() as tmp:
             zpath = Path(tmp) / "a.zip"
             with zipfile.ZipFile(zpath, "w") as zf:
@@ -273,14 +284,17 @@ class ArchiveFixTests(unittest.TestCase):
 class DialogFixTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        __import__("_testkit")                      # offscreen Qt and import paths
+        __import__("_testkit")  # offscreen Qt and import paths
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
         from ui.dialogs import dialogs
+
         cls.dialogs = dialogs
 
     def _drop(self, dialog):
         from PySide6.QtCore import QCoreApplication, QEvent
+
         dialog.close()
         dialog.finished.emit(0)
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -317,10 +331,10 @@ class DialogFixTests(unittest.TestCase):
         seen = []
         with patch("ui.dialogs.dialogs_urls.run_in_background", lambda fn, *a, **k: seen.append(k)):
             dialog = self.dialogs.URLPreviewDialog(["http://example.invalid/a"])
-        self.assertIn("on_error", seen[-1])               # item 13
+        self.assertIn("on_error", seen[-1])  # item 13
         self._drop(dialog)
         row = {"original": "a", "normalized": "a", "redirected": "a", "url_type": "x"}
-        seen[-1]["on_done"]([row])                        # used to raise: C++ object already deleted
+        seen[-1]["on_done"]([row])  # used to raise: C++ object already deleted
         seen[-1]["on_error"]("late")
 
     def test_items_5_7_range_follows_the_new_tab(self):
@@ -339,10 +353,10 @@ class DialogFixTests(unittest.TestCase):
         self.assertFalse(base.is_hhmm(None))
 
 
-
 class SecondRoundTests(unittest.TestCase):
     def test_g1_query_keys_that_only_start_like_tracking_ones_are_kept(self):
         from core.downloads.guards import normalize_url
+
         self.assertNotEqual(normalize_url("http://x/y?size=1"), normalize_url("http://x/y?size=2"))
         self.assertNotEqual(normalize_url("http://x/y?sid=1"), normalize_url("http://x/y?sid=2"))
         self.assertEqual(normalize_url("http://x/y?utm_source=a&id=1"), normalize_url("http://x/y?id=1"))
@@ -351,10 +365,11 @@ class SecondRoundTests(unittest.TestCase):
         from core.base import SynchronousScheduler
         from core.downloads.guards import normalize_url
         from core.downloads.queue_manager import QueueManager
+
         self.assertEqual(normalize_url("http://h:99999/x"), "http://h:99999/x")
         manager = QueueManager(scheduler=SynchronousScheduler())
         manager.duplicate_policy = "skip"
-        self.assertTrue(manager.enqueue("http://h:99999/x", {}, title="t"))
+        self.assertTrue(manager.enqueue("http://h:99999/x", {}, title="t", auto_start=False))
         self.assertEqual(utils.direct_filename("http://[::1/x"), "download")
         self.assertEqual(utils.classify_url("http://[::1/x"), utils.MEDIA)
 
@@ -362,14 +377,20 @@ class SecondRoundTests(unittest.TestCase):
         import base64
 
         from core.downloads.guards import normalize_url
+
         raw = bytes(range(20))
-        self.assertEqual(normalize_url("magnet:?xt=urn:btih:" + raw.hex()),
-                         normalize_url("magnet:?xt=urn:btih:" + base64.b32encode(raw).decode()))
+        self.assertEqual(
+            normalize_url("magnet:?xt=urn:btih:" + raw.hex()),
+            normalize_url("magnet:?xt=urn:btih:" + base64.b32encode(raw).decode()),
+        )
 
     def test_m1_utf16_metalink_cannot_smuggle_an_entity_past_the_check(self):
         from core.net import metalink
-        xml = ('<?xml version="1.0"?><!DOCTYPE metalink [<!ENTITY a "AAAA">]>'
-               '<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="&a;.bin"><url>http://x/a</url></file></metalink>')
+
+        xml = (
+            '<?xml version="1.0"?><!DOCTYPE metalink [<!ENTITY a "AAAA">]>'
+            '<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="&a;.bin"><url>http://x/a</url></file></metalink>'
+        )
         for data in (xml.encode("utf-8"), xml.encode("utf-16")):
             with self.assertRaises(metalink.MetalinkError):
                 metalink.parse_metalink(data)
@@ -413,13 +434,22 @@ class SecondRoundTests(unittest.TestCase):
             (folder / "movie (1).mp4.part").write_bytes(b"x")
             (folder / "stranger.zip.part").write_bytes(b"x")
             fake = Fake()
-            fake.queue_items = {"1": {"status": "Downloading", "url": "http://h/movie.mp4", "title": "movie.mp4",
-                                      "folder": str(folder), "file_path": None, "options": {"_job_kind": "direct"}}}
+            fake.queue_items = {
+                "1": {
+                    "status": "Downloading",
+                    "url": "http://h/movie.mp4",
+                    "title": "movie.mp4",
+                    "folder": str(folder),
+                    "file_path": None,
+                    "options": {"_job_kind": "direct"},
+                }
+            }
             names = [p.name for p in PartialFiles(fake).find_orphaned_partials(str(folder))]
             self.assertEqual(names, ["stranger.zip.part"])
 
     def test_lg1_saved_logins_file_is_owner_only_from_the_start(self):
         from core.net import logins
+
         if os.name == "nt":
             self.skipTest("permission bits are not meaningful on Windows")
         with tempfile.TemporaryDirectory() as tmp:
@@ -433,10 +463,12 @@ class SecondRoundTests(unittest.TestCase):
 
     def test_t6_a_lone_ipv6_address_is_a_block_list_entry(self):
         from core.downloads.torrent import parse_ip_filter
+
         self.assertEqual(parse_ip_filter("::1\n10.0.0.1"), [("::1", "::1"), ("10.0.0.1", "10.0.0.1")])
 
     def test_s1_more_launchers_count_as_risky(self):
         from core.processing.scanner import should_scan
+
         for name in ("a.url", "a.sh", "a.py", "a.msp"):
             self.assertTrue(should_scan({"mode": "Risky files"}, name), name)
         self.assertFalse(should_scan({"mode": "Risky files"}, "a.mp4"))
@@ -445,14 +477,25 @@ class SecondRoundTests(unittest.TestCase):
 class MediaOptionTests(unittest.TestCase):
     def test_abbreviated_and_exec_flags_are_denied(self):
         from core.processing import media
-        for flag in ("--config-loc x", "--batch-f /etc/hosts", "--plugin-d /tmp", "--netrc-c x", "--netrc-location /x",
-                     "--downloader x", "--external-downloader x", "--write-pages", "--cache-dir /tmp"):
+
+        for flag in (
+            "--config-loc x",
+            "--batch-f /etc/hosts",
+            "--plugin-d /tmp",
+            "--netrc-c x",
+            "--netrc-location /x",
+            "--downloader x",
+            "--external-downloader x",
+            "--write-pages",
+            "--cache-dir /tmp",
+        ):
             result = media.parse(flag)
             self.assertTrue(result.errors, flag)
             self.assertFalse(result.options, flag)
 
     def test_normal_flags_still_pass(self):
         from core.processing import media
+
         result = media.parse("--merge-output-format mkv --embed-metadata")
         self.assertFalse(result.errors)
         self.assertEqual(result.options["merge_output_format"], "mkv")
@@ -462,11 +505,12 @@ class MediaOptionTests(unittest.TestCase):
         import tempfile
 
         from core.processing import media
+
         out = Path(tempfile.mkdtemp()) / "out.txt"
         target = out.parent / "x{site}y.txt"
         target.write_text("")
         code = "import sys;open(sys.argv[1],'w').write(sys.argv[2])"
-        rule = {"command": f"{sys.executable} -c \"{code}\" {out} {{name}}"}
+        rule = {"command": f'{sys.executable} -c "{code}" {out} {{name}}'}
         media._run_command(rule, str(target), "evil.com", None)
         self.assertEqual(out.read_text(), "x{site}y.txt")
 
@@ -474,8 +518,10 @@ class MediaOptionTests(unittest.TestCase):
 class LastRoundTests(unittest.TestCase):
     def test_hotkey_callback_error_does_not_escape(self):
         from ui.system.hotkey import WM_HOTKEY, GlobalHotkey
+
         def boom():
             raise RuntimeError("x")
+
         key = GlobalHotkey(boom, api=object())
         with self.assertLogs("ui.system.hotkey", level="ERROR"):
             self.assertTrue(key.handle_message(WM_HOTKEY, key.HOTKEY_ID))
@@ -485,9 +531,10 @@ class LastRoundTests(unittest.TestCase):
         from unittest import mock
 
         from ui.dialogs.logins import SiteLoginsDialog
+
         blocker = Path(tempfile.mkdtemp()) / "file"
         blocker.write_text("x")
-        dialog = SiteLoginsDialog(path=blocker / "ui.dialogs.logins.json")      # its parent is a file, so saving fails
+        dialog = SiteLoginsDialog(path=blocker / "ui.dialogs.logins.json")  # its parent is a file, so saving fails
         dialog.host_edit.setText("a.example.com")
         dialog.user_edit.setText("u")
         with mock.patch("PySide6.QtWidgets.QMessageBox.warning") as warned:
@@ -498,6 +545,7 @@ class LastRoundTests(unittest.TestCase):
         import tempfile
 
         from core.downloads import services
+
         victim = Path(tempfile.mkdtemp()) / "keep.pdf"
         victim.write_bytes(b"x" * 100)
         base = {"title": "t", "status": "Completed", "date": "2020-01-01 10:00:00", "file_path": str(victim)}
@@ -508,14 +556,16 @@ class LastRoundTests(unittest.TestCase):
         import tempfile
 
         from core.downloads import services
+
         root = Path(tempfile.mkdtemp())
         (root / "dl").mkdir()
         inside, outside = root / "dl" / "a.mp4", root / "other.pdf"
         inside.write_bytes(b"x" * 10)
         outside.write_bytes(b"x" * 10)
         base = {"title": "t", "status": "Completed", "date": "2020-01-01 10:00:00", "folder": str(root / "dl")}
-        rows = services.cleanup_candidates([dict(base, file_path=str(inside)), dict(base, file_path=str(outside))],
-                                           older_than_days=30)
+        rows = services.cleanup_candidates(
+            [dict(base, file_path=str(inside)), dict(base, file_path=str(outside))], older_than_days=30
+        )
         self.assertEqual([entry["file_path"] for entry, _ in rows], [str(inside)])
 
     def test_duplicate_finder_compares_content_not_names_or_sizes(self):
@@ -523,16 +573,30 @@ class LastRoundTests(unittest.TestCase):
         import tempfile
 
         from core.downloads import services
+
         root = Path(tempfile.mkdtemp())
         same = os.urandom(3 * 1024 * 1024)
         tweaked = bytearray(same)
-        tweaked[len(same) // 2] ^= 0xFF                      # same size, same ends, different middle
-        files = {"a.bin": same, "copy of a.bin": same, "middle.bin": bytes(tweaked), "other.bin": os.urandom(100), "empty.bin": b""}
+        tweaked[len(same) // 2] ^= 0xFF  # same size, same ends, different middle
+        files = {
+            "a.bin": same,
+            "copy of a.bin": same,
+            "middle.bin": bytes(tweaked),
+            "other.bin": os.urandom(100),
+            "empty.bin": b"",
+        }
         entries = []
         for n, (name, data) in enumerate(files.items()):
             (root / name).write_bytes(data)
-            entries.append({"title": name, "status": "Completed", "date": f"2020-01-0{n + 1} 10:00:00", "file_path": str(root / name)})
-        entries.append(dict(entries[0], title="same file, second row"))           # the same path twice is not a duplicate
+            entries.append(
+                {
+                    "title": name,
+                    "status": "Completed",
+                    "date": f"2020-01-0{n + 1} 10:00:00",
+                    "file_path": str(root / name),
+                }
+            )
+        entries.append(dict(entries[0], title="same file, second row"))  # the same path twice is not a duplicate
         entries.append(dict(entries[0], title="imported", imported=True, file_path=str(root / "copy of a.bin")))
         groups = services.find_duplicate_files(entries)
         self.assertEqual([[e["title"] for e, _ in g] for g in groups], [["a.bin", "copy of a.bin"]])
@@ -544,9 +608,11 @@ class LastRoundTests(unittest.TestCase):
 
         def runner(script):
             calls = []
+
             def run(cmd, **kw):
                 calls.append(cmd)
                 return script(cmd)
+
             return run, calls
 
         ok = lambda out="": R(returncode=0, stdout=out, stderr="")
@@ -569,6 +635,7 @@ class LastRoundTests(unittest.TestCase):
         import tempfile
 
         from core.system.integration import acquire_process_lock
+
         path = Path(tempfile.mkdtemp()) / "mdu_serve.lock"
         first = acquire_process_lock(path)
         self.assertIsNotNone(first)
@@ -585,6 +652,7 @@ class NetworkPathOpenerTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core import utils
+
         with patch.object(utils.subprocess, "run") as run, patch.object(utils, "_open_with_default_handler") as opener:
             for bad in ("\\\\server\\share\\a.mp4", "//server/share/a.mp4", "smb://h/a.mp4", "http://x/a.mp4"):
                 utils.reveal_file(bad)
@@ -599,6 +667,7 @@ class BatchScriptCommandTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core import utils
+
         with patch.object(utils.os, "name", "nt"), patch.object(utils.subprocess, "run") as run:
             ok, message = utils.run_post_download_command("hook.cmd {file}", "a & calc.mp4")
         self.assertFalse(ok)
@@ -612,8 +681,12 @@ class PostRuleBatchCommandTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core.processing import post_rules
-        with patch.object(post_rules.os, "name", "nt"), patch.object(post_rules, "Path", PurePosixPath), \
-                patch.object(post_rules.subprocess, "Popen") as popen:
+
+        with (
+            patch.object(post_rules.os, "name", "nt"),
+            patch.object(post_rules, "Path", PurePosixPath),
+            patch.object(post_rules.subprocess, "Popen") as popen,
+        ):
             result = post_rules._run_command({"command": "hook.cmd {file}"}, "/x/a & calc.mp4", "", None)
         self.assertFalse(result["ok"])
         self.assertIn("Refused", result["error"])
@@ -624,11 +697,15 @@ class PostRuleBatchCommandTests(unittest.TestCase):
         from unittest.mock import MagicMock, patch
 
         from core.processing import post_rules
+
         proc = MagicMock()
         proc.communicate.return_value = ("done", None)
         proc.returncode = 0
-        with patch.object(post_rules.os, "name", "nt"), patch.object(post_rules, "Path", PurePosixPath), \
-                patch.object(post_rules.subprocess, "Popen", return_value=proc) as popen:
+        with (
+            patch.object(post_rules.os, "name", "nt"),
+            patch.object(post_rules, "Path", PurePosixPath),
+            patch.object(post_rules.subprocess, "Popen", return_value=proc) as popen,
+        ):
             result = post_rules._run_command({"command": "hook.cmd {file}"}, "/x/movie.mp4", "", None)
         popen.assert_called_once()
         self.assertTrue(result["ok"])
@@ -641,6 +718,7 @@ class RedirectToInternalTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core.net import netpolicy
+
         handler = netpolicy._SameHostCredentialsRedirect()
         req = urllib.request.Request("http://example.test/a")
         with patch.object(netpolicy, "_host_is_internal", side_effect=lambda h: h == "127.0.0.1"):
@@ -653,6 +731,7 @@ class RedirectToInternalTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core.net import netpolicy
+
         handler = netpolicy._SameHostCredentialsRedirect()
         req = urllib.request.Request("http://example.test/a")
         with patch.object(netpolicy, "_host_is_internal", return_value=False):
@@ -660,9 +739,10 @@ class RedirectToInternalTests(unittest.TestCase):
             self.assertTrue(hop._mdu_public_origin)
             again = handler.redirect_request(hop, None, 302, "Found", {}, "http://cdn2.test/file")
             self.assertTrue(again._mdu_public_origin)
-        with patch.object(netpolicy, "_host_is_internal", return_value=True):          # a LAN origin stays unchecked
-            lan = handler.redirect_request(urllib.request.Request("http://nas.lan/a"), None, 302, "Found", {},
-                                           "http://other.lan/b")
+        with patch.object(netpolicy, "_host_is_internal", return_value=True):  # a LAN origin stays unchecked
+            lan = handler.redirect_request(
+                urllib.request.Request("http://nas.lan/a"), None, 302, "Found", {}, "http://other.lan/b"
+            )
             self.assertFalse(getattr(lan, "_mdu_public_origin", False))
 
     def test_a_connection_that_reaches_an_internal_address_is_refused_after_a_public_redirect(self):
@@ -682,21 +762,23 @@ class RedirectToInternalTests(unittest.TestCase):
 
             def log_message(self, *a):
                 pass
+
         server = HTTPServer(("127.0.0.1", 0), Hello)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         opener = netpolicy.NetworkPolicy().opener()
         url = f"http://127.0.0.1:{server.server_address[1]}/"
-        with opener.open(urllib.request.Request(url), timeout=5) as resp:          # typed by the user: allowed
+        with opener.open(urllib.request.Request(url), timeout=5) as resp:  # typed by the user: allowed
             self.assertEqual(resp.read(), b"ok")
         marked = urllib.request.Request(url)
-        marked._mdu_public_origin = True                                            # arrived through a public redirect
+        marked._mdu_public_origin = True  # arrived through a public redirect
         with self.assertRaises(urllib.error.URLError):
             opener.open(marked, timeout=5)
 
     def test_internal_checks(self):
         from core.net import netpolicy
+
         self.assertTrue(netpolicy._host_is_internal("127.0.0.1"))
         self.assertTrue(netpolicy._host_is_internal("169.254.169.254"))
         self.assertFalse(netpolicy._host_is_internal("8.8.8.8"))
@@ -712,6 +794,7 @@ class UpdateUnpackCapTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core import utils
+
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("app/file.txt", "x" * 100)
@@ -730,11 +813,16 @@ class UpdateUnpackCapTests(unittest.TestCase):
             def open(self, url, timeout=0):
                 return Resp(data)
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(utils, "build_proxy_opener", return_value=Opener()), \
-                patch("core.system.app_update._MAX_UPDATE_UNPACKED_BYTES", 10):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(utils, "build_proxy_opener", return_value=Opener()),
+            patch("core.system.app_update._MAX_UPDATE_UNPACKED_BYTES", 10),
+        ):
             ok, message = utils.download_and_apply_app_update(
-                "https://github.com/o/r/releases/download/v1/a.zip", tmp,
-                expected_sha256=hashlib.sha256(data).hexdigest())
+                "https://github.com/o/r/releases/download/v1/a.zip",
+                tmp,
+                expected_sha256=hashlib.sha256(data).hexdigest(),
+            )
             self.assertFalse(ok)
             self.assertIn("unpacks", message)
             self.assertFalse((Path(tmp) / "file.txt").exists())
@@ -745,6 +833,7 @@ class FtpProbeProxyTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core.net import link_router, netpolicy
+
         before = netpolicy.default_proxy()
         netpolicy.set_default_proxy("http://127.0.0.1:9")
         self.addCleanup(netpolicy.set_default_proxy, before)
@@ -767,6 +856,7 @@ class PreviewPeerCheckTests(unittest.TestCase):
                 Handler.hit = True
                 self.send_response(200)
                 self.end_headers()
+
             do_GET = do_HEAD
 
             def log_message(self, *a):
@@ -779,11 +869,16 @@ class PreviewPeerCheckTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         url = f"http://rebind.example:{server.server_address[1]}/x"
         import socket
+
         orig = socket.getaddrinfo
 
         def fake(host, *a, **k):
             return orig("127.0.0.1", *a, **k) if host == "rebind.example" else orig(host, *a, **k)
-        with patch.object(utils, "_is_public_http_url", return_value=(True, "")), patch.object(socket, "getaddrinfo", fake):
+
+        with (
+            patch.object(utils, "_is_public_http_url", return_value=(True, "")),
+            patch.object(socket, "getaddrinfo", fake),
+        ):
             result = utils.expand_url_redirect(url, timeout=3)
         self.assertEqual(result, url)
         self.assertFalse(Handler.hit, "the request reached the loopback server")

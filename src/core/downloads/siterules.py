@@ -5,6 +5,7 @@ field but the host is optional. The most specific host wins (an exact host beats
 a shorter one). Rules apply to queue downloads of every kind (yt-dlp, direct, FTP, Metalink) and to torrents added
 from a web address.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,7 +24,7 @@ SCAN_CHOICES = ("", "always", "never")
 MAX_RULES = 200
 MAX_LIMIT_KBPS = 10_000_000
 _lock = threading.Lock()
-_cache: dict = {}                    # path -> ((mtime_ns, size), rules): the file is parsed again only when it changes
+_cache: dict = {}  # path -> ((mtime_ns, size), rules): the file is parsed again only when it changes
 
 
 def clean_host(text) -> str:
@@ -62,7 +63,7 @@ def clean_rule(raw) -> dict | None:
         rule["priority"] = raw["priority"]
     try:
         limit = int(float(raw.get("limit_kbps") or 0))
-    except (TypeError, ValueError, OverflowError):          # "inf" and 1e999 are not a speed
+    except (TypeError, ValueError, OverflowError):  # "inf" and 1e999 are not a speed
         limit = 0
     if limit > 0:
         rule["limit_kbps"] = min(limit, MAX_LIMIT_KBPS)

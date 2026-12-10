@@ -28,12 +28,13 @@ class HostLimiter:
 
     def __init__(self, default_cap: int = 8, recovery_seconds: float = 30.0, clock: Callable[[], float] | None = None):
         import time as _time
+
         self._clock = clock or _time.monotonic
         self.default_cap = max(1, int(default_cap))
         self.recovery_seconds = recovery_seconds
         self._lock = threading.Lock()
         self._in_use: dict[str, int] = {}
-        self._penalty: dict[str, tuple[int, float]] = {}      # host -> (cap, time of last complaint)
+        self._penalty: dict[str, tuple[int, float]] = {}  # host -> (cap, time of last complaint)
 
     def set_default_cap(self, cap: int) -> None:
         self.default_cap = max(1, int(cap))
@@ -77,7 +78,21 @@ class HostLimiter:
         with self._lock:
             new_cap = max(1, self._cap_locked(host) // 2)
             self._penalty[host] = (new_cap, self._clock())
+            if len(self._penalty) > self.MAX_REMEMBERED_HOSTS:
+                self._forget_recovered_locked()
             return new_cap
+
+    MAX_REMEMBERED_HOSTS = 256
+
+    def _forget_recovered_locked(self) -> None:
+        """Drop hosts whose cap has climbed back to the default (they are only read again when someone asks for them),
+        then, if the table is still too big, the ones that complained longest ago."""
+        for host in list(self._penalty):
+            self._cap_locked(host)  # removes the entry once it has recovered
+        extra = len(self._penalty) - self.MAX_REMEMBERED_HOSTS
+        if extra > 0:
+            for host, _entry in sorted(self._penalty.items(), key=lambda kv: kv[1][1])[:extra]:
+                del self._penalty[host]
 
 
 HOST_LIMITER = HostLimiter()
@@ -87,6 +102,7 @@ def _host_is_internal(host: str) -> bool:
     """True when ``host`` is, or resolves to, a loopback, private, link-local or otherwise non-public address."""
     import ipaddress
     import socket
+
     if not host:
         return False
     try:
@@ -98,8 +114,14 @@ def _host_is_internal(host: str) -> bool:
             return False
     for address in addresses:
         address = getattr(address, "ipv4_mapped", None) or address
-        if address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified \
-                or address.is_multicast or address.is_reserved:
+        if (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_unspecified
+            or address.is_multicast
+            or address.is_reserved
+        ):
             return True
     return False
 
@@ -132,13 +154,18 @@ class _PeerCheckedHTTPHandler(urllib.request.HTTPHandler):
     """Connects as usual, but a request that a public server redirected here must not reach an internal address."""
 
     def http_open(self, req):
-        return self.do_open(_PeerCheckedHTTP if getattr(req, "_mdu_public_origin", False) else http.client.HTTPConnection, req)
+        return self.do_open(
+            _PeerCheckedHTTP if getattr(req, "_mdu_public_origin", False) else http.client.HTTPConnection, req
+        )
 
 
 class _PeerCheckedHTTPSHandler(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        return self.do_open(_PeerCheckedHTTPS if getattr(req, "_mdu_public_origin", False) else http.client.HTTPSConnection,
-                            req, context=self._context)
+        return self.do_open(
+            _PeerCheckedHTTPS if getattr(req, "_mdu_public_origin", False) else http.client.HTTPSConnection,
+            req,
+            context=self._context,
+        )
 
 
 def _make_redirect_handler():
@@ -156,9 +183,11 @@ def _make_redirect_handler():
             if target.hostname != origin.hostname and came_from_public and _host_is_internal(target.hostname or ""):
                 raise urllib.error.URLError(f"refused a redirect to an internal address ({target.hostname})")
             if new is not None and came_from_public and target.hostname != origin.hostname:
-                new._mdu_public_origin = True       # checked again against the address the connection really reaches
-            if new is not None and (target.netloc.lower() != origin.netloc.lower()
-                                    or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")):
+                new._mdu_public_origin = True  # checked again against the address the connection really reaches
+            if new is not None and (
+                target.netloc.lower() != origin.netloc.lower()
+                or (origin.scheme.lower() == "https" and target.scheme.lower() != "https")
+            ):
                 for name in list(new.headers):
                     if name.lower() in ("cookie", "authorization"):
                         del new.headers[name]
@@ -184,6 +213,7 @@ def cookie_header_for(url: str, cookie_opts: dict | None) -> str:
         return ""
     try:
         import yt_dlp
+
         opts = dict(cookie_opts)
         if opts.get("cookiesfrombrowser"):
             opts["cookiesfrombrowser"] = tuple(opts["cookiesfrombrowser"])
@@ -193,7 +223,7 @@ def cookie_header_for(url: str, cookie_opts: dict | None) -> str:
         return ""
 
 
-_non_negative_int = non_negative_int   # shared helper in core/safe.py
+_non_negative_int = non_negative_int  # shared helper in core/safe.py
 
 
 _default_proxy = ""
@@ -217,10 +247,11 @@ class NetworkPolicy:
     Both download engines build their requests from this, so a setting added here reaches yt-dlp
     jobs and direct-file jobs alike.
     """
+
     proxy: str = ""
     headers: tuple[tuple[str, str], ...] = ()
-    rate_limit: int = 0                     # bytes per second, 0 = unlimited
-    max_per_host: int = 0                   # 0 = use the shared HostLimiter default
+    rate_limit: int = 0  # bytes per second, 0 = unlimited
+    max_per_host: int = 0  # 0 = use the shared HostLimiter default
 
     @classmethod
     def from_options(cls, options: dict) -> "NetworkPolicy":
@@ -240,7 +271,7 @@ class NetworkPolicy:
         handlers: list = [_SameHostCredentialsRedirect()]
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
-        else:                    # with a proxy the peer is the proxy itself, and the redirect check ran on the URL
+        else:  # with a proxy the peer is the proxy itself, and the redirect check ran on the URL
             handlers += [_PeerCheckedHTTPHandler(), _PeerCheckedHTTPSHandler()]
         return urllib.request.build_opener(*handlers)
 
@@ -251,7 +282,10 @@ def _on_battery_posix(root: str = "/sys/class/power_supply", pmset=None) -> bool
         if sys.platform == "darwin":
             if pmset is None:
                 import subprocess
-                pmset = lambda: subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout  # noqa: E731
+
+                pmset = lambda: (
+                    subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3).stdout
+                )  # noqa: E731
             return "battery power" in pmset().lower()
         base = Path(root)
         kinds = {}
@@ -275,8 +309,15 @@ def on_battery(status=None) -> bool:
             import ctypes
 
             class _Power(ctypes.Structure):
-                _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
-                            ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+                _fields_ = [
+                    ("ACLineStatus", ctypes.c_ubyte),
+                    ("BatteryFlag", ctypes.c_ubyte),
+                    ("BatteryLifePercent", ctypes.c_ubyte),
+                    ("SystemStatusFlag", ctypes.c_ubyte),
+                    ("BatteryLifeTime", ctypes.c_ulong),
+                    ("BatteryFullLifeTime", ctypes.c_ulong),
+                ]
+
             power = _Power()
             if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(power)):
                 return False

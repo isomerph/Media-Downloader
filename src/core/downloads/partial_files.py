@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yt_dlp
 
+from core.downloads.queue_item import QueueItem
 from core.utils import sanitize_filename
 
 
@@ -79,7 +80,10 @@ class PartialFiles:
             # A direct download writes "<name>.part" before it has any recorded file_path; while it is still
             # active, that file is not an orphan, whatever number was added to the name.
             if (item.get("options") or {}).get("_job_kind") == "direct" and item.get("status") not in (
-                    "Done", "Failed", "Canceled"):
+                "Done",
+                "Failed",
+                "Canceled",
+            ):
                 name = str((item.get("options") or {}).get("direct_filename") or item.get("title") or "")
                 stem = Path(name).stem
                 where = Path(item.get("folder") or folder_path)
@@ -97,7 +101,8 @@ class PartialFiles:
                 continue
             try:
                 safe_title = yt_dlp.utils.sanitize_filename(
-                    item.get("title") or "untitled", restricted=False,
+                    item.get("title") or "untitled",
+                    restricted=False,
                 )
             except Exception:
                 safe_title = sanitize_filename(item.get("title") or "untitled")
@@ -122,8 +127,12 @@ class PartialFiles:
                 continue
 
             for suffix in (
-                ".part", ".part.*", ".ytdl", ".aria2",
-                ".part-Frag*", ".part-Frag*.ytdl",
+                ".part",
+                ".part.*",
+                ".ytdl",
+                ".aria2",
+                ".part-Frag*",
+                ".part-Frag*.ytdl",
             ):
                 try:
                     for match in search_root.glob(base_pattern + suffix):
@@ -170,7 +179,7 @@ class PartialFiles:
                 errors.append(f"{p}: {e}")
         return deleted, errors
 
-    def _clear_partial_download_files(self, item: dict) -> None:
+    def _clear_partial_download_files(self, item: QueueItem) -> None:
         """Remove this item's leftover partial files from disk.
 
         Called before re-starting an item so a fresh download doesn't
@@ -241,7 +250,8 @@ class PartialFiles:
 
             try:
                 safe_title = yt_dlp.utils.sanitize_filename(
-                    item.get("title") or "untitled", restricted=False,
+                    item.get("title") or "untitled",
+                    restricted=False,
                 )
             except Exception:
                 safe_title = sanitize_filename(item.get("title") or "untitled")
@@ -278,7 +288,12 @@ class PartialFiles:
             return
 
         partial_suffixes = (
-            ".part", ".part.*", ".ytdl", ".aria2", ".part-Frag*", ".part-Frag*.ytdl",
+            ".part",
+            ".part.*",
+            ".ytdl",
+            ".aria2",
+            ".part-Frag*",
+            ".part-Frag*.ytdl",
         )
         roots = [base_pattern]
         # yt-dlp names partials "<final>.<ext>.part" and similar, so a

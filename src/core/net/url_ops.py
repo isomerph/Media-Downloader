@@ -21,7 +21,7 @@ def extract_url_candidates(text: str) -> list[str]:
     candidates = extract_urls_from_text(text)
     for line in (text or "").splitlines():
         if has_url_pattern(line):
-            continue                  # a numbered batch: extract_urls_from_text already expanded it
+            continue  # a numbered batch: extract_urls_from_text already expanded it
         raw = line.strip().strip("{}[]()<>\"'")
         valid, checked = validate_url(raw)
         if valid:

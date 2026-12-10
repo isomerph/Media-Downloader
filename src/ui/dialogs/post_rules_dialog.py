@@ -2,7 +2,6 @@
 
 Split out of dialogs.py; everything here is still importable from dialogs."""
 
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -35,7 +34,12 @@ from core.processing.media import (
     normalize_rules,
 )
 
-_KIND_LABELS = (("audio", "Audio files"), ("video", "Video files"), ("any", "Audio or video"), ("archive", "Archives (zip, tar)"))
+_KIND_LABELS = (
+    ("audio", "Audio files"),
+    ("video", "Video files"),
+    ("any", "Audio or video"),
+    ("archive", "Archives (zip, tar)"),
+)
 _ACTION_LABELS = (
     ("convert_audio", "Convert audio"),
     ("remux", "Change container (no re-encode)"),
@@ -58,10 +62,14 @@ class PostRulesDialog(QDialog):
         self._loading = False
 
         outer = QVBoxLayout(self)
-        intro = QLabel(tr(
-            "When a download finishes, matching rules run top to bottom on the file. "
-            "Nothing is overwritten; the original is only removed after the new file "
-            "is made, and only if \"Keep original\" is off.", "Dialogs"))
+        intro = QLabel(
+            tr(
+                "When a download finishes, matching rules run top to bottom on the file. "
+                "Nothing is overwritten; the original is only removed after the new file "
+                'is made, and only if "Keep original" is off.',
+                "Dialogs",
+            )
+        )
         intro.setWordWrap(True)
         intro.setProperty("role", "muted")
         outer.addWidget(intro)
@@ -144,13 +152,17 @@ class PostRulesDialog(QDialog):
         form.addRow(tr("New name", "Dialogs"), self.template_edit)
         self.command_edit = QLineEdit()
         self.command_edit.setPlaceholderText('"C:\\Tools\\scan.exe" {file}')
-        self.command_edit.setToolTip(tr("Tags: {file}, {folder}, {name}, {site}. No shell is used; it stops after five minutes.", "Dialogs"))
+        self.command_edit.setToolTip(
+            tr("Tags: {file}, {folder}, {name}, {site}. No shell is used; it stops after five minutes.", "Dialogs")
+        )
         form.addRow(tr("Command", "Dialogs"), self.command_edit)
         self.keep_check = QCheckBox(tr("Keep the original file", "Dialogs"))
         form.addRow("", self.keep_check)
         self.passwords_edit = QPlainTextEdit()
         self.passwords_edit.setFixedHeight(64)
-        self.passwords_edit.setPlaceholderText(tr("One per line. Tried in order for password-protected archives.", "Dialogs"))
+        self.passwords_edit.setPlaceholderText(
+            tr("One per line. Tried in order for password-protected archives.", "Dialogs")
+        )
         self.passwords_edit.setAccessibleName(tr("Archive passwords", "Dialogs"))
         self.passwords_label = QLabel(tr("Archive passwords:", "Dialogs"))
         self.passwords_label.setBuddy(self.passwords_edit)
@@ -168,12 +180,20 @@ class PostRulesDialog(QDialog):
         outer.addLayout(body, 1)
 
         for signal in (
-            self.name_edit.textChanged, self.sites_edit.textChanged, self.ext_edit.textChanged,
-            self.dest_edit.textChanged, self.template_edit.textChanged, self.command_edit.textChanged,
+            self.name_edit.textChanged,
+            self.sites_edit.textChanged,
+            self.ext_edit.textChanged,
+            self.dest_edit.textChanged,
+            self.template_edit.textChanged,
+            self.command_edit.textChanged,
             self.kind_combo.currentIndexChanged,
-            self.action_combo.currentIndexChanged, self.format_combo.currentIndexChanged,
-            self.container_combo.currentIndexChanged, self.min_mb_spin.valueChanged,
-            self.bitrate_spin.valueChanged, self.keep_check.toggled, self.passwords_edit.textChanged,
+            self.action_combo.currentIndexChanged,
+            self.format_combo.currentIndexChanged,
+            self.container_combo.currentIndexChanged,
+            self.min_mb_spin.valueChanged,
+            self.bitrate_spin.valueChanged,
+            self.keep_check.toggled,
+            self.passwords_edit.textChanged,
         ):
             signal.connect(self._on_edited)
 
@@ -271,9 +291,15 @@ class PostRulesDialog(QDialog):
 
     def _show_action_fields(self) -> None:
         action = self.action_combo.currentData()
-        visible = {"audio": action == "convert_audio", "container": action == "remux",
-                   "dest": action in ("move", "extract"), "keep": action in ("convert_audio", "remux", "extract"),
-                   "template": action == "rename", "passwords": action == "extract", "command": action == "command"}
+        visible = {
+            "audio": action == "convert_audio",
+            "container": action == "remux",
+            "dest": action in ("move", "extract"),
+            "keep": action in ("convert_audio", "remux", "extract"),
+            "template": action == "rename",
+            "passwords": action == "extract",
+            "command": action == "command",
+        }
         for key, (widget, label) in self._form_rows.items():
             widget.setVisible(visible[key])
             if label is not None:
@@ -288,16 +314,24 @@ class PostRulesDialog(QDialog):
         if not (0 <= row < len(self._rules)):
             return
         rule = dict(self._rules[row])
-        rule.update({
-            "name": self.name_edit.text(), "kind": self.kind_combo.currentData(),
-            "sites": self.sites_edit.text(), "extensions": self.ext_edit.text(),
-            "min_mb": self.min_mb_spin.value(), "action": self.action_combo.currentData(),
-            "audio_format": self.format_combo.currentData(),
-            "bitrate_kbps": self.bitrate_spin.value(),
-            "container": self.container_combo.currentData(),
-            "dest_folder": self.dest_edit.text(), "keep_original": self.keep_check.isChecked(), "passwords": self.passwords_edit.toPlainText(),
-            "name_template": self.template_edit.text(), "command": self.command_edit.text(),
-        })
+        rule.update(
+            {
+                "name": self.name_edit.text(),
+                "kind": self.kind_combo.currentData(),
+                "sites": self.sites_edit.text(),
+                "extensions": self.ext_edit.text(),
+                "min_mb": self.min_mb_spin.value(),
+                "action": self.action_combo.currentData(),
+                "audio_format": self.format_combo.currentData(),
+                "bitrate_kbps": self.bitrate_spin.value(),
+                "container": self.container_combo.currentData(),
+                "dest_folder": self.dest_edit.text(),
+                "keep_original": self.keep_check.isChecked(),
+                "passwords": self.passwords_edit.toPlainText(),
+                "name_template": self.template_edit.text(),
+                "command": self.command_edit.text(),
+            }
+        )
         self._rules[row] = normalize_rule(rule) or self._rules[row]
         item = self.list_widget.item(row)
         if item is not None and item.text() != self._rules[row]["name"]:

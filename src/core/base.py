@@ -1,6 +1,7 @@
-"""Base: constants, i18n, events, scheduler, timer, design_tokens, pyenv, bandwidth_schedule, dynamic_color, persistence, subscriptions, site_profiles.
+"""Base: constants, i18n, events, scheduler, timer, design tokens, persistence (settings, history, queue state, stats).
 
-Merged from separate modules; each section keeps its original name in the banner."""
+Subscriptions live in `core.subscriptions` and per-site profiles in `core.site_profiles`; this module re-exports
+their names so `from core.base import X` keeps working."""
 
 from __future__ import annotations
 
@@ -14,14 +15,12 @@ import sqlite3
 import sys
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.
@@ -30,26 +29,6 @@ from urllib.parse import urlparse
 # ---------------------------------------------------------------------------
 # Configuration & Constants
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 # Binaries (ffmpeg, ffprobe, aria2c, deno) are looked up in this order
@@ -63,9 +42,6 @@ from urllib.parse import urlparse
 #   7. PATH (via shutil.which)
 # Setting MD_BIN_DIR is the escape hatch for any location not covered
 # above (e.g. a network share).
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -97,42 +73,6 @@ from urllib.parse import urlparse
 # ---------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ============================================================================
 # i18n - Plain translation hook. The UI installs a Qt-backed translator at
 # ============================================================================
@@ -154,6 +94,7 @@ def reset_translator() -> None:
     global _translator
     _translator = lambda text, context: text
 
+
 # ============================================================================
 # events
 # ============================================================================
@@ -164,13 +105,9 @@ def reset_translator() -> None:
 # ============================================================================
 
 
-
-
 # ============================================================================
 # timer
 # ============================================================================
-
-
 
 
 # ============================================================================
@@ -193,6 +130,7 @@ _KNOWN = (
 def _resolve_known() -> int:
     """Module-level ``__getattr__`` placeholders are not in ``__dict__``; assign the real objects explicitly."""
     import importlib
+
     fixed = 0
     for mod_name, attr, source in _KNOWN:
         try:
@@ -210,7 +148,7 @@ def repair_lazy_imports() -> int:
     if not hasattr(sys, "get_lazy_imports"):
         return 0
     fixed = _resolve_known()
-    for _ in range(3):                      # resolving can import modules that bring their own placeholders
+    for _ in range(3):  # resolving can import modules that bring their own placeholders
         round_fixed = 0
         for module in list(sys.modules.values()):
             namespace = getattr(module, "__dict__", None)
@@ -220,7 +158,7 @@ def repair_lazy_imports() -> int:
                 if not _is_placeholder(value):
                     continue
                 try:
-                    real = namespace[name]          # subscripting resolves; attribute access may not
+                    real = namespace[name]  # subscripting resolves; attribute access may not
                 except Exception:  # noqa: BLE001 - a failing optional import must not break start-up
                     continue
                 if not _is_placeholder(real):
@@ -231,26 +169,16 @@ def repair_lazy_imports() -> int:
             break
     return fixed
 
+
 # ---------------------------------------------------------------------------
 # Seeds from the system
 # ---------------------------------------------------------------------------
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 # ============================================================================
 # persistence - Load/save for settings, history, stats, and in-flight queue state.
 # ============================================================================
+
 
 class _OwnerOnlyRotatingFileHandler(RotatingFileHandler):
     """RotatingFileHandler that creates the log file and every rotated
@@ -303,7 +231,10 @@ def configure_logging() -> None:
     app_logger.setLevel(logging.INFO)
     try:
         file_handler = _OwnerOnlyRotatingFileHandler(
-            LOG_PATH, maxBytes=2_000_000, backupCount=3, encoding="utf-8",
+            LOG_PATH,
+            maxBytes=2_000_000,
+            backupCount=3,
+            encoding="utf-8",
         )
     except OSError:
         # Home dir not writable (a locked-down CI runner, a read-only
@@ -334,15 +265,18 @@ logger.addHandler(logging.NullHandler())
 # dialog with what was restored from the queue state.
 # ----------------------------------------------------------------------
 
+
 def mark_session_active() -> None:
     """Create the session sentinel. Best-effort: a failure to create it
     means the crash-detection dialog simply won't fire next launch,
     which is a degraded feature, not a failure."""
     try:
         from core.base import APP_DATA_DIR
+
         APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
         (APP_DATA_DIR / ".ytdlp_gui_session_active").write_text(
-            str(time.time()), encoding="utf-8",
+            str(time.time()),
+            encoding="utf-8",
         )
     except OSError as e:
         logger.warning(f"Could not write crash-recovery sentinel: {e}")
@@ -352,6 +286,7 @@ def mark_session_clean() -> None:
     """Delete the session sentinel on clean exit."""
     try:
         from core.base import APP_DATA_DIR
+
         (APP_DATA_DIR / ".ytdlp_gui_session_active").unlink(missing_ok=True)
     except OSError as e:
         logger.warning(f"Could not remove crash-recovery sentinel: {e}")
@@ -362,6 +297,7 @@ def session_crashed_last_time() -> float | None:
     previous session ended cleanly (or this is the first run)."""
     try:
         from core.base import APP_DATA_DIR
+
         sentinel = APP_DATA_DIR / ".ytdlp_gui_session_active"
         if not sentinel.is_file():
             return None
@@ -372,26 +308,50 @@ def session_crashed_last_time() -> float | None:
     except OSError:
         return None
 
+
 _clip_range_warned_item_ids: set = set()
 
 
-_HISTORY_SAFE_OPTION_KEYS = frozenset({
-    "format", "format_sort", "merge_output_format",
-    "audioformat", "audioquality",
-    "prefer_free_formats", "prefer_ffmpeg",
-    "writesubtitles", "writeautomaticsub", "subtitleslangs", "subtitlesformat",
-    "writethumbnail", "writeinfojson",
-    "embedmetadata", "embedthumbnail", "embedsubtitles", "embedchapters",
-    "addmetadata",
-    "keepvideo", "keepfragments",
-    "nopart", "continuedl", "nooverwrites", "ignoreerrors", "noplaylist",
-    "ratelimit", "retries", "fragment_retries",
-    "concurrent_fragment_downloads",
-    "split_chapters",
-    "postprocessors",
-    "sponsorblock_mark", "sponsorblock_remove", "sponsorblock_categories",
-    "download_ranges", "clip_range",
-})
+_HISTORY_SAFE_OPTION_KEYS = frozenset(
+    {
+        "format",
+        "format_sort",
+        "merge_output_format",
+        "audioformat",
+        "audioquality",
+        "prefer_free_formats",
+        "prefer_ffmpeg",
+        "writesubtitles",
+        "writeautomaticsub",
+        "subtitleslangs",
+        "subtitlesformat",
+        "writethumbnail",
+        "writeinfojson",
+        "embedmetadata",
+        "embedthumbnail",
+        "embedsubtitles",
+        "embedchapters",
+        "addmetadata",
+        "keepvideo",
+        "keepfragments",
+        "nopart",
+        "continuedl",
+        "nooverwrites",
+        "ignoreerrors",
+        "noplaylist",
+        "ratelimit",
+        "retries",
+        "fragment_retries",
+        "concurrent_fragment_downloads",
+        "split_chapters",
+        "postprocessors",
+        "sponsorblock_mark",
+        "sponsorblock_remove",
+        "sponsorblock_categories",
+        "download_ranges",
+        "clip_range",
+    }
+)
 
 # R2: Options that carry credentials or filesystem-sensitive paths and
 # must never be written to the plaintext queue-state file. Filtered in
@@ -399,18 +359,30 @@ _HISTORY_SAFE_OPTION_KEYS = frozenset({
 # QueueManager.apply_session_options / main._current_session_options),
 # so a restored item still authenticates with the *current* session's
 # proxy/cookies rather than stale credentials that were sitting on disk.
-_QUEUE_SECRET_OPTION_KEYS = frozenset({
-    "proxy", "cookiefile", "cookiesfrombrowser", "username", "password",
-    "videopassword", "twofactor", "http_headers",
-    # A cookie handed over by the browser extension for one download: kept in memory, never written to disk.
-    "direct_cookie_header",
-    # Referer and User-Agent from the extension: the page address can carry session ids, so keep it off disk too.
-    "direct_headers",
-    # V1: options a raw yt-dlp flag can set that also carry credentials.
-    "ap_username", "ap_password", "ap_mso",
-    "client_certificate", "client_certificate_key", "client_certificate_password",
-    "geo_verification_proxy",
-})
+_QUEUE_SECRET_OPTION_KEYS = frozenset(
+    {
+        "proxy",
+        "cookiefile",
+        "cookiesfrombrowser",
+        "username",
+        "password",
+        "videopassword",
+        "twofactor",
+        "http_headers",
+        # A cookie handed over by the browser extension for one download: kept in memory, never written to disk.
+        "direct_cookie_header",
+        # Referer and User-Agent from the extension: the page address can carry session ids, so keep it off disk too.
+        "direct_headers",
+        # V1: options a raw yt-dlp flag can set that also carry credentials.
+        "ap_username",
+        "ap_password",
+        "ap_mso",
+        "client_certificate",
+        "client_certificate_key",
+        "client_certificate_password",
+        "geo_verification_proxy",
+    }
+)
 
 _SECRET_NAME_RE = re.compile(r"token|secret|password|passwd|key|auth", re.IGNORECASE)
 
@@ -435,6 +407,7 @@ def _scrub_extractor_args(options: dict) -> dict:
         out.pop("extractor_args", None)
     return out
 
+
 # The same filter, extended for the *panel* dict that lives inside
 # download_settings. The panel's keys don't match yt-dlp's option names
 # - it uses "cookie_file" (with underscore, a filesystem path to the
@@ -449,23 +422,28 @@ def _scrub_extractor_args(options: dict) -> dict:
 # filtered. cookie_path and custom_headers are pre-emptive - no current
 # writer emits them, but a future options-panel field with those names
 # would otherwise slip through the same gap.
-_DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
-    "cookie_file", "cookie_path", "user_agent", "custom_headers",
-    # Item 9: Referer URLs sometimes carry user/session identifiers
-    # in the path or query string. Treat as credential-bearing.
-    "referer",
-    # Phase 7 item 13: webhook URLs frequently embed an auth token in
-    # the URL itself (Discord, Slack, Teams all do this). Strip on
-    # export for the same reason proxy URLs are stripped.
-    "webhook_url",
-    # Phase 7 item 13: post_download_command is a shell command the
-    # user configured. Exporting it would hand command execution to
-    # whoever receives the file; strip and re-confirm on import.
-    "post_download_command",
-    # BUG-43: free-form yt-dlp flags can carry --username/--password,
-    # Authorization headers or a proxy URL with credentials.
-    "raw_ydl_options",
-})
+_DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
+    {
+        "cookie_file",
+        "cookie_path",
+        "user_agent",
+        "custom_headers",
+        # Item 9: Referer URLs sometimes carry user/session identifiers
+        # in the path or query string. Treat as credential-bearing.
+        "referer",
+        # Phase 7 item 13: webhook URLs frequently embed an auth token in
+        # the URL itself (Discord, Slack, Teams all do this). Strip on
+        # export for the same reason proxy URLs are stripped.
+        "webhook_url",
+        # Phase 7 item 13: post_download_command is a shell command the
+        # user configured. Exporting it would hand command execution to
+        # whoever receives the file; strip and re-confirm on import.
+        "post_download_command",
+        # BUG-43: free-form yt-dlp flags can carry --username/--password,
+        # Authorization headers or a proxy URL with credentials.
+        "raw_ydl_options",
+    }
+)
 
 
 # X3: fields stripped from the export in addition to the credential
@@ -478,13 +456,15 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset({
 # path is for the user's own machine-to-machine migration). Only the
 # comprehensive export - which is advertised as safe to email or
 # commit - strips them.
-_EXPORT_STRIP_EXTRA_KEYS = frozenset({
-    "folder",
-    "download_archive_path",
-    "source_address",
-    # BUG-43: usually C:\\Users\\<name>\\... on Windows.
-    "watch_folder_path",
-})
+_EXPORT_STRIP_EXTRA_KEYS = frozenset(
+    {
+        "folder",
+        "download_archive_path",
+        "source_address",
+        # BUG-43: usually C:\\Users\\<name>\\... on Windows.
+        "watch_folder_path",
+    }
+)
 
 
 def scrub_settings_for_export(settings: dict) -> dict:
@@ -518,6 +498,7 @@ def scrub_settings_for_export(settings: dict) -> dict:
 # Atomic JSON I/O
 # ======================================================================
 
+
 def _fsync_dir(directory: Path) -> None:
     try:
         fd = os.open(str(directory), os.O_RDONLY)
@@ -534,7 +515,7 @@ def _fsync_dir(directory: Path) -> None:
             pass
 
 
-_WRITE_LOCK = threading.RLock()       # the autosave timer and the UI thread must not share one temp file
+_WRITE_LOCK = threading.RLock()  # the autosave timer and the UI thread must not share one temp file
 
 
 def _atomic_write_json(path: Path, data: Any, *, indent: int = 2) -> bool:
@@ -558,14 +539,13 @@ def _atomic_write_json_locked(path: Path, data: Any, *, indent: int = 2) -> bool
         return False
 
     try:
-        tmp.unlink()          # a stale temp file from a crash would keep its old (maybe wider) permissions
+        tmp.unlink()  # a stale temp file from a crash would keep its old (maybe wider) permissions
     except OSError:
         pass
     try:
         # BUG-32: create the temp file owner-only from the start instead of
         # relying on the chmod after the replace.
-        with open(tmp, "w", encoding="utf-8",
-                  opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+        with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
             json.dump(data, f, indent=indent)
             f.flush()
             os.fsync(f.fileno())
@@ -637,6 +617,7 @@ def _atomic_write_json_locked(path: Path, data: Any, *, indent: int = 2) -> bool
 # Strict settings-field parsers
 # ======================================================================
 
+
 def _coerce_bool(value: Any, fallback: bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -672,8 +653,7 @@ def _bool_field(raw: dict, base: dict | None, key: str, default: bool) -> bool:
     return _coerce_bool(_raw_or_fallback(raw, base, key, default), fallback)
 
 
-def _str_field(raw: dict, base: dict | None, key: str, default: str, *,
-               allow_empty: bool = False) -> str:
+def _str_field(raw: dict, base: dict | None, key: str, default: str, *, allow_empty: bool = False) -> str:
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
     if isinstance(value, str) and (allow_empty or value.strip()):
@@ -685,6 +665,7 @@ def _enum_field(raw: dict, base: dict | None, key: str, options, default: str) -
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
     return value if value in options else fallback
+
 
 def _clip_time_field(raw: dict, base: dict | None, key: str, default: str) -> str:
     """M14: validate a stored clip-time string. Blank is always valid
@@ -700,9 +681,11 @@ def _clip_time_field(raw: dict, base: dict | None, key: str, default: str) -> st
     if not stripped:
         return "" if default == "" else fallback
     from core.utils import parse_clip_time
+
     if parse_clip_time(stripped) is None:
         return fallback
     return value
+
 
 def _valid_hotkey(text: str) -> bool:
     """Same rule as ui/system/hotkey.parse_hotkey (kept here because core must not import the UI): one or more of Ctrl,
@@ -715,8 +698,9 @@ def _valid_hotkey(text: str) -> bool:
     return bool(re.fullmatch(r"[a-z0-9]|f([1-9]|1[0-2])", parts[-1]))
 
 
-def _int_field(raw: dict, base: dict | None, key: str, default: int, *,
-               min_val: int | None = None, max_val: int | None = None) -> int:
+def _int_field(
+    raw: dict, base: dict | None, key: str, default: int, *, min_val: int | None = None, max_val: int | None = None
+) -> int:
     fallback = _field_fallback(base, key, default)
     value = _raw_or_fallback(raw, base, key, default)
     if isinstance(value, int) and not isinstance(value, bool):
@@ -748,7 +732,7 @@ def _db_path() -> Path:
     return HISTORY_PATH.with_name("mdu.sqlite3")
 
 
-_SCHEMA_READY: set = set()         # database files whose journal mode and tables were already set up in this process
+_SCHEMA_READY: set = set()  # database files whose journal mode and tables were already set up in this process
 
 
 def _init_connection(conn: sqlite3.Connection, write: bool, ready: bool = False) -> None:
@@ -797,7 +781,7 @@ def open_db(write: bool = False) -> sqlite3.Connection:
         try:
             try:
                 stat = path.stat()
-                key = f"{path}|{stat.st_dev}|{stat.st_ino}"       # a replaced or rebuilt file is a new file
+                key = f"{path}|{stat.st_dev}|{stat.st_ino}"  # a replaced or rebuilt file is a new file
             except OSError:
                 key = ""
             ready = bool(key) and key in _SCHEMA_READY
@@ -822,7 +806,7 @@ def open_db(write: bool = False) -> sqlite3.Connection:
             last = exc
             time.sleep(0.02 + 0.01 * attempt)
         except BaseException:
-            conn.close()                      # an unreadable file must not leak the handle
+            conn.close()  # an unreadable file must not leak the handle
             raise
     raise last if last else sqlite3.OperationalError("could not open the database")
 
@@ -861,7 +845,12 @@ def check_database() -> dict:
     except sqlite3.Error as exc:
         return {"ok": False, "detail": f"Cannot read the database: {exc}", "exists": True, "history_rows": 0}
     if problems == ["ok"]:
-        return {"ok": True, "detail": f"Database is healthy ({rows} history row(s))", "exists": True, "history_rows": rows}
+        return {
+            "ok": True,
+            "detail": f"Database is healthy ({rows} history row(s))",
+            "exists": True,
+            "history_rows": rows,
+        }
     return {"ok": False, "detail": "; ".join(problems[:3]), "exists": True, "history_rows": rows}
 
 
@@ -879,15 +868,17 @@ def rebuild_database() -> dict:
     try:
         old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
         try:
-            for table, bucket, query in (("history", history_rows, "SELECT id, date, status, url, title, data FROM history ORDER BY seq"),
-                                         ("kv", kv_rows, "SELECT key, value FROM kv")):
+            for table, bucket, query in (
+                ("history", history_rows, "SELECT id, date, status, url, title, data FROM history ORDER BY seq"),
+                ("kv", kv_rows, "SELECT key, value FROM kv"),
+            ):
                 try:
                     cursor = old.execute(query)
                     while True:
                         try:
                             row = cursor.fetchone()
                         except sqlite3.DatabaseError:
-                            break                    # the rest of this table is unreadable; keep what we have
+                            break  # the rest of this table is unreadable; keep what we have
                         if row is None:
                             break
                         bucket.append(row)
@@ -896,7 +887,7 @@ def rebuild_database() -> dict:
         finally:
             old.close()
     except sqlite3.Error:
-        pass                                          # unreadable from the first byte: start fresh
+        pass  # unreadable from the first byte: start fresh
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = path.with_name(f"{path.name}.corrupt-{stamp}")
     path.replace(backup)
@@ -905,10 +896,17 @@ def rebuild_database() -> dict:
         if side.exists():
             side.replace(backup.with_name(backup.name + suffix))
     with db_session(True) as conn:
-        conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?, ?, ?, ?, ?, ?)", history_rows)
+        conn.executemany(
+            "INSERT INTO history(id, date, status, url, title, data) VALUES (?, ?, ?, ?, ?, ?)", history_rows
+        )
         conn.executemany("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", kv_rows)
-    return {"ok": True, "kept_history": len(history_rows), "kept_settings": len(kv_rows), "backup": str(backup),
-            "detail": f"Rebuilt: kept {len(history_rows)} history row(s); damaged file saved as {backup.name}"}
+    return {
+        "ok": True,
+        "kept_history": len(history_rows),
+        "kept_settings": len(kv_rows),
+        "backup": str(backup),
+        "detail": f"Rebuilt: kept {len(history_rows)} history row(s); damaged file saved as {backup.name}",
+    }
 
 
 def _finish_legacy_moves(moves: list) -> None:
@@ -931,7 +929,7 @@ def _import_legacy_json(conn, json_path: Path, key: str, moves: list | None = No
         data = None
     conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?)", (key, "1"))
     if data is not None and moves is not None:
-        moves.append(json_path)           # renamed by the caller once the transaction has committed
+        moves.append(json_path)  # renamed by the caller once the transaction has committed
     return data
 
 
@@ -963,7 +961,13 @@ def normalize_queue_settings(raw) -> dict:
         if len(clean) >= MAX_QUEUES or not isinstance(spec, dict):
             continue
         key = normalize_queue_name(name)
-        entry = {"max_concurrent": 0, "paused": bool(spec.get("paused", False)), "days": "daily", "start": "", "end": ""}
+        entry = {
+            "max_concurrent": 0,
+            "paused": bool(spec.get("paused", False)),
+            "days": "daily",
+            "start": "",
+            "end": "",
+        }
         try:
             entry["max_concurrent"] = max(0, min(int(spec.get("max_concurrent", 0) or 0), MAX_CONCURRENT_DOWNLOADS_CAP))
         except (TypeError, ValueError):
@@ -992,23 +996,33 @@ def load_queue_settings() -> dict:
 def save_queue_settings(settings: dict) -> bool:
     try:
         with db_session(True) as conn:
-            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_settings', ?)",
-                         (json.dumps(normalize_queue_settings(settings)),))
+            conn.execute(
+                "INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_settings', ?)",
+                (json.dumps(normalize_queue_settings(settings)),),
+            )
         return True
     except sqlite3.Error:
         return False
 
 
 def _history_row(entry: dict) -> tuple:
-    return (str(entry.get("id") or ""), str(entry.get("date") or ""), str(entry.get("status") or ""),
-            str(entry.get("url") or ""), str(entry.get("title") or ""), json.dumps(entry, ensure_ascii=False, default=str))
+    return (
+        str(entry.get("id") or ""),
+        str(entry.get("date") or ""),
+        str(entry.get("status") or ""),
+        str(entry.get("url") or ""),
+        str(entry.get("title") or ""),
+        json.dumps(entry, ensure_ascii=False, default=str),
+    )
 
 
 def _import_history_legacy(conn, moves: list | None = None) -> None:
     legacy = _import_legacy_json(conn, HISTORY_PATH, "history_imported", moves)
     if isinstance(legacy, list):
-        conn.executemany("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
-                         [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)])
+        conn.executemany(
+            "INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)",
+            [_history_row(e) for e in legacy[-HISTORY_LIMIT_ROWS:] if isinstance(e, dict)],
+        )
 
 
 def load_history() -> list:
@@ -1054,7 +1068,9 @@ def append_history(entry: dict) -> bool:
         moves: list = []
         with db_session(True) as conn:
             _import_history_legacy(conn, moves)
-            conn.execute("INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", _history_row(entry))
+            conn.execute(
+                "INSERT INTO history(id, date, status, url, title, data) VALUES (?,?,?,?,?,?)", _history_row(entry)
+            )
             conn.execute("DELETE FROM history WHERE seq <= (SELECT MAX(seq) FROM history) - ?", (HISTORY_LIMIT_ROWS,))
         _finish_legacy_moves(moves)
         return True
@@ -1083,8 +1099,13 @@ def load_url_rules() -> dict:
         if not isinstance(data, dict):
             return {"allowlist": [], "blocklist": []}
         return {
-            name: sorted({value.strip().lower() for value in (data.get(name) or [] if isinstance(data.get(name), list) else [])
-                    if isinstance(value, str) and value.strip()})
+            name: sorted(
+                {
+                    value.strip().lower()
+                    for value in (data.get(name) or [] if isinstance(data.get(name), list) else [])
+                    if isinstance(value, str) and value.strip()
+                }
+            )
             for name in ("allowlist", "blocklist")
         }
     except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -1093,8 +1114,13 @@ def load_url_rules() -> dict:
 
 def save_url_rules(rules: dict) -> bool:
     clean = {
-        name: sorted({value.strip().lower() for value in (rules.get(name) or [] if isinstance(rules.get(name), (list, set, tuple)) else [])
-                if isinstance(value, str) and value.strip()})
+        name: sorted(
+            {
+                value.strip().lower()
+                for value in (rules.get(name) or [] if isinstance(rules.get(name), (list, set, tuple)) else [])
+                if isinstance(value, str) and value.strip()
+            }
+        )
         for name in ("allowlist", "blocklist")
     }
     return _atomic_write_json(URL_RULES_PATH, clean)
@@ -1180,6 +1206,7 @@ def _history_safe_options(options: dict, item_title: str = "", item_id: str = ""
 # time (see migrate_queue_state). Both paths count what they skip into
 # state["skipped_private"] so the caller can report it.
 
+
 def _scrub_download_settings(settings: Any) -> dict:
     """Return a copy of a download_settings dict with credential-bearing
     fields stripped.
@@ -1211,10 +1238,7 @@ def _scrub_download_settings(settings: Any) -> dict:
         out.pop(key, None)
     panel = out.get("panel")
     if isinstance(panel, dict):
-        scrubbed = {
-            key: value for key, value in panel.items()
-            if key not in _DOWNLOAD_SETTINGS_SECRET_KEYS
-        }
+        scrubbed = {key: value for key, value in panel.items() if key not in _DOWNLOAD_SETTINGS_SECRET_KEYS}
         # cookie_profile_id and cookie_source aren't credentials per se,
         # but restoring them would silently re-apply whatever cookies
         # the referenced profile holds today - not the ones the download
@@ -1224,6 +1248,7 @@ def _scrub_download_settings(settings: Any) -> dict:
         scrubbed.pop("cookie_source", None)
         out["panel"] = scrubbed
     return out
+
 
 def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
     skipped_private = 0
@@ -1252,10 +1277,9 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
             # are re-applied to the restored item from the *current*
             # session's options panel (see main._current_session_options),
             # so a restored download still authenticates.
-            safe_options = _scrub_extractor_args({
-                key: value for key, value in item["options"].items()
-                if key not in _QUEUE_SECRET_OPTION_KEYS
-            })
+            safe_options = _scrub_extractor_args(
+                {key: value for key, value in item["options"].items() if key not in _QUEUE_SECRET_OPTION_KEYS}
+            )
             state["items"][item_id] = {
                 "url": item["url"],
                 "options": _json_safe_options(safe_options, item.get("title", ""), item_id),
@@ -1270,9 +1294,7 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
                 # R2: scrub credentials from the nested panel dict too.
                 # See _scrub_download_settings' docstring for why the
                 # filter can't live on item["options"] alone.
-                "download_settings": _scrub_download_settings(
-                    item.get("download_settings")
-                ),
+                "download_settings": _scrub_download_settings(item.get("download_settings")),
                 "retry_policy": item.get("retry_policy", {}),
                 "private": False,
                 # Reservation triple: needed so a restored item re-claims
@@ -1285,6 +1307,7 @@ def save_queue_state(queue_items: dict, pending_ids: list) -> bool:
             }
     state["skipped_private"] = skipped_private
     return _store_queue_state(state)
+
 
 def migrate_queue_state(state: dict) -> dict:
     version = state.get("schema_version", 0)
@@ -1328,8 +1351,9 @@ def migrate_queue_state(state: dict) -> dict:
             "url": item["url"],
             "options": item.get("options") if isinstance(item.get("options"), dict) else {},
             "title": item.get("title") or item["url"],
-            "status": item.get("status") if item.get("status") in
-            ("Queued", "Downloading", "Paused", "Verifying") else "Queued",
+            "status": item.get("status")
+            if item.get("status") in ("Queued", "Downloading", "Paused", "Verifying")
+            else "Queued",
             "folder": item.get("folder"),
             "group_id": item.get("group_id"),
             "group_title": item.get("group_title") if isinstance(item.get("group_title"), str) else "",
@@ -1359,7 +1383,10 @@ def migrate_queue_state(state: dict) -> dict:
 def _store_queue_state(state: dict) -> bool:
     try:
         with db_session(True) as conn:
-            conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(state, ensure_ascii=False, default=str),))
+            conn.execute(
+                "INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)",
+                (json.dumps(state, ensure_ascii=False, default=str),),
+            )
             conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state_imported', '1')")
         return True
     except sqlite3.Error:
@@ -1374,7 +1401,9 @@ def load_queue_state() -> dict | None:
             with db_session(True) as conn:
                 legacy = _import_legacy_json(conn, QUEUE_STATE_PATH, "queue_state_imported", moves)
                 if isinstance(legacy, dict):
-                    conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),))
+                    conn.execute(
+                        "INSERT OR REPLACE INTO kv(key, value) VALUES ('queue_state', ?)", (json.dumps(legacy),)
+                    )
             _finish_legacy_moves(moves)
         with db_session() as conn:
             row = conn.execute("SELECT value FROM kv WHERE key='queue_state'").fetchone()
@@ -1397,6 +1426,7 @@ def clear_queue_state() -> None:
 # ======================================================================
 # Cookie profiles
 # ======================================================================
+
 
 def normalize_cookie_profile(profile: Any) -> dict | None:
     if not isinstance(profile, dict):
@@ -1444,6 +1474,7 @@ def save_cookie_profiles(profiles: list) -> bool:
 # ======================================================================
 # Download profiles
 # ======================================================================
+
 
 def normalize_download_profile(profile: Any) -> dict | None:
     if not isinstance(profile, dict):
@@ -1497,6 +1528,7 @@ def save_download_profiles(profiles: list) -> bool:
 # Stats
 # ======================================================================
 
+
 def get_default_stats() -> dict:
     return {
         "total_downloads": 0,
@@ -1525,8 +1557,7 @@ def _clean_stats_entry(entry: dict) -> dict:
     cleaned = dict(entry)
     for key in ("size", "duration"):
         value = cleaned.get(key, 0)
-        if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or value < 0):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             value = 0
         cleaned[key] = value
     return cleaned
@@ -1555,8 +1586,7 @@ def _normalize_stats(raw: Any) -> dict:
     if not isinstance(raw, dict):
         return get_default_stats()
     result = dict(get_default_stats())
-    for key in ("total_downloads", "successful", "failed",
-                "total_bytes", "total_time"):
+    for key in ("total_downloads", "successful", "failed", "total_bytes", "total_time"):
         value = raw.get(key)
         if isinstance(value, bool):
             continue
@@ -1570,9 +1600,9 @@ def _normalize_stats(raw: Any) -> dict:
         value = raw.get(key)
         if isinstance(value, dict):
             result[key] = {
-                str(k): int(v) for k, v in value.items()
-                if isinstance(v, (int, float)) and not isinstance(v, bool)
-                and (isinstance(v, int) or math.isfinite(v))
+                str(k): int(v)
+                for k, v in value.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and (isinstance(v, int) or math.isfinite(v))
             }
     history = raw.get("history")
     if isinstance(history, list):
@@ -1584,8 +1614,7 @@ def save_stats(stats: dict) -> bool:
     return _atomic_write_json(STATS_PATH, stats)
 
 
-def update_stats(success: bool, file_size: int = 0, duration: float = 0,
-                  website: str = "", fmt: str = "") -> None:
+def update_stats(success: bool, file_size: int = 0, duration: float = 0, website: str = "", fmt: str = "") -> None:
     """Append one download event to the persistent stats log.
 
     Phase 6 (statistics dashboard): each history row now also carries
@@ -1620,14 +1649,16 @@ def update_stats(success: bool, file_size: int = 0, duration: float = 0,
             stats["by_website"][website] = stats["by_website"].get(website, 0) + 1
         if fmt:
             stats["by_format"][fmt] = stats["by_format"].get(fmt, 0) + 1
-        stats["history"].append({
-            "time": datetime.now().isoformat(),
-            "success": success,
-            "size": file_size,
-            "website": website,
-            "duration": float(duration) if duration else 0.0,
-            "format": fmt or "",
-        })
+        stats["history"].append(
+            {
+                "time": datetime.now().isoformat(),
+                "success": success,
+                "size": file_size,
+                "website": website,
+                "duration": float(duration) if duration else 0.0,
+                "format": fmt or "",
+            }
+        )
         stats["history"] = stats["history"][-5000:]
         save_stats(stats)
     except Exception as e:  # noqa: BLE001
@@ -1637,6 +1668,7 @@ def update_stats(success: bool, file_size: int = 0, duration: float = 0,
 # ======================================================================
 # Settings
 # ======================================================================
+
 
 def backup_config() -> bool:
     """Copy the current settings file to CONFIG_BACKUP_PATH, atomically.
@@ -1689,6 +1721,7 @@ def restore_config_backup() -> bool:
             pass
         return False
 
+
 def migrate_settings(raw: dict) -> dict:
     if not isinstance(raw, dict):
         return {}
@@ -1716,11 +1749,19 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["schema_version"] = SETTINGS_SCHEMA_VERSION
 
     validated["folder"] = _str_field(
-        raw, base, "folder", str(Path.home() / "Downloads"), allow_empty=True,
+        raw,
+        base,
+        "folder",
+        str(Path.home() / "Downloads"),
+        allow_empty=True,
     )
     validated["media_type"] = _enum_field(raw, base, "media_type", ("video", "audio"), "video")
     validated["preferred_quality"] = _enum_field(
-        raw, base, "preferred_quality", VIDEO_QUALITY_PRESETS, "Best",
+        raw,
+        base,
+        "preferred_quality",
+        VIDEO_QUALITY_PRESETS,
+        "Best",
     )
     validated["container"] = _enum_field(raw, base, "container", CONTAINER_OPTIONS, "Auto")
 
@@ -1739,37 +1780,63 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["auto_check_ytdlp_updates"] = _bool_field(raw, base, "auto_check_ytdlp_updates", True)
     validated["auto_check_app_updates"] = _bool_field(raw, base, "auto_check_app_updates", True)
     validated["app_update_channel"] = _enum_field(
-        raw, base, "app_update_channel", APP_UPDATE_CHANNELS, "Stable",
+        raw,
+        base,
+        "app_update_channel",
+        APP_UPDATE_CHANNELS,
+        "Stable",
     )
     validated["last_app_update_check"] = _str_field(
-        raw, base, "last_app_update_check", "", allow_empty=True,
+        raw,
+        base,
+        "last_app_update_check",
+        "",
+        allow_empty=True,
     )
     # Item 5: last version whose What's New dialog was acknowledged.
     # Blank on a fresh install (no dialog) or after a first-run wizard
     # (also no dialog - the wizard is the intro). Set on every
     # subsequent version bump whose version has release notes.
     validated["last_seen_version"] = _str_field(
-        raw, base, "last_seen_version", "", allow_empty=True,
+        raw,
+        base,
+        "last_seen_version",
+        "",
+        allow_empty=True,
     )
     validated["last_ytdlp_update_check"] = _str_field(
-        raw, base, "last_ytdlp_update_check", "", allow_empty=True,
+        raw,
+        base,
+        "last_ytdlp_update_check",
+        "",
+        allow_empty=True,
     )
     validated["theme_mode"] = _enum_field(raw, base, "theme_mode", ("manual", "system"), "manual")
-        # Part 5: Simple shows resolution + container only; Advanced shows everything.
+    # Part 5: Simple shows resolution + container only; Advanced shows everything.
     validated["ui_level"] = _enum_field(raw, base, "ui_level", ("simple", "advanced"), "simple")
     # Part 6: free-text yt-dlp flags added to every download (parsed by core.processing.media).
+    from core.shortcuts import clean_overrides
+
+    validated["shortcuts"] = clean_overrides(raw.get("shortcuts"))
     validated["raw_ydl_options"] = _str_field(raw, base, "raw_ydl_options", "", allow_empty=True)
     # Part 8: dynamic colour and window effects (see ui/toolkit/appearance.py).
-    validated["accent_source"] = _enum_field(raw, base, "accent_source", ("default", "color", "system", "wallpaper", "preset"), "default")
+    validated["accent_source"] = _enum_field(
+        raw, base, "accent_source", ("default", "color", "system", "wallpaper", "preset"), "default"
+    )
     from core.theme.presets import DEFAULT_PRESET, preset_ids
+
     validated["theme_preset"] = _enum_field(raw, base, "theme_preset", tuple(preset_ids()), DEFAULT_PRESET)
     validated["glass_strength"] = _enum_field(raw, base, "glass_strength", ("subtle", "balanced", "bold"), "bold")
     validated["reduce_transparency"] = _bool_field(raw, base, "reduce_transparency", False)
     _accent = _str_field(raw, base, "accent_color", "#6750A4")
     validated["accent_color"] = _accent if re.fullmatch(r"#[0-9A-Fa-f]{6}", _accent or "") else "#6750A4"
     validated["accent_variant"] = _enum_field(
-        raw, base, "accent_variant",
-        ("tonal_spot", "vibrant", "expressive", "fruit_salad", "neutral", "monochrome"), "tonal_spot")
+        raw,
+        base,
+        "accent_variant",
+        ("tonal_spot", "vibrant", "expressive", "fruit_salad", "neutral", "monochrome"),
+        "tonal_spot",
+    )
     _contrast = raw.get("accent_contrast", (base or {}).get("accent_contrast", 0.0))
     try:
         validated["accent_contrast"] = max(0.0, min(1.0, float(_contrast)))
@@ -1778,30 +1845,41 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
             validated["accent_contrast"] = max(0.0, min(1.0, float((base or {}).get("accent_contrast", 0.0))))
         except (TypeError, ValueError, OverflowError):
             validated["accent_contrast"] = 0.0
-    validated["window_material"] = _enum_field(raw, base, "window_material", ("none", "mica", "mica_alt", "acrylic"), "none")
+    validated["window_material"] = _enum_field(
+        raw, base, "window_material", ("none", "mica", "mica_alt", "acrylic"), "none"
+    )
     validated["fx_titlebar"] = _bool_field(raw, base, "fx_titlebar", True)
     validated["fx_theme_fade"] = _bool_field(raw, base, "fx_theme_fade", True)
     validated["fx_window_fade"] = _bool_field(raw, base, "fx_window_fade", True)
     # PART 2: layout direction. "auto" defers to Qt (which reads the
     # system locale), "ltr" / "rtl" force it. Used by main._apply_theme.
     validated["ui_layout_direction"] = _enum_field(
-        raw, base, "ui_layout_direction",
-        ("auto", "ltr", "rtl"), "auto",
+        raw,
+        base,
+        "ui_layout_direction",
+        ("auto", "ltr", "rtl"),
+        "auto",
     )
     # Window memory: saveGeometry() bytes as base64 text, and the page
     # that was open. Anything malformed falls back to "no saved state"
     # so a hand-edited file can never stop the window from opening.
     _geo = raw.get("window_geometry", (base or {}).get("window_geometry", ""))
     validated["window_geometry"] = (
-        _geo if isinstance(_geo, str) and 0 < len(_geo) <= 4096
-        and re.fullmatch(r"[A-Za-z0-9+/=]+", _geo) else ""
+        _geo if isinstance(_geo, str) and 0 < len(_geo) <= 4096 and re.fullmatch(r"[A-Za-z0-9+/=]+", _geo) else ""
     )
     validated["ui_density"] = _enum_field(
-        raw, base, "ui_density", ("comfortable", "compact"), "comfortable",
+        raw,
+        base,
+        "ui_density",
+        ("comfortable", "compact"),
+        "comfortable",
     )
     validated["last_page"] = _enum_field(
-        raw, base, "last_page",
-        ("download", "queue", "torrents", "history", "tools", "settings"), "download",
+        raw,
+        base,
+        "last_page",
+        ("download", "queue", "torrents", "history", "tools", "settings"),
+        "download",
     )
     # Item 13: font-size scale (percentage). The four values the
     # Appearance tab offers are the only valid ones; anything else
@@ -1831,9 +1909,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     else:
         # No close_behavior field in the file (or an invalid value) -
         # derive from the legacy boolean so the migration is lossless.
-        validated["close_behavior"] = (
-            "tray_always" if validated["minimize_to_tray"] else "quit"
-        )
+        validated["close_behavior"] = "tray_always" if validated["minimize_to_tray"] else "quit"
     # Keep minimize_to_tray in sync with close_behavior. Any code
     # (including any external script or an older version of this app)
     # that still reads the legacy key sees the right "close to tray at
@@ -1844,31 +1920,55 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # just skip the embed for that download. Empty string keeps the
     # original ask-every-time behaviour for existing users.
     validated["thumbnail_webm_choice"] = _str_field(
-        raw, base, "thumbnail_webm_choice", "", allow_empty=True,
+        raw,
+        base,
+        "thumbnail_webm_choice",
+        "",
+        allow_empty=True,
     )
     validated["advanced_formats"] = _bool_field(raw, base, "advanced_formats", False)
 
     validated["sub_lang"] = _str_field(raw, base, "sub_lang", "en", allow_empty=False)
     validated["sub_format"] = _enum_field(raw, base, "sub_format", SUBTITLE_FORMAT_OPTIONS, "SRT")
     validated["folder_structure"] = _enum_field(
-        raw, base, "folder_structure", FOLDER_STRUCTURE_OPTIONS, FOLDER_STRUCTURE_OPTIONS[0],
+        raw,
+        base,
+        "folder_structure",
+        FOLDER_STRUCTURE_OPTIONS,
+        FOLDER_STRUCTURE_OPTIONS[0],
     )
     # Phase 5 item 7: custom folder names for "By type (Videos/Audio)".
     # sanitize_filename runs at use time (in resolve_download_folder),
     # so a bad value here can't escape into the filesystem.
     validated["video_folder_name"] = _str_field(
-        raw, base, "video_folder_name", "Videos", allow_empty=False,
+        raw,
+        base,
+        "video_folder_name",
+        "Videos",
+        allow_empty=False,
     )
     validated["audio_folder_name"] = _str_field(
-        raw, base, "audio_folder_name", "Audio", allow_empty=False,
+        raw,
+        base,
+        "audio_folder_name",
+        "Audio",
+        allow_empty=False,
     )
     validated["max_concurrent_downloads"] = _int_field(
-        raw, base, "max_concurrent_downloads", DEFAULT_MAX_CONCURRENT_DOWNLOADS,
-        min_val=MIN_CONCURRENT_DOWNLOADS, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
+        raw,
+        base,
+        "max_concurrent_downloads",
+        DEFAULT_MAX_CONCURRENT_DOWNLOADS,
+        min_val=MIN_CONCURRENT_DOWNLOADS,
+        max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
     )
     validated["max_concurrent_per_domain"] = _int_field(
-        raw, base, "max_concurrent_per_domain", 2,
-        min_val=1, max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
+        raw,
+        base,
+        "max_concurrent_per_domain",
+        2,
+        min_val=1,
+        max_val=MAX_CONCURRENT_DOWNLOADS_CAP,
     )
 
     # Phase 5 item 1: bandwidth schedules. Each entry must be a dict
@@ -1876,7 +1976,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # Invalid entries are dropped (not raised) so a hand-edited
     # settings file can't crash startup.
     raw_schedules = _raw_or_fallback(
-        raw, base, "bandwidth_schedules", [],
+        raw,
+        base,
+        "bandwidth_schedules",
+        [],
     )
     clean_schedules: list = []
     if isinstance(raw_schedules, list):
@@ -1890,6 +1993,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
             except (TypeError, ValueError, OverflowError):
                 continue
             from core.base import _HHMM_RE as _SCHED_RE
+
             if not _SCHED_RE.match(start) or not _SCHED_RE.match(end):
                 continue
             if limit < 0:
@@ -1897,16 +2001,24 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
             days = parse_days(entry.get("days"))
             if days is None:
                 continue
-            clean_schedules.append({
-                "start": start, "end": end, "limit_kbps": limit, "days": days,
-            })
+            clean_schedules.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "limit_kbps": limit,
+                    "days": days,
+                }
+            )
     validated["bandwidth_schedules"] = clean_schedules
 
     # Phase 5 item 2: per-site speed overrides. Dict of {host: kbps|None}.
     # None (like a missing host) means "inherit"; use 0 for unlimited. Host strings are
     # lowercased; invalid values are dropped.
     raw_site_limits = _raw_or_fallback(
-        raw, base, "per_site_speed_limits", {},
+        raw,
+        base,
+        "per_site_speed_limits",
+        {},
     )
     clean_site_limits: dict = {}
     if isinstance(raw_site_limits, dict):
@@ -1933,7 +2045,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # global min/max request interval). None / missing means
     # "inherit" and is dropped from the dict on save.
     raw_site_delays = _raw_or_fallback(
-        raw, base, "per_site_request_delay_ms", {},
+        raw,
+        base,
+        "per_site_request_delay_ms",
+        {},
     )
     clean_site_delays: dict = {}
     if isinstance(raw_site_delays, dict):
@@ -1951,12 +2066,15 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
                 continue
             if delay_ms >= 0:
                 clean_site_delays[host] = delay_ms
-    validated["per_site_request_delay_ms"] = clean_site_delays    
+    validated["per_site_request_delay_ms"] = clean_site_delays
 
     # Phase 5 item 8: queue completion action + delay.
     validated["completion_action"] = _enum_field(
-        raw, base, "completion_action",
-        COMPLETION_ACTIONS, DEFAULT_COMPLETION_ACTION,
+        raw,
+        base,
+        "completion_action",
+        COMPLETION_ACTIONS,
+        DEFAULT_COMPLETION_ACTION,
     )
     # Phase 7 item 11: webhook URL + subscribed events.
     # URL must be empty or start with "https://"; anything else is
@@ -1969,24 +2087,39 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         _webhook_raw = ""
     validated["webhook_url"] = _webhook_raw
     from core.base import WEBHOOK_EVENTS as _WEBHOOK_EVENTS
+
     _events_raw = _raw_or_fallback(raw, base, "webhook_events", [])
     if not isinstance(_events_raw, list):
         _events_raw = []
-    validated["webhook_events"] = [
-        e for e in _events_raw if isinstance(e, str) and e in _WEBHOOK_EVENTS
-    ]
+    validated["webhook_events"] = [e for e in _events_raw if isinstance(e, str) and e in _WEBHOOK_EVENTS]
     validated["completion_action_delay_seconds"] = _int_field(
-        raw, base, "completion_action_delay_seconds", 60,
-        min_val=10, max_val=600,
+        raw,
+        base,
+        "completion_action_delay_seconds",
+        60,
+        min_val=10,
+        max_val=600,
     )
     validated["filename_format"] = _enum_field(
-        raw, base, "filename_format", FILENAME_FORMAT_OPTIONS, "Title",
+        raw,
+        base,
+        "filename_format",
+        FILENAME_FORMAT_OPTIONS,
+        "Title",
     )
     validated["custom_filename_template"] = _str_field(
-        raw, base, "custom_filename_template", "%(title)s.%(ext)s", allow_empty=True,
+        raw,
+        base,
+        "custom_filename_template",
+        "%(title)s.%(ext)s",
+        allow_empty=True,
     )
     validated["speed_limit"] = _enum_field(
-        raw, base, "speed_limit", SPEED_LIMIT_OPTIONS, "Unlimited",
+        raw,
+        base,
+        "speed_limit",
+        SPEED_LIMIT_OPTIONS,
+        "Unlimited",
     )
     validated["custom_speed"] = _str_field(raw, base, "custom_speed", "", allow_empty=True)
 
@@ -2002,15 +2135,23 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # and the pin is recomputed from "now" as if the value had just
     # been typed.
     validated["scheduled_start_at"] = _str_field(
-        raw, base, "scheduled_start_at", "", allow_empty=True,
+        raw,
+        base,
+        "scheduled_start_at",
+        "",
+        allow_empty=True,
     )
     validated["post_download_command"] = _str_field(
-        raw, base, "post_download_command", "", allow_empty=True,
+        raw,
+        base,
+        "post_download_command",
+        "",
+        allow_empty=True,
     )
     from core.processing.media import normalize_rules
+
     validated["post_download_rules"] = normalize_rules(
-        raw["post_download_rules"] if "post_download_rules" in raw
-        else (base or {}).get("post_download_rules", [])
+        raw["post_download_rules"] if "post_download_rules" in raw else (base or {}).get("post_download_rules", [])
     )
     validated["avoid_overwrite"] = _bool_field(raw, base, "avoid_overwrite", True)
     validated["embed_metadata"] = _bool_field(raw, base, "embed_metadata", False)
@@ -2023,14 +2164,19 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["clip_keyframes"] = _bool_field(raw, base, "clip_keyframes", True)
     validated["sponsorblock"] = _bool_field(raw, base, "sponsorblock", False)
     validated["sponsorblock_cats"] = _enum_field(
-        raw, base, "sponsorblock_cats", SPONSORBLOCK_PRESETS, SPONSORBLOCK_PRESETS[0],
+        raw,
+        base,
+        "sponsorblock_cats",
+        SPONSORBLOCK_PRESETS,
+        SPONSORBLOCK_PRESETS[0],
     )
     validated["clipboard_monitor"] = _bool_field(raw, base, "clipboard_monitor", False)
     validated["drop_zone_visible"] = _bool_field(raw, base, "drop_zone_visible", False)
     _zone_pos = raw.get("drop_zone_pos", (base or {}).get("drop_zone_pos"))
     validated["drop_zone_pos"] = (
         [int(_zone_pos[0]), int(_zone_pos[1])]
-        if isinstance(_zone_pos, (list, tuple)) and len(_zone_pos) == 2
+        if isinstance(_zone_pos, (list, tuple))
+        and len(_zone_pos) == 2
         and all(isinstance(v, int) and not isinstance(v, bool) and -100_000 <= v <= 100_000 for v in _zone_pos)
         else None
     )
@@ -2038,51 +2184,82 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["api_enabled"] = _bool_field(raw, base, "api_enabled", False)
     validated["start_app_for_browser"] = _bool_field(raw, base, "start_app_for_browser", False)
     hotkey = _str_field(raw, base, "global_hotkey", "", allow_empty=True).strip()
-    validated["global_hotkey"] = hotkey if _valid_hotkey(hotkey) else ""      # "" = off; e.g. "Ctrl+Alt+D"
-    validated["lan_enabled"] = _bool_field(raw, base, "lan_enabled", False)   # let paired phones reach the app (off)
-    validated["lan_https"] = _bool_field(raw, base, "lan_https", False)       # encrypt that access (self-signed certificate)
+    validated["global_hotkey"] = hotkey if _valid_hotkey(hotkey) else ""  # "" = off; e.g. "Ctrl+Alt+D"
+    validated["lan_enabled"] = _bool_field(raw, base, "lan_enabled", False)  # let paired phones reach the app (off)
+    validated["lan_https"] = _bool_field(raw, base, "lan_https", False)  # encrypt that access (self-signed certificate)
     validated["api_port"] = _int_field(raw, base, "api_port", 8765, min_val=1024, max_val=65535)
+    from core.net import api_limits
+
+    validated["api_limits"] = api_limits.limits_as_settings(api_limits.clean_limits(raw.get("api_limits")))
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the
     # queue while the OS reports a metered connection. Default False
     # so existing users see no behaviour change on first launch after
     # upgrading.
     validated["pause_on_metered"] = _bool_field(raw, base, "pause_on_metered", False)
-    validated["pause_on_battery"] = _bool_field(raw, base, "pause_on_battery", False)    # hold the queue on battery power
+    validated["pause_on_battery"] = _bool_field(raw, base, "pause_on_battery", False)  # hold the queue on battery power
     # Default-download-manager setup (core/system/defaults.py): what the user chose, and when we last reminded them.
     validated["start_with_windows"] = _bool_field(raw, base, "start_with_windows", False)
     validated["default_setup_done"] = _bool_field(raw, base, "default_setup_done", False)
     validated["defaults_last_nag"] = _int_field(raw, base, "defaults_last_nag", 0, min_val=0)
     validated["watch_folder_path"] = _str_field(
-        raw, base, "watch_folder_path", "", allow_empty=True,
+        raw,
+        base,
+        "watch_folder_path",
+        "",
+        allow_empty=True,
     )
     validated["proxy"] = _str_field(raw, base, "proxy", "", allow_empty=True)
     validated["user_agent"] = _str_field(raw, base, "user_agent", "", allow_empty=True)
     validated["max_retries"] = _int_field(raw, base, "max_retries", 3, min_val=0, max_val=10)
     for setting, default in (
-        ("retry_network", True), ("retry_http", True), ("retry_timeout", True),
-        ("retry_extraction", True), ("retry_fragments", True),
-        ("retry_postprocessing", False), ("resume_partial_downloads", True),
+        ("retry_network", True),
+        ("retry_http", True),
+        ("retry_timeout", True),
+        ("retry_extraction", True),
+        ("retry_fragments", True),
+        ("retry_postprocessing", False),
+        ("resume_partial_downloads", True),
         ("retry_stalled", True),
     ):
         validated[setting] = _bool_field(raw, base, setting, default)
     validated["retry_delay_seconds"] = _int_field(
-        raw, base, "retry_delay_seconds", 5, min_val=1, max_val=3600,
+        raw,
+        base,
+        "retry_delay_seconds",
+        5,
+        min_val=1,
+        max_val=3600,
     )
     # PART 2: per-site request pacing. Passed straight to yt-dlp's
     # sleep_interval / max_sleep_interval. Zero means "no artificial
     # delay" (current behaviour).
     validated["min_request_interval_ms"] = _int_field(
-        raw, base, "min_request_interval_ms", 0, min_val=0, max_val=60000,
+        raw,
+        base,
+        "min_request_interval_ms",
+        0,
+        min_val=0,
+        max_val=60000,
     )
     validated["max_request_interval_ms"] = _int_field(
-        raw, base, "max_request_interval_ms", 0, min_val=0, max_val=60000,
+        raw,
+        base,
+        "max_request_interval_ms",
+        0,
+        min_val=0,
+        max_val=60000,
     )
     # Item 8: stall detection. Bounded 30..600 s: below 30 s a slow
     # but healthy download would be killed spuriously; above 600 s
     # a genuinely dead connection wastes ten minutes before retry.
     validated["stall_timeout_seconds"] = _int_field(
-        raw, base, "stall_timeout_seconds", 90, min_val=30, max_val=600,
+        raw,
+        base,
+        "stall_timeout_seconds",
+        90,
+        min_val=30,
+        max_val=600,
     )
     validated["virus_scan"] = _enum_field(raw, base, "virus_scan", VIRUS_SCAN_OPTIONS, VIRUS_SCAN_OPTIONS[0])
     validated["virus_scan_delete"] = _bool_field(raw, base, "virus_scan_delete", False)
@@ -2090,31 +2267,60 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["duplicate_action"] = _enum_field(raw, base, "duplicate_action", ("Ask", "Skip", "Allow"), "Ask")
     validated["auto_verify_enabled"] = _bool_field(raw, base, "auto_verify_enabled", True)
     validated["auto_verify_max_size_mb"] = _int_field(
-        raw, base, "auto_verify_max_size_mb", 0, min_val=0, max_val=1_000_000,
+        raw,
+        base,
+        "auto_verify_max_size_mb",
+        0,
+        min_val=0,
+        max_val=1_000_000,
     )
     validated["auto_verify_scope"] = _enum_field(
-        raw, base, "auto_verify_scope", VERIFY_SCOPE_OPTIONS, VERIFY_SCOPE_OPTIONS[0],
+        raw,
+        base,
+        "auto_verify_scope",
+        VERIFY_SCOPE_OPTIONS,
+        VERIFY_SCOPE_OPTIONS[0],
     )
     validated["retry_delay_schedule"] = _str_field(
-        raw, base, "retry_delay_schedule", "", allow_empty=True,
+        raw,
+        base,
+        "retry_delay_schedule",
+        "",
+        allow_empty=True,
     )
 
     validated["aria2c_enabled"] = _bool_field(raw, base, "aria2c_enabled", False)
     validated["aria2c_connections"] = _int_field(
-        raw, base, "aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS,
-        min_val=MIN_ARIA2C_CONNECTIONS, max_val=MAX_ARIA2C_CONNECTIONS,
+        raw,
+        base,
+        "aria2c_connections",
+        DEFAULT_ARIA2C_CONNECTIONS,
+        min_val=MIN_ARIA2C_CONNECTIONS,
+        max_val=MAX_ARIA2C_CONNECTIONS,
     )
     # Item 1: max download size. 0 = disabled.
     validated["max_size_mb"] = _int_field(
-        raw, base, "max_size_mb", 0, min_val=0, max_val=1_000_000,
+        raw,
+        base,
+        "max_size_mb",
+        0,
+        min_val=0,
+        max_val=1_000_000,
     )
     # Item 3: download archive. The path is validated lazily (yt-dlp
     # handles a missing file by creating it), so any string is fine.
     validated["download_archive_enabled"] = _bool_field(
-        raw, base, "download_archive_enabled", False,
+        raw,
+        base,
+        "download_archive_enabled",
+        False,
     )
     validated["download_archive_path"] = _str_field(
-        raw, base, "download_archive_path", "", allow_empty=True,
+        raw,
+        base,
+        "download_archive_path",
+        "",
+        allow_empty=True,
     )
 
     validated["subdirectory_extractor"] = _bool_field(raw, base, "subdirectory_extractor", False)
@@ -2122,16 +2328,32 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["private_mode"] = _bool_field(raw, base, "private_mode", False)
 
     validated["cookie_profile_id"] = _str_field(
-        raw, base, "cookie_profile_id", "", allow_empty=True,
+        raw,
+        base,
+        "cookie_profile_id",
+        "",
+        allow_empty=True,
     )
     validated["download_profile_id"] = _str_field(
-        raw, base, "download_profile_id", "", allow_empty=True,
+        raw,
+        base,
+        "download_profile_id",
+        "",
+        allow_empty=True,
     )
     validated["cookie_source"] = _enum_field(
-        raw, base, "cookie_source", COOKIE_SOURCE_OPTIONS, COOKIE_SOURCE_OPTIONS[0],
+        raw,
+        base,
+        "cookie_source",
+        COOKIE_SOURCE_OPTIONS,
+        COOKIE_SOURCE_OPTIONS[0],
     )
     validated["cookie_file"] = _str_field(
-        raw, base, "cookie_file", "", allow_empty=True,
+        raw,
+        base,
+        "cookie_file",
+        "",
+        allow_empty=True,
     )
 
     validated["split_chapters"] = _bool_field(raw, base, "split_chapters", False)
@@ -2139,14 +2361,21 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
 
     # Item 19: thumbnail output format.
     validated["thumbnail_format"] = _enum_field(
-        raw, base, "thumbnail_format", THUMBNAIL_FORMAT_OPTIONS, "Original",
+        raw,
+        base,
+        "thumbnail_format",
+        THUMBNAIL_FORMAT_OPTIONS,
+        "Original",
     )
     # Item 20: subtitle delivery mode. Backwards compatible with the
     # old bool "embed_subs" - if that was True but no new mode is
     # stored, treat it as "embed". If False, "sidecar". The old bool
     # is not read anywhere else, so no writer needs to keep it.
     validated["subtitle_delivery_mode"] = _enum_field(
-        raw, base, "subtitle_delivery_mode", SUBTITLE_DELIVERY_MODES,
+        raw,
+        base,
+        "subtitle_delivery_mode",
+        SUBTITLE_DELIVERY_MODES,
         "embed" if _bool_field(raw, base, "embed_subs", False) else "sidecar",
     )
     # Item 21: comments (extracted into the .info.json sidecar).
@@ -2161,20 +2390,37 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # commonly used alone; custom headers is a power feature).
     validated["referer"] = _str_field(raw, base, "referer", "", allow_empty=True)
     validated["custom_headers"] = _str_field(
-        raw, base, "custom_headers", "", allow_empty=True,
+        raw,
+        base,
+        "custom_headers",
+        "",
+        allow_empty=True,
     )
     validated["force_ip_mode"] = _enum_field(
-        raw, base, "force_ip_mode", ("auto", "ipv4", "ipv6"), "auto",
+        raw,
+        base,
+        "force_ip_mode",
+        ("auto", "ipv4", "ipv6"),
+        "auto",
     )
     validated["source_address"] = _str_field(
-        raw, base, "source_address", "", allow_empty=True,
+        raw,
+        base,
+        "source_address",
+        "",
+        allow_empty=True,
     )
 
     # Item 10: fragments per download. Parallel to the aria2c
     # connections setting but applies to yt-dlp's native DASH/HLS
     # downloader, not aria2c.
     validated["concurrent_fragment_downloads"] = _int_field(
-        raw, base, "concurrent_fragment_downloads", 4, min_val=1, max_val=16,
+        raw,
+        base,
+        "concurrent_fragment_downloads",
+        4,
+        min_val=1,
+        max_val=16,
     )
 
     # Item 51: auto-categorisation. When enabled, downloads land in a
@@ -2183,11 +2429,16 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # but validation only ensures they're non-empty strings - a name
     # that breaks the sanitizer is that function's problem, not ours.
     validated["categorize_enabled"] = _bool_field(
-        raw, base, "categorize_enabled", False,
+        raw,
+        base,
+        "categorize_enabled",
+        False,
     )
     for _cat_key in ("music", "podcast", "tutorial", "other"):
         validated[f"category_folder_{_cat_key}"] = _str_field(
-            raw, base, f"category_folder_{_cat_key}",
+            raw,
+            base,
+            f"category_folder_{_cat_key}",
             _default_category_folder(_cat_key),
             allow_empty=False,
         )
@@ -2197,7 +2448,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # description) to "put in its own folder".
     for _aux_key in ("subtitle", "thumbnail", "infojson", "description"):
         validated[f"aux_subfolder_{_aux_key}"] = _bool_field(
-            raw, base, f"aux_subfolder_{_aux_key}", False,
+            raw,
+            base,
+            f"aux_subfolder_{_aux_key}",
+            False,
         )
 
     return validated
@@ -2213,13 +2467,16 @@ def _default_category_folder(category: str) -> str:
     correct place to catch it.
     """
     return {
-        "music": "Music", "podcast": "Podcasts",
-        "tutorial": "Tutorials", "other": "Other",
+        "music": "Music",
+        "podcast": "Podcasts",
+        "tutorial": "Tutorials",
+        "other": "Other",
     }.get(category, "Other")
 
 
 def save_settings(data: dict) -> bool:
     return _atomic_write_json(CONFIG_PATH, data)
+
 
 def migrate_linux_legacy_data() -> list:
     """C4: one-shot migration of Linux data files from ~ to ~/.config/mdu.
@@ -2240,6 +2497,7 @@ def migrate_linux_legacy_data() -> list:
     location already has a settings file).
     """
     import sys
+
     if not sys.platform.startswith("linux"):
         return []
     if IS_PORTABLE:
@@ -2311,374 +2569,6 @@ def migrate_linux_legacy_data() -> list:
             pass
     return migrated
 
-# ============================================================================
-# subscriptions - Subscriptions: watch a channel or playlist and surface new uploads.
-# ============================================================================
-
-MODES = ("notify", "queue")
-MAX_SUBSCRIPTIONS = 50
-MAX_SEEN = 3000
-MAX_PENDING = 200
-FETCH_LIMIT = 50                 # newest entries looked at per check
-ERROR_RETRY_SECONDS = 3600       # retry a failed check sooner than the full interval
-
-
-def new_subscription(url: str, name: str = "") -> dict:
-    return {
-        "id": uuid.uuid4().hex[:12], "name": name or url, "url": url.strip(),
-        "enabled": True, "interval_hours": 6, "mode": "notify",
-        "include": "", "exclude": "", "min_minutes": 0, "max_minutes": 0,
-        "backfill": 0, "initialized": False, "seen": [], "pending": [],
-        "last_checked": 0.0, "last_error": "", "found_total": 0,
-    }
-
-
-def _text(value, limit: int) -> str:
-    return value.strip()[:limit] if isinstance(value, str) else ""
-
-
-def _int(value, low: int, high: int, default: int) -> int:
-    try:
-        return max(low, min(int(value), high))
-    except (TypeError, ValueError, OverflowError):     # OverflowError: a hand-edited "Infinity"
-        return default
-
-
-def normalize_subscription(raw) -> dict | None:
-    """A clean copy of ``raw`` or None if it isn't a usable subscription
-    (needs an http(s) URL). Bad field values fall back to defaults."""
-    if not isinstance(raw, dict):
-        return None
-    url = _text(raw.get("url"), 1000)
-    if not url.lower().startswith(("http://", "https://")):
-        return None
-    base = new_subscription(url)
-    sub = dict(base)
-    sub["id"] = _text(raw.get("id"), 32) or base["id"]
-    sub["name"] = _text(raw.get("name"), 100) or url
-    sub["enabled"] = bool(raw.get("enabled", True))
-    sub["interval_hours"] = _int(raw.get("interval_hours"), 1, 168, 6)
-    mode = raw.get("mode")
-    sub["mode"] = mode if mode in MODES else "notify"
-    sub["include"] = _text(raw.get("include"), 200)
-    sub["exclude"] = _text(raw.get("exclude"), 200)
-    sub["min_minutes"] = _int(raw.get("min_minutes"), 0, 100_000, 0)
-    sub["max_minutes"] = _int(raw.get("max_minutes"), 0, 100_000, 0)
-    sub["backfill"] = _int(raw.get("backfill"), 0, 50, 0)
-    sub["initialized"] = bool(raw.get("initialized", False))
-    seen = raw.get("seen")
-    sub["seen"] = [str(i) for i in seen if i][-MAX_SEEN:] if isinstance(seen, list) else []
-    pending = []
-    for entry in (raw.get("pending") or [] if isinstance(raw.get("pending"), list) else []):
-        if isinstance(entry, dict) and entry.get("id") and entry.get("url"):
-            pending.append({"id": str(entry["id"]), "url": _text(entry["url"], 1000),
-                            "title": _text(entry.get("title"), 200)})
-    sub["pending"] = pending[:MAX_PENDING]
-    try:
-        checked = float(raw.get("last_checked", 0) or 0)
-        sub["last_checked"] = max(0.0, checked) if math.isfinite(checked) else 0.0
-    except (TypeError, ValueError, OverflowError):
-        sub["last_checked"] = 0.0
-    sub["last_error"] = _text(raw.get("last_error"), 300)
-    sub["found_total"] = _int(raw.get("found_total"), 0, 10 ** 9, 0)
-    return sub
-
-
-def normalize_subscriptions(raw) -> list[dict]:
-    if not isinstance(raw, list):
-        return []
-    out, ids = [], set()
-    for item in raw:
-        sub = normalize_subscription(item)
-        if sub is None or sub["id"] in ids:
-            continue
-        ids.add(sub["id"])
-        out.append(sub)
-        if len(out) >= MAX_SUBSCRIPTIONS:
-            break
-    return out
-
-
-def load_subscriptions() -> list[dict]:
-    import json
-    try:
-        with open(SUBSCRIPTIONS_PATH, encoding="utf-8-sig") as handle:
-            return normalize_subscriptions(json.load(handle))
-    except (OSError, ValueError):
-        return []
-
-
-def save_subscriptions(subs: list[dict]) -> bool:
-    from core.base import _atomic_write_json
-    return _atomic_write_json(SUBSCRIPTIONS_PATH, normalize_subscriptions(subs))
-
-
-def is_due(sub: dict, now: float | None = None) -> bool:
-    if not sub.get("enabled", True):
-        return False
-    now = time.time() if now is None else now
-    last = float(sub.get("last_checked") or 0)
-    if last <= 0:
-        return True
-    wait = int(sub.get("interval_hours", 6)) * 3600
-    if sub.get("last_error"):
-        wait = min(wait, ERROR_RETRY_SECONDS)
-    return now - last >= wait
-
-
-def _keywords(text: str) -> list[str]:
-    return [p.strip().lower() for p in (text or "").replace(";", ",").split(",") if p.strip()]
-
-
-def passes_filters(sub: dict, entry: dict) -> bool:
-    title = str(entry.get("title") or "").lower()
-    include = _keywords(sub.get("include", ""))
-    if include and not any(word in title for word in include):
-        return False
-    if any(word in title for word in _keywords(sub.get("exclude", ""))):
-        return False
-    duration = entry.get("duration")
-    if isinstance(duration, (int, float)) and duration > 0:
-        minutes = duration / 60.0
-        if sub.get("min_minutes") and minutes < sub["min_minutes"]:
-            return False
-        if sub.get("max_minutes") and minutes > sub["max_minutes"]:
-            return False
-    return True
-
-
-def apply_check(sub: dict, entries: list[dict], now: float | None = None) -> tuple[dict, list[dict]]:
-    """Fold one feed fetch into ``sub``. ``entries`` are newest-first dicts
-    with ``id``, ``url`` and optionally ``title`` / ``duration``. Returns
-    ``(updated copy, newly pending entries)``; the input is not modified."""
-    now = time.time() if now is None else now
-    sub = dict(sub)
-    seen = list(sub.get("seen") or [])
-    seen_set = set(seen)
-    fresh = [e for e in entries if e.get("id") and str(e["id"]) not in seen_set]
-    if not sub.get("initialized"):
-        candidates = fresh[: int(sub.get("backfill") or 0)]
-        sub["initialized"] = True
-    else:
-        candidates = fresh
-    announced = [e for e in candidates if passes_filters(sub, e) and e.get("url")]
-    for entry in fresh:                       # filtered-out ones must not come back next time
-        seen.append(str(entry["id"]))
-    sub["seen"] = seen[-MAX_SEEN:]
-    pending = list(sub.get("pending") or [])
-    pending_ids = {p["id"] for p in pending}
-    added = []
-    for entry in announced:
-        pid = str(entry["id"])
-        if pid in pending_ids:
-            continue
-        item = {"id": pid, "url": entry["url"], "title": str(entry.get("title") or "")[:200]}
-        pending.append(item)
-        pending_ids.add(pid)
-        added.append(item)
-    sub["pending"] = pending[-MAX_PENDING:]
-    sub["last_checked"] = now
-    sub["last_error"] = ""
-    sub["found_total"] = int(sub.get("found_total") or 0) + len(added)
-    return sub, added
-
-
-def record_error(sub: dict, message: str, now: float | None = None) -> dict:
-    sub = dict(sub)
-    sub["last_checked"] = time.time() if now is None else now
-    sub["last_error"] = (message or "Check failed")[:300]
-    return sub
-
-
-def _flatten(entries, depth: int = 0) -> list[dict]:
-    out = []
-    for entry in entries or []:
-        if not isinstance(entry, dict):
-            continue
-        nested = entry.get("entries")
-        if nested is not None and depth < 2:
-            out.extend(_flatten(nested, depth + 1))
-            continue
-        if str(entry.get("ie_key") or "").lower().endswith("tab"):
-            continue                          # a channel tab (Videos / Shorts), not a video
-        out.append(entry)
-    return out
-
-
-def fetch_feed(url: str, cookie_opts: dict | None = None, limit: int = FETCH_LIMIT) -> dict:
-    """Fetch the newest entries of a channel / playlist (network).
-    Returns ``{"title": str, "entries": [...]}`` or raises on failure."""
-    import yt_dlp
-
-    from core.utils import QuietLogger, resolve_entry_url, resolve_optional_ydl_extras
-    opts = {
-        "quiet": True, "no_warnings": True, "logger": QuietLogger(),
-        "extract_flat": True, "playlistend": limit, "skip_download": True,
-        **resolve_optional_ydl_extras(), **(cookie_opts or {}),
-    }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False) or {}
-    entries = []
-    for entry in _flatten(info.get("entries") if "entries" in info else [info])[:limit]:
-        video_url = resolve_entry_url(entry)
-        if entry.get("id") and video_url:
-            entries.append({
-                "id": str(entry["id"]), "url": video_url,
-                "title": entry.get("title") or "", "duration": entry.get("duration"),
-            })
-    return {"title": info.get("title") or "", "entries": entries}
-
-
-def check_subscription(sub: dict, cookie_opts: dict | None = None,
-                       fetch: Callable | None = None,
-                       now: float | None = None) -> tuple[dict, list[dict]]:
-    """Fetch and fold in one subscription. Never raises: a failed fetch
-    comes back as the subscription with ``last_error`` set and no new items.
-    ``fetch`` is injectable for tests."""
-    fetch = fetch or fetch_feed
-    try:
-        feed = fetch(sub["url"], cookie_opts)
-    except Exception as error:  # noqa: BLE001
-        text = str(error).replace("ERROR: ", "").strip().splitlines()[0] if str(error).strip() else ""
-        return record_error(sub, text or type(error).__name__, now), []
-    updated, added = apply_check(sub, feed.get("entries") or [], now)
-    if feed.get("title") and sub.get("name") == sub.get("url"):
-        updated["name"] = str(feed["title"])[:100]       # first successful check names it
-    return updated, added
-
-
-_USER_KEYS = ("name", "url", "enabled", "interval_hours", "mode", "include", "exclude",
-              "min_minutes", "max_minutes", "backfill")
-
-
-def merge_user_edits(current: list[dict], edited: list[dict]) -> list[dict]:
-    """Combine the list the user edited in the dialog with the live list.
-
-    Checks run in the background while the dialog is open, so the live list
-    owns the runtime state (seen ids, pending, last check); the dialog owns
-    the user-editable fields and which subscriptions exist. Changing a URL
-    starts that subscription afresh."""
-    live = {s["id"]: s for s in normalize_subscriptions(current)}
-    merged = []
-    for item in normalize_subscriptions(edited):
-        old = live.get(item["id"])
-        if old is None:
-            merged.append(item)
-            continue
-        result = dict(old)
-        for key in _USER_KEYS:
-            result[key] = item[key]
-        if item["url"] != old["url"]:
-            result.update({"initialized": False, "seen": [], "pending": [],
-                           "last_checked": 0.0, "last_error": "", "found_total": 0})
-        merged.append(result)
-    return merged
-
-# ============================================================================
-# site_profiles - Item 50: per-site default download profiles.
-# ============================================================================
-
-logger = logging.getLogger("MediaDownloader")
-
-
-def _normalize_host(url: str) -> str:
-    try:
-        host = (urlparse(url).hostname or "").lower().rstrip(".")
-    except (ValueError, AttributeError):
-        return ""
-    if host.startswith("www."):
-        host = host[4:]
-    return host
-
-
-def load_site_profiles() -> dict:
-    """Load the hostname -> profile-id map. Missing/malformed file
-    yields {} rather than raising, so a hand-edited or truncated file
-    can't prevent the app from starting."""
-    try:
-        with open(SITE_PROFILES_PATH, encoding="utf-8-sig") as f:
-            data = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    clean: dict = {}
-    for key, value in data.items():
-        if not isinstance(key, str) or not isinstance(value, str):
-            continue
-        key = key.strip().lower().removeprefix("www.").rstrip(".")
-        if key and value.strip():
-            clean[key] = value.strip()
-    return clean
-
-
-def save_site_profiles(profiles: dict) -> bool:
-    """Persist the map. Sanitizes entries the same way load_site_profiles
-    does, so a bad entry saved by mistake can't later crash the loader."""
-    clean: dict = {}
-    for key, value in (profiles or {}).items():
-        if not isinstance(key, str) or not isinstance(value, str):
-            continue
-        key = key.strip().lower().removeprefix("www.").rstrip(".")
-        if key and value.strip():
-            clean[key] = value.strip()
-    return _atomic_write_json(SITE_PROFILES_PATH, clean)
-
-
-def _resolve_profile(profile_id: str) -> dict | None:
-    """Return the profile dict for a stored id, or None."""
-    if not profile_id:
-        return None
-    if profile_id.startswith("builtin:"):
-        return BUILTIN_DOWNLOAD_PROFILES.get(profile_id.split(":", 1)[1])
-    return next(
-        (p for p in load_download_profiles() if p.get("id") == profile_id),
-        None,
-    )
-
-
-def site_profile_for_url(url: str) -> dict | None:
-    """Return the site profile that applies to `url`, or None.
-
-    Match order:
-      1. Exact hostname (e.g. "music.youtube.com" for
-         "https://music.youtube.com/watch?v=...")
-      2. Progressively shorter suffixes, ending at the last two labels
-         ("youtube.com" for "m.youtube.com")
-    """
-    host = _normalize_host(url)
-    if not host:
-        return None
-    profiles = load_site_profiles()
-    if not profiles:
-        return None
-    labels = host.split(".")
-    # Try the full host first, then drop leading labels one at a time
-    # (never below two - "youtube" alone is not a valid site match).
-    for i in range(len(labels)):
-        if len(labels) - i < 2:
-            break
-        candidate = ".".join(labels[i:])
-        profile_id = profiles.get(candidate)
-        if profile_id:
-            profile = _resolve_profile(profile_id)
-            if profile is not None:
-                return profile
-    return None
-
-
-def set_site_profile(url_or_host: str, profile_id: str | None) -> bool:
-    """Set (or clear, when profile_id is falsy) the default profile for
-    the host of `url_or_host`."""
-    host = _normalize_host(url_or_host) or (url_or_host or "").strip().lower()
-    if not host:
-        return False
-    profiles = load_site_profiles()
-    if profile_id:
-        profiles[host] = profile_id
-    else:
-        profiles.pop(host, None)
-    return save_site_profiles(profiles)
 
 from core.constants import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     _SOURCE_ROOT,
@@ -2810,6 +2700,41 @@ from core.events import (  # noqa: E402,F401 (moved out of this file; still impo
     PeriodicTimer,
     Scheduler,
     SynchronousScheduler,
+)
+
+# Moved out of this file; still importable from here.
+from core.site_profiles import (  # noqa: E402,F401
+    _normalize_host,
+    _resolve_profile,
+    load_site_profiles,
+    save_site_profiles,
+    set_site_profile,
+    site_profile_for_url,
+)
+from core.subscriptions import (  # noqa: E402,F401
+    _USER_KEYS,
+    ERROR_RETRY_SECONDS,
+    FETCH_LIMIT,
+    MAX_PENDING,
+    MAX_SEEN,
+    MAX_SUBSCRIPTIONS,
+    MODES,
+    _flatten,
+    _int,
+    _keywords,
+    _text,
+    apply_check,
+    check_subscription,
+    fetch_feed,
+    is_due,
+    load_subscriptions,
+    merge_user_edits,
+    new_subscription,
+    normalize_subscription,
+    normalize_subscriptions,
+    passes_filters,
+    record_error,
+    save_subscriptions,
 )
 from core.theme.design_tokens import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     ELEVATION,

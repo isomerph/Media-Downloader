@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -68,14 +70,36 @@ library_dialogs = FacadeProxy()
 # Kept local rather than importing media_tools.VIDEO_EXTENSIONS /
 # AUDIO_EXTENSIONS because media_tools pulls in workers / subprocess
 # plumbing that this widget has no need for at import time.
-_VIDEO_EXTS = frozenset({
-    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v",
-    ".ts", ".wmv", ".mpg", ".mpeg", ".3gp", ".ogv",
-})
-_AUDIO_EXTS = frozenset({
-    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga",
-    ".flac", ".wav", ".wma",
-})
+_VIDEO_EXTS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".flv",
+        ".m4v",
+        ".ts",
+        ".wmv",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+        ".ogv",
+    }
+)
+_AUDIO_EXTS = frozenset(
+    {
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".opus",
+        ".ogg",
+        ".oga",
+        ".flac",
+        ".wav",
+        ".wma",
+    }
+)
 
 
 def _muted_plain(text: str = "") -> QLabel:
@@ -98,6 +122,7 @@ def _entry_status_display(entry: dict) -> str:
         category = entry.get("error_category")
         if category:
             from core.utils import translated_error_title
+
             title = translated_error_title(category)
             if not title:
                 return tr("Failed", "HistoryWidget")
@@ -129,6 +154,7 @@ def _verification_display(entry: dict, reverifying: bool = False) -> tuple:
         return "\u2013 " + tr("Skipped", "HistoryWidget"), palette["muted"]
     return "\u2014", palette["muted"]
 
+
 def _verification_status_text(status: str) -> str:
     return {
         "passed": tr("Passed", "HistoryWidget"),
@@ -142,6 +168,7 @@ def _reverify_paths(paths: list) -> list:
     """Worker-thread job: verify each file in turn, returning one result
     dict per path (same order)."""
     from core.processing.media import verify_media_file
+
     return [verify_media_file(path) for path in paths]
 
 
@@ -163,10 +190,14 @@ class VerificationHistoryDialog(QDialog):
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels([
-            tr("Checked", "HistoryWidget"), tr("Result", "HistoryWidget"),
-            tr("SHA-256", "HistoryWidget"), tr("Notes", "HistoryWidget"),
-        ])
+        self.tree.setHeaderLabels(
+            [
+                tr("Checked", "HistoryWidget"),
+                tr("Result", "HistoryWidget"),
+                tr("SHA-256", "HistoryWidget"),
+                tr("Notes", "HistoryWidget"),
+            ]
+        )
         self.tree.setRootIsDecorated(False)
         self.tree.setColumnWidth(0, 130)
         self.tree.setColumnWidth(1, 110)
@@ -175,29 +206,39 @@ class VerificationHistoryDialog(QDialog):
         for record in reversed(records):
             notes = record.get("error") or ""
             if record.get("changed"):
-                notes = (tr("File contents changed since the previous check.", "HistoryWidget")
-                         + (" " + notes if notes else ""))
+                notes = tr("File contents changed since the previous check.", "HistoryWidget") + (
+                    " " + notes if notes else ""
+                )
             sha = record.get("sha256") or ""
-            item = QTreeWidgetItem([
-                record.get("checked_at", ""), _verification_status_text(record.get("status", "")),
-                (sha[:16] + "...") if sha else "", notes,
-            ])
+            item = QTreeWidgetItem(
+                [
+                    record.get("checked_at", ""),
+                    _verification_status_text(record.get("status", "")),
+                    (sha[:16] + "...") if sha else "",
+                    notes,
+                ]
+            )
             item.setToolTip(2, sha)
             item.setToolTip(3, notes)
             self.tree.addTopLevelItem(item)
         if not records:
-            self.tree.addTopLevelItem(QTreeWidgetItem([
-                "", tr("No checks recorded", "HistoryWidget"), "", "",
-            ]))
+            self.tree.addTopLevelItem(
+                QTreeWidgetItem(
+                    [
+                        "",
+                        tr("No checks recorded", "HistoryWidget"),
+                        "",
+                        "",
+                    ]
+                )
+            )
         layout.addWidget(self.tree, 1)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.copy_sha_btn = QPushButton(tr("Copy SHA-256", "HistoryWidget"))
         self.copy_sha_btn.setEnabled(bool(entry.get("file_sha256")))
-        self.copy_sha_btn.clicked.connect(
-            lambda: QApplication.clipboard().setText(entry.get("file_sha256") or "")
-        )
+        self.copy_sha_btn.clicked.connect(lambda: QApplication.clipboard().setText(entry.get("file_sha256") or ""))
         buttons.addWidget(self.copy_sha_btn)
         close_btn = QPushButton(tr("Close", "HistoryWidget"))
         close_btn.clicked.connect(self.accept)
@@ -216,6 +257,7 @@ class HistoryWidget(QWidget):
     # window can offer Undo (restore_history puts them back).
     history_cleared = Signal(list)
 
+    CARD_PAGE = 100
     VIEW_CARDS = "cards"
     VIEW_TABLE = "table"
     VIEW_GRID = "grid"
@@ -238,6 +280,10 @@ class HistoryWidget(QWidget):
         self._cards: dict[str, HistoryCard] = {}
         self._selected_entry_id: str | None = None
         self._view_mode: str = self.VIEW_CARDS
+        self._card_limit = self.CARD_PAGE
+        self._tree_stale = True
+        self._card_rows: list[dict] = []
+        self._more_cards_btn: QPushButton | None = None
         self._build()
         self._refresh()
 
@@ -255,7 +301,9 @@ class HistoryWidget(QWidget):
 
         self.count_label = QLabel(tr("0 items", "HistoryWidget"))
         self.count_label.setProperty("role", "chip")
-        self.count_label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)   # natural height, so the pill is not stretched
+        self.count_label.setSizePolicy(
+            QSizePolicy.Maximum, QSizePolicy.Fixed
+        )  # natural height, so the pill is not stretched
         toolbar.addWidget(self.count_label, 0, Qt.AlignVCenter)
         toolbar.addStretch(1)
 
@@ -294,11 +342,27 @@ class HistoryWidget(QWidget):
         toolbar.addWidget(self.view_toggle)
         layout.addLayout(toolbar)
 
-        actions_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
-        download_btn = QPushButton(tr("Download again", "HistoryWidget"))
-        download_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
-        download_btn.clicked.connect(self._redownload_selected)
-        actions_row.addWidget(download_btn)
+        # -- One row: search, Filters, actions -------------------------------
+        actions_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)  # wraps in a narrow window
+        self.search_edit = QLineEdit()
+        self.search_edit.setAccessibleName(tr("Search history", "HistoryWidget"))
+        self.search_edit.setPlaceholderText(tr("Search history...", "HistoryWidget"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(240)
+        # Restart the debounce window on every keystroke; only the last one in a burst rebuilds the list.
+        self.search_edit.textChanged.connect(lambda _text: self._search_timer.start(HISTORY_SEARCH_DEBOUNCE_MS))
+        actions_row.addWidget(self.search_edit)
+
+        self.filters_btn = ui_kit.IconPushButton(tr("Filters", "HistoryWidget"), "sliders-horizontal", None, 16)
+        self.filters_btn.setToolTip(tr("Status, website, type, date, length, tag, favourites", "HistoryWidget"))
+        self.filters_btn.clicked.connect(self._show_filters_popover)
+        actions_row.addWidget(self.filters_btn)
+
+        self.download_again_btn = QPushButton(tr("Download again", "HistoryWidget"))
+        self.download_again_btn.setToolTip(tr("Download the selected entries again", "HistoryWidget"))
+        self.download_again_btn.clicked.connect(self._redownload_selected)
+        self.download_again_btn.setEnabled(False)  # nothing selected yet
+        actions_row.addWidget(self.download_again_btn)
 
         more_btn = QToolButton()
         more_btn.setText(tr("More", "HistoryWidget"))
@@ -324,42 +388,31 @@ class HistoryWidget(QWidget):
         actions_row.addWidget(more_btn)
         layout.addLayout(actions_row)
 
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel(tr("Search:", "HistoryWidget")))
-        self.search_edit = QLineEdit()
-        self.search_edit.setAccessibleName(tr("Search history", "HistoryWidget"))
-        self.search_edit.setPlaceholderText(tr("Search history...", "HistoryWidget"))
-        # Restart the debounce window on every keystroke; only the last
-        # one in a typing burst actually triggers the rebuild.
-        self.search_edit.textChanged.connect(
-            lambda _text: self._search_timer.start(HISTORY_SEARCH_DEBOUNCE_MS)
-        )
-        filter_row.addWidget(self.search_edit, 1)
-        layout.addLayout(filter_row)
+        # Active filters as removable chips under the search; hidden when no filter is set.
+        self.filter_chip_row = QWidget()
+        self._chip_layout = ui_kit.FlowLayout(self.filter_chip_row, h_spacing=6, v_spacing=4)
+        self._chip_layout.setContentsMargins(0, 0, 0, 0)
+        self.filter_chip_row.setVisible(False)
+        layout.addWidget(self.filter_chip_row)
 
-        filters_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
-        status_label = QLabel(tr("Status", "HistoryWidget"))
-        filters_row.addWidget(status_label)
+        # -- Filters popover: every filter, two clicks from the page ---------
+        self.filters_popover = QFrame(self, Qt.Popup)
+        self.filters_popover.setObjectName("historyFiltersPopover")
+        pop = QGridLayout(self.filters_popover)
+        pop.setContentsMargins(14, 12, 14, 12)
+        pop.setHorizontalSpacing(10)
+        pop.setVerticalSpacing(8)
         self.status_filter = QComboBox()
         self.status_filter.addItem(tr("All", "HistoryWidget"), None)
         self.status_filter.addItem(tr("Completed", "HistoryWidget"), "Completed")
         self.status_filter.addItem(tr("Failed", "HistoryWidget"), "Failed")
         self.status_filter.addItem(tr("Canceled", "HistoryWidget"), "Canceled")
         self.status_filter.currentIndexChanged.connect(self._refresh)
-        status_label.setBuddy(self.status_filter)
-        filters_row.addWidget(self.status_filter)
 
-        site_label = QLabel(tr("Website", "HistoryWidget"))
-        filters_row.addWidget(site_label)
         self.site_filter = QComboBox()
         self.site_filter.setMinimumWidth(130)
         self.site_filter.addItem(tr("All", "HistoryWidget"), None)
         self.site_filter.currentIndexChanged.connect(self._refresh)
-        site_label.setBuddy(self.site_filter)
-        filters_row.addWidget(self.site_filter)
-        layout.addLayout(filters_row)
-
-        library_row = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)    # wraps in a narrow window
         self.kind_filter = QComboBox()
         self.kind_filter.setAccessibleName(tr("Type", "HistoryWidget"))
         self.kind_filter.addItem(tr("Any type", "HistoryWidget"), None)
@@ -369,8 +422,12 @@ class HistoryWidget(QWidget):
         self.date_filter = QComboBox()
         self.date_filter.setAccessibleName(tr("Date", "HistoryWidget"))
         self.date_filter.addItem(tr("Any date", "HistoryWidget"), 0)
-        for label, days in ((tr("Today", "HistoryWidget"), 1), (tr("Last 7 days", "HistoryWidget"), 7),
-                            (tr("Last 30 days", "HistoryWidget"), 30), (tr("Last year", "HistoryWidget"), 365)):
+        for label, days in (
+            (tr("Today", "HistoryWidget"), 1),
+            (tr("Last 7 days", "HistoryWidget"), 7),
+            (tr("Last 30 days", "HistoryWidget"), 30),
+            (tr("Last year", "HistoryWidget"), 365),
+        ):
             self.date_filter.addItem(label, days)
         self.length_filter = QComboBox()
         self.length_filter.setAccessibleName(tr("Length", "HistoryWidget"))
@@ -395,10 +452,8 @@ class HistoryWidget(QWidget):
         self.watch_later_btn.setCheckable(True)
         for widget in (self.kind_filter, self.date_filter, self.length_filter, self.tag_filter):
             widget.currentIndexChanged.connect(self._refresh)
-            library_row.addWidget(widget)
         for button in (self.favorites_btn, self.watch_later_btn):
             button.toggled.connect(lambda _c: self._refresh())
-            library_row.addWidget(button)
         self.saved_btn = QToolButton()
         self.saved_btn.setText(tr("Saved searches", "HistoryWidget"))
         self.saved_btn.setPopupMode(QToolButton.InstantPopup)
@@ -406,9 +461,27 @@ class HistoryWidget(QWidget):
         self.saved_menu = QMenu(self.saved_btn)
         self.saved_menu.aboutToShow.connect(self._fill_saved_menu)
         self.saved_btn.setMenu(self.saved_menu)
-        self._saved_path = None                              # tests point this at a temporary file
-        library_row.addWidget(self.saved_btn)
-        layout.addLayout(library_row)
+        self._saved_path = None  # tests point this at a temporary file
+        for row, (text, widget) in enumerate(
+            (
+                (tr("Status", "HistoryWidget"), self.status_filter),
+                (tr("Website", "HistoryWidget"), self.site_filter),
+                (tr("Type", "HistoryWidget"), self.kind_filter),
+                (tr("Date", "HistoryWidget"), self.date_filter),
+                (tr("Length", "HistoryWidget"), self.length_filter),
+                (tr("Tag", "HistoryWidget"), self.tag_filter),
+            )
+        ):
+            label = QLabel(text)
+            label.setBuddy(widget)
+            pop.addWidget(label, row, 0)
+            pop.addWidget(widget, row, 1, 1, 2)
+        pop.addWidget(self.favorites_btn, 6, 1)
+        pop.addWidget(self.watch_later_btn, 6, 2)
+        pop.addWidget(self.saved_btn, 7, 1, 1, 2)
+        clear_all = QPushButton(tr("Clear filters", "HistoryWidget"))
+        clear_all.clicked.connect(self._clear_filters)
+        pop.addWidget(clear_all, 8, 1, 1, 2)
 
         # -- Content stack: empty / cards / tree -------------------------
         self.content_stack = QStackedWidget()
@@ -442,12 +515,18 @@ class HistoryWidget(QWidget):
         # after startup (or a loaded .qm translator) updates them.
         # Hardcoded English was frozen at widget-build time and never
         # re-translated.
-        self.tree.setHeaderLabels([
-            tr("Title", "HistoryWidget"), tr("Website", "HistoryWidget"),
-            tr("Date/Time", "HistoryWidget"), tr("Size", "HistoryWidget"),
-            tr("Format", "HistoryWidget"), tr("Status", "HistoryWidget"),
-            tr("Verified", "HistoryWidget"), tr("Location", "HistoryWidget"),
-        ])
+        self.tree.setHeaderLabels(
+            [
+                tr("Title", "HistoryWidget"),
+                tr("Website", "HistoryWidget"),
+                tr("Date/Time", "HistoryWidget"),
+                tr("Size", "HistoryWidget"),
+                tr("Format", "HistoryWidget"),
+                tr("Status", "HistoryWidget"),
+                tr("Verified", "HistoryWidget"),
+                tr("Location", "HistoryWidget"),
+            ]
+        )
         self.tree.setColumnWidth(0, 220)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -505,6 +584,7 @@ class HistoryWidget(QWidget):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(500)
         self._save_timer.timeout.connect(self._flush_save)
+
     # ------------------------------------------------------------------
     # View switching
     # ------------------------------------------------------------------
@@ -525,6 +605,8 @@ class HistoryWidget(QWidget):
             if selected and self._selected_entry_id is None:
                 self._set_selected_entry(selected[0].get("id"))
         else:
+            if self._tree_stale:
+                self._populate_tree(self._visible_rows())
             # Sync tree selection from card selection.
             if self._selected_entry_id:
                 for i in range(self.tree.topLevelItemCount()):
@@ -543,6 +625,7 @@ class HistoryWidget(QWidget):
         entry["id"] = uuid.uuid4().hex[:12]
         entry["date"] = time.strftime("%Y-%m-%d %H:%M")
         from core.processing.media import seed_verification_history
+
         seed_verification_history(entry)
         self.history.append(entry)
         # L17: coalesce the save. _refresh stays synchronous so the
@@ -557,7 +640,8 @@ class HistoryWidget(QWidget):
         debounce timer and from flush_pending_save()."""
         if not save_history(self.history):
             QMessageBox.warning(
-                self, tr("Save History", "HistoryWidget"),
+                self,
+                tr("Save History", "HistoryWidget"),
                 tr(
                     "Could not save the download history to disk "
                     "(disk full, permissions, or similar). Recent "
@@ -590,6 +674,7 @@ class HistoryWidget(QWidget):
 
     def url_in_history(self, url: str) -> bool:
         from core.utils import normalize_url
+
         normalized = normalize_url(url)
         return any(normalize_url(h.get("url", "")) == normalized for h in self.history if h.get("url"))
 
@@ -637,7 +722,10 @@ class HistoryWidget(QWidget):
         # history per keystroke. One pass per refresh is enough; the
         # list can't change between the calls in the same method.
         rows = self._visible_rows()
-        self._populate_tree(rows)
+        self._card_limit = self.CARD_PAGE  # a new filter or search starts at the first page
+        self._tree_stale = True
+        if self._view_mode == self.VIEW_TABLE:  # the table is built only when it is shown
+            self._populate_tree(rows)
         self._rebuild_cards(rows)
         if self._view_mode == self.VIEW_GRID:
             self._populate_grid(rows)
@@ -646,9 +734,12 @@ class HistoryWidget(QWidget):
         total = len(self.history)
         shown = len(rows)
         self.count_label.setText(
-            tr("{count} items", "HistoryWidget").format(count=total) if shown == total
+            tr("{count} items", "HistoryWidget").format(count=total)
+            if shown == total
             else tr("{shown} of {total}", "HistoryWidget").format(shown=shown, total=total)
         )
+        self._refresh_filter_chips()
+        self._update_selection_actions()
 
     def _refresh_content_state(self, rows: list[dict] | None = None) -> None:
         """Switch the content stack between empty / cards / tree.
@@ -673,18 +764,15 @@ class HistoryWidget(QWidget):
         self.content_stack.setCurrentWidget(self.empty_state)
         if self.history:
             self.empty_title.setText(tr("No matching downloads", "HistoryWidget"))
-            self.empty_description.setText(
-                tr("Try changing your search or filters.", "HistoryWidget")
-            )
+            self.empty_description.setText(tr("Try changing your search or filters.", "HistoryWidget"))
             self.clear_filters_button.setVisible(True)
         else:
             self.empty_title.setText(tr("No downloads yet", "HistoryWidget"))
-            self.empty_description.setText(
-                tr("Completed and failed downloads will appear here.", "HistoryWidget")
-            )
+            self.empty_description.setText(tr("Completed and failed downloads will appear here.", "HistoryWidget"))
             self.clear_filters_button.setVisible(False)
 
     def _populate_tree(self, rows: list[dict]) -> None:
+        self._tree_stale = False
         self.tree.clear()
         palette = ui_kit.palette()
         for entry in rows:
@@ -702,19 +790,23 @@ class HistoryWidget(QWidget):
             else:
                 status_color = palette["muted"]
             verified_text, verified_color = _verification_display(
-                entry, entry.get("id") in self._reverifying_ids,
+                entry,
+                entry.get("id") in self._reverifying_ids,
             )
             from core.utils import format_date_localized
-            item = QTreeWidgetItem([
-                str(entry.get("title", "Unknown"))[:50],
-                str(entry.get("website") or "Unknown"),
-                format_date_localized(entry.get("date", "")),
-                str(entry.get("size") or "Unknown"),
-                str(entry.get("format") or "Unknown"),
-                status_text,
-                verified_text,
-                str(entry.get("folder") or "Unknown")[:40],
-            ])
+
+            item = QTreeWidgetItem(
+                [
+                    str(entry.get("title", "Unknown"))[:50],
+                    str(entry.get("website") or "Unknown"),
+                    format_date_localized(entry.get("date", "")),
+                    str(entry.get("size") or "Unknown"),
+                    str(entry.get("format") or "Unknown"),
+                    status_text,
+                    verified_text,
+                    str(entry.get("folder") or "Unknown")[:40],
+                ]
+            )
             item.setSizeHint(0, QSize(0, 40))
             item.setForeground(5, QColor(status_color))
             font = item.font(5)
@@ -724,8 +816,9 @@ class HistoryWidget(QWidget):
             item.setForeground(6, QColor(verified_color))
             verified_tip = entry.get("verification_error") or entry.get("file_sha256") or ""
             if entry.get("verification_checked_at"):
-                verified_tip = (tr("Last checked {when}", "HistoryWidget").format(when=entry["verification_checked_at"])
-                                + ("\n" + verified_tip if verified_tip else ""))
+                verified_tip = tr("Last checked {when}", "HistoryWidget").format(
+                    when=entry["verification_checked_at"]
+                ) + ("\n" + verified_tip if verified_tip else "")
             item.setToolTip(6, verified_tip)
             item.setToolTip(7, str(entry.get("folder") or ""))
             item.setData(0, Qt.UserRole, entry.get("id", ""))
@@ -737,8 +830,17 @@ class HistoryWidget(QWidget):
             self._cards_layout.removeWidget(card)
             card.deleteLater()
         self._cards.clear()
+        more = getattr(self, "_more_cards_btn", None)
+        if more is not None:
+            self._cards_layout.removeWidget(more)
+            more.deleteLater()
+            self._more_cards_btn = None
 
-        for entry in rows:
+        # Build cards a page at a time: a card is a real widget (about a millisecond each), so 2,000
+        # of them made every search keystroke take seconds. "Show more" adds the next page.
+        self._card_rows = rows
+        shown_rows = rows[: self._card_limit]
+        for entry in shown_rows:
             entry_id = entry.get("id", "")
             card = HistoryCard(entry_id)
             card.update_from_entry(entry)
@@ -751,22 +853,44 @@ class HistoryWidget(QWidget):
                 card.set_selected(True)
             self._cards[entry_id] = card
             self._cards_layout.insertWidget(self._cards_layout.count() - 1, card)
+        if len(rows) > len(shown_rows):
+            left = len(rows) - len(shown_rows)
+            self._more_cards_btn = QPushButton(tr("Show {n} more", "HistoryWidget").format(n=min(left, self.CARD_PAGE)))
+            self._more_cards_btn.setToolTip(tr("{n} entries are not shown yet", "HistoryWidget").format(n=left))
+            self._more_cards_btn.clicked.connect(self._show_more_cards)
+            self._cards_layout.insertWidget(self._cards_layout.count() - 1, self._more_cards_btn)
+
+    def _show_more_cards(self) -> None:
+        self._card_limit += self.CARD_PAGE
+        self._rebuild_cards(self._card_rows)
 
     def current_search(self, name: str = "") -> dict:
-        return {"name": name, "query": self.search_edit.text(), "status": self.status_filter.currentData(),
-                "site": self.site_filter.currentData(), "kind": self.kind_filter.currentData(),
-                "days": self.date_filter.currentData() or 0, "length": self.length_filter.currentData(),
-                "tag": self.tag_filter.currentData(), "favorites": self.favorites_btn.isChecked(),
-                "watch_later": self.watch_later_btn.isChecked()}
+        return {
+            "name": name,
+            "query": self.search_edit.text(),
+            "status": self.status_filter.currentData(),
+            "site": self.site_filter.currentData(),
+            "kind": self.kind_filter.currentData(),
+            "days": self.date_filter.currentData() or 0,
+            "length": self.length_filter.currentData(),
+            "tag": self.tag_filter.currentData(),
+            "favorites": self.favorites_btn.isChecked(),
+            "watch_later": self.watch_later_btn.isChecked(),
+        }
 
     def apply_search(self, search: dict) -> None:
         """Set every History filter from a saved search (a site or tag that no longer exists is ignored)."""
         self.search_edit.blockSignals(True)
         self.search_edit.setText(str(search.get("query") or ""))
         self.search_edit.blockSignals(False)
-        wanted = {self.status_filter: search.get("status") or None, self.site_filter: search.get("site") or None,
-                  self.kind_filter: search.get("kind") or None, self.date_filter: int(search.get("days") or 0),
-                  self.length_filter: search.get("length") or None, self.tag_filter: search.get("tag") or None}
+        wanted = {
+            self.status_filter: search.get("status") or None,
+            self.site_filter: search.get("site") or None,
+            self.kind_filter: search.get("kind") or None,
+            self.date_filter: int(search.get("days") or 0),
+            self.length_filter: search.get("length") or None,
+            self.tag_filter: search.get("tag") or None,
+        }
         for combo, value in wanted.items():
             combo.blockSignals(True)
             index = combo.findData(value)
@@ -793,19 +917,77 @@ class HistoryWidget(QWidget):
 
     def _save_current_search(self, name: str | None = None) -> None:
         if not name:
-            name, accepted = QInputDialog.getText(self, tr("Save search", "HistoryWidget"),
-                                                  tr("Name for these filters:", "HistoryWidget"))
+            name, accepted = QInputDialog.getText(
+                self, tr("Save search", "HistoryWidget"), tr("Name for these filters:", "HistoryWidget")
+            )
             if not accepted:
                 return
         if not str(name).strip():
             return
         library.save_saved_searches(
-            library.upsert_saved_search(library.load_saved_searches(self._saved_path), self.current_search(str(name).strip())),
-            self._saved_path)
+            library.upsert_saved_search(
+                library.load_saved_searches(self._saved_path), self.current_search(str(name).strip())
+            ),
+            self._saved_path,
+        )
 
     def _delete_saved_search(self, name: str) -> None:
-        library.save_saved_searches([s for s in library.load_saved_searches(self._saved_path) if s["name"] != name],
-                                    self._saved_path)
+        library.save_saved_searches(
+            [s for s in library.load_saved_searches(self._saved_path) if s["name"] != name], self._saved_path
+        )
+
+    def _show_filters_popover(self) -> None:
+        pop = self.filters_popover
+        pop.adjustSize()
+        pop.move(self.filters_btn.mapToGlobal(self.filters_btn.rect().bottomLeft()))
+        pop.show()
+
+    def active_filters(self) -> list[tuple[str, str, object]]:
+        """(key, label, reset) for each filter that is not at its default; drives the chips."""
+        found: list[tuple[str, str, object]] = []
+        combos = (
+            ("status", self.status_filter, "Status"),
+            ("site", self.site_filter, "Website"),
+            ("kind", self.kind_filter, "Type"),
+            ("date", self.date_filter, "Date"),
+            ("length", self.length_filter, "Length"),
+            ("tag", self.tag_filter, "Tag"),
+        )
+        for key, combo, name in combos:
+            if combo.currentIndex() > 0:
+                found.append((key, f"{tr(name, 'HistoryWidget')}: {combo.currentText()}", combo))
+        if self.favorites_btn.isChecked():
+            found.append(("favorites", tr("Favourites", "HistoryWidget"), self.favorites_btn))
+        if self.watch_later_btn.isChecked():
+            found.append(("watch", tr("Watch later", "HistoryWidget"), self.watch_later_btn))
+        return found
+
+    def _refresh_filter_chips(self) -> None:
+        while self._chip_layout.count():
+            item = self._chip_layout.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        active = self.active_filters()
+        for key, text, control in active:
+            chip = ui_kit.IconPushButton(text, "x", "chip", 12)
+            chip.setObjectName("historyFilterChip_" + key)
+            chip.setAccessibleName(tr("Remove filter", "HistoryWidget") + ": " + text)
+            chip.setToolTip(tr("Remove this filter", "HistoryWidget"))
+            chip.clicked.connect(lambda _c=False, ctl=control: self._reset_filter(ctl))
+            self._chip_layout.addWidget(chip)
+        self.filter_chip_row.setVisible(bool(active))
+        self.filters_btn.setText(tr("Filters", "HistoryWidget") + (f" ({len(active)})" if active else ""))
+
+    def _reset_filter(self, control) -> None:
+        if isinstance(control, QComboBox):
+            control.setCurrentIndex(0)
+        else:
+            control.setChecked(False)
+
+    def _update_selection_actions(self) -> None:
+        n = len(self._selected_entries())
+        self.download_again_btn.setEnabled(n > 0)
+        self.download_again_btn.setText(tr("Download again", "HistoryWidget") + (f" ({n})" if n else ""))
 
     def _clear_filters(self) -> None:
         self.search_edit.clear()
@@ -836,6 +1018,7 @@ class HistoryWidget(QWidget):
         self._selected_entry_id = entry_id
         for eid, card in self._cards.items():
             card.set_selected(eid == entry_id)
+        self._update_selection_actions()
 
     def _selected_entries(self) -> list[dict]:
         if self._view_mode == self.VIEW_GRID:
@@ -883,6 +1066,7 @@ class HistoryWidget(QWidget):
             entry = self._entry_for_item(selected[0])
             if entry:
                 self._set_selected_entry(entry.get("id"))
+        self._update_selection_actions()
 
     # ------------------------------------------------------------------
     # Actions
@@ -892,23 +1076,33 @@ class HistoryWidget(QWidget):
         entries = self._selected_entries()
         urls = [e["url"] for e in entries if e.get("url")]
         if not urls:
-            QMessageBox.information(self, tr("Download Selected", "HistoryWidget"), tr("Select one or more history entries first.", "HistoryWidget"))
+            QMessageBox.information(
+                self,
+                tr("Download Selected", "HistoryWidget"),
+                tr("Select one or more history entries first.", "HistoryWidget"),
+            )
             return
         self.redownload_requested.emit(urls)
 
     def _copy_selected_url(self) -> None:
         entries = self._selected_entries()
         if not entries or not entries[0].get("url"):
-            QMessageBox.information(self, tr("Copy URL", "HistoryWidget"), tr("Select a history entry first.", "HistoryWidget"))
+            QMessageBox.information(
+                self, tr("Copy URL", "HistoryWidget"), tr("Select a history entry first.", "HistoryWidget")
+            )
             return
         QApplication.clipboard().setText(entries[0]["url"])
 
     def _export_csv(self) -> None:
         rows = self._visible_rows()
         if not rows:
-            QMessageBox.information(self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget"))
+            QMessageBox.information(
+                self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget")
+            )
             return
-        path, _ = QFileDialog.getSaveFileName(self, tr("Export history", "HistoryWidget"), "download_history.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Export history", "HistoryWidget"), "download_history.csv", "CSV (*.csv)"
+        )
         if not path:
             return
         fields = ["date", "title", "website", "size", "format", "status", "folder", "url"]
@@ -929,7 +1123,9 @@ class HistoryWidget(QWidget):
             QMessageBox.critical(self, tr("Export history", "HistoryWidget"), str(e))
 
     def _clear_history(self) -> None:
-        reply = QMessageBox.question(self, tr("Clear History", "HistoryWidget"), tr("Delete all download history?", "HistoryWidget"))
+        reply = QMessageBox.question(
+            self, tr("Clear History", "HistoryWidget"), tr("Delete all download history?", "HistoryWidget")
+        )
         if reply == QMessageBox.Yes:
             removed = self.history
             self.history = []
@@ -937,7 +1133,8 @@ class HistoryWidget(QWidget):
                 self.history_cleared.emit(list(removed))
             if not save_history(self.history):
                 QMessageBox.warning(
-                    self, tr("Clear History", "HistoryWidget"),
+                    self,
+                    tr("Clear History", "HistoryWidget"),
                     tr(
                         "History was cleared in the app, but saving that change to disk failed "
                         "(disk full, permissions, or similar) - it may reappear next launch.",
@@ -994,7 +1191,11 @@ class HistoryWidget(QWidget):
                 missing_ids.append(entry.get("id"))
                 missing_titles.append(entry.get("title", "Unknown"))
         if not checked:
-            QMessageBox.information(self, tr("Verify files", "HistoryWidget"), tr("No completed downloads with a recorded file path to check.", "HistoryWidget"))
+            QMessageBox.information(
+                self,
+                tr("Verify files", "HistoryWidget"),
+                tr("No completed downloads with a recorded file path to check.", "HistoryWidget"),
+            )
             return
         if missing_ids:
             missing = len(missing_ids)
@@ -1006,8 +1207,10 @@ class HistoryWidget(QWidget):
             box.setTextFormat(Qt.PlainText)
             box.setWindowTitle(tr("Verify files", "HistoryWidget"))
             box.setText(
-                tr("{missing} of {checked} completed files are missing from disk:", "HistoryWidget")
-                .format(missing=missing, checked=checked) + f"\n\n{preview}{more}"
+                tr("{missing} of {checked} completed files are missing from disk:", "HistoryWidget").format(
+                    missing=missing, checked=checked
+                )
+                + f"\n\n{preview}{more}"
             )
             redownload_btn = box.addButton(tr("Re-download missing", "HistoryWidget"), QMessageBox.AcceptRole)
             remove_btn = box.addButton(tr("Remove missing entries", "HistoryWidget"), QMessageBox.DestructiveRole)
@@ -1015,17 +1218,18 @@ class HistoryWidget(QWidget):
             box.exec()
             clicked = box.clickedButton()
             if clicked is redownload_btn:
-                urls = [
-                    h["url"] for h in self.history
-                    if h.get("id") in set(missing_ids) and h.get("url")
-                ]
+                urls = [h["url"] for h in self.history if h.get("id") in set(missing_ids) and h.get("url")]
                 self._remove_entries(missing_ids)
                 if urls:
                     self.redownload_requested.emit(urls)
             elif clicked is remove_btn:
                 self._remove_entries(missing_ids)
         else:
-            QMessageBox.information(self, tr("Verify files", "HistoryWidget"), tr("All {checked} completed files are still on disk.", "HistoryWidget").format(checked=checked))
+            QMessageBox.information(
+                self,
+                tr("Verify files", "HistoryWidget"),
+                tr("All {checked} completed files are still on disk.", "HistoryWidget").format(checked=checked),
+            )
 
     def _reverify_entries(self, entries: list) -> None:
         """Core reverify flow, callable from _reverify_selected (which
@@ -1049,7 +1253,8 @@ class HistoryWidget(QWidget):
         self._refresh()
         try:
             run_in_background(
-                _reverify_paths, [e["file_path"] for e in runnable],
+                _reverify_paths,
+                [e["file_path"] for e in runnable],
                 on_done=lambda results, ids=ids, missing=missing: self._on_reverified(ids, results, missing),
                 on_error=lambda message: self._on_reverify_failed(message),
                 pool=heavy_pool,
@@ -1063,6 +1268,7 @@ class HistoryWidget(QWidget):
 
     def _on_reverified(self, ids: list, results: list, missing: int) -> None:
         from core.processing.media import apply_verification_result
+
         counts = {"passed": 0, "failed": 0, "unavailable": 0}
         changed = 0
         by_id = {e.get("id"): e for e in self.history}
@@ -1076,15 +1282,22 @@ class HistoryWidget(QWidget):
         self._reverifying_ids = set()
         if not save_history(self.history):
             QMessageBox.warning(
-                self, tr("Re-verify selected", "HistoryWidget"),
+                self,
+                tr("Re-verify selected", "HistoryWidget"),
                 tr("Results were updated in the app but could not be saved to disk.", "HistoryWidget"),
             )
         self._refresh()
         lines = [tr("{passed} passed, {failed} failed, {unavailable} could not run.", "HistoryWidget").format(**counts)]
         if changed:
-            lines.append(tr("{count} file(s) changed since their previous check.", "HistoryWidget").format(count=changed))
+            lines.append(
+                tr("{count} file(s) changed since their previous check.", "HistoryWidget").format(count=changed)
+            )
         if missing:
-            lines.append(tr("{count} selected file(s) were missing from disk and skipped.", "HistoryWidget").format(count=missing))
+            lines.append(
+                tr("{count} selected file(s) were missing from disk and skipped.", "HistoryWidget").format(
+                    count=missing
+                )
+            )
         box = QMessageBox.Warning if counts["failed"] or changed else QMessageBox.Information
         QMessageBox(box, tr("Re-verify selected", "HistoryWidget"), "\n".join(lines), QMessageBox.Ok, self).exec()
 
@@ -1097,7 +1310,8 @@ class HistoryWidget(QWidget):
         entries = self._selected_entries()
         if not entries:
             QMessageBox.information(
-                self, tr("Verification history", "HistoryWidget"),
+                self,
+                tr("Verification history", "HistoryWidget"),
                 tr("Select a history entry first.", "HistoryWidget"),
             )
             return
@@ -1105,6 +1319,7 @@ class HistoryWidget(QWidget):
 
     def _export_verification_report(self) -> None:
         from core.processing.media import export_verification_report
+
         title = tr("Export verification report", "HistoryWidget")
         entries = self._selected_entries() or self._visible_rows()
         entries = [e for e in entries if e.get("status") == "Completed"]
@@ -1112,7 +1327,9 @@ class HistoryWidget(QWidget):
             QMessageBox.information(self, title, tr("There are no completed downloads to report on.", "HistoryWidget"))
             return
         path, chosen_filter = QFileDialog.getSaveFileName(
-            self, title, "verification_report.csv",
+            self,
+            title,
+            "verification_report.csv",
             "CSV (*.csv);;JSON (*.json);;Text (*.txt)",
         )
         if not path:
@@ -1125,7 +1342,8 @@ class HistoryWidget(QWidget):
             QMessageBox.critical(self, title, str(e))
             return
         QMessageBox.information(
-            self, title,
+            self,
+            title,
             tr("Saved a report for {count} file(s) to {path}.", "HistoryWidget").format(count=len(entries), path=path),
         )
 
@@ -1136,7 +1354,8 @@ class HistoryWidget(QWidget):
         self.history = [h for h in self.history if h.get("id") not in ids]
         if not save_history(self.history):
             QMessageBox.warning(
-                self, tr("Remove from History", "HistoryWidget"),
+                self,
+                tr("Remove from History", "HistoryWidget"),
                 tr(
                     "The entries were removed in the app, but saving that change to disk "
                     "failed (disk full, permissions, or similar) - they may reappear next launch.",
@@ -1162,9 +1381,7 @@ class HistoryWidget(QWidget):
             # text). Both route through open_file's default-handler
             # path with its extension allow-list.
             _ext = Path(file_path).suffix.lower()
-            _is_media = (
-                _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
-            )
+            _is_media = _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
             _label = tr("Play", "HistoryWidget") if _is_media else tr("Open File", "HistoryWidget")
             menu.addAction(_label, lambda e=entry: self._play_entry(e))
             if _is_media and library_dialogs.preview_available():
@@ -1172,20 +1389,26 @@ class HistoryWidget(QWidget):
         if folder and os.path.isdir(folder):
             menu.addAction(tr("Open Folder", "HistoryWidget"), lambda p=folder: open_folder(p))
         if file_path:
-            menu.addAction(tr("Copy File Path", "HistoryWidget"),
-                           lambda p=file_path: QApplication.clipboard().setText(p))
-        menu.addAction(tr("Copy URL", "HistoryWidget"),
-                       lambda u=entry.get("url", ""): QApplication.clipboard().setText(u))
+            menu.addAction(
+                tr("Copy File Path", "HistoryWidget"), lambda p=file_path: QApplication.clipboard().setText(p)
+            )
+        menu.addAction(
+            tr("Copy URL", "HistoryWidget"), lambda u=entry.get("url", ""): QApplication.clipboard().setText(u)
+        )
 
         menu.addSeparator()
         menu.addAction(
-            tr("Remove from favourites", "HistoryWidget") if library.is_favorite(entry)
+            tr("Remove from favourites", "HistoryWidget")
+            if library.is_favorite(entry)
             else tr("Add to favourites", "HistoryWidget"),
-            lambda e=entry: self._toggle_flag(e, "favorite"))
+            lambda e=entry: self._toggle_flag(e, "favorite"),
+        )
         menu.addAction(
-            tr("Remove from Watch later", "HistoryWidget") if library.is_watch_later(entry)
+            tr("Remove from Watch later", "HistoryWidget")
+            if library.is_watch_later(entry)
             else tr("Add to Watch later", "HistoryWidget"),
-            lambda e=entry: self._toggle_flag(e, "watch_later"))
+            lambda e=entry: self._toggle_flag(e, "watch_later"),
+        )
         menu.addAction(tr("Edit tags...", "HistoryWidget"), lambda e=entry: self._edit_tags(e))
 
         if entry.get("url"):
@@ -1261,8 +1484,11 @@ class HistoryWidget(QWidget):
 
     def _edit_tags(self, entry: dict) -> None:
         text, ok = QInputDialog.getText(
-            self, tr("Edit tags", "HistoryWidget"),
-            tr("Tags, separated by commas:", "HistoryWidget"), text=", ".join(library.entry_tags(entry)))
+            self,
+            tr("Edit tags", "HistoryWidget"),
+            tr("Tags, separated by commas:", "HistoryWidget"),
+            text=", ".join(library.entry_tags(entry)),
+        )
         if ok:
             library.set_tags(entry, text)
             self._changed()
@@ -1270,8 +1496,9 @@ class HistoryWidget(QWidget):
     def _play_entry(self, entry: dict) -> None:
         path = entry.get("file_path")
         if not path or not os.path.isfile(path):
-            QMessageBox.information(self, tr("Play", "HistoryWidget"),
-                                    tr("The file is no longer at its saved location.", "HistoryWidget"))
+            QMessageBox.information(
+                self, tr("Play", "HistoryWidget"), tr("The file is no longer at its saved location.", "HistoryWidget")
+            )
             return
         open_file(path)
         # Playing something takes it off the Watch later list.
@@ -1314,13 +1541,24 @@ class HistoryWidget(QWidget):
         self.grid.clear()
         selected = self._selected_entry_id
         for entry in rows:
-            flags = ("\u2605 " if library.is_favorite(entry) else "") + ("\u2691 " if library.is_watch_later(entry) else "")
+            flags = ("\u2605 " if library.is_favorite(entry) else "") + (
+                "\u2691 " if library.is_watch_later(entry) else ""
+            )
             item = QListWidgetItem(self._grid_placeholder(), flags + str(entry.get("title") or "Unknown")[:60])
             item.setData(Qt.UserRole, entry.get("id", ""))
-            item.setToolTip("\n".join(x for x in (
-                str(entry.get("title") or ""), str(entry.get("website") or ""),
-                str(entry.get("date") or ""), str(entry.get("size") or ""),
-                " ".join("#" + t for t in library.entry_tags(entry))) if x))
+            item.setToolTip(
+                "\n".join(
+                    x
+                    for x in (
+                        str(entry.get("title") or ""),
+                        str(entry.get("website") or ""),
+                        str(entry.get("date") or ""),
+                        str(entry.get("size") or ""),
+                        " ".join("#" + t for t in library.entry_tags(entry)),
+                    )
+                    if x
+                )
+            )
             item.setSizeHint(self.grid.gridSize())
             self.grid.addItem(item)
             if entry.get("id") == selected:
@@ -1352,7 +1590,8 @@ class HistoryWidget(QWidget):
                 continue
             self._thumb_active += 1
             run_in_background(
-                library_thumbs.ensure_thumbnail, path,
+                library_thumbs.ensure_thumbnail,
+                path,
                 on_done=lambda result, e=entry: self._on_thumbnail_ready(e, result),
                 on_error=lambda _err, e=entry: self._on_thumbnail_ready(e, None),
                 pool=heavy_pool,
@@ -1385,11 +1624,10 @@ class HistoryWidget(QWidget):
                 if item.data(Qt.UserRole) == entry_id:
                     pixmap = QPixmap(image_path)
                     if not pixmap.isNull():
-                        item.setIcon(QIcon(pixmap.scaled(
-                            self.GRID_ICON, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+                        item.setIcon(QIcon(pixmap.scaled(self.GRID_ICON, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
                     return
         except RuntimeError:
-            pass                      # widget closed while a job was running
+            pass  # widget closed while a job was running
 
     def scan_library_facts(self) -> None:
         """Fill in missing length / type for entries that have a file, so the
@@ -1415,6 +1653,7 @@ class HistoryWidget(QWidget):
         items = self.grid.selectedItems()
         if items:
             self._selected_entry_id = items[0].data(Qt.UserRole)
+        self._update_selection_actions()
 
     # ---- storage dashboard and integrity check
     def _show_storage(self) -> None:
@@ -1456,7 +1695,9 @@ class HistoryWidget(QWidget):
     def _export_with(self, file_filter: str, default_name: str, writer) -> None:
         rows = self._visible_rows()
         if not rows:
-            QMessageBox.information(self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget"))
+            QMessageBox.information(
+                self, tr("Export history", "HistoryWidget"), tr("There is nothing to export.", "HistoryWidget")
+            )
             return
         path, _ = QFileDialog.getSaveFileName(self, tr("Export history", "HistoryWidget"), default_name, file_filter)
         if not path:
@@ -1466,13 +1707,14 @@ class HistoryWidget(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, tr("Export history", "HistoryWidget"), str(exc))
             return
-        QMessageBox.information(self, tr("Export history", "HistoryWidget"),
-                                tr("Exported {n} item(s).", "HistoryWidget").format(n=count))
+        QMessageBox.information(
+            self, tr("Export history", "HistoryWidget"), tr("Exported {n} item(s).", "HistoryWidget").format(n=count)
+        )
 
     def _import_history(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("Import history", "HistoryWidget"), "",
-            tr("History files (*.json *.csv)", "HistoryWidget"))
+            self, tr("Import history", "HistoryWidget"), "", tr("History files (*.json *.csv)", "HistoryWidget")
+        )
         if path:
             self.import_history_file(path)
 
@@ -1483,12 +1725,15 @@ class HistoryWidget(QWidget):
             QMessageBox.warning(self, tr("Import history", "HistoryWidget"), str(exc))
             return 0
         if fresh:
-            self.history = (self.history + fresh)[-library.HISTORY_LIMIT:]
+            self.history = (self.history + fresh)[-library.HISTORY_LIMIT :]
             self._changed()
         QMessageBox.information(
-            self, tr("Import history", "HistoryWidget"),
-            tr("Added {added} item(s); skipped {skipped} already present or invalid.", "HistoryWidget")
-            .format(added=len(fresh), skipped=skipped))
+            self,
+            tr("Import history", "HistoryWidget"),
+            tr("Added {added} item(s); skipped {skipped} already present or invalid.", "HistoryWidget").format(
+                added=len(fresh), skipped=skipped
+            ),
+        )
         return len(fresh)
 
     def _show_context_menu(self, pos) -> None:

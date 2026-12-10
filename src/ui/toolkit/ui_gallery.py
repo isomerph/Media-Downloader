@@ -41,11 +41,9 @@ def _section(title: str, *widgets) -> QGroupBox:
     return box
 
 
-
 def _checked(widget):
     widget.setChecked(True)
     return widget
-
 
 
 class Gallery(QMainWindow):
@@ -71,28 +69,38 @@ class Gallery(QMainWindow):
         menu.addAction("Re-verify selected")
         menu.addAction("Export report...")
         more.setMenu(menu)
-        root.addWidget(_section(
-            "Buttons",
-            ui_kit.IconPushButton("Download", "download", "accent"),
-            ui_kit.IconPushButton("Add link", "plus", "tonal"),
-            ui_kit.IconPushButton("Browse", "folder-open"),
-            ui_kit.IconPushButton("Learn more", "external-link", "text"),
-            ui_kit.IconPushButton("Delete", "trash-2", "danger"),
-            more,
-            ui_kit.icon_button("play", "Resume"), ui_kit.icon_button("pause", "Pause"),
-            ui_kit.icon_button("rotate-ccw", "Retry"), ui_kit.icon_button("ellipsis", "More actions"),
-        ))
+        root.addWidget(
+            _section(
+                "Buttons",
+                ui_kit.IconPushButton("Download", "download", "accent"),
+                ui_kit.IconPushButton("Add link", "plus", "tonal"),
+                ui_kit.IconPushButton("Browse", "folder-open"),
+                ui_kit.IconPushButton("Learn more", "external-link", "text"),
+                ui_kit.IconPushButton("Delete", "trash-2", "danger"),
+                more,
+                ui_kit.icon_button("play", "Resume"),
+                ui_kit.icon_button("pause", "Pause"),
+                ui_kit.icon_button("rotate-ccw", "Retry"),
+                ui_kit.icon_button("ellipsis", "More actions"),
+            )
+        )
 
         combo = QComboBox()
         combo.addItems(["Best quality", "1080p", "720p"])
         spin = QSpinBox()
         spin.setValue(4)
-        root.addWidget(_section(
-            "Inputs",
-            QLineEdit("https://example.com/watch?v=abc"), combo, spin,
-            QCheckBox("Embed metadata"), _checked(QCheckBox("Verify automatically")),
-            QRadioButton("Video"), _checked(QRadioButton("Audio only")),
-        ))
+        root.addWidget(
+            _section(
+                "Inputs",
+                QLineEdit("https://example.com/watch?v=abc"),
+                combo,
+                spin,
+                QCheckBox("Embed metadata"),
+                _checked(QCheckBox("Verify automatically")),
+                QRadioButton("Video"),
+                _checked(QRadioButton("Audio only")),
+            )
+        )
 
         progress = QProgressBar()
         progress.setValue(62)
@@ -111,7 +119,9 @@ class Gallery(QMainWindow):
         selected.body.addWidget(QLabel("Selected card"))
         root.addWidget(_section("Cards", card, selected))
 
-        root.addWidget(ui_kit.Banner("FFmpeg was not found. Merging and conversion need it.", "warning", "Open settings"))
+        root.addWidget(
+            ui_kit.Banner("FFmpeg was not found. Merging and conversion need it.", "warning", "Open settings")
+        )
         root.addWidget(ui_kit.Banner("Saved 3 cookies as a profile.", "success"))
         root.addWidget(ui_kit.Banner("This site needs you to sign in.", "error", "Log in"))
         root.addWidget(ui_kit.Banner("Links are checked automatically as you paste them.", "info"))
@@ -131,14 +141,21 @@ class Gallery(QMainWindow):
             TextField,
             WavyProgress,
         )
-        root.addWidget(_section(
-            "Segmented",
-            Segmented([("mp4", "MP4"), ("mkv", "MKV"), ("webm", "WebM")], value="mp4"),
-            Segmented([("v", "Video", "film"), ("a", "Audio", "music")], value="v"),
-        ))
+
+        root.addWidget(
+            _section(
+                "Segmented",
+                Segmented([("mp4", "MP4"), ("mkv", "MKV"), ("webm", "WebM")], value="mp4"),
+                Segmented([("v", "Video", "film"), ("a", "Audio", "music")], value="v"),
+            )
+        )
         resolution = ChipGroup(exclusive=True)
-        for value, label, caption in (("best", "Best", "~148 MB"), ("1080", "1080p", "~96 MB"),
-                                      ("720", "720p", "~52 MB"), ("480", "480p", "~31 MB")):
+        for value, label, caption in (
+            ("best", "Best", "~148 MB"),
+            ("1080", "1080p", "~96 MB"),
+            ("720", "720p", "~52 MB"),
+            ("480", "480p", "~31 MB"),
+        ):
             resolution.addChip(value, label, caption, checked=(value == "1080"))
         resolution.setFixedWidth(430)
         extras = ChipGroup(exclusive=False)
@@ -165,23 +182,33 @@ class Gallery(QMainWindow):
         lift = ElevatedCard(interactive=True)
         lift.body.addWidget(QLabel("Elevated card (hover me)"))
         lift.setFixedWidth(230)
-        root.addWidget(_section(
-            "Loading and elevation",
-            Skeleton(220, 18), Skeleton(120, 18), Skeleton(60, 18, 9), lift,
-        ))
+        root.addWidget(
+            _section(
+                "Loading and elevation",
+                Skeleton(220, 18),
+                Skeleton(120, 18),
+                Skeleton(60, 18, 9),
+                lift,
+            )
+        )
 
         # --- Part 3 surfaces ---------------------------------------------------
         from PySide6.QtCore import QSize
         from PySide6.QtWidgets import QListWidgetItem
 
         from ui.toolkit.kit import BottomSheet, ExpressiveDialog, NavRailDelegate, NavRailList
+
         rail = NavRailList()
         rail.setFrameShape(rail.Shape.NoFrame)
         rail.setIconSize(QSize(18, 18))
         rail_delegate = NavRailDelegate(rail)
         rail.setItemDelegate(rail_delegate)
-        for label, icon_name in (("Download", "download"), ("Queue", "list-checks"),
-                                 ("History", "history"), ("Settings", "settings")):
+        for label, icon_name in (
+            ("Download", "download"),
+            ("Queue", "list-checks"),
+            ("History", "history"),
+            ("Settings", "settings"),
+        ):
             item = QListWidgetItem(label)
             palette = ui_kit.palette()
             icon = QIcon()
@@ -202,8 +229,9 @@ class Gallery(QMainWindow):
             dialog.exec()
 
         def open_confirm():
-            ExpressiveDialog.confirm(self, "Remove 3 downloads?", "The files stay on disk.",
-                                     "Remove", "Keep", destructive=True)
+            ExpressiveDialog.confirm(
+                self, "Remove 3 downloads?", "The files stay on disk.", "Remove", "Keep", destructive=True
+            )
 
         sheet = BottomSheet(self, "Advanced options")
         sheet.body_layout.addWidget(QLabel("Container, codecs, subtitles and more live here."))
@@ -234,18 +262,17 @@ class Gallery(QMainWindow):
         self.toasts = ui_kit.ToastManager(self)
 
 
-
 def apply(app: QApplication, name: str) -> None:
     app.setStyleSheet(theme.build_stylesheet(name))
     ui_kit.set_theme(name)
 
 
-
 def gallery_main(argv) -> int:
     if "--shots" in argv:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")   # screenshots need no window
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # screenshots need no window
     app = QApplication(argv)
     from ui.toolkit.kit import ButtonEffects, install_menu_style
+
     ButtonEffects.install(app)
     install_menu_style(app)
     window = Gallery()

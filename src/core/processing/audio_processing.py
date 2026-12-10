@@ -26,29 +26,43 @@ from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ff
 # processed file never *increases* the size relative to the input codec,
 # unless the input was already lossless in which case we keep it lossless.
 _EXT_ENCODER = {
-    ".mp3":  ["-c:a", "libmp3lame", "-q:a", "2"],
-    ".m4a":  ["-c:a", "aac", "-b:a", "192k"],
-    ".aac":  ["-c:a", "aac", "-b:a", "192k"],
+    ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"],
+    ".m4a": ["-c:a", "aac", "-b:a", "192k"],
+    ".aac": ["-c:a", "aac", "-b:a", "192k"],
     ".opus": ["-c:a", "libopus", "-b:a", "128k"],
-    ".ogg":  ["-c:a", "libvorbis", "-q:a", "5"],
-    ".oga":  ["-c:a", "libvorbis", "-q:a", "5"],
-    ".ogv":  ["-c:a", "libvorbis", "-q:a", "5"],
+    ".ogg": ["-c:a", "libvorbis", "-q:a", "5"],
+    ".oga": ["-c:a", "libvorbis", "-q:a", "5"],
+    ".ogv": ["-c:a", "libvorbis", "-q:a", "5"],
     ".webm": ["-c:a", "libopus", "-b:a", "128k"],
     ".weba": ["-c:a", "libopus", "-b:a", "128k"],
     ".flac": ["-c:a", "flac", "-compression_level", "5"],
-    ".wav":  ["-c:a", "pcm_s16le"],
+    ".wav": ["-c:a", "pcm_s16le"],
 }
 
 # A2: containers that can hold a video stream. When the audio tool's
 # output extension is one of these, the input's video stream is
 # preserved with -c:v copy; otherwise the video is dropped with -vn.
-_VIDEO_CONTAINERS = frozenset({
-    ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi", ".flv",
-    ".wmv", ".ts", ".ogv", ".mpg", ".mpeg", ".3gp",
-})
+_VIDEO_CONTAINERS = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".m4v",
+        ".avi",
+        ".flv",
+        ".wmv",
+        ".ts",
+        ".ogv",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+    }
+)
 
 # BUG-46: audio containers that can carry an attached cover picture.
 _COVER_ART_CONTAINERS = frozenset({".mp3", ".m4a", ".flac"})
+
 
 def _default_encoder_args(output_path: str) -> list:
     ext = Path(output_path).suffix.lower()
@@ -58,6 +72,7 @@ def _default_encoder_args(output_path: str) -> list:
 # ---------------------------------------------------------------------------
 # Options dataclass
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class AudioProcessingOptions:
@@ -73,11 +88,11 @@ class AudioProcessingOptions:
 
     # Item 23: channel handling. At most one of these is used; if both
     # are set, channel_map wins.
-    channels: int | None = None          # 1 or 2
-    channel_map: str | None = None       # e.g. "stereo|c0=FL|c1=FR"
+    channels: int | None = None  # 1 or 2
+    channel_map: str | None = None  # e.g. "stereo|c0=FL|c1=FR"
 
     # Item 24: sample-rate conversion.
-    sample_rate: int | None = None       # 8000..192000
+    sample_rate: int | None = None  # 8000..192000
 
     # Item 25: volume adjustment (dB).
     volume_db: float = 0.0
@@ -108,7 +123,7 @@ class AudioProcessingOptions:
     # then write REPLAYGAIN_* tags via a copy-only pass. Volume is not
     # altered. Kept distinct from item 28 (which *does* alter volume).
     write_replaygain: bool = False
-    replaygain_target_lufs: float = -18.0   # RG 2.0 reference
+    replaygain_target_lufs: float = -18.0  # RG 2.0 reference
 
     # Internal: measured loudness from pass 1, populated by the runner.
     _measured_loudness: dict | None = field(default=None, repr=False)
@@ -154,6 +169,7 @@ AUDIO_PROCESSING_PROFILES = {
 # Duration probe
 # ---------------------------------------------------------------------------
 
+
 def _probe_duration(path: str, timeout: float = 30.0) -> float | None:
     """Duration of the input in seconds, or None on failure.
 
@@ -168,11 +184,20 @@ def _probe_duration(path: str, timeout: float = 30.0) -> float | None:
     try:
         result = subprocess.run(
             [
-                exe, "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", path,
+                exe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                path,
             ],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
             **_subprocess_creation_flags(),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -215,9 +240,9 @@ def _parse_loudnorm_json(stderr: str) -> dict | None:
         return None
 
 
-def measure_loudness(path: str, options: AudioProcessingOptions,
-                      abort_event: threading.Event | None = None,
-                      timeout: float = 1800.0) -> dict:
+def measure_loudness(
+    path: str, options: AudioProcessingOptions, abort_event: threading.Event | None = None, timeout: float = 1800.0
+) -> dict:
     """Pass 1 of two-pass loudnorm: run the analysis, parse the JSON.
 
     Returns {ok, measured or None, error, aborted}. measured is the
@@ -225,34 +250,37 @@ def measure_loudness(path: str, options: AudioProcessingOptions,
     """
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
-        return {"ok": False, "measured": None, "aborted": False,
-                "error": "FFmpeg not found"}
+        return {"ok": False, "measured": None, "aborted": False, "error": "FFmpeg not found"}
     if options.loudnorm_target_lufs is None:
-        return {"ok": False, "measured": None, "aborted": False,
-                "error": "loudnorm_target_lufs is not set"}
+        return {"ok": False, "measured": None, "aborted": False, "error": "loudnorm_target_lufs is not set"}
     args = [
-        ffmpeg, "-nostdin", "-hide_banner", "-nostats",
-        "-i", path,
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        path,
         "-af",
         f"loudnorm=I={options.loudnorm_target_lufs}"
         f":TP={options.loudnorm_true_peak}"
         f":LRA={options.loudnorm_lra}"
         ":print_format=json",
-        "-f", "null", "-",
+        "-f",
+        "null",
+        "-",
     ]
     result = _run_ffmpeg_subprocess(
-        args, abort_event=abort_event, timeout=timeout,
+        args,
+        abort_event=abort_event,
+        timeout=timeout,
     )
     if result.get("aborted"):
-        return {"ok": False, "measured": None, "aborted": True,
-                "error": "Canceled"}
+        return {"ok": False, "measured": None, "aborted": True, "error": "Canceled"}
     if not result["ok"]:
-        return {"ok": False, "measured": None, "aborted": False,
-                "error": result["error"]}
+        return {"ok": False, "measured": None, "aborted": False, "error": result["error"]}
     measured = _parse_loudnorm_json(result.get("stderr_tail", ""))
     if measured is None:
-        return {"ok": False, "measured": None, "aborted": False,
-                "error": "Could not parse loudnorm output"}
+        return {"ok": False, "measured": None, "aborted": False, "error": "Could not parse loudnorm output"}
     return {"ok": True, "measured": measured, "aborted": False, "error": ""}
 
 
@@ -314,9 +342,7 @@ def _parse_ebur128_summary(stderr: str) -> dict | None:
         return None
 
 
-def measure_replaygain(path: str,
-                        abort_event: threading.Event | None = None,
-                        timeout: float = 1800.0) -> dict:
+def measure_replaygain(path: str, abort_event: threading.Event | None = None, timeout: float = 1800.0) -> dict:
     """Analyze the file with ebur128; return RG 2.0 gain/peak.
 
     Returns {ok, gain_db, peak_linear, aborted, error}. gain_db is
@@ -327,33 +353,47 @@ def measure_replaygain(path: str,
     """
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
-        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0,
-                "aborted": False, "error": "FFmpeg not found"}
+        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0, "aborted": False, "error": "FFmpeg not found"}
     args = [
-        ffmpeg, "-nostdin", "-hide_banner", "-nostats",
-        "-i", path,
-        "-af", "ebur128=peak=true",
-        "-f", "null", "-",
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        path,
+        "-af",
+        "ebur128=peak=true",
+        "-f",
+        "null",
+        "-",
     ]
     result = _run_ffmpeg_subprocess(
-        args, abort_event=abort_event, timeout=timeout,
+        args,
+        abort_event=abort_event,
+        timeout=timeout,
     )
     if result.get("aborted"):
-        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0,
-                "aborted": True, "error": "Canceled"}
+        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0, "aborted": True, "error": "Canceled"}
     if not result["ok"]:
-        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0,
-                "aborted": False, "error": result["error"]}
+        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0, "aborted": False, "error": result["error"]}
     parsed = _parse_ebur128_summary(result.get("stderr_tail", ""))
     if parsed is None:
-        return {"ok": False, "gain_db": 0.0, "peak_linear": 0.0,
-                "aborted": False, "error": "Could not parse ebur128 output"}
+        return {
+            "ok": False,
+            "gain_db": 0.0,
+            "peak_linear": 0.0,
+            "aborted": False,
+            "error": "Could not parse ebur128 output",
+        }
     # ReplayGain 2.0: gain to reach -18 LUFS reference.
     gain_db = -18.0 - parsed["integrated_lufs"]
     peak_linear = 10 ** (parsed["peak_dbfs"] / 20.0)
     return {
-        "ok": True, "gain_db": gain_db, "peak_linear": peak_linear,
-        "aborted": False, "error": "",
+        "ok": True,
+        "gain_db": gain_db,
+        "peak_linear": peak_linear,
+        "aborted": False,
+        "error": "",
         "integrated_lufs": parsed["integrated_lufs"],
     }
 
@@ -362,8 +402,8 @@ def measure_replaygain(path: str,
 # Filter-chain builder
 # ---------------------------------------------------------------------------
 
-def build_audio_filter_chain(options: AudioProcessingOptions,
-                              duration: float | None = None) -> str:
+
+def build_audio_filter_chain(options: AudioProcessingOptions, duration: float | None = None) -> str:
     """Return the -af filter-chain string, or "" if no filters apply.
 
     Ordering rationale (item 31):
@@ -421,10 +461,7 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
         # the UI (see the "UI only" note there) but no longer feeds
         # into this filter.
         lookahead = 0.05
-        sr = (
-            f"silenceremove=start_periods=1:start_duration={lookahead}:"
-            f"start_threshold={thr}:detection=peak"
-        )
+        sr = f"silenceremove=start_periods=1:start_duration={lookahead}:start_threshold={thr}:detection=peak"
         filters.append(f"{sr},areverse,{sr},areverse")
 
     if options.channel_map:
@@ -438,11 +475,8 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
 
     if options.loudnorm_target_lufs is not None:
         m = options._measured_loudness or {}
-        ln = (
-            f"loudnorm=I={options.loudnorm_target_lufs}"
-            f":TP={options.loudnorm_true_peak}"
-            f":LRA={options.loudnorm_lra}"
-        )
+        ln = f"loudnorm=I={options.loudnorm_target_lufs}:TP={options.loudnorm_true_peak}:LRA={options.loudnorm_lra}"
+
         # If we have the pass-1 measurements, do a linear-mode second
         # pass - cleaner output, no dynamic compression beyond what
         # the target requires. Without them, fall back to dynamic
@@ -463,8 +497,10 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
                 return math.isfinite(float(m[key]))
             except (KeyError, TypeError, ValueError):
                 return False
+
         if m.get("input_i") is not None and all(
-                _finite(k) for k in ("input_i", "input_tp", "input_lra", "input_thresh")):
+            _finite(k) for k in ("input_i", "input_tp", "input_lra", "input_thresh")
+        ):
             try:
                 measured_i = float(m["input_i"]) + options.volume_db
             except (TypeError, ValueError):
@@ -494,9 +530,7 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
         # in the other direction - starting too early - would cut
         # audible content, which is worse.
         start = max(0.0, duration - options.fade_out_seconds)
-        filters.append(
-            f"afade=t=out:st={start}:d={options.fade_out_seconds}"
-        )
+        filters.append(f"afade=t=out:st={start}:d={options.fade_out_seconds}")
 
     return ",".join(filters)
 
@@ -505,18 +539,21 @@ def build_audio_filter_chain(options: AudioProcessingOptions,
 # Full argv builder
 # ---------------------------------------------------------------------------
 
-def build_ffmpeg_args(options: AudioProcessingOptions,
-                       input_path: str, output_path: str,
-                       duration: float | None = None,
-                       codec_args: list | None = None) -> list:
+
+def build_ffmpeg_args(
+    options: AudioProcessingOptions,
+    input_path: str,
+    output_path: str,
+    duration: float | None = None,
+    codec_args: list | None = None,
+) -> list:
     """Build the full ffmpeg argv for a single processing run.
 
     codec_args overrides the default per-extension encoder args (used
     by the ReplayGain write-only path, which needs `-c copy`).
     """
     ffmpeg = find_ffmpeg() or "ffmpeg"
-    args = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats",
-            "-progress", "pipe:1", "-i", str(input_path)]
+    args = [ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats", "-progress", "pipe:1", "-i", str(input_path)]
 
     chain = build_audio_filter_chain(options, duration)
     if chain:
@@ -538,16 +575,23 @@ def build_ffmpeg_args(options: AudioProcessingOptions,
         ext = Path(output_path).suffix.lower()
         if ext in _VIDEO_CONTAINERS:
             args.extend(["-c:v", "copy"])
-        elif (ext in _COVER_ART_CONTAINERS
-              and Path(str(input_path)).suffix.lower() not in _VIDEO_CONTAINERS):
+        elif ext in _COVER_ART_CONTAINERS and Path(str(input_path)).suffix.lower() not in _VIDEO_CONTAINERS:
             # BUG-46: an audio input's only video stream is its embedded
             # cover picture. Keep it instead of dropping it with -vn,
             # which lost the art for good on in-place jobs. "0:v?" is
             # optional, so files without art still work.
-            args.extend([
-                "-map", "0:a:0", "-map", "0:v?",
-                "-c:v", "copy", "-disposition:v:0", "attached_pic",
-            ])
+            args.extend(
+                [
+                    "-map",
+                    "0:a:0",
+                    "-map",
+                    "0:v?",
+                    "-c:v",
+                    "copy",
+                    "-disposition:v:0",
+                    "attached_pic",
+                ]
+            )
         else:
             args.extend(["-vn"])
 
@@ -563,6 +607,7 @@ def build_ffmpeg_args(options: AudioProcessingOptions,
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
+
 
 def _stream_reader(stream, callback, accumulator):
     """Drain a subprocess pipe line-by-line.
@@ -587,12 +632,13 @@ def _stream_reader(stream, callback, accumulator):
             pass
 
 
-def _run_ffmpeg_subprocess(args: list,
-                            abort_event: threading.Event | None = None,
-                            timeout: float = 1800.0,
-                            duration: float | None = None,
-                            on_progress: Callable[[float], None] | None = None
-                            ) -> dict:
+def _run_ffmpeg_subprocess(
+    args: list,
+    abort_event: threading.Event | None = None,
+    timeout: float = 1800.0,
+    duration: float | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> dict:
     """Execute ffmpeg, honour abort_event, return a result dict.
 
     Returns {ok, aborted, error, returncode, stderr_tail}.
@@ -603,6 +649,7 @@ def _run_ffmpeg_subprocess(args: list,
     duration gets no progress (indeterminate), but the abort path
     still works.
     """
+
     def progress_line(line: bytes) -> None:
         if not on_progress or not duration:
             return
@@ -621,12 +668,12 @@ def _run_ffmpeg_subprocess(args: list,
     try:
         process = subprocess.Popen(
             args,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             **_subprocess_creation_flags(),
         )
     except OSError as e:
-        return {"ok": False, "aborted": False, "error": str(e),
-                "returncode": -1, "stderr_tail": ""}
+        return {"ok": False, "aborted": False, "error": str(e), "returncode": -1, "stderr_tail": ""}
 
     stderr_lines: list = []
     out_thread = threading.Thread(
@@ -662,10 +709,13 @@ def _run_ffmpeg_subprocess(args: list,
                     pass
             out_thread.join(timeout=1)
             err_thread.join(timeout=1)
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "returncode": process.returncode,
-                    "stderr_tail": b"".join(stderr_lines).decode(
-                        "utf-8", errors="replace")}
+            return {
+                "ok": False,
+                "aborted": True,
+                "error": "Canceled",
+                "returncode": process.returncode,
+                "stderr_tail": b"".join(stderr_lines).decode("utf-8", errors="replace"),
+            }
         if time.monotonic() - started_at > timeout:
             try:
                 process.terminate()
@@ -680,10 +730,13 @@ def _run_ffmpeg_subprocess(args: list,
                     pass
             out_thread.join(timeout=1)
             err_thread.join(timeout=1)
-            return {"ok": False, "aborted": False, "error": "Timed out",
-                    "returncode": process.returncode,
-                    "stderr_tail": b"".join(stderr_lines).decode(
-                        "utf-8", errors="replace")}
+            return {
+                "ok": False,
+                "aborted": False,
+                "error": "Timed out",
+                "returncode": process.returncode,
+                "stderr_tail": b"".join(stderr_lines).decode("utf-8", errors="replace"),
+            }
         try:
             process.wait(timeout=0.25)
             break
@@ -695,16 +748,16 @@ def _run_ffmpeg_subprocess(args: list,
     stderr_tail = b"".join(stderr_lines).decode("utf-8", errors="replace")
     if process.returncode != 0:
         return {
-            "ok": False, "aborted": False,
+            "ok": False,
+            "aborted": False,
             "error": stderr_tail.strip()[-2000:] or "ffmpeg exited with error",
             "returncode": process.returncode,
             "stderr_tail": stderr_tail,
         }
-    return {"ok": True, "aborted": False, "error": "",
-            "returncode": 0, "stderr_tail": stderr_tail}
+    return {"ok": True, "aborted": False, "error": "", "returncode": 0, "stderr_tail": stderr_tail}
 
-def _write_replaygain_mp4(path: str, gain_db: float,
-                            peak_linear: float) -> dict:
+
+def _write_replaygain_mp4(path: str, gain_db: float, peak_linear: float) -> dict:
     """Write ReplayGain tags to an MP4/M4A file via mutagen.
 
     mp4 stores arbitrary tags as free-form atoms in the
@@ -720,7 +773,8 @@ def _write_replaygain_mp4(path: str, gain_db: float,
         from mutagen.mp4 import MP4
     except ImportError:
         return {
-            "ok": False, "aborted": False,
+            "ok": False,
+            "aborted": False,
             "error": "mutagen is required for MP4/M4A ReplayGain tags",
         }
     try:
@@ -739,9 +793,10 @@ def _write_replaygain_mp4(path: str, gain_db: float,
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": str(e), "aborted": False}
 
-def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
-                            abort_event: threading.Event | None = None
-                            ) -> dict:
+
+def _write_replaygain_tags(
+    path: str, gain_db: float, peak_linear: float, abort_event: threading.Event | None = None
+) -> dict:
     """Copy the audio stream, rewriting the metadata with RG tags.
 
     MP4/M4A is handled by mutagen (see _write_replaygain_mp4) because
@@ -757,11 +812,21 @@ def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
         return {"ok": False, "error": "FFmpeg not found", "aborted": False}
     tmp = path + "." + uuid.uuid4().hex[:8] + ".rg-tmp" + Path(path).suffix
     args = [
-        ffmpeg, "-y", "-nostdin", "-hide_banner", "-nostats",
-        "-i", path, "-c", "copy",
-        "-metadata", f"REPLAYGAIN_TRACK_GAIN={gain_db:+.2f} dB",
-        "-metadata", f"REPLAYGAIN_TRACK_PEAK={peak_linear:.6f}",
-        "-metadata", "REPLAYGAIN_REFERENCE_LOUDNESS=-18.0 LUFS",
+        ffmpeg,
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-i",
+        path,
+        "-c",
+        "copy",
+        "-metadata",
+        f"REPLAYGAIN_TRACK_GAIN={gain_db:+.2f} dB",
+        "-metadata",
+        f"REPLAYGAIN_TRACK_PEAK={peak_linear:.6f}",
+        "-metadata",
+        "REPLAYGAIN_REFERENCE_LOUDNESS=-18.0 LUFS",
         tmp,
     ]
     result = _run_ffmpeg_subprocess(args, abort_event=abort_event)
@@ -787,8 +852,8 @@ def _write_replaygain_tags(path: str, gain_db: float, peak_linear: float,
         return {"ok": False, "error": f"Could not replace: {e}", "aborted": False}
     return {"ok": True, "error": "", "aborted": False}
 
-def _run_tag_only(input_path: str, output_path: str,
-                   abort_event: threading.Event | None = None) -> dict:
+
+def _run_tag_only(input_path: str, output_path: str, abort_event: threading.Event | None = None) -> dict:
     """ReplayGain-only pipeline: copy → measure → tag, no re-encode.
 
     The audio stream is never touched: ffmpeg's `-c copy` in
@@ -800,7 +865,9 @@ def _run_tag_only(input_path: str, output_path: str,
     output_p = Path(output_path)
     if not input_p.is_file():
         return {
-            "ok": False, "aborted": False, "error": "Input file not found",
+            "ok": False,
+            "aborted": False,
+            "error": "Input file not found",
             "output_path": str(output_p),
         }
     # If the destination is a different path, byte-copy first so the
@@ -810,41 +877,53 @@ def _run_tag_only(input_path: str, output_path: str,
             shutil.copy2(str(input_p), str(output_p))
         except OSError as e:
             return {
-                "ok": False, "aborted": False,
+                "ok": False,
+                "aborted": False,
                 "error": f"Copy failed: {e}",
                 "output_path": str(output_p),
             }
     rg = measure_replaygain(str(output_p), abort_event=abort_event)
     if rg.get("aborted"):
         return {
-            "ok": False, "aborted": True, "error": "Canceled",
+            "ok": False,
+            "aborted": True,
+            "error": "Canceled",
             "output_path": str(output_p),
         }
     if not rg["ok"]:
         return {
-            "ok": False, "aborted": False,
+            "ok": False,
+            "aborted": False,
             "error": f"ReplayGain analysis failed: {rg['error']}",
             "output_path": str(output_p),
         }
     tag_result = _write_replaygain_tags(
-        str(output_p), rg["gain_db"], rg["peak_linear"],
+        str(output_p),
+        rg["gain_db"],
+        rg["peak_linear"],
         abort_event=abort_event,
     )
     if tag_result.get("aborted"):
         return {
-            "ok": False, "aborted": True, "error": "Canceled",
+            "ok": False,
+            "aborted": True,
+            "error": "Canceled",
             "output_path": str(output_p),
         }
     if not tag_result["ok"]:
         return {
-            "ok": False, "aborted": False,
+            "ok": False,
+            "aborted": False,
             "error": f"ReplayGain tag write failed: {tag_result['error']}",
             "output_path": str(output_p),
         }
     return {
-        "ok": True, "aborted": False, "error": "",
+        "ok": True,
+        "aborted": False,
+        "error": "",
         "output_path": str(output_p),
     }
+
 
 def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> dict | None:
     """Measure and tag `path`; return a failure result dict, or None on success.
@@ -853,32 +932,42 @@ def _replaygain_failure(path: Path, output_p: Path, abort_event=None) -> dict | 
     replaced once every step has succeeded."""
     rg = measure_replaygain(str(path), abort_event=abort_event)
     if rg.get("aborted"):
-        return {"ok": False, "aborted": True, "error": "Canceled",
-                "output_path": str(output_p)}
+        return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
     if not rg["ok"]:
-        return {"ok": False, "aborted": False,
-                "error": f"ReplayGain analysis failed: {rg['error']}",
-                "output_path": str(output_p)}
+        return {
+            "ok": False,
+            "aborted": False,
+            "error": f"ReplayGain analysis failed: {rg['error']}",
+            "output_path": str(output_p),
+        }
     tag = _write_replaygain_tags(
-        str(path), rg["gain_db"], rg["peak_linear"], abort_event=abort_event,
+        str(path),
+        rg["gain_db"],
+        rg["peak_linear"],
+        abort_event=abort_event,
     )
     if tag.get("aborted"):
-        return {"ok": False, "aborted": True, "error": "Canceled",
-                "output_path": str(output_p)}
+        return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
     if not tag["ok"]:
-        return {"ok": False, "aborted": False,
-                "error": f"ReplayGain tag write failed: {tag['error']}",
-                "output_path": str(output_p)}
+        return {
+            "ok": False,
+            "aborted": False,
+            "error": f"ReplayGain tag write failed: {tag['error']}",
+            "output_path": str(output_p),
+        }
     return None
 
 
-def _run_trim_then_fade(options: AudioProcessingOptions,
-                         input_p: Path, output_p: Path,
-                         original_duration: float | None,
-                         *, abort_event: threading.Event | None = None,
-                         on_progress: Callable[[float], None] | None = None,
-                         temp_output: Path | None = None,
-                         ) -> dict:
+def _run_trim_then_fade(
+    options: AudioProcessingOptions,
+    input_p: Path,
+    output_p: Path,
+    original_duration: float | None,
+    *,
+    abort_event: threading.Event | None = None,
+    on_progress: Callable[[float], None] | None = None,
+    temp_output: Path | None = None,
+) -> dict:
     """Two-stage trim + fade-out pipeline (A7).
 
     Stage 1: apply only the trim filter, writing to a temp file.
@@ -913,19 +1002,25 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
     )
     try:
         args1 = build_ffmpeg_args(
-            stage1_options, str(input_p), str(stage1_target),
+            stage1_options,
+            str(input_p),
+            str(stage1_target),
             duration=original_duration,
         )
         result1 = _run_ffmpeg_subprocess(
-            args1, abort_event=abort_event, timeout=1800.0,
+            args1,
+            abort_event=abort_event,
+            timeout=1800.0,
         )
         if result1.get("aborted"):
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "output_path": str(output_p)}
+            return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
         if not result1["ok"]:
-            return {"ok": False, "aborted": False,
-                    "error": f"Trim stage failed: {result1['error']}",
-                    "output_path": str(output_p)}
+            return {
+                "ok": False,
+                "aborted": False,
+                "error": f"Trim stage failed: {result1['error']}",
+                "output_path": str(output_p),
+            }
 
         trimmed_duration = _probe_duration(str(stage1_target))
         if trimmed_duration is None:
@@ -937,27 +1032,34 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
         stage2_options = dataclass_replace(options, trim_silence=False)
         stage2_target = temp_output if temp_output is not None else output_p
         args2 = build_ffmpeg_args(
-            stage2_options, str(stage1_target), str(stage2_target),
+            stage2_options,
+            str(stage1_target),
+            str(stage2_target),
             duration=trimmed_duration,
         )
         result2 = _run_ffmpeg_subprocess(
-            args2, abort_event=abort_event, duration=trimmed_duration,
+            args2,
+            abort_event=abort_event,
+            duration=trimmed_duration,
             on_progress=on_progress,
         )
         if result2.get("aborted"):
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "output_path": str(output_p)}
+            return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
         if not result2["ok"]:
-            return {"ok": False, "aborted": False,
-                    "error": f"Fade stage failed: {result2['error']}",
-                    "output_path": str(output_p)}
+            return {
+                "ok": False,
+                "aborted": False,
+                "error": f"Fade stage failed: {result2['error']}",
+                "output_path": str(output_p),
+            }
 
         # ReplayGain runs on the temp file for in-place jobs, so the
         # original is replaced only after every step has succeeded.
         if options.write_replaygain:
             failure = _replaygain_failure(
                 temp_output if temp_output is not None else output_p,
-                output_p, abort_event,
+                output_p,
+                abort_event,
             )
             if failure is not None:
                 if temp_output is not None:
@@ -975,17 +1077,20 @@ def _run_trim_then_fade(options: AudioProcessingOptions,
                     temp_output.unlink(missing_ok=True)
                 except OSError:
                     pass
-                return {"ok": False, "aborted": False,
-                        "error": f"Could not finalize output: {e}",
-                        "output_path": str(output_p)}
+                return {
+                    "ok": False,
+                    "aborted": False,
+                    "error": f"Could not finalize output: {e}",
+                    "output_path": str(output_p),
+                }
 
-        return {"ok": True, "aborted": False, "error": "",
-                "output_path": str(output_p)}
+        return {"ok": True, "aborted": False, "error": "", "output_path": str(output_p)}
     finally:
         try:
             stage1_target.unlink(missing_ok=True)
         except OSError:
             pass
+
 
 _CHANNEL_MAP_RE = re.compile(r"[A-Za-z0-9_|=+*.<> -]+")
 
@@ -996,11 +1101,13 @@ def is_valid_channel_map(text: str) -> bool:
     return bool(_CHANNEL_MAP_RE.fullmatch(str(text or "").strip()))
 
 
-def run_audio_processing(options: AudioProcessingOptions,
-                          input_path: str, output_path: str,
-                          abort_event: threading.Event | None = None,
-                          on_progress: Callable[[float], None] | None = None,
-                          ) -> dict:
+def run_audio_processing(
+    options: AudioProcessingOptions,
+    input_path: str,
+    output_path: str,
+    abort_event: threading.Event | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> dict:
     """Full pipeline: probe → (measure loudness) → process → (write RG tags).
 
     Returns a dict {ok, aborted, error, output_path}.
@@ -1018,24 +1125,22 @@ def run_audio_processing(options: AudioProcessingOptions,
     input_p = Path(input_path)
     output_p = Path(output_path)
     if not input_p.is_file():
-        return {"ok": False, "aborted": False, "error": "Input file not found",
-                "output_path": str(output_p)}
+        return {"ok": False, "aborted": False, "error": "Input file not found", "output_path": str(output_p)}
     if options.channel_map and not is_valid_channel_map(options.channel_map):
-        return {"ok": False, "aborted": False,
-                "error": "Invalid channel map. Use a layout and assignments such as "
-                         "stereo|c0=FL|c1=FR (letters, digits and | = + * . - < > only).",
-                "output_path": str(output_p)}
+        return {
+            "ok": False,
+            "aborted": False,
+            "error": "Invalid channel map. Use a layout and assignments such as "
+            "stereo|c0=FL|c1=FR (letters, digits and | = + * . - < > only).",
+            "output_path": str(output_p),
+        }
 
-    overwrite_in_place = (
-        input_p.resolve() == output_p.resolve()
-    )
+    overwrite_in_place = input_p.resolve() == output_p.resolve()
     actual_output = output_p
     temp_output: Path | None = None
     if overwrite_in_place:
         # C01: an unguessable name, so nobody can pre-place a symlink there.
-        temp_output = output_p.with_name(
-            output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix
-        )
+        temp_output = output_p.with_name(output_p.name + "." + uuid.uuid4().hex[:8] + ".tmp" + output_p.suffix)
         actual_output = temp_output
 
     duration = _probe_duration(str(input_p))
@@ -1061,24 +1166,29 @@ def run_audio_processing(options: AudioProcessingOptions,
     )
     if tag_only:
         return _run_tag_only(
-            str(input_p), str(output_p), abort_event=abort_event,
+            str(input_p),
+            str(output_p),
+            abort_event=abort_event,
         )
 
     # Item 28: two-pass loudnorm. Measure first, then pass the values
     # into the second pass via _measured_loudness.
     if options.loudnorm_target_lufs is not None:
         measured = measure_loudness(
-            str(input_p), options, abort_event=abort_event,
+            str(input_p),
+            options,
+            abort_event=abort_event,
         )
         if measured.get("aborted"):
-            return {"ok": False, "aborted": True, "error": "Canceled",
-                    "output_path": str(output_p)}
+            return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
         if not measured["ok"]:
-            return {"ok": False, "aborted": False,
-                    "error": f"Loudness analysis failed: {measured['error']}",
-                    "output_path": str(output_p)}
-        working = dataclass_replace(options,
-                                    _measured_loudness=measured["measured"])
+            return {
+                "ok": False,
+                "aborted": False,
+                "error": f"Loudness analysis failed: {measured['error']}",
+                "output_path": str(output_p),
+            }
+        working = dataclass_replace(options, _measured_loudness=measured["measured"])
 
     # A7: when both trim and fade-out are enabled, the fade-out start
     # time can't be computed from the *original* duration. Trim
@@ -1088,16 +1198,25 @@ def run_audio_processing(options: AudioProcessingOptions,
     # temp file.
     if working.trim_silence and working.fade_out_seconds > 0.0:
         return _run_trim_then_fade(
-            working, input_p, output_p, duration,
-            abort_event=abort_event, on_progress=on_progress,
+            working,
+            input_p,
+            output_p,
+            duration,
+            abort_event=abort_event,
+            on_progress=on_progress,
             temp_output=temp_output,
         )
 
     args = build_ffmpeg_args(
-        working, str(input_p), str(actual_output), duration=duration,
+        working,
+        str(input_p),
+        str(actual_output),
+        duration=duration,
     )
     result = _run_ffmpeg_subprocess(
-        args, abort_event=abort_event, duration=duration,
+        args,
+        abort_event=abort_event,
+        duration=duration,
         on_progress=on_progress,
     )
     if result.get("aborted"):
@@ -1106,16 +1225,14 @@ def run_audio_processing(options: AudioProcessingOptions,
                 temp_output.unlink(missing_ok=True)
             except OSError:
                 pass
-        return {"ok": False, "aborted": True, "error": "Canceled",
-                "output_path": str(output_p)}
+        return {"ok": False, "aborted": True, "error": "Canceled", "output_path": str(output_p)}
     if not result["ok"]:
         if temp_output is not None:
             try:
                 temp_output.unlink(missing_ok=True)
             except OSError:
                 pass
-        return {"ok": False, "aborted": False,
-                "error": result["error"], "output_path": str(output_p)}
+        return {"ok": False, "aborted": False, "error": result["error"], "output_path": str(output_p)}
 
     # ReplayGain runs on the temp file for in-place jobs: the original is
     # replaced only after every step (encode, analysis, tagging) succeeded.
@@ -1138,9 +1255,11 @@ def run_audio_processing(options: AudioProcessingOptions,
                 temp_output.unlink(missing_ok=True)
             except OSError:
                 pass
-            return {"ok": False, "aborted": False,
-                    "error": f"Could not finalize output: {e}",
-                    "output_path": str(output_p)}
+            return {
+                "ok": False,
+                "aborted": False,
+                "error": f"Could not finalize output: {e}",
+                "output_path": str(output_p),
+            }
 
-    return {"ok": True, "aborted": False, "error": "",
-            "output_path": str(output_p)}
+    return {"ok": True, "aborted": False, "error": "", "output_path": str(output_p)}

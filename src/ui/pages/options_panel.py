@@ -42,9 +42,7 @@ from core.base import (
     MIN_ARIA2C_CONNECTIONS,
     QUALITY_PRESET_MAP,
     QUALITY_PRESETS,
-    SPONSORBLOCK_PRESET_MAP,
     SPONSORBLOCK_PRESETS,
-    SUBTITLE_DELIVERY_MODES,
     SUBTITLE_FORMAT_OPTIONS,
     THUMBNAIL_FORMAT_OPTIONS,
     VERIFY_SCOPE_OPTIONS,
@@ -53,25 +51,27 @@ from core.base import (
     tr,
 )
 from core.utils import (
-    cookie_options_from_profile,
     find_aria2c,
     format_language_list,
-    parse_language_list,
 )
+from ui.pages.options_settings_io import OptionsSettingsIO
+from ui.pages.options_values import OptionsValues
+from ui.toolkit import kit as ui_kit
 
 # ============================================================================
 # options_panel - Download-options panel: media type, quality, container, subtitles,
 # ============================================================================
 
+
 def _muted(text: str = "") -> QLabel:
     lbl = QLabel(text)
-    lbl.setTextFormat(Qt.PlainText)          # titles and addresses from a site must never be read as markup
+    lbl.setTextFormat(Qt.PlainText)  # titles and addresses from a site must never be read as markup
     lbl.setProperty("role", "muted")
     lbl.setWordWrap(True)
     return lbl
 
 
-class OptionsPanel(QGroupBox):
+class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
     # Emitted whenever every open per-URL tab should re-derive its
     # quality dropdown (media type flip, advanced-formats toggle, or a
     # preset that forces the panel into a different mode).
@@ -99,48 +99,119 @@ class OptionsPanel(QGroupBox):
         """Plain-language help for options that had none. Existing
         tooltips are never replaced."""
         help_text = {
-            'quality_preset_combo': tr('Ready-made combinations of quality, format and processing. Pick one to fill in the options below.', "OptionsPanel"),
-            'preferred_quality_combo': tr("The highest resolution to download. If a video doesn't offer it, the next best is used.", "OptionsPanel"),
-            'advanced_formats_check': tr('Also list rarely used formats (AV1, VP9, 60 fps, HDR) in the quality list.', "OptionsPanel"),
-            'container_combo': tr('The file type to save as. MP4 plays almost everywhere; MKV holds more stream types.', "OptionsPanel"),
-            'download_subs_check': tr('Save subtitle files for the languages you list. Needs the video to have subtitles.', "OptionsPanel"),
-            'sub_lang_edit': tr('Language codes separated by commas, for example: en, es, fr.', "OptionsPanel"),
-            'sub_format_combo': tr('File type for saved subtitles. SRT works in most players.', "OptionsPanel"),
-            'auto_captions_check': tr('Also download automatic (machine-made) captions when no human-written ones exist.', "OptionsPanel"),
-            'download_thumb_check': tr("Save the video's cover image next to the file.", "OptionsPanel"),
-            'embed_metadata_check': tr("Write the title, uploader and date into the file's tags.", "OptionsPanel"),
-            'embed_chapters_check': tr("Store the video's chapter markers inside the file so players can jump between them.", "OptionsPanel"),
-            'avoid_overwrite_check': tr('If a file with the same name exists, save the new one as name (1), name (2), and so on.', "OptionsPanel"),
-            'embed_thumb_in_file_check': tr('Put the cover image inside the file itself (shows as album art in many players).', "OptionsPanel"),
-            'filename_format_combo': tr('How downloaded files are named.', "OptionsPanel"),
-            'custom_filename_edit': tr('A yt-dlp output template. %(title)s is the title, %(ext)s the extension, %(uploader)s the channel.', "OptionsPanel"),
-            'folder_structure_combo': tr('Whether downloads go straight into the folder or are sorted into subfolders.', "OptionsPanel"),
-            'subdirectory_extractor_check': tr("Put each site's downloads in its own folder, such as YouTube or Vimeo.", "OptionsPanel"),
-            'subdirectory_playlist_title_check': tr('Save each playlist in a folder named after the playlist.', "OptionsPanel"),
-            'auto_verify_check': tr('After each download, check the file decodes cleanly so truncated or corrupt files are caught.', "OptionsPanel"),
-            'auto_verify_scope_combo': tr('Which downloads to verify. Video checks take longer than audio checks.', "OptionsPanel"),
-            'auto_verify_max_size_spin': tr('Skip verification for files larger than this many megabytes. 0 means no limit.', "OptionsPanel"),
-            'cookie_profile_combo': tr('A saved login to use for sites that need an account or age check. Manage them under Settings → Authentication.', "OptionsPanel"),
-            'cookie_source_combo': tr("Where to read cookies from: a cookies file, or a browser you're signed in to.", "OptionsPanel"),
-            'cookie_file_edit': tr('Path to a cookies.txt file exported from your browser.', "OptionsPanel"),
-            'proxy_edit': tr('Route downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for none. List several, separated by spaces or commas, to use them in turn: each download takes the next one, and one that fails is skipped for five minutes.', "OptionsPanel"),
-            'user_agent_edit': tr('The browser identity sent to sites. Leave empty to use the default; change it only if a site blocks downloads.', "OptionsPanel"),
-            'force_ip_combo': tr('Force IPv4 or IPv6. Useful when one of them is slow or blocked on your network.', "OptionsPanel"),
-            'retry_network_check': tr('Retry automatically after connection problems.', "OptionsPanel"),
-            'retry_http_check': tr('Retry automatically after server errors such as 500 or 503.', "OptionsPanel"),
-            'retry_timeout_check': tr('Retry automatically when a request times out.', "OptionsPanel"),
-            'retry_extraction_check': tr("Retry automatically when the page couldn't be read. Updating yt-dlp often fixes these instead.", "OptionsPanel"),
-            'retry_fragments_check': tr('Retry automatically when a piece of a segmented video fails to download.', "OptionsPanel"),
-            'retry_postprocessing_check': tr('Retry automatically when merging or converting fails.', "OptionsPanel"),
-            'retry_stalled_check': tr('Retry automatically when a download stops making progress.', "OptionsPanel"),
-            'retry_delay_spin': tr('Seconds to wait before an automatic retry.', "OptionsPanel"),
-            'resume_partial_check': tr('Continue from the partly downloaded file instead of starting over.', "OptionsPanel"),
-            'aria2c_enabled_check': tr("Use aria2c to download plain files over several connections at once. Doesn't apply to streaming video.", "OptionsPanel"),
-            'download_archive_edit': tr('A text file listing videos already downloaded. Anything in it is skipped next time.', "OptionsPanel"),
-            'sponsorblock_check': tr('Cut out sponsor segments that the SponsorBlock community has marked in the video.', "OptionsPanel"),
-            'clip_enabled_check': tr('Download only part of the video, between the start and end times below.', "OptionsPanel"),
-            'clip_end_edit': tr('End time, such as 90, 1:30 or 01:30:00. Leave empty to go to the end.', "OptionsPanel"),
-            'clip_keyframes_check': tr('Cut exactly at the times you set. Slower, because the video is re-encoded around the cut.', "OptionsPanel"),
+            "quality_preset_combo": tr(
+                "Ready-made combinations of quality, format and processing. Pick one to fill in the options below.",
+                "OptionsPanel",
+            ),
+            "preferred_quality_combo": tr(
+                "The highest resolution to download. If a video doesn't offer it, the next best is used.",
+                "OptionsPanel",
+            ),
+            "advanced_formats_check": tr(
+                "Also list rarely used formats (AV1, VP9, 60 fps, HDR) in the quality list.", "OptionsPanel"
+            ),
+            "container_combo": tr(
+                "The file type to save as. MP4 plays almost everywhere; MKV holds more stream types.", "OptionsPanel"
+            ),
+            "download_subs_check": tr(
+                "Save subtitle files for the languages you list. Needs the video to have subtitles.", "OptionsPanel"
+            ),
+            "sub_lang_edit": tr("Language codes separated by commas, for example: en, es, fr.", "OptionsPanel"),
+            "sub_format_combo": tr("File type for saved subtitles. SRT works in most players.", "OptionsPanel"),
+            "auto_captions_check": tr(
+                "Also download automatic (machine-made) captions when no human-written ones exist.", "OptionsPanel"
+            ),
+            "download_thumb_check": tr("Save the video's cover image next to the file.", "OptionsPanel"),
+            "embed_metadata_check": tr("Write the title, uploader and date into the file's tags.", "OptionsPanel"),
+            "embed_chapters_check": tr(
+                "Store the video's chapter markers inside the file so players can jump between them.", "OptionsPanel"
+            ),
+            "avoid_overwrite_check": tr(
+                "If a file with the same name exists, save the new one as name (1), name (2), and so on.",
+                "OptionsPanel",
+            ),
+            "embed_thumb_in_file_check": tr(
+                "Put the cover image inside the file itself (shows as album art in many players).", "OptionsPanel"
+            ),
+            "filename_format_combo": tr("How downloaded files are named.", "OptionsPanel"),
+            "custom_filename_edit": tr(
+                "A yt-dlp output template. %(title)s is the title, %(ext)s the extension, %(uploader)s the channel.",
+                "OptionsPanel",
+            ),
+            "folder_structure_combo": tr(
+                "Whether downloads go straight into the folder or are sorted into subfolders.", "OptionsPanel"
+            ),
+            "subdirectory_extractor_check": tr(
+                "Put each site's downloads in its own folder, such as YouTube or Vimeo.", "OptionsPanel"
+            ),
+            "subdirectory_playlist_title_check": tr(
+                "Save each playlist in a folder named after the playlist.", "OptionsPanel"
+            ),
+            "auto_verify_check": tr(
+                "After each download, check the file decodes cleanly so truncated or corrupt files are caught.",
+                "OptionsPanel",
+            ),
+            "auto_verify_scope_combo": tr(
+                "Which downloads to verify. Video checks take longer than audio checks.", "OptionsPanel"
+            ),
+            "auto_verify_max_size_spin": tr(
+                "Skip verification for files larger than this many megabytes. 0 means no limit.", "OptionsPanel"
+            ),
+            "cookie_profile_combo": tr(
+                "A saved login to use for sites that need an account or age check. Manage them under Settings → Authentication.",
+                "OptionsPanel",
+            ),
+            "cookie_source_combo": tr(
+                "Where to read cookies from: a cookies file, or a browser you're signed in to.", "OptionsPanel"
+            ),
+            "cookie_file_edit": tr("Path to a cookies.txt file exported from your browser.", "OptionsPanel"),
+            "proxy_edit": tr(
+                "Route downloads through a proxy, for example http://host:port or socks5://host:port. Leave empty for none. List several, separated by spaces or commas, to use them in turn: each download takes the next one, and one that fails is skipped for five minutes.",
+                "OptionsPanel",
+            ),
+            "user_agent_edit": tr(
+                "The browser identity sent to sites. Leave empty to use the default; change it only if a site blocks downloads.",
+                "OptionsPanel",
+            ),
+            "force_ip_combo": tr(
+                "Force IPv4 or IPv6. Useful when one of them is slow or blocked on your network.", "OptionsPanel"
+            ),
+            "retry_network_check": tr("Retry automatically after connection problems.", "OptionsPanel"),
+            "retry_http_check": tr("Retry automatically after server errors such as 500 or 503.", "OptionsPanel"),
+            "retry_timeout_check": tr("Retry automatically when a request times out.", "OptionsPanel"),
+            "retry_extraction_check": tr(
+                "Retry automatically when the page couldn't be read. Updating yt-dlp often fixes these instead.",
+                "OptionsPanel",
+            ),
+            "retry_fragments_check": tr(
+                "Retry automatically when a piece of a segmented video fails to download.", "OptionsPanel"
+            ),
+            "retry_postprocessing_check": tr("Retry automatically when merging or converting fails.", "OptionsPanel"),
+            "retry_stalled_check": tr("Retry automatically when a download stops making progress.", "OptionsPanel"),
+            "retry_delay_spin": tr("Seconds to wait before an automatic retry.", "OptionsPanel"),
+            "resume_partial_check": tr(
+                "Continue from the partly downloaded file instead of starting over.", "OptionsPanel"
+            ),
+            "aria2c_enabled_check": tr(
+                "Use aria2c to download plain files over several connections at once. Doesn't apply to streaming video.",
+                "OptionsPanel",
+            ),
+            "download_archive_edit": tr(
+                "A text file listing videos already downloaded. Anything in it is skipped next time.", "OptionsPanel"
+            ),
+            "sponsorblock_check": tr(
+                "Cut out sponsor segments that the SponsorBlock community has marked in the video.", "OptionsPanel"
+            ),
+            "clip_enabled_check": tr(
+                "Download only part of the video, between the start and end times below.", "OptionsPanel"
+            ),
+            "clip_end_edit": tr(
+                "End time, such as 90, 1:30 or 01:30:00. Leave empty to go to the end.", "OptionsPanel"
+            ),
+            "clip_keyframes_check": tr(
+                "Cut exactly at the times you set. Slower, because the video is re-encoded around the cut.",
+                "OptionsPanel",
+            ),
         }
         for name, text in help_text.items():
             widget = getattr(self, name, None)
@@ -175,9 +246,13 @@ class OptionsPanel(QGroupBox):
         self.quality_preset_combo.addItems(QUALITY_PRESETS)
         self.quality_preset_combo.currentTextChanged.connect(self._on_quality_preset_selected)
         basic_row.addWidget(self.quality_preset_combo, 1)
-        self.file_only_note = QLabel(tr(
-            "These links are plain files, so they are saved exactly as they are. "
-            "Video, audio, subtitle and metadata options don't apply.", "OptionsPanel"))
+        self.file_only_note = QLabel(
+            tr(
+                "These links are plain files, so they are saved exactly as they are. "
+                "Video, audio, subtitle and metadata options don't apply.",
+                "OptionsPanel",
+            )
+        )
         self.file_only_note.setWordWrap(True)
         self.file_only_note.setVisible(False)
         basic_row.addWidget(self.file_only_note, 1)
@@ -189,7 +264,7 @@ class OptionsPanel(QGroupBox):
 
         grid = None
         row = 0
-        self._media_only_pages = []     # tabs that mean nothing for a plain file (zip, iso...)
+        self._media_only_pages = []  # tabs that mean nothing for a plain file (zip, iso...)
 
         def add_category(name: str, media_only: bool = False) -> None:
             nonlocal grid, row
@@ -235,12 +310,14 @@ class OptionsPanel(QGroupBox):
         self.max_size_spin.setRange(0, 1_000_000)
         self.max_size_spin.setSpecialValueText(tr("No limit", "OptionsPanel"))
         self.max_size_spin.setAccessibleName(tr("Maximum download size in megabytes", "OptionsPanel"))
-        self.max_size_spin.setToolTip(tr(
-            "Try to download the best format that fits under this size. "
-            "Falls back to a lower resolution when the best one is over "
-            "the limit; warns you when the cap can't be enforced.",
-            "OptionsPanel",
-        ))
+        self.max_size_spin.setToolTip(
+            tr(
+                "Try to download the best format that fits under this size. "
+                "Falls back to a lower resolution when the best one is over "
+                "the limit; warns you when the cap can't be enforced.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.max_size_spin, row, 3)
         row += 1
 
@@ -254,12 +331,16 @@ class OptionsPanel(QGroupBox):
         # itemData (the plain constants in AUDIO_FORMAT_OPTIONS).
         for fmt in AUDIO_FORMAT_OPTIONS:
             self.audio_format_combo.addItem(
-                tr("Auto (keep original)", "OptionsPanel") if fmt == "Auto" else fmt, fmt,
+                tr("Auto (keep original)", "OptionsPanel") if fmt == "Auto" else fmt,
+                fmt,
             )
-        self.audio_format_combo.setToolTip(tr(
-            "Auto keeps the audio exactly as downloaded (no conversion, no quality loss). "
-            "Other formats convert it with FFmpeg.", "OptionsPanel",
-        ))
+        self.audio_format_combo.setToolTip(
+            tr(
+                "Auto keeps the audio exactly as downloaded (no conversion, no quality loss). "
+                "Other formats convert it with FFmpeg.",
+                "OptionsPanel",
+            )
+        )
         self._select_data(self.audio_format_combo, "MP3")
         self.audio_format_combo.currentIndexChanged.connect(self._on_audio_format_changed)
         grid.addWidget(self.audio_format_label, row, 0)
@@ -272,12 +353,16 @@ class OptionsPanel(QGroupBox):
         self.mp3_quality_combo = QComboBox()
         for bitrate in AUDIO_BITRATES:
             self.mp3_quality_combo.addItem(
-                tr("Auto (keep source quality)", "OptionsPanel") if bitrate == "Auto" else bitrate, bitrate,
+                tr("Auto (keep source quality)", "OptionsPanel") if bitrate == "Auto" else bitrate,
+                bitrate,
             )
-        self.mp3_quality_combo.setToolTip(tr(
-            "Bitrate for lossy formats. If the source is already in the chosen format "
-            "it's copied as-is instead of being re-encoded.", "OptionsPanel",
-        ))
+        self.mp3_quality_combo.setToolTip(
+            tr(
+                "Bitrate for lossy formats. If the source is already in the chosen format "
+                "it's copied as-is instead of being re-encoded.",
+                "OptionsPanel",
+            )
+        )
         self._select_data(self.mp3_quality_combo, "192 kbps")
         grid.addWidget(self.mp3_quality_label, row, 2)
         grid.addWidget(self.mp3_quality_combo, row, 3)
@@ -342,23 +427,28 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(QLabel(tr("Delivery:", "OptionsPanel")), row, 2)
         self.subtitle_delivery_combo = QComboBox()
         self.subtitle_delivery_combo.addItem(
-            tr("Save as sidecar file", "OptionsPanel"), "sidecar",
+            tr("Save as sidecar file", "OptionsPanel"),
+            "sidecar",
         )
         self.subtitle_delivery_combo.addItem(
-            tr("Embed as soft track", "OptionsPanel"), "embed",
+            tr("Embed as soft track", "OptionsPanel"),
+            "embed",
         )
         self.subtitle_delivery_combo.addItem(
-            tr("Burn into video (re-encodes)", "OptionsPanel"), "burn_in",
+            tr("Burn into video (re-encodes)", "OptionsPanel"),
+            "burn_in",
         )
-        self.subtitle_delivery_combo.setToolTip(tr(
-            "Sidecar: save the subtitle as a separate file next to "
-            "the video.\n"
-            "Embed: attach the subtitle as a soft track inside the "
-            "container (MKV/MP4 only; ignored for audio).\n"
-            "Burn-in: re-encode the video with the subtitle permanently "
-            "visible. Slower and lossy; works with one language only.",
-            "OptionsPanel",
-        ))
+        self.subtitle_delivery_combo.setToolTip(
+            tr(
+                "Sidecar: save the subtitle as a separate file next to "
+                "the video.\n"
+                "Embed: attach the subtitle as a soft track inside the "
+                "container (MKV/MP4 only; ignored for audio).\n"
+                "Burn-in: re-encode the video with the subtitle permanently "
+                "visible. Slower and lossy; works with one language only.",
+                "OptionsPanel",
+            )
+        )
         self.subtitle_delivery_combo.setEnabled(False)
         grid.addWidget(self.subtitle_delivery_combo, row, 3)
         row += 1
@@ -375,11 +465,15 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.embed_chapters_check, row, 3)
         row += 1
 
-        self.avoid_overwrite_check = QCheckBox(tr("Don't overwrite existing files (auto-number instead)", "OptionsPanel"))
+        self.avoid_overwrite_check = QCheckBox(
+            tr("Don't overwrite existing files (auto-number instead)", "OptionsPanel")
+        )
         self.avoid_overwrite_check.setChecked(True)
         grid.addWidget(self.avoid_overwrite_check, row, 0, 1, 2)
 
-        self.embed_thumb_in_file_check = QCheckBox(tr("Embed thumbnail into file (not just save alongside)", "OptionsPanel"))
+        self.embed_thumb_in_file_check = QCheckBox(
+            tr("Embed thumbnail into file (not just save alongside)", "OptionsPanel")
+        )
         grid.addWidget(self.embed_thumb_in_file_check, row, 2, 1, 2)
         row += 1
 
@@ -387,48 +481,53 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(QLabel(tr("Thumbnail format:", "OptionsPanel")), row, 0)
         self.thumbnail_format_combo = QComboBox()
         for _fmt in THUMBNAIL_FORMAT_OPTIONS:
-            _label = (
-                tr("Original (keep source)", "OptionsPanel")
-                if _fmt == "Original" else _fmt
-            )
+            _label = tr("Original (keep source)", "OptionsPanel") if _fmt == "Original" else _fmt
             self.thumbnail_format_combo.addItem(_label, _fmt)
-        self.thumbnail_format_combo.setToolTip(tr(
-            "Format to save the downloaded thumbnail in. 'Original' keeps "
-            "the source format (often .webp). JPG is required by many "
-            "players and by embedded cover art for MP3/M4A. When audio "
-            "thumbs are embedded, yt-dlp converts as needed regardless.",
-            "OptionsPanel",
-        ))
+        self.thumbnail_format_combo.setToolTip(
+            tr(
+                "Format to save the downloaded thumbnail in. 'Original' keeps "
+                "the source format (often .webp). JPG is required by many "
+                "players and by embedded cover art for MP3/M4A. When audio "
+                "thumbs are embedded, yt-dlp converts as needed regardless.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.thumbnail_format_combo, row, 1)
         row += 1
 
         # Item 22: sidecar files.
         self.save_infojson_check = QCheckBox(tr("Save info.json (metadata sidecar)", "OptionsPanel"))
-        self.save_infojson_check.setToolTip(tr(
-            "Save the full extractor output (title, description, formats, "
-            "subtitles, chapters) as a .info.json file alongside the "
-            "download.",
-            "OptionsPanel",
-        ))
+        self.save_infojson_check.setToolTip(
+            tr(
+                "Save the full extractor output (title, description, formats, "
+                "subtitles, chapters) as a .info.json file alongside the "
+                "download.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.save_infojson_check, row, 0, 1, 2)
 
         self.save_description_check = QCheckBox(tr("Save description as .description file", "OptionsPanel"))
-        self.save_description_check.setToolTip(tr(
-            "Save just the video description text as a .description file.",
-            "OptionsPanel",
-        ))
+        self.save_description_check.setToolTip(
+            tr(
+                "Save just the video description text as a .description file.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.save_description_check, row, 2, 1, 2)
         row += 1
 
         # Item 21: comments.
         self.save_comments_check = QCheckBox(tr("Download comments (into info.json)", "OptionsPanel"))
-        self.save_comments_check.setToolTip(tr(
-            "Extract comments and include them in the .info.json sidecar. "
-            "Automatically enables 'Save info.json'. Only works on sites "
-            "that expose comments (YouTube, Reddit, etc.). Can be slow on "
-            "videos with thousands of comments.",
-            "OptionsPanel",
-        ))
+        self.save_comments_check.setToolTip(
+            tr(
+                "Extract comments and include them in the .info.json sidecar. "
+                "Automatically enables 'Save info.json'. Only works on sites "
+                "that expose comments (YouTube, Reddit, etc.). Can be slow on "
+                "videos with thousands of comments.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.save_comments_check, row, 0, 1, 4)
         row += 1
 
@@ -450,10 +549,12 @@ class OptionsPanel(QGroupBox):
         self.filename_insert_btn = QToolButton()
         self.filename_insert_btn.setText(tr("Insert field", "OptionsPanel"))
         self.filename_insert_btn.setPopupMode(QToolButton.InstantPopup)
-        self.filename_insert_btn.setToolTip(tr(
-            "Add a field such as the title or upload date to a custom template.", "OptionsPanel"))
+        self.filename_insert_btn.setToolTip(
+            tr("Add a field such as the title or upload date to a custom template.", "OptionsPanel")
+        )
         insert_menu = QMenu(self.filename_insert_btn)
         from core.utils import TOKENS, token_text
+
         for field, description in TOKENS:
             insert_menu.addAction(
                 tr(description, "OptionsPanel"),
@@ -475,7 +576,9 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.folder_structure_combo, row, 1, 1, 2)
         row += 1
 
-        self.subdirectory_extractor_check = QCheckBox(tr("Group into a per-site subfolder (e.g. YouTube/...)", "OptionsPanel"))
+        self.subdirectory_extractor_check = QCheckBox(
+            tr("Group into a per-site subfolder (e.g. YouTube/...)", "OptionsPanel")
+        )
         grid.addWidget(self.subdirectory_extractor_check, row, 0, 1, 4)
         row += 1
 
@@ -484,11 +587,19 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.subdirectory_playlist_title_check, row, 0, 1, 4)
         row += 1
 
-        grid.addWidget(_muted(tr(
-            "(These two combine, e.g. YouTube/My Playlist/... when both are on. "
-            "Standalone, non-playlist videos only use the per-site option above.)",
-            "OptionsPanel",
-        )), row, 0, 1, 4)
+        grid.addWidget(
+            _muted(
+                tr(
+                    "(These two combine, e.g. YouTube/My Playlist/... when both are on. "
+                    "Standalone, non-playlist videos only use the per-site option above.)",
+                    "OptionsPanel",
+                )
+            ),
+            row,
+            0,
+            1,
+            4,
+        )
         row += 1
 
         # -- Automatic verification rules -----------------------------------
@@ -510,11 +621,19 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(self.auto_verify_max_size_spin, row, 3)
         row += 1
 
-        grid.addWidget(_muted(tr(
-            "Verification decodes the finished file with FFmpeg and records its SHA-256. "
-            "Files skipped by these rules can still be verified later from History.",
-            "OptionsPanel",
-        )), row, 0, 1, 4)
+        grid.addWidget(
+            _muted(
+                tr(
+                    "Verification decodes the finished file with FFmpeg and records its SHA-256. "
+                    "Files skipped by these rules can still be verified later from History.",
+                    "OptionsPanel",
+                )
+            ),
+            row,
+            0,
+            1,
+            4,
+        )
         row += 1
 
         # -- Cookies ---------------------------------------------------------
@@ -526,6 +645,7 @@ class OptionsPanel(QGroupBox):
         self.cookie_profiles_manage_btn.clicked.connect(self._open_cookie_profiles_dialog)
         grid.addWidget(self.cookie_profiles_manage_btn, row, 2)
         from ui.dialogs.dialogs import webengine_available
+
         if webengine_available():
             self.login_browser_btn = QPushButton(tr("Log in & save cookies...", "OptionsPanel"))
             self.login_browser_btn.setToolTip(
@@ -544,9 +664,13 @@ class OptionsPanel(QGroupBox):
 
         grid.addWidget(QLabel(tr("Site logins:", "OptionsPanel")), row, 0)
         self.site_logins_btn = QPushButton(tr("Manage site logins...", "OptionsPanel"))
-        self.site_logins_btn.setToolTip(tr(
-            "Usernames and passwords for sites that ask for one. Plain-file downloads use HTTP Basic sign-in; "
-            "a login is sent only to the site it is saved for.", "OptionsPanel"))
+        self.site_logins_btn.setToolTip(
+            tr(
+                "Usernames and passwords for sites that ask for one. Plain-file downloads use HTTP Basic sign-in; "
+                "a login is sent only to the site it is saved for.",
+                "OptionsPanel",
+            )
+        )
         self.site_logins_btn.clicked.connect(self._open_site_logins)
         grid.addWidget(self.site_logins_btn, row, 1)
         row += 1
@@ -569,7 +693,12 @@ class OptionsPanel(QGroupBox):
 
         # -- Proxy / user-agent / retries -------------------------------------
         add_category(tr("Network", "OptionsPanel"))
-        grid.addWidget(QLabel(tr("Proxy (optional):", "OptionsPanel")), row, 0)
+        proxy_label = QWidget()
+        proxy_row = QHBoxLayout(proxy_label)
+        proxy_row.setContentsMargins(0, 0, 0, 0)
+        proxy_row.addWidget(QLabel(tr("Proxy (optional):", "OptionsPanel")))
+        proxy_row.addWidget(ui_kit.help_button("proxy_rotation"))
+        grid.addWidget(proxy_label, row, 0)
         self.proxy_edit = QLineEdit()
         grid.addWidget(self.proxy_edit, row, 1, 1, 2)
         grid.addWidget(_muted(tr("http://host:port or socks5://host:port", "OptionsPanel")), row, 3)
@@ -588,11 +717,12 @@ class OptionsPanel(QGroupBox):
         self.referer_edit.setPlaceholderText(
             tr("e.g. https://example.test/", "OptionsPanel"),
         )
-        self.referer_edit.setToolTip(tr(
-            "Sent as the HTTP Referer header. Some sites require it to "
-            "serve media or bypass a hotlink block.",
-            "OptionsPanel",
-        ))
+        self.referer_edit.setToolTip(
+            tr(
+                "Sent as the HTTP Referer header. Some sites require it to serve media or bypass a hotlink block.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.referer_edit, row, 1, 1, 3)
         row += 1
 
@@ -600,16 +730,15 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(QLabel(tr("Custom headers (optional):", "OptionsPanel")), row, 0)
         self.custom_headers_edit = QPlainTextEdit()
         self.custom_headers_edit.setPlaceholderText(
-            tr("One header per line:\n"
-               "Accept-Language: en-US,en;q=0.9",
-               "OptionsPanel"),
+            tr("One header per line:\nAccept-Language: en-US,en;q=0.9", "OptionsPanel"),
         )
         self.custom_headers_edit.setFixedHeight(56)
-        self.custom_headers_edit.setToolTip(tr(
-            "Extra HTTP headers to send with every request. "
-            "One 'Name: value' pair per line.",
-            "OptionsPanel",
-        ))
+        self.custom_headers_edit.setToolTip(
+            tr(
+                "Extra HTTP headers to send with every request. One 'Name: value' pair per line.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.custom_headers_edit, row, 1, 1, 3)
         row += 1
 
@@ -625,21 +754,25 @@ class OptionsPanel(QGroupBox):
         self.source_address_edit.setPlaceholderText(
             tr("IP or interface", "OptionsPanel"),
         )
-        self.source_address_edit.setToolTip(tr(
-            "Optional local IP address or network interface name to bind "
-            "the download socket to. Useful for VPN split-tunneling.",
-            "OptionsPanel",
-        ))
+        self.source_address_edit.setToolTip(
+            tr(
+                "Optional local IP address or network interface name to bind "
+                "the download socket to. Useful for VPN split-tunneling.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.source_address_edit, row, 3)
         row += 1
 
         # Item 9: proxy test button.
         self.proxy_test_btn = QPushButton(tr("Test proxy", "OptionsPanel"))
         self.proxy_test_btn.clicked.connect(self._test_proxy_connection)
-        self.proxy_test_btn.setToolTip(tr(
-            "Make a small test request through the configured proxy.",
-            "OptionsPanel",
-        ))
+        self.proxy_test_btn.setToolTip(
+            tr(
+                "Make a small test request through the configured proxy.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.proxy_test_btn, row, 0, 1, 2)
         row += 1
 
@@ -686,20 +819,31 @@ class OptionsPanel(QGroupBox):
         # Item 8: separate stall retry toggle.
         self.retry_stalled_check = QCheckBox(tr("Stalled downloads", "OptionsPanel"))
         for checkbox in (
-            self.retry_network_check, self.retry_http_check, self.retry_timeout_check,
-            self.retry_extraction_check, self.retry_fragments_check,
+            self.retry_network_check,
+            self.retry_http_check,
+            self.retry_timeout_check,
+            self.retry_extraction_check,
+            self.retry_fragments_check,
             self.retry_stalled_check,
         ):
             checkbox.setChecked(True)
         self.retry_postprocessing_check.setChecked(False)
-        for column, checkbox in enumerate((
-            self.retry_network_check, self.retry_http_check, self.retry_timeout_check,
-        )):
+        for column, checkbox in enumerate(
+            (
+                self.retry_network_check,
+                self.retry_http_check,
+                self.retry_timeout_check,
+            )
+        ):
             grid.addWidget(checkbox, row, column)
         row += 1
-        for column, checkbox in enumerate((
-            self.retry_extraction_check, self.retry_fragments_check, self.retry_postprocessing_check,
-        )):
+        for column, checkbox in enumerate(
+            (
+                self.retry_extraction_check,
+                self.retry_fragments_check,
+                self.retry_postprocessing_check,
+            )
+        ):
             grid.addWidget(checkbox, row, column)
         row += 1
         grid.addWidget(self.retry_stalled_check, row, 0, 1, 4)
@@ -714,10 +858,12 @@ class OptionsPanel(QGroupBox):
         grid.addWidget(QLabel(tr("Retry delay schedule:", "OptionsPanel")), row, 2)
         self.retry_schedule_edit = QLineEdit()
         self.retry_schedule_edit.setPlaceholderText(tr("e.g. 2, 5, 15 seconds", "OptionsPanel"))
-        self.retry_schedule_edit.setToolTip(tr(
-            "Optional comma-separated delay in seconds for each retry. Leave blank to use the fixed delay.",
-            "OptionsPanel",
-        ))
+        self.retry_schedule_edit.setToolTip(
+            tr(
+                "Optional comma-separated delay in seconds for each retry. Leave blank to use the fixed delay.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.retry_schedule_edit, row, 3)
         row += 1
         self.resume_partial_check = QCheckBox(tr("Resume partial downloads when retrying", "OptionsPanel"))
@@ -727,19 +873,26 @@ class OptionsPanel(QGroupBox):
 
         # PART 2: per-site request pacing. Two knobs matching yt-dlp's
         # sleep_interval / max_sleep_interval. Leave at 0 to disable.
-        grid.addWidget(QLabel(tr("Minimum delay between requests:", "OptionsPanel")), row, 0)
+        pacing_label = QWidget()
+        pacing_row = QHBoxLayout(pacing_label)
+        pacing_row.setContentsMargins(0, 0, 0, 0)
+        pacing_row.addWidget(QLabel(tr("Minimum delay between requests:", "OptionsPanel")))
+        pacing_row.addWidget(ui_kit.help_button("request_pacing"))
+        grid.addWidget(pacing_label, row, 0)
         self.min_request_interval_spin = QSpinBox()
         self.min_request_interval_spin.setRange(0, 60_000)
         self.min_request_interval_spin.setSingleStep(500)
         self.min_request_interval_spin.setSuffix(tr(" ms", "OptionsPanel"))
         self.min_request_interval_spin.setSpecialValueText(tr("No delay", "OptionsPanel"))
-        self.min_request_interval_spin.setToolTip(tr(
-            "Wait at least this long between individual HTTP requests "
-            "to the same host. Useful on sites that rate-limit aggressive "
-            "clients. Applied via yt-dlp's sleep_interval option; only "
-            "affects the *next* download that starts.",
-            "OptionsPanel",
-        ))
+        self.min_request_interval_spin.setToolTip(
+            tr(
+                "Wait at least this long between individual HTTP requests "
+                "to the same host. Useful on sites that rate-limit aggressive "
+                "clients. Applied via yt-dlp's sleep_interval option; only "
+                "affects the *next* download that starts.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.min_request_interval_spin, row, 1)
         grid.addWidget(QLabel(tr("Maximum delay:", "OptionsPanel")), row, 2)
         self.max_request_interval_spin = QSpinBox()
@@ -747,44 +900,69 @@ class OptionsPanel(QGroupBox):
         self.max_request_interval_spin.setSingleStep(500)
         self.max_request_interval_spin.setSuffix(tr(" ms", "OptionsPanel"))
         self.max_request_interval_spin.setSpecialValueText(tr("Same as minimum", "OptionsPanel"))
-        self.max_request_interval_spin.setToolTip(tr(
-            "Upper bound for the randomised delay. If 0, the minimum "
-            "delay is used every time (no jitter).",
-            "OptionsPanel",
-        ))
+        self.max_request_interval_spin.setToolTip(
+            tr(
+                "Upper bound for the randomised delay. If 0, the minimum delay is used every time (no jitter).",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.max_request_interval_spin, row, 3)
         row += 1
 
         retry_controls = (
-            self.max_retries_spin, self.retry_network_check, self.retry_http_check,
-            self.retry_timeout_check, self.retry_extraction_check, self.retry_fragments_check,
-            self.retry_postprocessing_check, self.retry_stalled_check,
-            self.retry_delay_spin, self.retry_schedule_edit,
+            self.max_retries_spin,
+            self.retry_network_check,
+            self.retry_http_check,
+            self.retry_timeout_check,
+            self.retry_extraction_check,
+            self.retry_fragments_check,
+            self.retry_postprocessing_check,
+            self.retry_stalled_check,
+            self.retry_delay_spin,
+            self.retry_schedule_edit,
             self.resume_partial_check,
         )
         for control in retry_controls:
-            signal = control.valueChanged if isinstance(control, QSpinBox) else (
-                control.textChanged if isinstance(control, QLineEdit) else control.toggled
+            signal = (
+                control.valueChanged
+                if isinstance(control, QSpinBox)
+                else (control.textChanged if isinstance(control, QLineEdit) else control.toggled)
             )
-            signal.connect(lambda *_args: None if getattr(self, "_loading_settings", False)
-                           else self.retry_policy_changed.emit(self.retry_policy()))
+            signal.connect(
+                lambda *_args: (
+                    None
+                    if getattr(self, "_loading_settings", False)
+                    else self.retry_policy_changed.emit(self.retry_policy())
+                )
+            )
 
         # -- aria2c external downloader ---------------------------------
         add_category(tr("Extras", "OptionsPanel"))
         # -- Virus scan of finished downloads (works for every kind of file) -------------------
         from core.processing.scanner import find_scanner
+
         grid.addWidget(QLabel(tr("Virus scan after download:", "OptionsPanel")), row, 0)
         self.virus_scan_combo = QComboBox()
-        for mode, label in (("Risky files", "Programs, archives, disc images and documents"),
-                            ("All files", "Every file"), ("Off", "Off")):
+        for mode, label in (
+            ("Risky files", "Programs, archives, disc images and documents"),
+            ("All files", "Every file"),
+            ("Off", "Off"),
+        ):
             self.virus_scan_combo.addItem(tr(label, "OptionsPanel"), mode)
         self.virus_scan_combo.setAccessibleName(tr("Virus scan after download", "OptionsPanel"))
         scanner = find_scanner()
         self.virus_scan_combo.setToolTip(
-            tr("Scans each finished file with {scanner} (nothing is uploaded). A flagged file is marked failed and "
-               "is not opened by after-download rules.", "OptionsPanel").format(scanner=scanner.label) if scanner else
-            tr("No virus scanner was found. Windows has Microsoft Defender built in; on other systems install ClamAV.",
-               "OptionsPanel"))
+            tr(
+                "Scans each finished file with {scanner} (nothing is uploaded). A flagged file is marked failed and "
+                "is not opened by after-download rules.",
+                "OptionsPanel",
+            ).format(scanner=scanner.label)
+            if scanner
+            else tr(
+                "No virus scanner was found. Windows has Microsoft Defender built in; on other systems install ClamAV.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.virus_scan_combo, row, 1, 1, 2)
         row += 1
         self.virus_scan_delete_check = QCheckBox(tr("Delete a file the scan flags", "OptionsPanel"))
@@ -796,14 +974,25 @@ class OptionsPanel(QGroupBox):
         self.min_free_space_spin.setSingleStep(100)
         self.min_free_space_spin.setSpecialValueText(tr("Off", "OptionsPanel"))
         self.min_free_space_spin.setAccessibleName(tr("Disk space to keep free in MB", "OptionsPanel"))
-        self.min_free_space_spin.setToolTip(tr("Downloads and torrents are held or refused when they would leave less than this free. 0 turns the check off.", "OptionsPanel"))
+        self.min_free_space_spin.setToolTip(
+            tr(
+                "Downloads and torrents are held or refused when they would leave less than this free. 0 turns the check off.",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.min_free_space_spin, row, 1, 1, 2)
         row += 1
         grid.addWidget(QLabel(tr("When a link is already known", "OptionsPanel")), row, 0)
         self.duplicate_action_combo = QComboBox()
-        for label, value in (("Skip it and tell me", "Ask"), ("Skip it silently", "Skip"), ("Download it again", "Allow")):
+        for label, value in (
+            ("Skip it and tell me", "Ask"),
+            ("Skip it silently", "Skip"),
+            ("Download it again", "Allow"),
+        ):
             self.duplicate_action_combo.addItem(tr(label, "OptionsPanel"), value)
-        self.duplicate_action_combo.setAccessibleName(tr("What to do with a link already in the queue or history", "OptionsPanel"))
+        self.duplicate_action_combo.setAccessibleName(
+            tr("What to do with a link already in the queue or history", "OptionsPanel")
+        )
         grid.addWidget(self.duplicate_action_combo, row, 1, 1, 2)
         row += 1
         self.aria2c_enabled_check = QCheckBox(tr("Use aria2c for faster downloads (direct files only)", "OptionsPanel"))
@@ -833,8 +1022,8 @@ class OptionsPanel(QGroupBox):
                 "(most YouTube videos) already download in parallel without it.",
                 "OptionsPanel",
             )
-            if self._aria2c_available else
-            tr("aria2c not found (bundled or on PATH) - install it to enable this.", "OptionsPanel")
+            if self._aria2c_available
+            else tr("aria2c not found (bundled or on PATH) - install it to enable this.", "OptionsPanel")
         )
         grid.addWidget(aria2c_hint, row, 0, 1, 4)
         row += 1
@@ -848,46 +1037,65 @@ class OptionsPanel(QGroupBox):
         self.fragment_downloads_spin = QSpinBox()
         self.fragment_downloads_spin.setRange(1, 16)
         self.fragment_downloads_spin.setValue(4)
-        self.fragment_downloads_spin.setToolTip(tr(
-            "How many DASH/HLS segments yt-dlp downloads in parallel. "
-            "Higher is usually faster on multi-segment streams, but "
-            "increases server load and memory. Ignored by aria2c, "
-            "which uses its own connections setting (above).",
-            "OptionsPanel",
-        ))
+        self.fragment_downloads_spin.setToolTip(
+            tr(
+                "How many DASH/HLS segments yt-dlp downloads in parallel. "
+                "Higher is usually faster on multi-segment streams, but "
+                "increases server load and memory. Ignored by aria2c, "
+                "which uses its own connections setting (above).",
+                "OptionsPanel",
+            )
+        )
         grid.addWidget(self.fragment_downloads_spin, row, 1)
-        grid.addWidget(_muted(tr(
-            "yt-dlp native downloader (aria2c uses the setting above)",
-            "OptionsPanel",
-        )), row, 2, 1, 2)
+        grid.addWidget(
+            _muted(
+                tr(
+                    "yt-dlp native downloader (aria2c uses the setting above)",
+                    "OptionsPanel",
+                )
+            ),
+            row,
+            2,
+            1,
+            2,
+        )
         row += 1
 
         # Item 3: yt-dlp download archive - skip videos already recorded
         # as downloaded. Complements the existing per-item history check,
         # and unlike the history check it survives being moved to another
         # machine (the file is portable).
-        self.download_archive_check = QCheckBox(tr(
-            "Remember downloaded videos (skip on re-download)", "OptionsPanel",
-        ))
-        self.download_archive_check.setToolTip(tr(
-            "Records each downloaded video ID to an archive file. A "
-            "playlist re-run skips already-recorded videos without "
-            "re-checking the history file. The path can be set per "
-            "download profile.",
-            "OptionsPanel",
-        ))
+        self.download_archive_check = QCheckBox(
+            tr(
+                "Remember downloaded videos (skip on re-download)",
+                "OptionsPanel",
+            )
+        )
+        self.download_archive_check.setToolTip(
+            tr(
+                "Records each downloaded video ID to an archive file. A "
+                "playlist re-run skips already-recorded videos without "
+                "re-checking the history file. The path can be set per "
+                "download profile.",
+                "OptionsPanel",
+            )
+        )
         self.download_archive_check.toggled.connect(self._on_archive_toggled)
         grid.addWidget(self.download_archive_check, row, 0, 1, 2)
         row += 1
 
         self.download_archive_edit = QLineEdit()
-        self.download_archive_edit.setPlaceholderText(tr(
-            "Archive file path", "OptionsPanel",
-        ))
+        self.download_archive_edit.setPlaceholderText(
+            tr(
+                "Archive file path",
+                "OptionsPanel",
+            )
+        )
         # Default to the shared archive path from constants; users who
         # want per-profile isolation can change this and save the
         # profile.
         from core.base import DEFAULT_DOWNLOAD_ARCHIVE_PATH as _archive_default
+
         self.download_archive_edit.setText(str(_archive_default))
         self.download_archive_edit.setEnabled(False)
         grid.addWidget(self.download_archive_edit, row, 0, 1, 3)
@@ -908,8 +1116,7 @@ class OptionsPanel(QGroupBox):
         self.sponsorblock_combo.setEnabled(False)
         self.sponsorblock_combo.setToolTip(
             tr(
-                "Which SponsorBlock categories to skip: sponsor segments, intros, "
-                "self-promotion and more.",
+                "Which SponsorBlock categories to skip: sponsor segments, intros, self-promotion and more.",
                 "OptionsPanel",
             )
         )
@@ -975,7 +1182,11 @@ class OptionsPanel(QGroupBox):
 
     def _on_toggle_collapsed(self, expanded: bool) -> None:
         self._collapsed_frame.setVisible(expanded)
-        self.toggle_btn.setText(("\u25be  " + tr("Hide advanced options", "OptionsPanel")) if expanded else ("\u25b8  " + tr("Advanced options", "OptionsPanel")))
+        self.toggle_btn.setText(
+            ("\u25be  " + tr("Hide advanced options", "OptionsPanel"))
+            if expanded
+            else ("\u25b8  " + tr("Advanced options", "OptionsPanel"))
+        )
 
     # ------------------------------------------------------------------
     # Internal reactions
@@ -983,6 +1194,7 @@ class OptionsPanel(QGroupBox):
 
     def _open_site_logins(self) -> None:
         from ui.dialogs.logins import SiteLoginsDialog
+
         dialog = SiteLoginsDialog(self)
         try:
             dialog.exec()
@@ -1046,6 +1258,7 @@ class OptionsPanel(QGroupBox):
 
     def _choose_sub_languages(self) -> None:
         from ui.dialogs.dialogs import SubtitleLanguagesDialog
+
         dlg = SubtitleLanguagesDialog(self.sub_langs(), self)
         if dlg.exec():
             chosen = dlg.selected_languages()
@@ -1074,8 +1287,8 @@ class OptionsPanel(QGroupBox):
     def _update_filename_preview(self, *_args) -> None:
         if not hasattr(self, "filename_preview_label"):
             return
-        from core.base import FILENAME_TEMPLATES
         from core.utils import preview_filename
+
         choice = self.filename_format_combo.currentText()
         template = FILENAME_TEMPLATES.get(choice) or self.custom_filename_edit.text()
         name, warnings = preview_filename(template)
@@ -1106,6 +1319,7 @@ class OptionsPanel(QGroupBox):
         For SOCKS proxies, uses yt-dlp's own pipeline (which supports
         socks5:// via PySocks)."""
         from core.net.proxy_pool import mask_proxy, parse_proxy_list
+
         proxies = parse_proxy_list(self.proxy_edit.text())[0] or [self.proxy()]
         if not proxies[0]:
             QMessageBox.information(
@@ -1115,6 +1329,7 @@ class OptionsPanel(QGroupBox):
             )
             return
         from ui.system.tools import run_in_background
+
         self.proxy_test_btn.setEnabled(False)
 
         def test_one(proxy: str):
@@ -1123,12 +1338,15 @@ class OptionsPanel(QGroupBox):
                     # urllib can't speak SOCKS; use yt-dlp's extractor
                     # pipeline which handles socks5:// natively.
                     import yt_dlp
-                    with yt_dlp.YoutubeDL({
-                        "proxy": proxy,
-                        "quiet": True,
-                        "no_warnings": True,
-                        "socket_timeout": 8,
-                    }) as ydl:
+
+                    with yt_dlp.YoutubeDL(
+                        {
+                            "proxy": proxy,
+                            "quiet": True,
+                            "no_warnings": True,
+                            "socket_timeout": 8,
+                        }
+                    ) as ydl:
                         # The same neutral page as the HTTP test: a site's own rules (bot checks, region
                         # blocks) must not make a working proxy look broken.
                         response = ydl.urlopen("https://connectivitycheck.gstatic.com/generate_204")
@@ -1138,9 +1356,8 @@ class OptionsPanel(QGroupBox):
                 # HTTP/HTTPS proxy - plain urllib, matching the app's
                 # own proxy plumbing elsewhere.
                 import urllib.request
-                opener = urllib.request.build_opener(
-                    urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-                )
+
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
                 with opener.open(
                     "https://connectivitycheck.gstatic.com/generate_204",
                     timeout=8,
@@ -1164,9 +1381,13 @@ class OptionsPanel(QGroupBox):
             self.proxy_test_btn.setEnabled(True)
             ok, detail = result
             if len(proxies) > 1:
-                box = QMessageBox(QMessageBox.Information if ok else QMessageBox.Warning,
-                                  tr("Proxy Test", "OptionsPanel"), detail, parent=self)
-                box.setTextFormat(Qt.PlainText)          # the detail contains error text from the network
+                box = QMessageBox(
+                    QMessageBox.Information if ok else QMessageBox.Warning,
+                    tr("Proxy Test", "OptionsPanel"),
+                    detail,
+                    parent=self,
+                )
+                box.setTextFormat(Qt.PlainText)  # the detail contains error text from the network
                 box.exec()
             elif ok:
                 QMessageBox.information(
@@ -1233,6 +1454,7 @@ class OptionsPanel(QGroupBox):
 
     def _open_cookie_profiles_dialog(self) -> None:
         from ui.dialogs.dialogs import CookieProfilesDialog
+
         dlg = CookieProfilesDialog(parent=self)
         dlg.profiles_changed.connect(self._refresh_cookie_profile_combo)
         dlg.exec()
@@ -1240,6 +1462,7 @@ class OptionsPanel(QGroupBox):
 
     def _open_login_browser(self) -> None:
         from ui.dialogs.dialogs import LoginBrowserDialog
+
         dlg = LoginBrowserDialog(parent=self)
         dlg.exec()
         # A saved profile from this session should show up immediately
@@ -1267,493 +1490,34 @@ class OptionsPanel(QGroupBox):
     # Public getters
     # ------------------------------------------------------------------
 
-    def media_type(self) -> str:
-        return "video" if self.video_radio.isChecked() else "audio"
-
-    def advanced_formats(self) -> bool:
-        return self.advanced_formats_check.isChecked()
-
-    def preferred_quality(self) -> str:
-        return self.preferred_quality_combo.currentText()
-
-    def container(self) -> str:
-        return self.container_combo.currentText()
-
-    def audio_format(self) -> str:
-        return self.audio_format_combo.currentData() or "MP3"
-
-    def mp3_quality(self) -> str:
-        """Audio bitrate label (e.g. "192 kbps") or "Auto"."""
-        return self.mp3_quality_combo.currentData() or "Auto"
-
-    def download_subs(self) -> bool:
-        return self.download_subs_check.isChecked()
-
-    def sub_langs(self) -> list:
-        return parse_language_list(self.sub_lang_edit.text()) or ["en"]
-
-    def include_auto_captions(self) -> bool:
-        return self.auto_captions_check.isChecked()
-
-    def sub_format(self) -> str:
-        return self.sub_format_combo.currentText()
-
-    def subtitle_delivery_mode(self) -> str:
-        """Item 20: "sidecar" | "embed" | "burn_in"."""
-        return self.subtitle_delivery_combo.currentData() or "sidecar"
-
-    def embed_subs(self) -> bool:
-        """Backwards-compatible shim for code that used the old bool."""
-        return self.subtitle_delivery_mode() == "embed"
-
-    def thumbnail_format(self) -> str:
-        """Item 19: "Original" | "JPG" | "PNG"."""
-        return self.thumbnail_format_combo.currentData() or "Original"
-
-    def save_infojson(self) -> bool:
-        """Item 22: save .info.json sidecar."""
-        return self.save_infojson_check.isChecked()
-
-    def save_description(self) -> bool:
-        """Item 22: save .description sidecar."""
-        return self.save_description_check.isChecked()
-
-    def save_comments(self) -> bool:
-        """Item 21: extract comments into the info.json sidecar."""
-        return self.save_comments_check.isChecked()
-
-    def download_thumb(self) -> bool:
-        return self.download_thumb_check.isChecked()
-
-    def embed_metadata(self) -> bool:
-        return self.embed_metadata_check.isChecked()
-
-    def embed_chapters(self) -> bool:
-        return self.embed_chapters_check.isChecked()
-
-    def embed_thumb_in_file(self) -> bool:
-        return self.embed_thumb_in_file_check.isChecked()
-
-    def avoid_overwrite(self) -> bool:
-        return self.avoid_overwrite_check.isChecked()
-
-    def filename_format(self) -> str:
-        return self.filename_format_combo.currentText()
-
-    def custom_filename_template(self) -> str:
-        return self.custom_filename_edit.text()
-
-    def current_outtmpl(self) -> str:
-        choice = self.filename_format()
-        if choice == "Custom":
-            custom = self.custom_filename_template().strip()
-            if not custom:
-                return FILENAME_TEMPLATES["Title"]
-            custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
-            # L5: a template like "%(title)s" produces a file with no
-            # extension. Players, "Open File", and SAFE_TO_OPEN_EXTENSIONS
-            # all rely on the extension — the last one then refuses to
-            # open such a file and only reveals it. Append the yt-dlp
-            # extension placeholder if the user didn't include one.
-            if "%(ext)s" not in custom:
-                custom = custom + ".%(ext)s"
-            return custom
-        return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
-
-    def folder_structure(self) -> str:
-        return self.folder_structure_combo.currentText()
-
-    def subdirectory_extractor(self) -> bool:
-        return self.subdirectory_extractor_check.isChecked()
-
-    def subdirectory_playlist_title(self) -> bool:
-        return self.subdirectory_playlist_title_check.isChecked()
-
-    def cookie_profile_id(self) -> str:
-        return self.cookie_profile_combo.currentData() or "" if hasattr(self, "cookie_profile_combo") else ""
-
-    def cookie_source(self) -> str:
-        """The quick-pick source currently selected (one of
-        COOKIE_SOURCE_OPTIONS). Persisted as "cookie_source" (H14) so a
-        Chrome/Firefox choice survives a restart even when no saved
-        cookie profile is selected."""
-        return self.cookie_source_combo.currentText()
-
-    def cookie_file(self) -> str:
-        """The path shown next to the 'Cookies file...' quick pick, if
-        the user chose one. Persisted as "cookie_file" (H14) - it used
-        to be lost on every restart, which is why 'Login Required'
-        errors came back after relaunching with a profile-less file
-        selection."""
-        return self.cookie_file_edit.text().strip()
-
-    def cookie_ydl_options(self) -> dict:
-        profile_id = self.cookie_profile_id()
-        if profile_id:
-            profile = next((p for p in load_cookie_profiles() if p.get("id") == profile_id), None)
-            if profile:
-                return cookie_options_from_profile(profile)
-        source = self.cookie_source_combo.currentText()
-        if source == "None":
-            return {}
-        if source == "Cookies file...":
-            path = self.cookie_file_edit.text().strip()
-            return {"cookiefile": path} if path else {}
-        browser_map = {"Chrome": "chrome", "Firefox": "firefox", "Edge": "edge",
-                       "Brave": "brave", "Safari": "safari"}
-        browser = browser_map.get(source)
-        return {"cookiesfrombrowser": (browser,)} if browser else {}
-
-    def proxy(self) -> str:
-        """The proxy for code that takes one: the box's text, or the first entry when it holds a list."""
-        text = self.proxy_edit.text().strip()
-        tokens = text.replace(",", " ").replace(";", " ").split()
-        if len(tokens) > 1:
-            from core.net.proxy_pool import parse_proxy_list
-            good = parse_proxy_list(text)[0]
-            return good[0] if good else tokens[0]
-        return text
-
-    def proxy_list(self) -> list:
-        """Every usable proxy in the box (see core.net.proxy_pool.parse_proxy_list)."""
-        from core.net.proxy_pool import parse_proxy_list
-        return parse_proxy_list(self.proxy_edit.text())[0]
-
-    def user_agent(self) -> str:
-        return self.user_agent_edit.text().strip()
-
-    def referer(self) -> str:
-        """Item 9: HTTP Referer header to send with every request."""
-        return self.referer_edit.text().strip()
-
-    def custom_headers(self) -> str:
-        """Item 9: multi-line "Header: value" text."""
-        return self.custom_headers_edit.toPlainText()
-
-    def force_ip_mode(self) -> str:
-        """Item 9: "auto" | "ipv4" | "ipv6"."""
-        return self.force_ip_combo.currentData() or "auto"
-
-    def source_address(self) -> str:
-        """Item 9: local IP or interface name to bind sockets to."""
-        return self.source_address_edit.text().strip()
-
-    def stall_timeout_seconds(self) -> int:
-        """Item 8: timeout in seconds for stall detection."""
-        return self.stall_timeout_spin.value()
-
-    # PART 2: per-site request pacing.
-    def min_request_interval_ms(self) -> int:
-        return self.min_request_interval_spin.value()
-
-    def max_request_interval_ms(self) -> int:
-        return self.max_request_interval_spin.value()
-
-    def concurrent_fragment_downloads(self) -> int:
-        """Item 10: parallelism for yt-dlp's native DASH/HLS downloader."""
-        return self.fragment_downloads_spin.value()
-
-    def max_retries(self) -> int:
-        return self.max_retries_spin.value()
-
-    def retry_policy(self) -> dict:
-        return {
-            "max_retries": self.max_retries(),
-            "retry_network": self.retry_network_check.isChecked(),
-            "retry_http": self.retry_http_check.isChecked(),
-            "retry_timeout": self.retry_timeout_check.isChecked(),
-            "retry_extraction": self.retry_extraction_check.isChecked(),
-            "retry_fragments": self.retry_fragments_check.isChecked(),
-            "retry_postprocessing": self.retry_postprocessing_check.isChecked(),
-            # Item 8: stalled retries.
-            "retry_stalled": self.retry_stalled_check.isChecked(),
-            "retry_delay_seconds": self.retry_delay_spin.value(),
-            "retry_delay_schedule": self.retry_schedule_edit.text().strip(),
-            "resume_partial_downloads": self.resume_partial_check.isChecked(),
-        }
-
-    def aria2c_enabled(self) -> bool:
-        return self._aria2c_available and self.aria2c_enabled_check.isChecked()
-
-    def aria2c_requested(self) -> bool:
-        """The box is ticked, whether or not the aria2c binary was found."""
-        return self.aria2c_enabled_check.isChecked()
-
-    def max_size_mb(self) -> int:
-        """Item 1: user's max download size in MB, or 0 for no cap."""
-        return self.max_size_spin.value()
-
-    def max_size_bytes(self) -> int | None:
-        """Item 1: user's max download size in bytes, or None for no cap."""
-        mb = self.max_size_spin.value()
-        return mb * 1024 * 1024 if mb > 0 else None
-
-    def download_archive_enabled(self) -> bool:
-        """Item 3: whether the yt-dlp download archive is active."""
-        return self.download_archive_check.isChecked()
-
-    def download_archive_path(self) -> str:
-        """Item 3: the archive file path, or "" when not configured."""
-        return self.download_archive_edit.text().strip()
-
-    def aria2c_connections(self) -> int:
-        return self.aria2c_connections_spin.value()
-
-    def clip_enabled(self) -> bool:
-        return self.clip_enabled_check.isChecked()
-
-    def clip_start(self) -> str:
-        return self.clip_start_edit.text()
-
-    def clip_end(self) -> str:
-        return self.clip_end_edit.text()
-
-    def clip_keyframes(self) -> bool:
-        return self.clip_keyframes_check.isChecked()
-
-    def split_chapters(self) -> bool:
-        return self.split_chapters_check.isChecked()
-
-    def force_mkv_merge(self) -> bool:
-        return self.force_mkv_merge_check.isChecked()
-
-    def sponsorblock_enabled(self) -> bool:
-        return self.sponsorblock_check.isChecked()
-
-    def sponsorblock_categories(self) -> list:
-        return SPONSORBLOCK_PRESET_MAP.get(self.sponsorblock_combo.currentText(), ["sponsor"])
-
-    # ------------------------------------------------------------------
-    # Settings <-> panel
-    # ------------------------------------------------------------------
-
-    def apply_settings(self, s: dict) -> None:
-        """Load a settings dict into the widgets. The retry controls each emit retry_policy_changed;
-        that is held back while loading and sent once at the end."""
-        self._loading_settings = True
-        try:
-            self._apply_settings_inner(s)
-        finally:
-            self._loading_settings = False
-        self.retry_policy_changed.emit(self.retry_policy())
-
-    def _apply_settings_inner(self, s: dict) -> None:
-        def num(key: str, default: int) -> int:
-            """An int from the settings dict; a snapshot read back from disk may hold text or null."""
-            try:
-                value = s.get(key, default)
-                return default if value is None or isinstance(value, bool) else int(value)
-            except (TypeError, ValueError, OverflowError):
-                return default
-
-        self.video_radio.setChecked(s.get("media_type", "video") == "video")
-        self.audio_radio.setChecked(s.get("media_type", "video") == "audio")
-        self.preferred_quality_combo.setCurrentText(s.get("preferred_quality", "Best"))
-        self.container_combo.setCurrentText(s.get("container", "Auto"))
-        self._select_data(self.audio_format_combo, s.get("audio_format", "MP3"))
-        self._select_data(self.mp3_quality_combo, s.get("mp3_quality", "192 kbps"))
-        self.download_subs_check.setChecked(s.get("download_subs", False))
-        self.auto_captions_check.setChecked(s.get("include_auto_captions", True))
-        self.download_thumb_check.setChecked(s.get("download_thumb", False))
-        self.sub_lang_edit.setText(s.get("sub_lang", "en"))
-        self.sub_format_combo.setCurrentText(s.get("sub_format", "SRT"))
-        self.folder_structure_combo.setCurrentText(s.get("folder_structure", FOLDER_STRUCTURE_OPTIONS[0]))
-        self.subdirectory_extractor_check.setChecked(s.get("subdirectory_extractor", False))
-        self.subdirectory_playlist_title_check.setChecked(s.get("subdirectory_playlist_title", True))
-        self.filename_format_combo.setCurrentText(s.get("filename_format", "Title"))
-        self.custom_filename_edit.setText(s.get("custom_filename_template", "%(title)s.%(ext)s"))
-        self.advanced_formats_check.setChecked(s.get("advanced_formats", False))
-        self.avoid_overwrite_check.setChecked(s.get("avoid_overwrite", True))
-        self.embed_metadata_check.setChecked(s.get("embed_metadata", False))
-        self.embed_chapters_check.setChecked(s.get("embed_chapters", False))
-        self.embed_thumb_in_file_check.setChecked(s.get("embed_thumb_in_file", False))
-        scan_index = self.virus_scan_combo.findData(s.get("virus_scan", "Risky files"))
-        self.virus_scan_combo.setCurrentIndex(scan_index if scan_index >= 0 else 0)
-        self.virus_scan_delete_check.setChecked(bool(s.get("virus_scan_delete", False)))
-        self.min_free_space_spin.setValue(num("min_free_space_mb", 500))
-        dup_index = self.duplicate_action_combo.findData(s.get("duplicate_action", "Ask"))
-        self.duplicate_action_combo.setCurrentIndex(dup_index if dup_index >= 0 else 0)
-        self.auto_verify_check.setChecked(s.get("auto_verify_enabled", True))
-        scope_index = self.auto_verify_scope_combo.findData(s.get("auto_verify_scope", VERIFY_SCOPE_OPTIONS[0]))
-        self.auto_verify_scope_combo.setCurrentIndex(scope_index if scope_index >= 0 else 0)
-        self.auto_verify_max_size_spin.setValue(num("auto_verify_max_size_mb", 0))
-        # Item 20: restore the delivery mode. Falls back to translating
-        # the old bool setting so an upgraded settings file loads
-        # cleanly (which persistence.validate_settings also handles,
-        # but this keeps the widget consistent if someone calls
-        # apply_settings directly).
-        _mode = s.get("subtitle_delivery_mode")
-        if _mode not in SUBTITLE_DELIVERY_MODES:
-            _mode = "embed" if s.get("embed_subs", False) else "sidecar"
-        _idx = self.subtitle_delivery_combo.findData(_mode)
-        self.subtitle_delivery_combo.setCurrentIndex(_idx if _idx >= 0 else 0)
-        # Items 19/21/22.
-        _fmt = s.get("thumbnail_format", "Original")
-        _fmt_idx = self.thumbnail_format_combo.findData(_fmt)
-        self.thumbnail_format_combo.setCurrentIndex(_fmt_idx if _fmt_idx >= 0 else 0)
-        self.save_infojson_check.setChecked(s.get("write_infojson", False))
-        self.save_description_check.setChecked(s.get("write_description", False))
-        self.save_comments_check.setChecked(s.get("save_comments", False))
-        self.clip_enabled_check.setChecked(s.get("clip_enabled", False))
-        self.clip_start_edit.setText(s.get("clip_start", "00:00:00"))
-        self.clip_end_edit.setText(s.get("clip_end", ""))
-        self.clip_keyframes_check.setChecked(s.get("clip_keyframes", True))
-        self.split_chapters_check.setChecked(s.get("split_chapters", False))
-        self.force_mkv_merge_check.setChecked(s.get("force_mkv_merge", False))
-        self.sponsorblock_check.setChecked(s.get("sponsorblock", False))
-        self.sponsorblock_combo.setCurrentText(s.get("sponsorblock_cats", SPONSORBLOCK_PRESETS[0]))
-        self.proxy_edit.setText(s.get("proxy", ""))
-        self.user_agent_edit.setText(s.get("user_agent", ""))
-        # Item 9: advanced network controls.
-        self.referer_edit.setText(s.get("referer", ""))
-        self.custom_headers_edit.setPlainText(s.get("custom_headers", ""))
-        ip_idx = self.force_ip_combo.findData(s.get("force_ip_mode", "auto"))
-        self.force_ip_combo.setCurrentIndex(ip_idx if ip_idx >= 0 else 0)
-        self.source_address_edit.setText(s.get("source_address", ""))
-        self.max_retries_spin.setValue(num("max_retries", 3))
-        self.retry_network_check.setChecked(s.get("retry_network", True))
-        self.retry_http_check.setChecked(s.get("retry_http", True))
-        self.retry_timeout_check.setChecked(s.get("retry_timeout", True))
-        self.retry_extraction_check.setChecked(s.get("retry_extraction", True))
-        self.retry_fragments_check.setChecked(s.get("retry_fragments", True))
-        self.retry_postprocessing_check.setChecked(s.get("retry_postprocessing", False))
-        self.retry_stalled_check.setChecked(s.get("retry_stalled", True))
-        self.retry_delay_spin.setValue(num("retry_delay_seconds", 5))
-        self.stall_timeout_spin.setValue(num("stall_timeout_seconds", 90) or 90)
-        self.min_request_interval_spin.setValue(num("min_request_interval_ms", 0))
-        self.max_request_interval_spin.setValue(num("max_request_interval_ms", 0))
-        self.retry_schedule_edit.setText(s.get("retry_delay_schedule", ""))
-        self.resume_partial_check.setChecked(s.get("resume_partial_downloads", True))
-        # setChecked no-ops if aria2c isn't available since the checkbox
-        # itself is disabled in __init__, so a saved "on" from a machine
-        # that had aria2c won't silently misfire here on one that doesn't.
-        self.aria2c_enabled_check.setChecked(s.get("aria2c_enabled", False))
-        self.aria2c_connections_spin.setValue(num("aria2c_connections", DEFAULT_ARIA2C_CONNECTIONS))
-        self.fragment_downloads_spin.setValue(num("concurrent_fragment_downloads", 4) or 4)
-        self.max_size_spin.setValue(num("max_size_mb", 0))
-        self.download_archive_check.setChecked(s.get("download_archive_enabled", False))
-        if s.get("download_archive_path"):
-            self.download_archive_edit.setText(s.get("download_archive_path"))
-        # _on_archive_toggled is wired via the checkbox's toggled
-        # signal, but setChecked may not fire it when the value
-        # didn't change - call it explicitly so the enablement is
-        # always consistent.
-        self._on_archive_toggled(self.download_archive_check.isChecked())
-
-        self._refresh_cookie_profile_combo()
-        saved_profile_id = s.get("cookie_profile_id", "")
-        idx = self.cookie_profile_combo.findData(saved_profile_id)
-        if saved_profile_id and idx == -1:
-            # M24.5: the profile was saved earlier but is no longer in
-            # the cookie-profile list — most often because the user
-            # deleted it from the Cookie Profiles dialog. Silently
-            # falling back to "(None)" made downloads appear to
-            # authenticate with a profile the user thought was still
-            # active; the cookie jar came up empty and the only clue
-            # was a login-required error on the next link.
-            import logging
-            logging.getLogger("MediaDownloader").warning(
-                "Saved cookie profile %r is no longer present; "
-                "falling back to the quick-pick source.",
-                saved_profile_id,
-            )
-            self.cookie_profile_combo.setCurrentIndex(0)
-        else:
-            self.cookie_profile_combo.setCurrentIndex(idx if idx != -1 else 0)
-
-        # H14: restore the quick-pick source and its companion cookie
-        # file. setCurrentText fires _on_cookie_source_changed, which
-        # enables/disables the file-edit and browse-button based on the
-        # restored source, so the file text below is set afterwards.
-        self.cookie_source_combo.setCurrentText(
-            s.get("cookie_source", COOKIE_SOURCE_OPTIONS[0])
-        )
-        self.cookie_file_edit.setText(s.get("cookie_file", ""))
-
-    def current_settings_dict(self) -> dict:
-        return {
-            "media_type": self.media_type(),
-            "preferred_quality": self.preferred_quality(),
-            "container": self.container(),
-            "audio_format": self.audio_format(),
-            "mp3_quality": self.mp3_quality(),
-            "download_subs": self.download_subs(),
-            "include_auto_captions": self.include_auto_captions(),
-            "download_thumb": self.download_thumb(),
-            "sub_lang": self.sub_lang_edit.text(),
-            "sub_format": self.sub_format(),
-            "folder_structure": self.folder_structure(),
-            "subdirectory_extractor": self.subdirectory_extractor(),
-            "subdirectory_playlist_title": self.subdirectory_playlist_title(),            "filename_format": self.filename_format(),
-            "custom_filename_template": self.custom_filename_template(),
-            "advanced_formats": self.advanced_formats(),
-            "avoid_overwrite": self.avoid_overwrite(),
-            "virus_scan": self.virus_scan_combo.currentData() or "Risky files",
-            "virus_scan_delete": self.virus_scan_delete_check.isChecked(),
-            "min_free_space_mb": self.min_free_space_spin.value(),
-            "duplicate_action": self.duplicate_action_combo.currentData() or "Ask",
-            "auto_verify_enabled": self.auto_verify_check.isChecked(),
-            "auto_verify_scope": self.auto_verify_scope_combo.currentData() or VERIFY_SCOPE_OPTIONS[0],
-            "auto_verify_max_size_mb": self.auto_verify_max_size_spin.value(),
-            "embed_metadata": self.embed_metadata(),
-            "embed_chapters": self.embed_chapters(),
-            "embed_thumb_in_file": self.embed_thumb_in_file(),
-            "subtitle_delivery_mode": self.subtitle_delivery_mode(),
-            "thumbnail_format": self.thumbnail_format(),
-            "write_infojson": self.save_infojson(),
-            "write_description": self.save_description(),
-            "save_comments": self.save_comments(),
-            "clip_enabled": self.clip_enabled(),
-            "clip_start": self.clip_start(),
-            "clip_end": self.clip_end(),
-            "clip_keyframes": self.clip_keyframes(),
-            "split_chapters": self.split_chapters(),
-            "force_mkv_merge": self.force_mkv_merge(),
-            "sponsorblock": self.sponsorblock_enabled(),
-            "sponsorblock_cats": self.sponsorblock_combo.currentText(),
-            "proxy": self.proxy(),
-            "user_agent": self.user_agent(),
-            "referer": self.referer(),
-            "custom_headers": self.custom_headers(),
-            "force_ip_mode": self.force_ip_mode(),
-            "source_address": self.source_address(),
-            "max_retries": self.max_retries(),
-            "stall_timeout_seconds": self.stall_timeout_seconds(),
-            "min_request_interval_ms": self.min_request_interval_ms(),
-            "max_request_interval_ms": self.max_request_interval_ms(),
-            **self.retry_policy(),
-            "aria2c_enabled": self.aria2c_enabled_check.isChecked(),
-            "aria2c_connections": self.aria2c_connections(),
-            "concurrent_fragment_downloads": self.concurrent_fragment_downloads(),
-            "max_size_mb": self.max_size_mb(),
-            "download_archive_enabled": self.download_archive_enabled(),
-            "download_archive_path": self.download_archive_path(),
-            "cookie_profile_id": self.cookie_profile_id(),
-            # H14: the profile-less quick-pick selections need to survive
-            # a restart too, not just saved profiles.
-            "cookie_source": self.cookie_source(),
-            "cookie_file": self.cookie_file(),
-        }
-
-    # ------------------------------------------------------------------
-    # Media-options builder (ported from _build_media_options)
-    # ------------------------------------------------------------------
-
     def sub_langs_entered(self) -> bool:
         """True when the user typed at least one subtitle language."""
         return bool(self.sub_lang_edit.text().strip())
 
-    def build_media_options(self, quality_value: str, audio_formats: list | None = None,
-                             audio_format_id: str | None = None,
-                             video_format_info: dict | None = None,
-                             format_selector_override: str | None = None,
-                             fps: int | None = None, vcodec: str | None = None,
-                             acodec: str | None = None,
-                             max_vbr: int | None = None) -> dict:
+    def build_media_options(
+        self,
+        quality_value: str,
+        audio_formats: list | None = None,
+        audio_format_id: str | None = None,
+        video_format_info: dict | None = None,
+        format_selector_override: str | None = None,
+        fps: int | None = None,
+        vcodec: str | None = None,
+        acodec: str | None = None,
+        max_vbr: int | None = None,
+    ) -> dict:
         # Logic lives in core.downloads.services so the Qt Quick UI shares it.
         from core.downloads.services import build_media_options
+
         return build_media_options(
-            self, quality_value, audio_formats, audio_format_id, video_format_info,
-            format_selector_override=format_selector_override, fps=fps, vcodec=vcodec,
-            acodec=acodec, max_vbr=max_vbr,
+            self,
+            quality_value,
+            audio_formats,
+            audio_format_id,
+            video_format_info,
+            format_selector_override=format_selector_override,
+            fps=fps,
+            vcodec=vcodec,
+            acodec=acodec,
+            max_vbr=max_vbr,
         )

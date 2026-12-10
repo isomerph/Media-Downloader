@@ -37,10 +37,17 @@ from ui.toolkit.motion import motion
 # ============================================================================
 
 _TONES = {
-    "downloading": "active", "verifying": "active", "active": "active",
-    "done": "success", "completed": "success", "success": "success",
-    "failed": "error", "error": "error",
-    "paused": "warning", "canceled": "warning", "cancelled": "warning",
+    "downloading": "active",
+    "verifying": "active",
+    "active": "active",
+    "done": "success",
+    "completed": "success",
+    "success": "success",
+    "failed": "error",
+    "error": "error",
+    "paused": "warning",
+    "canceled": "warning",
+    "cancelled": "warning",
 }
 
 
@@ -138,7 +145,7 @@ class CardProgress(WavyProgress):
         return self._waving and super()._animating()
 
     def setRange(self, _low: int, _high: int) -> None:  # noqa: N802
-        pass                       # always 0-100
+        pass  # always 0-100
 
     def setTextVisible(self, _flag: bool) -> None:  # noqa: N802
         pass
@@ -157,8 +164,6 @@ class CardProgress(WavyProgress):
 _NUMBER = re.compile(r"^(?P<prefix>[^\d\-]*)(?P<num>-?\d[\d,]*(?:\.\d+)?)(?P<suffix>.*)$", re.S)
 
 
-
-
 def parse_number(text: str) -> tuple[str, float, int, str] | None:
     """'3.4 GB' -> ('', 3.4, 1, ' GB'); '1,204' -> ('', 1204.0, 0, '') (comma kept
     via the grouped flag in format_number); '-' -> None."""
@@ -169,7 +174,7 @@ def parse_number(text: str) -> tuple[str, float, int, str] | None:
     decimals = len(raw.split(".")[1]) if "." in raw else 0
     number = float(raw.replace(",", ""))
     if number != number or number in (float("inf"), float("-inf")):
-        return None     # a huge digit string overflows to infinity; show it as plain text
+        return None  # a huge digit string overflows to infinity; show it as plain text
     return match.group("prefix"), number, decimals, match.group("suffix")
 
 
@@ -199,8 +204,15 @@ class CountUpLabel(QLabel):
         new = parse_number(text)
         old = self._shown
         ms = motion.duration(self.DURATION)
-        if (new is None or old is None or ms <= 0 or not self.isVisible()
-                or new[0] != old[0] or new[3] != old[3] or abs(new[1] - old[1]) < 1e-9):
+        if (
+            new is None
+            or old is None
+            or ms <= 0
+            or not self.isVisible()
+            or new[0] != old[0]
+            or new[3] != old[3]
+            or abs(new[1] - old[1]) < 1e-9
+        ):
             self._set_final(text)
             return
         self._parts = new

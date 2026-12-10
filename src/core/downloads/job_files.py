@@ -17,9 +17,7 @@ from core.base import (
 JOB_FILE_SCHEMA_VERSION = 1
 
 
-def export_job_file(path: str,
-                     urls: list[str],
-                     panel_settings: dict) -> tuple[bool, str]:
+def export_job_file(path: str, urls: list[str], panel_settings: dict) -> tuple[bool, str]:
     """Write a job file. Returns (ok, message)."""
     if not urls:
         return False, "No URLs to export."
@@ -57,7 +55,7 @@ def import_job_file(path: str) -> tuple[bool, str, dict | None]:
             return False, "Job file is too large.", None
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
-    except (OSError, ValueError, RecursionError) as e:   # ValueError covers bad JSON and bad UTF-8
+    except (OSError, ValueError, RecursionError) as e:  # ValueError covers bad JSON and bad UTF-8
         return False, f"Could not read job file: {e}", None
 
     if not isinstance(raw, dict):
@@ -65,10 +63,14 @@ def import_job_file(path: str) -> tuple[bool, str, dict | None]:
 
     version = raw.get("schema_version")
     if not isinstance(version, int) or version > JOB_FILE_SCHEMA_VERSION:
-        return False, (
-            f"Job file has unsupported schema_version {version!r} "
-            f"(this build understands up to {JOB_FILE_SCHEMA_VERSION})."
-        ), None
+        return (
+            False,
+            (
+                f"Job file has unsupported schema_version {version!r} "
+                f"(this build understands up to {JOB_FILE_SCHEMA_VERSION})."
+            ),
+            None,
+        )
 
     jobs_in = raw.get("jobs") or []
     if not isinstance(jobs_in, list):
@@ -81,10 +83,12 @@ def import_job_file(path: str) -> tuple[bool, str, dict | None]:
         url = str(entry.get("url", "") or "").strip()
         if not url:
             continue
-        clean_jobs.append({
-            "url": url,
-            "title": str(entry.get("title", "") or ""),
-        })
+        clean_jobs.append(
+            {
+                "url": url,
+                "title": str(entry.get("title", "") or ""),
+            }
+        )
     if not clean_jobs:
         return False, "Job file contains no usable URLs.", None
 
@@ -92,7 +96,11 @@ def import_job_file(path: str) -> tuple[bool, str, dict | None]:
     if not isinstance(options, dict):
         options = {}
 
-    return True, f"{len(clean_jobs)} job(s) loaded.", {
-        "options": options,
-        "jobs": clean_jobs,
-    }
+    return (
+        True,
+        f"{len(clean_jobs)} job(s) loaded.",
+        {
+            "options": options,
+            "jobs": clean_jobs,
+        },
+    )

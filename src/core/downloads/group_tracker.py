@@ -5,14 +5,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from core.downloads.queue_item import QueueItem
+
 # ============================================================================
 # group_tracker - Playlist/group bookkeeping for QueueManager, split out so grouped-download
 # ============================================================================
 
+
 class GroupTracker:
-    def __init__(self, queue_items: dict[str, dict[str, Any]],
-                 cancel_item_fn: Callable[[str], None],
-                 remove_item_fn: Callable[[str], dict | None]):
+    def __init__(
+        self,
+        queue_items: dict[str, QueueItem],
+        cancel_item_fn: Callable[[str], None],
+        remove_item_fn: Callable[[str], QueueItem | None],
+    ):
         self._groups: dict[str, dict[str, Any]] = {}
         self._queue_items = queue_items
         self._cancel_item = cancel_item_fn
@@ -89,7 +95,7 @@ class GroupTracker:
             if item and item["status"] in ("Done", "Failed", "Canceled"):
                 self._remove_item(child_id)
 
-    def remove_group(self, group_id: str) -> list[dict]:
+    def remove_group(self, group_id: str) -> list[QueueItem]:
         group = self._groups.get(group_id)
         if not group:
             return []
@@ -104,9 +110,7 @@ class GroupTracker:
         group = self._groups.get(group_id)
         if not group:
             return None
-        statuses = [
-            self._queue_items[c]["status"] for c in group["child_ids"] if c in self._queue_items
-        ]
+        statuses = [self._queue_items[c]["status"] for c in group["child_ids"] if c in self._queue_items]
         total = len(statuses)
         if total == 0:
             return None
@@ -138,12 +142,20 @@ class GroupTracker:
 
         pct = (done / total) * 100
         etas = [
-            self._queue_items[c].get("eta") for c in group["child_ids"]
-            if c in self._queue_items and self._queue_items[c]["status"] == "Downloading"
+            self._queue_items[c].get("eta")
+            for c in group["child_ids"]
+            if c in self._queue_items
+            and self._queue_items[c]["status"] == "Downloading"
             and isinstance(self._queue_items[c].get("eta"), (int, float))
         ]
         return {
-            "title": group["title"], "total": total, "done": done, "failed": failed + canceled,
-            "tag": tag, "status_text": status_text, "pct": pct,
-            "max_eta": max(e for e in etas if e is not None) if etas else None, "child_ids": list(group["child_ids"]),
+            "title": group["title"],
+            "total": total,
+            "done": done,
+            "failed": failed + canceled,
+            "tag": tag,
+            "status_text": status_text,
+            "pct": pct,
+            "max_eta": max(e for e in etas if e is not None) if etas else None,
+            "child_ids": list(group["child_ids"]),
         }

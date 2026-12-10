@@ -16,11 +16,10 @@ from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules us
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 
 
-
-
 # ============================================================================
 # accessibility - Phase 7: OS accessibility settings detection + WCAG contrast helpers.
 # ============================================================================
+
 
 def reduced_motion_enabled() -> bool:
     """True if the OS requests that the app minimise animation.
@@ -37,6 +36,7 @@ def reduced_motion_enabled() -> bool:
     # PySide6 older than 6.5 doesn't expose it.
     try:
         from PySide6.QtGui import QGuiApplication
+
         hints = QGuiApplication.styleHints()
         if hasattr(hints, "reduceMotion"):
             return bool(hints.reduceMotion())
@@ -54,6 +54,7 @@ def reduced_motion_enabled() -> bool:
     except Exception:  # noqa: BLE001
         pass
     return False
+
 
 def high_contrast_enabled() -> bool:
     """True if the OS is running a high-contrast theme.
@@ -74,16 +75,19 @@ def high_contrast_enabled() -> bool:
 
 def _linux_high_contrast() -> bool:
     import subprocess
+
     for cmd, needle in (
-        (["gsettings", "get",
-          "org.gnome.desktop.a11y.interface", "high-contrast"], "true"),
-        (["gsettings", "get",
-          "org.gnome.desktop.interface", "gtk-theme"], "highcontrast"),
+        (["gsettings", "get", "org.gnome.desktop.a11y.interface", "high-contrast"], "true"),
+        (["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"], "highcontrast"),
     ):
         try:
             result = subprocess.run(
-                cmd, capture_output=True, text=True,
-                encoding="utf-8", errors="replace", timeout=2,
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=2,
             )
             if needle in (result.stdout or "").lower():
                 return True
@@ -95,6 +99,7 @@ def _linux_high_contrast() -> bool:
 # ----------------------------------------------------------------------
 # WCAG contrast helpers
 # ----------------------------------------------------------------------
+
 
 def contrast_ratio(foreground: str, background: str) -> float:
     """WCAG 2.1 contrast ratio between two #RRGGBB hex colours. Range
@@ -115,7 +120,7 @@ def meets_wcag_aa(foreground: str, background: str, large_text: bool = False) ->
 
 def _relative_luminance(color: str) -> float:
     color = color.lstrip("#")
-    r, g, b = (int(color[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    r, g, b = (int(color[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
 
     def channel(c: float) -> float:
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
@@ -127,6 +132,7 @@ def _relative_luminance(color: str) -> float:
 # Platform-specific queries
 # ----------------------------------------------------------------------
 
+
 def _windows_reduced_motion() -> bool:
     # SPI_GETCLIENTAREAANIMATION = 0x1042 - "animate controls and
     # elements inside windows". Returns 1 if animation is on, so
@@ -134,7 +140,10 @@ def _windows_reduced_motion() -> bool:
     SPI_GETCLIENTAREAANIMATION = 0x1042
     enabled = ctypes.c_int()
     ctypes.windll.user32.SystemParametersInfoW(
-        SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0,
+        SPI_GETCLIENTAREAANIMATION,
+        0,
+        ctypes.byref(enabled),
+        0,
     )
     return not bool(enabled.value)
 
@@ -143,12 +152,16 @@ def _macos_reduced_motion() -> bool:
     try:
         result = subprocess.run(
             ["defaults", "read", "-g", "com.apple.Accessibility", "ReduceMotionEnabled"],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=2,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2,
         )
     except (OSError, subprocess.SubprocessError):
         return False
     return (result.stdout or "").strip() == "1"
+
 
 def _gnome_animations_disabled(gsettings_output: str) -> bool:
     """GNOME's "reduce motion" switch is `enable-animations` turned *off*.
@@ -164,16 +177,20 @@ def _linux_reduced_motion() -> bool:
     behaviour as the Windows-only path had before this fix — better
     than crashing."""
     import subprocess
+
     try:
         result = subprocess.run(
-            ["gsettings", "get",
-             "org.gnome.desktop.interface", "enable-animations"],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=2,
+            ["gsettings", "get", "org.gnome.desktop.interface", "enable-animations"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2,
         )
         return _gnome_animations_disabled(result.stdout)
     except (OSError, subprocess.TimeoutExpired):
         return False
+
 
 def _windows_high_contrast() -> bool:
     class HIGHCONTRASTW(ctypes.Structure):
@@ -188,6 +205,9 @@ def _windows_high_contrast() -> bool:
     SPI_GETHIGHCONTRAST = 0x0042
     HCF_HIGHCONTRASTON = 0x00000001
     ctypes.windll.user32.SystemParametersInfoW(
-        SPI_GETHIGHCONTRAST, hc.cbSize, ctypes.byref(hc), 0,
+        SPI_GETHIGHCONTRAST,
+        hc.cbSize,
+        ctypes.byref(hc),
+        0,
     )
     return bool(hc.dwFlags & HCF_HIGHCONTRASTON)

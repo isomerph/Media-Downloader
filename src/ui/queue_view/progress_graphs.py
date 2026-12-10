@@ -1,4 +1,5 @@
 """Small drawings for the queue's detail panel: a speed graph and a map of the file's downloaded parts."""
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
@@ -27,8 +28,11 @@ class SpeedGraph(QWidget):
     def set_data(self, history) -> None:
         self._history = [float(v) for v in (history or []) if isinstance(v, (int, float)) and v == v and v >= 0]
         summary = speed_summary(self._history)
-        self.setAccessibleDescription(tr("Speed over the last {s} seconds: now {now}, peak {peak}.", "QueueWidget").format(
-            s=summary["seconds"], now=format_speed(summary["now"]), peak=format_speed(summary["peak"])))
+        self.setAccessibleDescription(
+            tr("Speed over the last {s} seconds: now {now}, peak {peak}.", "QueueWidget").format(
+                s=summary["seconds"], now=format_speed(summary["now"]), peak=format_speed(summary["peak"])
+            )
+        )
         self.setToolTip(self.accessibleDescription())
         self.update()
 
@@ -47,7 +51,9 @@ class SpeedGraph(QWidget):
             return
         peak = max(max(values), 1.0)
         step = area.width() / (len(values) - 1)
-        points = [QPointF(area.left() + i * step, area.bottom() - area.height() * (v / peak)) for i, v in enumerate(values)]
+        points = [
+            QPointF(area.left() + i * step, area.bottom() - area.height() * (v / peak)) for i, v in enumerate(values)
+        ]
         line = QPainterPath(points[0])
         for point in points[1:]:
             line.lineTo(point)
@@ -61,8 +67,11 @@ class SpeedGraph(QWidget):
         painter.setPen(QPen(accent, 1.6))
         painter.drawPath(line)
         painter.setPen(QColor(text.red(), text.green(), text.blue(), 170))
-        painter.drawText(QRectF(area.left() + 4, area.top(), area.width() - 8, 14), Qt.AlignLeft | Qt.AlignTop,
-                         tr("Peak {speed}", "QueueWidget").format(speed=format_speed(peak)))
+        painter.drawText(
+            QRectF(area.left() + 4, area.top(), area.width() - 8, 14),
+            Qt.AlignLeft | Qt.AlignTop,
+            tr("Peak {speed}", "QueueWidget").format(speed=format_speed(peak)),
+        )
 
 
 class SegmentMap(QWidget):
@@ -79,7 +88,7 @@ class SegmentMap(QWidget):
 
     def set_data(self, segments, total) -> None:
         self._cells = segment_cells(segments, total)
-        self._rows = segment_rows(segments, total)[:self.MAX_ROWS]
+        self._rows = segment_rows(segments, total)[: self.MAX_ROWS]
         height = 18 + 10 * len(self._rows)
         self.setMinimumHeight(height)
         self.setMaximumHeight(height)

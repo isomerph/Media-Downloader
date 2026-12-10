@@ -1,6 +1,7 @@
 """Queue tab: download cards (default) plus a compact table view, driven.
 
 Split into modules; this file re-exports everything."""
+
 # ruff: noqa: F401
 from ui.queue_view.lists_queue_cards import (
     _AUDIO_EXTS,

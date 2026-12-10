@@ -4,6 +4,7 @@ The key is registered with ``RegisterHotKey`` and heard through a Qt native even
 background thread is involved and nothing can read other keystrokes. If another program already owns the key
 combination, registering fails and the app says so instead of pretending it worked.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -35,12 +36,12 @@ def parse_hotkey(text: str) -> tuple[int, int] | None:
             return None
         mods |= _MODIFIERS[part]
     if not mods & (MOD_CONTROL | MOD_ALT | MOD_WIN):
-        return None                       # Shift alone would swallow ordinary typing
+        return None  # Shift alone would swallow ordinary typing
     if re.fullmatch(r"[a-z0-9]", key):
         return mods, ord(key.upper())
     match = re.fullmatch(r"f([1-9]|1[0-2])", key)
     if match:
-        return mods, 0x6F + int(match.group(1))          # VK_F1 = 0x70
+        return mods, 0x6F + int(match.group(1))  # VK_F1 = 0x70
     return None
 
 
@@ -76,7 +77,7 @@ class _User32:
 
 
 class GlobalHotkey(QAbstractNativeEventFilter):
-    HOTKEY_ID = 0x4D44          # "MD"
+    HOTKEY_ID = 0x4D44  # "MD"
 
     def __init__(self, callback: Callable[[], None], api=None):
         super().__init__()
@@ -84,7 +85,7 @@ class GlobalHotkey(QAbstractNativeEventFilter):
         self._api = api or _User32()
         self.active = ""
         self.installed = False
-        self._window = None             # hidden native window the hotkey is tied to (real Windows API only)
+        self._window = None  # hidden native window the hotkey is tied to (real Windows API only)
         self._hwnd = None
 
     def _make_window(self):
@@ -95,9 +96,10 @@ class GlobalHotkey(QAbstractNativeEventFilter):
         try:
             from PySide6.QtCore import Qt
             from PySide6.QtWidgets import QWidget
+
             window = QWidget()
             window.setAttribute(Qt.WA_NativeWindow, True)
-            hwnd = int(window.winId())              # creates the handle; the widget is never shown
+            hwnd = int(window.winId())  # creates the handle; the widget is never shown
         except Exception:  # noqa: BLE001 - fall back to the thread queue
             return None
         self._window = window
@@ -123,11 +125,11 @@ class GlobalHotkey(QAbstractNativeEventFilter):
         hwnd = self._make_window()
         if not self._api.register(hwnd, self.HOTKEY_ID, modifiers | MOD_NOREPEAT, vk):
             if self._window is not None:
-                self._window.deleteLater()          # the helper window is not needed when nothing was registered
+                self._window.deleteLater()  # the helper window is not needed when nothing was registered
             self._window = None
             self._hwnd = None
             if previous and previous != text:
-                self.register(previous)             # keep what worked before
+                self.register(previous)  # keep what worked before
             return f"{text} is already used by another program. Pick a different combination."
         app.installNativeEventFilter(self)
         self.installed = True
@@ -168,9 +170,9 @@ class GlobalHotkey(QAbstractNativeEventFilter):
         if sys.platform != "win32" or bytes(event_type) != b"windows_generic_MSG":
             return False, 0
         msg = ctypes.cast(int(message), _MSG_POINTER).contents
-        if msg.message != WM_HOTKEY:                    # almost every message: leave quickly
+        if msg.message != WM_HOTKEY:  # almost every message: leave quickly
             return False, 0
         if self._is_hotkey(msg.message, msg.wParam):
-            QTimer.singleShot(0, self._fire)            # never run the action inside the native filter
+            QTimer.singleShot(0, self._fire)  # never run the action inside the native filter
             return True, 0
         return False, 0

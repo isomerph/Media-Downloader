@@ -2,7 +2,6 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -33,14 +32,20 @@ class EnqueueMixin:
         """List the files a web page links to; the ticked ones go into the link box like pasted links."""
         from core.utils import parse_custom_headers
         from ui.dialogs.grabber import SiteGrabberDialog
+
         panel = self.options_panel
         headers = {}
         if panel.user_agent():
             headers["User-Agent"] = panel.user_agent()
         if panel.referer():
             headers["Referer"] = panel.referer()
-        headers.update({k: v for k, v in parse_custom_headers(panel.custom_headers()).items()
-                        if k.lower() not in ("cookie", "authorization")})
+        headers.update(
+            {
+                k: v
+                for k, v in parse_custom_headers(panel.custom_headers()).items()
+                if k.lower() not in ("cookie", "authorization")
+            }
+        )
         if not start_url:
             existing = self._extract_url_candidates(self.url_text.toPlainText())
             start_url = existing[0] if len(existing) == 1 else ""
@@ -57,6 +62,7 @@ class EnqueueMixin:
     def _send_torrent_links(self) -> None:
         """Open the Add torrents dialog with the pasted magnet / .torrent links; remove them from the box once added."""
         from core.downloads import torrent as torrent_core
+
         text = self.url_text.toPlainText()
         links = torrent_core.torrent_links_from_text(text)
         if not links:
@@ -88,13 +94,19 @@ class EnqueueMixin:
         self._bulk_duplicate_choice = None
 
         if not self.video_tabs and self._torrent_links_btn.isVisible():
-            self._send_torrent_links()               # the box holds only torrent links: send them where they belong
+            self._send_torrent_links()  # the box holds only torrent links: send them where they belong
             return
         if not self.video_tabs:
-            QMessageBox.warning(self, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow"))
+            QMessageBox.warning(
+                self, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow")
+            )
             return
         if self._checking_count > 0:
-            QMessageBox.information(self, tr("Still checking", "MainWindow"), tr("Some links are still being checked - please wait a moment.", "MainWindow"))
+            QMessageBox.information(
+                self,
+                tr("Still checking", "MainWindow"),
+                tr("Some links are still being checked - please wait a moment.", "MainWindow"),
+            )
             return
         # NEW: ask about the WebM-thumbnail conflict before doing any
         # of the enqueue work. Returns False if the user cancels; may
@@ -131,6 +143,7 @@ class EnqueueMixin:
         # from a Failed row after a full round-trip to the extractor.
         # Cheap check - the search is memoised in utils._find_binary.
         from core.utils import find_ffmpeg
+
         if find_ffmpeg() is None and self._selection_needs_ffmpeg():
             reply = QMessageBox.warning(
                 self,
@@ -142,9 +155,11 @@ class EnqueueMixin:
                     "The download will likely fail. Install FFmpeg "
                     "(see the Diagnostics Center) or change the "
                     "options to avoid the FFmpeg-requiring step.\n\n"
-                    "Continue anyway?", "MainWindow",
+                    "Continue anyway?",
+                    "MainWindow",
                 ),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return
@@ -165,7 +180,7 @@ class EnqueueMixin:
                     f"{len(_langs)} selected. Falling back to embed for "
                     "this batch."
                 )
-        
+
         # M14: validate the clip range before doing any enqueue work.
         # An invalid clip time used to be silently coerced to 0.0 (or
         # to "no clip at all"), which meant a typo downloaded the
@@ -173,16 +188,20 @@ class EnqueueMixin:
         # that needs fixing.
         if self.options_panel.clip_enabled():
             from core.utils import validate_clip
+
             ok, error = validate_clip(
-                self.options_panel.clip_start(), self.options_panel.clip_end(),
+                self.options_panel.clip_start(),
+                self.options_panel.clip_end(),
             )
             if not ok:
                 QMessageBox.warning(
-                    self, tr("Invalid clip range", "MainWindow"),
+                    self,
+                    tr("Invalid clip range", "MainWindow"),
                     tr(
                         "The clip time range is invalid: {error}\n\n"
                         "Fix the clip fields in Advanced options, or uncheck "
-                        "\"Clip a time range only\".", "MainWindow",
+                        '"Clip a time range only".',
+                        "MainWindow",
                     ).format(error=error),
                 )
                 return
@@ -192,12 +211,17 @@ class EnqueueMixin:
         try:
             base_folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            QMessageBox.critical(self, tr("Invalid folder", "MainWindow"), tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+            QMessageBox.critical(
+                self,
+                tr("Invalid folder", "MainWindow"),
+                tr("Can't use that folder:\n{err}", "MainWindow").format(err=e),
+            )
             return
 
         is_private = self.private_mode_check.isChecked()
         if is_private:
             from core.utils import resolve_private_folder
+
             base_folder = resolve_private_folder(base_folder)
 
         writable_ok, writable_detail = check_folder_writable(str(base_folder))
@@ -220,24 +244,31 @@ class EnqueueMixin:
 
         # A package name puts this whole batch in its own folder and one queue group.
         from core.downloads.packages import clean_package_name
+
         package_name = clean_package_name(self.package_edit.text()) if hasattr(self, "package_edit") else ""
         self._active_package = None
         if package_name:
             self._active_package = {
-                "name": package_name, "group_id": self.queue_manager.new_group_id(),
+                "name": package_name,
+                "group_id": self.queue_manager.new_group_id(),
             }
             try:
                 self._effective_base_folder(is_private).mkdir(parents=True, exist_ok=True)
             except OSError as e:
                 self._active_package = None
-                box = QMessageBox(QMessageBox.Critical, tr("Invalid folder", "MainWindow"),
-                                  tr("Can't use that folder:\n{err}", "MainWindow").format(err=e), parent=self)
-                box.setTextFormat(Qt.PlainText)               # the error text comes from the operating system
+                box = QMessageBox(
+                    QMessageBox.Critical,
+                    tr("Invalid folder", "MainWindow"),
+                    tr("Can't use that folder:\n{err}", "MainWindow").format(err=e),
+                    parent=self,
+                )
+                box.setTextFormat(Qt.PlainText)  # the error text comes from the operating system
                 box.exec()
                 return
         try:
             added, skipped_invalid, skipped_duplicate, skipped_by_rules = self._enqueue_batch(
-                is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules)
+                is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules
+            )
         finally:
             self._active_package = None
         if added and package_name and hasattr(self, "package_edit"):
@@ -259,9 +290,13 @@ class EnqueueMixin:
                 try:
                     with self._site_profile_applied(url, tab):
                         file_folder = self._effective_base_folder(is_private)
-                        jobs = build_metalink_jobs(self.options_panel, file_folder,
-                                                   self.options_panel.retry_policy(), url,
-                                                   result.get("website", "Direct"))
+                        jobs = build_metalink_jobs(
+                            self.options_panel,
+                            file_folder,
+                            self.options_panel.retry_policy(),
+                            url,
+                            result.get("website", "Direct"),
+                        )
                 except MetalinkError:
                     skipped_invalid += 1
                     continue
@@ -275,8 +310,13 @@ class EnqueueMixin:
                 # A plain file: no format, subtitle or playlist choices, so it goes straight to the direct engine.
                 with self._site_profile_applied(url, tab):
                     file_folder = self._effective_base_folder(is_private)
-                    job = build_direct_job(self.options_panel, file_folder, self.options_panel.retry_policy(),
-                                           url, result.get("website", "Direct"))
+                    job = build_direct_job(
+                        self.options_panel,
+                        file_folder,
+                        self.options_panel.retry_policy(),
+                        url,
+                        result.get("website", "Direct"),
+                    )
                 expected = getattr(self, "_expected_sha256", {}).get(url, "")
                 if expected:
                     job.options["direct_sha256"] = expected
@@ -297,18 +337,27 @@ class EnqueueMixin:
                     playlist_base = self._effective_base_folder(is_private)
                     if playlist_choice["mode"] == "video":
                         added += self._enqueue_selected_playlist_video(
-                            tab, result, playlist_base, private=is_private,
+                            tab,
+                            result,
+                            playlist_base,
+                            private=is_private,
                             naming_template=playlist_choice.get("naming_template"),
                         )
                     elif playlist_choice["mode"] == "selected":
                         added += self._enqueue_selected_playlist_entries(
-                            tab, result, playlist_base, private=is_private,
+                            tab,
+                            result,
+                            playlist_base,
+                            private=is_private,
                             selected_entries=playlist_choice.get("entries", []),
                             naming_template=playlist_choice.get("naming_template"),
                         )
                     else:
                         added += self._enqueue_playlist_group(
-                            tab, result, playlist_base, private=is_private,
+                            tab,
+                            result,
+                            playlist_base,
+                            private=is_private,
                             selected_range=(playlist_choice["start"], playlist_choice["end"]),
                             naming_template=playlist_choice.get("naming_template"),
                         )
@@ -330,28 +379,40 @@ class EnqueueMixin:
                 # profile may have overridden the destination, and
                 # base_folder (the pre-loop snapshot) is stale.
                 effective_base = self._effective_base_folder(is_private)
-                if not getattr(self, "_active_package", None):      # a named package keeps all its files together
+                if not getattr(self, "_active_package", None):  # a named package keeps all its files together
                     effective_base = site_folder(url, effective_base)
                 folder = self._resolve_standalone_folder(
-                    effective_base, result.get("website", ""),
+                    effective_base,
+                    result.get("website", ""),
                     category_folder=category_folder,
                 )
                 title = result["info"].get("title", url)
                 website = result.get("website", "Unknown")
                 duplicate_action = self._duplicate_action(
-                    url, result.get("video_id"), title, folder,
+                    url,
+                    result.get("video_id"),
+                    title,
+                    folder,
                     self.options_panel.current_outtmpl(),
                 )
                 if duplicate_action == "skip":
                     skipped_duplicate += 1
                     continue
                 options, reserved_folder, reserved_title = self._build_download_options(
-                    tab, folder, duplicate_action=duplicate_action,
+                    tab,
+                    folder,
+                    duplicate_action=duplicate_action,
                 )
                 job = DownloadJob(
-                    url=url, options=options, title=title, folder=str(folder), website=website,
-                    reserved_folder=reserved_folder, reserved_title=reserved_title,
-                    private=is_private, video_id=result.get("video_id"),
+                    url=url,
+                    options=options,
+                    title=title,
+                    folder=str(folder),
+                    website=website,
+                    reserved_folder=reserved_folder,
+                    reserved_title=reserved_title,
+                    private=is_private,
+                    video_id=result.get("video_id"),
                     download_settings=self._download_settings_snapshot(tab, folder),
                     retry_policy=self.options_panel.retry_policy(),
                     estimated_size_bytes=tab.estimate_size_bytes(
@@ -381,7 +442,11 @@ class EnqueueMixin:
         if notes:
             self.log("Add to queue: " + ", ".join(notes) + ".")
         if added == 0 and not notes:
-            QMessageBox.information(self, tr("Nothing to add", "MainWindow"), tr("None of the links have finished checking yet.", "MainWindow"))
+            QMessageBox.information(
+                self,
+                tr("Nothing to add", "MainWindow"),
+                tr("None of the links have finished checking yet.", "MainWindow"),
+            )
         elif added:
             # If the queue is held, a plain "Added N" success toast is
             # actively misleading: the user has just been told their
@@ -391,8 +456,8 @@ class EnqueueMixin:
             if self.queue_manager.queue_paused:
                 self._toast(
                     tr(
-                        "Added {count} to the queue. The queue is paused, "
-                        "so they will wait until you resume it.", "MainWindow",
+                        "Added {count} to the queue. The queue is paused, so they will wait until you resume it.",
+                        "MainWindow",
                     ).format(count=added),
                     "warning",
                 )
@@ -416,12 +481,14 @@ class EnqueueMixin:
                     None,
                 )
             selected_label = (
-                selected.get("title") or selected.get("id") or resolve_entry_url(selected)
-                if selected else ""
+                selected.get("title") or selected.get("id") or resolve_entry_url(selected) if selected else ""
             )
             dialog = PlaylistPicker(
-                result["info"].get("title", "Playlist"), len(entries),
-                selected_label, entries, self,
+                result["info"].get("title", "Playlist"),
+                len(entries),
+                selected_label,
+                entries,
+                self,
                 is_channel=result.get("url_type") == "channel",
                 url=url,
                 cookie_opts=self.options_panel.cookie_ydl_options(),
@@ -446,8 +513,11 @@ class EnqueueMixin:
             result = tab.check_result
             choice = self._pending_playlist_choices.get(tab.url)
             if not (
-                result and result.get("valid") and result.get("is_playlist")
-                and choice and choice["mode"] in ("all", "range", "selected")
+                result
+                and result.get("valid")
+                and result.get("is_playlist")
+                and choice
+                and choice["mode"] in ("all", "range", "selected")
             ):
                 continue
             entries = result.get("entries") or []
@@ -459,26 +529,28 @@ class EnqueueMixin:
                 estimate = estimate_playlist_total_size(
                     result.get("formats") or [], tab.quality_combo.currentText(), count
                 )
-                specs.append({
-                    "title": result["info"].get("title") or "Playlist",
-                    "count": count,
-                    "estimate": estimate,
-                })
+                specs.append(
+                    {
+                        "title": result["info"].get("title") or "Playlist",
+                        "count": count,
+                        "estimate": estimate,
+                    }
+                )
                 continue
             start, end = choice["start"], choice["end"]
             if start > 1 or end < len(entries):
-                entries = entries[start - 1:end]
+                entries = entries[start - 1 : end]
             count = min(len(entries), MAX_PLAYLIST_ENTRIES_TO_QUEUE)
             if count <= 0:
                 continue
-            estimate = estimate_playlist_total_size(
-                result.get("formats") or [], tab.quality_combo.currentText(), count
+            estimate = estimate_playlist_total_size(result.get("formats") or [], tab.quality_combo.currentText(), count)
+            specs.append(
+                {
+                    "title": result["info"].get("title") or "Playlist",
+                    "count": count,
+                    "estimate": estimate,
+                }
             )
-            specs.append({
-                "title": result["info"].get("title") or "Playlist",
-                "count": count,
-                "estimate": estimate,
-            })
         return specs
 
     def _estimate_batch_bytes(self):
@@ -492,7 +564,8 @@ class EnqueueMixin:
             if not (result and result.get("valid")) or result.get("is_playlist"):
                 continue
             size = tab.estimate_size_bytes(
-                self.options_panel.media_type(), self.options_panel.advanced_formats(),
+                self.options_panel.media_type(),
+                self.options_panel.advanced_formats(),
             )
             if size:
                 total += size
@@ -505,16 +578,19 @@ class EnqueueMixin:
                 complete = False
         return total, complete
 
-
-
-    def _enqueue_playlist_group(self, tab: VideoTabWidget, result: dict, base_folder: Path,
-                                 private: bool = False,
-                                 selected_range: tuple | None = None,
-                                 naming_template: str | None = None) -> int:
+    def _enqueue_playlist_group(
+        self,
+        tab: VideoTabWidget,
+        result: dict,
+        base_folder: Path,
+        private: bool = False,
+        selected_range: tuple | None = None,
+        naming_template: str | None = None,
+    ) -> int:
         entries = result.get("entries") or []
         start, end = selected_range or (1, len(entries))
         if start > 1 or end < len(entries):
-            entries = entries[start - 1:end]
+            entries = entries[start - 1 : end]
             self.log(f"Playlist range: queuing items {start}-{end} of the playlist.")
 
         total_found = len(entries)
@@ -532,7 +608,9 @@ class EnqueueMixin:
         # playlist lands in .../Music/My Album/ not .../My Album/Music/.
         playlist_category = self._category_folder_for(result["info"])
         playlist_folder = resolve_playlist_folder(
-            base_folder, playlist_title, result.get("website", ""),
+            base_folder,
+            playlist_title,
+            result.get("website", ""),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
             subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
             category_folder=playlist_category,
@@ -562,9 +640,7 @@ class EnqueueMixin:
         # filenames still match the source's order, not the reversed
         # one). Build the (index, entry) pairs first, then flip if
         # requested.
-        reverse_order = bool(
-            (self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order")
-        )
+        reverse_order = bool((self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order"))
         indexed_entries = list(enumerate(entries, start=start))
         if reverse_order:
             indexed_entries.reverse()
@@ -579,8 +655,11 @@ class EnqueueMixin:
             title = entry.get("title") or "Untitled"
             entry_template = resolve_outtmpl_for_entry(template, index)
             duplicate_action = self._duplicate_action(
-                video_url, str(entry.get("id") or "") or None, title,
-                playlist_folder, entry_template,
+                video_url,
+                str(entry.get("id") or "") or None,
+                title,
+                playlist_folder,
+                entry_template,
             )
             if duplicate_action == "skip":
                 skipped_duplicate += 1
@@ -590,11 +669,14 @@ class EnqueueMixin:
                 reserved_title = self.queue_manager.reserve_exact_title(playlist_folder, title)
             elif duplicate_action == "anyway" and "%(title)s" not in entry_template:
                 entry_template, reserved_title = self.queue_manager.reserve_unique_output_template(
-                    playlist_folder, entry_template,
+                    playlist_folder,
+                    entry_template,
                 )
             else:
                 entry_template, reserved_title = self.queue_manager.reserve_unique_title(
-                    playlist_folder, entry_template, title,
+                    playlist_folder,
+                    entry_template,
+                    title,
                     self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
                 )
             entry_template = self._distinct_by_video_id(entry_template, duplicate_action)
@@ -602,11 +684,17 @@ class EnqueueMixin:
             if duplicate_action == "overwrite":
                 options["overwrites"] = True
                 options["continuedl"] = False
-            options.update(self.options_panel.build_media_options(
-                playlist_quality_value, audio_formats=None, format_selector_override=preset_override,
-                fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
-                max_vbr=tab.video_bitrate_limit,
-            ))
+            options.update(
+                self.options_panel.build_media_options(
+                    playlist_quality_value,
+                    audio_formats=None,
+                    format_selector_override=preset_override,
+                    fps=playlist_fps,
+                    vcodec=playlist_vcodec,
+                    acodec=playlist_acodec,
+                    max_vbr=tab.video_bitrate_limit,
+                )
+            )
             # Match _build_download_options: a "skip embed" choice made
             # for this batch is honored on every item, playlist entries
             # included. Without this, a batch containing a playlist
@@ -617,15 +705,19 @@ class EnqueueMixin:
             if getattr(self, "_skip_embed_this_batch", False):
                 pps = options.get("postprocessors")
                 if isinstance(pps, list):
-                    options["postprocessors"] = [
-                        pp for pp in pps if pp.get("key") != "EmbedThumbnail"
-                    ]
+                    options["postprocessors"] = [pp for pp in pps if pp.get("key") != "EmbedThumbnail"]
 
             job = DownloadJob(
-                url=video_url, options=options, title=title, folder=str(playlist_folder),
-                group_id=group_id, website=result.get("website", "Unknown"),
-                reserved_folder=str(playlist_folder), reserved_title=reserved_title,
-                group_title=playlist_title, private=private,
+                url=video_url,
+                options=options,
+                title=title,
+                folder=str(playlist_folder),
+                group_id=group_id,
+                website=result.get("website", "Unknown"),
+                reserved_folder=str(playlist_folder),
+                reserved_title=reserved_title,
+                group_title=playlist_title,
+                private=private,
                 video_id=str(entry.get("id") or "") or None,
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
@@ -658,17 +750,24 @@ class EnqueueMixin:
 
         return added
 
-    def _enqueue_selected_playlist_entries(self, tab: VideoTabWidget, result: dict, base_folder: Path,
-                                           private: bool = False,
-                                           selected_entries: list | None = None,
-                                           naming_template: str | None = None) -> int:
+    def _enqueue_selected_playlist_entries(
+        self,
+        tab: VideoTabWidget,
+        result: dict,
+        base_folder: Path,
+        private: bool = False,
+        selected_entries: list | None = None,
+        naming_template: str | None = None,
+    ) -> int:
         entries = list(selected_entries or [])
         if not entries:
             return 0
         playlist_title = result["info"].get("title") or "Playlist"
         playlist_category = self._category_folder_for(result["info"])
         playlist_folder = resolve_playlist_folder(
-            base_folder, playlist_title, result.get("website", ""),
+            base_folder,
+            playlist_title,
+            result.get("website", ""),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
             subdirectory_playlist_title=self.options_panel.subdirectory_playlist_title(),
             category_folder=playlist_category,
@@ -692,17 +791,11 @@ class EnqueueMixin:
         # `entry in list` and `list.index(entry)` for every entry — an
         # effective O(n²) over the playlist).
         original_entries = result.get("entries") or []
-        entries_by_id = {
-            entry.get("id"): idx
-            for idx, entry in enumerate(original_entries, start=1)
-            if entry.get("id")
-        }
+        entries_by_id = {entry.get("id"): idx for idx, entry in enumerate(original_entries, start=1) if entry.get("id")}
         # Item 2: reverse_order is honored here the same way as in
         # _enqueue_playlist_group - queue order flips, but
         # %(playlist_index) filenames use each entry's original index.
-        reverse_order = bool(
-            (self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order")
-        )
+        reverse_order = bool((self._pending_playlist_choices.get(tab.url) or {}).get("reverse_order"))
         indexed_entries = list(enumerate(entries, start=1))
         if reverse_order:
             indexed_entries.reverse()
@@ -720,8 +813,11 @@ class EnqueueMixin:
             item_index = entries_by_id.get(entry.get("id"), index)
             entry_template = resolve_outtmpl_for_entry(template, item_index)
             duplicate_action = self._duplicate_action(
-                video_url, str(entry.get("id") or "") or None, title,
-                playlist_folder, entry_template,
+                video_url,
+                str(entry.get("id") or "") or None,
+                title,
+                playlist_folder,
+                entry_template,
             )
             if duplicate_action == "skip":
                 skipped_duplicate += 1
@@ -730,11 +826,14 @@ class EnqueueMixin:
                 reserved_title = self.queue_manager.reserve_exact_title(playlist_folder, title)
             elif duplicate_action == "anyway" and "%(title)s" not in entry_template:
                 entry_template, reserved_title = self.queue_manager.reserve_unique_output_template(
-                    playlist_folder, entry_template,
+                    playlist_folder,
+                    entry_template,
                 )
             else:
                 entry_template, reserved_title = self.queue_manager.reserve_unique_title(
-                    playlist_folder, entry_template, title,
+                    playlist_folder,
+                    entry_template,
+                    title,
                     self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
                 )
             entry_template = self._distinct_by_video_id(entry_template, duplicate_action)
@@ -742,25 +841,35 @@ class EnqueueMixin:
             if duplicate_action == "overwrite":
                 options["overwrites"] = True
                 options["continuedl"] = False
-            options.update(self.options_panel.build_media_options(
-                playlist_quality_value, audio_formats=None, format_selector_override=preset_override,
-                fps=playlist_fps, vcodec=playlist_vcodec, acodec=playlist_acodec,
-                max_vbr=tab.video_bitrate_limit,
-            ))
+            options.update(
+                self.options_panel.build_media_options(
+                    playlist_quality_value,
+                    audio_formats=None,
+                    format_selector_override=preset_override,
+                    fps=playlist_fps,
+                    vcodec=playlist_vcodec,
+                    acodec=playlist_acodec,
+                    max_vbr=tab.video_bitrate_limit,
+                )
+            )
             # See _enqueue_playlist_group: honor this batch's
             # "skip embed" choice on playlist-selected entries too.
             if getattr(self, "_skip_embed_this_batch", False):
                 pps = options.get("postprocessors")
                 if isinstance(pps, list):
-                    options["postprocessors"] = [
-                        pp for pp in pps if pp.get("key") != "EmbedThumbnail"
-                    ]
+                    options["postprocessors"] = [pp for pp in pps if pp.get("key") != "EmbedThumbnail"]
 
             job = DownloadJob(
-                url=video_url, options=options, title=title, folder=str(playlist_folder),
-                group_id=group_id, website=result.get("website", "Unknown"),
-                reserved_folder=str(playlist_folder), reserved_title=reserved_title,
-                group_title=playlist_title, private=private,
+                url=video_url,
+                options=options,
+                title=title,
+                folder=str(playlist_folder),
+                group_id=group_id,
+                website=result.get("website", "Unknown"),
+                reserved_folder=str(playlist_folder),
+                reserved_title=reserved_title,
+                group_title=playlist_title,
+                private=private,
                 video_id=str(entry.get("id") or "") or None,
                 download_settings=self._download_settings_snapshot(tab, playlist_folder),
                 retry_policy=self.options_panel.retry_policy(),
@@ -787,9 +896,14 @@ class EnqueueMixin:
             self.log(f"'{playlist_title}': nothing new to queue.")
         return added
 
-    def _enqueue_selected_playlist_video(self, tab: VideoTabWidget, result: dict,
-                                         base_folder: Path, private: bool = False,
-                                         naming_template: str | None = None) -> int:
+    def _enqueue_selected_playlist_video(
+        self,
+        tab: VideoTabWidget,
+        result: dict,
+        base_folder: Path,
+        private: bool = False,
+        naming_template: str | None = None,
+    ) -> int:
         choice = self._pending_playlist_choices.get(tab.url, {})
         entry = choice.get("entry")
         video_url = resolve_entry_url(entry) if entry else None
@@ -801,7 +915,8 @@ class EnqueueMixin:
             return 0
         title = entry.get("title") or video_url
         folder = self._resolve_standalone_folder(
-            base_folder, result.get("website", ""),
+            base_folder,
+            result.get("website", ""),
             category_folder=self._category_folder_for(result.get("info") or {}),
         )
         video_id = str(entry.get("id") or "") or result.get("video_id")
@@ -814,24 +929,39 @@ class EnqueueMixin:
         if entry_index is None:
             entry_index = next(
                 (
-                    index for index, candidate in enumerate(playlist_entries, start=1)
+                    index
+                    for index, candidate in enumerate(playlist_entries, start=1)
                     if entry.get("id") and str(candidate.get("id")) == str(entry.get("id"))
                 ),
                 1,
             )
         template = resolve_outtmpl_for_entry(template, entry_index)
         duplicate_action = self._duplicate_action(
-            video_url, video_id, title, folder, template,
+            video_url,
+            video_id,
+            title,
+            folder,
+            template,
         )
         if duplicate_action == "skip":
             return 0
         options, reserved_folder, reserved_title = self._build_download_options(
-            tab, folder, title, duplicate_action, outtmpl_override=template,
+            tab,
+            folder,
+            title,
+            duplicate_action,
+            outtmpl_override=template,
         )
         DownloadJob(
-            url=video_url, options=options, title=title, folder=str(folder),
-            website=result.get("website", "Unknown"), reserved_folder=reserved_folder,
-            reserved_title=reserved_title, private=private, video_id=video_id,
+            url=video_url,
+            options=options,
+            title=title,
+            folder=str(folder),
+            website=result.get("website", "Unknown"),
+            reserved_folder=reserved_folder,
+            reserved_title=reserved_title,
+            private=private,
+            video_id=video_id,
             download_settings=self._download_settings_snapshot(tab, folder),
             retry_policy=self.options_panel.retry_policy(),
             estimated_size_bytes=tab.estimate_size_bytes(

@@ -32,7 +32,6 @@ from core.base import (
 )
 from ui.dialogs.dialogs import (
     show_about_dialog,
-    show_shortcuts_dialog,
 )
 from ui.window.main_support import _muted
 
@@ -72,11 +71,13 @@ class QueueMixin:
         active = sum(1 for r in rules if isinstance(r, dict) and r.get("enabled", True))
         self.post_rules_label.setText(
             tr("{active} of {total} rule(s) on", "MainWindow").format(active=active, total=len(rules))
-            if rules else tr("No rules yet", "MainWindow")
+            if rules
+            else tr("No rules yet", "MainWindow")
         )
 
     def _open_post_rules(self) -> None:
         from ui.dialogs.dialogs import PostRulesDialog
+
         dialog = PostRulesDialog(self.settings.get("post_download_rules") or [], self)
         if dialog.exec():
             self.settings["post_download_rules"] = dialog.rules()
@@ -130,15 +131,20 @@ class QueueMixin:
         app_box = QGroupBox(tr("Application", "MainWindow"))
         app_content = QVBoxLayout(app_box)
         app_content.addWidget(QLabel(f"{APP_NAME} {__version__}"))
-        app_content.addWidget(_muted(tr(
-            "A yt-dlp-powered downloader for video and audio.", "MainWindow",
-        )))
+        app_content.addWidget(
+            _muted(
+                tr(
+                    "A yt-dlp-powered downloader for video and audio.",
+                    "MainWindow",
+                )
+            )
+        )
         app_row = QHBoxLayout()
         about_btn = QPushButton(tr("About...", "MainWindow"))
         about_btn.clicked.connect(lambda: show_about_dialog(self))
         app_row.addWidget(about_btn)
         shortcuts_btn = QPushButton(tr("Keyboard shortcuts...", "MainWindow"))
-        shortcuts_btn.clicked.connect(lambda: show_shortcuts_dialog(self))
+        shortcuts_btn.clicked.connect(self._edit_shortcuts)
         app_row.addWidget(shortcuts_btn)
         app_row.addStretch(1)
         app_content.addLayout(app_row)
@@ -171,9 +177,7 @@ class QueueMixin:
         self._general_channel_combo = QComboBox()
         for channel in APP_UPDATE_CHANNELS:
             self._general_channel_combo.addItem(channel)
-        self._general_channel_combo.setCurrentText(
-            self.settings.get("app_update_channel", "Stable")
-        )
+        self._general_channel_combo.setCurrentText(self.settings.get("app_update_channel", "Stable"))
         self._general_channel_combo.currentTextChanged.connect(self._on_app_update_channel_changed)
         channel_row.addWidget(self._general_channel_combo)
         channel_row.addStretch(1)
@@ -263,7 +267,7 @@ class QueueMixin:
         # "By type (Videos/Audio)" in Advanced options → Files; the
         # hint text spells that out so it isn't confusing.
         type_folders = QGroupBox(
-            tr("Folder names for \"By type\" organization", "MainWindow"),
+            tr('Folder names for "By type" organization', "MainWindow"),
         )
         tf_layout = QHBoxLayout(type_folders)
         tf_layout.addWidget(QLabel(tr("Video folder:", "MainWindow")))
@@ -287,13 +291,15 @@ class QueueMixin:
         tf_layout.addWidget(self.settings_audio_folder_edit)
         tf_layout.addStretch(1)
         layout.addWidget(type_folders)
-        layout.addWidget(_muted(
-            tr(
-                "Only used when \"Organize downloads\" is set to "
-                "\"By type (Videos/Audio)\" in Advanced options → Files.",
-                "MainWindow",
-            ),
-        ))
+        layout.addWidget(
+            _muted(
+                tr(
+                    'Only used when "Organize downloads" is set to '
+                    '"By type (Videos/Audio)" in Advanced options → Files.',
+                    "MainWindow",
+                ),
+            )
+        )
 
         # Queue behavior: own spinner here, kept in two-way sync with
         # the Queue page's spinner. The previous code reparented the
@@ -309,21 +315,16 @@ class QueueMixin:
         concurrency_row.addWidget(QLabel(tr("Parallel downloads:", "MainWindow")))
         self.settings_concurrency_spin = QSpinBox()
         self.settings_concurrency_spin.setRange(
-            MIN_CONCURRENT_DOWNLOADS, MAX_CONCURRENT_DOWNLOADS_CAP,
+            MIN_CONCURRENT_DOWNLOADS,
+            MAX_CONCURRENT_DOWNLOADS_CAP,
         )
-        self.settings_concurrency_spin.setValue(
-            self.queue_widget.concurrency_spin.value()
-        )
+        self.settings_concurrency_spin.setValue(self.queue_widget.concurrency_spin.value())
         # The Queue page's spinner is the one wired to
         # QueueManager.set_max_concurrent, so updates flow through it
         # in both directions and the settings page never needs to know
         # about the manager.
-        self.settings_concurrency_spin.valueChanged.connect(
-            self.queue_widget.concurrency_spin.setValue
-        )
-        self.queue_widget.concurrency_spin.valueChanged.connect(
-            self.settings_concurrency_spin.setValue
-        )
+        self.settings_concurrency_spin.valueChanged.connect(self.queue_widget.concurrency_spin.setValue)
+        self.queue_widget.concurrency_spin.valueChanged.connect(self.settings_concurrency_spin.setValue)
         concurrency_row.addWidget(self.settings_concurrency_spin)
         concurrency_row.addStretch(1)
         layout.addWidget(concurrency)
@@ -339,21 +340,17 @@ class QueueMixin:
         self.settings_schedule_edit = QLineEdit()
         self.settings_schedule_edit.setFixedWidth(90)
         self.settings_schedule_edit.setPlaceholderText(tr("HH:MM", "MainWindow"))
-        self.settings_schedule_edit.setToolTip(tr(
-            "HH:MM (optional) - leave blank to start immediately.\n"
-            "Recurring: append 'daily', 'weekdays', 'weekend', or a "
-            "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
-            "MainWindow",
-        ))
-        self.settings_schedule_edit.setText(
-            self.queue_widget.scheduled_start_edit.text()
+        self.settings_schedule_edit.setToolTip(
+            tr(
+                "HH:MM (optional) - leave blank to start immediately.\n"
+                "Recurring: append 'daily', 'weekdays', 'weekend', or a "
+                "comma-separated day list (mon,wed,fri), e.g. '22:00 daily'.",
+                "MainWindow",
+            )
         )
-        self.settings_schedule_edit.textChanged.connect(
-            self.queue_widget.scheduled_start_edit.setText
-        )
-        self.queue_widget.scheduled_start_edit.textChanged.connect(
-            self.settings_schedule_edit.setText
-        )
+        self.settings_schedule_edit.setText(self.queue_widget.scheduled_start_edit.text())
+        self.settings_schedule_edit.textChanged.connect(self.queue_widget.scheduled_start_edit.setText)
+        self.queue_widget.scheduled_start_edit.textChanged.connect(self.settings_schedule_edit.setText)
         # R8: the two-way textChanged above keeps the two fields in
         # sync, but textChanged no longer commits to the manager on
         # the QueueWidget side (see _on_schedule_text_changed). The
@@ -363,20 +360,24 @@ class QueueMixin:
         # manager. commit_scheduled_start reads whichever field the
         # user last touched - the two are guaranteed equal by the
         # bindings above - so no additional state needs to be carried.
-        self.settings_schedule_edit.editingFinished.connect(
-            self.queue_widget.commit_scheduled_start
-        )
+        self.settings_schedule_edit.editingFinished.connect(self.queue_widget.commit_scheduled_start)
         schedule_row.addWidget(self.settings_schedule_edit)
-        schedule_row.addWidget(_muted(tr(
-            "HH:MM (optional) - leave blank to start immediately",
-            "MainWindow",
-        )))
+        schedule_row.addWidget(
+            _muted(
+                tr(
+                    "HH:MM (optional) - leave blank to start immediately",
+                    "MainWindow",
+                )
+            )
+        )
         schedule_row.addStretch(1)
         layout.addWidget(schedule)
 
         profiles = QGroupBox(tr("Download profiles", "MainWindow"))
         profiles_row = QHBoxLayout(profiles)
-        profiles_row.addWidget(_muted(tr("Save and reuse format, processing, and destination choices.", "MainWindow")), 1)
+        profiles_row.addWidget(
+            _muted(tr("Save and reuse format, processing, and destination choices.", "MainWindow")), 1
+        )
         manage = QPushButton(tr("Manage profiles...", "MainWindow"))
         manage.clicked.connect(self._manage_download_profiles)
         profiles_row.addWidget(manage)
@@ -392,8 +393,7 @@ class QueueMixin:
         cat_layout = QVBoxLayout(categorization)
         self.categorize_enabled_check = QCheckBox(
             tr(
-                "Sort downloads into category folders "
-                "(Music, Podcasts, Tutorials, Other)",
+                "Sort downloads into category folders (Music, Podcasts, Tutorials, Other)",
                 "MainWindow",
             ),
         )
@@ -412,7 +412,8 @@ class QueueMixin:
             folder_row.addWidget(QLabel(label))
             edit = QLineEdit(
                 self.settings.get(
-                    f"category_folder_{cat_key}", "",
+                    f"category_folder_{cat_key}",
+                    "",
                 ),
             )
             edit.setFixedWidth(110)
@@ -420,11 +421,14 @@ class QueueMixin:
             folder_row.addWidget(edit)
         folder_row.addStretch(1)
         cat_layout.addLayout(folder_row)
-        cat_layout.addWidget(_muted(tr(
-            "Folder names applied inside the destination folder when "
-            "categorisation is enabled.",
-            "MainWindow",
-        )))
+        cat_layout.addWidget(
+            _muted(
+                tr(
+                    "Folder names applied inside the destination folder when categorisation is enabled.",
+                    "MainWindow",
+                )
+            )
+        )
         layout.addWidget(categorization)
 
         # Item 52: per-file-type subfolders.
@@ -472,15 +476,15 @@ class QueueMixin:
             # the result under OptionsPanel — a broken lookup whenever
             # the two contexts translate the same word differently.
             [
-                (tr("Open network options...", "SettingsNavigation"),
-                 lambda: self._open_advanced_options("Network")),
+                (tr("Open network options...", "SettingsNavigation"), lambda: self._open_advanced_options("Network")),
                 # Phase 5 items 1-2 + S3: bandwidth schedule and
                 # per-site speed limits. The dialog's own description
                 # notes that changes apply to the next download, not
                 # to one already running.
-                (tr("Bandwidth schedule and per-site limits...",
-                    "SettingsNavigation"),
-                 self._open_bandwidth_schedule_dialog),
+                (
+                    tr("Bandwidth schedule and per-site limits...", "SettingsNavigation"),
+                    self._open_bandwidth_schedule_dialog,
+                ),
             ],
         )
 
@@ -491,8 +495,10 @@ class QueueMixin:
             [
                 (tr("Manage cookie profiles...", "SettingsNavigation"), self._open_cookie_profiles_dialog),
                 # L13b: stable English ID, not tr() output.
-                (tr("Open authentication options...", "SettingsNavigation"),
-                 lambda: self._open_advanced_options("Authentication")),
+                (
+                    tr("Open authentication options...", "SettingsNavigation"),
+                    lambda: self._open_advanced_options("Authentication"),
+                ),
             ],
         )
 
@@ -532,37 +538,21 @@ class QueueMixin:
         self.settings_notify_on_complete_check = QCheckBox(
             tr("Notify when a download completes", "MainWindow"),
         )
-        self.settings_notify_on_complete_check.setChecked(
-            self.queue_widget.notify_on_complete_check.isChecked()
-        )
-        self.settings_notify_on_complete_check.toggled.connect(
-            self.queue_widget.notify_on_complete_check.setChecked
-        )
-        self.queue_widget.notify_on_complete_check.toggled.connect(
-            self.settings_notify_on_complete_check.setChecked
-        )
+        self.settings_notify_on_complete_check.setChecked(self.queue_widget.notify_on_complete_check.isChecked())
+        self.settings_notify_on_complete_check.toggled.connect(self.queue_widget.notify_on_complete_check.setChecked)
+        self.queue_widget.notify_on_complete_check.toggled.connect(self.settings_notify_on_complete_check.setChecked)
         content.addWidget(self.settings_notify_on_complete_check)
 
         self.settings_notify_all_done_check = QCheckBox(
             tr("Only notify once, when the whole queue finishes", "MainWindow"),
         )
-        self.settings_notify_all_done_check.setChecked(
-            self.queue_widget.notify_all_done_check.isChecked()
-        )
-        self.settings_notify_all_done_check.setEnabled(
-            self.queue_widget.notify_all_done_check.isEnabled()
-        )
-        self.settings_notify_all_done_check.toggled.connect(
-            self.queue_widget.notify_all_done_check.setChecked
-        )
-        self.queue_widget.notify_all_done_check.toggled.connect(
-            self.settings_notify_all_done_check.setChecked
-        )
+        self.settings_notify_all_done_check.setChecked(self.queue_widget.notify_all_done_check.isChecked())
+        self.settings_notify_all_done_check.setEnabled(self.queue_widget.notify_all_done_check.isEnabled())
+        self.settings_notify_all_done_check.toggled.connect(self.queue_widget.notify_all_done_check.setChecked)
+        self.queue_widget.notify_all_done_check.toggled.connect(self.settings_notify_all_done_check.setChecked)
         # Mirror the Queue page's enablement rule: the "only when all
         # done" checkbox is only meaningful when its parent is on.
-        self.queue_widget.notify_on_complete_check.toggled.connect(
-            self.settings_notify_all_done_check.setEnabled
-        )
+        self.queue_widget.notify_on_complete_check.toggled.connect(self.settings_notify_all_done_check.setEnabled)
         content.addWidget(self.settings_notify_all_done_check)
 
         layout.addWidget(box)
@@ -573,7 +563,9 @@ class QueueMixin:
         scroll, layout = self._settings_page(tr("Privacy", "SettingsNavigation"))
         box = QGroupBox(tr("Private downloads", "MainWindow"))
         content = QVBoxLayout(box)
-        self.private_mode_settings_check = QCheckBox(tr("Exclude new downloads from history and statistics", "MainWindow"))
+        self.private_mode_settings_check = QCheckBox(
+            tr("Exclude new downloads from history and statistics", "MainWindow")
+        )
         self.private_mode_settings_check.setChecked(self.private_mode_check.isChecked())
         self.private_mode_settings_check.toggled.connect(self.private_mode_check.setChecked)
         self.private_mode_check.toggled.connect(self.private_mode_settings_check.setChecked)

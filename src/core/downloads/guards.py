@@ -4,44 +4,48 @@
   name already taken in the target folder;
 * disk space: free space against a reserve and the size the download is expected to need.
 """
+
 from __future__ import annotations
 
 import functools
 import os
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-GB = 1024 ** 3
-MB = 1024 ** 2
+GB = 1024**3
+MB = 1024**2
 DEFAULT_RESERVE_MB = 500
 _TRACKING_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src"}
 
 
 def _is_tracking(key: str) -> bool:
     key = key.lower()
-    return key.startswith("utm_") or key in _TRACKING_KEYS      # exact names: "size" or "sid" are not tracking
+    return key.startswith("utm_") or key in _TRACKING_KEYS  # exact names: "size" or "sid" are not tracking
 
 
 @functools.lru_cache(maxsize=65536)
 def normalize_url(url: str) -> str:
-    """A form of the address that is the same for links that differ only in tracking noise."""
+    """A form of the address that is the same for links that differ only in tracking noise. Used for duplicate
+    detection; the saved "ignored links" list uses the older, gentler ``core.utils.normalize_url``."""
     url = (url or "").strip()
     if url.lower().startswith("magnet:"):
         v2 = ""
         for part in urlsplit(url).query.split("&"):
             low = part.lower()
-            if low.startswith("xt=urn:btih:"):                  # a hybrid magnet has both: the v1 hash is the key
+            if low.startswith("xt=urn:btih:"):  # a hybrid magnet has both: the v1 hash is the key
                 value = part[12:]
-                if len(value) == 32:                            # the base32 spelling of the same hash
+                if len(value) == 32:  # the base32 spelling of the same hash
                     try:
                         import base64
+
                         return "btih:" + base64.b32decode(value.upper()).hex()
                     except ValueError:
                         pass
                 return "btih:" + value.lower()
-            if low.startswith("xt=urn:btmh:") and not v2:       # a v2-only magnet: its multihash is the key
+            if low.startswith("xt=urn:btmh:") and not v2:  # a v2-only magnet: its multihash is the key
                 v2 = "btmh:" + part[12:].lower()
         return v2 or url.lower()
     try:
@@ -52,10 +56,11 @@ def normalize_url(url: str) -> str:
         host = (parts.hostname or "").lower().removeprefix("www.")
         default_port = {"http": 80, "https": 443, "ftp": 21}.get(parts.scheme.lower())
         port = f":{parts.port}" if parts.port and parts.port != default_port else ""
-    except ValueError:                                          # a port that is not a number or out of range
+    except ValueError:  # a port that is not a number or out of range
         return url.lower()
-    query = urlencode(sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
-                             if not _is_tracking(k)))                # order does not make a different link
+    query = urlencode(
+        sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _is_tracking(k))
+    )  # order does not make a different link
     path = parts.path.rstrip("/") or "/"
     return urlunsplit((parts.scheme.lower().replace("https", "http"), host + port, path, query, ""))
 
@@ -79,7 +84,7 @@ def free_bytes(folder) -> int | None:
 
 def reserve_bytes(megabytes) -> int:
     try:
-        return min(max(0, int(float(megabytes))), 100_000_000) * MB     # "inf" raises OverflowError, "nan" ValueError
+        return min(max(0, int(float(megabytes))), 100_000_000) * MB  # "inf" raises OverflowError, "nan" ValueError
     except (TypeError, ValueError, OverflowError):
         return DEFAULT_RESERVE_MB * MB
 
@@ -89,14 +94,14 @@ def human(n: float) -> str:
     for index, unit in enumerate(("B", "KB", "MB", "GB", "TB")):
         if unit == "B" and n < 1024:
             return f"{n:.0f} B"
-        if unit != "B" and (round(n, 1) < 1024 or unit == "TB"):      # 1023.97 KB is "1.0 MB", not "1024.0 KB"
+        if unit != "B" and (round(n, 1) < 1024 or unit == "TB"):  # 1023.97 KB is "1.0 MB", not "1024.0 KB"
             return f"{n:.1f} {unit}"
         n /= 1024
     return f"{n:.1f} TB"
 
 
 def space_problem(folder, needed: int | None, reserve: int) -> str:
-    """"" when the download fits (or the space is unknown), otherwise a readable reason."""
+    """ "" when the download fits (or the space is unknown), otherwise a readable reason."""
     free = free_bytes(folder)
     if free is None:
         return ""
@@ -108,7 +113,7 @@ def space_problem(folder, needed: int | None, reserve: int) -> str:
 
 
 # -- duplicates ------------------------------------------------------------------------------------------------
-def _queue_index(queue_items: dict[str, dict] | None, ignore_id: str = "") -> dict[str, str]:
+def _queue_index(queue_items: Mapping[str, Mapping[str, Any]] | None, ignore_id: str = "") -> dict[str, str]:
     """normalized address -> reason, for the queue items that count (a canceled or failed one does not)."""
     index: dict[str, str] = {}
     for item_id, item in (queue_items or {}).items():
@@ -126,14 +131,20 @@ def _history_reason(entries: Iterable[dict], key: str) -> str:
         if entry.get("status") != "Completed" or normalize_url(entry.get("url", "")) != key:
             continue
         path = entry.get("file_path")
-        if not path or os.path.exists(path):         # a deleted file may be fetched again
+        if not path or os.path.exists(path):  # a deleted file may be fetched again
             return "Already downloaded"
     return ""
 
 
-def find_duplicate(url: str, folder: str = "", filename: str = "", queue_items: dict[str, dict] | None = None,
-                   history: Iterable[dict] | None = None, ignore_id: str = "") -> str:
-    """"" for a new download, else why it looks like a repeat: 'In the queue', 'Already downloaded' or
+def find_duplicate(
+    url: str,
+    folder: str = "",
+    filename: str = "",
+    queue_items: Mapping[str, Mapping[str, Any]] | None = None,
+    history: Iterable[dict] | None = None,
+    ignore_id: str = "",
+) -> str:
+    """ "" for a new download, else why it looks like a repeat: 'In the queue', 'Already downloaded' or
     'A file with this name exists'."""
     key = normalize_url(url)
     if not key:

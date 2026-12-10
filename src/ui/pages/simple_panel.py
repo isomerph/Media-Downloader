@@ -22,21 +22,21 @@ from ui.toolkit.kit import ChipGroup, Segmented
 # simple_panel - Simple download screen widgets (Part 5).
 # ============================================================================
 
+
 def _tr(text: str) -> str:
     return tr(text, "MainWindow")
 
 
 def make_level_switch(level: str = fc.DEFAULT_UI_LEVEL) -> Segmented:
-    switch = Segmented([("simple", _tr("Simple")), ("advanced", _tr("Advanced"))],
-                       value=fc.normalize_ui_level(level))
+    switch = Segmented([("simple", _tr("Simple")), ("advanced", _tr("Advanced"))], value=fc.normalize_ui_level(level))
     switch.setAccessibleName(_tr("Interface level"))
     switch.setToolTip(_tr("Simple shows resolution and container only. Advanced shows everything."))
     return switch
 
 
 class SimpleFormatPicker(ui_kit.Card):
-    qualityChanged = Signal(str)     # "1080p" or "Best"
-    containerChanged = Signal(str)   # "Auto" / "MP4" / "MKV" / "WebM"
+    qualityChanged = Signal(str)  # "1080p" or "Best"
+    containerChanged = Signal(str)  # "Auto" / "MP4" / "MKV" / "WebM"
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(False, parent)
@@ -89,8 +89,7 @@ class SimpleFormatPicker(ui_kit.Card):
         self.empty_label.setText(text)
         self.empty_label.setVisible(True)
 
-    def set_state(self, formats: Sequence[dict] | None, quality: str = "Best",
-                  container: str = "Auto") -> None:
+    def set_state(self, formats: Sequence[dict] | None, quality: str = "Best", container: str = "Auto") -> None:
         self._formats = list(formats or [])
         heights = fc.available_heights(self._formats)
         if not heights:
@@ -107,8 +106,7 @@ class SimpleFormatPicker(ui_kit.Card):
             for h in heights:
                 caption = fc.height_caption(h)
                 size = self._size_caption(h)
-                self.chips.addChip(fc.height_label(h), fc.height_label(h),
-                                   " · ".join(x for x in (caption, size) if x))
+                self.chips.addChip(fc.height_label(h), fc.height_label(h), " · ".join(x for x in (caption, size) if x))
             self.chips.setValue(self._quality)
             self._container = container if container in fc.CONTAINERS else "Auto"
             self._refresh_containers()
@@ -162,7 +160,14 @@ class SimpleFormatPicker(ui_kit.Card):
         if self._busy:
             return
         self._container = str(value)
-        self.note.setText(next(
-            (c.note for c in fc.container_choices(self._formats, fc.parse_height(self._quality))
-             if c.value == self._container), ""))
+        self.note.setText(
+            next(
+                (
+                    c.note
+                    for c in fc.container_choices(self._formats, fc.parse_height(self._quality))
+                    if c.value == self._container
+                ),
+                "",
+            )
+        )
         self.containerChanged.emit(self._container)

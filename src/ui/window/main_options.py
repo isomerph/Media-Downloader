@@ -2,7 +2,6 @@
 
 Split out of main_window_parts.py so no single file holds the whole window."""
 
-
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -32,10 +31,14 @@ class OptionsMixin:
 
     def _build_base_options(self, folder: Path, outtmpl: str) -> dict:
         from core.downloads.services import build_base_options
+
         retry_policy = self.options_panel.retry_policy()
         self.queue_manager.set_retry_policy(retry_policy)
         opts, aria2c_warning = build_base_options(
-            self.options_panel, retry_policy, folder, outtmpl,
+            self.options_panel,
+            retry_policy,
+            folder,
+            outtmpl,
             aux_paths=self._aux_subfolder_paths(folder),
         )
         if aria2c_warning and not self._aria2c_missing_warned:
@@ -86,6 +89,7 @@ class OptionsMixin:
         ...
         """
         from core.base import site_profile_for_url
+
         profile = site_profile_for_url(url)
         if profile is None:
             yield
@@ -138,6 +142,7 @@ class OptionsMixin:
         if self._selected_url is None:
             return
         from urllib.parse import urlparse
+
         try:
             host = (urlparse(self._selected_url).hostname or "").lower()
         except (ValueError, AttributeError):
@@ -149,10 +154,10 @@ class OptionsMixin:
         profile_data = self.download_preset_combo.currentData() or ""
         if not (profile_data.startswith("custom:") or profile_data.startswith("builtin:")):
             QMessageBox.information(
-                self, tr("Set Site Default", "MainWindow"),
+                self,
+                tr("Set Site Default", "MainWindow"),
                 tr(
-                    "Select a saved or built-in profile in the Profile "
-                    "dropdown first, then click again.",
+                    "Select a saved or built-in profile in the Profile dropdown first, then click again.",
                     "MainWindow",
                 ),
             )
@@ -168,6 +173,7 @@ class OptionsMixin:
         else:
             profile_id = profile_data.split(":", 1)[1]
         from core.base import set_site_profile
+
         if set_site_profile(host, profile_id):
             self._toast(
                 tr("Profile saved as default for {host}.", "MainWindow").format(host=host),
@@ -175,16 +181,19 @@ class OptionsMixin:
             )
         else:
             QMessageBox.warning(
-                self, tr("Set Site Default", "MainWindow"),
+                self,
+                tr("Set Site Default", "MainWindow"),
                 tr("Could not save the site profile.", "MainWindow"),
             )
 
     def _open_site_rules_dialog(self) -> None:
         from ui.dialogs.logins import SiteRulesDialog
+
         SiteRulesDialog(parent=self).exec()
 
     def _open_site_profiles_dialog(self) -> None:
         from ui.dialogs.dialogs import SiteProfilesDialog
+
         SiteProfilesDialog(parent=self).exec()
 
     def _aux_subfolder_paths(self, folder: Path) -> dict:
@@ -195,36 +204,47 @@ class OptionsMixin:
         must affect downloads immediately, not just after a restart.
         """
         from core.downloads.services import aux_subfolder_paths
+
         checks = getattr(self, "_aux_subfolder_checks", {}) or {}
         enabled = {k: v.isChecked() for k, v in checks.items()}
         return aux_subfolder_paths(
-            folder, enabled_checks=enabled, settings=self.settings,
+            folder,
+            enabled_checks=enabled,
+            settings=self.settings,
         )
 
     def _history_video_ids(self) -> set:
         return {
-            str(entry["video_id"]) for entry in self.history_widget.history
+            str(entry["video_id"])
+            for entry in self.history_widget.history
             if entry.get("status") == "Completed" and entry.get("video_id")
         }
 
     def _history_urls(self) -> set:
         return {
-            normalize_url(entry["url"]) for entry in self.history_widget.history
+            normalize_url(entry["url"])
+            for entry in self.history_widget.history
             if entry.get("status") == "Completed" and entry.get("url")
         }
 
     def _history_duplicate(self, url: str, video_id: str | None) -> dict | None:
         normalized = normalize_url(url)
-        return next((
-            entry for entry in reversed(self.history_widget.history)
-            if entry.get("status") == "Completed" and (
-                (video_id and entry.get("video_id") == video_id)
-                or (normalized and normalize_url(entry.get("url", "")) == normalized)
-            )
-        ), None)
+        return next(
+            (
+                entry
+                for entry in reversed(self.history_widget.history)
+                if entry.get("status") == "Completed"
+                and (
+                    (video_id and entry.get("video_id") == video_id)
+                    or (normalized and normalize_url(entry.get("url", "")) == normalized)
+                )
+            ),
+            None,
+        )
 
-    def _duplicate_action(self, url: str, video_id: str | None, title: str,
-                          folder: Path, outtmpl: str, allow_overwrite: bool = True) -> str:
+    def _duplicate_action(
+        self, url: str, video_id: str | None, title: str, folder: Path, outtmpl: str, allow_overwrite: bool = True
+    ) -> str:
         # L22: if the user already chose "Skip all" or "Download all
         # anyway" earlier in this batch, honour it silently.
         if self._bulk_duplicate_choice is not None:
@@ -241,12 +261,15 @@ class OptionsMixin:
             when = str(history_entry.get("date") or "")[:10]
             try:
                 from datetime import datetime as _dt
+
                 when = _dt.strptime(when, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
             except ValueError:
                 pass
             reasons.append(
                 tr("You already downloaded this on {date}.", "MainWindow").format(date=when)
-                if when else tr("This video appears in completed download history.", "MainWindow"))
+                if when
+                else tr("This video appears in completed download history.", "MainWindow")
+            )
             self._show_notification(tr("Already downloaded", "MainWindow"), title, False)
         if queued:
             reasons.append(tr("This video is already in the queue.", "MainWindow"))
@@ -270,11 +293,10 @@ class OptionsMixin:
         # pop 100 identical dialogs.
         skip_all_btn = box.addButton(tr("Skip All", "MainWindow"), QMessageBox.RejectRole)
         anyway_all_btn = box.addButton(
-            tr("Download All Anyway", "MainWindow"), QMessageBox.AcceptRole,
+            tr("Download All Anyway", "MainWindow"),
+            QMessageBox.AcceptRole,
         )
-        overwrite_btn.setEnabled(bool(
-            allow_overwrite and (files or history_entry) and not queued and not reserved
-        ))
+        overwrite_btn.setEnabled(bool(allow_overwrite and (files or history_entry) and not queued and not reserved))
         box.setDefaultButton(skip_btn)
         box.exec()
         clicked = box.clickedButton()
@@ -302,6 +324,7 @@ class OptionsMixin:
         sees the same scrubbed shape the file has, and there's exactly
         one place to reason about what's in it."""
         from core.downloads.services import download_settings_snapshot
+
         fps, vcodec, acodec = tab.friendly_filters()
         return download_settings_snapshot(
             panel=self.options_panel.current_settings_dict(),
@@ -310,7 +333,9 @@ class OptionsMixin:
             quality=tab.quality_combo.currentText(),
             selector=tab.preset_format_selector,
             vbr=tab.video_bitrate_limit,
-            fps=fps, vcodec=vcodec, acodec=acodec,
+            fps=fps,
+            vcodec=vcodec,
+            acodec=acodec,
         )
 
     @staticmethod
@@ -319,13 +344,17 @@ class OptionsMixin:
         the media file and its picture sharing names with the earlier download in some cases, and yt-dlp reuses a
         picture that is already there, so the new file got the old video's cover. The id makes every name unique."""
         if duplicate_action == "anyway" and "%(id)s" not in outtmpl and outtmpl.endswith(".%(ext)s"):
-            return outtmpl[:-len(".%(ext)s")] + " [%(id)s].%(ext)s"
+            return outtmpl[: -len(".%(ext)s")] + " [%(id)s].%(ext)s"
         return outtmpl
 
-    def _build_download_options(self, tab: VideoTabWidget, folder: Path,
-                                title_override: str | None = None,
-                                duplicate_action: str = "download",
-                                outtmpl_override: str | None = None):
+    def _build_download_options(
+        self,
+        tab: VideoTabWidget,
+        folder: Path,
+        title_override: str | None = None,
+        duplicate_action: str = "download",
+        outtmpl_override: str | None = None,
+    ):
         title = title_override or (tab.check_result["info"].get("title", "") if tab.check_result else "")
         base_outtmpl = outtmpl_override or self.options_panel.current_outtmpl()
         if duplicate_action == "overwrite":
@@ -335,7 +364,9 @@ class OptionsMixin:
             outtmpl, reserved_title = self.queue_manager.reserve_unique_output_template(folder, base_outtmpl)
         else:
             outtmpl, reserved_title = self.queue_manager.reserve_unique_title(
-                folder, base_outtmpl, title,
+                folder,
+                base_outtmpl,
+                title,
                 self.options_panel.avoid_overwrite() or duplicate_action == "anyway",
             )
         outtmpl = self._distinct_by_video_id(outtmpl, duplicate_action)
@@ -351,11 +382,19 @@ class OptionsMixin:
         if media_type == "video" and self.options_panel.advanced_formats():
             video_format_info = tab.video_format_map.get(tab.quality_combo.currentText())
         fps, vcodec, acodec = tab.friendly_filters()
-        options.update(self.options_panel.build_media_options(
-            tab.quality_combo.currentText(), audio_formats, audio_format_id, video_format_info,
-            format_selector_override=tab.preset_format_selector,
-            fps=fps, vcodec=vcodec, acodec=acodec, max_vbr=tab.video_bitrate_limit,
-        ))
+        options.update(
+            self.options_panel.build_media_options(
+                tab.quality_combo.currentText(),
+                audio_formats,
+                audio_format_id,
+                video_format_info,
+                format_selector_override=tab.preset_format_selector,
+                fps=fps,
+                vcodec=vcodec,
+                acodec=acodec,
+                max_vbr=tab.video_bitrate_limit,
+            )
+        )
         # If the user chose "skip embed, keep current format" from the
         # compatibility prompt, strip the EmbedThumbnail postprocessor
         # here. writethumbnail stays on so the thumbnail still lands as
@@ -363,9 +402,7 @@ class OptionsMixin:
         if getattr(self, "_skip_embed_this_batch", False):
             pps = options.get("postprocessors")
             if isinstance(pps, list):
-                options["postprocessors"] = [
-                    pp for pp in pps if pp.get("key") != "EmbedThumbnail"
-                ]
+                options["postprocessors"] = [pp for pp in pps if pp.get("key") != "EmbedThumbnail"]
         return options, str(folder), reserved_title
 
     def _effective_base_folder(self, private: bool) -> Path:
@@ -375,18 +412,21 @@ class OptionsMixin:
         base = Path(self.folder_edit.text())
         if private:
             from core.utils import resolve_private_folder
+
             base = resolve_private_folder(base)
         package = getattr(self, "_active_package", None)
         if package:
             from core.downloads.packages import package_folder
-            base = package_folder(base, package["name"])     # the batch being added saves into its own folder
+
+            base = package_folder(base, package["name"])  # the batch being added saves into its own folder
         return base
 
-    def _resolve_standalone_folder(self, base_folder: Path, website: str,
-                                    category_folder: str = "") -> Path:
+    def _resolve_standalone_folder(self, base_folder: Path, website: str, category_folder: str = "") -> Path:
         from core.downloads.services import resolve_standalone_folder
+
         return resolve_standalone_folder(
-            base_folder, website,
+            base_folder,
+            website,
             folder_structure=self.options_panel.folder_structure(),
             media_type=self.options_panel.media_type(),
             subdirectory_extractor=self.options_panel.subdirectory_extractor(),
@@ -408,6 +448,7 @@ class OptionsMixin:
         a caller that enqueues programmatically, which doesn't exist).
         """
         from core.downloads.services import category_folder_for
+
         enabled = (
             self.categorize_enabled_check.isChecked()
             if hasattr(self, "categorize_enabled_check")
@@ -415,7 +456,8 @@ class OptionsMixin:
         )
         edits = (
             {k: v.text() for k, v in self._category_folder_edits.items()}
-            if hasattr(self, "_category_folder_edits") else {}
+            if hasattr(self, "_category_folder_edits")
+            else {}
         )
         return category_folder_for(
             info,
@@ -429,9 +471,14 @@ class OptionsMixin:
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            QMessageBox.critical(self, tr("Invalid folder", "MainWindow"), tr("Can't use that folder:\n{err}", "MainWindow").format(err=e))
+            QMessageBox.critical(
+                self,
+                tr("Invalid folder", "MainWindow"),
+                tr("Can't use that folder:\n{err}", "MainWindow").format(err=e),
+            )
             return
         from core.utils import open_folder
+
         open_folder(str(folder))
 
     # ------------------------------------------------------------------
@@ -446,9 +493,11 @@ class OptionsMixin:
         has no match (the global min/max_request_interval_ms already
         applied by _build_base_options is used in that case)."""
         from core.base import per_site_request_delay
+
         try:
             matched, delay_ms = per_site_request_delay(
-                url, self.settings.get("per_site_request_delay_ms", {}),
+                url,
+                self.settings.get("per_site_request_delay_ms", {}),
             )
         except Exception:  # noqa: BLE001
             return None, None
@@ -461,13 +510,16 @@ class OptionsMixin:
         then time-of-day schedule, then the manual limit."""
         # 1. Per-site override (Phase 5 item 2).
         from core.base import per_site_limit
+
         matched, limit = per_site_limit(
-            url, self.settings.get("per_site_speed_limits", {}),
+            url,
+            self.settings.get("per_site_speed_limits", {}),
         )
         if matched:
             return limit
         # 2. Time-of-day schedule (Phase 5 item 1).
         from core.base import current_schedule
+
         matched, limit = current_schedule(
             self.settings.get("bandwidth_schedules", []),
         )
@@ -481,16 +533,12 @@ class OptionsMixin:
             self.settings.get("bandwidth_schedules", []),
             self.settings.get("per_site_speed_limits", {}),
             parent=self,
-            per_site_request_delays=self.settings.get(
-                "per_site_request_delay_ms", {}
-            ),
+            per_site_request_delays=self.settings.get("per_site_request_delay_ms", {}),
         )
         if dlg.exec() == QDialog.Accepted:
             self.settings["bandwidth_schedules"] = dlg.result_schedules()
             self.settings["per_site_speed_limits"] = dlg.result_per_site_limits()
-            self.settings["per_site_request_delay_ms"] = (
-                dlg.result_per_site_request_delay()
-            )
+            self.settings["per_site_request_delay_ms"] = dlg.result_per_site_request_delay()
             self._toast(
                 tr("Bandwidth settings updated.", "MainWindow"),
                 "success",

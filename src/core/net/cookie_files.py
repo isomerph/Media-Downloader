@@ -18,13 +18,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGNORECASE)
 
 
-
-
-
-
-
-
-
 def resolve_private_folder(base_folder: Path) -> Path:
     """Private/incognito downloads go in a dedicated hidden subfolder of
     the normal download folder rather than mixing into it, so a quick
@@ -41,15 +34,14 @@ def resolve_private_folder(base_folder: Path) -> Path:
     return folder
 
 
-
 def _set_windows_hidden_attribute(path: Path) -> None:
     try:
         import ctypes
+
         FILE_ATTRIBUTE_HIDDEN = 0x02
         ctypes.windll.kernel32.SetFileAttributesW(str(path), FILE_ATTRIBUTE_HIDDEN)
     except Exception:  # noqa: BLE001 - best-effort only, never blocks a download
         pass
-
 
 
 def write_netscape_cookiefile(cookies: list, path: str) -> None:
@@ -92,8 +84,7 @@ def write_netscape_cookiefile(cookies: list, path: str) -> None:
         # cookies can't contain these characters per RFC 6265; anything
         # that does is malformed input, and skipping it is strictly
         # better than writing a corrupt file.
-        if any("\t" in f or "\n" in f or "\r" in f
-               for f in (domain, path_, name, value)):
+        if any("\t" in f or "\n" in f or "\r" in f for f in (domain, path_, name, value)):
             skipped += 1
             continue
 
@@ -103,15 +94,22 @@ def write_netscape_cookiefile(cookies: list, path: str) -> None:
         domain_line = f"#HttpOnly_{domain}" if http_only else domain
 
         include_subdomains = "TRUE" if domain.startswith(".") else "FALSE"
-        lines.append("\t".join([
-            domain_line, include_subdomains, path_, secure,
-            str(expiry), name, value,
-        ]))
+        lines.append(
+            "\t".join(
+                [
+                    domain_line,
+                    include_subdomains,
+                    path_,
+                    secure,
+                    str(expiry),
+                    name,
+                    value,
+                ]
+            )
+        )
 
     if skipped:
-        logging.getLogger("MediaDownloader").warning(
-            f"Skipped {skipped} malformed cookie(s) while writing {path}"
-        )
+        logging.getLogger("MediaDownloader").warning(f"Skipped {skipped} malformed cookie(s) while writing {path}")
     # Create the file with mode 0o600 atomically, rather than opening
     # it with the process umask (typically 0o644 → world-readable) and
     # chmod-ing afterwards. The file already contains live cookie
@@ -142,7 +140,6 @@ def write_netscape_cookiefile(cookies: list, path: str) -> None:
     _restrict_to_owner(path)
 
 
-
 def _restrict_to_owner(path: str) -> None:
     """Best-effort lock-down of a sensitive file (cookies, saved
     credentials) to owner-read/write only. No-op on failure - Windows'
@@ -153,7 +150,6 @@ def _restrict_to_owner(path: str) -> None:
         os.chmod(path, 0o600)
     except OSError:
         pass
-
 
 
 def read_netscape_cookiefile(path: str) -> list:
@@ -180,7 +176,7 @@ def read_netscape_cookiefile(path: str) -> list:
             http_only = False
             if line.startswith("#HttpOnly_"):
                 http_only = True
-                line = line[len("#HttpOnly_"):]
+                line = line[len("#HttpOnly_") :]
             elif line.startswith("#"):
                 continue
 
@@ -195,13 +191,18 @@ def read_netscape_cookiefile(path: str) -> list:
                     f"Skipping malformed cookie line {line_no} in {path}: bad expiry {expiry!r}"
                 )
                 continue
-            cookies.append({
-                "domain": domain, "path": path_, "secure": secure == "TRUE",
-                "expiry": expiry_int, "name": name, "value": value,
-                "http_only": http_only,
-            })
+            cookies.append(
+                {
+                    "domain": domain,
+                    "path": path_,
+                    "secure": secure == "TRUE",
+                    "expiry": expiry_int,
+                    "name": name,
+                    "value": value,
+                    "http_only": http_only,
+                }
+            )
     return cookies
-
 
 
 def cookie_profile_expiry_info(profile: dict) -> dict | None:
@@ -238,5 +239,6 @@ def cookie_profile_expiry_info(profile: dict) -> dict | None:
         return None
 
     import time as _time
+
     earliest = min(expiries)
     return {"expired": earliest <= _time.time(), "earliest_expiry": earliest}

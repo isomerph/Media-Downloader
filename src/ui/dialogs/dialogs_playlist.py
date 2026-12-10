@@ -63,6 +63,7 @@ class _SortableTableItem(QTableWidgetItem):
                 return str(self._sort_key) < str(other._sort_key)
         return super().__lt__(other)
 
+
 class FormatExplorerDialog(QDialog):
     """Full-detail table of every format yt-dlp reported for a video -
     ID/type/resolution/fps/codec/bitrate/size/HDR/container - with
@@ -81,9 +82,18 @@ class FormatExplorerDialog(QDialog):
     # and add Channels + Sample rate so a user picking a specific
     # stream can see the audio details without opening LinkInfoDialog.
     _COLUMNS = [
-        "ID", "Type", "Resolution", "FPS",
-        "Video", "Audio", "Bitrate", "Size",
-        "Channels", "Sample rate", "HDR", "Container",
+        "ID",
+        "Type",
+        "Resolution",
+        "FPS",
+        "Video",
+        "Audio",
+        "Bitrate",
+        "Size",
+        "Channels",
+        "Sample rate",
+        "HDR",
+        "Container",
     ]
 
     def __init__(self, formats: list, parent: QWidget | None = None):
@@ -94,28 +104,41 @@ class FormatExplorerDialog(QDialog):
         self._chosen_selector: str | None = None
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Every format this video reports, straight from yt-dlp. Picking a "
-            "video-only row automatically pairs it with the best available audio.",
-            "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Every format this video reports, straight from yt-dlp. Picking a "
+                    "video-only row automatically pairs it with the best available audio.",
+                    "Dialogs",
+                )
+            )
+        )
 
         filter_row = QHBoxLayout()
         self.type_filter = self._make_filter_combo(
             tr("Type", "Dialogs"),
-            [tr("Any", "Dialogs"), tr("Video+Audio", "Dialogs"), tr("Video only", "Dialogs"), tr("Audio only", "Dialogs")],
+            [
+                tr("Any", "Dialogs"),
+                tr("Video+Audio", "Dialogs"),
+                tr("Video only", "Dialogs"),
+                tr("Audio only", "Dialogs"),
+            ],
             filter_row,
         )
         self.res_filter = self._make_filter_combo(
             tr("Resolution", "Dialogs"),
-            [tr("Any", "Dialogs")] + sorted({r["resolution"] for r in self._all_rows if r["resolution"] != "—"},
-                                             key=_number_sort_key, reverse=True),
+            [tr("Any", "Dialogs")]
+            + sorted(
+                {r["resolution"] for r in self._all_rows if r["resolution"] != "—"}, key=_number_sort_key, reverse=True
+            ),
             filter_row,
         )
         self.fps_filter = self._make_filter_combo(
             tr("FPS", "Dialogs"),
-            [tr("Any", "Dialogs")] + sorted({r["fps_label"] for r in self._all_rows if r["fps_label"] != "—"},
-                                             key=_number_sort_key, reverse=True),
+            [tr("Any", "Dialogs")]
+            + sorted(
+                {r["fps_label"] for r in self._all_rows if r["fps_label"] != "—"}, key=_number_sort_key, reverse=True
+            ),
             filter_row,
         )
         self.vcodec_filter = self._make_filter_combo(
@@ -129,7 +152,9 @@ class FormatExplorerDialog(QDialog):
             filter_row,
         )
         self.hdr_filter = self._make_filter_combo(
-            tr("HDR", "Dialogs"), [tr("Any", "Dialogs"), tr("HDR only", "Dialogs"), tr("SDR only", "Dialogs")], filter_row,
+            tr("HDR", "Dialogs"),
+            [tr("Any", "Dialogs"), tr("HDR only", "Dialogs"), tr("SDR only", "Dialogs")],
+            filter_row,
         )
         self.container_filter = self._make_filter_combo(
             tr("Container", "Dialogs"),
@@ -140,14 +165,22 @@ class FormatExplorerDialog(QDialog):
         layout.addLayout(filter_row)
 
         self.table = QTableWidget(0, len(self._COLUMNS))
-        self.table.setHorizontalHeaderLabels([
-            tr("ID", "Dialogs"), tr("Type", "Dialogs"),
-            tr("Resolution", "Dialogs"), tr("FPS", "Dialogs"),
-            tr("Video", "Dialogs"), tr("Audio", "Dialogs"),
-            tr("Bitrate", "Dialogs"), tr("Size", "Dialogs"),
-            tr("Channels", "Dialogs"), tr("Sample rate", "Dialogs"),
-            tr("HDR", "Dialogs"), tr("Container", "Dialogs"),
-        ])
+        self.table.setHorizontalHeaderLabels(
+            [
+                tr("ID", "Dialogs"),
+                tr("Type", "Dialogs"),
+                tr("Resolution", "Dialogs"),
+                tr("FPS", "Dialogs"),
+                tr("Video", "Dialogs"),
+                tr("Audio", "Dialogs"),
+                tr("Bitrate", "Dialogs"),
+                tr("Size", "Dialogs"),
+                tr("Channels", "Dialogs"),
+                tr("Sample rate", "Dialogs"),
+                tr("HDR", "Dialogs"),
+                tr("Container", "Dialogs"),
+            ]
+        )
         # Item 7: sortable columns. _SortableTableItem (defined below)
         # compares on a numeric sort key so "1080p" sorts above "720p"
         # numerically, not lexically.
@@ -202,8 +235,11 @@ class FormatExplorerDialog(QDialog):
             text = combo.currentText()
             return None if text == any_label else text
 
-        type_map = {tr("Video+Audio", "Dialogs"): "video_audio", tr("Video only", "Dialogs"): "video",
-                    tr("Audio only", "Dialogs"): "audio"}
+        type_map = {
+            tr("Video+Audio", "Dialogs"): "video_audio",
+            tr("Video only", "Dialogs"): "video",
+            tr("Audio only", "Dialogs"): "audio",
+        }
         wanted_type = type_map.get(self.type_filter.currentText())
         wanted_res = selected(self.res_filter)
         wanted_fps = selected(self.fps_filter)
@@ -245,21 +281,18 @@ class FormatExplorerDialog(QDialog):
             channels = row.get("channels")
             sample_rate = row.get("sample_rate")
             cells = [
-                (row["format_id"],          row["format_id"]),
+                (row["format_id"], row["format_id"]),
                 (self._type_display(row["type"]), row["type"]),
-                (row["resolution"],         row.get("height") or 0),
-                (row["fps_label"],          row.get("fps") or 0),
-                (row["vcodec"],             row["vcodec"]),
-                (row["acodec"],             row["acodec"]),
-                (row["bitrate"],            row.get("bitrate_kbps", 0)),
-                (row["size"],               row.get("size_bytes", 0)),
-                (str(channels) if channels else "—",
-                 channels or 0),
-                (f"{int(sample_rate)} Hz" if sample_rate else "—",
-                 sample_rate or 0),
-                (tr("Yes", "Dialogs") if row["hdr"] else "",
-                 int(bool(row["hdr"]))),
-                (row["container"],          row["container"]),
+                (row["resolution"], row.get("height") or 0),
+                (row["fps_label"], row.get("fps") or 0),
+                (row["vcodec"], row["vcodec"]),
+                (row["acodec"], row["acodec"]),
+                (row["bitrate"], row.get("bitrate_kbps", 0)),
+                (row["size"], row.get("size_bytes", 0)),
+                (str(channels) if channels else "—", channels or 0),
+                (f"{int(sample_rate)} Hz" if sample_rate else "—", sample_rate or 0),
+                (tr("Yes", "Dialogs") if row["hdr"] else "", int(bool(row["hdr"]))),
+                (row["container"], row["container"]),
             ]
             for c, (display, sort_key) in enumerate(cells):
                 item = _SortableTableItem(display, sort_key)
@@ -268,15 +301,21 @@ class FormatExplorerDialog(QDialog):
         # Re-enable sorting now that the rows are populated. The table
         # will sort by the current sort indicator.
         self.table.setSortingEnabled(True)
-        self.count_label.setText(tr("{shown} of {total} formats", "Dialogs").format(
-            shown=len(rows), total=len(self._all_rows),
-        ))
+        self.count_label.setText(
+            tr("{shown} of {total} formats", "Dialogs").format(
+                shown=len(rows),
+                total=len(self._all_rows),
+            )
+        )
         self._update_use_button_state()
 
     @staticmethod
     def _type_display(row_type: str) -> str:
-        return {"video_audio": tr("Video+Audio", "Dialogs"), "video": tr("Video", "Dialogs"),
-                "audio": tr("Audio", "Dialogs")}[row_type]
+        return {
+            "video_audio": tr("Video+Audio", "Dialogs"),
+            "video": tr("Video", "Dialogs"),
+            "audio": tr("Audio", "Dialogs"),
+        }[row_type]
 
     def _update_use_button_state(self) -> None:
         self.use_btn.setEnabled(bool(self.table.selectedItems()))
@@ -332,10 +371,17 @@ def _playlist_entry_key(entry: dict, index: int) -> str:
 class PlaylistDownloadDialog(QDialog):
     """Choose the selected video, a custom subset, a range, or the full playlist."""
 
-    def __init__(self, title: str, total_entries: int, selected_title: str = "",
-                 entries: list | None = None, parent: QWidget | None = None,
-                 is_channel: bool = False, url: str = "",
-                 cookie_opts: dict | None = None):
+    def __init__(
+        self,
+        title: str,
+        total_entries: int,
+        selected_title: str = "",
+        entries: list | None = None,
+        parent: QWidget | None = None,
+        is_channel: bool = False,
+        url: str = "",
+        cookie_opts: dict | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(tr("Playlist download", "Dialogs"))
         self.resize(760, 760)
@@ -346,11 +392,14 @@ class PlaylistDownloadDialog(QDialog):
         self.playlist_title = title or tr("Playlist", "Dialogs")
 
         layout = QVBoxLayout(self)
-        heading = QLabel(tr("{title} ({count} videos)", "Dialogs").format(
-            title=title or tr("Playlist", "Dialogs"), count=total_entries,
-        ))
+        heading = QLabel(
+            tr("{title} ({count} videos)", "Dialogs").format(
+                title=title or tr("Playlist", "Dialogs"),
+                count=total_entries,
+            )
+        )
         heading.setProperty("role", "title")
-        heading.setTextFormat(Qt.PlainText)      # the title comes from the web
+        heading.setTextFormat(Qt.PlainText)  # the title comes from the web
         heading.setWordWrap(True)
         layout.addWidget(heading)
 
@@ -368,12 +417,14 @@ class PlaylistDownloadDialog(QDialog):
         self._initial_selected_title = selected_title
 
         if is_channel:
-            channel_hint = QLabel(tr(
-                "This is a channel. Use the tabs below to load the "
-                "Videos, Shorts, or Live listings, then pick which "
-                "items to download.",
-                "Dialogs",
-            ))
+            channel_hint = QLabel(
+                tr(
+                    "This is a channel. Use the tabs below to load the "
+                    "Videos, Shorts, or Live listings, then pick which "
+                    "items to download.",
+                    "Dialogs",
+                )
+            )
             channel_hint.setWordWrap(True)
             channel_hint.setProperty("role", "muted")
             layout.addWidget(channel_hint)
@@ -395,9 +446,7 @@ class PlaylistDownloadDialog(QDialog):
                     btn.setChecked(True)
                 self._tab_group.addButton(btn)
                 self._tab_buttons[tab_id] = btn
-                btn.clicked.connect(
-                    lambda _c=False, t=tab_id: self._switch_channel_tab(t)
-                )
+                btn.clicked.connect(lambda _c=False, t=tab_id: self._switch_channel_tab(t))
                 tab_row.addWidget(btn)
             tab_row.addStretch(1)
             layout.addLayout(tab_row)
@@ -465,10 +514,12 @@ class PlaylistDownloadDialog(QDialog):
         self.select_matching_button.clicked.connect(self._select_matching_entries)
         filter_layout.addWidget(self.select_matching_button)
         self.select_failed_button = QPushButton(tr("Select failed/unavailable only", "Dialogs"))
-        self.select_failed_button.setToolTip(tr(
-            "Select entries the extractor marks as failed, unavailable, or containing an error.",
-            "Dialogs",
-        ))
+        self.select_failed_button.setToolTip(
+            tr(
+                "Select entries the extractor marks as failed, unavailable, or containing an error.",
+                "Dialogs",
+            )
+        )
         self.select_failed_button.clicked.connect(self._select_failed_entries)
         filter_layout.addWidget(self.select_failed_button)
         selected_layout.addWidget(filter_group)
@@ -510,14 +561,15 @@ class PlaylistDownloadDialog(QDialog):
         naming_row = QHBoxLayout()
         naming_row.addWidget(QLabel(tr("Playlist filename template:", "Dialogs")))
         self.naming_template_edit = QLineEdit()
-        self.naming_template_edit.setPlaceholderText(
-            tr("Use default download naming", "Dialogs")
+        self.naming_template_edit.setPlaceholderText(tr("Use default download naming", "Dialogs"))
+        self.naming_template_edit.setToolTip(
+            tr(
+                "Optional yt-dlp filename template for this playlist, e.g. "
+                "%(playlist_index)03d - %(title)s.%(ext)s. Keep it to a filename; "
+                "folder separators are not allowed.",
+                "Dialogs",
+            )
         )
-        self.naming_template_edit.setToolTip(tr(
-            "Optional yt-dlp filename template for this playlist, e.g. "
-            "%(playlist_index)03d - %(title)s.%(ext)s. Keep it to a filename; "
-            "folder separators are not allowed.", "Dialogs",
-        ))
         naming_row.addWidget(self.naming_template_edit, 1)
         layout.addLayout(naming_row)
 
@@ -526,15 +578,19 @@ class PlaylistDownloadDialog(QDialog):
         # the filename template - useful for channels where new videos
         # appear at the end of the list.
         reverse_row = QHBoxLayout()
-        self.reverse_order_check = QCheckBox(tr(
-            "Reverse order (download the last entry first)",
-            "Dialogs",
-        ))
-        self.reverse_order_check.setToolTip(tr(
-            "Useful for channels where the newest videos appear last. "
-            "Filenames still use each entry's original playlist index.",
-            "Dialogs",
-        ))
+        self.reverse_order_check = QCheckBox(
+            tr(
+                "Reverse order (download the last entry first)",
+                "Dialogs",
+            )
+        )
+        self.reverse_order_check.setToolTip(
+            tr(
+                "Useful for channels where the newest videos appear last. "
+                "Filenames still use each entry's original playlist index.",
+                "Dialogs",
+            )
+        )
         reverse_row.addWidget(self.reverse_order_check)
         reverse_row.addStretch(1)
         layout.addLayout(reverse_row)
@@ -569,15 +625,14 @@ class PlaylistDownloadDialog(QDialog):
             text = entry.get("title") or entry.get("id") or f"Item {index}"
             date_text = _playlist_entry_date(entry) or tr("Date unknown", "Dialogs")
             duration = _playlist_entry_duration(entry)
-            duration_text = _playlist_duration_text(duration) if duration is not None else tr("Duration unknown", "Dialogs")
+            duration_text = (
+                _playlist_duration_text(duration) if duration is not None else tr("Duration unknown", "Dialogs")
+            )
             item = QListWidgetItem(f"{index}. {text}")
             item.setData(Qt.UserRole, entry)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Checked if index == 1 else Qt.Unchecked)
-            item.setToolTip(
-                f"{tr('Date', 'Dialogs')}: {date_text}\n"
-                f"{tr('Duration', 'Dialogs')}: {duration_text}"
-            )
+            item.setToolTip(f"{tr('Date', 'Dialogs')}: {date_text}\n{tr('Duration', 'Dialogs')}: {duration_text}")
             self.selected_list.addItem(item)
         self._update_selected_count()
 
@@ -586,12 +641,14 @@ class PlaylistDownloadDialog(QDialog):
         for index in range(self.selected_list.count()):
             item = self.selected_list.item(index)
             entry = item.data(Qt.UserRole) or {}
-            haystack = " ".join([
-                str(index + 1),
-                str(entry.get("title") or ""),
-                str(entry.get("id") or ""),
-                _playlist_entry_date(entry),
-            ]).casefold()
+            haystack = " ".join(
+                [
+                    str(index + 1),
+                    str(entry.get("title") or ""),
+                    str(entry.get("id") or ""),
+                    _playlist_entry_date(entry),
+                ]
+            ).casefold()
             item.setHidden(bool(needle) and needle not in haystack)
 
     def _set_selected_enabled(self, enabled: bool) -> None:
@@ -603,7 +660,8 @@ class PlaylistDownloadDialog(QDialog):
 
     def _update_selected_count(self) -> None:
         count = sum(
-            1 for index in range(self.selected_list.count())
+            1
+            for index in range(self.selected_list.count())
             if self.selected_list.item(index).checkState() == Qt.Checked
         )
         self.selected_count_label.setText(tr("{count} selected", "Dialogs").format(count=count))
@@ -624,24 +682,17 @@ class PlaylistDownloadDialog(QDialog):
 
     def _refresh_playlist_stats(self) -> None:
         durations = [
-            duration for duration in
-            (_playlist_entry_duration(entry) for entry in self._entries)
+            duration
+            for duration in (_playlist_entry_duration(entry) for entry in self._entries)
             if duration is not None
         ]
-        dates = [
-            date for date in (_playlist_entry_date(entry) for entry in self._entries)
-            if date
-        ]
+        dates = [date for date in (_playlist_entry_date(entry) for entry in self._entries) if date]
         total_seconds = sum(durations)
         selected_count = sum(
-            self.selected_list.item(index).checkState() == Qt.Checked
-            for index in range(self.selected_list.count())
+            self.selected_list.item(index).checkState() == Qt.Checked for index in range(self.selected_list.count())
         )
         failed_count = sum(_playlist_entry_failed(entry) for entry in self._entries)
-        date_range = (
-            f"{min(dates)} – {max(dates)}" if dates
-            else tr("dates unavailable", "Dialogs")
-        )
+        date_range = f"{min(dates)} – {max(dates)}" if dates else tr("dates unavailable", "Dialogs")
         duration_summary = (
             _playlist_duration_text(total_seconds)
             if len(durations) == len(self._entries) and durations
@@ -653,8 +704,11 @@ class PlaylistDownloadDialog(QDialog):
                 "{failed} flagged unavailable · {selected} selected",
                 "Dialogs",
             ).format(
-                count=len(self._entries), duration=duration_summary, dates=date_range,
-                failed=failed_count, selected=selected_count,
+                count=len(self._entries),
+                duration=duration_summary,
+                dates=date_range,
+                failed=failed_count,
+                selected=selected_count,
             )
         )
 
@@ -672,9 +726,7 @@ class PlaylistDownloadDialog(QDialog):
                 try:
                     datetime.strptime(value, "%Y%m%d")
                 except ValueError as error:
-                    raise ValueError(
-                        tr("Dates must use YYYYMMDD format.", "Dialogs")
-                    ) from error
+                    raise ValueError(tr("Dates must use YYYYMMDD format.", "Dialogs")) from error
         for value in (duration_min, duration_max):
             if value:
                 try:
@@ -691,8 +743,9 @@ class PlaylistDownloadDialog(QDialog):
                     raise ValueError(tr("Playlist indexes must be whole numbers.", "Dialogs")) from error
                 if number < 1 or number > len(self._entries):
                     raise ValueError(
-                        tr("Playlist indexes must be between 1 and {count}.", "Dialogs")
-                        .format(count=len(self._entries))
+                        tr("Playlist indexes must be between 1 and {count}.", "Dialogs").format(
+                            count=len(self._entries)
+                        )
                     )
         if date_from and date_to and date_from > date_to:
             raise ValueError(tr("The start date must not be after the end date.", "Dialogs"))
@@ -706,11 +759,13 @@ class PlaylistDownloadDialog(QDialog):
             index = zero_index + 1
             date = _playlist_entry_date(entry)
             duration = _playlist_entry_duration(entry)
-            title = " ".join((
-                str(entry.get("title") or ""),
-                str(entry.get("id") or ""),
-                str(index),
-            )).casefold()
+            title = " ".join(
+                (
+                    str(entry.get("title") or ""),
+                    str(entry.get("id") or ""),
+                    str(index),
+                )
+            ).casefold()
             if date_from and (not date or date < date_from):
                 continue
             if date_to and (not date or date > date_to):
@@ -741,20 +796,13 @@ class PlaylistDownloadDialog(QDialog):
         self._update_selected_count()
 
     def _select_failed_entries(self) -> None:
-        failed = [
-            index for index, entry in enumerate(self._entries)
-            if _playlist_entry_failed(entry)
-        ]
+        failed = [index for index, entry in enumerate(self._entries) if _playlist_entry_failed(entry)]
         self.selected_radio.setChecked(True)
         for index in range(self.selected_list.count()):
-            self.selected_list.item(index).setCheckState(
-                Qt.Checked if index in failed else Qt.Unchecked
-            )
+            self.selected_list.item(index).setCheckState(Qt.Checked if index in failed else Qt.Unchecked)
         self._update_selected_count()
         if not failed:
-            self.selected_count_label.setText(
-                tr("No failed or unavailable entries were identified.", "Dialogs")
-            )
+            self.selected_count_label.setText(tr("No failed or unavailable entries were identified.", "Dialogs"))
 
     # ------------------------------------------------------------------
     # Item 4: channel tab switching
@@ -792,7 +840,8 @@ class PlaylistDownloadDialog(QDialog):
             self._set_tab_loading(False)
             if not result.get("valid"):
                 QMessageBox.warning(
-                    self, tr("Channel tab load failed", "Dialogs"),
+                    self,
+                    tr("Channel tab load failed", "Dialogs"),
                     result.get("error") or tr("Unknown error", "Dialogs"),
                 )
                 # Revert the button/state.
@@ -806,15 +855,20 @@ class PlaylistDownloadDialog(QDialog):
         def on_error(message):
             self._set_tab_loading(False)
             QMessageBox.warning(
-                self, tr("Channel tab load failed", "Dialogs"), message,
+                self,
+                tr("Channel tab load failed", "Dialogs"),
+                message,
             )
             self._tab_buttons[self._current_tab].setChecked(False)
             self._tab_buttons[self._previous_tab].setChecked(True)
             self._current_tab = self._previous_tab
 
         run_in_background(
-            _check_link, tab_url, self._cookie_opts,
-            on_done=_guarded(self, on_done), on_error=_guarded(self, on_error),
+            _check_link,
+            tab_url,
+            self._cookie_opts,
+            on_done=_guarded(self, on_done),
+            on_error=_guarded(self, on_error),
         )
 
     def _set_tab_loading(self, loading: bool) -> None:
@@ -833,8 +887,7 @@ class PlaylistDownloadDialog(QDialog):
             or (
                 self.selected_radio.isChecked()
                 and any(
-                    self.selected_list.item(i).checkState() == Qt.Checked
-                    for i in range(self.selected_list.count())
+                    self.selected_list.item(i).checkState() == Qt.Checked for i in range(self.selected_list.count())
                 )
             )
         )
@@ -870,8 +923,7 @@ class PlaylistDownloadDialog(QDialog):
         # entry isn't in the current tab, and fall back to "all" so
         # Continue remains usable.
         if self._initial_selected_title and not any(
-            (e.get("title") or e.get("id") or "") == self._initial_selected_title
-            for e in self._entries
+            (e.get("title") or e.get("id") or "") == self._initial_selected_title for e in self._entries
         ):
             self.video_radio.setEnabled(False)
             if self.video_radio.isChecked():
@@ -883,7 +935,8 @@ class PlaylistDownloadDialog(QDialog):
     def _configuration_data(self) -> dict:
         selection_mode = next(
             (
-                mode for mode, radio in (
+                mode
+                for mode, radio in (
                     ("video", self.video_radio),
                     ("selected", self.selected_radio),
                     ("range", self.range_radio),
@@ -901,7 +954,8 @@ class PlaylistDownloadDialog(QDialog):
             "range_end": self.end_spin.value(),
             "selected_entries": [
                 _playlist_entry_key(
-                    self.selected_list.item(index).data(Qt.UserRole), index + 1,
+                    self.selected_list.item(index).data(Qt.UserRole),
+                    index + 1,
                 )
                 for index in range(self.selected_list.count())
                 if self.selected_list.item(index).checkState() == Qt.Checked
@@ -919,7 +973,9 @@ class PlaylistDownloadDialog(QDialog):
 
     def _save_configuration(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, tr("Save playlist configuration", "Dialogs"), "",
+            self,
+            tr("Save playlist configuration", "Dialogs"),
+            "",
             tr("Playlist configuration (*.json)", "Dialogs"),
         )
         if not path:
@@ -929,12 +985,16 @@ class PlaylistDownloadDialog(QDialog):
                 json.dump(self._configuration_data(), config_file, indent=2, ensure_ascii=False)
         except OSError as error:
             QMessageBox.critical(
-                self, tr("Save playlist configuration", "Dialogs"), str(error),
+                self,
+                tr("Save playlist configuration", "Dialogs"),
+                str(error),
             )
 
     def _load_configuration(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("Load playlist configuration", "Dialogs"), "",
+            self,
+            tr("Load playlist configuration", "Dialogs"),
+            "",
             tr("Playlist configuration (*.json)", "Dialogs"),
         )
         if not path:
@@ -949,13 +1009,15 @@ class PlaylistDownloadDialog(QDialog):
                 raise ValueError(tr("Playlist configuration contains an invalid playlist title.", "Dialogs"))
             if saved_title and saved_title != self.playlist_title:
                 reply = QMessageBox.question(
-                    self, tr("Different playlist", "Dialogs"),
+                    self,
+                    tr("Different playlist", "Dialogs"),
                     tr(
                         "This configuration was saved for '{saved}', but the current playlist is "
                         "'{current}'. Apply its filters and filename template anyway?",
                         "Dialogs",
                     ).format(saved=saved_title, current=self.playlist_title),
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
                 )
                 if reply != QMessageBox.Yes:
                     return
@@ -965,9 +1027,12 @@ class PlaylistDownloadDialog(QDialog):
             range_start = config.get("range_start", 1)
             range_end = config.get("range_end", self.total_entries)
             if (
-                not isinstance(range_start, int) or isinstance(range_start, bool)
-                or not isinstance(range_end, int) or isinstance(range_end, bool)
-                or range_start < 1 or range_end < range_start
+                not isinstance(range_start, int)
+                or isinstance(range_start, bool)
+                or not isinstance(range_end, int)
+                or isinstance(range_end, bool)
+                or range_start < 1
+                or range_end < range_start
                 or range_end > max(1, self.total_entries)
             ):
                 raise ValueError(tr("Playlist configuration contains an invalid index range.", "Dialogs"))
@@ -1011,7 +1076,9 @@ class PlaylistDownloadDialog(QDialog):
             self._update_selected_count()
         except (OSError, json.JSONDecodeError, ValueError) as error:
             QMessageBox.critical(
-                self, tr("Load playlist configuration", "Dialogs"), str(error),
+                self,
+                tr("Load playlist configuration", "Dialogs"),
+                str(error),
             )
 
     def _accept_choice(self) -> None:
@@ -1031,15 +1098,18 @@ class PlaylistDownloadDialog(QDialog):
             # _apply_new_entries, which disables video_radio and
             # switches to "all" when the selected title isn't in the
             # new tab's entries.
-            if self._initial_selected_title and self._entries and not any(
-                (e.get("title") or e.get("id") or "") == self._initial_selected_title
-                for e in self._entries
+            if (
+                self._initial_selected_title
+                and self._entries
+                and not any(
+                    (e.get("title") or e.get("id") or "") == self._initial_selected_title for e in self._entries
+                )
             ):
                 QMessageBox.warning(
-                    self, tr("Selected video not available", "Dialogs"),
+                    self,
+                    tr("Selected video not available", "Dialogs"),
                     tr(
-                        "The selected video isn't in the current tab. "
-                        "Pick a different mode or switch tabs to find it.",
+                        "The selected video isn't in the current tab. Pick a different mode or switch tabs to find it.",
                         "Dialogs",
                     ),
                 )
@@ -1061,9 +1131,13 @@ class PlaylistDownloadDialog(QDialog):
             if end < start:
                 self.end_spin.setValue(start)
                 QMessageBox.information(
-                    self, tr("Check the range", "Dialogs"),
-                    tr("The last item must not come before the first. The end was set to the start; "
-                       "adjust it if needed and press Continue again.", "Dialogs"),
+                    self,
+                    tr("Check the range", "Dialogs"),
+                    tr(
+                        "The last item must not come before the first. The end was set to the start; "
+                        "adjust it if needed and press Continue again.",
+                        "Dialogs",
+                    ),
                 )
                 return
             self._choice = {"mode": "range", "start": start, "end": end}
@@ -1072,13 +1146,15 @@ class PlaylistDownloadDialog(QDialog):
         naming_template = self.naming_template_edit.text().strip()
         if naming_template:
             if (
-                "/" in naming_template or "\\" in naming_template
+                "/" in naming_template
+                or "\\" in naming_template
                 or ".." in naming_template
                 or Path(naming_template).is_absolute()
                 or (len(naming_template) >= 2 and naming_template[1] == ":")
             ):
                 QMessageBox.warning(
-                    self, tr("Invalid filename template", "Dialogs"),
+                    self,
+                    tr("Invalid filename template", "Dialogs"),
                     tr("The playlist template must be a filename and cannot contain folder paths or '..'.", "Dialogs"),
                 )
                 return
@@ -1114,11 +1190,15 @@ class SearchSitesDialog(QDialog):
         self.resize(480, 220)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(_muted(tr(
-            "Search YouTube for videos and pick which results to queue. "
-            "The results appear as a playlist when you click Download.",
-            "Dialogs",
-        )))
+        layout.addWidget(
+            _muted(
+                tr(
+                    "Search YouTube for videos and pick which results to queue. "
+                    "The results appear as a playlist when you click Download.",
+                    "Dialogs",
+                )
+            )
+        )
 
         query_row = QHBoxLayout()
         query_row.addWidget(QLabel(tr("Search:", "Dialogs")))
@@ -1149,9 +1229,7 @@ class SearchSitesDialog(QDialog):
         self.ok_btn.clicked.connect(self._accept)
         buttons.addWidget(self.ok_btn)
         layout.addLayout(buttons)
-        self.query_edit.textChanged.connect(
-            lambda text: self.ok_btn.setEnabled(bool(text.strip()))
-        )
+        self.query_edit.textChanged.connect(lambda text: self.ok_btn.setEnabled(bool(text.strip())))
         self.query_edit.returnPressed.connect(self._accept)
         self.finished.connect(self.deleteLater)
 

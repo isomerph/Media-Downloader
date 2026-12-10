@@ -93,9 +93,11 @@ class _MediaFileDialog(QDialog):
 
     def _current(self, request_id: int, handler):
         """Wrap `handler` so it only runs if `request_id` is still the latest."""
+
         def call(value):
             if _alive(self) and request_id == self._request_id:
                 handler(value)
+
         return call
 
     def _browse_input(self) -> None:
@@ -116,19 +118,22 @@ class _MediaFileDialog(QDialog):
         visible way to recover except typing a valid path."""
         path = self.path_edit.text().strip()
         if not path or not Path(path).is_file():
-            QMessageBox.warning(self, tr("Media file required", "MediaTools"), tr("Choose an existing media file.", "MediaTools"))
+            QMessageBox.warning(
+                self, tr("Media file required", "MediaTools"), tr("Choose an existing media file.", "MediaTools")
+            )
             return False
         self.run_button.setEnabled(False)
         self.output.setPlainText(tr("Reading media streams...", "MediaTools"))
         self._request_id += 1
         run_in_background(
-            probe_media_file, path,
+            probe_media_file,
+            path,
             on_done=self._current(self._request_id, self._show_result),
             on_error=self._current(self._request_id, self._show_error),
             pool=heavy_pool,
         )
         return True
-    
+
     def _show_result(self, data: dict) -> None:
         self.run_button.setEnabled(True)
         self.output.setPlainText(self._format_result(data))
@@ -139,7 +144,6 @@ class _MediaFileDialog(QDialog):
 
     def _format_result(self, data: dict) -> str:
         raise NotImplementedError
-
 
 
 class MediaInspectorDialog(_MediaFileDialog):
@@ -214,9 +218,7 @@ class MediaInspectorDialog(_MediaFileDialog):
         self._clear_inspector_tabs()
         error_view = QTextEdit()
         error_view.setReadOnly(True)
-        error_view.setPlainText(
-            tr("Inspection failed:\n{error}", "MediaTools").format(error=message)
-        )
+        error_view.setPlainText(tr("Inspection failed:\n{error}", "MediaTools").format(error=message))
         self.tabs.addTab(error_view, tr("Technical Summary", "MediaTools"))
 
     def _copy_technical_information(self) -> None:
@@ -230,7 +232,9 @@ class MediaInspectorDialog(_MediaFileDialog):
         source = Path(self.path_edit.text().strip())
         default_path = str(source.with_suffix(".media-report.txt"))
         destination, _ = QFileDialog.getSaveFileName(
-            self, tr("Export media report", "MediaTools"), default_path,
+            self,
+            tr("Export media report", "MediaTools"),
+            default_path,
             tr("Text files (*.txt);;All files (*)", "MediaTools"),
         )
         if not destination:
@@ -241,13 +245,13 @@ class MediaInspectorDialog(_MediaFileDialog):
             QMessageBox.critical(self, tr("Export media report", "MediaTools"), str(error))
             return
         QMessageBox.information(
-            self, tr("Export media report", "MediaTools"),
+            self,
+            tr("Export media report", "MediaTools"),
             tr("Media report exported to:\n{path}", "MediaTools").format(path=destination),
         )
 
     def _format_result(self, data: dict) -> str:
         return summarize_probe(data)
-
 
 
 class FFprobeDialog(_MediaFileDialog):
@@ -291,7 +295,9 @@ class FFprobeDialog(_MediaFileDialog):
         source = Path(self.path_edit.text().strip())
         default_path = str(source.with_suffix(".ffprobe.json"))
         destination, _ = QFileDialog.getSaveFileName(
-            self, tr("Export FFprobe JSON", "MediaTools"), default_path,
+            self,
+            tr("Export FFprobe JSON", "MediaTools"),
+            default_path,
             tr("JSON files (*.json)", "MediaTools"),
         )
         if not destination:
@@ -300,17 +306,19 @@ class FFprobeDialog(_MediaFileDialog):
             export_probe_json(self.probe_data, destination)
         except OSError as error:
             QMessageBox.critical(
-                self, tr("Export FFprobe JSON", "MediaTools"), str(error),
+                self,
+                tr("Export FFprobe JSON", "MediaTools"),
+                str(error),
             )
             return
         self.output.setPlainText(
             tr("FFprobe JSON exported to:\n{path}", "MediaTools").format(path=destination)
-            + "\n\n" + self._format_result(self.probe_data)
+            + "\n\n"
+            + self._format_result(self.probe_data)
         )
 
     def _format_result(self, data: dict) -> str:
         return json.dumps(data, indent=2, ensure_ascii=False)
-
 
 
 class DuplicateFilesDialog(QDialog):
@@ -358,7 +366,9 @@ class DuplicateFilesDialog(QDialog):
     def _scan(self) -> None:
         folder = self.folder_edit.text().strip()
         if not folder or not Path(folder).is_dir():
-            QMessageBox.warning(self, tr("Folder required", "MediaTools"), tr("Choose an existing folder to scan.", "MediaTools"))
+            QMessageBox.warning(
+                self, tr("Folder required", "MediaTools"), tr("Choose an existing folder to scan.", "MediaTools")
+            )
             return
         self.scan_button.setEnabled(False)
         self.output.setPlainText(tr("Scanning filenames and file contents...", "MediaTools"))
@@ -375,10 +385,13 @@ class DuplicateFilesDialog(QDialog):
         self._scan_abort = threading.Event()
         self.finished.connect(self._scan_abort.set)
         run_in_background(
-            find_duplicate_files, folder, self.recursive_check.isChecked(),
+            find_duplicate_files,
+            folder,
+            self.recursive_check.isChecked(),
             abort_event=self._scan_abort,
             on_done=only_latest(self._show_results),
-            on_error=only_latest(self._scan_failed), pool=heavy_pool,
+            on_error=only_latest(self._scan_failed),
+            pool=heavy_pool,
         )
 
     def _show_results(self, result: dict) -> None:
@@ -399,10 +412,7 @@ class DuplicateFilesDialog(QDialog):
             # makes clear this is a starting point, not an action.
             suggestion = _suggest_keeper(group)
             if suggestion:
-                lines.append(
-                    tr("  Suggested keeper: {path}", "MediaTools").format(
-                        path=suggestion)
-                )
+                lines.append(tr("  Suggested keeper: {path}", "MediaTools").format(path=suggestion))
             lines.append("")
         if result["unreadable"]:
             lines.append(tr("Could not read {count} file(s):", "MediaTools").format(count=len(result["unreadable"])))
@@ -416,7 +426,6 @@ class DuplicateFilesDialog(QDialog):
         self.output.setPlainText(tr("Duplicate scan failed: {error}", "MediaTools").format(error=message))
 
 
-
 class MetadataEditorDialog(QDialog):
     """Metadata tag editor.
 
@@ -428,10 +437,7 @@ class MetadataEditorDialog(QDialog):
 
     @classmethod
     def _fields(cls) -> tuple:
-        return tuple(
-            (field, tr(label, "MediaTools"), tag)
-            for field, tag, label in METADATA_FIELDS
-        )
+        return tuple((field, tr(label, "MediaTools"), tag) for field, tag, label in METADATA_FIELDS)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -483,9 +489,7 @@ class MetadataEditorDialog(QDialog):
         metadata_scroll.setMinimumHeight(210)
         layout.addWidget(metadata_scroll, 1)
 
-        self.preserve_metadata_check = QCheckBox(
-            tr("Preserve metadata not listed above", "MediaTools")
-        )
+        self.preserve_metadata_check = QCheckBox(tr("Preserve metadata not listed above", "MediaTools"))
         self.preserve_metadata_check.setChecked(True)
         self.preserve_metadata_check.toggled.connect(self._refresh_metadata_preview)
         layout.addWidget(self.preserve_metadata_check)
@@ -508,10 +512,12 @@ class MetadataEditorDialog(QDialog):
         edit_actions.addStretch(1)
         layout.addLayout(edit_actions)
 
-        self.template_hint = QLabel(tr(
-            "Templates may use {stem}, {filename}, and {index}. Save/load templates to reuse tag sets.",
-            "MediaTools",
-        ))
+        self.template_hint = QLabel(
+            tr(
+                "Templates may use {stem}, {filename}, and {index}. Save/load templates to reuse tag sets.",
+                "MediaTools",
+            )
+        )
         self.template_hint.setWordWrap(True)
         self.template_hint.setProperty("role", "muted")
         layout.addWidget(self.template_hint)
@@ -564,7 +570,8 @@ class MetadataEditorDialog(QDialog):
         self._source_tags = {}
         self.metadata_preview.setPlainText(tr("Reading source metadata...", "MediaTools"))
         run_in_background(
-            probe_media_file, path,
+            probe_media_file,
+            path,
             on_done=lambda data, source=path: self._source_metadata_loaded(source, data),
             on_error=lambda message, source=path: self._source_metadata_failed(source, message),
             pool=heavy_pool,
@@ -588,10 +595,7 @@ class MetadataEditorDialog(QDialog):
 
     def _refresh_metadata_preview(self, *_args) -> None:
         preserved = dict(self._source_tags) if self.preserve_metadata_check.isChecked() else {}
-        values = {
-            field: edit.text().strip()
-            for field, edit in self.metadata_edits.items()
-        }
+        values = {field: edit.text().strip() for field, edit in self.metadata_edits.items()}
         merged = {**preserved, **{key: value for key, value in values.items() if value}}
         # L13c: iterate _fields() (which translates label at call time)
         # rather than METADATA_FIELDS directly. The raw tuple holds
@@ -614,13 +618,12 @@ class MetadataEditorDialog(QDialog):
         for edit in self.metadata_edits.values():
             edit.clear()
         self.preserve_metadata_check.setChecked(False)
-        self.status_label.setText(
-            tr("Existing metadata will be removed from the output copy.", "MediaTools")
-        )
+        self.status_label.setText(tr("Existing metadata will be removed from the output copy.", "MediaTools"))
 
     def _copy_metadata_from_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("Copy metadata from file", "MediaTools"),
+            self,
+            tr("Copy metadata from file", "MediaTools"),
             self.source_edit.text().strip(),
         )
         if not path:
@@ -643,17 +646,13 @@ class MetadataEditorDialog(QDialog):
                 if not value or edit.text() != typed_at_start.get(field, ""):
                     continue
                 edit.setText(value)
-            self.status_label.setText(
-                tr("Metadata copied into the editor fields.", "MediaTools")
-            )
+            self.status_label.setText(tr("Metadata copied into the editor fields.", "MediaTools"))
 
         def failed(message: str) -> None:
             if not alive["ok"]:
                 return
             self.copy_metadata_button.setEnabled(True)
-            self.status_label.setText(
-                tr("Could not copy metadata: {error}", "MediaTools").format(error=message)
-            )
+            self.status_label.setText(tr("Could not copy metadata: {error}", "MediaTools").format(error=message))
 
         run_in_background(probe_media_file, path, on_done=loaded, on_error=failed, pool=heavy_pool)
 
@@ -664,21 +663,26 @@ class MetadataEditorDialog(QDialog):
             self.source_edit.setText(self._batch_sources[0])
             self.output_edit.setText(str(Path(self._batch_sources[0]).parent))
             self.source_count_label.setText(
-                tr("{count} source file(s) selected; output copies go to the folder above.", "MediaTools")
-                .format(count=len(self._batch_sources))
+                tr("{count} source file(s) selected; output copies go to the folder above.", "MediaTools").format(
+                    count=len(self._batch_sources)
+                )
             )
             self._load_source_metadata(self._batch_sources[0])
 
     def _browse_output(self) -> None:
         if self._batch_sources:
-            path = QFileDialog.getExistingDirectory(self, tr("Select output folder", "MediaTools"), self.output_edit.text())
+            path = QFileDialog.getExistingDirectory(
+                self, tr("Select output folder", "MediaTools"), self.output_edit.text()
+            )
         else:
             path, _ = QFileDialog.getSaveFileName(self, tr("Save metadata copy", "MediaTools"), self.output_edit.text())
         if path:
             self.output_edit.setText(path)
 
     def _save_template(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, tr("Save metadata template", "MediaTools"), "", tr("JSON files (*.json)", "MediaTools"))
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Save metadata template", "MediaTools"), "", tr("JSON files (*.json)", "MediaTools")
+        )
         if not path:
             return
         data = {key: edit.text() for key, edit in self.metadata_edits.items()}
@@ -689,7 +693,9 @@ class MetadataEditorDialog(QDialog):
             QMessageBox.critical(self, tr("Save template", "MediaTools"), str(error))
 
     def _load_template(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, tr("Load metadata template", "MediaTools"), "", tr("JSON files (*.json)", "MediaTools"))
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("Load metadata template", "MediaTools"), "", tr("JSON files (*.json)", "MediaTools")
+        )
         if not path:
             return
         try:
@@ -720,49 +726,68 @@ class MetadataEditorDialog(QDialog):
         destination = self.output_edit.text().strip()
         batch = bool(self._batch_sources)
         if not sources or not destination:
-            QMessageBox.warning(self, tr("Choose input and output", "MediaTools"), tr("Choose an existing source and a new output file or folder.", "MediaTools"))
+            QMessageBox.warning(
+                self,
+                tr("Choose input and output", "MediaTools"),
+                tr("Choose an existing source and a new output file or folder.", "MediaTools"),
+            )
             return
         if batch:
             if not Path(destination).is_dir():
-                QMessageBox.warning(self, tr("Choose output folder", "MediaTools"), tr("Choose an existing output folder for batch editing.", "MediaTools"))
+                QMessageBox.warning(
+                    self,
+                    tr("Choose output folder", "MediaTools"),
+                    tr("Choose an existing output folder for batch editing.", "MediaTools"),
+                )
                 return
             replace_existing = self.replace_batch_check.isChecked()
             if replace_existing:
                 reply = QMessageBox.question(
-                    self, tr("Replace output files", "MediaTools"),
+                    self,
+                    tr("Replace output files", "MediaTools"),
                     tr("Replace existing metadata copies in the selected output folder?", "MediaTools"),
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
                 )
                 if reply != QMessageBox.Yes:
                     return
         else:
             source = sources[0]
             if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(destination)):
-                QMessageBox.warning(self, tr("Preserve the original", "MediaTools"), tr("Choose a different output file to preserve the original.", "MediaTools"))
+                QMessageBox.warning(
+                    self,
+                    tr("Preserve the original", "MediaTools"),
+                    tr("Choose a different output file to preserve the original.", "MediaTools"),
+                )
                 return
             replace_existing = False
             if Path(destination).exists():
                 reply = QMessageBox.question(
-                    self, tr("Replace output file", "MediaTools"),
+                    self,
+                    tr("Replace output file", "MediaTools"),
                     tr("The output file already exists. Replace it?", "MediaTools"),
-                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
                 )
                 if reply != QMessageBox.Yes:
                     return
                 replace_existing = True
-        metadata = {
-            tag_name: self.metadata_edits[field].text()
-            for field, _label, tag_name in self._fields()
-        }
+        metadata = {tag_name: self.metadata_edits[field].text() for field, _label, tag_name in self._fields()}
         preserve_metadata = self.preserve_metadata_check.isChecked()
         if preserve_metadata and not any(value.strip() for value in metadata.values()):
-            QMessageBox.information(self, tr("No metadata changes", "MediaTools"), tr("Enter at least one metadata value.", "MediaTools"))
+            QMessageBox.information(
+                self, tr("No metadata changes", "MediaTools"), tr("Enter at least one metadata value.", "MediaTools")
+            )
             return
         self.status_label.setText(tr("Writing metadata copy/copies...", "MediaTools"))
         self.save_button.setEnabled(False)
         if batch:
             run_in_background(
-                write_metadata_copies, sources, destination, metadata, replace_existing,
+                write_metadata_copies,
+                sources,
+                destination,
+                metadata,
+                replace_existing,
                 preserve_metadata,
                 on_done=self._save_batch_complete,
                 on_error=self._save_failed,
@@ -780,7 +805,11 @@ class MetadataEditorDialog(QDialog):
             # place as misleading "defensive" code.
             values = render_metadata_template(metadata, sources[0])
             run_in_background(
-                write_metadata_copy, sources[0], destination, values, replace_existing,
+                write_metadata_copy,
+                sources[0],
+                destination,
+                values,
+                replace_existing,
                 preserve_metadata,
                 on_done=self._save_complete,
                 on_error=self._save_failed,
@@ -797,10 +826,11 @@ class MetadataEditorDialog(QDialog):
         if not _alive(self):
             return
         self.save_button.setEnabled(True)
-        counts = {status: sum(item["status"] == status for item in results) for status in ("written", "skipped", "failed")}
+        counts = {
+            status: sum(item["status"] == status for item in results) for status in ("written", "skipped", "failed")
+        }
         lines = [
-            tr("Batch complete: {written} written, {skipped} skipped, {failed} failed.", "MediaTools")
-            .format(**counts)
+            tr("Batch complete: {written} written, {skipped} skipped, {failed} failed.", "MediaTools").format(**counts)
         ]
         lines.extend(
             f"{item['status'].title()}: {item['source']} -> {item['path']}"

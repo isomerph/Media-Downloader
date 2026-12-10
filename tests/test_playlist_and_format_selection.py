@@ -15,7 +15,7 @@ for _p in (_HERE.parent / "src", _HERE):
 
 import _testkit
 
-_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+_testkit.install_quiet_qt_handler()  # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 import json
 import shutil
@@ -41,24 +41,29 @@ app = None
 def setUpModule():
     global app
     app = QApplication.instance() or QApplication([])
-    app.setStyleSheet(theme.build_stylesheet('light'))
-    ui_kit.set_theme('light')
+    app.setStyleSheet(theme.build_stylesheet("light"))
+    ui_kit.set_theme("light")
     motion.reset_cache()
 
 
 def make_entries(n=6):
     out = []
     for i in range(n):
-        out.append({
-            "id": f"v{i}", "title": f"Video {i}", "duration": 60 * (i + 1),
-            "upload_date": f"2024030{i + 1}",
-            "thumbnail": f"https://img.example/{i}.jpg",
-        })
+        out.append(
+            {
+                "id": f"v{i}",
+                "title": f"Video {i}",
+                "duration": 60 * (i + 1),
+                "upload_date": f"2024030{i + 1}",
+                "thumbnail": f"https://img.example/{i}.jpg",
+            }
+        )
     return out
 
 
 def _png() -> bytes:
     from PySide6.QtCore import QBuffer, QByteArray
+
     image = QImage(16, 9, QImage.Format_RGB32)
     image.fill(QColor("#336699"))
     data = QByteArray()
@@ -71,9 +76,9 @@ def _png() -> bytes:
 class PickerBase(unittest.TestCase):
     def make(self, n=6, selected="Video 1", **kw):
         from ui.pages.panels import PlaylistPicker, ThumbnailCache
+
         cache = ThumbnailCache("", None, runner=self._run, fetch=lambda url, proxy="": _png())
-        picker = PlaylistPicker("My list", n, selected, make_entries(n), None,
-                                thumbnail_cache=cache, **kw)
+        picker = PlaylistPicker("My list", n, selected, make_entries(n), None, thumbnail_cache=cache, **kw)
         self.addCleanup(picker.deleteLater)
         return picker
 
@@ -83,20 +88,33 @@ class PickerBase(unittest.TestCase):
 
 
 def fmt(height, vcodec, acodec="none", size=None, ext="mp4"):
-    return {"format_id": f"{vcodec}-{height}", "height": height, "vcodec": vcodec,
-            "acodec": acodec, "filesize": size, "ext": ext}
+    return {
+        "format_id": f"{vcodec}-{height}",
+        "height": height,
+        "vcodec": vcodec,
+        "acodec": acodec,
+        "filesize": size,
+        "ext": ext,
+    }
 
 
 YT = [
-    fmt(2160, "vp09.0", size=900), fmt(1080, "avc1.64", size=300), fmt(1080, "vp09.0", size=250, ext="webm"),
-    fmt(720, "avc1.64", size=150), fmt(720, "vp09.0", size=120, ext="webm"), fmt(360, "avc1.4d", size=60),
+    fmt(2160, "vp09.0", size=900),
+    fmt(1080, "avc1.64", size=300),
+    fmt(1080, "vp09.0", size=250, ext="webm"),
+    fmt(720, "avc1.64", size=150),
+    fmt(720, "vp09.0", size=120, ext="webm"),
+    fmt(360, "avc1.4d", size=60),
     {"format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2", "filesize": 40, "ext": "m4a"},
     {"format_id": "251", "vcodec": "none", "acodec": "opus", "filesize": 35, "ext": "webm"},
 ]
 
 
-VP9_ONLY = [fmt(1080, "vp09.0", size=200, ext="webm"), fmt(720, "vp09.0", size=100, ext="webm"),
-            {"format_id": "251", "vcodec": "none", "acodec": "opus", "ext": "webm"}]
+VP9_ONLY = [
+    fmt(1080, "vp09.0", size=200, ext="webm"),
+    fmt(720, "vp09.0", size=100, ext="webm"),
+    {"format_id": "251", "vcodec": "none", "acodec": "opus", "ext": "webm"},
+]
 
 
 COMBINED = [fmt(480, "avc1", "mp4a.40.2", size=50), fmt(240, "avc1", "mp4a.40.2", size=20)]
@@ -130,8 +148,7 @@ class PlaylistSelectionRuleTests(unittest.TestCase):
     def test_build_choice_shapes(self):
         self.assertEqual(ps.build_choice("video", total=5), {"mode": "video"})
         c = ps.build_choice("all", total=5, reverse_order=True, naming_template="x")
-        self.assertEqual(c, {"mode": "all", "start": 1, "end": 5,
-                             "naming_template": "x", "reverse_order": True})
+        self.assertEqual(c, {"mode": "all", "start": 1, "end": 5, "naming_template": "x", "reverse_order": True})
         c = ps.build_choice("range", total=5, start=2, end=4)
         self.assertEqual((c["start"], c["end"], c["reverse_order"]), (2, 4, False))
         c = ps.build_choice("selected", total=5, selected_entries=[{"id": "a"}])
@@ -144,13 +161,25 @@ class PlaylistSelectionRuleTests(unittest.TestCase):
             ps.build_choice("all", total=5, naming_template="../x")
 
     def test_config_roundtrip(self):
-        cfg = ps.build_config(playlist_title="P", mode="selected", range_start=1, range_end=5,
-                              selected_keys=["id:a"], texts={"title_filter": "q"}, reverse_order=True)
+        cfg = ps.build_config(
+            playlist_title="P",
+            mode="selected",
+            range_start=1,
+            range_end=5,
+            selected_keys=["id:a"],
+            texts={"title_filter": "q"},
+            reverse_order=True,
+        )
         parsed = ps.parse_config(cfg, 5)
         self.assertEqual(parsed["selected_keys"], {"id:a"})
         self.assertEqual(parsed["texts"]["title_filter"], "q")
-        for bad in ({}, {**cfg, "schema_version": 2}, {**cfg, "selection_mode": "zzz"},
-                    {**cfg, "range_end": 99}, {**cfg, "selected_entries": [1]}):
+        for bad in (
+            {},
+            {**cfg, "schema_version": 2},
+            {**cfg, "selection_mode": "zzz"},
+            {**cfg, "range_end": 99},
+            {**cfg, "selected_entries": [1]},
+        ):
             with self.assertRaises(ValueError):
                 ps.parse_config(bad, 5)
 
@@ -264,29 +293,43 @@ class PlaylistPickerTests(PickerBase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text("{not json", encoding="utf-8")
-            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("PySide6.QtWidgets.QMessageBox.critical") as crit:
+            with (
+                patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")),
+                patch("PySide6.QtWidgets.QMessageBox.critical") as crit,
+            ):
                 p._load_configuration()
                 crit.assert_called_once()
 
     def test_load_other_playlist_asks_first(self):
         p = self.make()
-        cfg = ps.build_config(playlist_title="Other", mode="all", range_start=1, range_end=6,
-                              selected_keys=[], texts={}, reverse_order=False)
+        cfg = ps.build_config(
+            playlist_title="Other",
+            mode="all",
+            range_start=1,
+            range_end=6,
+            selected_keys=[],
+            texts={},
+            reverse_order=False,
+        )
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text(json.dumps(cfg), encoding="utf-8")
-            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.No):
+            with (
+                patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")),
+                patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.No),
+            ):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "video")
-            with patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")), \
-                 patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes):
+            with (
+                patch("PySide6.QtWidgets.QFileDialog.getOpenFileName", return_value=(str(f), "")),
+                patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes),
+            ):
                 p._load_configuration()
             self.assertEqual(p.scope.value(), "all")
 
     def test_thumbnails_load_and_cache_is_bounded(self):
         from ui.pages.panels import ThumbnailCache
+
         p = self.make()
         url = "https://img.example/0.jpg"
         p.cache.request(url)
@@ -305,6 +348,7 @@ class PlaylistPickerTests(PickerBase):
         entries = make_entries(4)
         entries[2] = {"id": "v2", "title": "[Private video]", "availability": "private"}
         from ui.pages.panels import PlaylistPicker
+
         p = PlaylistPicker("L", 4, "", entries, None)
         self.addCleanup(p.deleteLater)
         p.failed_button.click()
@@ -312,6 +356,7 @@ class PlaylistPickerTests(PickerBase):
 
     def test_large_list_is_fast(self):
         from ui.pages.panels import PlaylistPicker
+
         entries = [{"id": f"i{i}", "title": f"T{i}", "duration": 10} for i in range(5000)]
         t = time.time()
         p = PlaylistPicker("Big", 5000, "", entries, None)
@@ -325,9 +370,13 @@ class ChannelTabTests(PickerBase):
     def test_switch_success_replaces_entries(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         new = make_entries(3)
-        with patch("ui.pages.playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
-                   on_done({"valid": True, "entries": new})), \
-             patch("core.utils.build_channel_tab_url", return_value="u"):
+        with (
+            patch(
+                "ui.pages.playlist_page._run_background",
+                side_effect=lambda fn, *a, on_done=None, on_error=None: on_done({"valid": True, "entries": new}),
+            ),
+            patch("core.utils.build_channel_tab_url", return_value="u"),
+        ):
             p.channel_tabs.setValue("shorts")
         self.assertEqual(len(p.model.entries), 3)
         self.assertEqual(p.total_entries, 3)
@@ -335,10 +384,14 @@ class ChannelTabTests(PickerBase):
 
     def test_switch_failure_reverts(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
-        with patch("ui.pages.playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
-                   on_done({"valid": False, "error": "nope"})), \
-             patch("core.utils.build_channel_tab_url", return_value="u"), \
-             patch("PySide6.QtWidgets.QMessageBox.warning") as warn:
+        with (
+            patch(
+                "ui.pages.playlist_page._run_background",
+                side_effect=lambda fn, *a, on_done=None, on_error=None: on_done({"valid": False, "error": "nope"}),
+            ),
+            patch("core.utils.build_channel_tab_url", return_value="u"),
+            patch("PySide6.QtWidgets.QMessageBox.warning") as warn,
+        ):
             p.channel_tabs.setValue("streams")
         warn.assert_called_once()
         self.assertEqual(p.channel_tabs.value(), "videos")
@@ -348,9 +401,13 @@ class ChannelTabTests(PickerBase):
     def test_video_mode_falls_back_when_not_in_new_tab(self):
         p = self.make(is_channel=True, url="https://youtube.com/@x")
         other = [{"id": "z", "title": "Zed"}]
-        with patch("ui.pages.playlist_page._run_background", side_effect=lambda fn, *a, on_done=None, on_error=None:
-                   on_done({"valid": True, "entries": other})), \
-             patch("core.utils.build_channel_tab_url", return_value="u"):
+        with (
+            patch(
+                "ui.pages.playlist_page._run_background",
+                side_effect=lambda fn, *a, on_done=None, on_error=None: on_done({"valid": True, "entries": other}),
+            ),
+            patch("core.utils.build_channel_tab_url", return_value="u"),
+        ):
             p.channel_tabs.setValue("shorts")
         self.assertEqual(p.scope.value(), "all")
 
@@ -358,9 +415,16 @@ class ChannelTabTests(PickerBase):
 class PlaylistRunnerTests(unittest.TestCase):
     def test_default_runner_uses_package_bridge_and_survives_missing_scheduler(self):
         from ui.pages import panels as playlist_page
+
         errors = []
-        with patch.dict(sys.modules, {"ui.system.tools": __import__("types").SimpleNamespace(
-                run_in_background=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no scheduler")))}):
+        with patch.dict(
+            sys.modules,
+            {
+                "ui.system.tools": __import__("types").SimpleNamespace(
+                    run_in_background=lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no scheduler"))
+                )
+            },
+        ):
             playlist_page._run_background(lambda: 1, on_done=lambda r: None, on_error=errors.append)
         self.assertEqual(errors, ["no scheduler"])
 
@@ -370,8 +434,17 @@ class FormatChoiceRuleTests(unittest.TestCase):
         self.assertEqual(fc.available_heights(YT), [2160, 1080, 720, 360])
         self.assertEqual(fc.available_heights([]), [])
         self.assertEqual(fc.available_heights(None), [])
-        self.assertEqual(fc.available_heights([{"vcodec": "none", "height": 720}, {"height": None, "vcodec": "avc1"},
-                                               {"height": "bad", "vcodec": "avc1"}, "junk"]), [])
+        self.assertEqual(
+            fc.available_heights(
+                [
+                    {"vcodec": "none", "height": 720},
+                    {"height": None, "vcodec": "avc1"},
+                    {"height": "bad", "vcodec": "avc1"},
+                    "junk",
+                ]
+            ),
+            [],
+        )
 
     def test_labels_and_parse(self):
         self.assertEqual(fc.height_label(1080), "1080p")
@@ -385,6 +458,7 @@ class FormatChoiceRuleTests(unittest.TestCase):
     def test_containers(self):
         def state(formats, h):
             return {c.value: c.available for c in fc.container_choices(formats, h)}
+
         s = state(YT, 1080)
         self.assertTrue(s["Auto"] and s["MKV"] and s["MP4"] and s["WebM"])
         s = state(VP9_ONLY, None)
@@ -420,7 +494,7 @@ class FormatChoiceRuleTests(unittest.TestCase):
         self.assertIsNone(fc.estimate_size([fmt(720, "avc1")], 720))
         self.assertEqual(fc.size_text(None), "")
         self.assertEqual(fc.size_text(2048), "2 KB")
-        self.assertEqual(fc.size_text(5 * 1024 ** 2), "5.0 MB")
+        self.assertEqual(fc.size_text(5 * 1024**2), "5.0 MB")
 
     def test_ui_level(self):
         self.assertEqual(fc.normalize_ui_level("Advanced"), "advanced")
@@ -431,6 +505,7 @@ class FormatChoiceRuleTests(unittest.TestCase):
 class FormatPickerTests(unittest.TestCase):
     def make(self, formats=YT, quality="Best", container="Auto"):
         from ui.pages.panels import SimpleFormatPicker
+
         p = SimpleFormatPicker()
         self.addCleanup(p.deleteLater)
         p.set_state(formats, quality, container)
@@ -447,9 +522,9 @@ class FormatPickerTests(unittest.TestCase):
 
     def test_restores_quality_and_snaps_missing(self):
         self.assertEqual(self.make(quality="720p").chips.value(), "720p")
-        p = self.make(quality="1440p")           # not offered: nearest lower
+        p = self.make(quality="1440p")  # not offered: nearest lower
         self.assertEqual(p.quality(), "1080p")
-        p = self.make(quality="144p")            # below everything: lowest
+        p = self.make(quality="144p")  # below everything: lowest
         self.assertEqual(p.quality(), "360p")
 
     def test_click_emits_once_and_state_sync_is_silent(self):
@@ -470,21 +545,26 @@ class FormatPickerTests(unittest.TestCase):
         self.assertEqual(p.container(), "WebM")
 
     def test_quality_change_resets_incompatible_container(self):
-        formats = [fmt(2160, "vp09.0", ext="webm"), fmt(720, "avc1", ext="mp4"),
-                   {"vcodec": "none", "acodec": "mp4a.40.2"}, {"vcodec": "none", "acodec": "opus"}]
+        formats = [
+            fmt(2160, "vp09.0", ext="webm"),
+            fmt(720, "avc1", ext="mp4"),
+            {"vcodec": "none", "acodec": "mp4a.40.2"},
+            {"vcodec": "none", "acodec": "opus"},
+        ]
         p = self.make(formats, "720p", "MP4")
         self.assertEqual(p.container(), "MP4")
-        p.chips.setValue("2160p")                  # only VP9 at 4K -> MP4 not native...
+        p.chips.setValue("2160p")  # only VP9 at 4K -> MP4 not native...
         # MP4 is still fine because 720 avc1 exists below 2160, so it stays
         self.assertEqual(self.c, [])
         p2 = self.make([fmt(1080, "vp09.0", ext="webm"), {"vcodec": "none", "acodec": "opus"}], "Best", "Auto")
         p2.container_switch.setValue("WebM")
         self.c.clear()
         p2.set_state([fmt(1080, "vp09.0", ext="webm"), {"vcodec": "none", "acodec": "opus"}], "Best", "MP4")
-        self.assertEqual(p2.container(), "Auto")   # unavailable MP4 falls back, silently
+        self.assertEqual(p2.container(), "Auto")  # unavailable MP4 falls back, silently
 
     def test_states(self):
         from ui.pages.panels import SimpleFormatPicker, make_level_switch
+
         p = SimpleFormatPicker()
         self.addCleanup(p.deleteLater)
         self.assertTrue(p.content.isHidden())
@@ -510,6 +590,7 @@ class FormatPickerTests(unittest.TestCase):
 
 class FormatChoiceIntegrationTests(unittest.TestCase):
     """The real DownloaderWindow with one fake checked link."""
+
     @classmethod
     def setUpClass(cls):
         from unittest.mock import patch
@@ -518,9 +599,11 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
 
         from ui.toolkit import kit as surfaces
         from ui.toolkit.kit import ButtonEffects
+
         ButtonEffects.install(app)
         surfaces.install_menu_style(app)
         from ui import main
+
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
@@ -545,12 +628,18 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
 
     def add_link(self, formats=YT):
         from ui.pages.panels import VideoTabWidget
+
         w = self.win
         url = "https://example.com/watch?v=1"
         tab = VideoTabWidget(url)
-        tab.check_result = {"valid": True, "is_playlist": False, "formats": formats,
-                            "resolutions": fc.available_heights(formats), "audio_formats": [],
-                            "info": {"title": "T"}}
+        tab.check_result = {
+            "valid": True,
+            "is_playlist": False,
+            "formats": formats,
+            "resolutions": fc.available_heights(formats),
+            "audio_formats": [],
+            "info": {"title": "T"},
+        }
         w.video_tabs.clear()
         w.video_tabs[url] = tab
         w._selected_url = url
@@ -601,6 +690,7 @@ class FormatChoiceIntegrationTests(unittest.TestCase):
 
     def test_persistence_validates_level(self):
         from core import base as persistence
+
         out = persistence.validate_settings({"ui_level": "advanced"})
         self.assertEqual(out["ui_level"], "advanced")
         self.assertEqual(persistence.validate_settings({"ui_level": "x"})["ui_level"], "simple")
@@ -618,17 +708,19 @@ class PlaylistSelectionFixTests(unittest.TestCase):
 
         from core.downloads import playlist_selection as ps
 
-        class Auckland(real_datetime):               # a machine in UTC+13: naive local conversions shift the date
+        class Auckland(real_datetime):  # a machine in UTC+13: naive local conversions shift the date
             @classmethod
             def fromtimestamp(cls, ts, tz=None):
                 if tz is None:
                     return real_datetime.fromtimestamp(ts, UTC).replace(tzinfo=None) + timedelta(hours=13)
                 return real_datetime.fromtimestamp(ts, tz)
+
         with patch.object(ps, "datetime", Auckland):
-            self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")   # 23:59:59 UTC on 31 Dec
+            self.assertEqual(ps.entry_date({"timestamp": 1735689599}), "20241231")  # 23:59:59 UTC on 31 Dec
 
     def test_range_start_below_one(self):
         from core.downloads import playlist_selection as ps
+
         with self.assertRaises(ValueError):
             ps.build_choice("range", total=10, start=0, end=5)
 
@@ -636,28 +728,30 @@ class PlaylistSelectionFixTests(unittest.TestCase):
 class PlaylistAnchorTests(unittest.TestCase):
     def test_shift_click_range_survives_filtering(self):
         from ui.pages.panels import EntryModel, EntryView, SearchProxy
+
         entries = [{"id": str(i), "title": f"video {i}"} for i in range(10)]
         model = EntryModel(entries)
         proxy = SearchProxy()
         proxy.setSourceModel(model)
         view = EntryView()
         view.setModel(proxy)
-        view.toggle_index(proxy.index(5, 0))                  # anchor = source row 5
-        proxy.set_allowed([2, 3, 5, 7, 8])                    # view rows: 2,3,5,7,8
+        view.toggle_index(proxy.index(5, 0))  # anchor = source row 5
+        proxy.set_allowed([2, 3, 5, 7, 8])  # view rows: 2,3,5,7,8
         self.assertEqual(proxy.rowCount(), 5)
-        view.toggle_index(proxy.index(4, 0), extend=True)     # source row 8
+        view.toggle_index(proxy.index(4, 0), extend=True)  # source row 8
         self.assertEqual(sorted(model.checked_rows()), [5, 7, 8])
 
     def test_hidden_anchor_falls_back_to_a_plain_toggle(self):
         from ui.pages.panels import EntryModel, EntryView, SearchProxy
+
         model = EntryModel([{"id": str(i), "title": f"v{i}"} for i in range(6)])
         proxy = SearchProxy()
         proxy.setSourceModel(model)
         view = EntryView()
         view.setModel(proxy)
         view.toggle_index(proxy.index(1, 0))
-        proxy.set_allowed([3, 4])                             # anchor row 1 now hidden
-        view.toggle_index(proxy.index(1, 0), extend=True)     # source row 4 only
+        proxy.set_allowed([3, 4])  # anchor row 1 now hidden
+        view.toggle_index(proxy.index(1, 0), extend=True)  # source row 4 only
         self.assertEqual(sorted(model.checked_rows()), [1, 4])
 
 
@@ -672,6 +766,7 @@ class SelectNewOnlyTests(unittest.TestCase):
     def test_downloaded_indexes_match_by_id_and_url(self):
         from core.downloads import playlist_selection as ps
         from core.utils import normalize_url
+
         got = ps.downloaded_indexes(self.ENTRIES, {"a1"}, {normalize_url("https://example.com/v/3")})
         self.assertEqual(got, [0, 2])
         self.assertEqual(ps.downloaded_indexes(self.ENTRIES, (), ()), [])
@@ -679,16 +774,18 @@ class SelectNewOnlyTests(unittest.TestCase):
 
     def test_picker_selects_only_new_entries(self):
         from ui.pages.panels import PlaylistPicker
+
         p = PlaylistPicker("L", 4, "", self.ENTRIES, None, known_ids={"a1", "d4"})
         self.addCleanup(p.deleteLater)
         self.assertTrue(p.new_only_button.isEnabled())
         self.assertIn("2 of these", p.new_only_button.toolTip())
-        p.model.set_checked([0, 1], True)             # a leftover tick on a downloaded entry
+        p.model.set_checked([0, 1], True)  # a leftover tick on a downloaded entry
         p._select_new_only()
         self.assertEqual(p.model.checked_rows(), [1, 2])
 
     def test_button_disabled_when_nothing_downloaded(self):
         from ui.pages.panels import PlaylistPicker
+
         p = PlaylistPicker("L", 4, "", self.ENTRIES, None)
         self.addCleanup(p.deleteLater)
         self.assertFalse(p.new_only_button.isEnabled())

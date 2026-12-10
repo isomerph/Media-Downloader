@@ -4,6 +4,7 @@
 * ``str.isdigit()`` accepts characters like "²" that ``int()`` rejects, so it must be paired with ``isascii()``,
 * message boxes built from untrusted text must not render it as rich text (the count may only go down).
 """
+
 import ast
 import sys
 import unittest
@@ -23,7 +24,7 @@ class SafeHelperTests(unittest.TestCase):
         self.assertEqual(finite_float("2.5"), 2.5)
         for junk in [None, "", "abc", "nan", "inf", "-inf", float("nan"), float("inf"), [], {}, object()]:
             self.assertEqual(finite_float(junk, 7.0), 7.0, repr(junk))
-        self.assertEqual(finite_float("9" * 400, 7.0), 7.0)      # overflows to infinity
+        self.assertEqual(finite_float("9" * 400, 7.0), 7.0)  # overflows to infinity
 
     def test_clamp_pct_is_always_between_0_and_100(self):
         for junk in JUNK + [-5, 250, "42", 12.5]:
@@ -40,8 +41,8 @@ class SafeHelperTests(unittest.TestCase):
         self.assertEqual(safe_int("12"), 12)
         self.assertEqual(safe_int("1.9"), 1)
         self.assertEqual(safe_int(-4, minimum=0), 0)
-        self.assertEqual(safe_int(10 ** 40, maximum=100), 100)
-        self.assertEqual(safe_int("9" * 5000, 4), 4)              # beyond Python's digit limit: the default
+        self.assertEqual(safe_int(10**40, maximum=100), 100)
+        self.assertEqual(safe_int("9" * 5000, 4), 4)  # beyond Python's digit limit: the default
 
     def test_non_negative_int_and_ascii_digits(self):
         self.assertEqual(non_negative_int("-5"), 0)
@@ -67,7 +68,9 @@ class SourceGuardTests(unittest.TestCase):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "isdigit":
                     if "isascii" not in lines[node.lineno - 1] and "ascii_digits" not in lines[node.lineno - 1]:
                         bad.append(f"{path.relative_to(SRC)}:{node.lineno}")
-        self.assertEqual(bad, [], "str.isdigit() accepts characters int() rejects; add .isascii() or use ascii_digits()")
+        self.assertEqual(
+            bad, [], "str.isdigit() accepts characters int() rejects; add .isascii() or use ascii_digits()"
+        )
 
     # Static QMessageBox.question/warning/information/critical calls whose text is built at run time render it as
     # rich text. New code should use ui/queue_view/lists._confirm_plain or a QMessageBox with setTextFormat(Qt.PlainText).
@@ -79,17 +82,26 @@ class SourceGuardTests(unittest.TestCase):
         for path in _python_files():
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
-                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                        and node.func.attr in ("question", "warning", "information", "critical")
-                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "QMessageBox"
-                        and len(node.args) >= 3 and not isinstance(node.args[2], ast.Constant)):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("question", "warning", "information", "critical")
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "QMessageBox"
+                    and len(node.args) >= 3
+                    and not isinstance(node.args[2], ast.Constant)
+                ):
                     count += 1
-        self.assertLessEqual(count, self.DYNAMIC_STATIC_MESSAGE_BOXES,
-                             f"{count} dynamic-text message boxes; new ones should show text literally")
+        self.assertLessEqual(
+            count,
+            self.DYNAMIC_STATIC_MESSAGE_BOXES,
+            f"{count} dynamic-text message boxes; new ones should show text literally",
+        )
 
     def test_lazily_loaded_modules_are_listed_for_the_installer(self):
         """core.utils loads its split-out modules by name, which PyInstaller cannot follow."""
         import core.utils as utils
+
         spec = (SRC.parent / "packaging" / "build.spec").read_text(encoding="utf-8")
         missing = sorted({m for m in utils._MOVED.values() if f'"{m}"' not in spec})
         self.assertEqual(missing, [], "add these to hiddenimports in packaging/build.spec")

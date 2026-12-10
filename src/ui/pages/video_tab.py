@@ -1,6 +1,5 @@
 """One tab in the per-URL QTabWidget: shows the link-check result, lets (split out of panels.py)."""
 
-
 from PySide6.QtCore import (
     Signal,
 )
@@ -125,10 +124,13 @@ class VideoTabWidget(QWidget):
         advanced_row.addWidget(self.custom_selector_label)
         self.custom_selector_edit = QLineEdit()
         self.custom_selector_edit.setPlaceholderText(tr("e.g. bestvideo+bestaudio/best", "VideoTab"))
-        self.custom_selector_edit.setToolTip(tr(
-            "A raw yt-dlp format selector, applied instead of everything else above. "
-            "Leave blank to go back to the normal quality controls.", "VideoTab",
-        ))
+        self.custom_selector_edit.setToolTip(
+            tr(
+                "A raw yt-dlp format selector, applied instead of everything else above. "
+                "Leave blank to go back to the normal quality controls.",
+                "VideoTab",
+            )
+        )
         self.custom_selector_edit.setVisible(False)
         self.custom_selector_edit.editingFinished.connect(self._on_custom_selector_edited)
         advanced_row.addWidget(self.custom_selector_edit, 1)
@@ -184,10 +186,12 @@ class VideoTabWidget(QWidget):
                 lines.append("First videos:")
                 for title in result["first_titles"]:
                     lines.append(f"  \u2022 {title}")
-            self.playlist_scope_label.setText(tr(
-                "Choose the selected video, a range, or the entire playlist when you add it to Queue.",
-                "VideoTab",
-            ))
+            self.playlist_scope_label.setText(
+                tr(
+                    "Choose the selected video, a range, or the entire playlist when you add it to Queue.",
+                    "VideoTab",
+                )
+            )
             self.playlist_scope_label.setVisible(True)
         else:
             lines.append(f"Title: {info.get('title', 'Unknown')}")
@@ -216,10 +220,7 @@ class VideoTabWidget(QWidget):
         if result.get("resolutions"):
             lines.append(f"Available resolutions: {', '.join(f'{r}p' for r in result['resolutions'])}")
         if result.get("audio_formats"):
-            lines.append(
-                "Available audio qualities: "
-                + ", ".join(audio_label(f) for f in result["audio_formats"])
-            )
+            lines.append("Available audio qualities: " + ", ".join(audio_label(f) for f in result["audio_formats"]))
 
         self.info_text.setPlainText("\n".join(lines))
 
@@ -287,9 +288,7 @@ class VideoTabWidget(QWidget):
                         combo.setCurrentText(current)
                 else:
                     self.quality_label.setText(tr("Resolution:", "VideoTab"))
-                    values = ["Best"] + [
-                        f"{r}p" for r in (result.get("resolutions") or [])
-                    ]
+                    values = ["Best"] + [f"{r}p" for r in (result.get("resolutions") or [])]
                     combo.clear()
                     combo.addItems(values)
                     if current not in values:
@@ -300,9 +299,7 @@ class VideoTabWidget(QWidget):
                 self.audio_format_map = {}
             else:
                 self.quality_label.setText(tr("Audio quality:", "VideoTab"))
-                self.audio_format_map = build_audio_format_map(
-                    result.get("audio_formats") or []
-                )
+                self.audio_format_map = build_audio_format_map(result.get("audio_formats") or [])
                 self.video_format_map = {}
                 values = list(self.audio_format_map.keys()) or ["Best available"]
                 combo.clear()
@@ -323,9 +320,7 @@ class VideoTabWidget(QWidget):
             return False
         if not self.check_result or not self.check_result.get("valid"):
             return False
-        values = ["Best"] + [
-            f"{r}p" for r in (self.check_result.get("resolutions") or [])
-        ]
+        values = ["Best"] + [f"{r}p" for r in (self.check_result.get("resolutions") or [])]
         self.quality_combo.blockSignals(True)
         self.quality_combo.setCurrentText(pick_quality_for_target(values, target))
         self.quality_combo.blockSignals(False)
@@ -406,6 +401,7 @@ class VideoTabWidget(QWidget):
         if not self.check_result or not self.check_result.get("valid"):
             return
         from ui.dialogs.dialogs import FormatExplorerDialog
+
         dlg = FormatExplorerDialog(self.check_result.get("formats") or [], self)
         if dlg.exec() and dlg.chosen_selector():
             self.apply_preset_format_selector(dlg.chosen_selector())
@@ -432,8 +428,7 @@ class VideoTabWidget(QWidget):
                 size = info.get("filesize") or info.get("filesize_approx") or 0
                 if info.get("needs_audio"):
                     best_audio = max(
-                        (f.get("filesize") or f.get("filesize_approx") or 0
-                         for f in result.get("audio_formats") or []),
+                        (f.get("filesize") or f.get("filesize_approx") or 0 for f in result.get("audio_formats") or []),
                         default=0,
                     )
                     size += best_audio
@@ -442,8 +437,7 @@ class VideoTabWidget(QWidget):
 
         fmt_id = self.audio_format_map.get(self.quality_combo.currentText())
         chosen = next(
-            (f for f in (result.get("audio_formats") or [])
-             if f.get("format_id") == fmt_id),
+            (f for f in (result.get("audio_formats") or []) if f.get("format_id") == fmt_id),
             None,
         )
         return (chosen.get("filesize") or chosen.get("filesize_approx")) if chosen else None

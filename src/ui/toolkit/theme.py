@@ -38,14 +38,14 @@ def _font_family() -> str:
     # is running. Windows, macOS, and the three common Linux defaults
     # (Ubuntu, Cantarell, DejaVu) are all covered before falling back
     # to the font-agnostic `sans-serif`.
-        # Bundled Inter first (same look on every OS), then the old system stack.
+    # Bundled Inter first (same look on every OS), then the old system stack.
     return fonts.ui_font_stack()
 
 
 def _mix(foreground: str, background: str, amount: float) -> str:
     """Blend two #RRGGBB colours; amount is the share of `foreground`."""
-    f = [int(foreground[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(background[i:i + 2], 16) for i in (1, 3, 5)]
+    f = [int(foreground[i : i + 2], 16) for i in (1, 3, 5)]
+    b = [int(background[i : i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(fc * amount + bc * (1 - amount)):02X}" for fc, bc in zip(f, b))
 
 
@@ -63,6 +63,7 @@ def level_colors(theme_name: str) -> dict:
 # --- Generated control images ---------------------------------------------
 # Qt style sheets can only draw dropdown arrows, check boxes and radio
 # buttons from image files, so write small SVGs for the active palette.
+
 
 def _svg(body: str, size: int = 18) -> str:
     return (
@@ -87,12 +88,17 @@ def _write_assets(theme_name: str) -> dict:
         )
 
     def tick(color: str) -> str:
-        return (f'<path d="M5 9.4l2.7 2.7L13 6.6" fill="none" stroke="{color}" stroke-width="2" '
-                'stroke-linecap="round" stroke-linejoin="round"/>')
+        return (
+            f'<path d="M5 9.4l2.7 2.7L13 6.6" fill="none" stroke="{color}" stroke-width="2" '
+            'stroke-linecap="round" stroke-linejoin="round"/>'
+        )
 
     def box(fill: str, stroke: str, marked: bool, mark: str) -> str:
-        shape = (f'<rect x="1" y="1" width="16" height="16" rx="5" fill="{fill}"/>' if marked else
-                 f'<rect x="1.5" y="1.5" width="15" height="15" rx="4.5" fill="none" stroke="{stroke}" stroke-width="1.5"/>')
+        shape = (
+            f'<rect x="1" y="1" width="16" height="16" rx="5" fill="{fill}"/>'
+            if marked
+            else f'<rect x="1.5" y="1.5" width="15" height="15" rx="4.5" fill="none" stroke="{stroke}" stroke-width="1.5"/>'
+        )
         return _svg(shape + (tick(mark) if marked else ""))
 
     def radio(color: str, marked: bool) -> str:
@@ -127,7 +133,7 @@ COMPACT_PADDING_SCALE = 0.7
 
 
 def apply_density(qss: str, density: str) -> str:
-    """"compact" shrinks every ``padding: ...`` shorthand by 30% so lists
+    """ "compact" shrinks every ``padding: ...`` shorthand by 30% so lists
     and forms fit more rows. Longhand rules (``padding-right`` reserved for
     dropdown arrows) are left alone. Any other value returns ``qss``
     unchanged."""
@@ -151,10 +157,12 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     a = _write_assets(theme_name)
     lv = level_colors(theme_name)
     rs, rm, rl = RADIUS["sm"], RADIUS["md"], RADIUS["lg"]
-    rb, ric, rc, rt, rn = (QSS_PILL[k] for k in ("button", "icon", "chip", "tab", "nav"))  # pill radii (Qt won't clamp 999px)
+    rb, ric, rc, rt, rn = (
+        QSS_PILL[k] for k in ("button", "icon", "chip", "tab", "nav")
+    )  # pill radii (Qt won't clamp 999px)
     # Softer hairline for card / list / menu borders: structure comes from
     # surface tones, the border only hints at the edge.
-    soft = _mix(t['border'], t['bg'], 0.55)
+    soft = _mix(t["border"], t["bg"], 0.55)
     mono = fonts.mono_font_stack()
     # Item 13: font-size scaling. When the scale is exactly 1.0 the
     # raw FONT_PT dict is used verbatim, so the generated QSS is
@@ -172,7 +180,7 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     def level_rules(kind: str) -> str:
         return "\n".join(
             f'QFrame[{kind}="true"][level="{name}"] {{ background: {bg}; border: 1px solid {bg}; '
-            f'border-left: 4px solid {accent}; }}\n'
+            f"border-left: 4px solid {accent}; }}\n"
             f'QFrame[{kind}="true"][level="{name}"] QLabel {{ color: {text}; }}'
             for name, (bg, accent, text) in lv.items()
         )
@@ -180,16 +188,16 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     return f"""
     * {{
         font-family: {font};
-        font-size: {pt['body']}pt;
-        color: {t['fg']};
+        font-size: {pt["body"]}pt;
+        color: {t["fg"]};
     }}
 
     /* ---- Surfaces ---------------------------------------------------- */
     QMainWindow, QDialog, QMessageBox, QWidget#pageRoot {{
-        background: {t['bg']};
+        background: {t["bg"]};
     }}
     QScrollArea {{
-        background: {t['bg']};
+        background: {t["bg"]};
         border: none;
     }}
     QScrollArea > QWidget > QWidget {{
@@ -197,16 +205,16 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
 
     QFrame[card="true"] {{
-        background: {t['surface_container_low']};
+        background: {t["surface_container_low"]};
         border: 1px solid {soft};
         border-radius: {rl}px;
     }}
     QFrame[card="true"][interactive="true"]:hover {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
     QFrame[card="true"][selected="true"] {{
-        background: {t['container']};
-        border: 1px solid {t['accent']};
+        background: {t["container"]};
+        border: 1px solid {t["accent"]};
     }}
     QFrame[card="true"][elevated="true"] {{
         border: 1px solid transparent;
@@ -218,86 +226,86 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     QFrame[banner="true"] {{
         border-radius: {rm}px;
     }}
-    {level_rules('banner')}
+    {level_rules("banner")}
     QFrame[toast="true"] {{
         border-radius: {rm}px;
     }}
-    {level_rules('toast')}
+    {level_rules("toast")}
 
     /* ---- Text -------------------------------------------------------- */
     QLabel {{
         background: transparent;
-        color: {t['fg']};
+        color: {t["fg"]};
     }}
     QLabel[role="muted"] {{
-        color: {t['muted']};
-        font-size: {pt['caption']}pt;
+        color: {t["muted"]};
+        font-size: {pt["caption"]}pt;
     }}
     QLabel[role="caption"] {{
-        color: {t['muted']};
-        font-size: {pt['caption']}pt;
+        color: {t["muted"]};
+        font-size: {pt["caption"]}pt;
     }}
     QLabel[role="subtitle"] {{
-        color: {t['muted']};
-        font-size: {pt['body']}pt;
+        color: {t["muted"]};
+        font-size: {pt["body"]}pt;
     }}
     QLabel[role="header"] {{
-        font-size: {pt['header']}pt;
+        font-size: {pt["header"]}pt;
         font-weight: 700;
     }}
     QLabel[role="title"] {{
-        font-size: {pt['title']}pt;
+        font-size: {pt["title"]}pt;
         font-weight: 600;
     }}
     QLabel[role="displaySmall"] {{
-        font-size: {ts['display_small'][0]}pt;
-        font-weight: {ts['display_small'][1]};
+        font-size: {ts["display_small"][0]}pt;
+        font-weight: {ts["display_small"][1]};
     }}
     QLabel[role="headline"] {{
-        font-size: {ts['headline_medium'][0]}pt;
-        font-weight: {ts['headline_medium'][1]};
+        font-size: {ts["headline_medium"][0]}pt;
+        font-weight: {ts["headline_medium"][1]};
     }}
     QLabel[role="titleLarge"] {{
-        font-size: {ts['title_large'][0]}pt;
-        font-weight: {ts['title_large'][1]};
+        font-size: {ts["title_large"][0]}pt;
+        font-weight: {ts["title_large"][1]};
     }}
     QLabel[role="bodyLarge"] {{
-        font-size: {ts['body_large'][0]}pt;
-        font-weight: {ts['body_large'][1]};
+        font-size: {ts["body_large"][0]}pt;
+        font-weight: {ts["body_large"][1]};
     }}
     QLabel[role="label"] {{
-        font-size: {ts['label_medium'][0]}pt;
-        font-weight: {ts['label_medium'][1]};
-        color: {t['muted']};
+        font-size: {ts["label_medium"][0]}pt;
+        font-weight: {ts["label_medium"][1]};
+        color: {t["muted"]};
     }}
     QLabel[role="mono"] {{
         font-family: {mono};
     }}
     QLabel[role="chip"] {{
-        background: {t['secondary_container']};
-        color: {t['on_secondary_container']};
+        background: {t["secondary_container"]};
+        color: {t["on_secondary_container"]};
         border-radius: {rc}px;
         padding: 3px 10px;
         font-weight: 600;
-        font-size: {pt['caption']}pt;
+        font-size: {pt["caption"]}pt;
     }}
     QLabel[role="emptyIcon"] {{
-        color: {t['muted']};
+        color: {t["muted"]};
         font-size: 28pt;
     }}
     QLabel[role="emptyTitle"] {{
-        font-size: {pt['title'] + 2}pt;
+        font-size: {pt["title"] + 2}pt;
         font-weight: 600;
     }}
     QLabel[role="linkThumb"] {{
-        background: {t['surface_high']};
-        border: 1px solid {t['border']};
+        background: {t["surface_high"]};
+        border: 1px solid {t["border"]};
         border-radius: {rs}px;
     }}
 
     /* ---- Group boxes ------------------------------------------------- */
     QGroupBox {{
-        background: {t['surface_container_low']};
+        background: {t["surface_container_low"]};
         border: 1px solid {soft};
         border-radius: {rl}px;
         margin-top: 30px;
@@ -310,15 +318,15 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         subcontrol-position: top left;
         left: 2px;
         padding: 0 0 8px 0;
-        color: {t['fg']};
-        font-size: {pt['title']}pt;
+        color: {t["fg"]};
+        font-size: {pt["title"]}pt;
         font-weight: 700;
     }}
 
     /* ---- Buttons ----------------------------------------------------- */
     QPushButton, QToolButton {{
-        background: {t['surface_container_high']};
-        color: {t['fg']};
+        background: {t["surface_container_high"]};
+        color: {t["fg"]};
         border: 1px solid {soft};
         border-radius: {rb}px;
         padding: 8px 16px;
@@ -326,25 +334,25 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         font-weight: 600;
     }}
     QPushButton:hover, QToolButton:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QPushButton:pressed, QToolButton:pressed {{
-        background: {t['container']};
+        background: {t["container"]};
     }}
     QPushButton:disabled, QToolButton:disabled {{
-        background: {t['surface']};
-        color: {t['muted']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        color: {t["muted"]};
+        border: 1px solid {t["border"]};
     }}
     QPushButton:focus, QToolButton:focus {{
         outline: none;
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
     QToolButton[popupMode="1"], QToolButton[popupMode="2"] {{
         padding-right: 28px;
     }}
     QToolButton::menu-indicator {{
-        image: {a['chevron-down']};
+        image: {a["chevron-down"]};
         subcontrol-origin: padding;
         subcontrol-position: center right;
         right: 9px;
@@ -353,58 +361,58 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
 
     QPushButton[variant="accent"] {{
-        background: {t['accent']};
-        color: {t['accent_fg']};
-        border: 1px solid {t['accent']};
+        background: {t["accent"]};
+        color: {t["accent_fg"]};
+        border: 1px solid {t["accent"]};
         padding: 10px 22px;
-        font-size: {pt['body']}pt;
+        font-size: {pt["body"]}pt;
         font-weight: 700;
     }}
     QPushButton[variant="accent"]:hover {{
-        background: {t['accent_hover']};
-        border: 1px solid {t['accent_hover']};
+        background: {t["accent_hover"]};
+        border: 1px solid {t["accent_hover"]};
     }}
     QPushButton[variant="accent"]:focus {{
-        border: 1px solid {t['fg']};
+        border: 1px solid {t["fg"]};
     }}
     QPushButton[variant="accent"]:disabled {{
-        background: {t['surface_high']};
-        color: {t['muted']};
-        border: 1px solid {t['surface_high']};
+        background: {t["surface_high"]};
+        color: {t["muted"]};
+        border: 1px solid {t["surface_high"]};
     }}
 
     QPushButton[variant="tonal"], QToolButton[variant="tonal"] {{
-        background: {t['secondary_container']};
-        color: {t['on_secondary_container']};
-        border: 1px solid {t['secondary_container']};
+        background: {t["secondary_container"]};
+        color: {t["on_secondary_container"]};
+        border: 1px solid {t["secondary_container"]};
         padding: 9px 18px;
     }}
     QPushButton[variant="tonal"]:hover, QToolButton[variant="tonal"]:hover {{
-        background: {t['container']};
-        border: 1px solid {t['container']};
+        background: {t["container"]};
+        border: 1px solid {t["container"]};
     }}
 
     QPushButton[variant="danger"] {{
-        background: {t['danger']};
-        color: {t['bg']};
-        border: 1px solid {t['danger']};
+        background: {t["danger"]};
+        color: {t["bg"]};
+        border: 1px solid {t["danger"]};
     }}
     QPushButton[variant="danger"]:hover {{
-        background: {t['danger_hover']};
-        border: 1px solid {t['danger_hover']};
+        background: {t["danger_hover"]};
+        border: 1px solid {t["danger_hover"]};
     }}
 
     QPushButton[variant="text"], QToolButton[variant="text"] {{
         background: transparent;
-        color: {t['accent']};
+        color: {t["accent"]};
         border: 1px solid transparent;
         padding: 7px 12px;
     }}
     QPushButton[variant="text"]:hover, QToolButton[variant="text"]:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QPushButton[variant="text"]:focus, QToolButton[variant="text"]:focus {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
 
     QPushButton[variant="icon"], QToolButton[variant="icon"] {{
@@ -414,32 +422,32 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         padding: 7px;
     }}
     QPushButton[variant="icon"]:hover, QToolButton[variant="icon"]:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QPushButton[variant="icon"]:focus, QToolButton[variant="icon"]:focus {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
 
     /* ---- Inputs ------------------------------------------------------ */
     QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QAbstractSpinBox {{
-        background: {t['surface_container_highest']};
-        color: {t['fg']};
+        background: {t["surface_container_highest"]};
+        color: {t["fg"]};
         border: 1px solid {soft};
         border-radius: {rm}px;
         padding: 7px 11px;
-        selection-background-color: {t['container']};
-        selection-color: {t['on_container']};
+        selection-background-color: {t["container"]};
+        selection-color: {t["on_container"]};
     }}
     QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QComboBox:hover, QAbstractSpinBox:hover {{
-        border: 1px solid {t['muted']};
+        border: 1px solid {t["muted"]};
     }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{
-        border: 2px solid {t['accent']};
+        border: 2px solid {t["accent"]};
         padding: 6px 10px;
     }}
     QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {{
-        background: {t['surface']};
-        color: {t['muted']};
+        background: {t["surface"]};
+        color: {t["muted"]};
     }}
 
     /* Invalid input state: any QLineEdit the widget marks with
@@ -450,10 +458,10 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
        same as the valid state so toggling the property doesn't shift
        the field's contents by a pixel. */
     QLineEdit[invalid="true"] {{
-        border: 1px solid {t['danger']};
+        border: 1px solid {t["danger"]};
     }}
     QLineEdit[invalid="true"]:focus {{
-        border: 2px solid {t['danger']};
+        border: 2px solid {t["danger"]};
         padding: 6px 10px;
     }}    
 
@@ -467,17 +475,17 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         width: 28px;
     }}
     QComboBox::down-arrow {{
-        image: {a['chevron-down']};
+        image: {a["chevron-down"]};
         width: 14px;
         height: 14px;
     }}
     QComboBox QAbstractItemView {{
-        background: {t['surface']};
-        color: {t['fg']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        color: {t["fg"]};
+        border: 1px solid {t["border"]};
         padding: 4px;
-        selection-background-color: {t['container']};
-        selection-color: {t['on_container']};
+        selection-background-color: {t["container"]};
+        selection-color: {t["on_container"]};
         outline: none;
     }}
     QComboBox QAbstractItemView::item {{
@@ -506,12 +514,12 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         margin: 0 2px 2px 0;
     }}
     QAbstractSpinBox::up-arrow {{
-        image: {a['chevron-up']};
+        image: {a["chevron-up"]};
         width: 11px;
         height: 11px;
     }}
     QAbstractSpinBox::down-arrow {{
-        image: {a['chevron-down']};
+        image: {a["chevron-down"]};
         width: 11px;
         height: 11px;
     }}
@@ -522,23 +530,23 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         padding: 4px 2px;
     }}
     QCheckBox:disabled, QRadioButton:disabled {{
-        color: {t['muted']};
+        color: {t["muted"]};
     }}
     QCheckBox::indicator, QRadioButton::indicator {{
         width: 18px;
         height: 18px;
     }}
-    QCheckBox::indicator:unchecked {{ image: {a['check-off']}; }}
-    QCheckBox::indicator:checked {{ image: {a['check-on']}; }}
-    QCheckBox::indicator:unchecked:disabled {{ image: {a['check-off-disabled']}; }}
-    QCheckBox::indicator:checked:disabled {{ image: {a['check-on-disabled']}; }}
-    QRadioButton::indicator:unchecked {{ image: {a['radio-off']}; }}
-    QRadioButton::indicator:checked {{ image: {a['radio-on']}; }}
-    QRadioButton::indicator:unchecked:disabled {{ image: {a['radio-off-disabled']}; }}
-    QRadioButton::indicator:checked:disabled {{ image: {a['radio-on-disabled']}; }}
+    QCheckBox::indicator:unchecked {{ image: {a["check-off"]}; }}
+    QCheckBox::indicator:checked {{ image: {a["check-on"]}; }}
+    QCheckBox::indicator:unchecked:disabled {{ image: {a["check-off-disabled"]}; }}
+    QCheckBox::indicator:checked:disabled {{ image: {a["check-on-disabled"]}; }}
+    QRadioButton::indicator:unchecked {{ image: {a["radio-off"]}; }}
+    QRadioButton::indicator:checked {{ image: {a["radio-on"]}; }}
+    QRadioButton::indicator:unchecked:disabled {{ image: {a["radio-off-disabled"]}; }}
+    QRadioButton::indicator:checked:disabled {{ image: {a["radio-on-disabled"]}; }}
     QCheckBox:focus, QRadioButton:focus {{
         outline: none;
-        color: {t['accent']};
+        color: {t["accent"]};
     }}
 
     /* ---- Tabs -------------------------------------------------------- */
@@ -553,21 +561,21 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
     QTabBar::tab {{
         background: transparent;
-        color: {t['muted']};
+        color: {t["muted"]};
         padding: 8px 14px;
         margin: 0 2px 0 0;
         border-radius: {rt}px;
         font-weight: 600;
     }}
     QTabBar::tab:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
     QTabBar::tab:hover:!selected {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QTabBar::tab:focus {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
     QTabBar QToolButton {{
         padding: 4px;
@@ -576,39 +584,39 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
 
     /* ---- Lists and trees ---------------------------------------------- */
     QTreeWidget, QTreeView, QListWidget, QListView, QTableWidget, QTableView {{
-        background: {t['surface']};
-        alternate-background-color: {t['surface']};
-        color: {t['fg']};
+        background: {t["surface"]};
+        alternate-background-color: {t["surface"]};
+        color: {t["fg"]};
         border: 1px solid {soft};
         border-radius: {rm}px;
         outline: none;
     }}
     QTreeWidget:focus, QTreeView:focus, QListWidget:focus, QListView:focus {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
     QTreeWidget::item, QListWidget::item {{
         padding: 7px 4px;
         border-radius: {rs}px;
     }}
     QTreeWidget::item:hover, QListWidget::item:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QTreeWidget::item:selected, QListWidget::item:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
     QHeaderView::section {{
-        background: {t['surface']};
-        color: {t['muted']};
+        background: {t["surface"]};
+        color: {t["muted"]};
         padding: 8px 10px;
         border: none;
-        border-bottom: 1px solid {t['border']};
+        border-bottom: 1px solid {t["border"]};
         font-weight: 600;
     }}
 
     /* ---- Progress, scrolling ------------------------------------------ */
     QProgressBar {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
         border: none;
         border-radius: 4px;
         min-height: 8px;
@@ -617,7 +625,7 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         color: transparent;
     }}
     QProgressBar::chunk {{
-        background: {t['accent']};
+        background: {t["accent"]};
         border-radius: 4px;
     }}
 
@@ -632,17 +640,17 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         margin: 2px;
     }}
     QScrollBar::handle:vertical {{
-        background: {t['border']};
+        background: {t["border"]};
         border-radius: 3px;
         min-height: 36px;
     }}
     QScrollBar::handle:horizontal {{
-        background: {t['border']};
+        background: {t["border"]};
         border-radius: 3px;
         min-width: 36px;
     }}
     QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{
-        background: {t['muted']};
+        background: {t["muted"]};
     }}
     QScrollBar::add-line, QScrollBar::sub-line {{
         width: 0;
@@ -654,8 +662,8 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
 
     /* ---- Menus, status bar, tooltips ----------------------------------- */
     QMenuBar {{
-        background: {t['bg']};
-        color: {t['fg']};
+        background: {t["bg"]};
+        color: {t["fg"]};
         padding: 2px 6px;
     }}
     QMenuBar::item {{
@@ -664,11 +672,11 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border-radius: {rs}px;
     }}
     QMenuBar::item:selected {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     QMenu {{
-        background: {t['surface_container']};
-        color: {t['fg']};
+        background: {t["surface_container"]};
+        color: {t["fg"]};
         border: 1px solid {soft};
         border-radius: {rl}px;
         padding: 6px;
@@ -678,31 +686,31 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border-radius: {rm}px;
     }}
     QMenu::item:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
     QMenu::item:disabled {{
-        color: {t['muted']};
+        color: {t["muted"]};
     }}
     QMenu::separator {{
         height: 1px;
-        background: {t['border']};
+        background: {t["border"]};
         margin: 5px 8px;
     }}
 
     QStatusBar {{
-        background: {t['surface']};
-        color: {t['muted']};
-        border-top: 1px solid {t['border']};
+        background: {t["surface"]};
+        color: {t["muted"]};
+        border-top: 1px solid {t["border"]};
     }}
     QStatusBar::item {{
         border: none;
     }}
 
     QToolTip {{
-        background: {t['inverse_surface']};
-        color: {t['inverse_on_surface']};
-        border: 1px solid {t['inverse_surface']};
+        background: {t["inverse_surface"]};
+        color: {t["inverse_on_surface"]};
+        border: 1px solid {t["inverse_surface"]};
         padding: 6px 10px;
     }}
 
@@ -713,39 +721,39 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         image: none;
         border-top: 4px solid transparent;
         border-bottom: 4px solid transparent;
-        background: {t['border']};
+        background: {t["border"]};
         background-clip: content;
         margin: 0;
     }}
     QSplitter::handle:horizontal {{
         border-left: 4px solid transparent;
         border-right: 4px solid transparent;
-        background: {t['border']};
+        background: {t["border"]};
         background-clip: content;
     }}
     QSplitter::handle:hover, QSplitter::handle:pressed {{
-        background: {t['primary']};
+        background: {t["primary"]};
         background-clip: content;
     }}
 
     /* ---- App-specific hooks (kept stable for existing screens) ------------ */
     #logBox {{
-        background: {t['surface_container_low']};
+        background: {t["surface_container_low"]};
         border: 1px solid {soft};
         border-radius: {rm}px;
         font-family: {mono};
     }}
 
     #undoBar {{
-        background: {t['tertiary']};
+        background: {t["tertiary"]};
         border-radius: {rm}px;
     }}
     #undoBar QLabel {{
-        color: {t['on_tertiary']};
+        color: {t["on_tertiary"]};
     }}
 
     #sidebar {{
-        background: {t['surface_container_low']};
+        background: {t["surface_container_low"]};
         border-right: 1px solid {soft};
     }}
     #sidebar QLabel[role="title"] {{
@@ -760,15 +768,15 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         padding: 11px 14px;
         border-radius: {rn}px;
         margin: 2px 0;
-        color: {t['muted']};
+        color: {t["muted"]};
         font-weight: 600;
     }}
     #sidebar QListWidget::item:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     #sidebar QListWidget::item:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
 
     #downloadLinkList {{
@@ -777,24 +785,24 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         outline: none;
     }}
     #downloadLinkList::item {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
         padding: 8px 10px;
         margin: 3px 2px;
     }}
     #downloadLinkList::item:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     #downloadLinkList::item:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
-        border: 1px solid {t['accent']};
+        background: {t["container"]};
+        color: {t["on_container"]};
+        border: 1px solid {t["accent"]};
     }}
 
     #settingsNavigation {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
         outline: none;
     }}
@@ -802,24 +810,24 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         padding: 9px 10px;
         border-radius: {rs}px;
         margin: 2px 4px;
-        color: {t['muted']};
+        color: {t["muted"]};
         font-weight: 600;
     }}
     #settingsNavigation::item:hover {{
-        background: {t['secondary_container']};
+        background: {t["secondary_container"]};
     }}
     #settingsNavigation::item:selected {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
 
     /* ---- Phase 2: top bar + tighter nav rows -------------------------- */
     #topBar {{
-        background: {t['surface']};
-        border-bottom: 1px solid {t['border']};
+        background: {t["surface"]};
+        border-bottom: 1px solid {t["border"]};
     }}
     #topBar QLabel[role="subtitle"] {{
-        color: {t['muted']};
+        color: {t["muted"]};
     }}
     #sidebar QListWidget#navList::item {{
         padding: 10px 12px;
@@ -828,8 +836,8 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
 
     /* ---- Phase 3: Download page sticky bar ---------------------------- */
     #downloadStickyBar {{
-        background: {t['surface']};
-        border-top: 1px solid {t['border']};
+        background: {t["surface"]};
+        border-top: 1px solid {t["border"]};
     }}
     #downloadStickyBar QCheckBox {{
         padding: 4px 2px;
@@ -844,56 +852,56 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
     }}
     QFrame[queueCard="true"] {{
-        background: {t['surface_container']};
+        background: {t["surface_container"]};
         border: 1px solid {soft};
-        border-left: 3px solid {t['muted']};
+        border-left: 3px solid {t["muted"]};
         border-radius: {rl}px;
     }}
     QFrame[queueCard="true"]:hover {{
-        background: {t['surface_container_high']};
-        border: 1px solid {t['accent']};
-        border-left: 3px solid {t['accent']};
+        background: {t["surface_container_high"]};
+        border: 1px solid {t["accent"]};
+        border-left: 3px solid {t["accent"]};
     }}
     QFrame[queueCard="true"][selected="true"] {{
-        background: {t['container']};
-        border: 1px solid {t['accent']};
-        border-left: 3px solid {t['accent']};
+        background: {t["container"]};
+        border: 1px solid {t["accent"]};
+        border-left: 3px solid {t["accent"]};
     }}
     QFrame[queueCard="true"][status="downloading"] {{
-        border-left: 3px solid {t['accent']};
+        border-left: 3px solid {t["accent"]};
     }}
     QFrame[queueCard="true"][status="done"] {{
-        border-left: 3px solid {t['success']};
+        border-left: 3px solid {t["success"]};
     }}
     QFrame[queueCard="true"][status="failed"] {{
-        border-left: 3px solid {t['danger']};
+        border-left: 3px solid {t["danger"]};
     }}
     QFrame[queueCard="true"][status="canceled"] {{
-        border-left: 3px solid {t['warning']};
+        border-left: 3px solid {t["warning"]};
     }}
     QFrame[queueCard="true"][status="paused"] {{
-        border-left: 3px solid {t['warning']};
+        border-left: 3px solid {t["warning"]};
     }}
     QFrame[queueCard="true"] QLabel {{
         background: transparent;
     }}
     #queueCardThumb {{
-        background: {t['surface_high']};
-        border: 1px solid {t['border']};
+        background: {t["surface_high"]};
+        border: 1px solid {t["border"]};
         border-radius: {rs}px;
     }}
     QFrame[groupHeader="true"] {{
-        background: {t['secondary_container']};
-        border: 1px solid {t['border']};
+        background: {t["secondary_container"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
     }}
     QFrame[groupHeader="true"] QLabel {{
-        color: {t['on_secondary_container']};
+        color: {t["on_secondary_container"]};
         background: transparent;
     }}
     #queueViewToggle {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
     }}
     #queueViewToggle QToolButton {{
@@ -901,15 +909,15 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border: 1px solid transparent;
         border-radius: {rm - 2}px;
         padding: 5px 12px;
-        color: {t['muted']};
+        color: {t["muted"]};
         font-weight: 600;
     }}
     #queueViewToggle QToolButton:hover {{
-        background: {t['surface_high']};
+        background: {t["surface_high"]};
     }}
     #queueViewToggle QToolButton:checked {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
     /* ---- Phase 5: History, Tools, Settings --------------------------- */
     #historyCardsScroll {{
@@ -920,17 +928,17 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
     }}
     QFrame[historyCard="true"] {{
-        background: {t['surface_container']};
+        background: {t["surface_container"]};
         border: 1px solid {soft};
         border-radius: {rl}px;
     }}
     QFrame[historyCard="true"]:hover {{
-        background: {t['surface_container_high']};
-        border: 1px solid {t['accent']};
+        background: {t["surface_container_high"]};
+        border: 1px solid {t["accent"]};
     }}
     QFrame[historyCard="true"][selected="true"] {{
-        background: {t['container']};
-        border: 1px solid {t['accent']};
+        background: {t["container"]};
+        border: 1px solid {t["accent"]};
     }}
     QFrame[historyCard="true"] QLabel {{
         background: transparent;
@@ -942,8 +950,8 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
 
     #historyViewToggle {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
     }}
     #historyViewToggle QToolButton {{
@@ -951,15 +959,15 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border: 1px solid transparent;
         border-radius: {rm - 2}px;
         padding: 5px 12px;
-        color: {t['muted']};
+        color: {t["muted"]};
         font-weight: 600;
     }}
     #historyViewToggle QToolButton:hover {{
-        background: {t['surface_high']};
+        background: {t["surface_high"]};
     }}
     #historyViewToggle QToolButton:checked {{
-        background: {t['container']};
-        color: {t['on_container']};
+        background: {t["container"]};
+        color: {t["on_container"]};
     }}
     /* ---- Phase 7: focus rings -----------------------------------------
        Every interactive element carries a visible focus indicator.
@@ -970,66 +978,66 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
        properties so it doesn't perturb layout. */
     QPushButton:focus, QToolButton:focus {{
         outline: none;
-        border: 1px solid {t['accent']};
-        background: {t['secondary_container']};
+        border: 1px solid {t["accent"]};
+        background: {t["secondary_container"]};
     }}
     QPushButton[variant="accent"]:focus {{
-        background: {t['accent_hover']};
-        border: 1px solid {t['fg']};
+        background: {t["accent_hover"]};
+        border: 1px solid {t["fg"]};
     }}
     QPushButton[variant="danger"]:focus {{
-        background: {t['danger_hover']};
-        border: 1px solid {t['fg']};
+        background: {t["danger_hover"]};
+        border: 1px solid {t["fg"]};
     }}
     QPushButton[variant="text"]:focus, QToolButton[variant="text"]:focus {{
-        border: 1px solid {t['accent']};
-        background: {t['secondary_container']};
+        border: 1px solid {t["accent"]};
+        background: {t["secondary_container"]};
     }}
     QCheckBox:focus, QRadioButton:focus {{
         outline: none;
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
         border-radius: {rs}px;
         padding: 3px 1px;
     }}
     QFrame[card="true"][interactive="true"]:focus {{
-        border: 1px solid {t['accent']};
-        background: {t['secondary_container']};
+        border: 1px solid {t["accent"]};
+        background: {t["secondary_container"]};
     }}
     QFrame[queueCard="true"]:focus, QFrame[historyCard="true"]:focus {{
-        border: 1px solid {t['accent']};
+        border: 1px solid {t["accent"]};
     }}
     QComboBox:focus, QSpinBox:focus, QAbstractSpinBox:focus {{
-        border: 2px solid {t['accent']};
+        border: 2px solid {t["accent"]};
     }}
     QTreeWidget:focus, QListWidget:focus, QTreeView:focus, QListView:focus {{
-        border: 2px solid {t['accent']};
+        border: 2px solid {t["accent"]};
     }}
     /* ---- Statistics dashboard ---------------------------------------- */
     QFrame[kpiCard="true"] {{
-        background: {t['surface']};
-        border: 1px solid {t['border']};
+        background: {t["surface"]};
+        border: 1px solid {t["border"]};
         border-radius: {rm}px;
     }}
     QFrame[kpiCard="true"] QLabel[role="header"] {{
         font-size: 22pt;
         font-weight: 700;
-        color: {t['fg']};
+        color: {t["fg"]};
     }}
     QFrame[kpiCard="true"] QLabel[role="muted"] {{
-        color: {t['muted']};
+        color: {t["muted"]};
     }}
     /* Range chips: checkable tonal buttons. The default tonal button
        has a solid background; when checked, it flips to the accent so
        the "current range" is unambiguous at a glance. */
     QPushButton[variant="tonal"]:checked {{
-        background: {t['accent']};
-        color: {t['accent_fg']};
-        border: 1px solid {t['accent']};
+        background: {t["accent"]};
+        color: {t["accent_fg"]};
+        border: 1px solid {t["accent"]};
         font-weight: 700;
     }}
     QPushButton[variant="tonal"]:checked:hover {{
-        background: {t['accent_hover']};
-        border: 1px solid {t['accent_hover']};
+        background: {t["accent_hover"]};
+        border: 1px solid {t["accent_hover"]};
     }}
     """
 

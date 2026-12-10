@@ -44,13 +44,20 @@ def _probe_container_duration(path: str) -> float | None:
             return None
         result = subprocess.run(
             [
-                executable, "-v", "error",
-                "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1",
+                executable,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
                 path,
             ],
-            capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=30,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
             **_subprocess_creation_flags(),
         )
     except Exception:  # noqa: BLE001 - never let an ffprobe failure crash verification
@@ -84,7 +91,7 @@ def _parse_decoded_duration_us(stdout: str) -> float | None:
     for line in stdout.splitlines():
         line = line.strip()
         if line.startswith("out_time_us="):
-            value = line[len("out_time_us="):].strip()
+            value = line[len("out_time_us=") :].strip()
             try:
                 latest_us = int(value)
             except ValueError:
@@ -135,7 +142,11 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
     subprocess.run call and enforced manually inside the poll loop."""
     media_path = Path(path)
     if not media_path.is_file():
-        return {"available": False, "ok": False, "error": tr("The completed file could not be found for verification.", "MediaTools")}
+        return {
+            "available": False,
+            "ok": False,
+            "error": tr("The completed file could not be found for verification.", "MediaTools"),
+        }
     try:
         size = media_path.stat().st_size
     except OSError as error:
@@ -145,18 +156,36 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
 
     executable = find_ffmpeg()
     if not executable:
-        return {"available": False, "ok": False, "error": tr("FFmpeg was not found; media verification could not run.", "MediaTools")}
+        return {
+            "available": False,
+            "ok": False,
+            "error": tr("FFmpeg was not found; media verification could not run.", "MediaTools"),
+        }
     command = [
-        executable, "-nostdin", "-hide_banner", "-v", "error", "-xerror",
-        "-err_detect", "explode",
+        executable,
+        "-nostdin",
+        "-hide_banner",
+        "-v",
+        "error",
+        "-xerror",
+        "-err_detect",
+        "explode",
         # Machine-readable progress on stdout. Without this ffmpeg
         # writes nothing on stdout and the truncation check below has
         # no way to know how far into the file the decode actually got.
         # The poll loop already drains stdout via communicate(), so the
         # pipe can't fill up and block ffmpeg.
-        "-progress", "pipe:1",
-        "-i", str(media_path),
-        "-map", "0:v?", "-map", "0:a?", "-f", "null", "-",
+        "-progress",
+        "pipe:1",
+        "-i",
+        str(media_path),
+        "-map",
+        "0:v?",
+        "-map",
+        "0:a?",
+        "-f",
+        "null",
+        "-",
     ]
 
     # Popen + a poll loop instead of subprocess.run: run() blocks until
@@ -169,8 +198,12 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
     # retrying doesn't lose output.
     try:
         process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             **_subprocess_creation_flags(),
         )
     except OSError as error:
@@ -193,7 +226,9 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
                     except subprocess.TimeoutExpired:
                         pass
                 return {
-                    "available": True, "ok": False, "aborted": True,
+                    "available": True,
+                    "ok": False,
+                    "aborted": True,
                     "error": tr("Verification was canceled.", "MediaTools"),
                 }
             if time.monotonic() - started_at > timeout_seconds:
@@ -225,7 +260,8 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
 
     if process.returncode:
         return {
-            "available": True, "ok": False,
+            "available": True,
+            "ok": False,
             "error": (stderr or "").strip()[-3000:] or tr("FFmpeg reported a media decode error.", "MediaTools"),
         }
 
@@ -249,14 +285,16 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
         tolerance = max(1.0, container_duration * 0.02)
         if decoded_duration < container_duration - tolerance:
             return {
-                "available": True, "ok": False,
+                "available": True,
+                "ok": False,
                 "error": tr(
                     "Decode ended early: only {decoded:.1f}s of a "
                     "{container:.1f}s file was readable. The download "
                     "appears to be truncated.",
                     "MediaTools",
                 ).format(
-                    decoded=decoded_duration, container=container_duration,
+                    decoded=decoded_duration,
+                    container=container_duration,
                 ),
             }
 
@@ -274,13 +312,17 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
         # clean cancel.
         if abort_event is not None and abort_event.is_set():
             return {
-                "available": True, "ok": False, "aborted": True,
+                "available": True,
+                "ok": False,
+                "aborted": True,
                 "error": tr("Verification was canceled.", "MediaTools"),
             }
         raise
     if abort_event is not None and abort_event.is_set():
         return {
-            "available": True, "ok": False, "aborted": True,
+            "available": True,
+            "ok": False,
+            "aborted": True,
             "error": tr("Verification was canceled.", "MediaTools"),
         }
     return {"available": True, "ok": True, "sha256": fingerprint, "size": size}
@@ -291,12 +333,41 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
 # ---------------------------------------------------------------------------
 
 VIDEO_EXTENSIONS = {
-    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".m4v", ".ts", ".wmv",
-    ".mpg", ".mpeg", ".3gp", ".3g2", ".ogv", ".mts", ".m2ts", ".asf", ".vob",
+    ".mp4",
+    ".mkv",
+    ".webm",
+    ".mov",
+    ".avi",
+    ".flv",
+    ".m4v",
+    ".ts",
+    ".wmv",
+    ".mpg",
+    ".mpeg",
+    ".3gp",
+    ".3g2",
+    ".ogv",
+    ".mts",
+    ".m2ts",
+    ".asf",
+    ".vob",
 }
 AUDIO_EXTENSIONS = {
-    ".mp3", ".m4a", ".aac", ".opus", ".ogg", ".oga", ".flac", ".wav", ".wma",
-    ".aiff", ".aif", ".mka", ".ac3", ".amr", ".weba",
+    ".mp3",
+    ".m4a",
+    ".aac",
+    ".opus",
+    ".ogg",
+    ".oga",
+    ".flac",
+    ".wav",
+    ".wma",
+    ".aiff",
+    ".aif",
+    ".mka",
+    ".ac3",
+    ".amr",
+    ".weba",
 }
 # These containers hold either kind of media (audio-only WebM, video Ogg), so
 # the extension cannot say; both scopes accept them rather than silently skip.
@@ -304,8 +375,11 @@ AMBIGUOUS_EXTENSIONS = {".webm", ".ogg", ".mka"}
 VERIFY_SCOPES = tuple(VERIFY_SCOPE_OPTIONS)
 VERIFICATION_HISTORY_LIMIT = 20
 VERIFICATION_STATUS_LABELS = {
-    "passed": "Passed", "failed": "Failed", "unavailable": "Could not run",
-    "skipped": "Skipped by rule", "running": "Running",
+    "passed": "Passed",
+    "failed": "Failed",
+    "unavailable": "Could not run",
+    "skipped": "Skipped by rule",
+    "running": "Running",
 }
 
 
@@ -317,8 +391,11 @@ def verification_rules_from_settings(settings: dict) -> dict:
         "enabled": bool(settings.get("auto_verify_enabled", True)),
         "max_size_mb": (
             int(max_size)
-            if isinstance(max_size, (int, float)) and not isinstance(max_size, bool)
-            and math.isfinite(max_size) and max_size >= 0 else 0
+            if isinstance(max_size, (int, float))
+            and not isinstance(max_size, bool)
+            and math.isfinite(max_size)
+            and max_size >= 0
+            else 0
         ),
         "scope": scope if scope in VERIFY_SCOPES else VERIFY_SCOPES[0],
     }
@@ -344,7 +421,8 @@ def should_auto_verify(rules: dict, file_path: str, size_bytes: int | None = Non
                 size_bytes = None
         if size_bytes is not None and size_bytes > limit_mb * 1024 * 1024:
             return False, tr(
-                "Skipped by rule: file is larger than {limit} MB.", "MediaTools",
+                "Skipped by rule: file is larger than {limit} MB.",
+                "MediaTools",
             ).format(limit=limit_mb)
     return True, ""
 
@@ -382,11 +460,15 @@ def seed_verification_history(entry: dict, checked_at: str | None = None) -> Non
     if not status or entry.get("verification_history"):
         return
     entry["verification_checked_at"] = checked_at or entry.get("date") or time.strftime("%Y-%m-%d %H:%M")
-    entry["verification_history"] = [{
-        "checked_at": entry["verification_checked_at"], "status": status,
-        "sha256": entry.get("file_sha256"), "error": entry.get("verification_error"),
-        "changed": False,
-    }]
+    entry["verification_history"] = [
+        {
+            "checked_at": entry["verification_checked_at"],
+            "status": status,
+            "sha256": entry.get("file_sha256"),
+            "error": entry.get("verification_error"),
+            "changed": False,
+        }
+    ]
 
 
 def summarize_verification(entries: list) -> dict:
@@ -398,7 +480,14 @@ def summarize_verification(entries: list) -> dict:
 
 
 _VERIFICATION_REPORT_FIELDS = (
-    "title", "file_path", "status", "sha256", "checked_at", "error", "checks", "hash_changed",
+    "title",
+    "file_path",
+    "status",
+    "sha256",
+    "checked_at",
+    "error",
+    "checks",
+    "hash_changed",
 )
 
 
@@ -416,8 +505,6 @@ def _verification_report_row(entry: dict) -> dict:
     }
 
 
-
-
 def export_verification_report(entries: list, destination: str) -> str:
     """Write verification results for history entries. The format follows
     the destination's extension: .json, .csv, or plain text otherwise."""
@@ -433,15 +520,15 @@ def export_verification_report(entries: list, destination: str) -> str:
             writer = csv.DictWriter(report_file, fieldnames=_VERIFICATION_REPORT_FIELDS)
             writer.writeheader()
             # Titles come from the web: neutralise spreadsheet formulas.
-            writer.writerows(
-                {key: _csv_safe_cell(value) for key, value in row.items()}
-                for row in rows
-            )
+            writer.writerows({key: _csv_safe_cell(value) for key, value in row.items()} for row in rows)
     else:
         lines = [
-            "Verification report", "===================", f"Generated: {generated}",
+            "Verification report",
+            "===================",
+            f"Generated: {generated}",
             "Files: {total} | Passed: {passed} | Failed: {failed} | Could not run: {unavailable} "
-            "| Skipped: {skipped} | Not recorded: {not_recorded}".format(**summary), "",
+            "| Skipped: {skipped} | Not recorded: {not_recorded}".format(**summary),
+            "",
         ]
         for row in rows:
             lines.append(f"{row['title']} [{row['status']}]")

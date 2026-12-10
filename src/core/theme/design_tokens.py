@@ -4,9 +4,15 @@ from __future__ import annotations
 
 # --- Spacing: 4-pt grid ------------------------------------------------------
 SPACE: dict[str, int] = {
-    "xxs": 2, "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32, "huge": 48,
+    "xxs": 2,
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32,
+    "huge": 48,
 }
-
 
 
 # --- Shape: corner radii in px -----------------------------------------------
@@ -14,18 +20,25 @@ SPACE: dict[str, int] = {
 # search bars and switches. The first four keys keep their old meaning
 # (sm / md / lg / pill) so existing code that reads theme.RADIUS still works.
 RADIUS: dict[str, int] = {
-    "xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 28, "pill": 999,
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 28,
+    "pill": 999,
 }
-
 
 
 # Qt stylesheets do NOT clamp a huge radius to "half the height": border-radius
 # 999px gives square corners. For QSS, use these per-control pill radii, which are
 # slightly under half of each control's normal height (a radius above half the height renders square). (Custom painters can use h / 2.)
 QSS_PILL: dict[str, int] = {
-    "button": 16, "icon": 14, "chip": 8, "tab": 14, "nav": 16,
+    "button": 16,
+    "icon": 14,
+    "chip": 8,
+    "tab": 14,
+    "nav": 16,
 }
-
 
 
 # --- Type scale (points) -------------------------------------------------------
@@ -37,7 +50,6 @@ FONT_PT: dict[str, float] = {
     "title": 12.0,
     "header": 22.0,
 }
-
 
 
 # Full Material 3 style: role -> (size pt, weight). Use for new components.
@@ -53,7 +65,6 @@ TYPE_SCALE: dict[str, tuple[float, int]] = {
 }
 
 
-
 # --- Elevation ---------------------------------------------------------------
 # level -> (blur radius px, y offset px, shadow alpha 0-255).
 # Use with QGraphicsDropShadowEffect on containers (cards, dialogs, FAB), not on
@@ -65,7 +76,6 @@ ELEVATION: dict[int, tuple[int, int, int]] = {
     2: (12, 3, 56),
     3: (24, 8, 66),
 }
-
 
 
 # --- Motion --------------------------------------------------------------------
@@ -80,14 +90,12 @@ MOTION_MS: dict[str, int] = {
 }
 
 
-
 MOTION_EASING: dict[str, str] = {
     "fast": "OutCubic",
     "standard": "InOutCubic",
     "emphasized": "OutQuint",
     "spring": "OutBack",
 }
-
 
 
 # --- State layers (Material 3) -------------------------------------------------
@@ -102,7 +110,6 @@ STATE_OPACITY: dict[str, float] = {
 }
 
 
-
 def motion_ms(name: str, reduced: bool = False) -> int:
     """Duration for a motion token. 0 when the user asked for reduced motion
     (pass accessibility.reduced_motion_enabled())."""
@@ -111,11 +118,9 @@ def motion_ms(name: str, reduced: bool = False) -> int:
     return MOTION_MS.get(name, MOTION_MS["standard"])
 
 
-
 def elevation(level: int) -> tuple[int, int, int]:
     """(blur, y_offset, alpha) for an elevation level, clamped to 0-3."""
     return ELEVATION[max(0, min(3, int(level)))]
-
 
 
 def with_alpha(hex_color: str, opacity: float) -> str:
@@ -123,5 +128,5 @@ def with_alpha(hex_color: str, opacity: float) -> str:
     value = hex_color.lstrip("#")
     if len(value) != 6:
         raise ValueError(f"expected #RRGGBB, got {hex_color!r}")
-    r, g, b = (int(value[i:i + 2], 16) for i in (0, 2, 4))
+    r, g, b = (int(value[i : i + 2], 16) for i in (0, 2, 4))
     return f"rgba({r}, {g}, {b}, {max(0.0, min(1.0, opacity)):.2f})"

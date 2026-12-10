@@ -11,10 +11,9 @@
 - The real entry point (`python src/ui/main.py`) starts and shows the main window.
 """
 
-
 import _testkit
 
-_testkit.install_quiet_qt_handler()   # quiet Qt messages; imports also put src/ and src/ui on sys.path
+_testkit.install_quiet_qt_handler()  # quiet Qt messages; imports also put src/ and src/ui on sys.path
 
 
 import io
@@ -46,6 +45,13 @@ class ResolveFolderSafetyTests(unittest.TestCase):
     def test_a_relative_folder_lands_under_the_base(self):
         self.assertEqual(self.resolve("movies"), os.path.normpath(os.path.join(self.base, "movies")))
 
+    def test_the_home_folder_and_hidden_config_folders_are_refused(self):
+        home = Path.home()
+        for text in (str(home), str(home / ".config"), str(home / ".local" / "share")):
+            with self.assertRaises(integration.ApiError, msg=text):
+                self.resolve(text)
+        self.assertEqual(self.resolve(str(home / "Downloads" / "x")), os.path.normpath(str(home / "Downloads" / "x")))
+
     def test_a_relative_folder_cannot_climb_out_of_the_base(self):
         for text in ("..", "../x", "a/../../x"):
             with self.assertRaises(mcp_server.ApiError, msg=text):
@@ -58,8 +64,11 @@ class ResolveFolderSafetyTests(unittest.TestCase):
 
     def test_folders_that_run_code_or_hold_keys_are_refused(self):
         home = os.path.expanduser("~")
-        for text in (os.path.join(home, ".ssh"), os.path.join(home, ".config", "autostart", "x"),
-                     os.path.join(home, "Library", "LaunchAgents")):
+        for text in (
+            os.path.join(home, ".ssh"),
+            os.path.join(home, ".config", "autostart", "x"),
+            os.path.join(home, "Library", "LaunchAgents"),
+        ):
             with self.assertRaises(mcp_server.ApiError, msg=text):
                 self.resolve(text)
 
@@ -109,22 +118,48 @@ class ResolveFolderSymlinkTests(unittest.TestCase):
 
 class FakeManager:
     def __init__(self):
-        self.queue_items = {"item1": {"status": "Queued", "title": "A", "url": "https://x.test/a", "secret": object()},
-                            "item2": {"status": "Failed", "title": "B", "url": "https://x.test/b", "error": "boom"}}
+        self.queue_items = {
+            "item1": {"status": "Queued", "title": "A", "url": "https://x.test/a", "secret": object()},
+            "item2": {"status": "Failed", "title": "B", "url": "https://x.test/b", "error": "boom"},
+        }
         self.queue_paused = False
         self.calls = []
 
-    def summary_counts(self): return {"active": 0, "queued": 1, "paused": 0, "done": 0, "failed": 1}
-    def get_item(self, i): return self.queue_items.get(i)
-    def pause_item(self, i): self.calls.append(("pause", i)); self.queue_items[i]["status"] = "Paused"
-    def resume_item(self, i): self.calls.append(("resume", i))
-    def cancel_item(self, i): self.calls.append(("cancel", i))
-    def retry_item(self, i): self.calls.append(("retry", i))
-    def remove_item(self, i): self.calls.append(("remove", i)); return self.queue_items.pop(i)
-    def pause_all(self): self.calls.append("pause_all"); return 1
-    def resume_all(self): return 2
-    def cancel_all(self): return (3, 0)
-    def retry_all_failed(self): return 1
+    def summary_counts(self):
+        return {"active": 0, "queued": 1, "paused": 0, "done": 0, "failed": 1}
+
+    def get_item(self, i):
+        return self.queue_items.get(i)
+
+    def pause_item(self, i):
+        self.calls.append(("pause", i))
+        self.queue_items[i]["status"] = "Paused"
+
+    def resume_item(self, i):
+        self.calls.append(("resume", i))
+
+    def cancel_item(self, i):
+        self.calls.append(("cancel", i))
+
+    def retry_item(self, i):
+        self.calls.append(("retry", i))
+
+    def remove_item(self, i):
+        self.calls.append(("remove", i))
+        return self.queue_items.pop(i)
+
+    def pause_all(self):
+        self.calls.append("pause_all")
+        return 1
+
+    def resume_all(self):
+        return 2
+
+    def cancel_all(self):
+        return (3, 0)
+
+    def retry_all_failed(self):
+        return 1
 
 
 class FakeBackend(ApiBackend):
@@ -134,7 +169,8 @@ class FakeBackend(ApiBackend):
         self.mgr = FakeManager()
         self.added = []
 
-    def manager(self): return self.mgr
+    def manager(self):
+        return self.mgr
 
     def add_urls(self, urls, folder, sha256="", mirrors=None, allow_duplicates=False, headers=None):
         self.allow_duplicates = allow_duplicates
@@ -148,11 +184,13 @@ class FakeBackend(ApiBackend):
             ids.append(iid)
         return ids
 
-    def history(self, query, limit): return [{"title": f"hit {query}", "limit": limit}]
+    def history(self, query, limit):
+        return [{"title": f"hit {query}", "limit": limit}]
 
     dups = []
 
-    def last_duplicates(self): return list(self.dups)
+    def last_duplicates(self):
+        return list(self.dups)
 
 
 TOKEN = "t" * 32
@@ -171,7 +209,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_auth_required_but_not_for_health(self):
         self.assertEqual(self.call("GET", "/v1/status", headers={"host": "127.0.0.1"})[0], 401)
-        self.assertEqual(self.call("GET", "/v1/status", headers={"host": "127.0.0.1", "authorization": "Bearer nope"})[0], 401)
+        self.assertEqual(
+            self.call("GET", "/v1/status", headers={"host": "127.0.0.1", "authorization": "Bearer nope"})[0], 401
+        )
         self.assertEqual(self.call("GET", "/v1/health", headers={"host": "localhost:1"})[0], 200)
         code, data = self.call("GET", "/v1/status")
         self.assertEqual((code, data["version"], data["counts"]["failed"]), (200, "9.9", 1))
@@ -203,6 +243,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_public_item_says_whether_it_is_a_file_or_a_media_download(self):
         from core.system.integration import public_item
+
         self.assertEqual(public_item("1", {"status": "Queued", "options": {"_job_kind": "direct"}})["kind"], "file")
         self.assertEqual(public_item("2", {"status": "Queued", "options": {}})["kind"], "media")
         self.assertNotIn("options", public_item("3", {"options": {"proxy": "http://secret"}}))
@@ -212,8 +253,13 @@ class ServiceTests(unittest.TestCase):
         code, _ = self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": digest.upper()})
         self.assertEqual(code, 200)
         self.assertEqual(self.b.added[-1], (["https://example.com/f.bin"], None, digest))
-        self.assertEqual(self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": "xyz"})[0], 400)
-        self.assertEqual(self.call("POST", "/v1/downloads", {"urls": ["https://a.test/1", "https://a.test/2"], "sha256": digest})[0], 400)
+        self.assertEqual(
+            self.call("POST", "/v1/downloads", {"url": "https://example.com/f.bin", "sha256": "xyz"})[0], 400
+        )
+        self.assertEqual(
+            self.call("POST", "/v1/downloads", {"urls": ["https://a.test/1", "https://a.test/2"], "sha256": digest})[0],
+            400,
+        )
 
     def test_add_accepts_mirrors_for_one_link_only(self):
         url = "https://example.com/f.bin"
@@ -222,7 +268,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.b.mirrors, ["https://m.test/f.bin"])
         self.assertEqual(self.call("POST", "/v1/downloads", {"url": url, "mirrors": ["ftp://x"]})[0], 400)
         self.assertEqual(self.call("POST", "/v1/downloads", {"url": url, "mirrors": "https://m.test"})[0], 400)
-        self.assertEqual(self.call("POST", "/v1/downloads", {"urls": [url, url + "2"], "mirrors": ["https://m.test/f"]})[0], 400)
+        self.assertEqual(
+            self.call("POST", "/v1/downloads", {"urls": [url, url + "2"], "mirrors": ["https://m.test/f"]})[0], 400
+        )
 
     def test_item_and_queue_actions(self):
         self.assertEqual(self.call("POST", "/v1/downloads/item1/pause")[1]["status"], "Paused")
@@ -259,6 +307,7 @@ class SocketTests(unittest.TestCase):
             req = urllib.request.Request(base + path, headers={"Authorization": f"Bearer {token}"})
             with urllib.request.urlopen(req, timeout=5) as r:
                 return json.loads(r.read())
+
         self.assertEqual(get("/v1/status")["version"], "9.9")
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             get("/v1/status", "wrong")
@@ -271,18 +320,36 @@ class SocketTests(unittest.TestCase):
         self.assertIsNone(mcp_server.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}, api))
         tools = mcp_server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, api)["result"]["tools"]
         self.assertIn("add_downloads", {t["name"] for t in tools})
-        out = mcp_server.handle_message({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                                         "params": {"name": "add_downloads", "arguments": {"urls": ["https://example.com/q"]}}}, api)
+        out = mcp_server.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "add_downloads", "arguments": {"urls": ["https://example.com/q"]}},
+            },
+            api,
+        )
         self.assertFalse(out["result"]["isError"])
         self.assertIn("Queued", out["result"]["content"][0]["text"])
-        out = mcp_server.handle_message({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                                         "params": {"name": "get_download", "arguments": {"id": "nope"}}}, api)
+        out = mcp_server.handle_message(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "get_download", "arguments": {"id": "nope"}},
+            },
+            api,
+        )
         self.assertTrue(out["result"]["isError"])
         bad = mcp_server.ApiClient(base, "wrong")
-        out = mcp_server.handle_message({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                                         "params": {"name": "queue_status", "arguments": {}}}, bad)
+        out = mcp_server.handle_message(
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "queue_status", "arguments": {}}},
+            bad,
+        )
         self.assertTrue(out["result"]["isError"])
-        self.assertEqual(mcp_server.handle_message({"jsonrpc": "2.0", "id": 6, "method": "bogus"}, api)["error"]["code"], -32601)
+        self.assertEqual(
+            mcp_server.handle_message({"jsonrpc": "2.0", "id": 6, "method": "bogus"}, api)["error"]["code"], -32601
+        )
 
     def test_stdio_loop_and_unreachable_app(self):
         stdin = io.StringIO('{"jsonrpc":"2.0","id":1,"method":"ping"}\nnot json\n')
@@ -294,8 +361,10 @@ class SocketTests(unittest.TestCase):
         lines = [json.loads(x) for x in stdout.getvalue().splitlines()]
         self.assertEqual(lines[0]["result"], {})
         self.assertEqual(lines[1]["error"]["code"], -32700)
-        out = mcp_server.handle_message({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
-                                         "params": {"name": "queue_status", "arguments": {}}}, mcp_server.ApiClient("http://127.0.0.1:1", "x"))
+        out = mcp_server.handle_message(
+            {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "queue_status", "arguments": {}}},
+            mcp_server.ApiClient("http://127.0.0.1:1", "x"),
+        )
         self.assertIn("not reachable", out["result"]["content"][0]["text"])
 
 
@@ -303,13 +372,18 @@ class GuiThreadTests(unittest.TestCase):
     def test_invoker_runs_worker_calls_on_the_gui_thread(self):
         import threading
         import time
+
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
+
         app = QApplication.instance() or QApplication([])
         from ui.system.tools import GuiInvoker
+
         inv = GuiInvoker()
         out = []
-        t = threading.Thread(target=lambda: out.append(inv(lambda: threading.current_thread() is threading.main_thread())))
+        t = threading.Thread(
+            target=lambda: out.append(inv(lambda: threading.current_thread() is threading.main_thread()))
+        )
         t.start()
         end = time.time() + 5
         while t.is_alive() and time.time() < end:
@@ -349,8 +423,12 @@ class ExtensionFilesTests(unittest.TestCase):
         m = self.manifest
         self.assertEqual(m["manifest_version"], 3)
         self.assertIn("nativeMessaging", m["permissions"])
-        refs = [m["background"]["service_worker"], m["action"]["default_popup"], *m["icons"].values(),
-                *[j for c in m["content_scripts"] for j in c["js"]]]
+        refs = [
+            m["background"]["service_worker"],
+            m["action"]["default_popup"],
+            *m["icons"].values(),
+            *[j for c in m["content_scripts"] for j in c["js"]],
+        ]
         for ref in refs:
             self.assertTrue((self.dir / ref).is_file(), ref)
 
@@ -377,8 +455,12 @@ class RequestHeaderTests(unittest.TestCase):
         return self.s.handle("POST", "/v1/downloads", GOOD, json.dumps(body).encode())
 
     def test_headers_reach_the_backend_and_unknown_ones_are_dropped(self):
-        code, _ = self.post({"urls": ["https://example.com/f.zip"],
-                             "headers": {"referer": "https://example.com/page", "cookie": "a=b", "x_other": "ignored"}})
+        code, _ = self.post(
+            {
+                "urls": ["https://example.com/f.zip"],
+                "headers": {"referer": "https://example.com/page", "cookie": "a=b", "x_other": "ignored"},
+            }
+        )
         self.assertEqual(code, 200)
         self.assertEqual(self.b.headers, {"referer": "https://example.com/page", "cookie": "a=b"})
 
@@ -396,8 +478,11 @@ class RequestHeaderTests(unittest.TestCase):
 
             def alive(self):
                 return True
+
         with unittest.mock.patch.object(bi, "ensure_running", return_value=True):
-            reply = bi.handle({"type": "add", "urls": ["https://example.com/f.zip"], "headers": {"cookie": "a=b"}}, Api())
+            reply = bi.handle(
+                {"type": "add", "urls": ["https://example.com/f.zip"], "headers": {"cookie": "a=b"}}, Api()
+            )
         self.assertTrue(reply["ok"])
         self.assertEqual(sent[0]["headers"], {"cookie": "a=b"})
 
@@ -407,13 +492,19 @@ class RequestHeaderTests(unittest.TestCase):
         class Job:
             options = {"_job_kind": DIRECT_KIND, "direct_headers": {"Accept": "*/*"}}
             queue = ""
+
         job = Job()
         job.options = dict(Job.options)
-        apply_api_extras(job, headers={"referer": "https://r.test/", "user_agent": "UA", "cookie": "s=1"}, queue="Night")
-        self.assertEqual(job.options["direct_headers"], {"Accept": "*/*", "Referer": "https://r.test/", "User-Agent": "UA"})
+        apply_api_extras(
+            job, headers={"referer": "https://r.test/", "user_agent": "UA", "cookie": "s=1"}, queue="Night"
+        )
+        self.assertEqual(
+            job.options["direct_headers"], {"Accept": "*/*", "Referer": "https://r.test/", "User-Agent": "UA"}
+        )
         self.assertEqual(job.options["direct_cookie_header"], "s=1")
         self.assertEqual(job.queue, "Night")
         from core.base import _QUEUE_SECRET_OPTION_KEYS
+
         self.assertIn("direct_cookie_header", _QUEUE_SECRET_OPTION_KEYS)
 
 
@@ -423,9 +514,12 @@ class ExtensionRulesTests(unittest.TestCase):
     def test_extension_rule_checks_pass(self):
         import shutil
         import subprocess
+
         node = shutil.which("node")
         self.assertTrue(node, "Node.js is needed to check the browser extension's capture rules (https://nodejs.org)")
-        done = subprocess.run([node, str(ROOT / "extension" / "rules.test.js")], capture_output=True, text=True, timeout=60)
+        done = subprocess.run(
+            [node, str(ROOT / "extension" / "rules.test.js")], capture_output=True, text=True, timeout=60
+        )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_manifest_loads_the_rules_and_asks_for_cookies_only_when_the_person_does(self):
@@ -449,14 +543,18 @@ class HostProtocolTests(unittest.TestCase):
         nh.write_message(out, {"a": 1})
         self.assertEqual(nh.read_message(io.BytesIO(out.getvalue())), {"a": 1})
         self.assertIsNone(nh.read_message(io.BytesIO(b"")))
-        self.assertIsNone(nh.read_message(io.BytesIO(b"\x05\x00\x00\x00ab")))     # truncated
+        self.assertIsNone(nh.read_message(io.BytesIO(b"\x05\x00\x00\x00ab")))  # truncated
         with self.assertRaises(ValueError):
             nh.read_message(io.BytesIO(struct.pack("<I", nh.MAX_MESSAGE + 1)))
 
     def test_serve_status_add_and_errors(self):
-        stdin = io.BytesIO(frame({"type": "status"}) + frame({"type": "add", "urls": ["https://example.com/v"]})
-                           + frame({"type": "add", "urls": ["javascript:alert(1)"]}) + frame({"type": "bogus"})
-                           + frame({"type": "add", "urls": []}))
+        stdin = io.BytesIO(
+            frame({"type": "status"})
+            + frame({"type": "add", "urls": ["https://example.com/v"]})
+            + frame({"type": "add", "urls": ["javascript:alert(1)"]})
+            + frame({"type": "bogus"})
+            + frame({"type": "add", "urls": []})
+        )
         stdout = io.BytesIO()
         nh.serve(stdin, stdout, self.api)
         replies, buf = [], io.BytesIO(stdout.getvalue())
@@ -488,13 +586,19 @@ class HostProtocolTests(unittest.TestCase):
 class MainEntryPointTests(unittest.TestCase):
     def test_native_host_flag_answers_without_starting_the_gui(self):
         import subprocess
+
         backend = FakeBackend()
         server = ApiServer(ApiService(backend, TOKEN), port=0)
         port = server.start()
         self.addCleanup(server.stop)
         env = dict(os.environ, MDU_API_TOKEN=TOKEN, MDU_API_PORT=str(port))
-        done = subprocess.run([sys.executable, str(ROOT / "src" / "ui" / "main.py"), "--native-host"],
-                              input=frame({"type": "status"}), capture_output=True, env=env, timeout=90)
+        done = subprocess.run(
+            [sys.executable, str(ROOT / "src" / "ui" / "main.py"), "--native-host"],
+            input=frame({"type": "status"}),
+            capture_output=True,
+            env=env,
+            timeout=90,
+        )
         self.assertEqual(done.returncode, 0, done.stderr)
         reply = nh.read_message(io.BytesIO(done.stdout))
         self.assertTrue(reply["ok"])
@@ -550,7 +654,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(self.m["manifest_version"], 3)
         self.assertRegex(self.m["version"], r"^\d+(\.\d+){0,3}$")
         self.assertLessEqual(len(self.m["name"]), 45)
-        self.assertLessEqual(len(self.m["description"]), 132)   # Chrome Web Store limit
+        self.assertLessEqual(len(self.m["description"]), 132)  # Chrome Web Store limit
 
     def test_icons_exist_with_the_declared_size(self):
         for size, rel in self.m["icons"].items():
@@ -567,7 +671,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_firefox_fields_and_both_background_forms(self):
         self.assertTrue(re.match(r".+@.+", self.m["browser_specific_settings"]["gecko"]["id"]))
-        self.assertIn("scripts", self.m["background"])          # Firefox runs a background script, Chrome a worker
+        self.assertIn("scripts", self.m["background"])  # Firefox runs a background script, Chrome a worker
         self.assertIn("service_worker", self.m["background"])
 
     def test_every_permission_is_used_and_explained(self):
@@ -577,6 +681,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_extension_id_matches_the_registered_host(self):
         from core.system.integration import chromium_extension_id
+
         self.assertRegex(chromium_extension_id(), r"^[a-p]{32}$")
 
 
@@ -613,8 +718,8 @@ app = None
 def _setup_cli_and_raw_options():
     global app
     app = QApplication.instance() or QApplication([])
-    app.setStyleSheet(theme.build_stylesheet('light'))
-    ui_kit.set_theme('light')
+    app.setStyleSheet(theme.build_stylesheet("light"))
+    ui_kit.set_theme("light")
     motion.reset_cache()
 
 
@@ -631,6 +736,7 @@ CMDS = [
 class CliHelperTests(unittest.TestCase):
     def test_negative_timeout_is_rejected_zero_and_positive_accepted(self):
         from core.system.integration import build_parser
+
         parser = build_parser()
         self.assertEqual(parser.parse_args(["--timeout", "0"]).timeout, 0)
         self.assertEqual(parser.parse_args(["--timeout", "30"]).timeout, 30)
@@ -639,6 +745,7 @@ class CliHelperTests(unittest.TestCase):
 
     def test_find_profile_by_id_and_name(self):
         from core.system.integration import find_profile
+
         custom = [{"id": "custom:1", "name": "Mine"}]
         builtin = {"archive": {"name": "Archive MKV"}}
         self.assertEqual(find_profile("custom:1", "", custom, builtin), (custom[0], ""))
@@ -649,6 +756,7 @@ class CliHelperTests(unittest.TestCase):
 
     def test_unknown_profile_gives_a_warning_not_silence(self):
         from core.system.integration import find_profile
+
         for pid, name in (("custom:zzz", ""), ("builtin:nope", ""), ("", "typo")):
             profile, warning = find_profile(pid, name, [], {})
             self.assertIsNone(profile)
@@ -656,9 +764,10 @@ class CliHelperTests(unittest.TestCase):
 
     def test_exit_codes(self):
         from core.system.integration import exit_code
+
         self.assertEqual(exit_code([], False), 0)
         self.assertEqual(exit_code(["x"], False), 1)
-        self.assertEqual(exit_code([], True), 3)        # timeout with nothing failed yet
+        self.assertEqual(exit_code([], True), 3)  # timeout with nothing failed yet
         self.assertEqual(exit_code(["x"], True), 3)
 
 
@@ -666,6 +775,7 @@ class CliRunTests(unittest.TestCase):
     def _run(self, argv, settings=None):
         from core.downloads.queue_manager import SettingsPanel as OptionsPanel
         from ui import main
+
         calls = []
         real = OptionsPanel.current_settings_dict
 
@@ -674,17 +784,21 @@ class CliRunTests(unittest.TestCase):
             calls.append(dict(values))
             return values
 
-        with patch("core.base.configure_logging"), \
-                patch("core.base.load_settings", return_value=settings or {}), \
-                patch("core.base.validate_settings", side_effect=lambda s: s), \
-                patch.object(OptionsPanel, "current_settings_dict", spy), \
-                patch("sys.stdout", io.StringIO()), redirect_stderr(io.StringIO()) as err:
+        with (
+            patch("core.base.configure_logging"),
+            patch("core.base.load_settings", return_value=settings or {}),
+            patch("core.base.validate_settings", side_effect=lambda s: s),
+            patch.object(OptionsPanel, "current_settings_dict", spy),
+            patch("sys.stdout", io.StringIO()),
+            redirect_stderr(io.StringIO()) as err,
+        ):
             code = main._cli_main(argv)
         return code, calls, err.getvalue()
 
     def test_saved_settings_are_applied_without_a_profile(self):
-        code, calls, _ = self._run(["--url", "https://example.com/v", "--dry-run"],
-                                   {"media_type": "audio", "folder": "/x"})
+        code, calls, _ = self._run(
+            ["--url", "https://example.com/v", "--dry-run"], {"media_type": "audio", "folder": "/x"}
+        )
         self.assertEqual(code, 0)
         self.assertTrue(calls and calls[0].get("media_type") == "audio")
 
@@ -708,6 +822,7 @@ class RawOptionFlagTests(unittest.TestCase):
 
     def test_short_flag_clusters(self):
         from core.processing import media as ro
+
         for denied in ("-xU", "-xs", "-xa /etc/hostname", "-xF", "-Uabc"):
             self.assertTrue(ro.parse(denied).errors, denied)
         for fine in ("-fbest", "-f best", "-x", "-qx", "--format best"):
@@ -726,7 +841,7 @@ class CommandSearchTests(unittest.TestCase):
     def test_prefix_beats_substring_beats_letters(self):
         self.assertEqual(self.ids("go to q")[0], "go.queue")
         self.assertEqual(self.ids("dark")[0], "theme")
-        self.assertIn("go.download", self.ids("gd"))          # in-order letters
+        self.assertIn("go.download", self.ids("gd"))  # in-order letters
         self.assertEqual(self.ids("zzzz"), [])
 
     def test_keywords_and_group(self):
@@ -739,6 +854,7 @@ class CommandSearchTests(unittest.TestCase):
     def test_broken_enabled_callback_is_skipped(self):
         def boom():
             raise RuntimeError
+
         bad = cs.Command("bad", "Bad", enabled=boom)
         self.assertEqual([c.id for c in cs.rank([bad] + CMDS, "bad")], [])
 
@@ -761,9 +877,21 @@ class RawOptionsTests(unittest.TestCase):
             self.assertEqual(r.options, {})
 
     def test_denied(self):
-        for text in ("--exec 'rm x'", "--exec=calc", "--exec-before-download x", "-a list.txt",
-                     "-o x", "--paths /tmp", "-U", "--simulate", "-J", "--config-locations x",
-                     "--plugin-dirs x", "--load-info-json x", "-ofoo"):
+        for text in (
+            "--exec 'rm x'",
+            "--exec=calc",
+            "--exec-before-download x",
+            "-a list.txt",
+            "-o x",
+            "--paths /tmp",
+            "-U",
+            "--simulate",
+            "-J",
+            "--config-locations x",
+            "--plugin-dirs x",
+            "--load-info-json x",
+            "-ofoo",
+        ):
             r = ro.parse(text)
             self.assertFalse(r.ok, text)
             self.assertTrue(r.errors, text)
@@ -792,12 +920,18 @@ class RawOptionsTests(unittest.TestCase):
 
     def test_apply_merge_rules(self):
         ro.set_active("--limit-rate 1M\n-f 'bv*+ba'\n--embed-metadata")
-        opts = {"format": "old", "ratelimit": 5, "outtmpl": "keep",
-                "postprocessors": [{"key": "FFmpegMetadata", "add_chapters": True, "add_metadata": True,
-                                    "add_infojson": "if_exists"}, {"key": "Other"}]}
+        opts = {
+            "format": "old",
+            "ratelimit": 5,
+            "outtmpl": "keep",
+            "postprocessors": [
+                {"key": "FFmpegMetadata", "add_chapters": True, "add_metadata": True, "add_infojson": "if_exists"},
+                {"key": "Other"},
+            ],
+        }
         out = ro.apply(opts)
-        self.assertEqual(out["format"], "bv*+ba")          # overridable
-        self.assertEqual(out["ratelimit"], 5)              # app wins
+        self.assertEqual(out["format"], "bv*+ba")  # overridable
+        self.assertEqual(out["ratelimit"], 5)  # app wins
         self.assertEqual(out["outtmpl"], "keep")
         self.assertEqual([p["key"] for p in out["postprocessors"]], ["FFmpegMetadata", "Other"])  # no duplicate
 
@@ -817,17 +951,19 @@ class RawOptionsTests(unittest.TestCase):
 class PaletteAndRawOptionDialogTests(unittest.TestCase):
     def test_palette_filter_navigate_accept(self):
         from ui.pages.panels import CommandPalette
+
         p = CommandPalette(CMDS, ["theme"])
         self.addCleanup(p.deleteLater)
         self.assertEqual(p.visible_ids()[0], "theme")
         p.search.setText("go to")
-        self.assertEqual(p.visible_ids()[:2], ["go.queue", "go.download"])   # shorter title first
+        self.assertEqual(p.visible_ids()[:2], ["go.queue", "go.download"])  # shorter title first
         p._move(1)
         p._accept_current()
         self.assertEqual(p.chosen().id, "go.download")
 
     def test_palette_keyboard_via_event_filter(self):
         from ui.pages.panels import CommandPalette
+
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.show()
@@ -838,6 +974,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
 
     def test_palette_no_match_and_accept_does_nothing(self):
         from ui.pages.panels import CommandPalette
+
         p = CommandPalette(CMDS)
         self.addCleanup(p.deleteLater)
         p.search.setText("qqqq")
@@ -847,13 +984,20 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
 
     def test_run_palette_runs_after_close_and_tracks_recent(self):
         from ui.pages import panels as command_palette
+
         ran = []
         cmds = [cs.Command("a", "Alpha", run=lambda: ran.append("a")), cs.Command("b", "Beta")]
         recent = ["b"]
-        with patch.object(command_palette.CommandPalette, "exec", lambda self: (self._refilter(), self._accept_current(), 1)[2]):
+        with patch.object(
+            command_palette.CommandPalette, "exec", lambda self: (self._refilter(), self._accept_current(), 1)[2]
+        ):
             self.assertEqual(command_palette.run_palette(None, cmds, recent), "b")
         self.assertEqual(recent, ["b"])
-        with patch.object(command_palette.CommandPalette, "exec", lambda self: (self.search.setText("alp"), self._accept_current(), 1)[2]):
+        with patch.object(
+            command_palette.CommandPalette,
+            "exec",
+            lambda self: (self.search.setText("alp"), self._accept_current(), 1)[2],
+        ):
             self.assertEqual(command_palette.run_palette(None, cmds, recent), "a")
         self.assertEqual(recent, ["a", "b"])
         QTest.qWait(30)
@@ -861,6 +1005,7 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
 
     def test_raw_dialog_validation_gates_save(self):
         from ui.pages.panels import RawOptionsDialog
+
         d = RawOptionsDialog("--limit-rate 1M")
         self.addCleanup(d.deleteLater)
         self.assertTrue(d.save_button.isEnabled())
@@ -876,8 +1021,11 @@ class PaletteAndRawOptionDialogTests(unittest.TestCase):
 class PostRulesSettingsTests(unittest.TestCase):
     def test_settings_validation_cleans_rules(self):
         from core.base import validate_settings
-        v = validate_settings({"post_download_rules": [
-            {"name": "ok", "action": "move", "dest_folder": "/x"}, "junk", {"action": "rm"}]}, {})
+
+        v = validate_settings(
+            {"post_download_rules": [{"name": "ok", "action": "move", "dest_folder": "/x"}, "junk", {"action": "rm"}]},
+            {},
+        )
         self.assertEqual([r["action"] for r in v["post_download_rules"]], ["move", "convert_audio"])
         self.assertEqual(validate_settings({"post_download_rules": "no"}, {})["post_download_rules"], [])
         base = {"post_download_rules": [{"name": "kept"}]}
@@ -898,11 +1046,31 @@ SETTINGS = [
     {},
     {"media_type": "audio", "audio_format": "MP3", "mp3_quality": "192 kbps", "embed_metadata": True},
     {"preferred_quality": "720p", "container": "MP4", "download_subs": True, "sub_lang": "en, de", "sub_format": "SRT"},
-    {"filename_format": "Custom", "custom_filename_template": "%(uploader)s - %(title)s", "proxy": "http://127.0.0.1:3128",
-     "user_agent": "UA/1", "referer": "https://r.test", "custom_headers": "X-A: 1", "force_ip_mode": "ipv4"},
-    {"sponsorblock": True, "sponsorblock_cats": "Sponsors only", "split_chapters": True, "clip_enabled": True,
-     "clip_start": "0:10", "clip_end": "0:20", "download_archive_enabled": True, "download_archive_path": "/tmp/a.txt"},
-    {"min_request_interval_ms": 500, "max_request_interval_ms": 900, "concurrent_fragment_downloads": 4, "max_size_mb": 50},
+    {
+        "filename_format": "Custom",
+        "custom_filename_template": "%(uploader)s - %(title)s",
+        "proxy": "http://127.0.0.1:3128",
+        "user_agent": "UA/1",
+        "referer": "https://r.test",
+        "custom_headers": "X-A: 1",
+        "force_ip_mode": "ipv4",
+    },
+    {
+        "sponsorblock": True,
+        "sponsorblock_cats": "Sponsors only",
+        "split_chapters": True,
+        "clip_enabled": True,
+        "clip_start": "0:10",
+        "clip_end": "0:20",
+        "download_archive_enabled": True,
+        "download_archive_path": "/tmp/a.txt",
+    },
+    {
+        "min_request_interval_ms": 500,
+        "max_request_interval_ms": 900,
+        "concurrent_fragment_downloads": 4,
+        "max_size_mb": 50,
+    },
 ]
 
 
@@ -911,6 +1079,7 @@ class ParityTests(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
 
         from ui.pages.panels import OptionsPanel
+
         QApplication.instance() or QApplication([])
         for settings in SETTINGS:
             with self.subTest(settings=settings):
@@ -918,8 +1087,13 @@ class ParityTests(unittest.TestCase):
                 gui.apply_settings(settings)
                 head = SettingsPanel(settings)
                 a = build_download_job(gui, "/f", gui.current_outtmpl(), gui.retry_policy(), "https://x.test/v").options
-                b = build_download_job(head, "/f", head.current_outtmpl(), head.retry_policy(), "https://x.test/v").options
-                self.assertEqual(json.dumps(a, sort_keys=True, default=lambda o: type(o).__name__), json.dumps(b, sort_keys=True, default=lambda o: type(o).__name__))
+                b = build_download_job(
+                    head, "/f", head.current_outtmpl(), head.retry_policy(), "https://x.test/v"
+                ).options
+                self.assertEqual(
+                    json.dumps(a, sort_keys=True, default=lambda o: type(o).__name__),
+                    json.dumps(b, sort_keys=True, default=lambda o: type(o).__name__),
+                )
 
 
 class HeadlessRunTests(unittest.TestCase):
@@ -953,20 +1127,37 @@ class HeadlessRunTests(unittest.TestCase):
         core.shutdown()
         self.assertEqual(calls, ["manager", "scheduler"])
 
+    save_ok = True
+
     def _persistent_core(self, settings, state=None, **kw):
         from unittest.mock import patch
 
         from core.downloads import queue_manager as qm
+
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
-        patches = [patch.object(qm.QueueManager, "load_saved_state", staticmethod(lambda: state)),
-                   patch.object(qm.QueueManager, "clear_saved_state", staticmethod(lambda: self.cleared.append(1))),
-                   patch.object(qm.QueueManager, "restore_state", autospec=True,
-                                side_effect=lambda mgr, st, on_item_restored=None: (on_item_restored("a"), (1, 0))[1]),
-                   patch.object(qm.QueueManager, "apply_session_options", autospec=True,
-                                side_effect=lambda mgr, item_id, opts: self.applied.append((item_id, opts))),
-                   patch.object(qm.QueueManager, "save_state", autospec=True,
-                                side_effect=lambda mgr: self.saves.append(1) or True)]
+        patches = [
+            patch.object(qm.QueueManager, "load_saved_state", staticmethod(lambda: state)),
+            patch.object(qm.QueueManager, "clear_saved_state", staticmethod(lambda: self.cleared.append(1))),
+            patch.object(
+                qm.QueueManager,
+                "restore_state",
+                autospec=True,
+                side_effect=lambda mgr, st, on_item_restored=None: (on_item_restored("a"), (1, 0))[1],
+            ),
+            patch.object(
+                qm.QueueManager,
+                "apply_session_options",
+                autospec=True,
+                side_effect=lambda mgr, item_id, opts: self.applied.append((item_id, opts)),
+            ),
+            patch.object(
+                qm.QueueManager,
+                "save_state",
+                autospec=True,
+                side_effect=lambda mgr: self.saves.append(1) or self.save_ok,
+            ),
+        ]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -977,12 +1168,41 @@ class HeadlessRunTests(unittest.TestCase):
         state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
         core = self._persistent_core({"proxy": "http://proxy.test:3128", "user_agent": "UA/1"}, state)
         self.assertEqual(core.restored_count, 1)
-        self.assertEqual(self.cleared, [1])
+        self.assertEqual(self.cleared, [], "the old queue file is replaced by a save, never deleted first")
+        self.assertGreaterEqual(len(self.saves), 1, "the restored queue is written out at once")
         self.assertEqual(self.applied[0][0], "a")
         self.assertEqual(self.applied[0][1]["proxy"], "http://proxy.test:3128")
         self.assertEqual(self.applied[0][1]["http_headers"]["User-Agent"], "UA/1")
         core.shutdown()
-        self.assertGreaterEqual(len(self.saves), 1)         # saved once more when stopping
+        self.assertGreaterEqual(len(self.saves), 1)  # saved once more when stopping
+
+    def test_a_failed_first_save_keeps_the_old_queue_file(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        self.save_ok = False
+        state = {"items": {"a": {"url": "http://x/y", "status": "Queued"}}, "pending_ids": ["a"]}
+        core = self._persistent_core({}, state)
+        self.addCleanup(core.shutdown)
+        self.assertEqual(core.restored_count, 1)
+        self.assertGreaterEqual(len(self.saves), 1)
+        self.assertEqual(self.cleared, [])
+
+    def test_shutdown_runs_the_manager_on_the_dispatcher_thread_then_saves(self):
+        self.cleared, self.applied, self.saves = [], [], []
+        order = []
+        core = self._persistent_core({})
+        dispatcher = core.scheduler._thread
+        core.manager.shutdown = lambda: order.append(("shutdown", threading.current_thread() is dispatcher))
+        core.manager.save_state = lambda: order.append(("save", threading.current_thread() is dispatcher)) or True
+        core.shutdown()
+        self.assertEqual(order, [("shutdown", True), ("save", True)])
+
+    def test_run_until_done_leaves_no_listener_behind(self):
+        core = HeadlessCore({"folder": str(Path(tempfile.mkdtemp()))})
+        self.addCleanup(core.shutdown)
+        before = len(core.manager.queue_complete._callbacks)
+        core.run_until_done(timeout=0.05)
+        core.run_until_done(timeout=0.05)
+        self.assertEqual(len(core.manager.queue_complete._callbacks), before)
 
     def test_restore_can_be_switched_off_and_a_plain_core_never_saves(self):
         self.cleared, self.applied, self.saves = [], [], []
@@ -999,8 +1219,10 @@ class HeadlessRunTests(unittest.TestCase):
 
     def test_the_queue_is_saved_on_a_timer(self):
         from core.downloads import queue_manager as qm
+
         self.cleared, self.applied, self.saves = [], [], []
         from unittest.mock import patch
+
         with patch.object(qm.HeadlessCore, "AUTOSAVE_SECONDS", 0.05):
             core = self._persistent_core({})
             self.addCleanup(core.shutdown)
@@ -1027,22 +1249,38 @@ class HeadlessRunTests(unittest.TestCase):
 
     def test_matching_sha256_completes_and_wrong_one_fails(self):
         import hashlib
+
         good = hashlib.sha256(DATA).hexdigest()
         self.assertEqual(self._download_with_hash(good)["status"], "Completed")
         self.assertEqual(self._download_with_hash("0" * 64)["status"], "Failed")
 
     def test_cli_rejects_a_bad_sha256(self):
         from core.system.integration import cli_main
+
         err = io.StringIO()
         with redirect_stderr(err):
             self.assertEqual(cli_main(["--url", "https://x.test/a.bin", "--sha256", "nothex", "--dry-run"]), 2)
-            self.assertEqual(cli_main(["--url", "https://x.test/a.bin", "--url", "https://x.test/b.bin",
-                                       "--sha256", "0" * 64, "--dry-run"]), 2)
+            self.assertEqual(
+                cli_main(
+                    [
+                        "--url",
+                        "https://x.test/a.bin",
+                        "--url",
+                        "https://x.test/b.bin",
+                        "--sha256",
+                        "0" * 64,
+                        "--dry-run",
+                    ]
+                ),
+                2,
+            )
         self.assertEqual(err.getvalue().count("--sha256 needs 64 hexadecimal digits"), 2)
 
     def test_importing_the_core_never_loads_qt(self):
-        code = (f"import sys; sys.path[:0]=[{str(HERE.parent / 'src')!r}]; import core.downloads.queue_manager, core.system.integration;"
-                "print('PySide6' in sys.modules)")
+        code = (
+            f"import sys; sys.path[:0]=[{str(HERE.parent / 'src')!r}]; import core.downloads.queue_manager, core.system.integration;"
+            "print('PySide6' in sys.modules)"
+        )
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.stdout.strip(), "False", out.stderr)
 
@@ -1112,8 +1350,10 @@ class ConsoleTests(unittest.TestCase):
     def test_unknown_host_is_refused_for_page_and_api(self):
         port = self.start()
         self.assertEqual(request(port, "GET", "/", host="evil.example")[0], 403)
-        self.assertEqual(request(port, "GET", "/v1/status", host="evil.example",
-                                 headers={"Authorization": f"Bearer {TOKEN}"})[0], 403)
+        self.assertEqual(
+            request(port, "GET", "/v1/status", host="evil.example", headers={"Authorization": f"Bearer {TOKEN}"})[0],
+            403,
+        )
 
     def test_allowed_host_and_wildcard(self):
         port = self.start(allowed_hosts=["nas.lan"])
@@ -1173,20 +1413,26 @@ class EnsureRunningTests(unittest.TestCase):
 
     def test_closed_app_stays_closed_without_the_opt_in(self):
         started = []
-        self.assertFalse(integration.ensure_running(FakeApi(up_after=99), starter=lambda: started.append(1) or True,
-                                                    enabled=False))
+        self.assertFalse(
+            integration.ensure_running(FakeApi(up_after=99), starter=lambda: started.append(1) or True, enabled=False)
+        )
         self.assertEqual(started, [])
 
     def test_opt_in_starts_the_service_and_waits_for_it(self):
         started = []
         api = FakeApi(up_after=4)
-        ok = integration.ensure_running(api, starter=lambda: started.append(1) or True, enabled=True, sleep=lambda s: None)
+        ok = integration.ensure_running(
+            api, starter=lambda: started.append(1) or True, enabled=True, sleep=lambda s: None
+        )
         self.assertTrue(ok)
         self.assertEqual(started, [1])
 
     def test_gives_up_when_it_never_comes_up_or_cannot_start(self):
-        self.assertFalse(integration.ensure_running(FakeApi(up_after=999), starter=lambda: True, enabled=True,
-                                                    wait=2.0, sleep=lambda s: None))
+        self.assertFalse(
+            integration.ensure_running(
+                FakeApi(up_after=999), starter=lambda: True, enabled=True, wait=2.0, sleep=lambda s: None
+            )
+        )
         self.assertFalse(integration.ensure_running(FakeApi(up_after=999), starter=lambda: False, enabled=True))
 
     def test_an_api_error_is_not_mistaken_for_a_closed_app(self):
@@ -1225,7 +1471,7 @@ class EnsureRunningTests(unittest.TestCase):
         self.assertTrue(integration.start_service(command=[sys.executable, "-c", "pass"]))
 
 
-DRIVER = r'''
+DRIVER = r"""
 import runpy, sys
 from pathlib import Path
 src = Path(sys.argv[1]) / "src"
@@ -1245,16 +1491,29 @@ try:
 except SystemExit:
     pass
 print("VISIBLE:" + ",".join(seen.get("windows", [])))
-'''
+"""
 
 
 class LaunchTests(unittest.TestCase):
     def test_main_window_appears(self):
         with tempfile.TemporaryDirectory() as home:
-            env = dict(os.environ, HOME=home, USERPROFILE=home, XDG_CONFIG_HOME=str(Path(home) / "cfg"),
-                       APPDATA=home, LOCALAPPDATA=home, QT_QPA_PLATFORM="offscreen")
-            out = subprocess.run([sys.executable, "-c", DRIVER, str(ROOT_extension_package)], capture_output=True, text=True,
-                                 env=env, timeout=120, cwd=home)
+            env = dict(
+                os.environ,
+                HOME=home,
+                USERPROFILE=home,
+                XDG_CONFIG_HOME=str(Path(home) / "cfg"),
+                APPDATA=home,
+                LOCALAPPDATA=home,
+                QT_QPA_PLATFORM="offscreen",
+            )
+            out = subprocess.run(
+                [sys.executable, "-c", DRIVER, str(ROOT_extension_package)],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=120,
+                cwd=home,
+            )
         self.assertIn("VISIBLE:", out.stdout, out.stderr[-2000:])
         self.assertIn("DownloaderWindow", out.stdout.split("VISIBLE:")[-1], out.stderr[-2000:])
         self.assertNotIn("Traceback", out.stderr)
@@ -1273,8 +1532,9 @@ class NoHiddenHeadlessModeTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
         with tempfile.TemporaryDirectory() as home:
             env.update(HOME=home, USERPROFILE=home, APPDATA=home, LOCALAPPDATA=home)
-            out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env,
-                                 timeout=120, cwd=home)
+            out = subprocess.run(
+                [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120, cwd=home
+            )
         self.assertIn("PLATFORM=None", out.stdout, out.stderr[-2000:])
 
 
@@ -1288,6 +1548,7 @@ def setUpModule():
     import shutil
     import tempfile
     from unittest.mock import patch
+
     folder = tempfile.mkdtemp(prefix="mdu-test-data-")
     _DATA_PATCH = patch("core.base.APP_DATA_DIR", Path(folder))
     _DATA_PATCH.start()
@@ -1309,7 +1570,12 @@ class DuplicateApiTests(unittest.TestCase):
         self.assertEqual(d["items"][-1]["status"], "Rejected")
         self.assertIn("Already downloaded", d["items"][-1]["error"])
         self.assertIn("allow_duplicates", d["items"][-1]["error"])
-        s.handle("POST", "/v1/downloads", GOOD, json.dumps({"urls": ["https://example.com/v"], "allow_duplicates": True}).encode())
+        s.handle(
+            "POST",
+            "/v1/downloads",
+            GOOD,
+            json.dumps({"urls": ["https://example.com/v"], "allow_duplicates": True}).encode(),
+        )
         self.assertTrue(b.allow_duplicates)
 
     def test_headless_core_skips_repeats_unless_allowed(self):
@@ -1318,6 +1584,7 @@ class DuplicateApiTests(unittest.TestCase):
         from unittest.mock import patch as _patch
 
         from core.downloads.queue_manager import HeadlessCore
+
         folder = _tf.mkdtemp()
         self.addCleanup(_sh.rmtree, folder, True)
         with _patch("core.base.load_history", return_value=[]):
@@ -1332,8 +1599,6 @@ class DuplicateApiTests(unittest.TestCase):
             self.assertEqual(core.add_urls(["https://h.test/a.zip"], folder), [])
 
 
-
-
 if __name__ == "__main__":
     unittest.main()
 
@@ -1345,6 +1610,7 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
     def test_stop_returns_even_if_a_handler_is_stuck(self):
         """A request thread waiting on the GUI (GuiInvoker) must not make the server's stop() wait for it."""
         import http.client
+
         release = threading.Event()
 
         class Stuck(Backend):
@@ -1353,13 +1619,20 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
                 return []
 
         server = ApiServer(ApiService(Stuck(), TOKEN), port=0)
+        server.DRAIN_SECONDS = 1.0  # waits for a running request, but only this long
         server.start()
         conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
         self.addCleanup(conn.close)
         self.addCleanup(release.set)
-        threading.Thread(target=lambda: conn.request(
-            "POST", "/v1/downloads", body=b'{"urls":["https://example.com/a"]}',
-            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}), daemon=True).start()
+        threading.Thread(
+            target=lambda: conn.request(
+                "POST",
+                "/v1/downloads",
+                body=b'{"urls":["https://example.com/a"]}',
+                headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+            ),
+            daemon=True,
+        ).start()
         time.sleep(0.5)
         done = threading.Event()
         threading.Thread(target=lambda: (server.stop(), done.set()), daemon=True).start()
@@ -1368,14 +1641,97 @@ class StopWhileRequestInFlightTests(unittest.TestCase):
         time.sleep(0.3)
 
 
+class HardeningTests(unittest.TestCase):
+    def test_host_header_forms(self):
+        for value, host in (
+            ("localhost:8765", "localhost"),
+            ("127.0.0.1", "127.0.0.1"),
+            ("[::1]:8765", "[::1]"),
+            ("[::1]", "[::1]"),
+            ("::1", "[::1]"),
+            ("Example.COM", "example.com"),
+        ):
+            self.assertEqual(integration._host_only(value), host, value)
+
+    def test_an_https_origin_is_not_same_origin_for_an_http_listener(self):
+        service = ApiService(FakeBackend(), TOKEN)
+        headers = {"host": "127.0.0.1:8765", "authorization": f"Bearer {TOKEN}"}
+        service.check_headers({**headers, "origin": "http://127.0.0.1:8765"})
+        with self.assertRaises(integration.ApiError):
+            service.check_headers({**headers, "origin": "https://127.0.0.1:8765"})
+        service.scheme = "https"
+        service.check_headers({**headers, "origin": "https://127.0.0.1:8765"})
+        with self.assertRaises(integration.ApiError):
+            service.check_headers({**headers, "origin": "http://127.0.0.1:8765"})
+
+    def test_environment_flags_accept_only_real_true_values(self):
+        from unittest.mock import patch
+
+        for value, expected in (
+            ("1", True),
+            ("true", True),
+            ("YES", True),
+            ("on", True),
+            ("0", False),
+            ("false", False),
+            ("no", False),
+            ("", False),
+            ("off", False),
+        ):
+            with patch.dict(os.environ, {"MDU_NO_RESTORE": value}):
+                self.assertEqual(integration._env_flag("MDU_NO_RESTORE"), expected, value)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MDU_NO_RESTORE", None)
+            self.assertFalse(integration._env_flag("MDU_NO_RESTORE"))
+
+    def test_a_new_token_replaces_a_broken_file_in_one_step(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "token"
+        path.write_text("short", encoding="utf-8")  # an unusable old token
+        token = integration.load_or_create_token(path)
+        self.assertGreaterEqual(len(token), 24)
+        self.assertEqual(path.read_text(encoding="utf-8"), token)
+        self.assertEqual(list(tmp.glob("*.tmp")), [], "the temporary file is gone")
+        if os.name != "nt":
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+    def test_a_failed_write_keeps_the_existing_token_file(self):
+        from unittest.mock import patch
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "token"
+        path.write_text("old-but-short", encoding="utf-8")
+        with patch.object(integration.os, "replace", side_effect=OSError("disk full")):
+            integration.load_or_create_token(path)
+        self.assertEqual(path.read_text(encoding="utf-8"), "old-but-short")
+        self.assertEqual(list(tmp.glob("*.tmp")), [])
+
+    def test_staged_update_files_are_private_from_the_first_byte(self):
+        from core.system import app_update
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with app_update._open_private(tmp / "app.update_staged") as handle:
+            if os.name != "nt":
+                self.assertEqual(os.fstat(handle.fileno()).st_mode & 0o077, 0)
+            handle.write(b"x")
+        self.assertEqual((tmp / "app.update_staged").read_bytes(), b"x")
+
+
 class TokenFileAclTests(unittest.TestCase):
     def test_windows_runs_icacls_on_the_new_token_file(self):
         from unittest.mock import patch
 
         from core.system import integration
-        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
-                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
-                patch.object(integration.subprocess, "run") as run:
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(integration.sys, "platform", "win32"),
+            patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}),
+            patch.object(integration.subprocess, "run") as run,
+        ):
             integration.load_or_create_token(Path(tmp) / "token")
         args = run.call_args[0][0]
         self.assertEqual(args[0], "icacls")
@@ -1387,22 +1743,82 @@ class TokenFileAclTests(unittest.TestCase):
         from unittest.mock import patch
 
         from core.system import integration
-        with tempfile.TemporaryDirectory() as tmp, patch.object(integration.sys, "platform", "win32"), \
-                patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}), \
-                patch.object(integration.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run:
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(integration.sys, "platform", "win32"),
+            patch.dict(os.environ, {"USERNAME": "me", "USERDOMAIN": "PC"}),
+            patch.object(integration.subprocess, "run", return_value=SimpleNamespace(returncode=0)) as run,
+        ):
             path = Path(tmp) / "token"
             path.write_text("x" * 40, encoding="utf-8")
             integration._ACL_DONE.clear()
             self.assertEqual(integration.load_or_create_token(path), "x" * 40)
             integration.load_or_create_token(path)
-            self.assertEqual(run.call_count, 1)              # once per run, not per call
+            self.assertEqual(run.call_count, 1)  # once per run, not per call
             integration._ACL_DONE.clear()
             run.return_value = SimpleNamespace(returncode=5)
             with self.assertLogs(integration.LOG, "WARNING") as logs:
                 integration.load_or_create_token(path)
             self.assertIn("exit code 5", logs.output[0])
             run.reset_mock()
-            integration.load_or_create_token(path)           # a failed attempt is tried again
+            integration.load_or_create_token(path)  # a failed attempt is tried again
             self.assertEqual(run.call_count, 1)
         integration._ACL_DONE.clear()
 
+
+class ApiShutdownTests(unittest.TestCase):
+    """Stopping the server waits for the request being handled, and a full server says 503 instead of just hanging up."""
+
+    class SlowBackend(FakeBackend):
+        started = threading.Event()
+
+        def history(self, query, limit):
+            self.started.set()
+            time.sleep(0.6)
+            return super().history(query, limit)
+
+    def test_stop_waits_for_a_request_that_is_running(self):
+        backend = self.SlowBackend()
+        backend.started = threading.Event()
+        server = ApiServer(ApiService(backend, TOKEN), 0)
+        port = server.start()
+        result = {}
+
+        def ask():
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/history?q=x", headers={"Authorization": f"Bearer {TOKEN}"}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    result["status"] = response.status
+            except OSError as exc:
+                result["error"] = exc
+
+        thread = threading.Thread(target=ask)
+        thread.start()
+        self.assertTrue(backend.started.wait(5))
+        began = time.monotonic()
+        server.stop()
+        waited = time.monotonic() - began
+        thread.join(5)
+        self.assertEqual(result.get("status"), 200, result)
+        self.assertGreater(waited, 0.2, "stop returned while the request was still being handled")
+        self.assertFalse(server.running)
+
+    def test_a_server_with_no_free_slot_answers_503_with_retry_after(self):
+        import socket
+
+        server = ApiServer(ApiService(FakeBackend(), TOKEN), 0)
+        port = server.start()
+        self.addCleanup(server.stop)
+        server._httpd.MAX_CLIENTS = 1
+        server._httpd._slots = threading.BoundedSemaphore(1)
+        hold = socket.create_connection(("127.0.0.1", port))  # takes the only slot and sends nothing
+        self.addCleanup(hold.close)
+        time.sleep(0.3)
+        probe = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.addCleanup(probe.close)
+        data = probe.recv(200)
+        self.assertTrue(data.startswith(b"HTTP/1.1 503"), data)
+        self.assertIn(b"Retry-After: 1", data)

@@ -1,4 +1,5 @@
 """The drop zone: what a drop turns into, the widget, and the window wiring."""
+
 import os
 import sys
 import tempfile
@@ -29,7 +30,8 @@ class ItemsFromDroppedTests(unittest.TestCase):
             torrent = Path(folder, "x.torrent")
             torrent.write_text("d")
             items = items_from_dropped(
-                ["https://a.test/v", f"magnet:?xt=urn:btih:{BTIH}&dn=x"], [str(torrent)], "see https://b.test/w")
+                ["https://a.test/v", f"magnet:?xt=urn:btih:{BTIH}&dn=x"], [str(torrent)], "see https://b.test/w"
+            )
         self.assertEqual(items[0], str(torrent))
         self.assertIn("https://a.test/v", items)
         self.assertIn(f"magnet:?xt=urn:btih:{BTIH}&dn=x", items)
@@ -41,7 +43,9 @@ class ItemsFromDroppedTests(unittest.TestCase):
             exe.write_text("x")
             items = items_from_dropped(
                 ["file:///etc/passwd", "javascript:alert(1)", "ftp://h/x", "data:text/html,hi", 5, None],
-                [str(exe), "/no/such/file.txt", 7], "")
+                [str(exe), "/no/such/file.txt", 7],
+                "",
+            )
         self.assertEqual(items, [])
 
     def test_a_magnet_without_a_hash_is_not_a_download(self):
@@ -49,8 +53,9 @@ class ItemsFromDroppedTests(unittest.TestCase):
         self.assertEqual(magnets_in_text(f"x magnet:?xt=urn:btih:{BTIH}). y"), [f"magnet:?xt=urn:btih:{BTIH}"])
 
     def test_duplicates_are_dropped_and_the_list_is_capped(self):
-        self.assertEqual(items_from_dropped(["https://a.test/1", "https://a.test/1"], [], "https://a.test/1"),
-                         ["https://a.test/1"])
+        self.assertEqual(
+            items_from_dropped(["https://a.test/1", "https://a.test/1"], [], "https://a.test/1"), ["https://a.test/1"]
+        )
         many = [f"https://a.test/{i}" for i in range(MAX_ITEMS + 50)]
         self.assertEqual(len(items_from_dropped(many, [], "")), MAX_ITEMS)
 
@@ -100,13 +105,14 @@ class DropZoneWidgetTests(unittest.TestCase):
     def test_counter_and_reset(self):
         zone = DropZone()
         zone.note_added(3)
-        zone.note_added(-5)               # junk never lowers the count
+        zone.note_added(-5)  # junk never lowers the count
         self.assertEqual(zone._added, 3)
         zone.reset_count()
         self.assertEqual(zone._added, 0)
 
     def test_it_stays_on_top_and_is_a_tool_window(self):
         from PySide6.QtCore import Qt
+
         flags = DropZone().windowFlags()
         self.assertTrue(flags & Qt.WindowStaysOnTopHint)
         self.assertTrue(flags & Qt.Tool)
@@ -130,6 +136,7 @@ class WindowWiringTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         from ui import main
+
         cls.patchers = [
             patch("ui.queue_view.lists_history.save_history", return_value=True),
             main_patch("load_settings", return_value={}),
@@ -170,7 +177,7 @@ class WindowWiringTests(unittest.TestCase):
         self.assertEqual(self.win.url_text.toPlainText().splitlines(), ["https://a.test/one", "https://a.test/two"])
         self.assertEqual(self.win._current_page_name(), page)
         self.assertEqual(self.win._drop_zone._added, 2)
-        self.win._on_drop_zone_items(["https://a.test/one"])           # already there: nothing new is counted
+        self.win._on_drop_zone_items(["https://a.test/one"])  # already there: nothing new is counted
         self.assertEqual(self.win._drop_zone._added, 2)
         self.win.drop_zone_check.setChecked(False)
         self.win.url_text.setPlainText("")
@@ -192,6 +199,7 @@ class WindowWiringTests(unittest.TestCase):
 class SettingsValidationTests(unittest.TestCase):
     def test_position_and_flag_are_validated(self):
         from core.base import validate_settings
+
         for bad in ("x", [1], [1, 2, 3], [True, 1], [10**9, 0], {"a": 1}, [1.5, 2]):
             self.assertIsNone(validate_settings({"drop_zone_pos": bad})["drop_zone_pos"], bad)
         self.assertEqual(validate_settings({"drop_zone_pos": [-50, 80]})["drop_zone_pos"], [-50, 80])

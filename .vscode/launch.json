@@ -5,8 +5,8 @@
       "name": "Media Downloader",
       "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/src/ui/main.py",
-      "cwd": "${workspaceFolder}/src/ui",
+      "module": "ui.main",
+      "cwd": "${workspaceFolder}/src",
       "console": "integratedTerminal"
     }
   ]

@@ -13,7 +13,6 @@ def format_upload_date(raw) -> str:
     return f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
 
 
-
 def format_duration(seconds) -> str:
     if not seconds:
         return "Unknown"
@@ -26,6 +25,17 @@ def format_duration(seconds) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def plural(count: int, one: str, other: str, *, few: str | None = None) -> str:
+    """Pick a plural form in one place: ``plural(n, "{n} file", "{n} files").format(n=n)``.
+
+    English has two forms. ``few`` is for languages with a third form; a translation catalogue can swap this
+    function for one that follows the language's rules without touching any caller."""
+    if count == 1:
+        return one
+    if few is not None and 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return few
+    return other
+
 
 def format_count(n) -> str:
     if n is None:
@@ -36,13 +46,10 @@ def format_count(n) -> str:
         return str(n)
 
 
-
 _locale_lock = threading.Lock()
 
 
-
 _locale_ready = False
-
 
 
 def _ensure_user_locale() -> None:
@@ -58,7 +65,6 @@ def _ensure_user_locale() -> None:
     _locale_ready = True
 
 
-
 def _locale_number(value: int) -> str:
     with _locale_lock:
         _ensure_user_locale()
@@ -66,7 +72,6 @@ def _locale_number(value: int) -> str:
             return locale.format_string("%d", value, grouping=True)
         except (TypeError, ValueError, locale.Error):
             return f"{value:,}"
-
 
 
 def _locale_short_date(dt) -> str:
@@ -77,7 +82,6 @@ def _locale_short_date(dt) -> str:
             return dt.strftime(fmt)
         except (AttributeError, ValueError, locale.Error):
             return dt.strftime("%Y-%m-%d")
-
 
 
 def format_count_localized(n) -> str:
@@ -96,7 +100,6 @@ def format_count_localized(n) -> str:
     return _locale_number(value)
 
 
-
 def format_date_localized(raw) -> str:
     """Locale-aware display of a stored date string.
 
@@ -112,6 +115,7 @@ def format_date_localized(raw) -> str:
     if not text:
         return "Unknown"
     from datetime import datetime
+
     dt = None
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
@@ -122,7 +126,6 @@ def format_date_localized(raw) -> str:
     if dt is None:
         return text
     return _locale_short_date(dt)
-
 
 
 def format_speed(bytes_per_sec) -> str:
@@ -136,29 +139,32 @@ def format_speed(bytes_per_sec) -> str:
     return f"{val:.1f} TB/s"
 
 
-
 # Multiplier per suffix for parse_speed. Binary units (1024-based) to
 # match format_speed above and SPEED_LIMIT_MAP in constants - using
 # decimal units here would make a "1M" custom limit 976 KB/s instead
 # of 1 MB/s and disagree with every other size in the app.
 _SPEED_UNIT_MULTIPLIERS = {
-    "": 1024,          # bare number = KB/s (matches the old field's behaviour)
+    "": 1024,  # bare number = KB/s (matches the old field's behaviour)
     "B": 1,
-    "K": 1024, "KB": 1024, "KIB": 1024,
-    "M": 1024 ** 2, "MB": 1024 ** 2, "MIB": 1024 ** 2,
-    "G": 1024 ** 3, "GB": 1024 ** 3, "GIB": 1024 ** 3,
-    "T": 1024 ** 4, "TB": 1024 ** 4, "TIB": 1024 ** 4,
+    "K": 1024,
+    "KB": 1024,
+    "KIB": 1024,
+    "M": 1024**2,
+    "MB": 1024**2,
+    "MIB": 1024**2,
+    "G": 1024**3,
+    "GB": 1024**3,
+    "GIB": 1024**3,
+    "T": 1024**4,
+    "TB": 1024**4,
+    "TIB": 1024**4,
 }
-
 
 
 # Number, optional unit letters, optional "/s" or "/sec". The slash
 # suffix is accepted so a user who pastes "1.5 M/s" (with a space, or
 # copying from a speedtest result) isn't silently rejected.
-_SPEED_RE = re.compile(
-    r"^\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)\s*(?:/\s*s(?:ec)?)?\s*$"
-)
-
+_SPEED_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([a-zA-Z]*)\s*(?:/\s*s(?:ec)?)?\s*$")
 
 
 def parse_speed(text: str) -> int | None:
@@ -208,7 +214,6 @@ def parse_speed(text: str) -> int | None:
     return int(number * multiplier)
 
 
-
 def format_eta(seconds) -> str:
     if seconds is None:
         return "-"
@@ -219,7 +224,6 @@ def format_eta(seconds) -> str:
     m, s = divmod(seconds, 60)
     h, m = divmod(m, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
-
 
 
 def format_size(size) -> str:
@@ -238,7 +242,6 @@ def format_size(size) -> str:
     return f"{size:.1f} TB"
 
 
-
 def format_bytes_progress(downloaded, total) -> str:
     """'384.0 MB / 465.0 MB' for an in-flight download; just the
     downloaded amount when the total isn't known (live/unsized streams);
@@ -248,7 +251,6 @@ def format_bytes_progress(downloaded, total) -> str:
     if total:
         return f"{format_size(downloaded)} / {format_size(total)}"
     return format_size(downloaded)
-
 
 
 def parse_language_list(text: str) -> list:
@@ -261,7 +263,6 @@ def parse_language_list(text: str) -> list:
         if part and part not in seen:
             seen.append(part)
     return seen
-
 
 
 def format_language_list(codes) -> str:

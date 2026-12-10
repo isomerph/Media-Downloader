@@ -1,6 +1,7 @@
 """One slice of DownloaderWindowParts's methods; DownloaderWindowParts inherits them all.
 
 The code is in ui.window.controllers.exports; this mixin forwards to it."""
+
 from ui.window.controllers.exports import ExportsController
 
 
@@ -15,7 +16,7 @@ class ExportsMixin:
     def _export_urls(self):
         self._exports._export_urls()
 
-    def _export_queue_report(self, fmt=''):
+    def _export_queue_report(self, fmt=""):
         self._exports._export_queue_report(fmt)
 
     def _export_job_file(self):

@@ -2,7 +2,6 @@
 
 Split out of core/utils.py; everything here is still importable from core.utils."""
 
-
 from core.utils import (
     cookie_options_from_profile,
 )
@@ -19,6 +18,16 @@ _FIX_ACTIONS: dict[str, list[tuple[str, str]]] = {
     "postprocessing": [("diagnostics", "Open Diagnostics Center")],
     "disk": [("open_folder", "Open download folder")],
     "expired_url": [("open_url", "Open page in browser")],
+    # Connection problems: the diagnostics screen tests the network, the proxy and the cookies in one go.
+    "network": [("diagnostics", "Test network and proxy")],
+    "timeout": [("diagnostics", "Test network and proxy")],
+    "proxy": [("diagnostics", "Test network and proxy")],
+    "stalled": [("diagnostics", "Test network and proxy")],
+    "rate_limit": [("diagnostics", "Test network and proxy")],
+    # The link itself is the problem: let the person look at the page.
+    "region": [("open_url", "Open page in browser")],
+    "unavailable": [("open_url", "Open page in browser")],
+    "unsupported": [("open_url", "Open page in browser")],
 }
 
 # Option keys that carry a cookie source; replaced as a set.
@@ -31,8 +40,7 @@ def fix_actions_for(category: str) -> list[tuple[str, str]]:
     return list(_FIX_ACTIONS.get(category or "", []))
 
 
-def retry_overrides(kind: str, options: dict | None = None,
-                    cookie_profile: dict | None = None) -> dict | None:
+def retry_overrides(kind: str, options: dict | None = None, cookie_profile: dict | None = None) -> dict | None:
     """Option changes for a "Retry with..." choice, or None when the
     choice doesn't apply (unknown kind, no proxy to drop, empty profile)."""
     options = options or {}

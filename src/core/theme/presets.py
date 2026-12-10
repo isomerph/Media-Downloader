@@ -5,6 +5,7 @@ that theme's palette, so every key the app reads (including the Material 3
 roles) is present. The colours come from the design brief; the Material roles
 are derived from them so nothing else in the app needs to know about presets.
 """
+
 from __future__ import annotations
 
 import re
@@ -21,7 +22,7 @@ def _rgb(value: str):
         raise ValueError(f"not a colour: {value!r}")
     if len(value) == 4:
         value = "#" + "".join(ch * 2 for ch in value[1:])
-    return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+    return tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))
 
 
 def _hex(rgb) -> str:
@@ -38,6 +39,7 @@ def _luminance(value: str) -> float:
     def channel(c: int) -> float:
         v = c / 255
         return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
     r, g, b = (channel(c) for c in _rgb(value))
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
@@ -54,25 +56,109 @@ def readable_on(background: str, dark: str, light: str) -> str:
 
 # (id, label, mode, bg, sidebar, surface, elevated, accent, accent2, text, muted, success, warning, error)
 _SOURCES = (
-    ("obsidian", "Obsidian + Electric Indigo", "dark",
-     "#0F1117", "#171A23", "#202431", "#282D3B", "#8B9CF7", "#67C6F2", "#E8EAF2", "#9BA3B4", "#48C78E", "#F4B860", "#F27878"),
-    ("graphite", "Graphite + Teal", "dark",
-     "#101414", "#151B1A", "#202927", "#293330", "#57D5BB", "#83B9C9", "#E5ECE8", "#9BAAA4", "#57D5BB", "#E9B56B", "#F07878"),
-    ("midnight", "Midnight Blue + Cyan", "dark",
-     "#0B1020", "#10182A", "#182238", "#22304A", "#57B8FF", "#78E0E8", "#E7F0FF", "#98A9C5", "#58D6A0", "#FFCA75", "#FF7B8B"),
-    ("stone", "Warm Stone + Orange", "dark",
-     "#171513", "#1F1B18", "#29231F", "#342C26", "#F0A46B", "#D6B89D", "#F4EEE8", "#B0A49A", "#81C89C", "#E9C46A", "#E98279"),
-    ("expressive", "Material 3 Expressive", "dark",
-     "#141218", "#1C1822", "#27212F", "#332A3E", "#C2A5F9", "#F2B8D5", "#F2EDF7", "#B4A9BD", "#8DD5B0", "#F5C577", "#F48B9A"),
-    ("porcelain", "Porcelain + Indigo", "light",
-     # accent, success, warning and error are darker than the first brief so they reach 4.5:1 on the light background
-     "#F5F6FA", "#ECEEF5", "#FFFFFF", "#FFFFFF", "#5565B8", "#4A9EC6", "#202332", "#697184", "#217856", "#8E6426", "#B74452"),
+    (
+        "obsidian",
+        "Obsidian + Electric Indigo",
+        "dark",
+        "#0F1117",
+        "#171A23",
+        "#202431",
+        "#282D3B",
+        "#8B9CF7",
+        "#67C6F2",
+        "#E8EAF2",
+        "#9BA3B4",
+        "#48C78E",
+        "#F4B860",
+        "#F27878",
+    ),
+    (
+        "graphite",
+        "Graphite + Teal",
+        "dark",
+        "#101414",
+        "#151B1A",
+        "#202927",
+        "#293330",
+        "#57D5BB",
+        "#83B9C9",
+        "#E5ECE8",
+        "#9BAAA4",
+        "#57D5BB",
+        "#E9B56B",
+        "#F07878",
+    ),
+    (
+        "midnight",
+        "Midnight Blue + Cyan",
+        "dark",
+        "#0B1020",
+        "#10182A",
+        "#182238",
+        "#22304A",
+        "#57B8FF",
+        "#78E0E8",
+        "#E7F0FF",
+        "#98A9C5",
+        "#58D6A0",
+        "#FFCA75",
+        "#FF7B8B",
+    ),
+    (
+        "stone",
+        "Warm Stone + Orange",
+        "dark",
+        "#171513",
+        "#1F1B18",
+        "#29231F",
+        "#342C26",
+        "#F0A46B",
+        "#D6B89D",
+        "#F4EEE8",
+        "#B0A49A",
+        "#81C89C",
+        "#E9C46A",
+        "#E98279",
+    ),
+    (
+        "expressive",
+        "Material 3 Expressive",
+        "dark",
+        "#141218",
+        "#1C1822",
+        "#27212F",
+        "#332A3E",
+        "#C2A5F9",
+        "#F2B8D5",
+        "#F2EDF7",
+        "#B4A9BD",
+        "#8DD5B0",
+        "#F5C577",
+        "#F48B9A",
+    ),
+    (
+        "porcelain",
+        "Porcelain + Indigo",
+        "light",
+        # accent, success, warning and error are darker than the first brief so they reach 4.5:1 on the light background
+        "#F5F6FA",
+        "#ECEEF5",
+        "#FFFFFF",
+        "#FFFFFF",
+        "#5565B8",
+        "#4A9EC6",
+        "#202332",
+        "#5F6779",
+        "#217856",
+        "#8E6426",
+        "#B74452",
+    ),
 )
 
 
 def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, success, warning, error) -> dict[str, str]:
     dark = mode == "dark"
-    on_accent = readable_on(accent, bg if dark else text, "#FFFFFF")          # the darker or the lighter of two real choices
+    on_accent = readable_on(accent, bg if dark else text, "#FFFFFF")  # the darker or the lighter of two real choices
     if dark:
         lowest = mix(bg, "#000000", 0.35)
         highest = mix(elevated, text, 0.07)
@@ -98,24 +184,50 @@ def _build(mode, bg, side, surface, elevated, accent, accent2, text, muted, succ
     on_tertiary = readable_on(tertiary, bg if dark else text, "#FFFFFF" if dark else bg)
     on_error_container = readable_on(error_container, bg if dark else text, "#FFFFFF" if dark else bg)
     return dict(
-        bg=bg, surface=side, surface_high=elevated, fg=text, muted=muted, border=border,
-        accent=accent, accent_hover=mix(accent, text, 0.12), accent_fg=on_accent,
-        container=container, on_container=on_container,
-        secondary_container=secondary_container, on_secondary_container=on_secondary,
-        tertiary=tertiary, on_tertiary=on_tertiary,
-        success=success, danger=error, danger_hover=mix(error, text, 0.15),
-        warning=warning, select_fg=on_accent,
-        surface_container_lowest=lowest, surface_container_low=side,
-        surface_container=surface, surface_container_high=elevated,
-        surface_container_highest=highest, surface_dim=bg, surface_bright=bright,
-        on_surface=text, on_surface_variant=muted,
-        outline=outline, outline_variant=border,
-        primary=accent, on_primary=on_accent,
-        primary_container=container, on_primary_container=on_container,
-        error=error, on_error=readable_on(error, bg if dark else text, "#FFFFFF"),
-        error_container=error_container, on_error_container=on_error_container,
-        inverse_surface=text, inverse_on_surface=bg, inverse_primary=mix(accent, bg, 0.45),
-        scrim="#000000", shadow="#000000",
+        bg=bg,
+        surface=side,
+        surface_high=elevated,
+        fg=text,
+        muted=muted,
+        border=border,
+        accent=accent,
+        accent_hover=mix(accent, text, 0.12),
+        accent_fg=on_accent,
+        container=container,
+        on_container=on_container,
+        secondary_container=secondary_container,
+        on_secondary_container=on_secondary,
+        tertiary=tertiary,
+        on_tertiary=on_tertiary,
+        success=success,
+        danger=error,
+        danger_hover=mix(error, text, 0.15),
+        warning=warning,
+        select_fg=on_accent,
+        surface_container_lowest=lowest,
+        surface_container_low=side,
+        surface_container=surface,
+        surface_container_high=elevated,
+        surface_container_highest=highest,
+        surface_dim=bg,
+        surface_bright=bright,
+        on_surface=text,
+        on_surface_variant=muted,
+        outline=outline,
+        outline_variant=border,
+        primary=accent,
+        on_primary=on_accent,
+        primary_container=container,
+        on_primary_container=on_container,
+        error=error,
+        on_error=readable_on(error, bg if dark else text, "#FFFFFF"),
+        error_container=error_container,
+        on_error_container=on_error_container,
+        inverse_surface=text,
+        inverse_on_surface=bg,
+        inverse_primary=mix(accent, bg, 0.45),
+        scrim="#000000",
+        shadow="#000000",
     )
 
 
@@ -139,5 +251,5 @@ def apply_preset(themes: dict[str, dict[str, str]], ident: str | None) -> dict[s
     preset = get_preset(ident)
     out = {name: dict(palette) for name, palette in themes.items()}
     if preset is not None:
-        out[preset["mode"]] = {**out.get(preset["mode"], {}), **preset["palette"]}      # a missing theme is created
+        out[preset["mode"]] = {**out.get(preset["mode"], {}), **preset["palette"]}  # a missing theme is created
     return out

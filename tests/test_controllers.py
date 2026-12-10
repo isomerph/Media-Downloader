@@ -1,4 +1,5 @@
 """Window mixins that became controllers: every forwarding method reaches the controller method of the same name."""
+
 import inspect
 import os
 import sys
@@ -41,8 +42,11 @@ class ControllerForwardingTests(unittest.TestCase):
                     host = Host.__new__(Host)
                     host.__dict__[f"_{attr}_ctrl"] = target
                     params = [p for p in inspect.signature(vars(mixin)[name]).parameters.values()][1:]
-                    args = [object() for p in params if p.default is p.empty
-                            and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+                    args = [
+                        object()
+                        for p in params
+                        if p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+                    ]
                     getattr(host, name)(*args)
                     getattr(target, name).assert_called_once()
 

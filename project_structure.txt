@@ -1,6 +1,12 @@
-﻿+-- .github
++-- .github
+|   +-- ISSUE_TEMPLATE
+|   |   +-- bug_report.yml
+|   |   +-- config.yml
+|   |   +-- feature_request.yml
 |   +-- scripts
+|   |   +-- check_mypy_count.py
 |   |   +-- check_test_log.py
+|   |   +-- release_tools.py
 |   +-- workflows
 |   |   +-- build.yml
 |   |   +-- code-quality.yml
@@ -27,49 +33,43 @@
 +-- benchmarks
 |   +-- benchmark_downloads.py
 +-- docs
+|   +-- ux-audit
+|   |   +-- download-light.png
+|   |   +-- history-light.png
+|   |   +-- queue-light.png
+|   |   +-- settings-light.png
+|   |   +-- tools-light.png
+|   |   +-- torrents-light.png
 |   +-- API.md
 |   +-- BROWSER_EXTENSION.md
+|   +-- DEVELOPMENT.md
+|   +-- FEATURES.md
+|   +-- INSTALL.md
+|   +-- releasing.md
+|   +-- STORE_LISTING.md
+|   +-- USAGE.md
 +-- extension
 |   +-- icons
 |   |   +-- icon128.png
 |   |   +-- icon16.png
 |   |   +-- icon48.png
 |   +-- background.js
-|   +-- rules.js
-|   +-- rules.test.js
 |   +-- content.js
 |   +-- manifest.json
 |   +-- popup.html
 |   +-- popup.js
+|   +-- rules.js
+|   +-- rules.test.js
 +-- packaging
 |   +-- build.spec
 |   +-- installer.iss
 |   +-- make_winget_manifest.py
 +-- src
-|   +-- .mypy_cache
-|   |   +-- 3.13
-|   |   |   +-- cache.0.db
-|   |   |   +-- cache.1.db
-|   |   |   +-- cache.10.db
-|   |   |   +-- cache.11.db
-|   |   |   +-- cache.12.db
-|   |   |   +-- cache.13.db
-|   |   |   +-- cache.14.db
-|   |   |   +-- cache.15.db
-|   |   |   +-- cache.2.db
-|   |   |   +-- cache.3.db
-|   |   |   +-- cache.4.db
-|   |   |   +-- cache.5.db
-|   |   |   +-- cache.6.db
-|   |   |   +-- cache.7.db
-|   |   |   +-- cache.8.db
-|   |   |   +-- cache.9.db
-|   |   +-- .gitignore
-|   |   +-- CACHEDIR.TAG
 |   +-- core
 |   |   +-- downloads
 |   |   |   +-- __init__.py
 |   |   |   +-- bandwidth_schedule.py
+|   |   |   +-- completion.py
 |   |   |   +-- direct_download.py
 |   |   |   +-- direct_worker.py
 |   |   |   +-- download_job.py
@@ -83,13 +83,17 @@
 |   |   |   +-- job_files.py
 |   |   |   +-- output_paths.py
 |   |   |   +-- packages.py
+|   |   |   +-- partial_files.py
 |   |   |   +-- playlist_selection.py
 |   |   |   +-- progress_view.py
 |   |   |   +-- queue_manager.py
 |   |   |   +-- queue_report.py
 |   |   |   +-- raw_options.py
+|   |   |   +-- retry_control.py
+|   |   |   +-- schedule_control.py
 |   |   |   +-- services.py
 |   |   |   +-- siterules.py
+|   |   |   +-- state_store.py
 |   |   |   +-- torrent.py
 |   |   |   +-- workers.py
 |   |   +-- history
@@ -192,6 +196,7 @@
 |   |   |   +-- video_tab.py
 |   |   +-- queue_view
 |   |   |   +-- __init__.py
+|   |   |   +-- facade.py
 |   |   |   +-- lists.py
 |   |   |   +-- lists_history.py
 |   |   |   +-- lists_history_card.py
@@ -213,12 +218,30 @@
 |   |   |   +-- tools.py
 |   |   +-- toolkit
 |   |   |   +-- __init__.py
+|   |   |   +-- accessibility.py
 |   |   |   +-- appearance.py
+|   |   |   +-- card_nav.py
+|   |   |   +-- fonts.py
 |   |   |   +-- glass.py
+|   |   |   +-- icons.py
 |   |   |   +-- kit.py
+|   |   |   +-- kit_base.py
 |   |   |   +-- kit_input.py
+|   |   |   +-- kit_widgets.py
+|   |   |   +-- motion.py
+|   |   |   +-- sidebar_nav.py
+|   |   |   +-- status_widgets.py
+|   |   |   +-- surfaces.py
+|   |   |   +-- theme.py
 |   |   |   +-- ui_gallery.py
+|   |   |   +-- ui_kit.py
 |   |   +-- window
+|   |   |   +-- controllers
+|   |   |   |   +-- __init__.py
+|   |   |   |   +-- checks.py
+|   |   |   |   +-- exports.py
+|   |   |   |   +-- services.py
+|   |   |   |   +-- update.py
 |   |   |   +-- __init__.py
 |   |   |   +-- main_checks.py
 |   |   |   +-- main_completion.py
@@ -248,52 +271,53 @@
 |   |   +-- main.py
 +-- tests
 |   +-- _testkit.py
+|   +-- main_patch.py
+|   +-- run_suite.py
 |   +-- test_accessibility.py
+|   +-- test_audit_fixes.py
+|   +-- test_controllers.py
+|   +-- test_core_extracted.py
+|   +-- test_cross_platform.py
 |   +-- test_default_manager.py
 |   +-- test_direct_files.py
-|   +-- test_reach.py
+|   +-- test_drop_zone.py
+|   +-- test_file_kind_ui.py
+|   +-- test_fuzz_parsers.py
 |   +-- test_integration.py
-|   +-- test_queue_and_storage.py
-|   +-- test_site_tools.py
-|   +-- test_torrents.py
+|   +-- test_live_speed_limit.py
 |   +-- test_main_window.py
 |   +-- test_media_processing.py
 |   +-- test_navigation_and_dialogs.py
+|   +-- test_packages.py
 |   +-- test_playlist_and_format_selection.py
+|   +-- test_progress_view.py
+|   +-- test_proxy_panel.py
+|   +-- test_proxy_pool.py
+|   +-- test_queue_and_storage.py
 |   +-- test_queue_history_and_tool_dialogs.py
-|   +-- test_file_kind_ui.py
+|   +-- test_reach.py
+|   +-- test_release_tools.py
+|   +-- test_safety_guards.py
+|   +-- test_schedule_days_dialog.py
+|   +-- test_site_tools.py
 |   +-- test_status_widgets_and_dynamic_colour.py
+|   +-- test_torrents.py
 |   +-- test_ui_kit_components.py
++-- .dockerignore
 +-- .gitignore
++-- .python-version
 +-- Changelog.md
++-- CONTRIBUTING.md
++-- docker-compose.yml
++-- Dockerfile
 +-- LICENSE
 +-- project_structure.txt
 +-- pyproject.toml
 +-- README.md
-+-- pyproject.toml, uv.lock, .python-version   (dependencies: uv)
++-- requirements-server.txt
 +-- ROADMAP.md
++-- SECURITY.md
++-- uv.lock
 
-
-ui/window/main_parts.py is a facade over: main_update, main_helpers, main_window_parts and the mixins
-main_services, main_exports, main_theme, main_tabs, main_checks, main_profiles, main_options,
-main_completion, main_fallbacks, main_enqueue.
-
-ui/main.py keeps the DownloaderWindow class definition, the entry point and the CLI bootstrap. Its methods live in
-main_win_shell, main_win_pages, main_win_links, main_win_queue, main_win_settings, main_win_dialogs, main_win_events
-and main_win_misc; shared helpers are in main_support. tests/main_patch.py patches a name in every main* module.
-
-Logic moved out of the UI into core (no Qt): core/theme/system_theme.py, core/net/thumbnails.py, and functions in
-core/downloads/services.py (clone_safe_options, summarize_dependency_results, setup_check_lines, describe_status),
-core/downloads/playlist_selection.py (playlist_entry_failed/date, preview_url_batch), core/net/link_router.py
-(extract_mdu_scheme_url). The UI keeps its old names as imports. ui/toolkit/kit_input.py holds kit's theme-independent widgets.
-
-ui/dialogs/dialogs_basic.py is a facade over dialogs_common, dialogs_deps_sites, dialogs_playlist, dialogs_schedule,
-dialogs_urls, dialogs_storage and dialogs_cookies.
-
-ui/queue_view/lists_queue.py is a facade over lists_queue_cards (item card, group header, status text) and lists_queue_widget,
-whose QueueWidget is assembled from the mixins lists_queue_build, lists_queue_actions and lists_queue_state
-(signals stay on QueueWidget itself).
-
-Drop zone: ui/system/drop_zone.py (the widget), ui/window/main_win_dropzone.py (window wiring), core/downloads/dropped.py (what a drop becomes).
-Packages: core/downloads/packages.py. Proxy list: core/net/proxy_pool.py.
-Detail panel graphs: core/downloads/progress_view.py (data) and ui/queue_view/progress_graphs.py (drawing).
+See docs/DEVELOPMENT.md (Source layout) for what each package holds.
+Generated from `git ls-files`.

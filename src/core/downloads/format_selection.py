@@ -41,14 +41,17 @@ def source_audio_family(fmt: dict | None) -> str | None:
     if acodec.startswith("pcm") or ext == "wav":
         return "wav"
     return {
-        "m4a": "aac", "aac": "aac", "opus": "opus", "ogg": "vorbis",
-        "flac": "flac", "mp3": "mp3", "wav": "wav",
+        "m4a": "aac",
+        "aac": "aac",
+        "opus": "opus",
+        "ogg": "vorbis",
+        "flac": "flac",
+        "mp3": "mp3",
+        "wav": "wav",
     }.get(ext)
 
 
-
-def build_audio_postprocessor(output_format: str, bitrate_label: str,
-                               source_fmt: dict | None = None) -> dict | None:
+def build_audio_postprocessor(output_format: str, bitrate_label: str, source_fmt: dict | None = None) -> dict | None:
     """The FFmpegExtractAudio postprocessor for an audio-only download,
     or None when nothing should be converted ("Auto" keeps the source
     audio exactly as downloaded).
@@ -71,9 +74,7 @@ def build_audio_postprocessor(output_format: str, bitrate_label: str,
     return pp
 
 
-
 _CLIP_PLAIN_NUMBER_RE = re.compile(r"^\d+(?:\.\d+)?$")
-
 
 
 def parse_clip_time(text: str) -> float | None:
@@ -137,7 +138,6 @@ def parse_clip_time(text: str) -> float | None:
     return minutes * 60 + seconds
 
 
-
 def validate_clip(start_text: str, end_text: str) -> tuple[bool, str]:
     """Validate a clip range entered in the options panel.
 
@@ -171,23 +171,20 @@ def validate_clip(start_text: str, end_text: str) -> tuple[bool, str]:
     return True, ""
 
 
-
 def check_link_status(url, cookie_opts=None):
     try:
         selected_video_ids = parse_qs(urlparse(url).query).get("v", [])
         selected_video_id = selected_video_ids[0] if selected_video_ids else None
         base_opts = {
-            "quiet": True, "no_warnings": True, "logger": _utils.QuietLogger(),
+            "quiet": True,
+            "no_warnings": True,
+            "logger": _utils.QuietLogger(),
             **_utils.resolve_optional_ydl_extras(),
             **(cookie_opts or {}),
         }
         with yt_dlp.YoutubeDL({**base_opts, "extract_flat": True}) as ydl:
             flat_info = ydl.extract_info(url, download=False)
-            if (
-                flat_info.get("_type") == "url"
-                and flat_info.get("url")
-                and flat_info["url"] != url
-            ):
+            if flat_info.get("_type") == "url" and flat_info.get("url") and flat_info["url"] != url:
                 flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
 
         if not isinstance(flat_info, dict):
@@ -205,13 +202,14 @@ def check_link_status(url, cookie_opts=None):
             playlist_count = len(flat_entries)
             playlist_id = flat_info.get("id")
             durations = [
-                e.get("duration") for e in flat_entries
-                if isinstance(e.get("duration"), (int, float)) and not isinstance(e.get("duration"), bool)
-                and math.isfinite(e.get("duration")) and e.get("duration") > 0
+                e.get("duration")
+                for e in flat_entries
+                if isinstance(e.get("duration"), (int, float))
+                and not isinstance(e.get("duration"), bool)
+                and math.isfinite(e.get("duration"))
+                and e.get("duration") > 0
             ]
-            total_duration = (
-                sum(durations) if durations and len(durations) == len(flat_entries) else None
-            )
+            total_duration = sum(durations) if durations and len(durations) == len(flat_entries) else None
             first_titles = [e.get("title") or "Untitled" for e in flat_entries[:5]]
 
             sample = {}
@@ -290,12 +288,10 @@ def check_link_status(url, cookie_opts=None):
         return {"valid": False, "error": f"Unexpected error: {_utils.clean_error_text(str(e))}"}
 
 
-
 def audio_label(fmt: dict) -> str:
     bitrate = fmt.get("abr")
     bitrate_text = f"{bitrate:.0f} kbps" if bitrate else "Unknown bitrate"
     return f"{bitrate_text} ({fmt.get('ext', 'unknown')})"
-
 
 
 _VCODEC_LABELS = (
@@ -305,7 +301,6 @@ _VCODEC_LABELS = (
     (("av01", "av1"), "AV1"),
     (("hev1", "hvc1", "h265", "hevc"), "HEVC"),
 )
-
 
 
 def simplify_vcodec(vcodec: str) -> str | None:
@@ -318,7 +313,6 @@ def simplify_vcodec(vcodec: str) -> str | None:
     return vcodec.split(".")[0].upper()
 
 
-
 def format_bitrate(kbps) -> str | None:
     if not kbps:
         return None
@@ -328,13 +322,11 @@ def format_bitrate(kbps) -> str | None:
     return f"{kbps:.0f} kbps"
 
 
-
 def is_hdr_format(fmt: dict) -> bool:
     dynamic_range = (fmt.get("dynamic_range") or "").upper()
     if dynamic_range and dynamic_range != "SDR":
         return True
     return "HDR" in (fmt.get("format_note") or "").upper()
-
 
 
 def build_video_format_label(fmt: dict) -> str:
@@ -357,12 +349,8 @@ def build_video_format_label(fmt: dict) -> str:
     return " \u2022 ".join(parts)
 
 
-
 def build_video_format_map(formats: list) -> "OrderedDict":
-    video_formats = [
-        f for f in formats
-        if f.get("vcodec") and f.get("vcodec") != "none" and f.get("height")
-    ]
+    video_formats = [f for f in formats if f.get("vcodec") and f.get("vcodec") != "none" and f.get("height")]
     video_formats.sort(
         key=lambda f: (f.get("height") or 0, f.get("tbr") or f.get("vbr") or 0, f.get("fps") or 0),
         reverse=True,
@@ -386,7 +374,6 @@ def build_video_format_map(formats: list) -> "OrderedDict":
     return mapping
 
 
-
 def build_audio_format_map(audio_formats: list) -> "OrderedDict":
     base_labels = [audio_label(fmt) for fmt in audio_formats]
     counts: dict[str, int] = {}
@@ -399,7 +386,6 @@ def build_audio_format_map(audio_formats: list) -> "OrderedDict":
         display = f"{label} [{fmt_id}]" if counts[label] > 1 else label
         mapping[display] = fmt_id
     return mapping
-
 
 
 def dedupe_audio_formats(audio_formats: list) -> list:
@@ -418,27 +404,29 @@ def dedupe_audio_formats(audio_formats: list) -> list:
         if existing is None:
             best_by_key[key] = fmt
             continue
-        existing_score = (existing.get("abr") is not None, bool(existing.get("filesize") or existing.get("filesize_approx")))
+        existing_score = (
+            existing.get("abr") is not None,
+            bool(existing.get("filesize") or existing.get("filesize_approx")),
+        )
         candidate_score = (fmt.get("abr") is not None, bool(fmt.get("filesize") or fmt.get("filesize_approx")))
         if candidate_score > existing_score:
             best_by_key[key] = fmt
 
     deduped = list(best_by_key.values())
     known_exts = {f.get("ext") for f in deduped if f.get("abr") is not None}
-    deduped = [
-        f for f in deduped
-        if f.get("abr") is not None or f.get("ext") not in known_exts
-    ]
+    deduped = [f for f in deduped if f.get("abr") is not None or f.get("ext") not in known_exts]
     deduped.sort(key=lambda f: f.get("abr") or 0, reverse=True)
     return deduped
 
 
-
-def video_format_selector(quality_value: str, fps: int | None = None,
-                           vcodec_label: str | None = None,
-                           acodec_label: str | None = None,
-                           max_vbr: int | None = None,
-                           max_size_bytes: int | None = None) -> str:
+def video_format_selector(
+    quality_value: str,
+    fps: int | None = None,
+    vcodec_label: str | None = None,
+    acodec_label: str | None = None,
+    max_vbr: int | None = None,
+    max_size_bytes: int | None = None,
+) -> str:
     """Builds a yt-dlp format-selector string for Simple-mode video
     downloads. fps/vcodec_label/acodec_label are the friendly filter
     dropdowns next to the Resolution combo (video_tab.py) - each is
@@ -517,9 +505,7 @@ def video_format_selector(quality_value: str, fps: int | None = None,
     return f"{video_part}+{audio_part}/{fallback_part}"
 
 
-
-def pick_format_under_size(formats: list,
-                            max_size_bytes: int | None) -> dict:
+def pick_format_under_size(formats: list, max_size_bytes: int | None) -> dict:
     """Pick the highest-quality video format whose *estimated total*
     size (video + best available audio, or a combined stream's own size)
     fits under max_size_bytes.
@@ -548,34 +534,34 @@ def pick_format_under_size(formats: list,
     """
     if not max_size_bytes:
         return {
-            "format_id": None, "needs_audio": False,
-            "estimated_size": 0, "cap_enforced": True, "warning": "",
+            "format_id": None,
+            "needs_audio": False,
+            "estimated_size": 0,
+            "cap_enforced": True,
+            "warning": "",
         }
 
-    video_formats = [
-        f for f in formats
-        if f.get("vcodec") not in (None, "none") and f.get("height")
-    ]
+    video_formats = [f for f in formats if f.get("vcodec") not in (None, "none") and f.get("height")]
     if not video_formats:
         return {
-            "format_id": None, "needs_audio": False,
-            "estimated_size": 0, "cap_enforced": False,
+            "format_id": None,
+            "needs_audio": False,
+            "estimated_size": 0,
+            "cap_enforced": False,
             "warning": "No video formats available to cap.",
         }
 
-    video_formats.sort(key=lambda f: (
-        -(f.get("height") or 0),
-        -(f.get("fps") or 0),
-        -(f.get("tbr") or f.get("vbr") or 0),
-    ))
+    video_formats.sort(
+        key=lambda f: (
+            -(f.get("height") or 0),
+            -(f.get("fps") or 0),
+            -(f.get("tbr") or f.get("vbr") or 0),
+        )
+    )
 
-    audio_formats = [
-        f for f in formats
-        if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")
-    ]
+    audio_formats = [f for f in formats if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")]
     best_audio_size = max(
-        (f.get("filesize") or f.get("filesize_approx") or 0
-         for f in audio_formats),
+        (f.get("filesize") or f.get("filesize_approx") or 0 for f in audio_formats),
         default=0,
     )
 
@@ -588,11 +574,9 @@ def pick_format_under_size(formats: list,
             return {
                 "format_id": fmt["format_id"],
                 "needs_audio": not has_audio,
-                "estimated_size": 0, "cap_enforced": False,
-                "warning": (
-                    "Some formats have no size information; the size "
-                    "cap may not be enforced."
-                ),
+                "estimated_size": 0,
+                "cap_enforced": False,
+                "warning": ("Some formats have no size information; the size cap may not be enforced."),
             }
 
         if has_audio:
@@ -608,21 +592,18 @@ def pick_format_under_size(formats: list,
                 "needs_audio": not has_audio,
                 "estimated_size": total,
                 "cap_enforced": cap_enforced,
-                "warning": "" if cap_enforced else (
-                    "The selected format's size is an estimate; the "
-                    "actual download may exceed the cap."
-                ),
+                "warning": ""
+                if cap_enforced
+                else ("The selected format's size is an estimate; the actual download may exceed the cap."),
             }
 
     return {
-        "format_id": None, "needs_audio": False,
-        "estimated_size": 0, "cap_enforced": False,
-        "warning": (
-            "No format fits under the requested size cap; the download "
-            "may exceed it."
-        ),
+        "format_id": None,
+        "needs_audio": False,
+        "estimated_size": 0,
+        "cap_enforced": False,
+        "warning": ("No format fits under the requested size cap; the download may exceed it."),
     }
-
 
 
 def available_video_bitrate_values(formats: list) -> list:
@@ -635,7 +616,6 @@ def available_video_bitrate_values(formats: list) -> list:
     return sorted((value for value in values if value > 0), reverse=True)
 
 
-
 def available_fps_values(formats: list) -> list:
     """Distinct FPS values actually present among a video's formats,
     sorted descending - used to populate the friendly FPS filter combo
@@ -645,21 +625,21 @@ def available_fps_values(formats: list) -> list:
     return sorted(values, reverse=True)
 
 
-
 def available_vcodec_labels(formats: list) -> list:
     """Distinct simplified video-codec labels present, in a fixed
     sensible order (VCODEC_LABELS) rather than whatever order the
     formats happened to list them in."""
     from core.base import VCODEC_LABELS
+
     present = {simplify_vcodec(f.get("vcodec")) for f in formats if f.get("vcodec") not in (None, "none")}
     return [label for label in VCODEC_LABELS if label in present]
-
 
 
 def available_acodec_labels(formats: list) -> list:
     """Distinct simplified audio-codec labels present among a video's
     audio-bearing formats (video+audio combined, or audio-only)."""
     from core.base import ACODEC_LABELS
+
     present = set()
     for f in formats:
         family = source_audio_family(f)
@@ -672,7 +652,6 @@ def available_acodec_labels(formats: list) -> list:
         elif family == "mp3":
             present.add("MP3")
     return [label for label in ACODEC_LABELS if label in present]
-
 
 
 def build_technical_format_rows(formats: list) -> list:
@@ -698,46 +677,49 @@ def build_technical_format_rows(formats: list) -> list:
         if not has_video and not has_audio:
             continue  # storyboard / metadata-only entries
 
-        row_type = (
-            "video_audio" if (has_video and has_audio)
-            else ("video" if has_video else "audio")
-        )
+        row_type = "video_audio" if (has_video and has_audio) else ("video" if has_video else "audio")
         height = f.get("height")
         tbr = f.get("tbr") or f.get("vbr") or f.get("abr")
         filesize = f.get("filesize") or f.get("filesize_approx")
 
-        rows.append({
-            "format_id": f.get("format_id", ""),
-            "type": row_type,
-            "resolution": f"{height}p" if height else "—",
-            "height": height or 0,
-            "fps": int(f["fps"]) if f.get("fps") else None,
-            "fps_label": str(int(f["fps"])) if f.get("fps") else "—",
-            "vcodec": simplify_vcodec(vcodec) if has_video else "—",
-            "vcodec_raw": vcodec or "—",
-            "acodec": (
-                {"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis",
-                 "mp3": "MP3", "flac": "FLAC", "wav": "WAV"}
-                .get(source_audio_family(f) or "") or "—"
-            ) if has_audio else "—",
-            "acodec_raw": acodec or "—",
-            "bitrate": int(tbr) if tbr else 0,
-            "bitrate_label": format_bitrate(tbr) or "—",
-            "size": format_size(filesize) if filesize else "—",
-            "filesize": filesize or 0,
-            "container": (f.get("ext") or "").upper() or "—",
-            "hdr": is_hdr_format(f) if has_video else False,
-            "dynamic_range": (f.get("dynamic_range") or "").upper() or "",
-        })
+        rows.append(
+            {
+                "format_id": f.get("format_id", ""),
+                "type": row_type,
+                "resolution": f"{height}p" if height else "—",
+                "height": height or 0,
+                "fps": int(f["fps"]) if f.get("fps") else None,
+                "fps_label": str(int(f["fps"])) if f.get("fps") else "—",
+                "vcodec": simplify_vcodec(vcodec) if has_video else "—",
+                "vcodec_raw": vcodec or "—",
+                "acodec": (
+                    {"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3", "flac": "FLAC", "wav": "WAV"}.get(
+                        source_audio_family(f) or ""
+                    )
+                    or "—"
+                )
+                if has_audio
+                else "—",
+                "acodec_raw": acodec or "—",
+                "bitrate": int(tbr) if tbr else 0,
+                "bitrate_label": format_bitrate(tbr) or "—",
+                "size": format_size(filesize) if filesize else "—",
+                "filesize": filesize or 0,
+                "container": (f.get("ext") or "").upper() or "—",
+                "hdr": is_hdr_format(f) if has_video else False,
+                "dynamic_range": (f.get("dynamic_range") or "").upper() or "",
+            }
+        )
 
-    rows.sort(key=lambda r: (
-        {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
-        -(r["height"] or 0),
-        -(r["fps"] or 0),
-        -(r["bitrate"] or 0),
-    ))
+    rows.sort(
+        key=lambda r: (
+            {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
+            -(r["height"] or 0),
+            -(r["fps"] or 0),
+            -(r["bitrate"] or 0),
+        )
+    )
     return rows
-
 
 
 def build_format_explorer_rows(formats: list) -> list:
@@ -760,39 +742,47 @@ def build_format_explorer_rows(formats: list) -> list:
         height = f.get("height")
         tbr = f.get("tbr") or f.get("vbr") or f.get("abr")
         filesize = f.get("filesize") or f.get("filesize_approx")
-        rows.append({
-            "format_id": f.get("format_id", ""),
-            "type": row_type,
-            "resolution": f"{height}p" if height else "—",
-            "height": height or 0,
-            "fps": int(f["fps"]) if f.get("fps") else None,
-            "fps_label": str(int(f["fps"])) if f.get("fps") else "\u2014",
-            "vcodec": simplify_vcodec(vcodec) if has_video else "\u2014",
-            "acodec": ({"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3",
-                        "flac": "FLAC", "wav": "WAV"}.get(source_audio_family(f) or "") or "\u2014") if has_audio else "\u2014",
-            "bitrate": format_bitrate(tbr) or "—",
-            "bitrate_kbps": int(tbr) if tbr else 0,
-            "size": format_size(filesize),
-            "size_bytes": int(filesize) if filesize else 0,
-            "hdr": is_hdr_format(f) if has_video else False,
-            "container": (f.get("ext") or "").upper() or "—",
-            "needs_audio": has_video and not has_audio,
-            # Item 7: audio details previously only visible in
-            # LinkInfoDialog; the Format Explorer now surfaces them too
-            # so a user picking a specific audio-only stream can see
-            # its channel count and sample rate without leaving the
-            # dialog.
-            "channels": f.get("audio_channels") if has_audio else None,
-            "sample_rate": (
-                (f.get("asr") or f.get("sample_rate")) if has_audio else None
-            ),
-        })
-    rows.sort(key=lambda r: (
-        {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
-        -(r["height"] or 0), -(r["fps"] or 0),
-    ))
+        rows.append(
+            {
+                "format_id": f.get("format_id", ""),
+                "type": row_type,
+                "resolution": f"{height}p" if height else "—",
+                "height": height or 0,
+                "fps": int(f["fps"]) if f.get("fps") else None,
+                "fps_label": str(int(f["fps"])) if f.get("fps") else "\u2014",
+                "vcodec": simplify_vcodec(vcodec) if has_video else "\u2014",
+                "acodec": (
+                    {"aac": "AAC", "opus": "Opus", "vorbis": "Vorbis", "mp3": "MP3", "flac": "FLAC", "wav": "WAV"}.get(
+                        source_audio_family(f) or ""
+                    )
+                    or "\u2014"
+                )
+                if has_audio
+                else "\u2014",
+                "bitrate": format_bitrate(tbr) or "—",
+                "bitrate_kbps": int(tbr) if tbr else 0,
+                "size": format_size(filesize),
+                "size_bytes": int(filesize) if filesize else 0,
+                "hdr": is_hdr_format(f) if has_video else False,
+                "container": (f.get("ext") or "").upper() or "—",
+                "needs_audio": has_video and not has_audio,
+                # Item 7: audio details previously only visible in
+                # LinkInfoDialog; the Format Explorer now surfaces them too
+                # so a user picking a specific audio-only stream can see
+                # its channel count and sample rate without leaving the
+                # dialog.
+                "channels": f.get("audio_channels") if has_audio else None,
+                "sample_rate": ((f.get("asr") or f.get("sample_rate")) if has_audio else None),
+            }
+        )
+    rows.sort(
+        key=lambda r: (
+            {"video_audio": 0, "video": 1, "audio": 2}[r["type"]],
+            -(r["height"] or 0),
+            -(r["fps"] or 0),
+        )
+    )
     return rows
-
 
 
 def format_selector_for_row(row: dict) -> str:
@@ -802,7 +792,6 @@ def format_selector_for_row(row: dict) -> str:
     "needs_audio" handling), a combined or audio-only row is used as-is."""
     fmt_id = row["format_id"]
     return f"{fmt_id}+bestaudio/best" if row.get("needs_audio") else fmt_id
-
 
 
 def pick_quality_for_target(available_values: list, target: str) -> str:
@@ -830,7 +819,6 @@ def pick_quality_for_target(available_values: list, target: str) -> str:
     return "Best" if "Best" in available_values else available_values[0]
 
 
-
 def estimate_video_size(formats: list, quality_value: str) -> float | None:
     def fmt_size(fmt):
         return fmt.get("filesize") or fmt.get("filesize_approx")
@@ -855,7 +843,6 @@ def estimate_video_size(formats: list, quality_value: str) -> float | None:
     total = best_video + best_audio
     total = max(total, best_combined)
     return total or None
-
 
 
 def estimate_playlist_total_size(sample_formats: list, quality_value: str, count: int) -> int | None:

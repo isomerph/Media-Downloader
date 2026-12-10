@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 # stats_analytics - Pure analytics over the persisted download history.
 # ============================================================================
 
+
 def parse_time(entry: dict) -> datetime | None:
     """Parse a stats entry's "time" field. Returns None if it can't be
     understood, so a single bad row never kills a whole aggregation."""
@@ -39,6 +40,7 @@ def entries_in_range(entries: list, days: int | None) -> list:
 # ----------------------------------------------------------------------
 # KPI aggregation
 # ----------------------------------------------------------------------
+
 
 def _number(value) -> float:
     """A number from a history field that may be missing, None or text; anything unusable counts as 0."""
@@ -77,6 +79,7 @@ def kpis(entries: list) -> dict:
 # ----------------------------------------------------------------------
 # Time-series aggregation
 # ----------------------------------------------------------------------
+
 
 def daily_series(entries: list, days: int = 30) -> list[tuple[str, dict]]:
     """[(YYYY-MM-DD, {count, success, failed, bytes}), ...] for the last
@@ -203,6 +206,7 @@ def auto_series(entries: list, days: int | None) -> tuple[str, list[tuple[str, d
 # Categorical aggregation
 # ----------------------------------------------------------------------
 
+
 def by_website(entries: list, limit: int | None = None) -> list[tuple[str, int]]:
     """[(website, count), ...] sorted by count descending. limit=None
     returns every website; a limit returns the top-N."""
@@ -247,9 +251,7 @@ def website_stats(entries: list, limit: int = 10) -> list[dict]:
     by_site: dict[str, dict] = {}
     for entry in entries:
         site = entry.get("website") or "Unknown"
-        row = by_site.setdefault(site, {"website": site, "count": 0,
-                                        "bytes": 0, "duration": 0.0,
-                                        "successful": 0})
+        row = by_site.setdefault(site, {"website": site, "count": 0, "bytes": 0, "duration": 0.0, "successful": 0})
         row["count"] += 1
         if entry.get("success"):
             row["successful"] += 1
@@ -268,6 +270,7 @@ def website_stats(entries: list, limit: int = 10) -> list[dict]:
 # Small formatting helpers (kept here so analytics stays Qt-free)
 # ----------------------------------------------------------------------
 
+
 def nice_ceiling(value: float) -> float:
     """Round `value` up to a "nice" number for a chart y-axis: 1, 2, 5,
     or 10 multiplied by a power of ten. `nice_ceiling(0)` -> 1 so
@@ -275,7 +278,7 @@ def nice_ceiling(value: float) -> float:
     if value <= 0:
         return 1.0
     exp = math.floor(math.log10(value))
-    base = 10 ** exp
+    base = 10**exp
     for mult in (1, 2, 5, 10):
         if value <= mult * base:
             return float(mult * base)

@@ -6,6 +6,9 @@ services:
     environment:
       MDU_API_TOKEN: "change-me-to-a-long-random-value"
       MDU_ALLOWED_HOSTS: "localhost,127.0.0.1"   # add the name or IP you open it by, for example nas.lan
+      # MDU_TLS_SELF_SIGNED: "1"       # serve HTTPS with a self-signed certificate (the health check follows)
+      # MDU_PORT: "8765"               # listen port inside the container
+      # MDU_NO_RESTORE: "1"            # start empty instead of resuming the saved queue (0, false and no mean off)
     volumes:
       - ./config:/config
       - ./downloads:/downloads

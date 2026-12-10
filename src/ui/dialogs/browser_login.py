@@ -50,6 +50,7 @@ def webengine_available() -> bool:
     does exactly what the probe wants — "is this module importable?" —
     without importing it, and returns None on a missing package."""
     import importlib.util
+
     return importlib.util.find_spec("PySide6.QtWebEngineWidgets") is not None
 
 
@@ -106,6 +107,7 @@ class LoginBrowserDialog(QDialog):
         # path so a login session leaves no page content on disk.
         try:
             from PySide6.QtWebEngineCore import QWebEngineProfile as _Prof
+
             self._qt_profile.setHttpCacheType(_Prof.HttpCacheType.NoCache)
         except (ImportError, AttributeError):
             pass
@@ -160,7 +162,9 @@ class LoginBrowserDialog(QDialog):
         reload_btn.setAccessibleName(tr("Reload", "LoginBrowser"))
         nav_row.addWidget(reload_btn)
         self.address_edit = QLineEdit()
-        self.address_edit.setPlaceholderText(tr("Enter a URL and press Enter, or pick a quick site above", "LoginBrowser"))
+        self.address_edit.setPlaceholderText(
+            tr("Enter a URL and press Enter, or pick a quick site above", "LoginBrowser")
+        )
         self.address_edit.returnPressed.connect(self._navigate_to_address_bar)
         nav_row.addWidget(self.address_edit, 1)
         go_btn = QPushButton(tr("Go", "LoginBrowser"))
@@ -170,6 +174,7 @@ class LoginBrowserDialog(QDialog):
 
         self.view = QWebEngineView()
         from PySide6.QtWebEngineCore import QWebEnginePage
+
         self.page = QWebEnginePage(self._qt_profile, self.view)
         self.view.setPage(self.page)
         self.view.urlChanged.connect(lambda url: self.address_edit.setText(url.toString()))
@@ -257,22 +262,71 @@ class LoginBrowserDialog(QDialog):
     # to be a full PSL. Every entry here turns a two-label suffix into
     # a three-label target; anything not listed falls back to the
     # last-two-labels behaviour, same as before.
-    _MULTI_PART_SUFFIXES = frozenset({
-        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk",
-        "com.au", "net.au", "org.au", "edu.au", "gov.au",
-        "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp",
-        "com.br", "net.br", "org.br", "gov.br",
-        "co.nz", "net.nz", "org.nz", "govt.nz",
-        "co.in", "net.in", "org.in", "gov.in",
-        "com.cn", "net.cn", "org.cn", "gov.cn",
-        "com.hk", "org.hk", "edu.hk", "gov.hk",
-        "co.kr", "or.kr", "ne.kr", "go.kr",
-        "com.mx", "net.mx", "org.mx", "gob.mx",
-        "co.za", "net.za", "org.za", "gov.za",
-        "com.sg", "net.sg", "org.sg", "gov.sg",
-        "com.tw", "net.tw", "org.tw", "gov.tw",
-        "co.il", "org.il", "net.il", "gov.il",
-    })
+    _MULTI_PART_SUFFIXES = frozenset(
+        {
+            "co.uk",
+            "org.uk",
+            "ac.uk",
+            "gov.uk",
+            "me.uk",
+            "ltd.uk",
+            "plc.uk",
+            "com.au",
+            "net.au",
+            "org.au",
+            "edu.au",
+            "gov.au",
+            "co.jp",
+            "or.jp",
+            "ne.jp",
+            "ac.jp",
+            "go.jp",
+            "com.br",
+            "net.br",
+            "org.br",
+            "gov.br",
+            "co.nz",
+            "net.nz",
+            "org.nz",
+            "govt.nz",
+            "co.in",
+            "net.in",
+            "org.in",
+            "gov.in",
+            "com.cn",
+            "net.cn",
+            "org.cn",
+            "gov.cn",
+            "com.hk",
+            "org.hk",
+            "edu.hk",
+            "gov.hk",
+            "co.kr",
+            "or.kr",
+            "ne.kr",
+            "go.kr",
+            "com.mx",
+            "net.mx",
+            "org.mx",
+            "gob.mx",
+            "co.za",
+            "net.za",
+            "org.za",
+            "gov.za",
+            "com.sg",
+            "net.sg",
+            "org.sg",
+            "gov.sg",
+            "com.tw",
+            "net.tw",
+            "org.tw",
+            "gov.tw",
+            "co.il",
+            "org.il",
+            "net.il",
+            "gov.il",
+        }
+    )
 
     def _set_target_domain(self, url: str) -> None:
         host = (urlparse(url).netloc or "").split("@")[-1].split(":")[0].lower()
@@ -322,10 +376,7 @@ class LoginBrowserDialog(QDialog):
         # character before the suffix to be a dot (or the domain to be
         # an exact match) keeps "www.youtube.com" and "youtube.com"
         # both matching, while "notyoutube.com" doesn't.
-        if self._target_domain and (
-            domain == self._target_domain
-            or domain.endswith("." + self._target_domain)
-        ):
+        if self._target_domain and (domain == self._target_domain or domain.endswith("." + self._target_domain)):
             self._target_domain_cookie_count += 1
         if not self._login_flagged:
             self.status_label.setText(
@@ -341,8 +392,7 @@ class LoginBrowserDialog(QDialog):
             del self._collected_cookies[key]
             if not self._login_flagged:
                 self.status_label.setText(
-                    f"{len(self._collected_cookies)} cookies captured so far. "
-                    "Log in normally, then click Save."
+                    f"{len(self._collected_cookies)} cookies captured so far. Log in normally, then click Save."
                 )
 
     def _success_color(self) -> str:
@@ -362,12 +412,8 @@ class LoginBrowserDialog(QDialog):
 
     def _apply_login_success_style(self) -> None:
         color = self._success_color()
-        self.status_label.setStyleSheet(
-            f"font-weight: 600; color: {color};"
-        )
-        self.save_btn.setStyleSheet(
-            f"QPushButton {{ border: 2px solid {color}; }}"
-        )
+        self.status_label.setStyleSheet(f"font-weight: 600; color: {color};")
+        self.save_btn.setStyleSheet(f"QPushButton {{ border: 2px solid {color}; }}")
 
     def _on_theme_changed(self, _name: str) -> None:
         """Item 17: re-apply the palette-derived success style when
@@ -392,11 +438,12 @@ class LoginBrowserDialog(QDialog):
     def _reset_status_style(self) -> None:
         self.status_label.setStyleSheet("")
         self.save_btn.setStyleSheet("")
-        
+
     def _save_as_profile(self) -> None:
         if not self._collected_cookies:
             QMessageBox.information(
-                self, tr("No cookies yet", "LoginBrowser"),
+                self,
+                tr("No cookies yet", "LoginBrowser"),
                 tr("No cookies have been captured yet - log into the site first, then save.", "LoginBrowser"),
             )
             return
@@ -406,17 +453,22 @@ class LoginBrowserDialog(QDialog):
         # as a "profile".
         if len(self._collected_cookies) < 3:
             proceed = QMessageBox.question(
-                self, tr("Very few cookies captured", "LoginBrowser"),
+                self,
+                tr("Very few cookies captured", "LoginBrowser"),
                 tr(
                     "Only {count} cookie(s) were captured, which usually means the login "
-                    "didn't fully complete. Save this as a profile anyway?", "LoginBrowser",
+                    "didn't fully complete. Save this as a profile anyway?",
+                    "LoginBrowser",
                 ).format(count=len(self._collected_cookies)),
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
             )
             if proceed != QMessageBox.Yes:
                 return
 
-        name, ok = QInputDialog.getText(self, tr("Save Cookie Profile", "LoginBrowser"), tr("Name this profile:", "LoginBrowser"))
+        name, ok = QInputDialog.getText(
+            self, tr("Save Cookie Profile", "LoginBrowser"), tr("Name this profile:", "LoginBrowser")
+        )
         name = (name or "").strip()
         if not ok or not name:
             return
@@ -448,21 +500,25 @@ class LoginBrowserDialog(QDialog):
         profiles.append(profile)
         if not save_cookie_profiles(profiles):
             QMessageBox.warning(
-                self, tr("Saved, But...", "LoginBrowser"),
+                self,
+                tr("Saved, But...", "LoginBrowser"),
                 tr(
                     "The cookie file itself was written to {path}, but registering it as a "
                     "reusable profile failed (disk full, permissions, or similar). You can still "
-                    "point Options at that file manually via 'Cookies file...'.", "LoginBrowser",
+                    "point Options at that file manually via 'Cookies file...'.",
+                    "LoginBrowser",
                 ).format(path=file_path),
             )
             self.accept()
             return
 
         QMessageBox.information(
-            self, tr("Saved", "LoginBrowser"),
+            self,
+            tr("Saved", "LoginBrowser"),
             tr(
                 "Saved {count} cookies as profile '{name}'. You can pick it from the cookie "
-                "profile dropdown in Options.", "LoginBrowser",
+                "profile dropdown in Options.",
+                "LoginBrowser",
             ).format(count=len(self._collected_cookies), name=name),
         )
         self.accept()

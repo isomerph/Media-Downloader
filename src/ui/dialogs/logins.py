@@ -1,4 +1,5 @@
 """Site logins dialog and the per-download Properties dialog."""
+
 from __future__ import annotations
 
 from urllib.parse import urlsplit
@@ -33,15 +34,20 @@ class SiteLoginsDialog(QDialog):
         self.resize(640, 440)
         self._logins = L.load_logins(path)
         layout = QVBoxLayout(self)
-        note = QLabel(tr(
-            "A login is sent only to the site it is saved for. Use *.example.com for every subdomain. "
-            "Plain files use HTTP Basic sign-in. Passwords are encrypted for your Windows account; "
-            "on other systems they are only protected by the file's permissions.", "SiteLogins"))
+        note = QLabel(
+            tr(
+                "A login is sent only to the site it is saved for. Use *.example.com for every subdomain. "
+                "Plain files use HTTP Basic sign-in. Passwords are encrypted for your Windows account; "
+                "on other systems they are only protected by the file's permissions.",
+                "SiteLogins",
+            )
+        )
         note.setWordWrap(True)
         layout.addWidget(note)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels([tr("Site", "SiteLogins"), tr("Username", "SiteLogins"),
-                                              tr("Password", "SiteLogins")])
+        self.table.setHorizontalHeaderLabels(
+            [tr("Site", "SiteLogins"), tr("Username", "SiteLogins"), tr("Password", "SiteLogins")]
+        )
         self.table.setAccessibleName(tr("Saved logins", "SiteLogins"))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -81,8 +87,12 @@ class SiteLoginsDialog(QDialog):
 
     def note_error(self, error: Exception) -> None:
         from PySide6.QtWidgets import QMessageBox
-        QMessageBox.warning(self, tr("Site logins", "SiteLogins"),
-                            tr("The logins could not be saved: {error}", "SiteLogins").format(error=error))
+
+        QMessageBox.warning(
+            self,
+            tr("Site logins", "SiteLogins"),
+            tr("The logins could not be saved: {error}", "SiteLogins").format(error=error),
+        )
 
     def _fill(self) -> None:
         self.table.clearSelection()
@@ -113,7 +123,9 @@ class SiteLoginsDialog(QDialog):
             return
         self._logins = L.load_logins(self._path)
         self._fill()
-        self.host_edit.clear(); self.user_edit.clear(); self.password_edit.clear()
+        self.host_edit.clear()
+        self.user_edit.clear()
+        self.password_edit.clear()
 
     def _remove_entry(self) -> None:
         rows = self.table.selectionModel().selectedRows()
@@ -126,7 +138,9 @@ class SiteLoginsDialog(QDialog):
             return
         self._logins = L.load_logins(self._path)
         self._fill()
-        self.host_edit.clear(); self.user_edit.clear(); self.password_edit.clear()
+        self.host_edit.clear()
+        self.user_edit.clear()
+        self.password_edit.clear()
 
 
 class DownloadPropertiesDialog(QDialog):
@@ -145,9 +159,12 @@ class DownloadPropertiesDialog(QDialog):
         self._options = options
         self._item = item
         layout = QVBoxLayout(self)
-        intro = QLabel(tr(
-            "Saving restarts this download. What was already downloaded is kept when the new address serves the same file.",
-            "DownloadProperties"))
+        intro = QLabel(
+            tr(
+                "Saving restarts this download. What was already downloaded is kept when the new address serves the same file.",
+                "DownloadProperties",
+            )
+        )
         intro.setWordWrap(True)
         layout.addWidget(intro)
         form = QFormLayout()
@@ -207,11 +224,15 @@ class DownloadPropertiesDialog(QDialog):
         host = self._host()
         saved = L.login_for("https://" + host + "/") if host else None
         if saved:
-            self.login_note.setText(tr("A login for {host} is saved (user {user}).", "DownloadProperties").format(
-                host=host, user=saved[0]))
+            self.login_note.setText(
+                tr("A login for {host} is saved (user {user}).", "DownloadProperties").format(host=host, user=saved[0])
+            )
         else:
-            self.login_note.setText(tr("The login is saved for {host} and used for every download from it.",
-                                       "DownloadProperties").format(host=host or "this site"))
+            self.login_note.setText(
+                tr("The login is saved for {host} and used for every download from it.", "DownloadProperties").format(
+                    host=host or "this site"
+                )
+            )
 
     def values(self) -> dict:
         headers = dict(self._options.get("direct_headers") or self._options.get("http_headers") or {})
@@ -241,22 +262,28 @@ class SiteRulesDialog(QDialog):
     def __init__(self, parent=None, path=None):
         super().__init__(parent)
         from core.downloads import siterules
+
         self._siterules = siterules
         self._path = path
         self.setWindowTitle(tr("Site rules", "SiteRules"))
         self.resize(820, 440)
         layout = QVBoxLayout(self)
-        note = QLabel(tr(
-            "A rule applies to every download from that site: plain files, videos, FTP and torrent links. "
-            "Use *.example.com for every subdomain (it does not include example.com itself: add a rule for that too). "
-            "Leave a cell empty to change nothing. A folder must be a full path. "
-            "Priority: Low, Normal or High. Scan: always or never. Speed limit is in KiB/s. "
-            "A folder you pick yourself for a download wins over the rule.", "SiteRules"))
+        note = QLabel(
+            tr(
+                "A rule applies to every download from that site: plain files, videos, FTP and torrent links. "
+                "Use *.example.com for every subdomain (it does not include example.com itself: add a rule for that too). "
+                "Leave a cell empty to change nothing. A folder must be a full path. "
+                "Priority: Low, Normal or High. Scan: always or never. Speed limit is in KiB/s. "
+                "A folder you pick yourself for a download wins over the rule.",
+                "SiteRules",
+            )
+        )
         note.setWordWrap(True)
         layout.addWidget(note)
         self.table = QTableWidget(0, len(self.COLUMNS))
-        self.table.setHorizontalHeaderLabels([tr(h, "SiteRules") for h in
-                                              ("Site", "Folder", "Queue", "Priority", "Limit KiB/s", "Scan")])
+        self.table.setHorizontalHeaderLabels(
+            [tr(h, "SiteRules") for h in ("Site", "Folder", "Queue", "Priority", "Limit KiB/s", "Scan")]
+        )
         self.table.setAccessibleName(tr("Site rules", "SiteRules"))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
@@ -291,8 +318,10 @@ class SiteRulesDialog(QDialog):
     def rules(self) -> list:
         out = []
         for row in range(self.table.rowCount()):
-            raw = {key: (self.table.item(row, col).text().strip() if self.table.item(row, col) else "")
-                   for col, key in enumerate(self.COLUMNS)}
+            raw = {
+                key: (self.table.item(row, col).text().strip() if self.table.item(row, col) else "")
+                for col, key in enumerate(self.COLUMNS)
+            }
             rule = self._siterules.clean_rule(raw)
             if rule:
                 out.append(rule)
@@ -303,5 +332,9 @@ class SiteRulesDialog(QDialog):
             self.accept()
         else:
             from PySide6.QtWidgets import QMessageBox
-            QMessageBox.warning(self, tr("Site rules", "SiteRules"),
-                                tr("The rules could not be saved (at most 200 rules).", "SiteRules"))
+
+            QMessageBox.warning(
+                self,
+                tr("Site rules", "SiteRules"),
+                tr("The rules could not be saved (at most 200 rules).", "SiteRules"),
+            )

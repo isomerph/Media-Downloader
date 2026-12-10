@@ -1,4 +1,5 @@
 """Every interactive control in the main window and the main dialogs has a name a screen reader can announce."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -71,6 +72,7 @@ class MainWindowAccessibilityTests(unittest.TestCase):
         from PySide6.QtWidgets import QMessageBox
 
         from ui import main
+
         kit.ButtonEffects.install(app)
         kit.install_menu_style(app)
         cls.patchers = [
@@ -100,7 +102,12 @@ class MainWindowAccessibilityTests(unittest.TestCase):
 
     def test_queues_dialog_controls_have_names(self):
         from ui.dialogs import dialogs
-        dlg = dialogs.QueuesDialog({"Default": {}}, self.win) if "parent" not in dialogs.QueuesDialog.__init__.__code__.co_varnames else dialogs.QueuesDialog({"Default": {}}, parent=self.win)
+
+        dlg = (
+            dialogs.QueuesDialog({"Default": {}}, self.win)
+            if "parent" not in dialogs.QueuesDialog.__init__.__code__.co_varnames
+            else dialogs.QueuesDialog({"Default": {}}, parent=self.win)
+        )
         left = kit.audit_accessibility(dlg)
         self.assertEqual([describe(w) for w in left], [])
 

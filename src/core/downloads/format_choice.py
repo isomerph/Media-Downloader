@@ -97,19 +97,21 @@ def _fits(formats: Sequence[dict], height: int | None, container: str) -> bool:
     def tall_enough(fmt):
         try:
             h = int(fmt.get("height") or 0)
-        except (TypeError, ValueError):   # extractors sometimes give "N/A"
+        except (TypeError, ValueError):  # extractors sometimes give "N/A"
             h = 0
         return height is None or h <= height
 
-    videos = [f for f in formats if isinstance(f, dict) and _has_video(f) and tall_enough(f)
-              and _starts(f.get("vcodec"), video_prefixes)]
+    videos = [
+        f
+        for f in formats
+        if isinstance(f, dict) and _has_video(f) and tall_enough(f) and _starts(f.get("vcodec"), video_prefixes)
+    ]
     if not videos:
         return False
     if any(_has_audio(f) and _starts(f.get("acodec"), audio_prefixes) for f in videos):
         return True
     return any(
-        isinstance(f, dict) and not _has_video(f) and _has_audio(f)
-        and _starts(f.get("acodec"), audio_prefixes)
+        isinstance(f, dict) and not _has_video(f) and _has_audio(f) and _starts(f.get("acodec"), audio_prefixes)
         for f in formats
     )
 
@@ -146,6 +148,7 @@ def selector_for(height: int | None, container: str = "Auto") -> str:
 def estimate_size(formats: Sequence[dict] | None, height: int | None) -> int | None:
     """Approximate download size in bytes (None when the site reports no sizes)."""
     from core.utils import estimate_video_size
+
     value = estimate_video_size(list(formats or ()), height_label(height) if height else "Best")
     return int(value) if value else None
 

@@ -3,8 +3,6 @@
 The code lives in workers, direct_download, direct_worker, download_service, library, library_thumbs,
 stats_analytics, comprehensive_export and diagnostics_bundle."""
 
-
-
 # --- facade: everything that moved out of this file is re-exported here ---
 from core.downloads.direct_download import (  # noqa: E402,F401 (moved out of this file; still importable from here)
     _INVISIBLE_RE,
@@ -24,9 +22,11 @@ from core.downloads.direct_download import (  # noqa: E402,F401 (moved out of th
     _RateLimiter,
     _Retry,
     _Segment,
+    claim_free_file,
     claim_output,
     filename_from_headers,
     is_claimed,
+    release_free_file,
     release_output,
     safe_filename,
     unique_path,

@@ -1,4 +1,5 @@
 """Metalink (RFC 5854 ``.meta4`` and the older 3.0 ``.metalink``): one file with its mirrors and checksums."""
+
 from __future__ import annotations
 
 import re
@@ -10,12 +11,19 @@ from urllib.parse import urlsplit
 MAX_BYTES = 2 * 1024 * 1024
 MAX_FILES = 1000
 MAX_MIRRORS = 20
-FETCH_SECONDS = 60.0                         # the whole download of the Metalink file, not one read
+FETCH_SECONDS = 60.0  # the whole download of the Metalink file, not one read
 _SCHEMES = ("http", "https", "ftp", "ftps")
 _HASH_NAMES = {"sha-256": "sha256", "sha256": "sha256"}
 # Other checksums that are verified when no SHA-256 is given: name -> (hashlib name, hex length), strongest first.
-_OTHER_HASHES = {"sha-512": ("sha512", 128), "sha512": ("sha512", 128), "sha-384": ("sha384", 96), "sha384": ("sha384", 96),
-                 "sha-1": ("sha1", 40), "sha1": ("sha1", 40), "md5": ("md5", 32)}
+_OTHER_HASHES = {
+    "sha-512": ("sha512", 128),
+    "sha512": ("sha512", 128),
+    "sha-384": ("sha384", 96),
+    "sha384": ("sha384", 96),
+    "sha-1": ("sha1", 40),
+    "sha1": ("sha1", 40),
+    "md5": ("md5", 32),
+}
 _OTHER_ORDER = ("sha512", "sha384", "sha1", "md5")
 
 
@@ -28,8 +36,8 @@ class MetalinkFile:
     name: str
     size: int | None = None
     sha256: str = ""
-    other_hash: str = ""                       # "sha1:<hex>" (or sha512, sha384, md5) when no SHA-256 is given
-    urls: list[str] = field(default_factory=list)       # best first
+    other_hash: str = ""  # "sha1:<hex>" (or sha512, sha384, md5) when no SHA-256 is given
+    urls: list[str] = field(default_factory=list)  # best first
 
 
 def is_metalink_url(url: str) -> bool:
@@ -72,6 +80,7 @@ def _find(node, name: str):
 def parse_metalink(data) -> list[MetalinkFile]:
     """The files in a Metalink document. Raises MetalinkError when it is not one."""
     import xml.etree.ElementTree as ET
+
     raw = data if isinstance(data, bytes) else str(data).encode("utf-8")
     if len(raw) > MAX_BYTES:
         raise MetalinkError("The Metalink file is too large.")
@@ -84,6 +93,7 @@ def parse_metalink(data) -> list[MetalinkFile]:
 
     def refuse(*_args):
         raise MetalinkError("The Metalink file uses features that are not allowed.")
+
     # The parser itself reports DOCTYPE and entity declarations, so no spelling can hide them from a text search.
     scan = expat.ParserCreate()
     scan.EntityDeclHandler = refuse
@@ -120,7 +130,9 @@ def parse_metalink(data) -> list[MetalinkFile]:
                 entry.sha256 = value
             elif kind in _OTHER_HASHES and re.fullmatch(r"[0-9a-f]+", value):
                 algo, length = _OTHER_HASHES[kind]
-                better = not entry.other_hash or _OTHER_ORDER.index(algo) < _OTHER_ORDER.index(entry.other_hash.split(":")[0])
+                better = not entry.other_hash or _OTHER_ORDER.index(algo) < _OTHER_ORDER.index(
+                    entry.other_hash.split(":")[0]
+                )
                 if len(value) == length and better:
                     entry.other_hash = f"{algo}:{value}"
         ranked = []
@@ -130,7 +142,7 @@ def parse_metalink(data) -> list[MetalinkFile]:
             text = (u.text or "").strip()
             try:
                 parts = urlsplit(text)
-            except ValueError:                                   # for example "http://[bad": a hostile file, not a crash
+            except ValueError:  # for example "http://[bad": a hostile file, not a crash
                 continue
             if parts.scheme.lower() not in _SCHEMES or not parts.netloc:
                 continue
@@ -138,12 +150,12 @@ def parse_metalink(data) -> list[MetalinkFile]:
                 continue
             try:
                 if version4:
-                    rank = float(u.get("priority") or 999999)             # lower is better
+                    rank = float(u.get("priority") or 999999)  # lower is better
                 else:
-                    rank = -float(u.get("preference") or 0)               # higher is better
+                    rank = -float(u.get("preference") or 0)  # higher is better
             except ValueError:
                 rank = 999999.0
-            if rank != rank:                                          # "nan" would make the sort order undefined
+            if rank != rank:  # "nan" would make the sort order undefined
                 rank = 999999.0
             ranked.append((rank, index, text))
         seen = set()
@@ -161,6 +173,7 @@ def parse_metalink(data) -> list[MetalinkFile]:
 
 def fetch_metalink(url: str, policy=None, headers: dict | None = None, timeout: float = 20.0) -> list[MetalinkFile]:
     from core.utils import NetworkPolicy
+
     opener = (policy or NetworkPolicy()).opener()
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 MediaDownloaderUltra", **(headers or {})})
     deadline = time.monotonic() + FETCH_SECONDS
@@ -189,6 +202,6 @@ def apply_to_job(job, entry: MetalinkFile) -> None:
     if entry.sha256:
         job.options["direct_sha256"] = entry.sha256
     elif entry.other_hash:
-        job.options["direct_hash"] = entry.other_hash          # checked by the direct engine ("sha1:<hex>")
+        job.options["direct_hash"] = entry.other_hash  # checked by the direct engine ("sha1:<hex>")
     job.options["direct_filename"] = entry.name
     job.title = entry.name

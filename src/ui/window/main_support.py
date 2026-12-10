@@ -1,4 +1,5 @@
 """Helpers shared by the main window modules (icon lookup, muted label, size limits)."""
+
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -51,10 +52,8 @@ def _muted(text: str) -> QLabel:
     return lbl
 
 
-
 DEFAULT_WINDOW_SIZE = (1280, 820)
 MIN_WINDOW_SIZE = (640, 480)
 
 
 from core.downloads.services import clone_safe_options as _clone_safe_options  # noqa: E402,F401  (logic lives in core)
-
