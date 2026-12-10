@@ -1,0 +1,33 @@
+# Media Downloader Ultra, headless, as a systemd user or system service.
+# Copy to ~/.config/systemd/user/ (user service) or /etc/systemd/system/ (system service); see docs/SYSTEMD.md.
+[Unit]
+Description=Media Downloader Ultra (headless API server)
+Documentation=https://github.com/isomerph/Media-Downloader/blob/main/docs/SYSTEMD.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust the install folder. The token and the other settings live in the environment file, not here.
+WorkingDirectory=/opt/media-downloader
+EnvironmentFile=%h/.config/mdu/serve.env
+ExecStart=/opt/media-downloader/.venv/bin/python src/core/system/integration.py serve
+Restart=on-failure
+RestartSec=5
+# A clean stop: the server stops accepting, drains requests and saves the queue on SIGTERM.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Hardening that does not get in the way of downloading. Writable places: the data folder and the download folder.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/Downloads %h/.local/share/MediaDownloaderUltra
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=default.target

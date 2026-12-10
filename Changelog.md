@@ -35,6 +35,9 @@ loosely: practical releases use date-based versions in the pattern
 - Added `docs/THREAT_MODEL.md`: who and what the app trusts, and the checks at each boundary.
 - Paired phones and the browser extension can no longer send links that point at this computer or the local network;
   turn on "Allow local-network links from phones and the extension" in the "Send from phone" window to allow them.
+- **Fix:** a link at the target name (even one that leads nowhere) counts as a taken name, so a download is never
+  written through it. New collision tests cover taken, hidden, reserved and link names.
+- New `docs/SYSTEMD.md` and `packaging/systemd/mdu-serve.service`: run the headless server at boot on Linux.
 - Python 3.12 is now supported besides 3.13 (source installs; the packaged builds still ship 3.13). Linux CI runs both.
 - Releases now sign `SHA256SUMS` with Sigstore (keyless); `docs/INSTALL.md` shows how to check the signature.
 

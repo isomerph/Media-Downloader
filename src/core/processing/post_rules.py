@@ -197,13 +197,14 @@ def rule_matches(
 
 
 def unique_path(path: Path) -> Path:
-    """``path``, or ``name (1).ext``, ``name (2).ext``... if it is taken."""
+    """``path``, or ``name (1).ext``, ``name (2).ext``... if it is taken. A link counts as taken, even one that leads
+    nowhere: writing to the plain name would create whatever the link points at."""
     path = Path(path)
-    if not path.exists():
+    if not os.path.lexists(path):
         return path
     for n in range(1, 1000):
         candidate = path.with_name(f"{path.stem} ({n}){path.suffix}")
-        if not candidate.exists():
+        if not os.path.lexists(candidate):
             return candidate
     return path.with_name(f"{path.stem} ({os.getpid()}){path.suffix}")
 

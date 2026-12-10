@@ -9,6 +9,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 - Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
   `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
+- Docker image smoke-tested in CI; systemd service unit and guide (`docs/SYSTEMD.md`).
 - Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
   from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
 
@@ -58,7 +59,6 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 9 | Docker: systemd service docs | planned | agent | a unit file and steps in `docs/` for running `serve` at boot, tested for syntax with `systemd-analyze verify` where possible | the image itself is built and smoke-tested in CI (`docker.yml`) |
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
 | 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
@@ -66,7 +66,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); still to do: separate drain times for the GUI and headless servers, a request waiting on the GUI thread at shutdown, request timeouts per route | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
 | 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
-| 18 | Folder and file collision tests for the API | planned | agent | tests for existing executables, hidden config files, symlinks and junctions, Windows reserved names, read-only and locked files; overwrite behaviour written down | arbitrary absolute folders are allowed on purpose |
+| 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); still to do: Windows junctions and locked files (platform test), a folder path that is an existing file | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
 | 19 | Durability: crash during save or restore, disk full, corrupt queue state, upgrade from an old format, interrupted update or cleanup | planned | agent | a test for each; the queue and history never disappear silently | restore keeps the old state on a failed save |
 | 20 | Settings backup and restore (no tokens, cookies or logins by default) | planned | agent | export and import settings, profiles, subscriptions, site rules and queue setup | |
 

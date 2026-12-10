@@ -151,7 +151,7 @@ def claim_output(path: Path, overwrite: bool = False) -> Path:
                 cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
             if _claim_key(cand) in _CLAIMED:
                 continue
-            if cand.exists() and not (overwrite and i == 0):
+            if os.path.lexists(cand) and not (overwrite and i == 0):
                 continue
             _CLAIMED.add(_claim_key(cand))
             return cand
