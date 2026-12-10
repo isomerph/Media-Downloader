@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.1": (
+        "What's new:\n"
+        "  \u2022 A cleaner Queue, Torrents, History, Settings, Download and Tools layout\n"
+        "  \u2022 A notice when a download finishes, with Show in folder\n"
+        "  \u2022 Editable keyboard shortcuts (Help menu)\n"
+        '  \u2022 "?" help next to advanced settings\n'
+        "  \u2022 Limits on how fast other programs can use the local API\n"
+    ),
     "0.1.0": (
         "First release. Highlights:\n"
         "  \u2022 Download video/audio from any yt-dlp-supported site\n"

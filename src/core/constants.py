@@ -352,7 +352,7 @@ COOKIE_PROFILE_BROWSER_MAP = {
 APP_NAME = "Media Downloader Ultra"
 
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 
 SETTINGS_SCHEMA_VERSION = 1

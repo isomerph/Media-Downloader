@@ -20,7 +20,7 @@
 ;   - Sign the output exe with signtool.exe if you have a certificate.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.1.1"
 #endif
 #define AppName "Media Downloader Ultra"
 #define AppPublisher "isomerph"

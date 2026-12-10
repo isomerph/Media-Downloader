@@ -30,18 +30,34 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
-## Small fixes
+## 0.1.1 — 2026-12-10
+
+A large interface, accessibility and safety release. The main changes:
+
+- **New look and flow:** the Queue, Torrents, History, Settings, Download and Tools pages were reorganised (one
+  toolbar, queue settings in a popover, filter chips, a category list in Settings, tool cards), with toasts when a
+  download finishes, an editable keyboard shortcuts dialog, "?" help on advanced settings and a phone-friendly web
+  console.
+- **Accessibility:** contrast checked on every colour preset, names for every control, a pseudo-locale for finding
+  text that does not translate.
+- **Local API:** per-client limits (requests, links, expensive operations, queue size) with `429` and `Retry-After`.
+- **Reliability:** History stays fast with tens of thousands of entries; fewer false "failed" reports; a start-up
+  self test for packaged builds (`--self-test`).
+- **Under the hood:** the large modules were split into smaller ones, queue entries are typed, and the code base is
+  formatted with `ruff format`.
+
+### Small fixes
 
 - Keyboard shortcuts: giving an action a key another action already uses now swaps the two; fixed keys are still refused.
 - "?" and the user guide link open the guide for the running version (the tag for a packaged build, `main` from source).
 
-## Packaged-build self test
+### Packaged-build self test
 
 - `MediaDownloaderUltra --self-test` (or `mdu-cli --self-test`) checks required packages, the bundled icon and browser
   extension, settings defaults and tools, builds the main window offscreen and shows every page. It keeps everything
   in memory and never uses the network. The Windows build runs it as an informational step.
 
-## API limits
+### API limits
 
 - Each API client (the main token, and each paired phone separately) now has limits per minute on requests, links
   sent, and expensive operations (torrent additions, torrent settings, history searches), plus a cap on unfinished
@@ -50,7 +66,7 @@ loosely: practical releases use date-based versions in the pattern
 - `@lan` also accepts the shared address space 100.64.0.0/10 (Tailscale, carrier-grade NAT).
 - The Windows skip gate allows the two new fake-extractor skips (6 instead of 4).
 
-## Maintainability (P5)
+### Maintainability (P5)
 
 - `core/base.py` lost its subscriptions and site-profile code to `core/subscriptions.py` and `core/site_profiles.py`;
   `core.base` still exports every name, and paths are still looked up through it, so patches in tests keep working.
@@ -62,7 +78,7 @@ loosely: practical releases use date-based versions in the pattern
 - One `unique_path` (the post-rules one); the two `normalize_url` functions are documented as different on purpose.
 - The whole code base was formatted with `ruff format` (own commit).
 
-## Interface: comfort, trust and guardrails (U8-U17)
+### Interface: comfort, trust and guardrails (U8-U17)
 
 - Finished-download toast with Open file and Show in folder; quick finishes group into one message.
 - Keyboard shortcuts can be changed (Settings > General); conflicts are refused; the palette shows the current keys.
@@ -73,7 +89,7 @@ loosely: practical releases use date-based versions in the pattern
 - Web console: bigger touch targets on phones. Pseudo-language mode (`MDU_PSEUDO_LOCALE=1`) for finding clipped text.
 - Screenshot script `tests/screenshots.py` with baselines and an informational CI step.
 
-## Interface: Queue, Torrents, History, Settings, Download and Tools pages (U1-U7)
+### Interface: Queue, Torrents, History, Settings, Download and Tools pages (U1-U7)
 
 - Queue: list first, one labelled toolbar, rarely changed settings in a "Queue settings" popover.
 - Torrents: one primary action, a More menu, a first-run empty state; selection buttons are disabled until something is selected.
