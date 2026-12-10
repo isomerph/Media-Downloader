@@ -32,6 +32,8 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.2 — unreleased
 
+- Added `docs/THREAT_MODEL.md`: who and what the app trusts, and the checks at each boundary.
+
 - **Fix:** `python src/core/system/integration.py serve` (what the Docker image runs) failed at start-up in 0.1.1 with
   `No module named 'core'`. A test now starts the file as a script.
 - The API status call reported version `0`; it now reports the real version.
