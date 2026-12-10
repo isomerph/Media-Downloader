@@ -248,9 +248,9 @@ class PagesMixin:
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
-        from core.help_topics import GUIDE_URL
+        from core.help_topics import guide_url
 
-        QDesktopServices.openUrl(QUrl(GUIDE_URL))
+        QDesktopServices.openUrl(QUrl(guide_url()))
 
     def _replay_first_run_tour(self) -> None:
         """Show the first-run wizard again. It is for looking: whatever it returns is not applied."""

@@ -59,6 +59,19 @@ class ShortcutsDialog(QDialog):
 
     def _changed(self, action: str, sequence: QKeySequence) -> None:
         key = shortcuts.normalize(sequence.toString(QKeySequence.PortableText))
+        swapped = shortcuts.swap_if_possible(self.bindings, action, key)
+        if swapped:
+            # Two actions trade keys, so nobody has to clear one first.
+            other_edit = self._edits[swapped]
+            other_edit.blockSignals(True)
+            other_edit.setKeySequence(QKeySequence(self.bindings[swapped]))
+            other_edit.blockSignals(False)
+            self.message.setText(
+                tr("{key} was used for: {what}. The two shortcuts were swapped.", "Dialogs").format(
+                    key=key, what=tr(shortcuts.ACTIONS[swapped][0], "Dialogs")
+                )
+            )
+            return
         why = shortcuts.find_conflict(self.bindings, action, key)
         if why:
             # Refuse: put the old key back and say what uses the new one.

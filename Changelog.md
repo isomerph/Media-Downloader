@@ -30,6 +30,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Small fixes
+
+- Keyboard shortcuts: giving an action a key another action already uses now swaps the two; fixed keys are still refused.
+- "?" and the user guide link open the guide for the running version (the tag for a packaged build, `main` from source).
+
 ## Packaged-build self test
 
 - `MediaDownloaderUltra --self-test` (or `mdu-cli --self-test`) checks required packages, the bundled icon and browser

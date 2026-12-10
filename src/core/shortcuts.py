@@ -105,6 +105,35 @@ def find_conflict(bindings: dict[str, str], action: str, sequence: str) -> str |
     return None
 
 
+def owner(bindings: dict[str, str], action: str, sequence: str) -> str | None:
+    """The other action that currently uses `sequence`, if any (reserved keys have no owner)."""
+    key = normalize(sequence)
+    if not key:
+        return None
+    for other, bound in bindings.items():
+        if other != action and bound == key:
+            return other
+    return None
+
+
+def swap_if_possible(bindings: dict[str, str], action: str, sequence: str) -> str | None:
+    """Give `action` the key `sequence`; when another action has it, that action gets `action`'s old key (a swap).
+    Returns the other action's id when a swap happened. Refuses (returns None and changes nothing) if the key is
+    reserved, or if the old key is empty or would itself clash."""
+    key = normalize(sequence)
+    other = owner(bindings, action, key)
+    if other is None:
+        return None
+    for reserved in RESERVED:
+        if normalize(reserved) == key:
+            return None
+    old = bindings[action]
+    if not old:
+        return None
+    bindings[action], bindings[other] = key, old
+    return other
+
+
 def clean_overrides(raw) -> dict[str, str]:
     """Settings validation: keep only known actions, normalised, differing from the default, without conflicts."""
     if not isinstance(raw, dict):

@@ -10,6 +10,8 @@ machine, **(decide)** needs a decision first (see the end).
 - Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
   into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
   Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
+- Shortcut editor swaps two shortcuts; the help links follow the running version (tag for a packaged build, `main`
+  from source).
 - API limits: per-client requests, links, expensive operations and queue cap, with 429 and `Retry-After`; the rest of
   item 14 is still open (see the table).
 - Security passes 1–4: folder and path checks, Basic auth only over https, archive pre-checks and caps, proxy for RSS,
@@ -34,16 +36,19 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 |---|------|--------|-------|-----------|-----------------|
 | 1 | Merge PR #18, tag `v0.1.1` | in progress | you | PR merged, tag pushed, release workflow green | PR #18 is open; `main` has no merge yet |
 | 2 | Windows, macOS and Linux CI green on the head commit | in progress | agent | the Windows skip gate passes without lowering it | Windows failed at 194299 because two new fake-extractor tests skip on Windows (6 skips, 4 allowed). Allowed count is now 6 with the reason written in the workflow; confirm on the next run |
-| 3 | `test_audit_fixes` intermittent crash explained | in progress | agent | 50 repeated runs without a crash, or a found cause | 36 repeated runs of the file under `-X dev -X faulthandler` did not crash; keep the `faulthandler` output if it recurs in CI |
+| 3 | `test_audit_fixes` intermittent crash explained | verified | agent | cause found and fixed; 40 repeats without a crash | A test started a real yt-dlp worker (`enqueue` without `auto_start=False`) that kept compiling regexes in the background while other tests started threads; Python segfaulted about 1 run in 7. 40/40 clean after the fix |
 | 4 | Signed update manifests and release provenance | planned | you (key) + agent | manifest of file hashes signed with Ed25519; app verifies before install; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | today the checksum ships next to the file it checks |
 | 5 | Python support matrix | planned | agent | 3.11–3.13 (or the range we choose) install, test and package on all three systems; lockfile has conditional dependencies | the project is 3.13 only today; decide the range first |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
 | 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
 | 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
 
-Security leftovers under #8: connect-time SSRF pinning (DNS rebinding) for the grabber, yt-dlp and the initial host;
-RAR password (`unrar` still takes `-p`); wrong-password retries; OS keyring for saved logins (decide migration and
-export first).
+Security leftovers under #8: DNS rebinding is already stopped for redirects (the address the socket really reached is
+checked after connecting, `core/net/netpolicy.py`); what is left is the first host of a link and yt-dlp's own
+connections, which need a policy decision (a link typed by the user may point inside the network on purpose; a link
+sent through the API or the browser extension arguably should not); RAR password (`unrar` still takes `-p`; needs a
+real `unrar` to test a stdin route, none is installed here); wrong-password retries (state what the intended
+behaviour is first); OS keyring for saved logins (decide migration and export first).
 
 ## P1. Prove what is built, and harden the API
 
@@ -74,55 +79,53 @@ export first).
 27. "?" help on every advanced-only control.
 28. i18n groundwork: sentences built from joined pieces, locale-aware dates, sizes and numbers, RTL review.
 29. UI gallery page in the screenshot set.
-30. Shortcut editor: allow swapping two shortcuts (hold a conflict while editing, check everything on Save).
-31. Help links: point to the docs of the running version (or bundle the help text), not the `main` branch.
 
 ## P3. Features, by value for effort
 
-32. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
+30. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
     capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
-33. **Web console:** history, torrent details, settings; live updates over SSE.
-34. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
-35. **Per-download cookies and "refresh link"** for expired URLs.
-36. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-37. **SHA-1/MD5** for Metalink and Digest logins.
-38. **Per-download report:** why a link or file was blocked or flagged.
-39. **Aggregate queue speed graph.**
-40. **Per-device pairing management** and API rate/queue limits.
-41. **Unified RSS feeds** for video and torrents.
-42. **Background media-processing queue.**
-43. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
-44. **Batch with different logins** (pre-flight check).
-45. **SFTP** (decide D1).
-46. **Reproducible benchmarks.**
-47. **Download categories and smart destinations** (media, archives, documents, installers into folders).
-48. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
-49. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
+31. **Web console:** history, torrent details, settings; live updates over SSE.
+32. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
+33. **Per-download cookies and "refresh link"** for expired URLs.
+34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
+35. **SHA-1/MD5** for Metalink and Digest logins.
+36. **Per-download report:** why a link or file was blocked or flagged.
+37. **Aggregate queue speed graph.**
+38. **Per-device pairing management** and API rate/queue limits.
+39. **Unified RSS feeds** for video and torrents.
+40. **Background media-processing queue.**
+41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
+42. **Batch with different logins** (pre-flight check).
+43. **SFTP** (decide D1).
+44. **Reproducible benchmarks.**
+45. **Download categories and smart destinations** (media, archives, documents, installers into folders).
+46. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
+47. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
     limits, speed, schedule and destination saved together).
-50. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
+48. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
     this and the per-download report above can share one view with the integrity details.
-51. **Queue import and export** between machines, without secrets; portable-mode migration.
-52. **Read-only API mode** (monitor without permission to add, pause or remove).
-53. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
+49. **Queue import and export** between machines, without secrets; portable-mode migration.
+50. **Read-only API mode** (monitor without permission to add, pause or remove).
+51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
     source, type, status and destination; global search across queue and history; duplicate detection by file hash;
     automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.
 
 ## P4. Large or decision-gated
 
-54. Recursive and script-rendered site grabbing (decide D2).
-55. Plugin interface (decide D3).
-56. Cloud destinations.
-57. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
-58. SQL-backed history and statistics (measure first, item 11).
+52. Recursive and script-rendered site grabbing (decide D2).
+53. Plugin interface (decide D3).
+54. Cloud destinations.
+55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
+56. SQL-backed history and statistics (measure first, item 11).
 
 ## P5. Maintainability (what is left)
 
-59. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
+57. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
     fallbacks). The recipe: a controller class holding `self._w`, and a thin forwarding mixin.
-60. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
+58. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
     about 1,200 lines.
-61. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
-62. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
+59. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
+60. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
     values; branch protection is yours.
 
 ## Not planned

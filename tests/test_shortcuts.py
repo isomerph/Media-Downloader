@@ -27,6 +27,16 @@ class ShortcutLogicTests(unittest.TestCase):
         for action, key in bindings.items():
             self.assertIsNone(shortcuts.find_conflict(bindings, action, key), action)
 
+    def test_a_swap_trades_two_keys_and_never_touches_a_reserved_one(self):
+        bindings = shortcuts.effective(None)
+        self.assertEqual(shortcuts.swap_if_possible(bindings, "url.focus", "Ctrl+K"), "palette")
+        self.assertEqual((bindings["url.focus"], bindings["palette"]), ("Ctrl+K", "Ctrl+N"))
+        self.assertIsNone(shortcuts.swap_if_possible(bindings, "url.focus", "Ctrl+Q"))
+        self.assertIsNone(shortcuts.swap_if_possible(bindings, "url.focus", "Ctrl+Alt+U"), "a free key is no swap")
+        bindings["dropzone"] = ""  # an action with no key has nothing to hand over
+        self.assertIsNone(shortcuts.swap_if_possible(bindings, "dropzone", "Ctrl+2"))
+        self.assertEqual(bindings["go.queue"], "Ctrl+2")
+
     def test_conflicts_name_what_uses_the_key(self):
         bindings = shortcuts.effective(None)
         self.assertEqual(shortcuts.find_conflict(bindings, "url.focus", "Ctrl+K"), "Command palette")
@@ -70,9 +80,15 @@ class ShortcutWindowTests(unittest.TestCase):
 
         dialog = ShortcutsDialog({}, win)
         self.addCleanup(dialog.deleteLater)
-        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+K"))  # clashes with the palette
+        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+Q"))  # a fixed key: refused
         self.assertIn("already used", dialog.message.text())
         self.assertEqual(dialog.bindings["url.focus"], "Ctrl+N")
+        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+K"))  # the palette's key: the two swap
+        self.assertIn("swapped", dialog.message.text())
+        self.assertEqual((dialog.bindings["url.focus"], dialog.bindings["palette"]), ("Ctrl+K", "Ctrl+N"))
+        self.assertEqual(dialog._edits["palette"].keySequence().toString(), "Ctrl+N")
+        dialog._edits["url.focus"].setKeySequence(QKeySequence("Ctrl+N"))  # and swap back
+        self.assertEqual((dialog.bindings["url.focus"], dialog.bindings["palette"]), ("Ctrl+N", "Ctrl+K"))
         dialog._edits["palette"].setKeySequence(QKeySequence("Ctrl+P"))
         self.assertEqual(dialog.overrides(), {"palette": "Ctrl+P"})
 

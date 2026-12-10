@@ -1,6 +1,7 @@
 """U17: help text for rarely understood settings, with a matching section in the user guide."""
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -68,6 +69,19 @@ def ui_button(win):
     from ui.toolkit import kit as ui_kit
 
     return ui_kit.help_button("parallel")
+
+
+class GuideLinkTests(unittest.TestCase):
+    def test_a_packaged_release_links_to_its_own_tag_and_source_runs_link_to_main(self):
+        from unittest import mock
+
+        from core import help_topics
+        from core.constants import __version__
+
+        self.assertIn("/blob/main/", help_topics.guide_url())
+        with mock.patch.object(sys, "frozen", True, create=True):
+            self.assertIn(f"/blob/v{__version__}/", help_topics.guide_url())
+            self.assertTrue(help_topics.url("parallel").startswith(help_topics.guide_url() + "#"))
 
 
 if __name__ == "__main__":

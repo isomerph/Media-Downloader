@@ -369,7 +369,7 @@ class SecondRoundTests(unittest.TestCase):
         self.assertEqual(normalize_url("http://h:99999/x"), "http://h:99999/x")
         manager = QueueManager(scheduler=SynchronousScheduler())
         manager.duplicate_policy = "skip"
-        self.assertTrue(manager.enqueue("http://h:99999/x", {}, title="t"))
+        self.assertTrue(manager.enqueue("http://h:99999/x", {}, title="t", auto_start=False))
         self.assertEqual(utils.direct_filename("http://[::1/x"), "download")
         self.assertEqual(utils.classify_url("http://[::1/x"), utils.MEDIA)
 

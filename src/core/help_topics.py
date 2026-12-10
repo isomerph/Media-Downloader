@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
-GUIDE_URL = "https://github.com/isomerph/Media-Downloader/blob/main/docs/USAGE.md"
+import sys
+
+_REPO = "https://github.com/isomerph/Media-Downloader/blob"
+
+
+def guide_url() -> str:
+    """The guide that matches the running program: the tag of its version for a packaged release, the main branch
+    when running from source (a development build is closer to ``main`` than to any tag)."""
+    from core.constants import __version__
+
+    ref = f"v{__version__}" if getattr(sys, "frozen", False) else "main"
+    return f"{_REPO}/{ref}/docs/USAGE.md"
+
+
+GUIDE_URL = guide_url()  # kept for older callers; use guide_url() when the answer must follow a change at run time
 
 # topic id -> (one-line explanation, heading in docs/USAGE.md)
 TOPICS: dict[str, tuple[str, str]] = {
@@ -32,7 +46,7 @@ def slug(heading: str) -> str:
 
 
 def url(topic: str) -> str:
-    return f"{GUIDE_URL}#{slug(TOPICS[topic][1])}"
+    return f"{guide_url()}#{slug(TOPICS[topic][1])}"
 
 
 def explanation(topic: str) -> str:
