@@ -7,6 +7,11 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Done so far (short)
 
+- Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
+  `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
+- Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
+  from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
+
 - Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
   into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
   Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
@@ -26,7 +31,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Status model
 
-Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
+Items keep their numbers when others are finished and removed, so there are gaps. Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
 (you, agent, or a platform test needed), **acceptance** (what makes it finished) and **evidence** (the test, CI run or
 check that shows it). "Implemented" is not "verified": only a CI run or a manual check on the real platform counts.
 
@@ -34,9 +39,7 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 1 | Merge PR #18, tag `v0.1.1` | in progress | you | PR merged, tag pushed, release workflow green | PR #18 is open; `main` has no merge yet |
-| 2 | Windows, macOS and Linux CI green on the head commit | in progress | agent | the Windows skip gate passes without lowering it | Windows failed at 194299 because two new fake-extractor tests skip on Windows (6 skips, 4 allowed). Allowed count is now 6 with the reason written in the workflow; confirm on the next run |
-| 3 | `test_audit_fixes` intermittent crash explained | verified | agent | cause found and fixed; 40 repeats without a crash | A test started a real yt-dlp worker (`enqueue` without `auto_start=False`) that kept compiling regexes in the background while other tests started threads; Python segfaulted about 1 run in 7. 40/40 clean after the fix |
+| 1 | Release 0.1.2 (serve and Docker fixes, local-link policy, Python 3.12, signed checksums) | planned | you + agent | CI green on `unstable` incl. the new 3.12 job; PR to `main` merged with a merge commit; tag `v0.1.2`; release workflow green (first run of the signing step) | v0.1.1 is released but its `serve` script mode and Docker start-up fail |
 | 4 | Signed update manifests and release provenance | in progress | agent | done: `SHA256SUMS` is signed with Sigstore keyless signing in the release workflow (0.1.2); still to do: the app verifies a signed manifest before installing an update; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | decision taken: keyless (no private key to keep); the first signed release will show whether the workflow step works |
 | 5 | Python support matrix | in progress | agent | decision taken: source installs and CI cover 3.12 and 3.13; packaged builds ship 3.13; 3.11 is not supported | done: `requires-python >=3.12`, lockfile re-resolved, Linux CI runs 3.12 and 3.13; still to do: a first green CI run on 3.12, Windows on 3.12 |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
@@ -55,7 +58,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 9 | Docker image built and smoke-tested in CI | verified | agent | CI builds the image, starts it over HTTP and HTTPS and checks health, authentication, version, user, volumes, tools, Docker health status and a clean stop (done: `.github/workflows/docker.yml`, `.github/scripts/docker_smoke.sh`); still to do: systemd docs | the script was written without a Docker daemon here, first green CI run on 06ccb40. A local simulation of the container (only `src/core`, server requirements) found the 0.1.1 start-up bug, fixed in 0.1.2 |
+| 9 | Docker: systemd service docs | planned | agent | a unit file and steps in `docs/` for running `serve` at boot, tested for syntax with `systemd-analyze verify` where possible | the image itself is built and smoke-tested in CI (`docker.yml`) |
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
 | 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
@@ -63,7 +66,6 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); still to do: separate drain times for the GUI and headless servers, a request waiting on the GUI thread at shutdown, request timeouts per route | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
 | 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
-| 17 | Threat model document | done | agent | one page: desktop user trusted; local API clients, paired LAN devices, downloaded files, site metadata and the external tools (yt-dlp, FFmpeg, 7-Zip, libtorrent) are separate trust levels | `docs/THREAT_MODEL.md`; add the security regression suite (16) to keep it true |
 | 18 | Folder and file collision tests for the API | planned | agent | tests for existing executables, hidden config files, symlinks and junctions, Windows reserved names, read-only and locked files; overwrite behaviour written down | arbitrary absolute folders are allowed on purpose |
 | 19 | Durability: crash during save or restore, disk full, corrupt queue state, upgrade from an old format, interrupted update or cleanup | planned | agent | a test for each; the queue and history never disappear silently | restore keeps the old state on a failed save |
 | 20 | Settings backup and restore (no tokens, cookies or logins by default) | planned | agent | export and import settings, profiles, subscriptions, site rules and queue setup | |
