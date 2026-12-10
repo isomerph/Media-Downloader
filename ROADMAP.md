@@ -54,7 +54,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 9 | Docker image built and smoke-tested in CI | planned | agent | CI builds the image, starts it, and checks the health endpoint over HTTP and HTTPS; systemd docs | Dockerfile has a TLS-aware health check but the image has never been built |
+| 9 | Docker image built and smoke-tested in CI | implemented | agent | CI builds the image, starts it over HTTP and HTTPS and checks health, authentication, version, user, volumes, tools, Docker health status and a clean stop (done: `.github/workflows/docker.yml`, `.github/scripts/docker_smoke.sh`); still to do: systemd docs; a first green CI run | the script was written without a Docker daemon here, so it is unverified until the workflow runs. A local simulation of the container (only `src/core`, server requirements) found the 0.1.1 start-up bug, fixed in 0.1.2 |
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
 | 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |

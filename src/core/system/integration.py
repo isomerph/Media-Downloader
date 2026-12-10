@@ -27,8 +27,6 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import parse_qs, urlparse
 
-from core.net import api_limits
-
 # ============================================================================
 # api_server - Local REST API (Qt-free).
 # ============================================================================
@@ -296,7 +294,11 @@ class ApiError(Exception):
 class ApiBackend:
     """What the API needs from the app. The GUI subclasses/duck-types this."""
 
-    version = "0"
+    @property
+    def version(self) -> str:
+        from core.constants import __version__
+
+        return __version__
 
     def manager(self):  # QueueManager
         raise NotImplementedError
@@ -357,6 +359,8 @@ class ApiService:
         limits: dict[str, Any] | None = None,
     ):
         self.backend, self.token = backend, token
+        from core.net import api_limits  # not at the top: this file also runs as a script, before the path is set
+
         self.limits = limits if limits is not None else api_limits.clean_limits(None)  # see core.net.api_limits
         self.rate = api_limits.RateLimiter()
         self.scheme = "http"  # the server sets "https" when it serves TLS; an Origin must match it to be same-origin
@@ -2058,8 +2062,9 @@ def _env_flag(name: str) -> bool:
 
 def _saved_api_limits():
     from core.base import load_settings
+    from core.net import api_limits
 
-    return load_settings().get("api_limits")
+    return api_limits.clean_limits(load_settings().get("api_limits"))
 
 
 def serve_main(argv: list) -> int:
@@ -2195,7 +2200,7 @@ def serve_main(argv: list) -> int:
             token,
             invoke=core.scheduler.call,
             allowed_hosts=allowed_hosts,
-            limits=api_limits.clean_limits(_saved_api_limits()),
+            limits=_saved_api_limits(),
         ),
         args.port,
         args.host,
