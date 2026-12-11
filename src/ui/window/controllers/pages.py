@@ -34,6 +34,7 @@ from core.base import (
     QUALITY_PRESETS,
     tr,
 )
+from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
 from ui.dialogs.dialogs import (
     show_about_dialog,
@@ -387,7 +388,7 @@ class PagesController:
             if narrow != self._w._nav_collapsed:
                 self._w._set_nav_collapsed(narrow, remember=False)
 
-    def _add_torrent_history(self, entry: dict) -> None:
+    def _add_torrent_history(self, entry: HistoryEntry) -> None:
         """A finished torrent goes to History once (same name and folder is not added twice)."""
         for old in self._w.history_widget.history:
             if (

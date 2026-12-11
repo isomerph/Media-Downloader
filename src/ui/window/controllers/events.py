@@ -15,6 +15,7 @@ from core.base import (
     tr,
 )
 from core.downloads.queue_manager import DownloadJob, QueueManager
+from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
 from core.utils import (
     run_dependency_checks,
@@ -192,7 +193,7 @@ class EventsController:
         except Exception as e:  # noqa: BLE001
             logger.error(f"Auto-save error: {e}")
 
-    def _handle_history_action(self, action: str, entry: dict) -> None:
+    def _handle_history_action(self, action: str, entry: HistoryEntry) -> None:
         url = entry.get("url")
         if not url:
             return

@@ -8,7 +8,7 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -87,7 +87,7 @@ def normalize_tags(value) -> list[str]:
     return out
 
 
-def entry_tags(entry: dict) -> list[str]:
+def entry_tags(entry: Mapping[str, Any]) -> list[str]:
     return normalize_tags(entry.get("tags") or [])
 
 

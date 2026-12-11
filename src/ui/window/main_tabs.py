@@ -2,6 +2,7 @@
 
 The code is in ui.window.controllers.tabs; this mixin forwards to it."""
 
+from core.history.history_entry import HistoryEntry
 from ui.window.controllers.tabs import TabsController
 
 
@@ -9,7 +10,7 @@ class TabsMixin:
     _ENTRY_THUMB_JOBS = 4
 
     @staticmethod
-    def _entry_thumbnail_url(entry: dict) -> str:
+    def _entry_thumbnail_url(entry: HistoryEntry) -> str:
         """The picture address for one playlist entry: its own field, else the largest listed, else YouTube's by id."""
         entry = entry or {}
         url = entry.get("thumbnail")

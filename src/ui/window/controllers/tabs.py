@@ -11,6 +11,7 @@ from core.base import (
     URL_SCAN_DEBOUNCE_MS,
     tr,
 )
+from core.history.history_entry import HistoryEntry
 from core.net.thumbnails import fetch_thumbnail_bytes
 from core.utils import (
     check_link_auto,
@@ -271,7 +272,7 @@ class TabsController:
             on_done=lambda data, u=url, ep=self._w._thumbnail_epoch: self._w._on_thumbnail_ready(u, data, ep),
         )
 
-    def _request_entry_thumbnail(self, video_url: str, entry: dict) -> None:
+    def _request_entry_thumbnail(self, video_url: str, entry: HistoryEntry) -> None:
         """Playlist items are queued without ever being checked one by one, so their cards had no picture. Fetch a few
         at a time instead of one thread per entry."""
         thumb = self._w._entry_thumbnail_url(entry)

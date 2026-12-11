@@ -49,6 +49,7 @@ from core.base import (
 from core.downloads import services as library
 from core.downloads import services as library_thumbs
 from core.downloads.services import heavy_pool
+from core.history.history_entry import HistoryEntry
 from core.processing.media import _csv_safe_cell
 from core.utils import (
     format_size,
@@ -109,7 +110,7 @@ def _muted_plain(text: str = "") -> QLabel:
     return lbl
 
 
-def _entry_status_display(entry: dict) -> str:
+def _entry_status_display(entry: HistoryEntry) -> str:
     """Translated text for a history entry's Status column. The stored
     "status" field stays a plain constant for filtering/comparison;
     this is the one place it's turned into what the user actually reads."""
@@ -131,7 +132,7 @@ def _entry_status_display(entry: dict) -> str:
     return status or tr("Unknown", "HistoryWidget")
 
 
-def _verification_display(entry: dict, reverifying: bool = False) -> tuple:
+def _verification_display(entry: HistoryEntry, reverifying: bool = False) -> tuple:
     """(text, color) for an entry's Verified column (table view).
 
     Colors come from the current theme's palette, not hard-coded hex -
@@ -175,7 +176,7 @@ def _reverify_paths(paths: list) -> list:
 class VerificationHistoryDialog(QDialog):
     """Every recorded verification check for one history entry, newest first."""
 
-    def __init__(self, entry: dict, parent: QWidget | None = None):
+    def __init__(self, entry: HistoryEntry, parent: QWidget | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("Verification history", "HistoryWidget"))
         self.resize(760, 380)
@@ -1370,7 +1371,7 @@ class HistoryWidget(QWidget):
     # Menus
     # ------------------------------------------------------------------
 
-    def _build_entry_menu(self, entry: dict) -> QMenu:
+    def _build_entry_menu(self, entry: HistoryEntry) -> QMenu:
         menu = QMenu(self)
         file_path = entry.get("file_path")
         folder = entry.get("folder")
@@ -1473,7 +1474,7 @@ class HistoryWidget(QWidget):
         elif action == "copy" and path:
             QApplication.clipboard().setText(path)
 
-    def _toggle_flag(self, entry: dict, key: str) -> None:
+    def _toggle_flag(self, entry: HistoryEntry, key: str) -> None:
         if key == "favorite":
             library.set_favorite(entry, not library.is_favorite(entry))
         else:
@@ -1482,7 +1483,7 @@ class HistoryWidget(QWidget):
                 library.mark_watched(entry, False)
         self._changed()
 
-    def _edit_tags(self, entry: dict) -> None:
+    def _edit_tags(self, entry: HistoryEntry) -> None:
         text, ok = QInputDialog.getText(
             self,
             tr("Edit tags", "HistoryWidget"),
@@ -1493,7 +1494,7 @@ class HistoryWidget(QWidget):
             library.set_tags(entry, text)
             self._changed()
 
-    def _play_entry(self, entry: dict) -> None:
+    def _play_entry(self, entry: HistoryEntry) -> None:
         path = entry.get("file_path")
         if not path or not os.path.isfile(path):
             QMessageBox.information(
@@ -1510,7 +1511,7 @@ class HistoryWidget(QWidget):
             library.mark_watched(entry, True)
             self._save_timer.start()
 
-    def _preview_entry(self, entry: dict) -> None:
+    def _preview_entry(self, entry: HistoryEntry) -> None:
         path = entry.get("file_path")
         if not path or not os.path.isfile(path):
             return
@@ -1523,7 +1524,7 @@ class HistoryWidget(QWidget):
         dialog.show()
         dialog.player.play()
 
-    def _show_in_folder(self, entry: dict) -> None:
+    def _show_in_folder(self, entry: HistoryEntry) -> None:
         path = entry.get("file_path")
         folder = str(Path(path).parent) if path else entry.get("folder")
         if folder and os.path.isdir(folder):
@@ -1566,7 +1567,7 @@ class HistoryWidget(QWidget):
             self._queue_thumbnail(entry)
         self._pump_thumbnails()
 
-    def _queue_thumbnail(self, entry: dict) -> None:
+    def _queue_thumbnail(self, entry: HistoryEntry) -> None:
         path = entry.get("file_path")
         if not path or entry.get("status") != "Completed":
             return
@@ -1577,7 +1578,7 @@ class HistoryWidget(QWidget):
         self._thumb_requested.add(key)
         self._thumb_pending.append(entry)
 
-    def _apply_cached_thumbnail(self, entry: dict) -> None:
+    def _apply_cached_thumbnail(self, entry: HistoryEntry) -> None:
         dest = library_thumbs.thumb_path_for(entry.get("file_path") or "")
         if dest is not None and dest.is_file():
             self._set_grid_icon(entry.get("id"), str(dest))
@@ -1597,7 +1598,7 @@ class HistoryWidget(QWidget):
                 pool=heavy_pool,
             )
 
-    def _on_thumbnail_ready(self, entry: dict, result: dict | None) -> None:
+    def _on_thumbnail_ready(self, entry: HistoryEntry, result: dict | None) -> None:
         self._thumb_active = max(0, self._thumb_active - 1)
         if result:
             changed = False

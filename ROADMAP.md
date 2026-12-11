@@ -9,7 +9,11 @@ machine, **(decide)** needs a decision first (see the end).
 
 - Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
   `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
-- P5 maintainability: all window mixins are controllers, long builders split, `QueueItem` in the queue view.
+- P5 maintainability finished: all window mixins are controllers (methods that call `super()`, `__init__` and static
+  methods stay in the mixins on purpose); `OptionsPanel._build` and `TorrentsPage._build` are section methods and the
+  torrents detail pane is its own module; `QueueItem` and `HistoryEntry` (`core/history/history_entry.py`) type the
+  queue and history dicts in the UI; Windows runs `-W error`; the coverage job fails under 62% (measured 65%, raise
+  the floor as it rises).
 - Docker image smoke-tested in CI; systemd service unit and guide (`docs/SYSTEMD.md`).
 - Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
   from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
@@ -121,17 +125,6 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 54. Cloud destinations.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
 56. SQL-backed history and statistics (measure first, item 11).
-
-## P5. Maintainability (what is left)
-
-57. Window mixins are controllers now (20 of 20 moved). What stays in the mixins on purpose: methods that call
-    `super()` (Qt event overrides such as `paintEvent`, `closeEvent`, drag events), `__init__`, and static methods.
-58. Done: `OptionsPanel._build` is split into section methods; the torrents page lost its detail pane to
-    `torrent_detail.py` (1,444 to 985 lines). Still long: `TorrentsPage._build` (190 lines, no natural sections).
-59. Done for the queue view (`QueueItem` on the queue card, list and menu code). The history side still passes plain
-    dicts because history entries are a different shape (a `HistoryEntry` TypedDict would be the next step).
-60. Done: the Windows test job runs with `-X dev -W error` and passed (as do Linux 3.12 and 3.13); the coverage job
-    fails under 62% (the suite measured 65%). Raise the floor when coverage rises. Branch protection is yours.
 
 ## Not planned
 

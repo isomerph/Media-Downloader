@@ -120,7 +120,16 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
         self.missing.setVisible(self._unavailable)
         self.missing.setTextInteractionFlags(Qt.TextSelectableByMouse)
         outer.addWidget(self.missing)
+        bar, key = self._build_toolbar()
+        (key,) = self._build_more_menu(bar, key)
+        self._build_filters(bar, outer)
+        self._build_empty_state(outer)
+        (split,) = self._build_table()
+        self._build_detail_tabs(outer, split)
+        self._build_status_and_timers(key, outer)
 
+    def _build_toolbar(self):
+        # -- toolbar
         bar = ui_kit.FlowLayout(h_spacing=8, v_spacing=6)  # wraps instead of squeezing the labels
         self.buttons: dict[str, QPushButton] = {}
         # One primary action, the selection actions, and a More menu for the rest. Every button stays in
@@ -152,6 +161,10 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
             else:
                 btn.setParent(self)
                 btn.setVisible(False)
+        return bar, key
+
+    def _build_more_menu(self, bar, key):
+        # -- more menu
         self.more_btn = QToolButton()
         self.more_btn.setText(tr("More", "Torrents"))
         self.more_btn.setPopupMode(QToolButton.InstantPopup)
@@ -172,6 +185,10 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
             self.more_actions[key] = act
         self.more_btn.setMenu(more_menu)
         bar.addWidget(self.more_btn)
+        return (key,)
+
+    def _build_filters(self, bar, outer):
+        # -- filters
         self.filter_combo = QComboBox()
         for name in STATE_FILTERS:
             self.filter_combo.addItem(tr(name, "Torrents"), name)
@@ -191,6 +208,8 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
         self.filter_combo.currentIndexChanged.connect(self._sync_filter_chip)
         outer.addWidget(self.filter_chips)
 
+    def _build_empty_state(self, outer):
+        # -- empty state
         self.empty_state = ui_kit.EmptyState(
             "download",
             tr("No torrents yet", "Torrents"),
@@ -203,6 +222,8 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
         self.empty_state.layout().addWidget(self.open_file_btn, 0, Qt.AlignCenter)
         outer.addWidget(self.empty_state, 1)
 
+    def _build_table(self):
+        # -- table
         split = QSplitter(Qt.Vertical)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels([tr(c[0], "Torrents") for c in COLUMNS])
@@ -223,7 +244,10 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(0, Qt.AscendingOrder)
         split.addWidget(self.table)
+        return (split,)
 
+    def _build_detail_tabs(self, outer, split):
+        # -- detail tabs
         self.tabs = QTabWidget()
         self.tabs.setObjectName("torrentTabs")
         self.tabs.setAccessibleName(tr("Details of the selected torrent", "Torrents"))
@@ -247,6 +271,8 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
         self.split = split
         outer.addWidget(split, 1)
 
+    def _build_status_and_timers(self, key, outer):
+        # -- status and timers
         self.status_label = QLabel("")
         self.status_label.setProperty("role", "muted")
         outer.addWidget(self.status_label)
