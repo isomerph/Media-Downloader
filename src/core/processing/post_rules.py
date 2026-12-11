@@ -216,6 +216,8 @@ def claim_file(path: Path) -> Path:
     path = Path(path)
     for n in range(0, 1000):
         candidate = path if n == 0 else path.with_name(f"{path.stem} ({n}){path.suffix}")
+        if os.path.lexists(candidate):  # a link counts, even one leading nowhere: Windows would create its target
+            continue
         try:
             os.close(os.open(str(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
         except FileExistsError:
