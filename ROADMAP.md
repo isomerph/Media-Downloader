@@ -9,6 +9,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 - Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
   `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
+- P5 maintainability: all window mixins are controllers, long builders split, `QueueItem` in the queue view.
 - Docker image smoke-tested in CI; systemd service unit and guide (`docs/SYSTEMD.md`).
 - Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
   from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
@@ -125,11 +126,13 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 57. Window mixins are controllers now (20 of 20 moved). What stays in the mixins on purpose: methods that call
     `super()` (Qt event overrides such as `paintEvent`, `closeEvent`, drag events), `__init__`, and static methods.
-58. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
-    about 1,200 lines.
-59. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
-60. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
-    values; branch protection is yours.
+58. Done: `OptionsPanel._build` is split into section methods; the torrents page lost its detail pane to
+    `torrent_detail.py` (1,444 to 985 lines). Still long: `TorrentsPage._build` (190 lines, no natural sections).
+59. Done for the queue view (`QueueItem` on the queue card, list and menu code). The history side still passes plain
+    dicts because history entries are a different shape (a `HistoryEntry` TypedDict would be the next step).
+60. In CI, waiting for a run: the Windows job now runs with `-X dev -W error` (the same as Linux and macOS), and the
+    coverage job has a floor of 62% (the suite measured 65%). If Windows shows warnings, fix them or revert the flag.
+    Branch protection is yours.
 
 ## Not planned
 

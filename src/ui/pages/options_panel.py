@@ -224,7 +224,22 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
+        add_category, grid, grid_host, row = self._build_basics(outer)
+        (row,) = self._build_preferred_quality_advanced(grid, row)
+        grid, row = self._build_container_audio_format(add_category, grid, row)
+        (row,) = self._build_subtitles(add_category, grid, row)
+        (row,) = self._build_thumbnail_metadata_chapters(add_category, grid, row)
+        (row,) = self._build_filename_template(add_category, grid, row)
+        (row,) = self._build_auto_organize(grid, row)
+        (row,) = self._build_automatic_verification_rules(grid, row)
+        (row,) = self._build_cookies(add_category, grid, row)
+        (row,) = self._build_network(add_category, grid, row)
+        self._build_aria2c_external_downloader(add_category)
+        (row,) = self._build_virus_scan(grid, row)
+        self._build_clip_trim(add_category, grid, row)
+        self._build_advanced_options_toggle(grid_host, outer)
 
+    def _build_basics(self, outer):
         # -- Always-visible basics: media type + quick preset ---------------
         # Kept outside the collapsible grid below so a user who only wants
         # "video, best quality" never has to open Advanced options at all.
@@ -278,7 +293,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             row = 0
 
         add_category(tr("Format", "OptionsPanel"), media_only=True)
+        return add_category, grid, grid_host, row
 
+    def _build_preferred_quality_advanced(self, grid, row):
         # -- Preferred quality + advanced formats -------------------------
         self.preferred_quality_label = QLabel(tr("Preferred quality:", "OptionsPanel"))
         grid.addWidget(self.preferred_quality_label, row, 0)
@@ -294,7 +311,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.advanced_formats_check.toggled.connect(self._on_advanced_formats_toggled)
         grid.addWidget(self.advanced_formats_check, row, 3)
         row += 1
+        return (row,)
 
+    def _build_container_audio_format(self, add_category, grid, row):
         # -- Container / audio format + mp3 quality ------------------------
         self.container_label = QLabel(tr("Container:", "OptionsPanel"))
         grid.addWidget(self.container_label, row, 0)
@@ -383,7 +402,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         )
         grid.addWidget(self.force_mkv_merge_check, row, 0, 1, 4)
         row += 1
+        return grid, row
 
+    def _build_subtitles(self, add_category, grid, row):
         # -- Subtitles ------------------------------------------------------
         add_category(tr("Subtitles", "OptionsPanel"), media_only=True)
         self.download_subs_check = QCheckBox(tr("Download subtitles, languages:", "OptionsPanel"))
@@ -452,7 +473,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.subtitle_delivery_combo.setEnabled(False)
         grid.addWidget(self.subtitle_delivery_combo, row, 3)
         row += 1
+        return (row,)
 
+    def _build_thumbnail_metadata_chapters(self, add_category, grid, row):
         # -- Thumbnail / metadata / chapters ---------------------------------
         add_category(tr("Metadata", "OptionsPanel"), media_only=True)
         self.download_thumb_check = QCheckBox(tr("Download thumbnail image", "OptionsPanel"))
@@ -530,7 +553,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         )
         grid.addWidget(self.save_comments_check, row, 0, 1, 4)
         row += 1
+        return (row,)
 
+    def _build_filename_template(self, add_category, grid, row):
         # -- Filename template ------------------------------------------------
         add_category(tr("Files", "OptionsPanel"))
         grid.addWidget(QLabel(tr("Filename format:", "OptionsPanel")), row, 0)
@@ -568,7 +593,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.filename_preview_label, row, 1, 1, 3)
         self.custom_filename_edit.textChanged.connect(self._update_filename_preview)
         row += 1
+        return (row,)
 
+    def _build_auto_organize(self, grid, row):
         # -- Auto-organize -------------------------------------------------
         grid.addWidget(QLabel(tr("Organize downloads:", "OptionsPanel")), row, 0)
         self.folder_structure_combo = QComboBox()
@@ -601,7 +628,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             4,
         )
         row += 1
+        return (row,)
 
+    def _build_automatic_verification_rules(self, grid, row):
         # -- Automatic verification rules -----------------------------------
         self.auto_verify_check = QCheckBox(tr("Verify downloads automatically after they finish", "OptionsPanel"))
         self.auto_verify_check.setChecked(True)
@@ -635,7 +664,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             4,
         )
         row += 1
+        return (row,)
 
+    def _build_cookies(self, add_category, grid, row):
         # -- Cookies ---------------------------------------------------------
         add_category(tr("Authentication", "OptionsPanel"))
         grid.addWidget(QLabel(tr("Saved cookie profile:", "OptionsPanel")), row, 0)
@@ -690,7 +721,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.cookie_file_browse_btn.clicked.connect(self._browse_cookie_file)
         grid.addWidget(self.cookie_file_browse_btn, row, 3)
         row += 1
+        return (row,)
 
+    def _build_network(self, add_category, grid, row):
         # -- Proxy / user-agent / retries -------------------------------------
         add_category(tr("Network", "OptionsPanel"))
         proxy_label = QWidget()
@@ -935,9 +968,13 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                     else self.retry_policy_changed.emit(self.retry_policy())
                 )
             )
+        return (row,)
 
+    def _build_aria2c_external_downloader(self, add_category):
         # -- aria2c external downloader ---------------------------------
         add_category(tr("Extras", "OptionsPanel"))
+
+    def _build_virus_scan(self, grid, row):
         # -- Virus scan of finished downloads (works for every kind of file) -------------------
         from core.processing.scanner import find_scanner
 
@@ -1122,7 +1159,9 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         )
         grid.addWidget(self.sponsorblock_combo, row, 2, 1, 2)
         row += 1
+        return (row,)
 
+    def _build_clip_trim(self, add_category, grid, row):
         # -- Clip / trim -------------------------------------------------------
         add_category(tr("Processing", "OptionsPanel"), media_only=True)
         self.clip_enabled_check = QCheckBox(tr("Clip a time range only", "OptionsPanel"))
@@ -1165,6 +1204,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         )
         grid.addWidget(self.split_chapters_check, row, 0, 1, 3)
 
+    def _build_advanced_options_toggle(self, grid_host, outer):
         # -- Advanced-options toggle -----------------------------------------
         # Starts collapsed: "simple by default, powerful when requested" -
         # a first-time user sees media type + quick preset and nothing else.

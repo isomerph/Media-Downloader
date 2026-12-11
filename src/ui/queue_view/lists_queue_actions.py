@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.downloads.queue_item import QueueItem
 from core.utils import (
     format_bytes_progress,
     format_duration,
@@ -179,7 +180,7 @@ class QueueActionsMixin:
         colors = theme.status_colors(name)
         return QColor(colors.get(tag, colors["queued"]))
 
-    def _status_row_values(self, item: dict) -> tuple:
+    def _status_row_values(self, item: QueueItem) -> tuple:
         status_text = _status_display(item)
         site = item.get("website") or "Unknown site"
         status = item.get("status", "")
@@ -224,7 +225,7 @@ class QueueActionsMixin:
             "Paused": "paused",
         }.get(status, "queued")
 
-    def _update_row_progress(self, key: str, row: QTreeWidgetItem, item: dict) -> None:
+    def _update_row_progress(self, key: str, row: QTreeWidgetItem, item: QueueItem) -> None:
         bar = self._progress_bars.get(key)
         if bar is None:
             bar = QProgressBar()
@@ -471,7 +472,7 @@ class QueueActionsMixin:
         # Before this, queued items contributed nothing, so a
         # 20-item queue showed "1 GB left" (the one active item)
         # instead of the 20 GB the user was actually waiting for.
-        def _remaining_bytes(item: dict) -> int:
+        def _remaining_bytes(item: QueueItem) -> int:
             status = item.get("status")
             if status not in ("Downloading", "Verifying", "Paused", "Queued"):
                 return 0
@@ -622,7 +623,7 @@ class QueueActionsMixin:
         self._refresh_detail_graphs(item)
         self.detail_container.setVisible(True)
 
-    def _refresh_detail_graphs(self, item: dict) -> None:
+    def _refresh_detail_graphs(self, item: QueueItem) -> None:
         """The speed graph (any download with a few samples) and the connection map (downloads split into parts)."""
         history = item.get("speed_history") or []
         self.speed_graph.setVisible(len(history) >= 2)
@@ -635,7 +636,7 @@ class QueueActionsMixin:
             self.segment_map.set_data(segments, item.get("segments_total"))
 
     @staticmethod
-    def _item_detail_text(item: dict) -> str:
+    def _item_detail_text(item: QueueItem) -> str:
         parts = [item["title"], f"{_safe_pct(item.get('percentage')):.1f}%"]
         bytes_text = format_bytes_progress(item.get("downloaded_bytes"), item.get("total_bytes"))
         if bytes_text:

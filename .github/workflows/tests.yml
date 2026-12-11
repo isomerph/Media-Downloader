@@ -54,7 +54,7 @@ jobs:
       # a random later test. -X dev keeps warnings visible; they do not fail the run yet.
       - name: Run the whole suite
         run: |
-          python tests/run_suite.py 2>&1 | Tee-Object -FilePath test-log.txt
+          python tests/run_suite.py --dev-flags "-X dev -W error" 2>&1 | Tee-Object -FilePath test-log.txt
           if ($LASTEXITCODE -ne 0) {
               exit $LASTEXITCODE
           }

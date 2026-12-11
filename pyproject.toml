@@ -94,6 +94,8 @@ omit = ["*/__pycache__/*"]
 
 [tool.coverage.report]
 show_missing = false
+# A floor, not a goal: the suite measured 65% on 2026-12-10; the floor leaves room for noise and only goes up.
+fail_under = 62
 skip_empty = true
 
 [tool.mypy]

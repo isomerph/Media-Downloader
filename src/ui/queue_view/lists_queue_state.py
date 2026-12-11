@@ -18,6 +18,7 @@ from core.base import (
     UNDO_BAR_HIDE_MS,
     tr,
 )
+from core.downloads.queue_item import QueueItem
 from core.utils import (
     categorize_error,
     fix_actions_for,
@@ -263,7 +264,7 @@ class QueueStateMixin:
         if dialog.exec() == QDialog.Accepted:
             self.manager.set_queue_settings(dialog.settings())
 
-    def _add_queue_menu(self, menu, item_id: str, item: dict) -> None:
+    def _add_queue_menu(self, menu, item_id: str, item: QueueItem) -> None:
         """ "Move to queue" submenu for a waiting or paused item."""
         queue_menu = menu.addMenu(tr("Move to queue", "QueueWidget"))
         current = item.get("queue", "Default")
@@ -609,7 +610,7 @@ class QueueStateMixin:
         QApplication.clipboard().setText(text)
         self.manager.log.emit(f"Copied to clipboard: {text[:60]}...")
 
-    def _add_retry_with_menu(self, menu, item_id: str, item: dict) -> None:
+    def _add_retry_with_menu(self, menu, item_id: str, item: QueueItem) -> None:
         """ "Retry with..." submenu: the same download with one thing changed."""
         options = item.get("options") or {}
         sub = menu.addMenu(tr("Retry with...", "QueueWidget"))
