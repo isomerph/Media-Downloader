@@ -175,8 +175,10 @@ def _make_redirect_handler():
         from https to http (the same name, but the request would travel in the clear)."""
 
         def redirect_request(self, req, fp, code, msg, headers, newurl):
-            new = super().redirect_request(req, fp, code, msg, headers, newurl)
             origin, target = urlparse(req.full_url), urlparse(newurl)
+            if target.scheme.lower() not in ("http", "https"):  # not ftp, file, data or anything else
+                raise urllib.error.URLError(f"refused a redirect to a {target.scheme or 'non-web'} address")
+            new = super().redirect_request(req, fp, code, msg, headers, newurl)
             # A public server may not bounce a download onto the user's own machine or network (SSRF); a link the
             # user typed that already points inside the network is still fine.
             came_from_public = getattr(req, "_mdu_public_origin", False) or not _host_is_internal(origin.hostname or "")

@@ -442,6 +442,11 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
         # BUG-43: free-form yt-dlp flags can carry --username/--password,
         # Authorization headers or a proxy URL with credentials.
         "raw_ydl_options",
+        # Never stored in the settings today (the token has its own owner-only file); listed so a future change that
+        # does store them cannot leak them through an export.
+        "api_token",
+        "proxy_username",
+        "proxy_password",
     }
 )
 
@@ -1375,7 +1380,7 @@ def migrate_queue_state(state: dict) -> dict:
         "schema_version": QUEUE_STATE_SCHEMA_VERSION,
         "timestamp": state.get("timestamp", time.time()),
         "items": clean_items,
-        "pending_ids": [i for i in pending_ids if isinstance(i, str)],
+        "pending_ids": [i for i in pending_ids if isinstance(i, str) and i in clean_items],
         "skipped_private": skipped_private,
     }
 

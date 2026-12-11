@@ -387,4 +387,21 @@ class ExportsController:
         except Exception as e:  # noqa: BLE001
             self._w.log(f"Comprehensive import: ignored URLs failed: {e}")
             failed.append(tr("ignored URLs", "MainWindow"))
+        # 7. Subscriptions and per-site rules.
+        try:
+            from core.subscriptions import save_subscriptions
+
+            if payload.get("subscriptions") and not save_subscriptions(payload["subscriptions"]):
+                failed.append(tr("subscriptions", "MainWindow"))
+        except Exception as e:  # noqa: BLE001
+            self._w.log(f"Comprehensive import: subscriptions failed: {e}")
+            failed.append(tr("subscriptions", "MainWindow"))
+        try:
+            from core.downloads.siterules import save_rules
+
+            if payload.get("site_rules") and not save_rules(payload["site_rules"]):
+                failed.append(tr("site rules", "MainWindow"))
+        except Exception as e:  # noqa: BLE001
+            self._w.log(f"Comprehensive import: site rules failed: {e}")
+            failed.append(tr("site rules", "MainWindow"))
         return failed
