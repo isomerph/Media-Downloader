@@ -130,9 +130,8 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
     `torrent_detail.py` (1,444 to 985 lines). Still long: `TorrentsPage._build` (190 lines, no natural sections).
 59. Done for the queue view (`QueueItem` on the queue card, list and menu code). The history side still passes plain
     dicts because history entries are a different shape (a `HistoryEntry` TypedDict would be the next step).
-60. In CI, waiting for a run: the Windows job now runs with `-X dev -W error` (the same as Linux and macOS), and the
-    coverage job has a floor of 62% (the suite measured 65%). If Windows shows warnings, fix them or revert the flag.
-    Branch protection is yours.
+60. Done: the Windows test job runs with `-X dev -W error` and passed (as do Linux 3.12 and 3.13); the coverage job
+    fails under 62% (the suite measured 65%). Raise the floor when coverage rises. Branch protection is yours.
 
 ## Not planned
 
