@@ -32,6 +32,12 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.2 — unreleased
 
+- Export Everything / Import Everything now also carries subscriptions and site rules.
+- **Fix:** redirects to ftp, file, data and gopher addresses are refused.
+- **Fix:** file names no longer keep invisible Unicode (right-to-left overrides, zero-width characters) that can disguise an extension.
+- **Fix:** logs in diagnostics bundles hide Authorization, Cookie and API-key header values; settings exports leave out the API token and proxy login.
+- **Fix:** a saved queue no longer keeps ids that name items that are gone.
+
 - Added `docs/THREAT_MODEL.md`: who and what the app trusts, and the checks at each boundary.
 - Paired phones and the browser extension can no longer send links that point at this computer or the local network;
   turn on "Allow local-network links from phones and the extension" in the "Send from phone" window to allow them.

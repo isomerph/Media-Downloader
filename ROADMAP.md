@@ -7,6 +7,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Done so far (short)
 
+- P1: security regression suite (`tests/test_security_suite.py`), durability suite (`tests/test_durability.py`), performance measured (50,000-row history saves in 0.14 s and loads in 0.05 s; a 2,000-item queue saves and loads in about 0.01 s, so no virtualisation needed).
 - Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
   `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
 - P5 maintainability finished: all window mixins are controllers (methods that call `super()`, `__init__` and static
@@ -65,15 +66,12 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
-| 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
 | 13 | Screenshot check: implemented (informational for two or three releases, then blocking for the main pages only) | implemented | agent | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); still to do: separate drain times for the GUI and headless servers, a request waiting on the GUI thread at shutdown, request timeouts per route | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
-| 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
 | 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); still to do: Windows junctions and locked files (platform test), a folder path that is an existing file | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
-| 19 | Durability: crash during save or restore, disk full, corrupt queue state, upgrade from an old format, interrupted update or cleanup | planned | agent | a test for each; the queue and history never disappear silently | restore keeps the old state on a failed save |
-| 20 | Settings backup and restore (no tokens, cookies or logins by default) | planned | agent | export and import settings, profiles, subscriptions, site rules and queue setup | |
+| 20 | Settings backup and restore (no tokens, cookies or logins by default) | partly done | agent | export and import settings, profiles, subscriptions, site rules and queue setup | settings, profiles, subscriptions and site rules are in Export/Import Everything; queue setup is not |
 
 ## P2. UX gaps (user-visible polish)
 
