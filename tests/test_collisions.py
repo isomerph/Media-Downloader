@@ -167,6 +167,12 @@ class ReadOnlyTests(Base):
         with self.assertRaises(OSError):
             claim_file(folder / "a.zip")
 
+    def test_a_folder_path_that_is_a_file_is_reported_not_written(self):
+        blocker = self.touch("notafolder")
+        with self.assertRaises(OSError):
+            claim_file(Path(blocker) / "a.zip")
+        self.assertEqual(Path(blocker).read_text(), "old")
+
 
 if not hasattr(os, "geteuid") or os.geteuid() == 0:  # permissions mean nothing on Windows or as root
     del ReadOnlyTests

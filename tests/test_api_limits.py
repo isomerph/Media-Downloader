@@ -305,6 +305,42 @@ class OverTheWireTests(unittest.TestCase):
         stopper.join(8)
         self.assertEqual(result.get("status"), 200)
 
+    def test_stop_from_the_gui_thread_does_not_hang_on_a_request_waiting_for_that_thread(self):
+        gui_free = threading.Event()
+        waiting = threading.Event()
+
+        class NeedsGui(FakeBackend):
+            def add_urls(self, *args, **kwargs):
+                waiting.set()
+                gui_free.wait(10)  # like GuiInvoker: blocked until the GUI thread is free again
+                return super().add_urls(*args, **kwargs)
+
+        server = self.start(ApiService(NeedsGui(), TOKEN), drain=0.5)
+
+        def post():
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            try:
+                conn.request(
+                    "POST",
+                    "/v1/downloads",
+                    body=b'{"urls":["https://example.com/a"]}',
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+                conn.getresponse().read()
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        client = threading.Thread(target=post, daemon=True)
+        client.start()
+        self.assertTrue(waiting.wait(5))
+        started = time.monotonic()
+        server.stop()  # plays the GUI thread: it cannot serve the waiting request while it is in here
+        self.assertLess(time.monotonic() - started, 5)
+        gui_free.set()
+        client.join(8)
+
 
 if __name__ == "__main__":
     unittest.main()
