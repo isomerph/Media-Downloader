@@ -271,9 +271,11 @@ class AudioProcessingDialog(QDialog):
                 "AudioProcessing",
             ),
         )
-        if not paths:
-            return
-        for p in paths:
+        self.add_paths(paths)
+
+    def add_paths(self, paths) -> None:
+        """Add files to the list (from the picker, or handed over by the History page)."""
+        for p in paths or []:
             if p not in self._files:
                 self._files.append(p)
         self._refresh_files_label()

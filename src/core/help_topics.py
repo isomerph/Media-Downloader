@@ -33,6 +33,22 @@ TOPICS: dict[str, tuple[str, str]] = {
         "A pause between requests to the same site. Use it when a site says you are asking too often.",
         "Request pacing",
     ),
+    "file_connections": (
+        "How many connections the downloader opens to fetch one file in pieces. More is not always faster.",
+        "Connections per file",
+    ),
+    "sponsorblock": (
+        "Skips parts of a video that the community has marked, such as sponsor reads and intros.",
+        "SponsorBlock",
+    ),
+    "cookie_profile": (
+        "Lets the downloader use a site you are signed in to, for videos that need an account.",
+        "Cookies and sign-in",
+    ),
+    "filename_format": (
+        "How downloaded files are named. Custom takes yt-dlp output templates such as %(title)s.%(ext)s.",
+        "File names",
+    ),
     "proxy_rotation": (
         "With several proxies listed, each download uses the next one, and a failing proxy is skipped.",
         "Proxy rotation",

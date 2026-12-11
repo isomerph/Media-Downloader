@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
@@ -14,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.base import tr
+from core.formatting import format_timestamp_localized
 from core.utils import format_eta, format_size
 from ui.toolkit import kit as ui_kit
 
@@ -36,7 +35,7 @@ def clock_text(seconds: int) -> str:
 
 
 def when_text(stamp: int) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp)) if stamp else ""
+    return format_timestamp_localized(stamp, with_time=True)
 
 
 def bytes_text(value) -> str:

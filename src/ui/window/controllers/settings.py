@@ -2,8 +2,6 @@
 
 Split out of main.py so no single file holds the whole window."""
 
-import datetime
-
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.base import tr
+from core.formatting import format_timestamp_localized
 from ui.window.main_support import _muted
 
 
@@ -29,6 +28,63 @@ class SettingsController:
     def __init__(self, window):
         self._w = window
 
+    def _add_reset_button(self, page, stable_id: str) -> None:
+        """Put "Reset this group" at the bottom of a settings page whose controls the options panel owns."""
+        from ui.window.settings_nav import RESETTABLE
+
+        if stable_id not in RESETTABLE or page.widget() is None or page.widget().layout() is None:
+            return
+        button = QPushButton(tr("Reset this group to the defaults", "MainWindow"))
+        button.setObjectName("resetGroupButton")
+        button.setToolTip(
+            tr(
+                "Puts every setting on this page back to its default. Your downloads and history are not touched.",
+                "MainWindow",
+            )
+        )
+        button.clicked.connect(lambda: self._w._reset_settings_group(stable_id))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(button)
+        page.widget().layout().addLayout(row)
+
+    def _reset_settings_group(self, stable_id: str, ask: bool = True) -> bool:
+        """Put the settings of one group back to the defaults and show them. Returns whether it was done."""
+        from core.base import validate_settings
+        from ui.window.settings_nav import RESETTABLE
+
+        keys = RESETTABLE.get(stable_id)
+        if not keys:
+            return False
+        if ask:
+            box = QMessageBox(
+                QMessageBox.Question,
+                tr("Reset this group", "MainWindow"),
+                tr("Put every {group} setting back to its default?", "MainWindow").format(
+                    group=tr(stable_id, "SettingsNavigation")
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                self._w,
+            )
+            box.setDefaultButton(QMessageBox.No)
+            if box.exec() != QMessageBox.Yes:
+                return False
+        defaults = validate_settings({})
+        current = self._w._current_settings_dict()
+        for key in keys:
+            if key in defaults:
+                current[key] = defaults[key]
+        self._w.options_panel.apply_settings(current)
+        self._w.settings.update({k: defaults[k] for k in keys if k in defaults})
+        self._w._save_settings_now()
+        self._w._refresh_settings_marks()
+        self._w._toast(
+            tr("{group} settings are back to the defaults.", "MainWindow").format(
+                group=tr(stable_id, "SettingsNavigation")
+            )
+        )
+        return True
+
     def _show_crash_recovery_report(self) -> None:
         """PART 2: on startup after an unclean exit, tell the user what
         the app restored. The queue-restore prompt (if any) has already
@@ -37,7 +93,7 @@ class SettingsController:
         if ts is None:
             return
         try:
-            when = datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S") if ts > 0 else ""
+            when = format_timestamp_localized(ts, with_time=True)
         except (OSError, ValueError, OverflowError):
             when = ""
         restored = len(self._w.queue_manager.queue_items)

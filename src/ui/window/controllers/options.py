@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.formatting import format_date_localized
 from core.utils import (
     normalize_url,
 )
@@ -260,9 +261,7 @@ class OptionsController:
         if history_entry:
             when = str(history_entry.get("date") or "")[:10]
             try:
-                from datetime import datetime as _dt
-
-                when = _dt.strptime(when, "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+                when = format_date_localized(when)
             except ValueError:
                 pass
             reasons.append(

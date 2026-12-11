@@ -77,16 +77,27 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 ## P2. UX gaps (user-visible polish)
 
-21. Undo for cancel (a cancelled item stays in the list).
-22. "Reset this group" in Settings (needs controls that write on change, not on close).
-23. Download page: "try as file download" fix for failed links; torrent links without their own button.
-24. Inline warnings instead of a chain of dialogs before queuing.
-25. Quick download on a link card; group-level controls in the queue; "Process / Edit" from History; non-modal
-    processing dialogs. (Check which already exist before starting.)
-26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye.
-27. "?" help on every advanced-only control.
-28. i18n groundwork: sentences built from joined pieces, locale-aware dates, sizes and numbers, RTL review.
-29. UI gallery page in the screenshot set.
+Done: 21 undo for cancel (queued and paused items go through the undo bar); 22 "Reset this group to the defaults" on the
+Downloads, Network, Authentication and Privacy pages; 23 "Try as a file download" for links yt-dlp does not know
+(failed items and link cards; torrent links already have their button); 25 History "Convert or edit video/audio"
+and non-modal processing dialogs (group menus already existed); 27 "?" help beside four more advanced controls
+(connections per file, SponsorBlock, cookie profile, filename format); 28 dates shown on screen follow the locale
+(`format_timestamp_localized`) and the cookie sentence is translatable (RTL layout direction was already handled);
+29 the design-system gallery is in the screenshot set (light and dark).
+
+Still open:
+
+22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
+    once somewhere else, so each needs a "set to default" function before a reset can be offered.
+24. Inline warnings instead of dialogs before queuing: "no links" and "still checking" are notices now; the large
+    playlist, WebM thumbnail, dry-run, free-space and invalid-folder questions are still dialogs because they ask
+    for a decision and need a design for an in-page question.
+25b. Quick download on a link card (needs a way to queue one link of a batch).
+26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye (needs a
+    person looking at the screen).
+27b. "?" help on the remaining advanced-only controls.
+28b. i18n: sizes and speeds with the locale's decimal mark (they are shared with the API and the CLI, which must stay
+    in English form), a right-to-left review by someone who reads it.
 
 ## P3. Features, by value for effort
 

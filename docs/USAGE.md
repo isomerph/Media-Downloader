@@ -65,6 +65,24 @@ random variation). Use it when a site says you are making too many requests.
 Put several proxies in the proxy box, one per line. Each download uses the next one in turn, and a proxy that keeps
 failing is skipped for a while.
 
+### Connections per file
+Settings > Downloads > Advanced. With aria2c turned on, a file is fetched in pieces over several connections. More can
+be faster, but many servers limit connections per person, and too many gets you slowed down or blocked. Start with
+the default.
+
+### SponsorBlock
+Skips parts of a video that the community has marked (sponsor reads, intros, outros, self-promotion). Pick which kinds
+to skip in the list beside the box. It needs the video to be on a site SponsorBlock knows.
+
+### Cookies and sign-in
+Some videos need an account (private, members-only, age-restricted). Save a cookie profile (**Manage...**) from a
+browser where you are signed in and choose it here; the downloader then acts as that browser. Cookies stay on your
+computer.
+
+### File names
+**Filename format** chooses how files are named. *Custom* takes a yt-dlp output template, for example
+`%(uploader)s - %(title)s.%(ext)s`. Characters that are not allowed in file names are replaced for you.
+
 ---
 
 ## ⌨️ Command-line mode

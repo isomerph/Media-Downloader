@@ -1432,6 +1432,17 @@ class HistoryWidget(QWidget):
                 lambda e=dict(entry): self.history_action_requested.emit("redownload_current", e),
             )
 
+        if entry.get("status") == "Completed" and entry.get("file_path"):
+            menu.addSeparator()
+            menu.addAction(
+                tr("Convert or edit video...", "HistoryWidget"),
+                lambda e=dict(entry): self.history_action_requested.emit("process_video", e),
+            )
+            menu.addAction(
+                tr("Convert or edit audio...", "HistoryWidget"),
+                lambda e=dict(entry): self.history_action_requested.emit("process_audio", e),
+            )
+
         if entry.get("status") == "Completed":
             menu.addSeparator()
             menu.addAction(

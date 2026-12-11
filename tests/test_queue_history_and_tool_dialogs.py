@@ -235,6 +235,21 @@ class QueueHistoryDialogTests(unittest.TestCase):
         removed = [c.args[0] for c in fake.manager.remove_item.call_args_list]
         self.assertEqual(removed, ["a"])
 
+    def test_cancel_of_waiting_items_goes_through_undo_and_running_ones_are_cancelled(self):
+        from ui.queue_view import lists as qw
+
+        items = {
+            "q": {"status": "Queued", "url": "u1", "options": {}, "title": "Q"},
+            "p": {"status": "Paused", "url": "u2", "options": {}, "title": "P"},
+            "d": {"status": "Downloading", "url": "u3", "options": {}, "title": "D"},
+        }
+        fake = MagicMock()
+        fake.manager.get_item.side_effect = items.get
+        qw.QueueWidget._cancel_with_undo(fake, ["q", "p", "d"])
+        fake.manager.cancel_item.assert_called_once_with("d")  # only the running one is cancelled directly
+        fake._remove_items_with_undo.assert_called_once()
+        self.assertEqual(fake._remove_items_with_undo.call_args.args[0], ["q", "p"])
+
     def test_retry_with_passes_overrides_to_manager(self):
         from ui.queue_view import lists as qw
 

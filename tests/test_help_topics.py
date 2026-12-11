@@ -57,7 +57,17 @@ class HelpTopicTests(unittest.TestCase):
         for row in range(win.settings_tabs.count()):
             win.settings_tabs.setCurrentIndex(row)  # some pages are built when first opened
         names = {b.objectName() for root in (win, win.options_panel) for b in root.findChildren(type(ui_button(win)))}
-        for topic in ("parallel", "site_limit", "speed_limit", "request_pacing", "proxy_rotation"):
+        for topic in (
+            "parallel",
+            "site_limit",
+            "speed_limit",
+            "request_pacing",
+            "proxy_rotation",
+            "file_connections",
+            "sponsorblock",
+            "cookie_profile",
+            "filename_format",
+        ):
             self.assertIn("helpButton_" + topic, names)
         menu_texts = [
             a.text() for m in win.menuBar().findChildren(type(win.menuBar().addMenu("x"))) for a in m.actions()

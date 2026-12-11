@@ -71,6 +71,16 @@ def _muted(text: str = "") -> QLabel:
     return lbl
 
 
+def _with_help(widget, topic: str):
+    """``widget`` with a "?" beside it that opens the matching section of the guide."""
+    holder = QWidget()
+    row = QHBoxLayout(holder)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.addWidget(widget, 1)
+    row.addWidget(ui_kit.help_button(topic))
+    return holder
+
+
 class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
     # Emitted whenever every open per-URL tab should re-derive its
     # quality dropdown (media type flip, advanced-formats toggle, or a
@@ -562,7 +572,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.filename_format_combo = QComboBox()
         self.filename_format_combo.addItems(FILENAME_FORMAT_OPTIONS)
         self.filename_format_combo.currentTextChanged.connect(self._on_filename_format_changed)
-        grid.addWidget(self.filename_format_combo, row, 1)
+        grid.addWidget(_with_help(self.filename_format_combo, "filename_format"), row, 1)
 
         self.custom_filename_edit = QLineEdit("%(title)s.%(ext)s")
         self.custom_filename_edit.setEnabled(False)
@@ -671,7 +681,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         add_category(tr("Authentication", "OptionsPanel"))
         grid.addWidget(QLabel(tr("Saved cookie profile:", "OptionsPanel")), row, 0)
         self.cookie_profile_combo = QComboBox()
-        grid.addWidget(self.cookie_profile_combo, row, 1)
+        grid.addWidget(_with_help(self.cookie_profile_combo, "cookie_profile"), row, 1)
         self.cookie_profiles_manage_btn = QPushButton(tr("Manage...", "OptionsPanel"))
         self.cookie_profiles_manage_btn.clicked.connect(self._open_cookie_profiles_dialog)
         grid.addWidget(self.cookie_profiles_manage_btn, row, 2)
@@ -1049,7 +1059,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.aria2c_connections_spin, row, 2)
+        grid.addWidget(_with_help(self.aria2c_connections_spin, "file_connections"), row, 2)
         grid.addWidget(_muted(tr("connections", "OptionsPanel")), row, 3)
         row += 1
 
@@ -1157,7 +1167,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.sponsorblock_combo, row, 2, 1, 2)
+        grid.addWidget(_with_help(self.sponsorblock_combo, "sponsorblock"), row, 2, 1, 2)
         row += 1
         return (row,)
 

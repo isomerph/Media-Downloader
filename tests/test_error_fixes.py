@@ -16,7 +16,7 @@ CASES = {
     "rate limit": ("HTTP Error 429: Too Many Requests", "diagnostics"),
     "region": ("The uploader has not made this video available in your country", "open_url"),
     "unavailable": ("Video unavailable", "open_url"),
-    "unsupported": ("Unsupported URL: https://example.com/x", "open_url"),
+    "unsupported": ("Unsupported URL: https://example.com/x", "as_file"),
     "ffmpeg": ("ffmpeg not found. Please install ffmpeg", "diagnostics"),
 }
 

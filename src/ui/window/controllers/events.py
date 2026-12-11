@@ -2,6 +2,7 @@
 
 Split out of main.py so no single file holds the whole window."""
 
+import os
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -194,6 +195,14 @@ class EventsController:
             logger.error(f"Auto-save error: {e}")
 
     def _handle_history_action(self, action: str, entry: HistoryEntry) -> None:
+        if action in ("process_video", "process_audio"):
+            path = entry.get("file_path")
+            if path and os.path.isfile(path):
+                opener = self._w._open_video_processing if action == "process_video" else self._w._open_audio_processing
+                opener([path])
+            else:
+                self._w._toast(tr("The file is not there any more.", "MainWindow"))
+            return
         url = entry.get("url")
         if not url:
             return

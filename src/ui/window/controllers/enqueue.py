@@ -100,16 +100,12 @@ class EnqueueController:
             self._w._send_torrent_links()  # the box holds only torrent links: send them where they belong
             return
         if not self._w.video_tabs:
-            QMessageBox.warning(
-                self._w, tr("No links", "MainWindow"), tr("Paste at least one video URL first.", "MainWindow")
-            )
+            # A notice, not a dialog: nothing is lost by it, and the box the person needs is right here.
+            self._w._toast(tr("Paste at least one link first.", "MainWindow"), "warning")
+            self._w.url_text.setFocus()
             return
         if self._w._checking_count > 0:
-            QMessageBox.information(
-                self._w,
-                tr("Still checking", "MainWindow"),
-                tr("Some links are still being checked - please wait a moment.", "MainWindow"),
-            )
+            self._w._toast(tr("Some links are still being checked - try again in a moment.", "MainWindow"), "info")
             return
         # NEW: ask about the WebM-thumbnail conflict before doing any
         # of the enqueue work. Returns False if the user cancels; may

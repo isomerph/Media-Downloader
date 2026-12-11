@@ -31,6 +31,12 @@ class LinksMixin:
     def _on_card_fix(self, url, action_id):
         return self._links._on_card_fix(url, action_id)
 
+    def _retry_as_file(self, item_id):
+        return self._links._retry_as_file(item_id)
+
+    def _add_link_as_file(self, url):
+        return self._links._add_link_as_file(url)
+
     def _on_fix_action(self, action_id, item_id):
         return self._links._on_fix_action(action_id, item_id)
 
@@ -49,11 +55,14 @@ class LinksMixin:
     def _open_duplicate_file_finder(self):
         return self._links._open_duplicate_file_finder()
 
-    def _open_audio_processing(self):
-        return self._links._open_audio_processing()
+    def _open_audio_processing(self, files=None):
+        return self._links._open_audio_processing(files)
 
-    def _open_video_processing(self):
-        return self._links._open_video_processing()
+    def _open_video_processing(self, files=None):
+        return self._links._open_video_processing(files)
+
+    def _show_tool_dialog(self, dialog, files=None):
+        return self._links._show_tool_dialog(dialog, files)
 
     def _export_diagnostic_bundle(self):
         return self._links._export_diagnostic_bundle()

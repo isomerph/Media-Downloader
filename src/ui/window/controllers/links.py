@@ -319,8 +319,20 @@ class LinksController:
         """One-click fix chosen on a link card whose check failed."""
         if action_id == "open_url":
             self._w._open_url_in_browser(url)
+        elif action_id == "as_file":
+            self._w._add_link_as_file(url)
         else:
             self._w._on_fix_action(action_id, "")
+
+    def _add_link_as_file(self, url: str) -> None:
+        """Queue a link yt-dlp could not check as a plain file download."""
+        from core.downloads.queue_manager import build_direct_job
+
+        folder = self._w._effective_base_folder(False)
+        job = build_direct_job(self._w.options_panel, folder, self._w.options_panel.retry_policy(), url, "Direct")
+        self._w._tag_package(job)
+        job.enqueue_with(self._w.queue_manager)
+        self._w._toast(tr("Added as a file download.", "MainWindow"))
 
     def _on_fix_action(self, action_id: str, item_id: str) -> None:
         """One-click fix chosen on a failed queue item."""
@@ -346,6 +358,26 @@ class LinksController:
                 self._w._open_save_folder()
         elif action_id == "open_url" and item.get("url"):
             self._w._open_url_in_browser(item["url"])
+        elif action_id == "as_file" and item.get("url"):
+            self._w._retry_as_file(item_id)
+
+    def _retry_as_file(self, item_id: str) -> str | None:
+        """Run a failed link again through the plain-file engine (for a link yt-dlp does not understand that is
+        really a file). The item keeps its place and settings; only the engine changes."""
+        from core.downloads.queue_manager import build_direct_job
+
+        item = self._w.queue_manager.get_item(item_id)
+        if not item or not item.get("url"):
+            return None
+        folder = self._w._effective_base_folder(bool(item.get("private")))
+        job = build_direct_job(
+            self._w.options_panel,
+            folder,
+            self._w.options_panel.retry_policy(),
+            item["url"],
+            item.get("website") or "Direct",
+        )
+        return self._w.queue_manager.retry_item(item_id, option_overrides=dict(job.options))
 
     def _open_login_browser(self) -> None:
         from ui.dialogs.dialogs import LoginBrowserDialog
@@ -372,23 +404,36 @@ class LinksController:
 
         DuplicateFilesDialog(parent=self._w).exec()
 
-    def _open_audio_processing(self) -> None:
+    def _show_tool_dialog(self, dialog, files=None) -> None:
+        """Show a processing dialog next to the main window (not modal), so the queue and the pages stay usable while
+        it is open. It is kept alive here and dropped when it closes."""
+        from PySide6.QtCore import Qt
+
+        if files:
+            dialog.add_paths(files)
+        dialog.setModal(False)
+        dialog.setAttribute(Qt.WA_DeleteOnClose, True)
+        open_dialogs = self._w.__dict__.setdefault("_open_tool_dialogs", [])
+        open_dialogs.append(dialog)
+        dialog.destroyed.connect(lambda *_: open_dialogs.remove(dialog) if dialog in open_dialogs else None)
+        dialog.show()
+        dialog.raise_()
+
+    def _open_audio_processing(self, files=None) -> None:
         """P1 (items 23-30): open the audio-processing dialog."""
         from ui.system.tools import AudioProcessingDialog
 
-        AudioProcessingDialog(
-            parent=self._w,
-            default_folder=self._w.folder_edit.text(),
-        ).exec()
+        self._w._show_tool_dialog(
+            AudioProcessingDialog(parent=self._w, default_folder=self._w.folder_edit.text()), files
+        )
 
-    def _open_video_processing(self) -> None:
+    def _open_video_processing(self, files=None) -> None:
         """P2 (items 32-41): open the video-processing dialog."""
         from ui.system.tools import VideoProcessingDialog
 
-        VideoProcessingDialog(
-            parent=self._w,
-            default_folder=self._w.folder_edit.text(),
-        ).exec()
+        self._w._show_tool_dialog(
+            VideoProcessingDialog(parent=self._w, default_folder=self._w.folder_edit.text()), files
+        )
 
     def _export_diagnostic_bundle(self) -> None:
         """PART 2: package logs + redacted settings + versions for a bug
@@ -565,8 +610,10 @@ class LinksController:
         self._w._settings_category_rows = {}
         for stable_id, builder in categories:
             self._w._settings_category_rows[stable_id] = self._w.settings_tabs.count()
+            page = builder()
+            self._w._add_reset_button(page, stable_id)
             self._w.settings_tabs.addTab(
-                builder(),
+                page,
                 tr(stable_id, "SettingsNavigation"),
                 stable_id,
             )

@@ -13,6 +13,12 @@ class SettingsMixin:
             ctrl = self.__dict__["__settings_ctrl"] = SettingsController(self)
         return ctrl
 
+    def _add_reset_button(self, page, stable_id):
+        return self._settings_ctl._add_reset_button(page, stable_id)
+
+    def _reset_settings_group(self, stable_id, ask=True):
+        return self._settings_ctl._reset_settings_group(stable_id, ask)
+
     def _show_crash_recovery_report(self):
         return self._settings_ctl._show_crash_recovery_report()
 

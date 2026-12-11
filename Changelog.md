@@ -38,6 +38,11 @@ loosely: practical releases use date-based versions in the pattern
 - **Fix:** a link at the target name (even one that leads nowhere) counts as a taken name, so a download is never
   written through it. New collision tests cover taken, hidden, reserved and link names.
 - New `docs/SYSTEMD.md` and `packaging/systemd/mdu-serve.service`: run the headless server at boot on Linux.
+- Queued or paused items can be un-cancelled from the undo bar. A link yt-dlp does not know offers "Try as a file
+  download". History entries have "Convert or edit video/audio...", and the processing dialogs no longer block the
+  window. "Reset this group to the defaults" on the Downloads, Network, Authentication and Privacy settings pages.
+  More "?" help buttons. Dates in the torrents and cookie lists follow your locale. "No links" and "still checking"
+  are notices instead of dialogs.
 - Python 3.12 is now supported besides 3.13 (source installs; the packaged builds still ship 3.13). Linux CI runs both.
 - Releases now sign `SHA256SUMS` with Sigstore (keyless); `docs/INSTALL.md` shows how to check the signature.
 
