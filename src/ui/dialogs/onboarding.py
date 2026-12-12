@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.2": (
+        "What's new:\n"
+        "  \u2022 Phones and the browser extension can no longer send links that point inside your network (a setting allows it)\n"
+        "  \u2022 Fixes for the headless server and the Docker image\n"
+        "  \u2022 Export Everything now includes subscriptions and site rules\n"
+        '  \u2022 Undo for cancelled items, "Try as a file download", and Reset buttons on settings pages\n'
+        "  \u2022 Python 3.12 is supported\n"
+    ),
     "0.1.1": (
         "What's new:\n"
         "  \u2022 A cleaner Queue, Torrents, History, Settings, Download and Tools layout\n"

@@ -30,7 +30,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
-## 0.1.2 — unreleased
+## 0.1.2 — 2026-12-12
 
 - Export Everything / Import Everything now also carries subscriptions and site rules.
 - **Fix:** addresses written the old way (`2130706433`, `0x7f000001`, `127.1`) are recognised as local on every system, including Windows.
