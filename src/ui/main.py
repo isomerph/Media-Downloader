@@ -291,6 +291,9 @@ def main() -> None:
     install_pseudo_locale()  # MDU_PSEUDO_LOCALE=1: bracketed, 40% longer strings to expose clipping
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    from core.net.warmup import start as start_warmup
+
+    start_warmup()  # loads yt-dlp's extractors while the window opens, so the first pasted link is not slow
     from ui.system.tools import install_qt_translator
 
     install_qt_translator()

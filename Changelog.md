@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- **Faster start of a download:** pressing Download right after a link check no longer looks the link up a second time; it starts from what the check found (kept for five minutes, used once).
+- **Faster first link:** yt-dlp's site extractors and the torrent engine's library are now loaded in the background while the window opens.
+- **Torrents find peers sooner:** the BitTorrent engine now saves its DHT routing table when it stops and reloads it at the next start, instead of rebuilding it from scratch each time.
+- **Fix:** direct downloads with a published hash (SHA-1, MD5 and so on) broke on the unreleased Digest change; fixed before release.
+
 - Export Everything / Import Everything also carries the named queues (limits, pause switch, weekly window).
 - Direct file downloads can sign in to servers that use HTTP Digest, with the login saved for that host.
 - Paired devices can be listed and revoked one at a time (`GET /v1/pair`, `DELETE /v1/pair/<id>`).

@@ -130,6 +130,19 @@ class DigestDownloadTests(unittest.TestCase):
         self.assertTrue(error)
         self.assertLess(server.requests, 20)
 
+    def test_a_published_hash_is_still_checked_after_a_digest_login(self):
+        server = DigestServer()
+        self.addCleanup(server.close)
+        good = "sha1:" + hashlib.sha1(BODY).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(logins, "login_for", return_value=("bob", "pw")):
+            job = dd.DirectDownloader(server.url, tmp, connections=1, retries=1, backoff=0.01, expected_hash=good)
+            self.assertEqual(Path(job.run().path).read_bytes(), BODY)
+            bad = dd.DirectDownloader(
+                server.url, tmp + "/b", connections=1, retries=1, backoff=0.01, expected_hash="sha1:" + "0" * 40
+            )
+            with self.assertRaises(dd.DownloadError):
+                bad.run()
+
     def test_no_saved_login_means_the_401_is_reported(self):
         server = DigestServer()
         self.addCleanup(server.close)

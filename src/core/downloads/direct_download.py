@@ -256,7 +256,7 @@ class DirectDownloader:
         # one for the same file, e.g. when a signed link expires.
         self.refresh_url = refresh_url
         self._refreshes = 0
-        self._digest: tuple | None = None  # (challenge, (user, password)) once a server asked for Digest
+        self._digest_auth: tuple | None = None  # (challenge, (user, password)) once a server asked for Digest
         self._digest_nc = 0
         self._digest_tried = False
         self._refresh_lock = threading.Lock()
@@ -269,7 +269,7 @@ class DirectDownloader:
             # after a redirect to another server, or from https down to http: no cookies, no login
             headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
         if (
-            self._digest is not None
+            self._digest_auth is not None
             and now.netloc.lower() == self._origin
             and not any(k.lower() == "authorization" for k in headers)
         ):
@@ -289,7 +289,7 @@ class DirectDownloader:
     def _digest_header(self, method: str) -> str | None:
         from core.net import logins
 
-        challenge, login = self._digest or (None, None)
+        challenge, login = self._digest_auth or (None, None)
         if not challenge or not login:
             return None
         with self._lock:
@@ -310,7 +310,7 @@ class DirectDownloader:
         if not challenge or not login:
             return None
         self._digest_tried = True
-        self._digest = (challenge, login)
+        self._digest_auth = (challenge, login)
         self._digest_nc = 0
         header = self._digest_header(method)
         if not header:

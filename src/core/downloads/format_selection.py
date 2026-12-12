@@ -234,6 +234,12 @@ def check_link_status(url, cookie_opts=None):
             display_info = flat_info
             formats = flat_info.get("formats", [])
             entries = None
+            try:
+                from core.net import info_cache
+
+                info_cache.put(url, flat_info, base_opts)
+            except Exception:  # noqa: BLE001 - the cache only saves time
+                pass
 
         website = display_info.get("extractor_key") or display_info.get("extractor")
         if not website:
