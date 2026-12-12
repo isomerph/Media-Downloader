@@ -428,6 +428,14 @@ class QueueActionsMixin:
         # Cards view: full re-layout is cheap at queue sizes.
         self._reposition_cards()
 
+    def _tick_total_speed(self) -> None:
+        history = self.manager.sample_total_speed()
+        show = self.manager.total_speed.has_activity()
+        if show != self.total_graph.isVisible():
+            self.total_graph.setVisible(show)
+        if show:
+            self.total_graph.set_data(history)
+
     def _refresh_summary(self) -> None:
         counts = self.manager.summary_counts()
         total = sum(counts.values())

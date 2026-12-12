@@ -41,6 +41,7 @@ from core.base import (
 from core.downloads.activity_log import ActivityLog
 from core.downloads.completion import CompletionPipeline, _log_safe
 from core.downloads.partial_files import PartialFiles
+from core.downloads.progress_view import TotalSpeed
 from core.downloads.queue_item import QueueItem
 from core.downloads.retry_control import RetryControl
 from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
@@ -143,6 +144,7 @@ class QueueManager:
     def __init__(self, scheduler: Scheduler | None = None):
         super().__init__()
         self.activity = ActivityLog()
+        self.total_speed = TotalSpeed()
         self._partials = PartialFiles(self)
         self._state = StateStore(self)
         self._schedule = ScheduleControl(self)
@@ -1545,6 +1547,11 @@ class QueueManager:
     def _note(self, item_id: str, kind: str, text: str = "") -> None:
         item = self.queue_items.get(item_id)
         self.activity.note(item_id, kind, text, private=bool(item and item.get("private")))
+
+    def sample_total_speed(self, now: float | None = None) -> list[float]:
+        """Add this second's combined speed to the overall graph and return the graph's samples."""
+        self.total_speed.sample(list(self.queue_items.values()), time.monotonic() if now is None else now)
+        return list(self.total_speed.history)
 
     def activity_for(self, item_id: str) -> list[dict]:
         return self.activity.events(item_id)

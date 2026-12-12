@@ -152,6 +152,30 @@ class WidgetTests(unittest.TestCase):
         self.assertTrue(graph.accessibleName())
 
 
+class TotalSpeedTests(unittest.TestCase):
+    def test_it_adds_up_only_running_downloads_once_a_second(self):
+        from core.downloads.progress_view import SPEED_HISTORY_MAX, TotalSpeed
+
+        total = TotalSpeed()
+        items = [
+            {"status": "Downloading", "speed": 1000.0},
+            {"status": "Downloading", "speed": 500},
+            {"status": "Paused", "speed": 9999},
+            {"status": "Downloading", "speed": None},
+            {"status": "Downloading", "speed": NAN},
+            {"status": "Downloading", "speed": -5},
+        ]
+        self.assertTrue(total.sample(items, 10.0))
+        self.assertFalse(total.sample(items, 10.4))
+        self.assertTrue(total.sample([], 11.0))
+        self.assertEqual(total.history, [1500.0, 0.0])
+        self.assertTrue(total.has_activity())
+        for i in range(SPEED_HISTORY_MAX + 20):
+            total.sample([], 20.0 + i)
+        self.assertEqual(len(total.history), SPEED_HISTORY_MAX)
+        self.assertFalse(total.has_activity())
+
+
 class DetailPanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
