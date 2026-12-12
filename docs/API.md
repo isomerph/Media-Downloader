@@ -41,6 +41,8 @@ authentication use no allowance.
 
 ### Links that point inside your network
 
+**Managing devices.** `GET /v1/pair` lists the paired devices (`id`, `read_only`, `expires`; never the token) and `DELETE /v1/pair/<id>` ends one. Both need the main token.
+
 **Read-only devices.** With the main token, `POST /v1/pair` with `{"read_only": true}` returns a token that can only call
 `GET /v1/status` and `GET /v1/downloads`; everything else answers 403. Revoking all pairings ends these tokens too.
 

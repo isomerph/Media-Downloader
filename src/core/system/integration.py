@@ -433,6 +433,15 @@ class ApiService:
                     raise ApiError(403, "This device may only add links, watch the queue and pause or resume")
                 if route == "/downloads" and method == "POST":
                     data = {"urls": data.get("urls")}  # no folder, headers, mirrors or other options from a phone
+            one_device = route.startswith("/pair/") and method == "DELETE"
+            if one_device or (route == "/pair" and method == "GET"):
+                if scope != "full" or self.pairing is None:
+                    raise ApiError(403, "Pairing is managed with the main API token")
+                if method == "GET":
+                    return 200, {"devices": self.pairing.devices()}
+                if not self.pairing.revoke(route[len("/pair/") :]):
+                    raise ApiError(404, "No paired device has that id")
+                return 200, {"revoked": 1}
             if route == "/pair" and method in ("POST", "DELETE"):
                 if scope != "full" or self.pairing is None:
                     raise ApiError(403, "Pairing is managed with the main API token")

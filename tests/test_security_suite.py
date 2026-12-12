@@ -226,6 +226,27 @@ class PairingScopeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(self.book.is_read_only(data["token"]))
 
+    def test_devices_are_listed_without_tokens_and_one_can_be_revoked(self):
+        keep = self.book.create()
+        drop = self.book.create(read_only=True)
+        headers = {"host": "127.0.0.1", "authorization": f"Bearer {TOKEN}"}
+        status, data = self.service.handle("GET", "/v1/pair", headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(data["devices"]), 2)
+        self.assertNotIn(keep, json.dumps(data))
+        self.assertNotIn(drop, json.dumps(data))
+        drop_id = PairingBook.device_id(drop)
+        self.assertEqual(self.service.handle("DELETE", f"/v1/pair/{drop_id}", headers)[0], 200)
+        self.assertEqual(self.call(drop, "GET", "/v1/status"), 401)
+        self.assertEqual(self.call(keep, "GET", "/v1/status"), 200)
+        self.assertEqual(self.service.handle("DELETE", f"/v1/pair/{drop_id}", headers)[0], 404)
+
+    def test_a_device_cannot_list_or_revoke_devices(self):
+        device = self.book.create()
+        other = PairingBook.device_id(self.book.create())
+        self.assertEqual(self.call(device, "GET", "/v1/pair"), 403)
+        self.assertEqual(self.call(device, "DELETE", f"/v1/pair/{other}"), 403)
+
     def test_a_device_sends_links_only_not_options(self):
         device = self.book.create()
         body = json.dumps({"urls": ["http://93.184.216.34/a.zip"], "folder": "/etc", "headers": {"X": "y"}}).encode()

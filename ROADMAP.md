@@ -107,7 +107,7 @@ Still open:
 35. **SHA-1/MD5** for Metalink and Digest logins.
 36. **Per-download report:** why a link or file was blocked or flagged.
 37. **Aggregate queue speed graph.**
-38. **Per-device pairing management** and API rate/queue limits.
+38b. **Per-device pairing management in the window** (the API can list and revoke one device).
 39. **Unified RSS feeds** for video and torrents.
 40. **Background media-processing queue.**
 41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
