@@ -38,6 +38,7 @@ from core.base import (
     save_queue_settings,
     tr,
 )
+from core.downloads.activity_log import ActivityLog
 from core.downloads.completion import CompletionPipeline, _log_safe
 from core.downloads.partial_files import PartialFiles
 from core.downloads.queue_item import QueueItem
@@ -141,6 +142,7 @@ class QueueManager:
 
     def __init__(self, scheduler: Scheduler | None = None):
         super().__init__()
+        self.activity = ActivityLog()
         self._partials = PartialFiles(self)
         self._state = StateStore(self)
         self._schedule = ScheduleControl(self)
@@ -1035,6 +1037,7 @@ class QueueManager:
         self._queue_had_work = True
         self.item_added.emit(item_id)
         self.log.emit(f"Queued: {_log_safe(self.queue_items[item_id], self.queue_items[item_id]['title'])}")
+        self._note(item_id, "queued", "Added to the queue")
         self.summary_changed.emit()
         # Arm the periodic scheduler, since the item just became pending
         # work. Needed even when auto_start=True (because _try_start_next
@@ -1311,6 +1314,7 @@ class QueueManager:
                 self.active_by_domain[domain] = self.active_by_domain.get(domain, 0) + 1
                 self.pause_flags[item_id] = False
                 item["status"] = "Downloading"
+                self._note(item_id, "started", f"Started ({self.active_count} running)")
                 self.item_changed.emit(item_id)
                 if item.get("group_id"):
                     self.group_changed.emit(item["group_id"])
@@ -1538,6 +1542,13 @@ class QueueManager:
         if actual_format:
             item["actual_format_id"] = str(actual_format)
 
+    def _note(self, item_id: str, kind: str, text: str = "") -> None:
+        item = self.queue_items.get(item_id)
+        self.activity.note(item_id, kind, text, private=bool(item and item.get("private")))
+
+    def activity_for(self, item_id: str) -> list[dict]:
+        return self.activity.events(item_id)
+
     def _on_debug_message(self, item_id: str, message: str) -> None:
         """Raw yt-dlp warnings worth showing the user. Currently just
         the thumbnail/embed ones forwarded by _ThumbnailAwareLogger.
@@ -1595,6 +1606,7 @@ class QueueManager:
                 return
             item["status"] = "Paused"
             item.pop("_status_text_override", None)
+            self._note(item_id, "paused", "Paused")
             self.item_changed.emit(item_id)
             self.log.emit(f"Paused: {_log_safe(item, item['title'])} (resume to continue from where it left off)")
             if item.get("group_id"):
@@ -1820,6 +1832,7 @@ class QueueManager:
         self.pause_flags[item_id] = False
         item["status"] = "Queued"
         item.pop("_status_text_override", None)
+        self._note(item_id, "resumed", "Back in the queue")
         self.pending_ids.append(item_id)
         self.item_changed.emit(item_id)
         self.log.emit(f"Resuming: {_log_safe(item, item['title'])}")

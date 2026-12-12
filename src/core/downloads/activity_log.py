@@ -1,0 +1,42 @@
+"""A short timeline for each download: queued, started, paused, resumed, retried, failed, finished.
+
+Kept in memory (the last entries of each of the most recent downloads) and read by the API and the details view.
+Private downloads record the step but never any text, so nothing about them can leak through it."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import OrderedDict
+
+MAX_EVENTS_PER_ITEM = 60
+MAX_ITEMS = 500
+MAX_TEXT = 300
+
+
+class ActivityLog:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: OrderedDict[str, list[dict]] = OrderedDict()
+
+    def note(self, item_id: str, kind: str, text: str = "", *, private: bool = False, now: float | None = None) -> None:
+        entry = {
+            "time": time.time() if now is None else now,
+            "kind": kind,
+            "text": "" if private else str(text)[:MAX_TEXT],
+        }
+        with self._lock:
+            events = self._items.setdefault(item_id, [])
+            self._items.move_to_end(item_id)
+            events.append(entry)
+            del events[:-MAX_EVENTS_PER_ITEM]
+            while len(self._items) > MAX_ITEMS:
+                self._items.popitem(last=False)
+
+    def events(self, item_id: str) -> list[dict]:
+        with self._lock:
+            return [dict(e) for e in self._items.get(item_id, [])]
+
+    def forget(self, item_id: str) -> None:
+        with self._lock:
+            self._items.pop(item_id, None)

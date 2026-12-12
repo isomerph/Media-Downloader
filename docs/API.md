@@ -16,6 +16,7 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 | `POST /v1/downloads` | `{"urls": [...], "folder": "optional", "queue": "optional name", "sha256": "optional, one file link only", "find_checksum": false, "mirrors": []}` queues links with your saved options; a file download fails if its SHA-256 does not match; `find_checksum: true` looks for `NAME.sha256` or `NAME.sha256sum` beside the link; `mirrors` (up to 8 http(s) links, one url only) are tried in order if the first address fails |
 | `GET /v1/downloads/{id}` | One download; `kind` is `file` for a plain-file download and `media` for a yt-dlp one |
 | `POST /v1/downloads/{id}/pause` · `resume` · `cancel` · `retry` | Act on one download |
+| `GET /v1/downloads/{id}/activity` | The download's timeline: queued, started, paused, resumed, retried, finished or failed, each with a time (kept in memory for the latest 500 downloads; private downloads have no text) |
 | `DELETE /v1/downloads/{id}` | Remove from the queue |
 | `POST /v1/queue/pause` · `resume` · `cancel` · `retry-failed` | Act on the whole queue |
 | `GET /v1/queues` | Named queues: settings, waiting and running counts, whether each may start now |

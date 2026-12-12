@@ -117,7 +117,7 @@ Still open:
 46. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
 47. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
     limits, speed, schedule and destination saved together).
-48. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
+48. **Per-download activity log** (the timeline is kept and served at `/v1/downloads/{id}/activity`; redirects, mirror changes and a window view are still to do) (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
     this and the per-download report above can share one view with the integrity details.
 49. **Queue import and export** between machines, without secrets; portable-mode migration.
 51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by

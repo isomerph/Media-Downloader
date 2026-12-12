@@ -493,6 +493,11 @@ class CompletionPipeline:
         if item is None:
             self._m._try_start_next()
             return
+        self._m._note(
+            item_id,
+            "finished" if success else ("canceled" if canceled else "failed"),
+            f"Finished in {duration:.0f} s" if success else str(error_message or "")[:200],
+        )
 
         if (
             success
@@ -737,6 +742,7 @@ class CompletionPipeline:
                 if will_retry:
                     delay = self._m._retry_delay(policy, attempt)
                     self._m.log.emit(f"  -> Transient error, auto-retry {attempt}/{max_retries} in {delay:.0f}s")
+                    self._m._note(item_id, "retry", f"Attempt {attempt} of {max_retries} in {delay:.0f} s")
                     item["_status_text_override"] = ("retry_in", delay)
                     self._m.item_changed.emit(item_id)
                     # M9: register the timer so a subsequent Cancel can

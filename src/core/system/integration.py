@@ -549,12 +549,16 @@ class ApiService:
                 raise ApiError(400, '"queues" must be an object of {name: {max_concurrent, paused, days, start, end}}')
             mgr.set_queue_settings(data["queues"])
             return {"queues": mgr.queue_summary()}
-        m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry))?", route)
+        m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry|activity))?", route)
         if m:
             item_id, action = m.groups()
             item = mgr.get_item(item_id)
             if item is None:
                 raise ApiError(404, "No such download")
+            if action == "activity":
+                if method != "GET":
+                    raise ApiError(405, "The activity list can only be read")
+                return {"id": item_id, "events": mgr.activity_for(item_id)}
             if action is None and method == "GET":
                 return public_item(item_id, item)
             if action is None and method == "DELETE":
