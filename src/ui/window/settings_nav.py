@@ -149,6 +149,29 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Keys the "Reset this group" button puts back to the defaults. Only keys whose controls live in the options panel are
+# listed: the others (folder, speed limit, concurrency, schedules, appearance, automation) belong to controls that act
+# at once somewhere else, and resetting them behind their back would leave the screen out of step.
+_WINDOW_OWNED = {
+    "folder",
+    "categorize_enabled",
+    "max_concurrent_downloads",
+    "max_concurrent_per_domain",
+    "speed_limit",
+    "custom_speed",
+    "private_mode",
+    "per_site_request_delay_ms",
+    "per_site_speed_limits",
+    "bandwidth_schedules",
+    "pause_on_battery",
+    "pause_on_metered",
+}
+RESETTABLE: dict[str, tuple[str, ...]] = {
+    cid: tuple(k for k in CATEGORY_KEYS[cid] if k not in _WINDOW_OWNED)
+    for cid in ("Downloads", "Network", "Authentication", "Privacy")
+}
+
+
 def changed_keys(settings: dict, defaults: dict, keys: tuple[str, ...]) -> list[str]:
     """Keys of `keys` whose saved value differs from the default (a key never saved counts as default)."""
     return [k for k in keys if k in settings and k in defaults and settings[k] != defaults[k]]

@@ -10,7 +10,7 @@ from core.utils import (
 _FIX_ACTIONS: dict[str, list[tuple[str, str]]] = {
     "login": [("login", "Log in / add cookies")],
     "age_restricted": [("login", "Log in / add cookies")],
-    "extraction": [("update_ytdlp", "Update yt-dlp")],
+    "extraction": [("update_ytdlp", "Update yt-dlp"), ("as_file", "Try as a file download")],
     "http": [("update_ytdlp", "Update yt-dlp")],
     "fragment": [("update_ytdlp", "Update yt-dlp")],
     "unknown": [("update_ytdlp", "Update yt-dlp")],
@@ -27,7 +27,8 @@ _FIX_ACTIONS: dict[str, list[tuple[str, str]]] = {
     # The link itself is the problem: let the person look at the page.
     "region": [("open_url", "Open page in browser")],
     "unavailable": [("open_url", "Open page in browser")],
-    "unsupported": [("open_url", "Open page in browser")],
+    # yt-dlp does not know the link: it may be a plain file (a zip, a PDF, an image), so offer to fetch it as one.
+    "unsupported": [("as_file", "Try as a file download"), ("open_url", "Open page in browser")],
 }
 
 # Option keys that carry a cookie source; replaced as a set.

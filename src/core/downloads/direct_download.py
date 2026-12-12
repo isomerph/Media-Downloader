@@ -108,7 +108,7 @@ def claim_free_file(path: Path) -> Path:
     running download are skipped. ``release_free_file`` gives it back when the caller gives up."""
     for i in range(1, 10000):
         cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
-        if is_claimed(cand):
+        if is_claimed(cand) or os.path.lexists(cand):
             continue
         try:
             os.close(os.open(str(cand), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666))
@@ -151,7 +151,7 @@ def claim_output(path: Path, overwrite: bool = False) -> Path:
                 cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
             if _claim_key(cand) in _CLAIMED:
                 continue
-            if cand.exists() and not (overwrite and i == 0):
+            if os.path.lexists(cand) and not (overwrite and i == 0):
                 continue
             _CLAIMED.add(_claim_key(cand))
             return cand

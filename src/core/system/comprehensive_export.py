@@ -97,7 +97,27 @@ def build_export_payload(settings: dict) -> dict:
         "url_rules": load_url_rules(),
         "site_profiles": _safe_load_site_profiles(),
         "ignored_urls": load_ignored_urls(),
+        "subscriptions": _safe_load_subscriptions(),
+        "site_rules": _safe_load_site_rules(),
     }
+
+
+def _safe_load_subscriptions() -> list:
+    try:
+        from core.subscriptions import load_subscriptions
+
+        return load_subscriptions()
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _safe_load_site_rules() -> list:
+    try:
+        from core.downloads.siterules import load_rules
+
+        return load_rules()
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _safe_load_site_profiles() -> dict:
@@ -195,6 +215,8 @@ def load_export_file(path: str) -> tuple[bool, str, dict | None]:
         else {"allowlist": [], "blocklist": []},
         "site_profiles": raw.get("site_profiles") if isinstance(raw.get("site_profiles"), dict) else {},
         "ignored_urls": raw.get("ignored_urls") if isinstance(raw.get("ignored_urls"), list) else [],
+        "subscriptions": raw.get("subscriptions") if isinstance(raw.get("subscriptions"), list) else [],
+        "site_rules": raw.get("site_rules") if isinstance(raw.get("site_rules"), list) else [],
     }
     return True, "", payload
 
@@ -210,5 +232,7 @@ def describe_payload(payload: dict) -> str:
         f"{len(payload['url_rules'].get('allowlist', []))} allow, "
         f"{len(payload['url_rules'].get('blocklist', []))} block\n"
         f"Site profiles: {len(payload['site_profiles'])}\n"
-        f"Ignored URLs: {len(payload['ignored_urls'])}"
+        f"Ignored URLs: {len(payload['ignored_urls'])}\n"
+        f"Subscriptions: {len(payload.get('subscriptions', []))}\n"
+        f"Site rules: {len(payload.get('site_rules', []))}"
     )

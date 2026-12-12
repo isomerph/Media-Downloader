@@ -11,6 +11,8 @@ You always need **FFmpeg and FFprobe** installed. They are not bundled.
 
 1. Download `MediaDownloaderUltra-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:
    `sha256sum -c SHA256SUMS --ignore-missing`
+   To also check that the checksums were signed by this project's release workflow (needs [cosign](https://docs.sigstore.dev/cosign/installation/)), download `SHA256SUMS.sigstore.json` too:
+   `cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp '^https://github.com/isomerph/Media-Downloader/\.github/workflows/release\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
 2. Unpack and run:
    ```bash
    tar -xzf MediaDownloaderUltra-linux-x86_64.tar.gz

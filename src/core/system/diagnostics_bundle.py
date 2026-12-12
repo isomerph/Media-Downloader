@@ -106,11 +106,17 @@ _WIN_USER_RE = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/'\"\r\n]+", re.IGNO
 _UNIX_USER_RE = re.compile(r"(/(?:home|Users)/)[^/'\"\r\n]+")
 
 
+_HEADER_RE = re.compile(r"(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)(\s*[:=]\s*)[^\r\n]*")
+_BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+
+
 def redact_log_text(text: str) -> str:
     """Remove web, FTP and magnet addresses, network paths and user-folder names from log text.
 
     Titles of downloaded videos can still appear in log lines; the bundle
     description says so."""
+    text = _HEADER_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
+    text = _BEARER_RE.sub(lambda m: f"{m.group(1)} <redacted>", text)
     text = _URL_RE.sub("<url>", text)
     text = _UNC_RE.sub("<network path>", text)
     text = _WIN_USER_RE.sub(r"\1<user>", text)

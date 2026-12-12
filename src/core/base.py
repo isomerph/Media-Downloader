@@ -442,6 +442,11 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
         # BUG-43: free-form yt-dlp flags can carry --username/--password,
         # Authorization headers or a proxy URL with credentials.
         "raw_ydl_options",
+        # Never stored in the settings today (the token has its own owner-only file); listed so a future change that
+        # does store them cannot leak them through an export.
+        "api_token",
+        "proxy_username",
+        "proxy_password",
     }
 )
 
@@ -1375,7 +1380,7 @@ def migrate_queue_state(state: dict) -> dict:
         "schema_version": QUEUE_STATE_SCHEMA_VERSION,
         "timestamp": state.get("timestamp", time.time()),
         "items": clean_items,
-        "pending_ids": [i for i in pending_ids if isinstance(i, str)],
+        "pending_ids": [i for i in pending_ids if isinstance(i, str) and i in clean_items],
         "skipped_private": skipped_private,
     }
 
@@ -2191,6 +2196,9 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     from core.net import api_limits
 
     validated["api_limits"] = api_limits.limits_as_settings(api_limits.clean_limits(raw.get("api_limits")))
+    validated["api_allow_local_links"] = _bool_field(
+        raw, base, "api_allow_local_links", False
+    )  # phones/extension -> LAN links
     validated["watch_folder_enabled"] = _bool_field(raw, base, "watch_folder_enabled", False)
     # Item 43: when True, main.py uses QNetworkInformation to hold the
     # queue while the OS reports a metered connection. Default False

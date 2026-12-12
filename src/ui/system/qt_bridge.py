@@ -278,6 +278,7 @@ class ApiController:
             allowed_hosts=allowed,
             pairing=self.pairing,
             limits=api_limits.clean_limits(self.window.settings.get("api_limits")),
+            allow_local_links=lambda: bool(self.window.settings.get("api_allow_local_links", False)),
         )
         tls = None
         if want_tls:

@@ -30,6 +30,37 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## 0.1.2 — 2026-12-12
+
+- Export Everything / Import Everything now also carries subscriptions and site rules.
+- **Fix:** addresses written the old way (`2130706433`, `0x7f000001`, `127.1`) are recognised as local on every system, including Windows.
+- **Fix:** redirects to ftp, file, data and gopher addresses are refused.
+- **Fix:** file names no longer keep invisible Unicode (right-to-left overrides, zero-width characters) that can disguise an extension.
+- **Fix:** logs in diagnostics bundles hide Authorization, Cookie and API-key header values; settings exports leave out the API token and proxy login.
+- **Fix:** a saved queue no longer keeps ids that name items that are gone.
+
+- Added `docs/THREAT_MODEL.md`: who and what the app trusts, and the checks at each boundary.
+- Paired phones and the browser extension can no longer send links that point at this computer or the local network;
+  turn on "Allow local-network links from phones and the extension" in the "Send from phone" window to allow them.
+- **Fix:** a link at the target name (even one that leads nowhere) counts as a taken name, so a download is never
+  written through it. New collision tests cover taken, hidden, reserved and link names.
+- New `docs/SYSTEMD.md` and `packaging/systemd/mdu-serve.service`: run the headless server at boot on Linux.
+- Queued or paused items can be un-cancelled from the undo bar. A link yt-dlp does not know offers "Try as a file
+  download". History entries have "Convert or edit video/audio...", and the processing dialogs no longer block the
+  window. "Reset this group to the defaults" on the Downloads, Network, Authentication and Privacy settings pages.
+  More "?" help buttons. Dates in the torrents and cookie lists follow your locale. "No links" and "still checking"
+  are notices instead of dialogs.
+- Python 3.12 is now supported besides 3.13 (source installs; the packaged builds still ship 3.13). Linux CI runs both.
+- Releases now sign `SHA256SUMS` with Sigstore (keyless); `docs/INSTALL.md` shows how to check the signature.
+
+- **Fix:** `python src/core/system/integration.py serve` (what the Docker image runs) failed at start-up in 0.1.1 with
+  `No module named 'core'`. A test now starts the file as a script.
+- The API status call reported version `0`; it now reports the real version.
+- **Fix:** the Docker image lacked the `cryptography` package, so `MDU_TLS_SELF_SIGNED=1` could not start. It is now
+  installed.
+- New CI job `Docker image`: builds the image, starts it over HTTP and HTTPS, and checks health, authentication, the
+  version, the unprivileged user, writable volumes, ffmpeg and 7-Zip, the Docker health check and a clean stop.
+
 ## 0.1.1 — 2026-12-10
 
 A large interface, accessibility and safety release. The main changes:

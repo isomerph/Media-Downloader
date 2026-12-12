@@ -2,7 +2,6 @@
 
 Split out of dialogs_basic.py; everything here is still importable from dialogs_basic."""
 
-import time
 import uuid
 from pathlib import Path
 
@@ -35,6 +34,7 @@ from core.base import (
     save_download_profiles,
     tr,
 )
+from core.formatting import format_timestamp_localized
 from core.utils import (
     cookie_profile_expiry_info,
 )
@@ -190,12 +190,12 @@ class CookieProfilesDialog(QDialog):
             expiry = cookie_profile_expiry_info(profile)
             item = QListWidgetItem()
             if expiry:
-                date_str = time.strftime("%Y-%m-%d", time.localtime(expiry["earliest_expiry"]))
+                date_str = format_timestamp_localized(expiry["earliest_expiry"])
                 if expiry["expired"]:
-                    label += f"  \u2014 \u26a0 expired {date_str}"
+                    label += "  \u2014 \u26a0 " + tr("expired {date}", "CookieProfiles").format(date=date_str)
                     item.setForeground(QColor("#B3261E"))
                 else:
-                    label += f"  \u2014 expires {date_str}"
+                    label += "  \u2014 " + tr("expires {date}", "CookieProfiles").format(date=date_str)
             item.setText(label)
             item.setData(Qt.UserRole, profile.get("id"))
             self.list_widget.addItem(item)

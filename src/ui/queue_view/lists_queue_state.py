@@ -18,6 +18,7 @@ from core.base import (
     UNDO_BAR_HIDE_MS,
     tr,
 )
+from core.downloads.queue_item import QueueItem
 from core.utils import (
     categorize_error,
     fix_actions_for,
@@ -121,6 +122,20 @@ class QueueStateMixin:
         if records:
             self._undo_batch = {"label": label, "items": records}
             self._show_undo_bar(len(records), label)
+
+    def _cancel_with_undo(self, item_ids: list[str]) -> None:
+        """Cancel items. A queued or paused item has nothing running, so cancelling it takes it off the list; that
+        goes through the undo bar so a mis-click can be taken back. Running ones are cancelled as before (they stay
+        in the list as Canceled, with Retry)."""
+        waiting = []
+        for item_id in item_ids:
+            item = self.manager.get_item(item_id)
+            if item and item["status"] in ("Queued", "Paused"):
+                waiting.append(item_id)
+            else:
+                self.manager.cancel_item(item_id)
+        if waiting:
+            self._remove_items_with_undo(waiting, tr("Cancelled", "QueueWidget"))
 
     def _undo_last_remove(self) -> None:
         batch = self._undo_batch
@@ -263,7 +278,7 @@ class QueueStateMixin:
         if dialog.exec() == QDialog.Accepted:
             self.manager.set_queue_settings(dialog.settings())
 
-    def _add_queue_menu(self, menu, item_id: str, item: dict) -> None:
+    def _add_queue_menu(self, menu, item_id: str, item: QueueItem) -> None:
         """ "Move to queue" submenu for a waiting or paused item."""
         queue_menu = menu.addMenu(tr("Move to queue", "QueueWidget"))
         current = item.get("queue", "Default")
@@ -358,7 +373,7 @@ class QueueStateMixin:
             cancelable = b["queued"] + b["active"] + b["paused"]
             menu.addAction(
                 tr("Cancel {n}", "QueueWidget").format(n=len(cancelable)),
-                lambda: [self.manager.cancel_item(i) for i in cancelable],
+                lambda: self._cancel_with_undo(cancelable),
             )
         menu.addSeparator()
         menu.addAction(
@@ -424,7 +439,7 @@ class QueueStateMixin:
             # path - functionally the same for a Paused item, but
             # inconsistent with the Downloading/Verifying rows above
             # and with what "Cancel" means in the rest of the UI.
-            menu.addAction(tr("Cancel", "QueueWidget"), lambda: self.manager.cancel_item(item_id))
+            menu.addAction(tr("Cancel", "QueueWidget"), lambda: self._cancel_with_undo([item_id]))
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
         elif status in ("Failed", "Canceled"):
             if status == "Failed":
@@ -609,7 +624,7 @@ class QueueStateMixin:
         QApplication.clipboard().setText(text)
         self.manager.log.emit(f"Copied to clipboard: {text[:60]}...")
 
-    def _add_retry_with_menu(self, menu, item_id: str, item: dict) -> None:
+    def _add_retry_with_menu(self, menu, item_id: str, item: QueueItem) -> None:
         """ "Retry with..." submenu: the same download with one thing changed."""
         options = item.get("options") or {}
         sub = menu.addMenu(tr("Retry with...", "QueueWidget"))

@@ -61,10 +61,29 @@ def render(out: Path) -> list[Path]:
                     win.grab().save(str(path))
                     files.append(path)
         win.close()
+        files += render_gallery(app, out)
         return files
     finally:
         for p in patchers:
             p.stop()
+
+
+def render_gallery(app, out: Path) -> list[Path]:
+    """The design-system gallery (every toolkit component in one page) in light and dark, so a change to a shared
+    component shows up here even when no page uses it in the state that changed."""
+    from ui.toolkit import ui_gallery
+
+    gallery = ui_gallery.Gallery()
+    gallery.show()
+    files = []
+    for name in ("light", "dark"):
+        ui_gallery.apply(app, name)
+        app.processEvents()
+        path = out / f"gallery-{name}.png"
+        gallery.grab().save(str(path))
+        files.append(path)
+    gallery.close()
+    return files
 
 
 def difference(a: Path, b: Path) -> float:

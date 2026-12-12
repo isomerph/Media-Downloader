@@ -1,0 +1,34 @@
+name: Docker image
+
+# Builds the image and starts it for real: plain HTTP and the self-signed HTTPS mode. The unit tests cannot see a
+# missing file in the image, a wrong path in CMD or a broken health check; this can.
+on:
+  push:
+    branches: [main, unstable]
+    paths: ["Dockerfile", "docker-compose.yml", "requirements-server.txt", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
+  pull_request:
+    paths: ["Dockerfile", "docker-compose.yml", "requirements-server.txt", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build and start the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t mdu:test .
+      - name: Start it over HTTP and check it
+        run: bash .github/scripts/docker_smoke.sh mdu:test plain
+      - name: Start it over HTTPS and check it
+        run: bash .github/scripts/docker_smoke.sh mdu:test tls
+      - name: Compose file is valid
+        run: docker compose config --quiet

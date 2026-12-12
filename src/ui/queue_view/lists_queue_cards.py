@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.downloads.queue_item import QueueItem
 from core.safe import clamp_pct
 from core.utils import (
     format_bytes_progress,
@@ -93,7 +94,7 @@ def _group_status_display(summary: dict) -> str:
     }.get(tag, tag or "")
 
 
-def _status_display(item: dict) -> str:
+def _status_display(item: QueueItem) -> str:
     """Translated text for a queue item's status. item["status"] itself
     stays the plain English constant it's always been - it's compared
     against literals throughout queue_manager.py's control flow and is
@@ -260,7 +261,7 @@ class QueueItemCard(QFrame):
     def has_thumbnail(self) -> bool:
         return self._has_thumbnail
 
-    def update_from_item(self, item: dict) -> None:
+    def update_from_item(self, item: QueueItem) -> None:
         status = item.get("status", "Queued")
         self._status = status
         self.setProperty("status", self._status_tag(status))

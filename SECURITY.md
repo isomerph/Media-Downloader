@@ -37,4 +37,4 @@ makes them worse), attacks that need an already-compromised machine, and missing
   that file as sensitive.
 - Downloads from the internet are not run. Archive extraction rejects paths that escape the target folder and links, and stops at the free-space limit.
   7-Zip passwords are typed to the program, not passed on its command line; `unrar` still takes `-p<password>`.
-- Release builds are produced by GitHub Actions from the tagged source; check the `SHA256SUMS` file on each release.
+- Release builds are produced by GitHub Actions from the tagged source; check the `SHA256SUMS` file on each release. From 0.1.2 the file is also signed (Sigstore, keyless); `docs/INSTALL.md` shows how to verify the signature.

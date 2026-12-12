@@ -604,9 +604,11 @@ class VideoProcessingDialog(QDialog):
             self._default_folder,
             tr("Video (*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.ts *.wmv);;All files (*)", "VideoProcessing"),
         )
-        if not paths:
-            return
-        for p in paths:
+        self.add_paths(paths)
+
+    def add_paths(self, paths) -> None:
+        """Add files to the list (from the picker, or handed over by the History page)."""
+        for p in paths or []:
             if p not in self._files:
                 self._files.append(p)
         self._refresh_files_label()

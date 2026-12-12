@@ -7,6 +7,18 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Done so far (short)
 
+- P1: security regression suite (`tests/test_security_suite.py`), durability suite (`tests/test_durability.py`), performance measured (50,000-row history saves in 0.14 s and loads in 0.05 s; a 2,000-item queue saves and loads in about 0.01 s, so no virtualisation needed).
+- Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
+  `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
+- P5 maintainability finished: all window mixins are controllers (methods that call `super()`, `__init__` and static
+  methods stay in the mixins on purpose); `OptionsPanel._build` and `TorrentsPage._build` are section methods and the
+  torrents detail pane is its own module; `QueueItem` and `HistoryEntry` (`core/history/history_entry.py`) type the
+  queue and history dicts in the UI; Windows runs `-W error`; the coverage job fails under 62% (measured 65%, raise
+  the floor as it rises).
+- Docker image smoke-tested in CI; systemd service unit and guide (`docs/SYSTEMD.md`).
+- Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
+  from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
+
 - Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
   into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
   Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
@@ -26,7 +38,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Status model
 
-Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
+Items keep their numbers when others are finished and removed, so there are gaps. Every P0 and P1 item has a **status** (planned, in progress, implemented, tested, verified, blocked), an **owner**
 (you, agent, or a platform test needed), **acceptance** (what makes it finished) and **evidence** (the test, CI run or
 check that shows it). "Implemented" is not "verified": only a CI run or a manual check on the real platform counts.
 
@@ -34,19 +46,18 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 1 | Merge PR #18, tag `v0.1.1` | in progress | you | PR merged, tag pushed, release workflow green | PR #18 is open; `main` has no merge yet |
-| 2 | Windows, macOS and Linux CI green on the head commit | in progress | agent | the Windows skip gate passes without lowering it | Windows failed at 194299 because two new fake-extractor tests skip on Windows (6 skips, 4 allowed). Allowed count is now 6 with the reason written in the workflow; confirm on the next run |
-| 3 | `test_audit_fixes` intermittent crash explained | verified | agent | cause found and fixed; 40 repeats without a crash | A test started a real yt-dlp worker (`enqueue` without `auto_start=False`) that kept compiling regexes in the background while other tests started threads; Python segfaulted about 1 run in 7. 40/40 clean after the fix |
-| 4 | Signed update manifests and release provenance | planned | you (key) + agent | manifest of file hashes signed with Ed25519; app verifies before install; rollback if an update fails half way; tests for corrupted, missing and tampered files; SBOM and third-party notices published | today the checksum ships next to the file it checks |
-| 5 | Python support matrix | planned | agent | 3.11–3.13 (or the range we choose) install, test and package on all three systems; lockfile has conditional dependencies | the project is 3.13 only today; decide the range first |
+| 1 | Release 0.1.2 (serve and Docker fixes, local-link policy, Python 3.12, signed checksums) | planned | you + agent | CI green on `unstable` incl. the new 3.12 job; PR to `main` merged with a merge commit; tag `v0.1.2`; release workflow green (first run of the signing step) | v0.1.1 is released but its `serve` script mode and Docker start-up fail |
+| 4 | Signed update manifests and release provenance | in progress | agent | done: `SHA256SUMS` is signed with Sigstore keyless signing in the release workflow (0.1.2); tested (`tests/test_update_integrity.py`): corrupted, cut-off and tampered packages change nothing, a failure half way restores every file, backups restore, a tampered pending marker is ignored; still to do: the app verifies a signed manifest before installing an update (needs a Sigstore verifier in the app; decide whether to bundle one); SBOM and third-party notices published | decision taken: keyless (no private key to keep); the first signed release will show whether the workflow step works |
+| 5 | Python support matrix | in progress | agent | decision taken: source installs and CI cover 3.12 and 3.13; packaged builds ship 3.13; 3.11 is not supported | done: `requires-python >=3.12`, lockfile re-resolved, Linux CI runs 3.12 and 3.13; still to do: a first green CI run on 3.12, Windows on 3.12 |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
 | 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
 | 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
 
 Security leftovers under #8: DNS rebinding is already stopped for redirects (the address the socket really reached is
 checked after connecting, `core/net/netpolicy.py`); what is left is the first host of a link and yt-dlp's own
-connections, which need a policy decision (a link typed by the user may point inside the network on purpose; a link
-sent through the API or the browser extension arguably should not); RAR password (`unrar` still takes `-p`; needs a
+connections. Policy decided and done for the API: links that point inside the network are refused from paired phones
+and the browser extension unless the setting `api_allow_local_links` is on; the desktop user and the main token may
+use them. Still open: the same check at connect time for yt-dlp's own connections; RAR password (`unrar` still takes `-p`; needs a
 real `unrar` to test a stdin route, none is installed here); wrong-password retries (state what the intended
 behaviour is first); OS keyring for saved logins (decide migration and export first).
 
@@ -54,31 +65,37 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 9 | Docker image built and smoke-tested in CI | planned | agent | CI builds the image, starts it, and checks the health endpoint over HTTP and HTTPS; systemd docs | Dockerfile has a TLS-aware health check but the image has never been built |
 | 10 | Accessibility testing | planned | platform test | NVDA and Narrator walk of the main pages; 200% text; Windows high contrast; focus-order walk; tests for status glyphs and reduced motion; Settings horizontal scroll at 700 px | contrast and names are tested automatically; the rest is not |
-| 11 | Performance numbers | planned | agent | queue of 2,000 items and history of 50,000 rows measured; virtualisation only if the numbers need it | history paging measured at 20,000 rows |
 | 12 | Web console on a real phone | planned | platform test | works at 360 px on iOS and Android browsers | CSS only so far |
-| 13 | Screenshot check: implemented (informational); decide whether it blocks | implemented | you (decide E4) | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
-| 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); still to do: separate drain times for the GUI and headless servers, a request waiting on the GUI thread at shutdown, request timeouts per route | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
+| 13 | Screenshot check: implemented (informational for two or three releases, then blocking for the main pages only) | implemented | agent | before blocking: region-based comparison or crops of key controls, not only a mean over sampled pixels | the mean-difference check can miss a clipped label |
+| 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); separate drain times (window 2 s, headless 10 s) and shutdown with a request waiting on the GUI thread are tested (done); still to do: request timeouts per route (a stalled client is already cut off after 15 s; a timeout cannot cancel work already started, so this needs a decision on what a timed-out request should do) | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
-| 16 | Security regression suite in one place | planned | agent | one suite for SSRF and redirect chains, rebinding, symlink and junction traversal, TOCTOU, Host/Origin checks, token scopes, revocation and expiry, archive traversal and bombs, filename spoofing, proxy and cookie leaks | tests are scattered across files |
-| 17 | Threat model document | planned | agent | one page: desktop user trusted; local API clients, paired LAN devices, downloaded files, site metadata and the external tools (yt-dlp, FFmpeg, 7-Zip, libtorrent) are separate trust levels | |
-| 18 | Folder and file collision tests for the API | planned | agent | tests for existing executables, hidden config files, symlinks and junctions, Windows reserved names, read-only and locked files; overwrite behaviour written down | arbitrary absolute folders are allowed on purpose |
-| 19 | Durability: crash during save or restore, disk full, corrupt queue state, upgrade from an old format, interrupted update or cleanup | planned | agent | a test for each; the queue and history never disappear silently | restore keeps the old state on a failed save |
-| 20 | Settings backup and restore (no tokens, cookies or logins by default) | planned | agent | export and import settings, profiles, subscriptions, site rules and queue setup | |
+| 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); a folder path that is an existing file is tested; still to do: Windows junctions and locked files (platform test) | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
+| 20 | Settings backup and restore (no tokens, cookies or logins by default) | partly done | agent | export and import settings, profiles, subscriptions, site rules and queue setup | settings, profiles, subscriptions and site rules are in Export/Import Everything; queue setup is not |
 
 ## P2. UX gaps (user-visible polish)
 
-21. Undo for cancel (a cancelled item stays in the list).
-22. "Reset this group" in Settings (needs controls that write on change, not on close).
-23. Download page: "try as file download" fix for failed links; torrent links without their own button.
-24. Inline warnings instead of a chain of dialogs before queuing.
-25. Quick download on a link card; group-level controls in the queue; "Process / Edit" from History; non-modal
-    processing dialogs. (Check which already exist before starting.)
-26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye.
-27. "?" help on every advanced-only control.
-28. i18n groundwork: sentences built from joined pieces, locale-aware dates, sizes and numbers, RTL review.
-29. UI gallery page in the screenshot set.
+Done: 21 undo for cancel (queued and paused items go through the undo bar); 22 "Reset this group to the defaults" on the
+Downloads, Network, Authentication and Privacy pages; 23 "Try as a file download" for links yt-dlp does not know
+(failed items and link cards; torrent links already have their button); 25 History "Convert or edit video/audio"
+and non-modal processing dialogs (group menus already existed); 27 "?" help beside four more advanced controls
+(connections per file, SponsorBlock, cookie profile, filename format); 28 dates shown on screen follow the locale
+(`format_timestamp_localized`) and the cookie sentence is translatable (RTL layout direction was already handled);
+29 the design-system gallery is in the screenshot set (light and dark).
+
+Still open:
+
+22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
+    once somewhere else, so each needs a "set to default" function before a reset can be offered.
+24. Inline warnings instead of dialogs before queuing: "no links" and "still checking" are notices now; the large
+    playlist, WebM thumbnail, dry-run, free-space and invalid-folder questions are still dialogs because they ask
+    for a decision and need a design for an in-page question.
+25b. Quick download on a link card (needs a way to queue one link of a batch).
+26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye (needs a
+    person looking at the screen).
+27b. "?" help on the remaining advanced-only controls.
+28b. i18n: sizes and speeds with the locale's decimal mark (they are shared with the API and the CLI, which must stay
+    in English form), a right-to-left review by someone who reads it.
 
 ## P3. Features, by value for effort
 
@@ -118,22 +135,12 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
 56. SQL-backed history and statistics (measure first, item 11).
 
-## P5. Maintainability (what is left)
-
-57. Move the remaining 14 window mixins to controllers (4 done earlier, 3 more now: drop zone, completion,
-    fallbacks). The recipe: a controller class holding `self._w`, and a thin forwarding mixin.
-58. Split the settings groups out of `OptionsPanel._build` (about 830 lines); `torrents.py` page class is still
-    about 1,200 lines.
-59. Use `QueueItem` for the queue entries the UI and history code pass around (core queue manager is typed now).
-60. Bots table: add `-W error` to the Windows test job and a coverage minimum. Both need a CI run to pick the
-    values; branch protection is yours.
-
 ## Not planned
 
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
 
-## Open decisions (defaults in use)
+## Decisions (settled; the defaults are in use)
 
 | ID | Question | Default |
 |----|----------|---------|
@@ -146,3 +153,7 @@ are treated as the same link for the duplicate warning on purpose.)
 | E2 | UX decision 2 | yes |
 | E3 | Package name field | hide it, keep Private |
 | E4 | Screenshot check in CI | informational only |
+| P1 | Python range | source 3.12–3.13, packaged builds 3.13 |
+| P2 | Local-network links from phones and the extension | refused unless a setting allows them; desktop and main token allowed |
+| P3 | Update signing | Sigstore keyless, no private key |
+| P4 | Release PRs | merge commit for `unstable` to `main` (turn on "Allow merge commits"), squash for the rest |

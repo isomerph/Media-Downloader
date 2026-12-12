@@ -16,7 +16,7 @@ uv run python -m mypy                   # run from the repo root
 is logged as FLAKY and the run still shows it, so flaky tests are visible and not hidden. Do not use
 `unittest discover`: tests rely on one process per file.
 
-Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`). Python 3.13 or newer is required.
+Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`). Python 3.12 or newer is required (the packaged builds ship 3.13).
 Install [Node.js](https://nodejs.org) too (it checks the browser extension's capture rules). FFmpeg and FFprobe are
 found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).
 Everything the tests share lives in `tests/_testkit.py`: it makes Qt run without opening windows, quiets the cosmetic

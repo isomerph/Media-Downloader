@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from core.processing import media as ro
 from main_patch import main_patch
@@ -1105,6 +1105,82 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
             self.assertNotEqual(win.settings_tabs.currentIndex(), first)
         win.settings_search_edit.clear()
         self.assertFalse(win.settings_tabs.tabText(row).startswith("\u2022"))
+
+    def test_reset_group_puts_the_page_back_to_the_defaults(self):
+        win = self.win
+        from core.base import validate_settings
+        from ui.window.settings_nav import RESETTABLE
+
+        defaults = validate_settings({})
+        self.assertEqual(set(RESETTABLE), {"Downloads", "Network", "Authentication", "Privacy"})
+        for stable_id in RESETTABLE:  # every resettable page has its button
+            page = win.settings_tabs.widget(win._settings_category_rows[stable_id])
+            self.assertIsNotNone(page.findChild(QPushButton, "resetGroupButton"), stable_id)
+        panel = win.options_panel
+        settings = win._current_settings_dict()
+        settings["user_agent"] = "my-agent/1.0"
+        settings["max_retries"] = 9
+        panel.apply_settings(settings)
+        self.assertEqual(win._current_settings_dict()["user_agent"], "my-agent/1.0")
+        win._refresh_settings_marks()
+        self.assertTrue(win.settings_tabs.is_changed("Network"))
+        self.assertTrue(win._reset_settings_group("Network", ask=False))
+        now = win._current_settings_dict()
+        self.assertEqual(now["user_agent"], defaults["user_agent"])
+        self.assertEqual(now["max_retries"], defaults["max_retries"])
+        self.assertFalse(win.settings_tabs.is_changed("Network"))  # the dot goes away with the reset
+        self.assertFalse(win._reset_settings_group("Appearance", ask=False))  # not a resettable page
+
+    def test_failed_link_can_be_tried_as_a_plain_file(self):
+        from core.downloads.queue_manager import DownloadJob
+
+        win = self.win
+        seen = []
+        with (
+            patch.object(DownloadJob, "enqueue_with", lambda job, manager: seen.append(job)),
+            patch.object(win, "_toast"),
+        ):
+            win._on_card_fix("https://example.com/files/a.zip", "as_file")  # from a link card whose check failed
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].options["_job_kind"], "direct")
+        self.assertEqual(seen[0].url, "https://example.com/files/a.zip")
+        # from a failed queue item: the same item is re-queued with the file engine
+        manager = win.queue_manager
+        with (
+            patch.object(manager, "get_item", return_value={"url": "https://example.com/b.zip", "website": "x"}),
+            patch.object(manager, "retry_item", return_value="new") as retry,
+        ):
+            self.assertEqual(win._retry_as_file("old"), "new")
+        self.assertEqual(retry.call_args.kwargs["option_overrides"]["_job_kind"], "direct")
+
+    def test_history_can_hand_a_file_to_the_processing_dialogs_without_blocking(self):
+        import tempfile
+
+        win = self.win
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as f:
+            entry = {"file_path": f.name, "status": "Completed"}
+            win._handle_history_action("process_video", entry)
+            dialogs = win.__dict__.get("_open_tool_dialogs", [])
+            self.assertEqual(len(dialogs), 1)
+            dialog = dialogs[0]
+            self.assertFalse(dialog.isModal())
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(dialog._files, [f.name])
+            dialog.close()
+            QApplication.processEvents()
+            QApplication.sendPostedEvents(None, 0)
+        with patch.object(win, "_toast") as toast:  # a file that has gone: say so, open nothing
+            win._handle_history_action("process_audio", {"file_path": "/no/such/file.mp3"})
+        toast.assert_called_once()
+
+    def test_adding_with_nothing_to_add_is_a_notice_not_a_dialog(self):
+        win = self.win
+        win.video_tabs.clear()
+        win.url_text.clear()
+        with patch.object(win, "_toast") as toast, patch("PySide6.QtWidgets.QMessageBox.exec") as box:
+            win._add_all_to_queue()
+        box.assert_not_called()
+        self.assertEqual(toast.call_args.args[1], "warning")
 
     def test_search_settings_command_exists(self):
         ids = [c.id for c in self.win._build_commands()]

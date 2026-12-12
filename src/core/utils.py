@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -1279,6 +1280,9 @@ def sanitize_filename(name: str) -> str:
     # Strip control characters and DEL. Tab becomes a space.
     name = name.replace("\t", " ")
     name = "".join(c for c in name if ord(c) >= 32 and ord(c) != 127)
+    # Invisible format characters (category Cf: direction overrides, zero-width, byte-order mark) and line or paragraph
+    # separators let a name display as something else ("invoice<RLO>gpj.exe" shows as "invoiceexe.jpg").
+    name = "".join(c for c in name if unicodedata.category(c) not in ("Cf", "Zl", "Zp"))
 
     # Strip leading/trailing whitespace and dots. Trailing dots are
     # invalid on Windows; leading dots are technically fine but the

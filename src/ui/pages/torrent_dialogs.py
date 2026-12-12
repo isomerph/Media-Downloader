@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from core.base import tr
 from core.downloads import torrent as T
+from core.formatting import format_timestamp_localized
 from core.net import rss
 from core.utils import format_size
 
@@ -894,7 +895,7 @@ class RssDialog(QDialog):
         self.table.setRowCount(len(self._feeds))
         for r, feed in enumerate(self._feeds):
             when = (
-                time.strftime("%Y-%m-%d %H:%M", time.localtime(feed["last_checked"]))
+                format_timestamp_localized(feed["last_checked"], with_time=True)
                 if feed["last_checked"]
                 else tr("never", "Torrents")
             )

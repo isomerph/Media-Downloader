@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.history.history_entry import HistoryEntry
 from ui.queue_view.facade import FacadeProxy
 from ui.toolkit import kit as ui_kit
 
@@ -35,7 +36,7 @@ def _status_pill_colors(status: str) -> tuple:
     return ("#CAC4D0", "#1D1B20") if dark else ("#49454F", "#FFFFFF")
 
 
-def _verification_text_and_color(entry: dict) -> tuple:
+def _verification_text_and_color(entry: HistoryEntry) -> tuple:
     """(text, colour) for the verification chip. Empty text means the
     entry has no verification status recorded, so the chip is hidden."""
     status = entry.get("verification_status")
@@ -181,7 +182,7 @@ class HistoryCard(QFrame):
         if self._last_entry is not None:
             self.update_from_entry(self._last_entry)
 
-    def update_from_entry(self, entry: dict) -> None:
+    def update_from_entry(self, entry: HistoryEntry) -> None:
         self._last_entry = entry
         status = entry.get("status", "")
         bg, fg = _status_pill_colors(status)

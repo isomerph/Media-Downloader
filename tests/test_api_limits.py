@@ -189,6 +189,50 @@ class ServiceLimitTests(unittest.TestCase):
             self.assertEqual(self.call("GET", "/v1/status")[0], 200)
 
 
+class LocalLinkPolicyTests(unittest.TestCase):
+    """Phones and the browser extension may not send links that point inside this network; the desktop side may."""
+
+    LOCAL = ["http://127.0.0.1:8080/a.zip", "http://192.168.1.5/file.zip", "http://10.0.0.2/x", "http://[::1]/x"]
+
+    def service(self, allow=False):
+        from core.net.pairing import PairingBook
+
+        book = PairingBook()
+        self.device = book.create()
+        return ApiService(FakeBackend(), TOKEN, pairing=book, allow_local_links=allow)
+
+    def post(self, service, urls, token=TOKEN, extra=None):
+        headers = {"host": "127.0.0.1", "authorization": f"Bearer {token}", "content-type": "application/json"}
+        headers.update(extra or {})
+        return service.handle("POST", "/v1/downloads", headers, json.dumps({"urls": urls}).encode())[0]
+
+    def test_a_device_cannot_send_local_links(self):
+        service = self.service()
+        for url in self.LOCAL:
+            self.assertEqual(self.post(service, [url], self.device), 403, url)
+
+    def test_one_local_link_among_good_ones_refuses_the_whole_request(self):
+        service = self.service()
+        self.assertEqual(self.post(service, ["http://192.168.1.5/x"] + ["http://93.184.216.34/a"], self.device), 403)
+
+    def test_the_extension_cannot_either(self):
+        service = self.service()
+        self.assertEqual(self.post(service, [self.LOCAL[0]], extra={"x-mdu-client": "extension"}), 403)
+
+    def test_the_main_token_can(self):
+        self.assertEqual(self.post(self.service(), [self.LOCAL[0]]), 200)
+
+    def test_the_setting_lifts_it_and_a_function_takes_effect_at_once(self):
+        flag = [False]
+        service = self.service(allow=lambda: flag[0])
+        self.assertEqual(self.post(service, [self.LOCAL[1]], self.device), 403)
+        flag[0] = True
+        self.assertEqual(self.post(service, [self.LOCAL[1]], self.device), 200)
+
+    def test_public_links_from_a_device_still_work(self):
+        self.assertEqual(self.post(self.service(), ["http://93.184.216.34/a.zip"], self.device), 200)
+
+
 class OverTheWireTests(unittest.TestCase):
     def start(self, service=None, drain=1.0):
         server = ApiServer(service or ApiService(FakeBackend(), TOKEN), port=0)
@@ -260,6 +304,42 @@ class OverTheWireTests(unittest.TestCase):
         client.join(8)
         stopper.join(8)
         self.assertEqual(result.get("status"), 200)
+
+    def test_stop_from_the_gui_thread_does_not_hang_on_a_request_waiting_for_that_thread(self):
+        gui_free = threading.Event()
+        waiting = threading.Event()
+
+        class NeedsGui(FakeBackend):
+            def add_urls(self, *args, **kwargs):
+                waiting.set()
+                gui_free.wait(10)  # like GuiInvoker: blocked until the GUI thread is free again
+                return super().add_urls(*args, **kwargs)
+
+        server = self.start(ApiService(NeedsGui(), TOKEN), drain=0.5)
+
+        def post():
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+            try:
+                conn.request(
+                    "POST",
+                    "/v1/downloads",
+                    body=b'{"urls":["https://example.com/a"]}',
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+                conn.getresponse().read()
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        client = threading.Thread(target=post, daemon=True)
+        client.start()
+        self.assertTrue(waiting.wait(5))
+        started = time.monotonic()
+        server.stop()  # plays the GUI thread: it cannot serve the waiting request while it is in here
+        self.assertLess(time.monotonic() - started, 5)
+        gui_free.set()
+        client.join(8)
 
 
 if __name__ == "__main__":

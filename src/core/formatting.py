@@ -100,6 +100,22 @@ def format_count_localized(n) -> str:
     return _locale_number(value)
 
 
+def format_timestamp_localized(stamp, with_time: bool = False) -> str:
+    """A Unix time as the person's own short date (and, if asked, the time of day), for showing on screen.
+    Empty for 0, ``None`` or a value that is not a time. Stored values keep their fixed formats."""
+    from datetime import datetime
+
+    try:
+        value = float(stamp)
+        if value <= 0:
+            return ""
+        dt = datetime.fromtimestamp(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+    text = _locale_short_date(dt)
+    return f"{text} {dt.strftime('%H:%M')}" if with_time else text
+
+
 def format_date_localized(raw) -> str:
     """Locale-aware display of a stored date string.
 

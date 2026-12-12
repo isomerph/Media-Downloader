@@ -63,6 +63,14 @@ jobs:
           python .github/scripts/release_tools.py notes "$TAG" release-notes.md "$REPO_URL"
           cat dist/SHA256SUMS
 
+      # Keyless signing (Sigstore): no private key to keep. The signature names this repository's workflow, so a stolen
+      # account cannot sign a build as if it came from here without running this workflow.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3.10.0
+
+      - name: Sign the checksums
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+
       - name: Attest where the files came from
         uses: actions/attest-build-provenance@v4
         with:
@@ -79,6 +87,6 @@ jobs:
           # Versions below 1.0 and tags such as v1.0.0-rc1 are marked as pre-releases.
           flags=""
           if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then flags="--prerelease"; fi
-          files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name SHA256SUMS \) | sort)
+          files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name SHA256SUMS -o -name SHA256SUMS.sigstore.json \) | sort)
           gh release create "$TAG" $files \
             --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags

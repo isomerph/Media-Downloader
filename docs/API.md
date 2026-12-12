@@ -39,6 +39,14 @@ below) or 500.
 Each client is counted on its own: the main token, and every paired phone separately. `/v1/health` and calls that fail
 authentication use no allowance.
 
+### Links that point inside your network
+
+A paired phone, or the browser extension (it sends `X-MDU-Client: extension`), cannot add a link whose host is this
+computer or a private, link-local or otherwise internal address: the request gets `403` and nothing is queued. This
+stops a phone or a web page from making the app fetch from your router or other devices. The main token is not
+restricted (people download from their own NAS). The setting `api_allow_local_links` (the checkbox in the "Send from
+phone" window) lifts the rule for phones and the extension.
+
 | Limit (per minute unless noted) | Main token | Paired device | What counts |
 |---|---|---|---|
 | `requests_per_minute` | 1200 | 120 | every authenticated call |

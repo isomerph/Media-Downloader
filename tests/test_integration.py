@@ -1599,6 +1599,27 @@ class DuplicateApiTests(unittest.TestCase):
             self.assertEqual(core.add_urls(["https://h.test/a.zip"], folder), [])
 
 
+class RunAsScriptTests(unittest.TestCase):
+    """The Docker image and the docs run ``python src/core/system/integration.py serve``: a script, where ``core`` is
+    not importable until the file sets the path itself. A top-level ``from core...`` import broke that once."""
+
+    def test_the_file_starts_as_a_script(self):
+        import subprocess
+
+        script = Path(__file__).resolve().parents[1] / "src" / "core" / "system" / "integration.py"
+        result = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True, timeout=60, cwd=tempfile.gettempdir()
+        )
+        self.assertIn("usage:", result.stdout + result.stderr)
+        self.assertNotIn("ModuleNotFoundError", result.stderr)
+
+    def test_status_reports_the_real_version(self):
+        from core.constants import __version__
+        from core.system.integration import ApiBackend
+
+        self.assertEqual(ApiBackend().version, __version__)
+
+
 if __name__ == "__main__":
     unittest.main()
 

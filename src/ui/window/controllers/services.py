@@ -310,6 +310,12 @@ class ServicesController:
         save_settings(self._w.settings)
         return error
 
+    def _set_local_links(self, enabled: bool) -> None:
+        from core.base import save_settings
+
+        self._w.settings["api_allow_local_links"] = bool(enabled)
+        save_settings(self._w.settings)
+
     def _lan_fingerprint(self) -> str:
         from core.net import pairing
 
@@ -332,6 +338,8 @@ class ServicesController:
             https_on=(controller.secure if controller.server else bool(self._w.settings.get("lan_https", False))),
             set_https=self._set_lan_https,
             fingerprint=self._lan_fingerprint,
+            local_links_on=bool(self._w.settings.get("api_allow_local_links", False)),
+            set_local_links=self._set_local_links,
         ).exec()
 
     def _open_privacy(self) -> None:

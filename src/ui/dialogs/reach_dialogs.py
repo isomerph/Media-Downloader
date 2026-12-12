@@ -69,9 +69,12 @@ class PairDialog(QDialog):
         https_on: bool = False,
         set_https: Callable[[bool], str] | None = None,
         fingerprint: Callable[[], str] | None = None,
+        local_links_on: bool = False,
+        set_local_links: Callable[[bool], None] | None = None,
     ):
         super().__init__(parent)
         self.book, self.port, self._set_lan = book, port, set_lan
+        self._set_local_links = set_local_links
         self._set_https, self._fingerprint, self.https_on = set_https, fingerprint, https_on
         self.addresses = pairing.lan_addresses() if addresses is None else addresses
         self.url = ""
@@ -95,6 +98,17 @@ class PairDialog(QDialog):
         self.https_check.setVisible(set_https is not None)
         self.https_check.toggled.connect(self._https_toggled)
         col.addWidget(self.https_check)
+        self.local_check = QCheckBox(tr("Allow local-network links from phones and the extension", "MainWindow"))
+        self.local_check.setToolTip(
+            tr(
+                "Off: links that point at this computer, your router or other devices at home are refused when they come from a phone or the browser extension.",
+                "MainWindow",
+            )
+        )
+        self.local_check.setChecked(local_links_on)
+        self.local_check.setVisible(set_local_links is not None)
+        self.local_check.toggled.connect(lambda on: self._set_local_links(on) if self._set_local_links else None)
+        col.addWidget(self.local_check)
         self.note = QLabel()
         self.note.setWordWrap(True)
         self.note.setProperty("role", "caption")
