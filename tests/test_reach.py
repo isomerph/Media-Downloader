@@ -307,6 +307,27 @@ class DialogTests(unittest.TestCase):
         self.assertEqual((book.count(), dialog.url), (0, ""))
         self.assertIsNone(dialog.qr.matrix)
 
+    def test_pair_dialog_lists_devices_and_removes_one(self):
+        from ui.dialogs.reach_dialogs import PairDialog
+
+        book = pairing.PairingBook()
+        dialog = PairDialog(book, 8765, True, lambda on: "", None, addresses=["10.0.0.5"])
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.device_list.count(), 0)
+        self.assertFalse(dialog.remove_btn.isEnabled())
+        dialog.new_code()
+        dialog.readonly_check.setChecked(True)
+        dialog.new_code()
+        self.assertEqual(dialog.device_list.count(), 2)
+        texts = [dialog.device_list.item(i).text() for i in range(2)]
+        self.assertEqual(sum("view-only" in t for t in texts), 1)
+        dialog.device_list.item(0).setSelected(True)
+        self.assertTrue(dialog.remove_btn.isEnabled())
+        self.assertEqual(dialog.forget_selected(), 1)
+        self.assertEqual((book.count(), dialog.device_list.count()), (1, 1))
+        self.assertEqual(dialog.forget_all(), 1)
+        self.assertEqual(dialog.device_list.count(), 0)
+
     def test_pair_dialog_without_segno_shows_the_address_as_text(self):
         from ui.dialogs.reach_dialogs import PairDialog
 

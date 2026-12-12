@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSizePolicy,
     QTextEdit,
@@ -119,21 +121,65 @@ class PairDialog(QDialog):
         self.url_label.setWordWrap(True)
         self.url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         col.addWidget(self.url_label)
+        self.readonly_check = QCheckBox(
+            tr("Make the next code view-only (can look, cannot change anything)", "MainWindow")
+        )
+        col.addWidget(self.readonly_check)
+        devices_label = QLabel(tr("Paired devices", "MainWindow"))
+        devices_label.setProperty("role", "caption")
+        col.addWidget(devices_label)
+        self.device_list = QListWidget()
+        self.device_list.setMaximumHeight(110)
+        self.device_list.setAccessibleName(tr("Paired devices", "MainWindow"))
+        self.device_list.itemSelectionChanged.connect(self._sync_buttons)
+        col.addWidget(self.device_list)
         row = QHBoxLayout()
         self.new_btn = QPushButton(tr("New code", "MainWindow"))
         self.new_btn.clicked.connect(self.new_code)
+        self.remove_btn = QPushButton(tr("Remove selected", "MainWindow"))
+        self.remove_btn.clicked.connect(self.forget_selected)
         self.forget_btn = QPushButton(tr("Forget all devices", "MainWindow"))
         self.forget_btn.clicked.connect(self.forget_all)
         close = QPushButton(tr("Close", "MainWindow"))
         close.clicked.connect(self.accept)
         row.addWidget(self.new_btn)
+        row.addWidget(self.remove_btn)
         row.addWidget(self.forget_btn)
         row.addStretch(1)
         row.addWidget(close)
         col.addLayout(row)
         self._sync()
 
+    def _sync_buttons(self) -> None:
+        self.remove_btn.setEnabled(bool(self.device_list.selectedItems()))
+        self.forget_btn.setEnabled(self.device_list.count() > 0)
+
+    def _refresh_devices(self) -> None:
+        """One row per paired device. The list shows a short id (the book never hands out tokens) and when it ends."""
+        import time as _time
+
+        self.device_list.clear()
+        now = _time.time()
+        for device in self.book.devices():
+            days = max(0.0, (device["expires"] - now) / 86400)
+            text = tr("Device {id} \u00b7 ends in {days:.0f} days", "MainWindow").format(id=device["id"], days=days)
+            if device["read_only"]:
+                text += tr(" \u00b7 view-only", "MainWindow")
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, device["id"])
+            self.device_list.addItem(item)
+        self._sync_buttons()
+
+    def forget_selected(self) -> int:
+        count = 0
+        for item in self.device_list.selectedItems():
+            if self.book.revoke(item.data(Qt.UserRole)):
+                count += 1
+        self._sync()
+        return count
+
     def _sync(self) -> None:
+        self._refresh_devices()
         on = self.lan_check.isChecked()
         self.new_btn.setEnabled(on and bool(self.addresses))
         if not on:
@@ -193,7 +239,7 @@ class PairDialog(QDialog):
         self._sync()
 
     def new_code(self) -> str:
-        token = self.book.create()
+        token = self.book.create(read_only=self.readonly_check.isChecked())
         self.url = (
             pairing.pairing_url(self.addresses[0], self.port, token, secure=self.https_on) if self.addresses else ""
         )
