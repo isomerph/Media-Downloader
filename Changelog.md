@@ -33,6 +33,7 @@ loosely: practical releases use date-based versions in the pattern
 ## 0.1.2 — unreleased
 
 - Export Everything / Import Everything now also carries subscriptions and site rules.
+- **Fix:** addresses written the old way (`2130706433`, `0x7f000001`, `127.1`) are recognised as local on every system, including Windows.
 - **Fix:** redirects to ftp, file, data and gopher addresses are refused.
 - **Fix:** file names no longer keep invisible Unicode (right-to-left overrides, zero-width characters) that can disguise an extension.
 - **Fix:** logs in diagnostics bundles hide Authorization, Cookie and API-key header values; settings exports leave out the API token and proxy login.

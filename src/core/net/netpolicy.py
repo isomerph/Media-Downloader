@@ -98,6 +98,36 @@ class HostLimiter:
 HOST_LIMITER = HostLimiter()
 
 
+def _legacy_ipv4(host: str):
+    """An address written the old ``inet_aton`` way (``2130706433``, ``0x7f000001``, ``017700000001``, ``127.1``), read
+    here so the answer does not depend on the system's resolver (Windows does not accept these)."""
+    import ipaddress
+
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return None
+    numbers = []
+    for part in parts:
+        try:
+            if part.lower().startswith("0x"):
+                numbers.append(int(part, 16))
+            elif len(part) > 1 and part.startswith("0"):
+                numbers.append(int(part, 8))
+            else:
+                numbers.append(int(part, 10))
+        except ValueError:
+            return None
+    if any(n < 0 for n in numbers):
+        return None
+    *head, last = numbers
+    if any(n > 255 for n in head) or last >= 256 ** (4 - len(head)):
+        return None
+    value = last
+    for i, n in enumerate(head):
+        value += n << (8 * (3 - i))
+    return ipaddress.IPv4Address(value)
+
+
 def _host_is_internal(host: str) -> bool:
     """True when ``host`` is, or resolves to, a loopback, private, link-local or otherwise non-public address."""
     import ipaddress
@@ -108,8 +138,9 @@ def _host_is_internal(host: str) -> bool:
     try:
         addresses = [ipaddress.ip_address(host)]
     except ValueError:
+        legacy = _legacy_ipv4(host)
         try:
-            addresses = [ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(host, None)]
+            addresses = [legacy] if legacy else [ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(host, None)]
         except (OSError, ValueError):
             return False
     for address in addresses:
