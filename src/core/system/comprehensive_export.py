@@ -99,7 +99,17 @@ def build_export_payload(settings: dict) -> dict:
         "ignored_urls": load_ignored_urls(),
         "subscriptions": _safe_load_subscriptions(),
         "site_rules": _safe_load_site_rules(),
+        "queue_settings": _safe_load_queue_settings(),
     }
+
+
+def _safe_load_queue_settings() -> dict:
+    try:
+        from core.base import load_queue_settings
+
+        return load_queue_settings()
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _safe_load_subscriptions() -> list:
@@ -217,6 +227,7 @@ def load_export_file(path: str) -> tuple[bool, str, dict | None]:
         "ignored_urls": raw.get("ignored_urls") if isinstance(raw.get("ignored_urls"), list) else [],
         "subscriptions": raw.get("subscriptions") if isinstance(raw.get("subscriptions"), list) else [],
         "site_rules": raw.get("site_rules") if isinstance(raw.get("site_rules"), list) else [],
+        "queue_settings": raw.get("queue_settings") if isinstance(raw.get("queue_settings"), dict) else {},
     }
     return True, "", payload
 
@@ -234,5 +245,6 @@ def describe_payload(payload: dict) -> str:
         f"Site profiles: {len(payload['site_profiles'])}\n"
         f"Ignored URLs: {len(payload['ignored_urls'])}\n"
         f"Subscriptions: {len(payload.get('subscriptions', []))}\n"
-        f"Site rules: {len(payload.get('site_rules', []))}"
+        f"Site rules: {len(payload.get('site_rules', []))}\n"
+        f"Queues: {len(payload.get('queue_settings', {}))}"
     )

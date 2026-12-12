@@ -201,6 +201,31 @@ class PairingScopeTests(unittest.TestCase):
             self.assertIn(self.call(device, method, route, b"{}"), (403, 404, 405), (method, route))
             self.assertFalse(device_allowed(method, route[3:]), (method, route))
 
+    def test_a_read_only_device_can_look_but_not_change_anything(self):
+        viewer = self.book.create(read_only=True)
+        self.assertEqual(self.call(viewer, "GET", "/v1/status"), 200)
+        self.assertEqual(self.call(viewer, "GET", "/v1/downloads"), 200)
+        body = json.dumps({"urls": ["http://93.184.216.34/a.zip"]}).encode()
+        self.assertEqual(self.call(viewer, "POST", "/v1/downloads", body), 403)
+        self.assertEqual(self.call(viewer, "POST", "/v1/queue/pause"), 403)
+        self.assertEqual(self.call(viewer, "POST", "/v1/downloads/x/pause"), 403)
+
+    def test_a_normal_device_is_not_read_only_and_revoking_clears_both(self):
+        normal = self.book.create()
+        viewer = self.book.create(read_only=True)
+        self.assertFalse(self.book.is_read_only(normal))
+        self.assertTrue(self.book.is_read_only(viewer))
+        self.book.revoke_all()
+        self.assertFalse(self.book.is_read_only(viewer))
+        self.assertEqual(self.call(viewer, "GET", "/v1/status"), 401)
+
+    def test_only_the_main_token_can_ask_for_a_read_only_pairing(self):
+        body = json.dumps({"read_only": True}).encode()
+        headers = {"host": "127.0.0.1", "authorization": f"Bearer {TOKEN}", "content-type": "application/json"}
+        status, data = self.service.handle("POST", "/v1/pair", headers, body)
+        self.assertEqual(status, 200)
+        self.assertTrue(self.book.is_read_only(data["token"]))
+
     def test_a_device_sends_links_only_not_options(self):
         device = self.book.create()
         body = json.dumps({"urls": ["http://93.184.216.34/a.zip"], "folder": "/etc", "headers": {"X": "y"}}).encode()

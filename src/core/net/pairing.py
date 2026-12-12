@@ -29,6 +29,16 @@ DEVICE_ROUTES = (
 )
 
 
+READ_ONLY_ROUTES = (
+    ("GET", re.compile(r"/status")),
+    ("GET", re.compile(r"/downloads")),
+)
+
+
+def read_only_allowed(method: str, route: str) -> bool:
+    return any(method == m and pattern.fullmatch(route) for m, pattern in READ_ONLY_ROUTES)
+
+
 def device_allowed(method: str, route: str) -> bool:
     return any(method == m and pattern.fullmatch(route) for m, pattern in DEVICE_ROUTES)
 
@@ -39,14 +49,22 @@ class PairingBook:
     def __init__(self, days: float = PAIRING_DAYS, clock=time.time):
         self._days, self._clock = days, clock
         self._tokens: dict[str, float] = {}
+        self._read_only: set[str] = set()
         self._lock = threading.Lock()
 
-    def create(self) -> str:
+    def create(self, read_only: bool = False) -> str:
+        """A new device token. A read-only one can look at the status and the queue but change nothing."""
         token = secrets.token_urlsafe(18)
         with self._lock:
             self._purge()
             self._tokens[token] = self._clock() + self._days * 86400
+            if read_only:
+                self._read_only.add(token)
         return token
+
+    def is_read_only(self, token: str) -> bool:
+        with self._lock:
+            return token in self._read_only and token in self._tokens
 
     def valid(self, token: str) -> bool:
         if not token or not TOKEN_RE.fullmatch(token):
@@ -60,6 +78,7 @@ class PairingBook:
             self._purge()  # expired ones are already gone; do not count them as devices
             count = len(self._tokens)
             self._tokens.clear()
+            self._read_only.clear()
             return count
 
     def count(self) -> int:
@@ -71,6 +90,7 @@ class PairingBook:
         now = self._clock()
         for token in [t for t, until in self._tokens.items() if until <= now]:
             del self._tokens[token]
+            self._read_only.discard(token)
 
 
 def _hostname_addresses(timeout: float) -> list[str]:

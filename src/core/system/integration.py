@@ -420,8 +420,15 @@ class ApiService:
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             data = self._json(body) if method in ("POST", "PUT", "DELETE") and body else {}
             if scope == "device":
-                from core.net.pairing import device_allowed
+                from core.net.pairing import device_allowed, read_only_allowed
 
+                supplied = (headers.get("authorization") or "").partition(" ")[2].strip()
+                if (
+                    self.pairing is not None
+                    and self.pairing.is_read_only(supplied)
+                    and not read_only_allowed(method, route)
+                ):
+                    raise ApiError(403, "This device may only look at the status and the queue")
                 if not device_allowed(method, route):
                     raise ApiError(403, "This device may only add links, watch the queue and pause or resume")
                 if route == "/downloads" and method == "POST":
@@ -431,7 +438,7 @@ class ApiService:
                     raise ApiError(403, "Pairing is managed with the main API token")
                 if method == "DELETE":
                     return 200, {"revoked": self.pairing.revoke_all()}
-                return 200, {"token": self.pairing.create()}
+                return 200, {"token": self.pairing.create(read_only=bool(data.get("read_only")))}
             if limits is not None:
                 self._charge_work(client, limits, method, route, query, data)
             max_queued = limits.max_queued if limits is not None else 0
@@ -1783,6 +1790,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Expected SHA-256 of a single file link; the download fails if it does not match",
     )
+    p.add_argument(
+        "--doctor", action="store_true", help="Check the setup (tools, folders, database, settings) and exit"
+    )
+    p.add_argument("--json", action="store_true", help="With --doctor: print the result as JSON")
     p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
     p.add_argument(
         "--db-rebuild",
@@ -1904,9 +1915,68 @@ def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
     return code
 
 
+def doctor_report(folder: str = "") -> list[dict]:
+    """Checks of the setup, each ``{"name", "ok", "detail", "required"}``. Never raises."""
+    import shutil
+
+    checks: list[dict] = []
+
+    def add(name: str, ok: bool, detail: str, required: bool = True) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail, "required": required})
+
+    add("Python", sys.version_info >= (3, 12), sys.version.split()[0])
+    try:
+        import yt_dlp
+
+        add("yt-dlp", True, getattr(yt_dlp.version, "__version__", "installed"))
+    except Exception as e:  # noqa: BLE001
+        add("yt-dlp", False, f"not importable: {e}")
+    try:
+        from core.utils import find_ffmpeg
+
+        path = find_ffmpeg()
+    except Exception:  # noqa: BLE001
+        path = shutil.which("ffmpeg")
+    add("ffmpeg", bool(path), path or "not found (merging and converting need it)")
+    add("aria2c", bool(shutil.which("aria2c")), shutil.which("aria2c") or "not found (optional)", required=False)
+    try:
+        from core.base import check_database, load_settings
+
+        report = check_database()
+        add("Database", report["ok"], report["detail"])
+        add("Settings", isinstance(load_settings(), dict), "readable")
+    except Exception as e:  # noqa: BLE001
+        add("Database and settings", False, str(e))
+    target = Path(folder).expanduser() if folder else Path.home() / "Downloads"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        probe = target / ".mdu_doctor_probe"
+        probe.write_text("x")
+        probe.unlink()
+        free = shutil.disk_usage(target).free / 1e9
+        add("Download folder", True, f"{target} is writable, {free:.1f} GB free")
+    except OSError as e:
+        add("Download folder", False, f"{target}: {e}")
+    return checks
+
+
+def run_doctor(args) -> int:
+    checks = doctor_report(args.folder or "")
+    failed = [c for c in checks if not c["ok"] and c["required"]]
+    if args.json:
+        print(json.dumps({"ok": not failed, "checks": checks}, indent=2))
+    else:
+        for c in checks:
+            mark = "ok  " if c["ok"] else ("FAIL" if c["required"] else "warn")
+            print(f"[{mark}] {c['name']}: {c['detail']}")
+    return 1 if failed else 0
+
+
 def cli_main(argv: list) -> int:
     """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
     args = build_parser().parse_args(argv)
+    if args.doctor:
+        return run_doctor(args)
     if args.db_check or args.db_rebuild:
         from core.base import check_database, rebuild_database
 

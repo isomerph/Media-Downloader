@@ -41,6 +41,9 @@ authentication use no allowance.
 
 ### Links that point inside your network
 
+**Read-only devices.** With the main token, `POST /v1/pair` with `{"read_only": true}` returns a token that can only call
+`GET /v1/status` and `GET /v1/downloads`; everything else answers 403. Revoking all pairings ends these tokens too.
+
 A paired phone, or the browser extension (it sends `X-MDU-Client: extension`), cannot add a link whose host is this
 computer or a private, link-local or otherwise internal address: the request gets `403` and nothing is queued. This
 stops a phone or a web page from making the app fetch from your router or other devices. The main token is not

@@ -30,6 +30,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## 0.1.3 — unreleased
+
+- Export Everything / Import Everything also carries the named queues (limits, pause switch, weekly window).
+- Read-only pairing: `POST /v1/pair` with `{"read_only": true}` gives a token that can only view the status and the queue.
+
+- New `--doctor` (with `--json`) for the command line: checks the tools, database, settings and download folder.
+
 ## 0.1.2 — 2026-12-12
 
 - Export Everything / Import Everything now also carries subscriptions and site rules.

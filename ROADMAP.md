@@ -7,6 +7,7 @@ machine, **(decide)** needs a decision first (see the end).
 
 ## Done so far (short)
 
+- Export Everything also carries subscriptions, site rules and named queues; read-only pairing tokens; `--doctor` for the CLI; update integrity tests.
 - P1: security regression suite (`tests/test_security_suite.py`), durability suite (`tests/test_durability.py`), performance measured (50,000-row history saves in 0.14 s and loads in 0.05 s; a 2,000-item queue saves and loads in about 0.01 s, so no virtualisation needed).
 - Released 0.1.2 (serve and Docker fixes, local-link policy, Python 3.12, security and durability suites; the Sigstore signing step ran and `SHA256SUMS.sigstore.json` is attached). Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
   `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
@@ -70,7 +71,6 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); separate drain times (window 2 s, headless 10 s) and shutdown with a request waiting on the GUI thread are tested (done); still to do: request timeouts per route (a stalled client is already cut off after 15 s; a timeout cannot cancel work already started, so this needs a decision on what a timed-out request should do) | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
 | 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); a folder path that is an existing file is tested; still to do: Windows junctions and locked files (platform test) | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
-| 20 | Settings backup and restore (no tokens, cookies or logins by default) | partly done | agent | export and import settings, profiles, subscriptions, site rules and queue setup | settings, profiles, subscriptions and site rules are in Export/Import Everything; queue setup is not |
 
 ## P2. UX gaps (user-visible polish)
 
@@ -101,7 +101,7 @@ Still open:
 30. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
     capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
 31. **Web console:** history, torrent details, settings; live updates over SSE.
-32. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
+32. **CLI:** IDM-style switches, JSON output for downloads (`--doctor --json` exists).
 33. **Per-download cookies and "refresh link"** for expired URLs.
 34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
 35. **SHA-1/MD5** for Metalink and Digest logins.
@@ -121,7 +121,6 @@ Still open:
 48. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
     this and the per-download report above can share one view with the integrity details.
 49. **Queue import and export** between machines, without secrets; portable-mode migration.
-50. **Read-only API mode** (monitor without permission to add, pause or remove).
 51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
     source, type, status and destination; global search across queue and history; duplicate detection by file hash;
     automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.

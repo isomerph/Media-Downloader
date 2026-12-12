@@ -107,6 +107,7 @@ python main.py --cli --url URL --dry-run
 | `--queue NAME` | Join a named queue (its limit, pause switch and time window apply) |
 | `--sha256 HASH` | Expected SHA-256 of a single file link; the download fails on a mismatch |
 | `--dry-run` | Print what would be queued |
+| `--doctor` | Check the setup (Python, yt-dlp, ffmpeg, aria2c, database, settings, download folder) and exit; `0` when every required check passes. Add `--json` for machine-readable output |
 | `--db-check` | Check the history and queue database, then exit |
 | `--db-rebuild` | Rebuild a damaged database from its readable rows, then exit |
 | `--quiet` | Reduce output |
