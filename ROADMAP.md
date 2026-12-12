@@ -104,7 +104,6 @@ Still open:
 32. **CLI:** IDM-style switches, JSON output for downloads (`--doctor --json` exists).
 33. **Per-download cookies and "refresh link"** for expired URLs.
 34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-35. **SHA-1/MD5** for Metalink and Digest logins.
 36. **Per-download report:** why a link or file was blocked or flagged.
 37. **Aggregate queue speed graph.**
 38b. **Per-device pairing management in the window** (the API can list and revoke one device).

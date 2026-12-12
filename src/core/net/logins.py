@@ -8,7 +8,8 @@ Passwords are kept in ``site_logins.json`` in the app data folder:
 
 Logins are never written into the queue file, history, settings backups or support bundles, and are sent only to
 the host they were saved for (the direct engine drops the Authorization header on a redirect to another host).
-Only HTTP Basic is sent for plain files; Digest and NTLM servers will answer 401.
+HTTP Basic is sent for plain files, and a server that asks for HTTP Digest (MD5 or SHA-256, `qop=auth`) is answered with
+the same saved login; NTLM servers will answer 401.
 """
 
 from __future__ import annotations
@@ -339,3 +340,73 @@ def adopt_url_credentials(url: str, path=None) -> str:
         except OSError as error:
             logging.getLogger(__name__).warning("Could not save the login for %s: %s", host, error)
     return clean
+
+
+# ----- HTTP Digest (RFC 7616 / 2617) -----------------------------------------------------------------------
+
+
+def parse_digest_challenge(header: str) -> dict | None:
+    """The fields of a ``WWW-Authenticate: Digest ...`` header, or None when it is some other scheme."""
+    import re
+
+    text = (header or "").strip()
+    if not text.lower().startswith("digest "):
+        return None
+    fields = {
+        m.group(1).lower(): (m.group(2) if m.group(2) is not None else m.group(3))
+        for m in re.finditer(r'([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))', text[7:])
+    }
+    return fields if fields.get("nonce") and fields.get("realm") is not None else None
+
+
+def digest_authorization(
+    challenge: dict, method: str, url: str, username: str, password: str, nc: int = 1, cnonce: str = ""
+) -> str | None:
+    """The ``Authorization`` value that answers ``challenge`` (MD5, SHA-256, their ``-sess`` forms, ``qop=auth``).
+    None when the server asks for something not supported (``auth-int``, an unknown algorithm)."""
+    import hashlib
+    import secrets
+
+    algorithm = (challenge.get("algorithm") or "MD5").upper()
+    base = algorithm.removesuffix("-SESS")
+    hash_name = {"MD5": "md5", "SHA-256": "sha256"}.get(base)
+    if hash_name is None:
+        return None
+    qops = [q.strip().lower() for q in (challenge.get("qop") or "").split(",") if q.strip()]
+    if qops and "auth" not in qops:
+        return None
+
+    def h(text: str) -> str:
+        return hashlib.new(hash_name, text.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+    parts = urlsplit(url)
+    uri = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    realm, nonce = challenge["realm"], challenge["nonce"]
+    cnonce = cnonce or secrets.token_hex(8)
+    ha1 = h(f"{username}:{realm}:{password}")
+    if algorithm.endswith("-SESS"):
+        ha1 = h(f"{ha1}:{nonce}:{cnonce}")
+    ha2 = h(f"{method.upper()}:{uri}")
+    ncv = f"{nc:08x}"
+    if qops:
+        response = h(f"{ha1}:{nonce}:{ncv}:{cnonce}:auth:{ha2}")
+    else:
+        response = h(f"{ha1}:{nonce}:{ha2}")
+
+    def q(value: str) -> str:
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    out = [
+        f"username={q(username)}",
+        f"realm={q(realm)}",
+        f"nonce={q(nonce)}",
+        f"uri={q(uri)}",
+        f"response={q(response)}",
+    ]
+    if challenge.get("algorithm"):
+        out.append(f"algorithm={challenge['algorithm']}")
+    if qops:
+        out += ["qop=auth", f"nc={ncv}", f"cnonce={q(cnonce)}"]
+    if challenge.get("opaque") is not None:
+        out.append(f"opaque={q(challenge['opaque'])}")
+    return "Digest " + ", ".join(out)
