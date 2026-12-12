@@ -298,6 +298,20 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
         with _checks_opener(cookie_opts).open(request, timeout=10) as response:
             length = response.headers.get("Content-Length")
             size = int(length) if length and length.isascii() and length.isdigit() else None
+            if size and "bytes" in (response.headers.get("Accept-Ranges") or "").lower():
+                from core.net import info_cache
+
+                # The download that follows would ask the same thing again; hand it the answer (it is used once, for a minute).
+                info_cache.put_probe(
+                    strip_url_credentials(url),
+                    {
+                        "url": response.geturl(),
+                        "size": size,
+                        "disposition": response.headers.get("Content-Disposition", ""),
+                        "etag": response.headers.get("ETag", ""),
+                        "last_modified": response.headers.get("Last-Modified", ""),
+                    },
+                )
     except Exception:  # noqa: BLE001 - many servers refuse HEAD; the file may still download fine
         size = None
     return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), size)

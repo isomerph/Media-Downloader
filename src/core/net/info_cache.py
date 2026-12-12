@@ -66,3 +66,29 @@ def take(url: str, options: dict | None, now: float | None = None) -> dict[str, 
 def clear() -> None:
     with _lock:
         _entries.clear()
+        _probes.clear()
+
+
+# What a file link's size check learned (size, range support, name, validators), for the download that follows it.
+PROBE_TTL_SECONDS = 60
+_probes: dict[str, tuple[float, dict]] = {}
+
+
+def put_probe(url: str, probe: dict, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    with _lock:
+        for key in [k for k, (at, _p) in _probes.items() if now - at > PROBE_TTL_SECONDS]:
+            del _probes[key]
+        while len(_probes) >= MAX_ENTRIES:
+            del _probes[min(_probes, key=lambda k: _probes[k][0])]
+        _probes[url] = (now, dict(probe))
+
+
+def take_probe(url: str, now: float | None = None) -> dict | None:
+    """The kept probe for ``url`` (used once and only while fresh), or None."""
+    now = time.monotonic() if now is None else now
+    with _lock:
+        entry = _probes.pop(url, None)
+    if entry is None or now - entry[0] > PROBE_TTL_SECONDS:
+        return None
+    return dict(entry[1])

@@ -320,6 +320,18 @@ class DirectDownloader:
     def probe(self) -> Probe:
         """Size, Range support and file name. Tries HEAD, then a 1-byte ranged GET."""
         info: Probe | None = None
+        from core.net import info_cache
+
+        kept = info_cache.take_probe(self.url)
+        if kept and kept.get("size"):
+            return Probe(
+                kept["url"],
+                kept["size"],
+                True,
+                filename_from_headers(kept.get("disposition", ""), kept["url"]),
+                kept.get("etag", ""),
+                kept.get("last_modified", ""),
+            )
         try:
             with self._open(method="HEAD") as r:
                 length = r.headers.get("Content-Length")
