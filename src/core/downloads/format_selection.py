@@ -17,6 +17,7 @@ from core.base import (
     VIDEO_QUALITY_PRESETS,
 )
 from core.formatting import format_size
+from core.net.ydl_guard import guard_ydl
 
 
 def source_audio_family(fmt: dict | None) -> str | None:
@@ -183,6 +184,7 @@ def check_link_status(url, cookie_opts=None):
             **(cookie_opts or {}),
         }
         with yt_dlp.YoutubeDL({**base_opts, "extract_flat": True}) as ydl:
+            guard_ydl(ydl, url)
             flat_info = ydl.extract_info(url, download=False)
             if flat_info.get("_type") == "url" and flat_info.get("url") and flat_info["url"] != url:
                 flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
@@ -219,6 +221,7 @@ def check_link_status(url, cookie_opts=None):
                 if first_url:
                     try:
                         with yt_dlp.YoutubeDL(base_opts) as ydl2:
+                            guard_ydl(ydl2, url)
                             sample = ydl2.extract_info(first_url, download=False) or {}
                     except Exception:
                         sample = {}

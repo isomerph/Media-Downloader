@@ -5,6 +5,7 @@ build red. Every test is meant to run on the CI machine; the only allowed skips 
 
 Usage: python check_test_log.py LOG [MAX_SKIPS]
 """
+
 import re
 import sys
 from pathlib import Path

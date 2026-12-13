@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Security: yt-dlp requests made for a public page can no longer be steered to loopback, private or link-local addresses (a page you point at on your own network is unaffected).
+- Security: the per-download activity timeline now strips web addresses, auth headers and user-folder names from error text.
+
 - Each download keeps a short timeline (queued, started, paused, resumed, retried, finished or failed); `GET /v1/downloads/{id}/activity` returns it.
 - **Faster start of a download:** pressing Download right after a link check no longer looks the link up a second time; it starts from what the check found (kept for five minutes, used once).
 - **Faster start of a file download:** the size check and the download no longer both probe the server; the download reuses the check's answer for a minute.

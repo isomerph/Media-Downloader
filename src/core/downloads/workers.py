@@ -18,6 +18,7 @@ from core.base import (
     Scheduler,
 )
 from core.net.logins import login_for
+from core.net.ydl_guard import guard_ydl
 from core.utils import (
     HOST_LIMITER,
     CancelledError,
@@ -741,7 +742,7 @@ class DownloadWorker:
             except Exception:  # noqa: BLE001 - an expired address or a changed page: ask the site again
                 if self._started_bytes or self.cancel_event.is_set():
                     raise
-                self._ydl = yt_dlp.YoutubeDL(self._ydl.params)
+                self._ydl = guard_ydl(yt_dlp.YoutubeDL(self._ydl.params), self.url)
         self._ydl.download([self.url])
 
     def run(self) -> None:
@@ -771,7 +772,7 @@ class DownloadWorker:
                 saved = login_for(self.url)
                 if saved and not options.get("username"):
                     options["username"], options["password"] = saved  # for sites whose extractor logs in
-                self._ydl = yt_dlp.YoutubeDL(options)
+                self._ydl = guard_ydl(yt_dlp.YoutubeDL(options), self.url)
                 self._download_from_cache_or_site()
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
                 if _is_throttle_error(str(error)):

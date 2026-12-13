@@ -20,6 +20,10 @@ class ActivityLog:
         self._items: OrderedDict[str, list[dict]] = OrderedDict()
 
     def note(self, item_id: str, kind: str, text: str = "", *, private: bool = False, now: float | None = None) -> None:
+        if not private and text:
+            from core.system.diagnostics_bundle import redact_log_text
+
+            text = redact_log_text(str(text))  # error text can quote addresses, headers and user folders
         entry = {
             "time": time.time() if now is None else now,
             "kind": kind,

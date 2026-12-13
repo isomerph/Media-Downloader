@@ -75,5 +75,16 @@ class ApiActivityTests(unittest.TestCase):
         self.assertEqual(service.handle("GET", "/v1/downloads/nope/activity", dict(GOOD))[0], 404)
 
 
+class RedactionTests(unittest.TestCase):
+    def test_error_text_is_redacted(self):
+        log = ActivityLog()
+        log.note(
+            "a", "failed", "HTTP 403 at https://x.test/v?token=abc Authorization: Bearer abcdefgh12345 /home/bob/v.mp4"
+        )
+        text = log.events("a")[0]["text"]
+        for secret in ("token=abc", "abcdefgh12345", "bob", "x.test"):
+            self.assertNotIn(secret, text)
+
+
 if __name__ == "__main__":
     unittest.main()

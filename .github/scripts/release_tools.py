@@ -1,23 +1,23 @@
 """Helpers for the release workflow (run by .github/workflows/release.yml, tested in tests/test_release_tools.py).
 
-    python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/constants.py
-    python release_tools.py notes v0.2.0 [OUTPUT.md]    release notes taken from Changelog.md
-    python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip and tar.gz files)
+python release_tools.py check-version v0.2.0        fails unless the tag matches __version__ in src/core/constants.py
+python release_tools.py notes v0.2.0 [OUTPUT.md]    release notes taken from Changelog.md
+python release_tools.py checksums DIR OUTPUT        SHA256SUMS for the files in DIR (zip and tar.gz files)
 """
+
 from __future__ import annotations
 
 import hashlib
 import re
 import sys
 from pathlib import Path
-from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-MAX_NOTES = 60000                       # GitHub allows 125 000 characters in a release body
+MAX_NOTES = 60000  # GitHub allows 125 000 characters in a release body
 TAG = re.compile(r"^v(\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?)$")
 
 
-def version_of_source(base_py: Path) -> Optional[str]:
+def version_of_source(base_py: Path) -> str | None:
     found = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', base_py.read_text(encoding="utf-8"), re.M)
     return found.group(1) if found else None
 
@@ -35,13 +35,13 @@ def check_version(tag: str, base_py: Path) -> str:
     return ""
 
 
-def _section(text: str, heading_start: str) -> Optional[str]:
+def _section(text: str, heading_start: str) -> str | None:
     """The body under the first '## ' heading that starts with heading_start, up to the next '## ' heading."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
         if line.startswith("## ") and line[3:].strip().lower().startswith(heading_start.lower()):
             body = []
-            for follow in lines[index + 1:]:
+            for follow in lines[index + 1 :]:
                 if follow.startswith("## "):
                     break
                 body.append(follow)
@@ -91,8 +91,9 @@ def main(argv: list) -> int:
         print(f"Tag {argv[2]} matches the source version.")
         return 0
     if command == "notes":
-        text = release_notes(argv[2], (ROOT / "Changelog.md").read_text(encoding="utf-8"),
-                             "" if len(argv) < 5 else argv[4])
+        text = release_notes(
+            argv[2], (ROOT / "Changelog.md").read_text(encoding="utf-8"), "" if len(argv) < 5 else argv[4]
+        )
         if len(argv) > 3:
             Path(argv[3]).write_text(text, encoding="utf-8")
         else:
