@@ -11,14 +11,17 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 |---|---|---|
 | D01 | Implemented | `format_selection.py` uses `fps<=?`/`vbr<=?` tolerant selectors; targeted test still to confirm (Phase 2) |
 | D03 | Partial | "4K HDR" renamed (`constants.py`); "Smallest file" = `bestvideo[height<=720]+bestaudio` which is not smallest. Phase 2 |
-| D04 | Open | percent escaping exists only in `autostart.py`; output-template path (`queue_manager.reserve_unique_output_template`) needs a test with `%` in folder/title. Phase 2 |
 | D05 | Partial | `download_service.py` validates only in `main._add_all_to_queue`; the builder still silently skips an invalid range. Phase 2 |
-| D11 | Implemented | `post_download_command` is executed (`completion._maybe_run_post_download_command`, `test_queue_and_storage.py`); safety review of the command string pending (Phase 1) |
 | D12, D16 | Implemented | `tests/test_collisions.py`, reserved names in `tests/test_direct_files.py`/`test_packages.py`; re-check Phase 2 |
 | Retry delay (brief item) | **Finding** | `retry_control._retry_delay` is NOT exponential: it is a constant `retry_delay_seconds` unless a custom schedule is given. FTP backoff (`ftp.py`) is exponential. Phase 2 |
 | Audit A (yt-dlp SSRF) | Partial | `net/ydl_guard.py` wraps `ydl.urlopen` at the download, probe and subscription sites; `tests/test_ydl_ssrf.py`. Name is checked just before each request, not at connect time (rebinding window) |
 | Audit G / activity redaction | Done | `activity_log.note` runs `redact_log_text`; test in `test_activity_log.py` |
 | S01 (private items) | Implemented | history/log paths skip or mask private items (`completion.py`); `test_durability.py::test_private_items_are_never_written` |
+| D04 | Done (folder part) | `download_service.output_template_in`, `tests/test_template_percent.py`. Title text is a yt-dlp field value, not template text |
+| D11 | Done | `utils.run_post_download_command`: shlex, shell=False, `{file}` as one argv, batch-arg refusal, 60 s timeout |
+| D15 | Partial | custom template strips `..`, slashes, drive prefix; field names are not allow-listed |
+| S06 | Partial | state stores atomic; app-update markers made atomic; user-requested exports still direct writes (low risk) |
+| S07 | Implemented | `QLockFile` in `ui/main.py`; not exercised by a test |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)

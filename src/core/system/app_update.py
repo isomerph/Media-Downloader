@@ -712,13 +712,20 @@ _MAX_UPDATE_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024
 _MAX_UPDATE_MEMBERS = 50_000
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write beside the target and swap it in, so a crash leaves the old file or the new one, never half."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
     """pending_renames: list of (dest_path_str, staged_path_str) pairs
     still waiting to be swapped in - see apply_pending_app_update()."""
     import json
 
     path = app_dir_path / _PENDING_UPDATE_FILENAME
-    path.write_text(json.dumps(pending_renames), encoding="utf-8")
+    _write_text_atomic(path, json.dumps(pending_renames))
     # R-Update: owner-only. The file lists full paths under the
     # install directory; not credentials, but on a shared system
     # another user shouldn't be able to read the update history,
@@ -790,7 +797,7 @@ def apply_pending_app_update(app_dir: str) -> None:
             still_pending.append((dest_str, staged_str))
 
     if still_pending:
-        marker.write_text(json.dumps(still_pending), encoding="utf-8")
+        _write_text_atomic(marker, json.dumps(still_pending))
     else:
         marker.unlink(missing_ok=True)
 

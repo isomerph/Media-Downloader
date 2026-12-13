@@ -156,5 +156,20 @@ class PendingUpdateTests(UpdateBase):
         self.assertFalse(marker.exists())
 
 
+class AtomicMarkerTests(unittest.TestCase):
+    def test_marker_write_leaves_no_temp_file_and_replaces_old(self):
+        import tempfile
+        from pathlib import Path
+
+        from core.system.app_update import _write_text_atomic
+
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "pending.json"
+            target.write_text("old")
+            _write_text_atomic(target, "new")
+            self.assertEqual(target.read_text(), "new")
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["pending.json"])
+
+
 if __name__ == "__main__":
     unittest.main()

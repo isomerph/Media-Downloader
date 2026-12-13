@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Fix: a `%` in the download folder name no longer corrupts the output template.
+- Fix: a custom filename template starting with a drive letter (`C:name`) can no longer escape the download folder on Windows.
+- Fix: the pending app-update marker is written atomically.
+
 - Security: yt-dlp requests made for a public page can no longer be steered to loopback, private or link-local addresses (a page you point at on your own network is unaffected).
 - Security: the per-download activity timeline now strips web addresses, auth headers and user-folder names from error text.
 
