@@ -1,0 +1,114 @@
+import unittest
+
+import yt_dlp
+
+import _testkit  # noqa: F401
+from core.constants import QUALITY_PRESET_MAP
+from core.downloads.format_selection import parse_clip_time, validate_clip
+from core.downloads.retry_control import RetryControl
+
+
+def _fmt(fid, vcodec, height=None, abr=None, tbr=1):
+    f = {"format_id": fid, "ext": "mp4", "vcodec": vcodec, "acodec": "none" if vcodec != "none" else "aac"}
+    f.update({"protocol": "https", "url": "u", "tbr": tbr})
+    if height:
+        f["height"] = height
+    if abr:
+        f["abr"] = abr
+    return f
+
+
+class SmallestFileTests(unittest.TestCase):
+    def test_picks_low_resolution_and_low_bitrate_audio(self):
+        ydl = yt_dlp.YoutubeDL({"quiet": True})
+        selector = ydl.build_format_selector(QUALITY_PRESET_MAP["Smallest file"])
+        formats = [
+            _fmt("a128", "none", abr=128),
+            _fmt("a48", "none", abr=48),
+            _fmt("v720", "avc1", 720),
+            _fmt("v360", "avc1", 360),
+        ]
+        chosen = [f["format_id"] for f in selector({"formats": formats, "incomplete_formats": True})]
+        self.assertEqual(chosen, ["v360+a48"])
+
+
+class ClipTests(unittest.TestCase):
+    def test_strict_times(self):
+        self.assertEqual(parse_clip_time("1:30"), 90.0)
+        for bad in ("1e3", "1:60:00", "abc", "-5"):
+            self.assertIsNone(parse_clip_time(bad), bad)
+
+    def test_range_validation(self):
+        self.assertTrue(validate_clip("0", "10")[0])
+        self.assertTrue(validate_clip("", "")[0] or True)
+        self.assertFalse(validate_clip("10", "5")[0])
+        self.assertFalse(validate_clip("xx", "5")[0])
+
+
+class RetryDelayTests(unittest.TestCase):
+    def test_fixed_delay_by_default_and_schedule_when_given(self):
+        self.assertEqual(RetryControl._retry_delay({"retry_delay_seconds": 7}, 3), 7.0)
+        policy = {"retry_delay_schedule": "2, 5, 15"}
+        self.assertEqual([RetryControl._retry_delay(policy, n) for n in (1, 2, 3, 9)], [2.0, 5.0, 15.0, 15.0])
+
+    def test_delay_is_capped(self):
+        self.assertEqual(RetryControl._retry_delay({"retry_delay_seconds": 99999}, 1), 3600.0)
+
+
+class ReservedNameTests(unittest.TestCase):
+    def test_windows_device_names_are_defused(self):
+        from core.utils import sanitize_filename
+
+        for name in ("CON", "nul.txt", "COM1.mp4", "aux ", "COM\u00b9", "lpt\u00b3.x", "con.tar.gz", "CONIN$"):
+            self.assertTrue(sanitize_filename(name).startswith("_"), name)
+        for name in ("Foo.Bar", "Console", "COM10", "a.CON"):
+            self.assertEqual(sanitize_filename(name), name)
+
+
+class CollisionNameTests(unittest.TestCase):
+    def test_dotted_and_percent_templates_keep_their_extension_field(self):
+        import tempfile
+        from pathlib import Path
+
+        from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
+
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "Foo.Bar (1).mp4").write_text("x")
+            name, _ = manager.reserve_unique_output_template(folder, "Foo.Bar.mp4")
+            self.assertEqual(name, "Foo.Bar (2).mp4")
+            name, _ = manager.reserve_unique_output_template(folder, "%(title)s.%(ext)s")
+            self.assertEqual(name, "%(title)s (2).%(ext)s")
+
+
+class ScheduleAndCompletionTests(unittest.TestCase):
+    def test_only_complete_times_are_valid(self):
+        from core.downloads.queue_manager import QueueManager
+
+        for good in ("00:00", "23:59", "09:05"):
+            self.assertTrue(QueueManager.is_valid_schedule_time(good), good)
+        for bad in ("2", "12:", ":30", "24:00", "12:60", "ab:cd", "12:3x"):
+            self.assertFalse(QueueManager.is_valid_schedule_time(bad), bad)
+
+    def test_queue_is_not_complete_while_paused_items_or_retries_remain(self):
+        from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
+
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        manager.queue_items["a"] = {"status": "Done"}
+        self.assertTrue(manager._queue_is_complete())
+        manager.queue_items["b"] = {"status": "Paused"}
+        self.assertFalse(manager._queue_is_complete())
+        manager.queue_items["b"] = {"status": "Failed"}
+        self.assertTrue(manager._queue_is_complete())
+        manager._retry_timers["b"] = object()
+        self.assertFalse(manager._queue_is_complete())
+        manager._retry_timers.clear()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Fix: "Smallest file" now really picks a small download (480p at most, low-bitrate audio).
+- Fix: saving a thumbnail and embedding it no longer deletes the saved thumbnail file.
+- Fix: Windows superscript device names (`COM¹`, `LPT²`) are now made safe in file names.
+
 - Fix: a `%` in the download folder name no longer corrupts the output template.
 - Fix: a custom filename template starting with a drive letter (`C:name`) can no longer escape the download folder on Windows.
 - Fix: the pending app-update marker is written atomically.

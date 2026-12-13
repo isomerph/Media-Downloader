@@ -1246,6 +1246,10 @@ _WINDOWS_RESERVED_NAMES = frozenset(
         "NUL",
         *(f"COM{i}" for i in range(1, 10)),
         *(f"LPT{i}" for i in range(1, 10)),
+        # Windows also reserves the superscript forms (COM¹, COM², COM³, LPT¹, LPT², LPT³).
+        *(f"{base}{digit}" for base in ("COM", "LPT") for digit in "¹²³"),
+        "CONIN$",
+        "CONOUT$",
     }
 )
 

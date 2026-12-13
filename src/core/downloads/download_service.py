@@ -515,10 +515,9 @@ def build_media_options(
         # PP do its own thing is what makes --write-thumbnail
         # --embed-thumbnail work from the CLI.
         options["writethumbnail"] = True
+        # Keep the standalone picture when the user also asked for it (yt-dlp deletes it after embedding otherwise).
         options.setdefault("postprocessors", []).append(
-            {
-                "key": "EmbedThumbnail",
-            }
+            {"key": "EmbedThumbnail", "already_have_thumbnail": bool(panel.download_thumb())}
         )
 
     if panel.clip_enabled():

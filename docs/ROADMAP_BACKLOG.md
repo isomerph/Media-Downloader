@@ -9,11 +9,6 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 ## Verified in Phase 0
 | ID | Status | Evidence / note |
 |---|---|---|
-| D01 | Implemented | `format_selection.py` uses `fps<=?`/`vbr<=?` tolerant selectors; targeted test still to confirm (Phase 2) |
-| D03 | Partial | "4K HDR" renamed (`constants.py`); "Smallest file" = `bestvideo[height<=720]+bestaudio` which is not smallest. Phase 2 |
-| D05 | Partial | `download_service.py` validates only in `main._add_all_to_queue`; the builder still silently skips an invalid range. Phase 2 |
-| D12, D16 | Implemented | `tests/test_collisions.py`, reserved names in `tests/test_direct_files.py`/`test_packages.py`; re-check Phase 2 |
-| Retry delay (brief item) | **Finding** | `retry_control._retry_delay` is NOT exponential: it is a constant `retry_delay_seconds` unless a custom schedule is given. FTP backoff (`ftp.py`) is exponential. Phase 2 |
 | Audit A (yt-dlp SSRF) | Partial | `net/ydl_guard.py` wraps `ydl.urlopen` at the download, probe and subscription sites; `tests/test_ydl_ssrf.py`. Name is checked just before each request, not at connect time (rebinding window) |
 | Audit G / activity redaction | Done | `activity_log.note` runs `redact_log_text`; test in `test_activity_log.py` |
 | S01 (private items) | Implemented | history/log paths skip or mask private items (`completion.py`); `test_durability.py::test_private_items_are_never_written` |
@@ -34,6 +29,20 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | U05 | Deferred | `utils.normalize_url` re-encodes the query; changing it would un-ignore saved links (docstring). Needs a migration decision |
 | U08 | Done | `expand_url_redirect`: 6 s timeout, proxy, refuses internal hosts; `test_audit_fixes.py` |
 | D14 | Done | `_find_binary` searches per tool then PATH; `tests/test_cookie_files.py::ToolDiscoveryTests` |
+| D01 | Done | tolerant selectors `fps<=?`/`vbr<=?`; `tests/test_playlist_and_format_selection.py` |
+| D03 | Done | "Smallest file" is now 480p max + audio ≤96 kbps, falling back to `worst`; "4K HDR" renamed earlier. `tests/test_phase2_choices.py` |
+| D05 | Done | `validate_clip` blocks enqueue; builder never half-applies a bad range. `test_media_options.py`, `test_phase2_choices.py` |
+| D06 | Done | `EmbedThumbnail already_have_thumbnail` follows "save thumbnail", so the sidecar survives embedding (matches the yt-dlp CLI). `test_media_options.py` |
+| D07 | Partial | metadata/chapters/thumbnail/clip mapping tested independently; subtitles and SponsorBlock ordering not yet tested |
+| D08 | Implemented | User-Agent sent as `http_headers["User-Agent"]` (`build_base_options`); no request-level test |
+| D09 | Done | lossless formats show no bitrate (`format_dialog.py`, `options_panel.py`) |
+| D10 | Done by design | `retry_item` repeats the original job's saved options (not current settings) |
+| D12 | Done | `test_phase2_choices.py::CollisionNameTests` |
+| D16 | Done | superscript `COM¹`/`LPT²`, `CONIN$`, `CONOUT$` added; `test_phase2_choices.py::ReservedNameTests` |
+| Retry delay | By design | UI says "Fixed retry delay" plus an optional per-attempt schedule; NOT exponential. FTP uses exponential backoff. Tested. A true exponential option remains a Candidate |
+| Q03 | Done | `_queue_is_complete` counts Paused and pending retries; fires once (`_queue_had_work`). Tested |
+| Q04, Q05 | Done | `is_valid_schedule_time` (blank = no schedule); overnight window tests in `test_queue_and_storage.py`, `test_live_speed_limit.py` |
+| Q16, Q19 | Implemented | late cancel is reported Canceled, not Done (`workers.py` M10); percentage clamped 0–100. No dedicated test |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
