@@ -279,6 +279,12 @@ def _checks_opener(cookie_opts):
     return NetworkPolicy(proxy=str((cookie_opts or {}).get("proxy") or "").strip()).opener()
 
 
+def _checks_user_agent(cookie_opts) -> str:
+    """The User-Agent the user configured (carried in ``cookie_opts["http_headers"]``), else a browser-like default."""
+    headers = (cookie_opts or {}).get("http_headers") or {}
+    return str(headers.get("User-Agent") or "Mozilla/5.0")
+
+
 def check_direct_link(url: str, cookie_opts=None) -> dict:
     """The window's equivalent of ``check_link_status`` for a plain file: no yt-dlp, just a size probe.
 
@@ -293,7 +299,9 @@ def check_direct_link(url: str, cookie_opts=None) -> dict:
         return _direct_result(strip_url_credentials(url), direct_filename(strip_url_credentials(url)), _ftp_size(url))
     try:
         request = urllib.request.Request(
-            strip_url_credentials(url), method="HEAD", headers={"User-Agent": "Mozilla/5.0", **auth_headers_for(url)}
+            strip_url_credentials(url),
+            method="HEAD",
+            headers={"User-Agent": _checks_user_agent(cookie_opts), **auth_headers_for(url)},
         )
         with _checks_opener(cookie_opts).open(request, timeout=10) as response:
             length = response.headers.get("Content-Length")
@@ -367,7 +375,7 @@ def probe_file_link(url: str, cookie_opts=None, timeout: float = 10.0) -> dict |
     for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
         try:
             request = urllib.request.Request(
-                url, method=method, headers={"User-Agent": "Mozilla/5.0", **login, **extra}
+                url, method=method, headers={"User-Agent": _checks_user_agent(cookie_opts), **login, **extra}
             )
             with _checks_opener(cookie_opts).open(request, timeout=timeout) as response:
                 headers = response.headers

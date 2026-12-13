@@ -516,7 +516,7 @@ def export_verification_report(entries: list, destination: str) -> str:
         with open(destination, "w", encoding="utf-8") as report_file:
             json.dump({"generated_at": generated, "summary": summary, "entries": rows}, report_file, indent=2)
     elif extension == ".csv":
-        with open(destination, "w", encoding="utf-8", newline="") as report_file:
+        with open(destination, "w", encoding="utf-8-sig", newline="") as report_file:
             writer = csv.DictWriter(report_file, fieldnames=_VERIFICATION_REPORT_FIELDS)
             writer.writeheader()
             # Titles come from the web: neutralise spreadsheet formulas.

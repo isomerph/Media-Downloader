@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Fix: link checks now send your custom User-Agent (the proxy was already used).
+- Fix: the verification report CSV opens correctly in Excel for non-English titles.
+
 - Fix: "Smallest file" now really picks a small download (480p at most, low-bitrate audio).
 - Fix: saving a thumbnail and embedding it no longer deletes the saved thumbnail file.
 - Fix: Windows superscript device names (`COM¹`, `LPT²`) are now made safe in file names.

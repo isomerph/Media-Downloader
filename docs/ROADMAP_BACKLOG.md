@@ -43,11 +43,22 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | Q03 | Done | `_queue_is_complete` counts Paused and pending retries; fires once (`_queue_had_work`). Tested |
 | Q04, Q05 | Done | `is_valid_schedule_time` (blank = no schedule); overnight window tests in `test_queue_and_storage.py`, `test_live_speed_limit.py` |
 | Q16, Q19 | Implemented | late cancel is reported Canceled, not Done (`workers.py` M10); percentage clamped 0–100. No dedicated test |
+| U01, U10 | Done | link checks carry the proxy and now the User-Agent (`tabs.py`, `link_router._checks_user_agent`); other callers (subscriptions, playlist page) not re-checked |
+| U02 | Done | the info cache keys on proxy/headers/cookies and stores successes only |
+| U07 | Done | `_poll_watch_folder` returns on a blank or missing folder |
+| M06 | Implemented | chart draws a single point (`stats_dashboard.py` ~624); no test |
+| M08 | Done | verification CSV now `utf-8-sig`; history CSV already was. `test_phase2_choices.py::CsvForExcelTests`. Queue report returns text; its writer was not traced |
+| P02, P03, P06, P07 | Partial | `tests/test_settings_roundtrip.py`: apply→save→apply is stable and audio mode survives; preset-specific stale state not tested |
+| P04 | Implemented | limits live in the queue widget and `queue_settings`; export round trip tested, GUI persistence not |
+| P08 | Partial | `_coerce_bool` handles "false"/"0"/"no"/"off" correctly; import overwrite prompts not traced |
+| Q12 | Done (decision) | history/stats record only the final outcome of a retried download (`completion.py`); attempts go to the log and activity timeline |
+| Q13 | Done | user cancel writes a Canceled history row (not for private items, not for shutdown pauses) |
+| Q25 | Implemented | stats updates are wrapped so a bad value cannot interrupt completion |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
 - Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Open, needs a verifier decision)
-- Phase 2 (correctness): D02, D06–D10, Q01–Q13, Q15–Q26, Q28, U01–U03, U06, U07, U10, U11, P01–P09, M01–M09
+- Phase 2 still unverified: D02 (disputed, needs a repro), D07 subtitles/SponsorBlock ordering, D08 request-level test, Q06–Q11, Q17, Q18, Q20–Q24, Q26, Q28, U03, U06, U11, P01, P05, P09, M01–M05, M07, M09
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
 - Phase 5 (media real files): M04, M09, D09

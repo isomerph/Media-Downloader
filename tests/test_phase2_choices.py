@@ -110,5 +110,29 @@ class ScheduleAndCompletionTests(unittest.TestCase):
         manager._retry_timers.clear()
 
 
+class LinkCheckAgentTests(unittest.TestCase):
+    def test_configured_user_agent_reaches_the_file_probes(self):
+        from core.net.link_router import _checks_user_agent
+
+        self.assertEqual(_checks_user_agent({"http_headers": {"User-Agent": "MyAgent/1"}}), "MyAgent/1")
+        self.assertEqual(_checks_user_agent(None), "Mozilla/5.0")
+        self.assertEqual(_checks_user_agent({"http_headers": {}}), "Mozilla/5.0")
+
+
+class CsvForExcelTests(unittest.TestCase):
+    def test_verification_csv_starts_with_a_bom_and_keeps_urdu(self):
+        import tempfile
+        from pathlib import Path
+
+        from core.processing.media_verify import export_verification_report
+
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "r.csv")
+            export_verification_report([{"title": "\u0627\u0631\u062f\u0648", "file_path": "x"}], path)
+            raw = Path(path).read_bytes()
+            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+            self.assertIn("\u0627\u0631\u062f\u0648", raw.decode("utf-8-sig"))
+
+
 if __name__ == "__main__":
     unittest.main()
