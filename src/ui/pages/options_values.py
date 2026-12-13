@@ -140,6 +140,10 @@ class OptionsValues:
             profile = next((p for p in load_cookie_profiles() if p.get("id") == profile_id), None)
             if profile:
                 return cookie_options_from_profile(profile)
+            import logging
+
+            logging.getLogger(__name__).warning("The selected cookie profile no longer exists; sending no cookies.")
+            return {}
         source = self.cookie_source_combo.currentText()
         if source == "None":
             return {}

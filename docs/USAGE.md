@@ -34,6 +34,8 @@ MP3"* or *"video larger than 500 MB → move to D:\Archive"*. Rules run top to b
 Failed cards say what went wrong and offer a one-click fix (for example *Use cookies* or *Lower quality*).
 Right-click queue items for **Retry with…** and bulk actions.
 
+**Automatic retries.** Only network, proxy, HTTP and rate-limit failures are retried, each under its own toggle in Settings. Errors that will not change on a second try (not found, private or removed video, login required, disk full, verification failed) are never retried automatically; use **Retry** to try again by hand. The delay is the fixed number of seconds you set, or your per-attempt schedule if you entered one.
+
 ## 6. Handy shortcuts and tips
 
 | Do this | To get this |

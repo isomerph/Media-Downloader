@@ -54,11 +54,29 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | Q12 | Done (decision) | history/stats record only the final outcome of a retried download (`completion.py`); attempts go to the log and activity timeline |
 | Q13 | Done | user cancel writes a Canceled history row (not for private items, not for shutdown pauses) |
 | Q25 | Implemented | stats updates are wrapped so a bad value cannot interrupt completion |
+| Q07 | Done | `retry_item` keeps private, video id, priority, policy, queue (`test_queue_lifecycle.py::RetryKeepsTheJobTests`) |
+| Q08 | Done | Undo-remove now restores the queue name and size estimate too (was dropped) |
+| Q10 | Done | group row stays visible when a child matches the filter (`lists_queue_state.py`, L11) |
+| Q11 | Done | verification failures use `_on_verified` and are `retryable=False` |
+| Q21 | Done | documented in `docs/USAGE.md`; `categorize_error` test |
+| Q22 | Done | aria2c: Pause/Cancel is checked every second while it is silent, and its pipes are closed. `tests/test_aria2_quiet_cancel.py` |
+| Q23 | Implemented | a late cancel is reported Canceled and the finished file is kept |
+| Q26 | Done | `cancel_group` routes every non-terminal child through `cancel_item` |
+| D07 | Done | cut → metadata/thumbnail order, subtitle convert → embed keeps sidecar. `test_media_options.py` |
+| D08 | Done | yt-dlp's `_calc_headers` carries the configured User-Agent (test) |
+| U03 | Done | `check_link_status` no longer crashes on `None` info or `None` playlist entries. `tests/test_link_inspection.py` |
+| U11 | Done | dropped links are de-duplicated by normalised address (case, default port, fragment). `test_drop_zone.py` |
+| P01 | Done | cookie quick pick survives apply (`test_settings_roundtrip.py`) |
+| P05 | Done | a deleted profile sends no cookies, never silently uses the quick-pick browser, and logs a warning |
+| M02 | Done | unknown braces and odd values survive template rendering (`test_media_helpers.py`) |
+| M04 | Done | `_safe_int` handles `N/A`, empty, junk |
+| M05 | Done | duplicates are found by size, then 64 KB head hash, then full hash; a unique-size file is never read (test) |
+| M09 | By design | verification is strict (`-xerror -err_detect explode`); false-positive measurement needs real files (Phase 5) |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
 - Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Open, needs a verifier decision)
-- Phase 2 still unverified: D02 (disputed, needs a repro), D07 subtitles/SponsorBlock ordering, D08 request-level test, Q06–Q11, Q17, Q18, Q20–Q24, Q26, Q28, U03, U06, U11, P01, P05, P09, M01–M05, M07, M09
+- Phase 2 still unverified: D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q20, Q28 (dead-code check), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
 - Phase 5 (media real files): M04, M09, D09

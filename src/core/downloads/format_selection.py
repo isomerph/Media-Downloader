@@ -186,7 +186,12 @@ def check_link_status(url, cookie_opts=None):
         with yt_dlp.YoutubeDL({**base_opts, "extract_flat": True}) as ydl:
             guard_ydl(ydl, url)
             flat_info = ydl.extract_info(url, download=False)
-            if flat_info.get("_type") == "url" and flat_info.get("url") and flat_info["url"] != url:
+            if (
+                isinstance(flat_info, dict)
+                and flat_info.get("_type") == "url"
+                and flat_info.get("url")
+                and flat_info["url"] != url
+            ):
                 flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
 
         if not isinstance(flat_info, dict):
@@ -195,7 +200,8 @@ def check_link_status(url, cookie_opts=None):
         selected_video_entry = None
 
         if is_playlist:
-            flat_entries = list(flat_info.get("entries") or [])
+            # Unavailable videos can show up as None entries; they are not downloadable and must not crash the check.
+            flat_entries = [entry for entry in (flat_info.get("entries") or []) if isinstance(entry, dict)]
             if selected_video_id:
                 selected_video_entry = next(
                     (entry for entry in flat_entries if str(entry.get("id")) == selected_video_id),

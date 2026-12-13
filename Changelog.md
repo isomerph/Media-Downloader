@@ -32,6 +32,13 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Fix: pausing or cancelling an aria2c download works even while aria2c prints nothing.
+- Fix: Undo after removing a download keeps its queue and size estimate.
+- Fix: checking a link that yt-dlp returns nothing for, or a playlist with unavailable videos, no longer errors.
+- Fix: dropping the same link spelled two ways adds it once.
+- Fix: choosing a cookie profile that was deleted now sends no cookies (and logs why) instead of quietly using another source.
+- Docs: which failures are retried automatically.
+
 - Fix: link checks now send your custom User-Agent (the proxy was already used).
 - Fix: the verification report CSV opens correctly in Excel for non-English titles.
 

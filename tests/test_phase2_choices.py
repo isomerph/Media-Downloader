@@ -134,5 +134,14 @@ class CsvForExcelTests(unittest.TestCase):
             self.assertIn("\u0627\u0631\u062f\u0648", raw.decode("utf-8-sig"))
 
 
+class RetryCategoryTests(unittest.TestCase):
+    def test_permanent_errors_are_not_retryable(self):
+        from core.utils import categorize_error
+
+        self.assertFalse(categorize_error("HTTP Error 404: Not Found").get("retryable"))
+        self.assertFalse(categorize_error("Video unavailable. This video is private").get("retryable"))
+        self.assertTrue(categorize_error("HTTP Error 503: Service Unavailable").get("retryable"))
+
+
 if __name__ == "__main__":
     unittest.main()

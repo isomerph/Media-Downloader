@@ -22,6 +22,17 @@ def magnets_in_text(text: str) -> list[str]:
     return found
 
 
+def _dedupe_key(item: str) -> str:
+    """Two spellings of the same web address (scheme/host case, default port, fragment) count as one drop."""
+    parts = urlsplit(item)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return item
+    port = parts.port
+    default = 443 if parts.scheme.lower() == "https" else 80
+    host = parts.hostname.lower() + (f":{port}" if port and port != default else "")
+    return f"{parts.scheme.lower()}://{host}{parts.path or '/'}?{parts.query}"
+
+
 def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], text: str = "") -> list[str]:
     """The links, magnets and files to hand to the main window, without duplicates, in drop order.
 
@@ -35,8 +46,9 @@ def items_from_dropped(remote_urls: Iterable[str], local_files: Iterable[str], t
     seen = set()
 
     def add(item: str) -> None:
-        if item and item not in seen and len(items) < MAX_ITEMS:
-            seen.add(item)
+        key = _dedupe_key(item) if item else item
+        if item and key not in seen and len(items) < MAX_ITEMS:
+            seen.add(key)
             items.append(item)
 
     for path in local_files or ():

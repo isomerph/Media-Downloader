@@ -19,9 +19,6 @@ class Panel:
     def media_type(self):
         return "video"
 
-    def sponsorblock_enabled(self):
-        return False
-
 
 def _pp(options, key):
     return [p for p in options.get("postprocessors", []) if p["key"] == key]
@@ -50,6 +47,44 @@ class MediaOptionTests(unittest.TestCase):
         self.assertNotIn("download_ranges", bad)
         good = self.build(clip_enabled=True, clip_start="0:05", clip_end="0:10")
         self.assertEqual(good["download_ranges"](None, None), [{"start_time": 5.0, "end_time": 10.0}])
+
+
+class OrderAndHeaderTests(unittest.TestCase):
+    def test_cutting_precedes_every_embed_step(self):
+        options = build_media_options(
+            Panel(
+                sponsorblock_enabled=True,
+                sponsorblock_categories=["sponsor"],
+                embed_metadata=True,
+                embed_thumb_in_file=True,
+            ),
+            "720p",
+        )
+        keys = [p["key"] for p in options["postprocessors"]]
+        self.assertLess(keys.index("ModifyChapters"), keys.index("FFmpegMetadata"))
+        self.assertLess(keys.index("ModifyChapters"), keys.index("EmbedThumbnail"))
+        self.assertLess(keys.index("SponsorBlock"), keys.index("ModifyChapters"))
+
+    def test_subtitle_convert_then_embed_keeps_the_sidecar(self):
+        options = build_media_options(
+            Panel(
+                download_subs=True,
+                sub_langs_entered=True,
+                sub_langs=["en"],
+                sub_format="SRT",
+                subtitle_delivery_mode="embed",
+            ),
+            "720p",
+        )
+        steps = [p for p in options["postprocessors"] if p["key"] != "FFmpegVideoRemuxer"]
+        self.assertEqual([p["key"] for p in steps], ["FFmpegSubtitlesConvertor", "FFmpegEmbedSubtitle"])
+        self.assertTrue(steps[1]["already_have_subtitle"])
+
+    def test_user_agent_reaches_the_request_headers_yt_dlp_sends(self):
+        import yt_dlp
+
+        ydl = yt_dlp.YoutubeDL({"http_headers": {"User-Agent": "MyAgent/1"}, "quiet": True})
+        self.assertEqual(ydl._calc_headers({"url": "https://example.org/v"}).get("User-Agent"), "MyAgent/1")
 
 
 if __name__ == "__main__":

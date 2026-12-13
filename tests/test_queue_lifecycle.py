@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import _testkit  # noqa: F401
 from core.base import SynchronousScheduler, save_queue_state
-from core.downloads.queue_manager import QueueManager
+from core.downloads.queue_manager import DEFAULT_QUEUE, QueueManager
 
 
 def _item(status, **extra):
@@ -50,6 +50,31 @@ class LifecycleTests(unittest.TestCase):
                 {"a": _item("Verifying"), "b": _item("Done"), "c": _item("Paused"), "d": _item("Canceled")}, []
             )
         self.assertEqual(sorted(saved.get("items", {})), ["a", "c"])
+
+
+class RetryKeepsTheJobTests(unittest.TestCase):
+    def test_retry_keeps_private_priority_queue_and_policy(self):
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        manager.queue_paused = True
+        new_id = manager.enqueue(
+            "https://example.com/v",
+            {"format": "best"},
+            "T",
+            tempfile.gettempdir(),
+            private=True,
+            video_id="abc",
+            retry_policy={"max_retries": 7},
+            queue=DEFAULT_QUEUE,
+            auto_start=False,
+        )
+        manager.queue_items[new_id]["status"] = "Failed"
+        again = manager.retry_item(new_id)
+        item = manager.queue_items[again]
+        self.assertTrue(item["private"])
+        self.assertEqual(item["video_id"], "abc")
+        self.assertEqual(item["retry_policy"]["max_retries"], 7)
+        self.assertEqual(item["options"]["format"], "best")
 
 
 class UrlValidationTests(unittest.TestCase):

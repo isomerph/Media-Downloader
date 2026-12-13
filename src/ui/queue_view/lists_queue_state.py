@@ -107,6 +107,8 @@ class QueueStateMixin:
                     "download_settings": copy.deepcopy(item.get("download_settings") or {}),
                     "retry_policy": copy.deepcopy(item.get("retry_policy") or {}),
                     "private": bool(item.get("private", False)),
+                    "estimated_size_bytes": item.get("estimated_size_bytes"),
+                    "queue": item.get("queue"),
                 }
             )
         if kept_active:
@@ -173,6 +175,8 @@ class QueueStateMixin:
                 video_id=rec.get("video_id"),
                 download_settings=rec.get("download_settings"),
                 retry_policy=rec.get("retry_policy"),
+                estimated_size_bytes=rec.get("estimated_size_bytes"),
+                queue=rec.get("queue"),
             )
             restored += 1
         self.manager.log.emit(f"Undo: restored {restored} item(s) to the end of the queue.")

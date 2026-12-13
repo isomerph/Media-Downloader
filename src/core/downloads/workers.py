@@ -140,6 +140,7 @@ if _ARIA2_ADAPTER_AVAILABLE:
             callback_errors = []
             callback_lock = threading.Lock()
             last_progress = None
+            last_status: dict | None = None
 
             def consume(line: bytes) -> None:
                 nonlocal last_progress
@@ -147,7 +148,9 @@ if _ARIA2_ADAPTER_AVAILABLE:
                 progress = parse_aria2c_progress(text)
                 if progress is None or callback_errors:
                     return
+                nonlocal last_status
                 status = {"status": "downloading", **progress, "info_dict": info_dict}
+                last_status = status
                 try:
                     with callback_lock:
                         # M10: call the hook BEFORE the dedup short-circuits.
@@ -217,9 +220,27 @@ if _ARIA2_ADAPTER_AVAILABLE:
             )
             stdout_thread.start()
             stderr_thread.start()
-            returncode = process.wait()
+            while True:
+                try:
+                    returncode = process.wait(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    # aria2c can go quiet for a long time; Pause/Cancel must still be noticed.
+                    if last_status is not None and not callback_errors:
+                        try:
+                            with callback_lock:
+                                self._hook_progress(last_status, info_dict)
+                        except BaseException as error:  # noqa: BLE001
+                            callback_errors.append(error)
+                            try:
+                                process.terminate()
+                            except OSError:
+                                pass
             stdout_thread.join()
             stderr_thread.join()
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
 
             if callback_errors:
                 raise callback_errors[0]
