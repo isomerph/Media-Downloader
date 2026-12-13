@@ -22,6 +22,9 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | D15 | Partial | custom template strips `..`, slashes, drive prefix; field names are not allow-listed |
 | S06 | Partial | state stores atomic; app-update markers made atomic; user-requested exports still direct writes (low risk) |
 | S07 | Implemented | `QLockFile` in `ui/main.py`; not exercised by a test |
+| Q01, Q02, Q14, Q15 | Done | `remove_item` defers while a worker runs; `pause_all` sets `queue_paused` first; `save_queue_state` keeps Verifying; `cancel_all` takes Queued/Paused. `tests/test_queue_lifecycle.py` |
+| U04, U09 | Done (basic cases) | `tests/test_queue_lifecycle.py::UrlValidationTests` |
+| D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
