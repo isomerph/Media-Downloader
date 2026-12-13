@@ -27,6 +27,13 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
 | Q27 | Implemented | `state_store.restore_state` starts once after all items are restored (comment ~line 143); no dedicated test |
 | UP05, UP09 | Done (traversal, checksum, host, rollback) | `tests/test_update_integrity.py` (13 tests). Signature verification (audit B) still Open |
+| S02 | Implemented | deleting a managed profile unlinks its cookie file unless shared (`dialogs_cookies.py`); no test |
+| S03, S10 | Done | `cookie_files.py` 0600 create, tab/newline rows dropped, `#HttpOnly_` and session cookies round-trip; `tests/test_cookie_files.py` |
+| S04 | Implemented | login browser clears cookies and deletes the page on close (`browser_login.py`); needs WebEngine, not testable headless |
+| S05 | Unverified | needs an interactive WebEngine login; not traced |
+| U05 | Deferred | `utils.normalize_url` re-encodes the query; changing it would un-ignore saved links (docstring). Needs a migration decision |
+| U08 | Done | `expand_url_redirect`: 6 s timeout, proxy, refuses internal hosts; `test_audit_fixes.py` |
+| D14 | Done | `_find_binary` searches per tool then PATH; `tests/test_cookie_files.py::ToolDiscoveryTests` |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
