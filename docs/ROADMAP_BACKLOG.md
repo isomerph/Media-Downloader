@@ -25,10 +25,12 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | Q01, Q02, Q14, Q15 | Done | `remove_item` defers while a worker runs; `pause_all` sets `queue_paused` first; `save_queue_state` keeps Verifying; `cancel_all` takes Queued/Paused. `tests/test_queue_lifecycle.py` |
 | U04, U09 | Done (basic cases) | `tests/test_queue_lifecycle.py::UrlValidationTests` |
 | D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
+| Q27 | Implemented | `state_store.restore_state` starts once after all items are restored (comment ~line 143); no dedicated test |
+| UP05, UP09 | Done (traversal, checksum, host, rollback) | `tests/test_update_integrity.py` (13 tests). Signature verification (audit B) still Open |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
-- Phase 1 (security/integrity): S01–S10, Q14, Q27, U04, U05, U08, U09, UP05, UP09, D13, D14, D15, audit A (yt-dlp connect-time SSRF: Open), B (in-app Sigstore verification: Open, needs a verifier decision), G (redaction in diagnostics; activity-log error text not redacted: Partial)
+- Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Open, needs a verifier decision)
 - Phase 2 (correctness): D02, D06–D10, Q01–Q13, Q15–Q26, Q28, U01–U03, U06, U07, U10, U11, P01–P09, M01–M09
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
