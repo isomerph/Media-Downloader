@@ -1,0 +1,34 @@
+# Canonical backlog ledger
+
+Audit/reconciliation date: 2026-12-13. Branch `unstable`, HEAD `ef0e23d` (origin/unstable `b62c41d`, origin/main `90f6703`). App version 0.1.2 (not bumped).
+
+## Status rules
+Done = verified in code AND a test. Implemented = code exists, not re-verified here. Partial, Open, Blocked, Deferred (reason), Candidate.
+**Phase 0 honesty note:** only the rows with an "Evidence" entry were checked in this pass. Rows marked `Unverified` are inherited IDs whose current state has NOT been traced yet; they are scheduled for verification in the phase named. Nothing here is claimed Done without evidence.
+
+## Verified in Phase 0
+| ID | Status | Evidence / note |
+|---|---|---|
+| D01 | Implemented | `format_selection.py` uses `fps<=?`/`vbr<=?` tolerant selectors; targeted test still to confirm (Phase 2) |
+| D03 | Partial | "4K HDR" renamed (`constants.py`); "Smallest file" = `bestvideo[height<=720]+bestaudio` which is not smallest. Phase 2 |
+| D04 | Open | percent escaping exists only in `autostart.py`; output-template path (`queue_manager.reserve_unique_output_template`) needs a test with `%` in folder/title. Phase 2 |
+| D05 | Partial | `download_service.py` validates only in `main._add_all_to_queue`; the builder still silently skips an invalid range. Phase 2 |
+| D11 | Implemented | `post_download_command` is executed (`completion._maybe_run_post_download_command`, `test_queue_and_storage.py`); safety review of the command string pending (Phase 1) |
+| D12, D16 | Implemented | `tests/test_collisions.py`, reserved names in `tests/test_direct_files.py`/`test_packages.py`; re-check Phase 2 |
+| Retry delay (brief item) | **Finding** | `retry_control._retry_delay` is NOT exponential: it is a constant `retry_delay_seconds` unless a custom schedule is given. FTP backoff (`ftp.py`) is exponential. Phase 2 |
+| 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
+
+## Unverified inherited IDs (to be traced, by phase)
+- Phase 1 (security/integrity): S01–S10, Q14, Q27, U04, U05, U08, U09, UP05, UP09, D13, D14, D15, audit A (yt-dlp connect-time SSRF: Open), B (in-app Sigstore verification: Open, needs a verifier decision), G (redaction in diagnostics; activity-log error text not redacted: Partial)
+- Phase 2 (correctness): D02, D06–D10, Q01–Q13, Q15–Q26, Q28, U01–U03, U06, U07, U10, U11, P01–P09, M01–M09
+- Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
+- Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
+- Phase 5 (media real files): M04, M09, D09
+- Phase 6 (CI/packaging): D (platform proof), UP01–UP04, UP06–UP08, T05, S08, S09, SBOM
+- Phase 7 (UX/a11y): UI01–UI12, UI14–UI16, L10, 22b, 26, 31
+- Phase 8 (benchmarks): F, M05, UI10, C10
+- Phase 9 (optional): candidates and idea bank (6.6)
+- Code health: C01–C08, C11, T01–T04, T06
+
+## Counts
+Verified rows above: 9. Unverified inherited IDs: ~150. Master checklist 6.0–6.6: reconciled against `ROADMAP.md` items only; line-by-line trace is part of each phase.

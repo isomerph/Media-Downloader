@@ -1,5 +1,7 @@
 # Roadmap
 
+> Canonical inherited-ID ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (audit 2026-12-13, HEAD `ef0e23d`). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+
 The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
 `IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
 Update this file when an item changes status. Tags: **(you)** needs the owner, **(win)** needs a real Windows or macOS
