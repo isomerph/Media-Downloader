@@ -196,6 +196,7 @@ class CompletionPipeline:
             self._m._verification_aborts[item_id] = abort_event
             item["status"] = "Verifying"
             item["verification_status"] = "running"
+            self._m._note(item_id, "verifying", "Checking the finished file")
             self._m.item_changed.emit(item_id)
             self._m.log.emit(f"Verifying downloaded media: {_log_safe(item, item['file_path'])}")
             run_in_background(
@@ -392,6 +393,7 @@ class CompletionPipeline:
         self._m._verification_aborts[item_id] = abort_event
         item["status"] = "Verifying"
         item["scan_status"] = "running"
+        self._m._note(item_id, "verifying", f"Scanning with {scanner.label}")
         self._m.item_changed.emit(item_id)
         self._m.log.emit(f"Scanning with {scanner.label}: {_log_safe(item, path)}")
         run_in_background(
@@ -493,10 +495,12 @@ class CompletionPipeline:
         if item is None:
             self._m._try_start_next()
             return
+        failed_text = str(error_message or "")[:200]
         self._m._note(
             item_id,
             "finished" if success else ("canceled" if canceled else "failed"),
-            f"Finished in {duration:.0f} s" if success else str(error_message or "")[:200],
+            f"Finished in {duration:.0f} s" if success else failed_text,
+            category=None if success or canceled else (category_override or categorize_error(failed_text)["category"]),
         )
 
         if (

@@ -507,7 +507,14 @@ class QueueStateMixin:
             menu.addSeparator()
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
 
+        menu.addSeparator()
+        menu.addAction(tr("Activity and status...", "QueueWidget"), lambda: self._show_activity(item_id))
         menu.exec(global_pos)
+
+    def _show_activity(self, item_id: str) -> None:
+        from ui.dialogs.activity_dialog import ActivityDialog
+
+        ActivityDialog(self.manager.explain(item_id), self.manager.activity_for(item_id), self).exec()
 
     def _show_group_menu(self, group_id: str, global_pos: QPoint) -> None:
         group = self.manager.get_group(group_id)

@@ -23,6 +23,7 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{16,64}")
 DEVICE_ROUTES = (
     ("GET", re.compile(r"/status")),
     ("GET", re.compile(r"/downloads")),
+    ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
     ("POST", re.compile(r"/downloads")),
     ("POST", re.compile(r"/downloads/[\w\-]+/(pause|resume|retry)")),
     ("POST", re.compile(r"/queue/(pause|resume)")),
@@ -32,6 +33,7 @@ DEVICE_ROUTES = (
 READ_ONLY_ROUTES = (
     ("GET", re.compile(r"/status")),
     ("GET", re.compile(r"/downloads")),
+    ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
 )
 
 

@@ -72,6 +72,10 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | M04 | Done | `_safe_int` handles `N/A`, empty, junk |
 | M05 | Done | duplicates are found by size, then 64 KB head hash, then full hash; a unique-size file is never read (test) |
 | M09 | By design | verification is strict (`-xerror -err_detect explode`); false-positive measurement needs real files (Phase 5) |
+| Audit C (activity timeline) | Done | schema/kinds allow-list, `category`, redaction before storing, removal clears it, private = steps only, in-memory lifetime documented in `docs/API.md`, GUI dialog `ui/dialogs/activity_dialog.py`, read scope for view-only/device tokens. Tests: `test_activity_log.py`, `test_explain.py`. Not done: no flood/backpressure test (events are capped per item) |
+| "Why slow/stuck" | Done | `core/downloads/explain.py` + `QueueManager.explain` + API + dialog |
+| Audit G (diagnostics) | Done | secret-scan test with canaries over the whole bundle (`test_diagnostics_secrets.py`); preview = `describe_bundle_contents` |
+| Error taxonomy | Partial | one classifier (`error_classify.categorize_error`) feeds retry, UI and timeline; torrent/direct engine errors use the same path via `_complete_download`. Stable machine codes = the category names; no separate internal-code table |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)

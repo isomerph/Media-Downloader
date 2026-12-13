@@ -73,6 +73,10 @@ class ApiActivityTests(unittest.TestCase):
         self.assertEqual(data["events"][0]["kind"], "queued")
         self.assertEqual(service.handle("POST", f"/v1/downloads/{item_id}/activity", dict(GOOD), b"{}")[0], 405)
         self.assertEqual(service.handle("GET", "/v1/downloads/nope/activity", dict(GOOD))[0], 404)
+        status, data = service.handle("GET", f"/v1/downloads/{item_id}/explain", dict(GOOD))
+        self.assertEqual(status, 200)
+        self.assertEqual([r["code"] for r in data["reasons"]], ["next_in_line"])
+        self.assertEqual(service.handle("POST", f"/v1/downloads/{item_id}/explain", dict(GOOD), b"{}")[0], 405)
 
 
 class RedactionTests(unittest.TestCase):
@@ -84,6 +88,34 @@ class RedactionTests(unittest.TestCase):
         text = log.events("a")[0]["text"]
         for secret in ("token=abc", "abcdefgh12345", "bob", "x.test"):
             self.assertNotIn(secret, text)
+
+
+class SchemaTests(unittest.TestCase):
+    def test_unknown_kinds_become_note_and_category_is_kept(self):
+        log = ActivityLog()
+        log.note("a", "made-up", "x")
+        log.note("a", "failed", "HTTP Error 503", category="network")
+        events = log.events("a")
+        self.assertEqual([e["kind"] for e in events], ["note", "failed"])
+        self.assertEqual(events[1]["category"], "network")
+        self.assertNotIn("category", events[0])
+
+    def test_private_items_keep_no_text_and_no_category(self):
+        log = ActivityLog()
+        log.note("p", "failed", "secret", private=True, category="network")
+        self.assertEqual(log.events("p")[0], {"time": log.events("p")[0]["time"], "kind": "failed", "text": ""})
+
+    def test_removing_an_item_drops_its_timeline(self):
+        from core.base import SynchronousScheduler
+        from core.downloads.queue_manager import QueueManager
+
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        manager.queue_paused = True
+        item_id = manager.enqueue("https://example.com/v", {}, "T", "/tmp", auto_start=False)
+        self.assertTrue(manager.activity_for(item_id))
+        manager.remove_item(item_id)
+        self.assertEqual(manager.activity_for(item_id), [])
 
 
 if __name__ == "__main__":

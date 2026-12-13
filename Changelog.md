@@ -32,6 +32,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ## 0.1.3 — unreleased
 
+- Fix: a rare crash when two parts of the app stopped the same timer at the same moment.
+
+- New: right-click a download → "Activity and status..." shows why it is waiting, slow or stuck, and its timeline (with error category). The same is available from the API (`/explain`, `/activity`).
+- The activity timeline now has a fixed set of event kinds, records verification steps, is dropped when the download is removed, and is documented as in-memory only.
+
 - Fix: pausing or cancelling an aria2c download works even while aria2c prints nothing.
 - Fix: Undo after removing a download keeps its queue and size estimate.
 - Fix: checking a link that yt-dlp returns nothing for, or a playlist with unavailable videos, no longer errors.

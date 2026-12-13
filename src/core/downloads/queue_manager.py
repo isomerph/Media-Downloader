@@ -1544,9 +1544,9 @@ class QueueManager:
         if actual_format:
             item["actual_format_id"] = str(actual_format)
 
-    def _note(self, item_id: str, kind: str, text: str = "") -> None:
+    def _note(self, item_id: str, kind: str, text: str = "", category: str | None = None) -> None:
         item = self.queue_items.get(item_id)
-        self.activity.note(item_id, kind, text, private=bool(item and item.get("private")))
+        self.activity.note(item_id, kind, text, private=bool(item and item.get("private")), category=category)
 
     def sample_total_speed(self, now: float | None = None) -> list[float]:
         """Add this second's combined speed to the overall graph and return the graph's samples."""
@@ -1555,6 +1555,39 @@ class QueueManager:
 
     def activity_for(self, item_id: str) -> list[dict]:
         return self.activity.events(item_id)
+
+    def explain(self, item_id: str) -> list[dict]:
+        """Why this download is waiting, slow or stuck, from its actual state (see core.downloads.explain)."""
+        from core.downloads.explain import explain_item
+
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return []
+        last = item.get("_last_progress_at")
+        ctx = {
+            "queue_paused": self.queue_paused,
+            "queue_gated": not self._queue_may_start(item.get("queue", DEFAULT_QUEUE), self._running_by_queue()),
+            "active_count": self.active_count,
+            "max_concurrent": self.max_concurrent,
+            "domain_active": self.active_by_domain.get(item.get("domain", ""), 0),
+            "max_per_domain": self.max_concurrent_per_domain,
+            "stall_timeout": self.stall_timeout_seconds,
+            "quiet_for": time.monotonic() - last if isinstance(last, (int, float)) else None,
+        }
+        try:
+            limit = self._live_limits.get(item.get("url", ""))
+            ctx["speed_limit"] = int(limit) if limit else None
+        except (TypeError, ValueError):
+            pass
+        return explain_item(dict(item), ctx)
+
+    def _running_by_queue(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for other in self.queue_items.values():
+            if other.get("status") == "Downloading":
+                name = other.get("queue", DEFAULT_QUEUE)
+                counts[name] = counts.get(name, 0) + 1
+        return counts
 
     def _on_debug_message(self, item_id: str, message: str) -> None:
         """Raw yt-dlp warnings worth showing the user. Currently just
@@ -2092,6 +2125,7 @@ class QueueManager:
             except ValueError:
                 pass
         item = self.queue_items.pop(item_id, None)
+        self.activity.forget(item_id)
         self.cancel_events.pop(item_id, None)
         self.pause_flags.pop(item_id, None)
         if item is not None:
