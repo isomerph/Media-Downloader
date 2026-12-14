@@ -21,12 +21,13 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | U04, U09 | Done (basic cases) | `tests/test_queue_lifecycle.py::UrlValidationTests` |
 | D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
 | Q27 | Implemented | `state_store.restore_state` starts once after all items are restored (comment ~line 143); no dedicated test |
-| UP05, UP09 | Done (traversal, checksum, host, rollback) | `tests/test_update_integrity.py` (13 tests). Signature verification (audit B) still Open |
+| UP05, UP09 | Done (traversal, checksum, host, rollback) | `tests/test_update_integrity.py` (13 tests) |
+| B (signature check) | Implemented, unproven on a real signature | `core/system/release_signature.py` (`sigstore` 4.6.0), `docs/RESEARCH_SIGSTORE.md`, `tests/test_release_signature.py` (14). Also fixed: the updater only looked for `<asset>.sha256` files that releases never publish, so it refused every release; it now reads `SHA256SUMS`. 0.1.2 signature is cosign-2 legacy layout (unreadable); workflow now pins cosign 3. First real proof is the 0.1.3 release |
 | S02 | Implemented | deleting a managed profile unlinks its cookie file unless shared (`dialogs_cookies.py`); no test |
 | S03, S10 | Done | `cookie_files.py` 0600 create, tab/newline rows dropped, `#HttpOnly_` and session cookies round-trip; `tests/test_cookie_files.py` |
 | S04 | Implemented | login browser clears cookies and deletes the page on close (`browser_login.py`); needs WebEngine, not testable headless |
 | S05 | Unverified | needs an interactive WebEngine login; not traced |
-| U05 | Deferred | `utils.normalize_url` re-encodes the query; changing it would un-ignore saved links (docstring). Needs a migration decision |
+| U05 | Done (not a bug) | `utils.normalize_url` is only a lookup key for the Ignored links list and the History "already downloaded" check; the URL that is downloaded is never rewritten. It stays as is so saved ignored links keep matching |
 | U08 | Done | `expand_url_redirect`: 6 s timeout, proxy, refuses internal hosts; `test_audit_fixes.py` |
 | D14 | Done | `_find_binary` searches per tool then PATH; `tests/test_cookie_files.py::ToolDiscoveryTests` |
 | D01 | Done | tolerant selectors `fps<=?`/`vbr<=?`; `tests/test_playlist_and_format_selection.py` |
@@ -39,7 +40,7 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | D10 | Done by design | `retry_item` repeats the original job's saved options (not current settings) |
 | D12 | Done | `test_phase2_choices.py::CollisionNameTests` |
 | D16 | Done | superscript `COM¹`/`LPT²`, `CONIN$`, `CONOUT$` added; `test_phase2_choices.py::ReservedNameTests` |
-| Retry delay | By design | UI says "Fixed retry delay" plus an optional per-attempt schedule; NOT exponential. FTP uses exponential backoff. Tested. A true exponential option remains a Candidate |
+| Retry delay | Done | Fixed delay, optional per-attempt schedule, and now an option "Double the delay after each failed attempt" (`retry_exponential`, off by default, capped at 1 h; a schedule takes priority). Tests in `test_phase2_choices.py` |
 | Q03 | Done | `_queue_is_complete` counts Paused and pending retries; fires once (`_queue_had_work`). Tested |
 | Q04, Q05 | Done | `is_valid_schedule_time` (blank = no schedule); overnight window tests in `test_queue_and_storage.py`, `test_live_speed_limit.py` |
 | Q16, Q19 | Implemented | late cancel is reported Canceled, not Done (`workers.py` M10); percentage clamped 0–100. No dedicated test |
@@ -71,7 +72,7 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | M02 | Done | unknown braces and odd values survive template rendering (`test_media_helpers.py`) |
 | M04 | Done | `_safe_int` handles `N/A`, empty, junk |
 | M05 | Done | duplicates are found by size, then 64 KB head hash, then full hash; a unique-size file is never read (test) |
-| M09 | Done (measured) | verification is strict (`-xerror -err_detect explode`); `test_verify_real_files.py` runs real mp4/mp3/flac: good files pass; truncated, garbage, empty and mid-stream-flipped files are caught; the file is never modified |
+| M09 | Done (measured; found and fixed a gap: ffmpeg 6.1.1 can exit 0 on a damaged packet, so any error text now fails the check) | verification is strict (`-xerror -err_detect explode`); `test_verify_real_files.py` runs real mp4/mp3/flac: good files pass; truncated, garbage, empty and mid-stream-flipped files are caught; the file is never modified |
 | Audit C (activity timeline) | Done | schema/kinds allow-list, `category`, redaction before storing, removal clears it, private = steps only, in-memory lifetime documented in `docs/API.md`, GUI dialog `ui/dialogs/activity_dialog.py`, read scope for view-only/device tokens. Tests: `test_activity_log.py`, `test_explain.py`. Not done: no flood/backpressure test (events are capped per item) |
 | "Why slow/stuck" | Done | `core/downloads/explain.py` + `QueueManager.explain` + API + dialog |
 | Audit G (diagnostics) | Done | secret-scan test with canaries over the whole bundle (`test_diagnostics_secrets.py`); preview = `describe_bundle_contents` |
@@ -84,8 +85,8 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
 ## Unverified inherited IDs (to be traced, by phase)
-- Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Open, needs a verifier decision)
-- Phase 2 still unverified: D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q20, Q28 (dead-code check), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
+- Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Implemented, see the row above)
+- Phase 2 still unverified (P09 answered below): D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q20, Q28 (dead-code check), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
 - Phase 5 (media real files): M04, D09. Real-file tests now exist: `test_video_real_files.py` (11), `test_audio_real_files.py` (7), `test_verify_real_files.py` (4), `test_video_filters_real.py` (3: subtitle burn-in timing, HDR tonemap to SDR, yadif/bwdif). No production bugs found. Not covered: hardware encoders (fallback only), HDR needs libx265 (skips if absent).

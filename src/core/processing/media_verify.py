@@ -258,7 +258,10 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
             pass
         return {"available": False, "ok": False, "error": str(error)}
 
-    if process.returncode:
+    # At "-v error" ffmpeg prints only real errors, and a clean file prints nothing. -xerror does not turn every one
+    # of them into a non-zero exit (a damaged packet in the container is reported and skipped, exit 0), so any text
+    # on stderr counts as a failure too. Measured with ffmpeg 6.1.1 on a file with bytes flipped mid-stream.
+    if process.returncode or (stderr or "").strip():
         return {
             "available": True,
             "ok": False,

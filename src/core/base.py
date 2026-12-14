@@ -2289,6 +2289,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         VERIFY_SCOPE_OPTIONS,
         VERIFY_SCOPE_OPTIONS[0],
     )
+    validated["retry_exponential"] = _bool_field(raw, base, "retry_exponential", False)
     validated["retry_delay_schedule"] = _str_field(
         raw,
         base,

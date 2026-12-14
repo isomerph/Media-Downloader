@@ -31,6 +31,10 @@ loosely: practical releases use date-based versions in the pattern
 ---
 
 ## 0.1.3 — unreleased
+- New: the app checks the Sigstore signature on a release's `SHA256SUMS` before installing an update, and refuses an update whose signature is missing or wrong (releases from 0.1.3 on).
+- Fix: updates were refused as "no checksum" because the app looked for per-file `.sha256` files that releases do not publish. It now reads `SHA256SUMS`.
+- Fix: media verification now also fails a file when ffmpeg reports an error but still exits normally (damaged data in the middle of a file could pass before).
+- New: automatic retries can double the delay after each failed attempt (Settings, retry options; off by default).
 - New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
 
 - Fix: an API request can no longer hang forever when the app is busy or closing. It is answered with `503` (not started, nothing changed, safe to retry), `504` (started, outcome unknown) or `503` "closing". See "When the app is busy or closing" in `docs/API.md`.

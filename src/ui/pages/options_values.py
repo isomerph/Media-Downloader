@@ -221,6 +221,7 @@ class OptionsValues:
             "retry_stalled": self.retry_stalled_check.isChecked(),
             "retry_delay_seconds": self.retry_delay_spin.value(),
             "retry_delay_schedule": self.retry_schedule_edit.text().strip(),
+            "retry_exponential": self.retry_exponential_check.isChecked(),
             "resume_partial_downloads": self.resume_partial_check.isChecked(),
         }
 

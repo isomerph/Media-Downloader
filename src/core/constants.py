@@ -879,6 +879,7 @@ RETRY_POLICY_KEYS = frozenset(
         "retry_stalled",
         "retry_delay_seconds",
         "retry_delay_schedule",
+        "retry_exponential",
         "resume_partial_downloads",
     }
 )

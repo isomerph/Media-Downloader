@@ -51,6 +51,37 @@ class RetryDelayTests(unittest.TestCase):
         policy = {"retry_delay_schedule": "2, 5, 15"}
         self.assertEqual([RetryControl._retry_delay(policy, n) for n in (1, 2, 3, 9)], [2.0, 5.0, 15.0, 15.0])
 
+    def test_exponential_option_doubles_each_attempt_and_is_capped(self):
+        policy = {"retry_delay_seconds": 5, "retry_exponential": True}
+        self.assertEqual([RetryControl._retry_delay(policy, n) for n in (1, 2, 3, 4)], [5.0, 10.0, 20.0, 40.0])
+        self.assertEqual(RetryControl._retry_delay(policy, 50), 3600.0)
+        self.assertEqual(RetryControl._retry_delay(policy, 0), 5.0)
+
+    def test_schedule_beats_exponential_and_off_means_fixed(self):
+        both = {"retry_delay_schedule": "2, 5", "retry_exponential": True}
+        self.assertEqual([RetryControl._retry_delay(both, n) for n in (1, 2, 3)], [2.0, 5.0, 5.0])
+        self.assertEqual(RetryControl._retry_delay({"retry_delay_seconds": 5, "retry_exponential": False}, 4), 5.0)
+
+    def test_setting_round_trips_through_the_panel_and_validation(self):
+        from PySide6.QtWidgets import QApplication
+
+        from core.base import validate_settings
+        from ui.pages.options_panel import OptionsPanel
+
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        panel = OptionsPanel()
+        panel.retry_exponential_check.setChecked(True)
+        saved = panel.retry_policy()
+        self.assertTrue(saved["retry_exponential"])
+        panel2 = OptionsPanel()
+        panel2.apply_settings(saved)
+        self.assertTrue(panel2.retry_exponential_check.isChecked())
+        self.assertTrue(validate_settings({"retry_exponential": True})["retry_exponential"])
+        self.assertFalse(validate_settings({})["retry_exponential"])
+        panel.deleteLater()
+        panel2.deleteLater()
+
     def test_delay_is_capped(self):
         self.assertEqual(RetryControl._retry_delay({"retry_delay_seconds": 99999}, 1), 3600.0)
 

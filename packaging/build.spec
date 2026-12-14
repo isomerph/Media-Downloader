@@ -42,6 +42,12 @@ ICON = ASSETS / "ICON.ico"
 
 # --- Bundle data ------------------------------------------------------
 datas = []
+
+# sigstore checks the signature on update checksums (core/system/release_signature.py). It imports lazily and ships
+# its offline trust root (TUF root, trusted_root.json) as data files, which PyInstaller does not collect by itself.
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules  # noqa: E402
+
+datas += collect_data_files("sigstore")
 if ASSETS.is_dir():
     for path in ASSETS.iterdir():
         if path.is_file():
@@ -87,6 +93,7 @@ hiddenimports = [
     "core.history.extractor_info",
     "core.net.cookie_files",
     "core.net.netpolicy",
+    "core.system.release_signature",
     "mutagen",
     "mutagen.mp4",
     "mutagen.id3",
@@ -95,6 +102,7 @@ hiddenimports = [
     "mutagen.oggopus",
     "mutagen.oggvorbis",
 ]
+hiddenimports += collect_submodules("sigstore")
 if sys.platform.startswith("win"):
     hiddenimports.append("plyer.platforms.win.notification")
 elif sys.platform == "darwin":

@@ -138,6 +138,7 @@ class QueueManager:
         "retry_stalled": True,
         "retry_delay_seconds": 5,
         "retry_delay_schedule": "",
+        "retry_exponential": False,
         "resume_partial_downloads": True,
     }
 

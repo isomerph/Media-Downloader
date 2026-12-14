@@ -49,6 +49,8 @@ These are open on purpose or not done yet; see `ROADMAP.md` for the owner and st
 - Saved logins are only encrypted on Windows (DPAPI); elsewhere they sit in an owner-only file.
 - LAN pairing can use HTTPS with a self-signed certificate, but there is no way yet to trust it other than comparing
   the fingerprint by eye.
-- Releases sign `SHA256SUMS` (Sigstore, keyless) but the app does not check the signature before an update yet.
+- The app checks the Sigstore signature on `SHA256SUMS` (exact release workflow and tag, GitHub Actions issuer) before it
+  believes a hash, for releases from 0.1.3 on. Releases up to 0.1.2 have no readable signature and are checked by hash only.
+  The bundled Sigstore trust root is tried first, then a refresh from Sigstore's TUF repository.
 - A full-scope API client can choose any folder that is not a sensitive system location (on purpose: people sort
   downloads into their own folders). A paired device cannot choose folders.
