@@ -71,7 +71,7 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | M02 | Done | unknown braces and odd values survive template rendering (`test_media_helpers.py`) |
 | M04 | Done | `_safe_int` handles `N/A`, empty, junk |
 | M05 | Done | duplicates are found by size, then 64 KB head hash, then full hash; a unique-size file is never read (test) |
-| M09 | By design | verification is strict (`-xerror -err_detect explode`); false-positive measurement needs real files (Phase 5) |
+| M09 | Done (measured) | verification is strict (`-xerror -err_detect explode`); `test_verify_real_files.py` runs real mp4/mp3/flac: good files pass; truncated, garbage, empty and mid-stream-flipped files are caught; the file is never modified |
 | Audit C (activity timeline) | Done | schema/kinds allow-list, `category`, redaction before storing, removal clears it, private = steps only, in-memory lifetime documented in `docs/API.md`, GUI dialog `ui/dialogs/activity_dialog.py`, read scope for view-only/device tokens. Tests: `test_activity_log.py`, `test_explain.py`. Not done: no flood/backpressure test (events are capped per item) |
 | "Why slow/stuck" | Done | `core/downloads/explain.py` + `QueueManager.explain` + API + dialog |
 | Audit G (diagnostics) | Done | secret-scan test with canaries over the whole bundle (`test_diagnostics_secrets.py`); preview = `describe_bundle_contents` |
@@ -88,7 +88,7 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 - Phase 2 still unverified: D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q20, Q28 (dead-code check), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
-- Phase 5 (media real files): M04, M09, D09
+- Phase 5 (media real files): M04, D09. Real-file tests now exist: `test_video_real_files.py` (11), `test_audio_real_files.py` (7), `test_verify_real_files.py` (4), `test_video_filters_real.py` (3: subtitle burn-in timing, HDR tonemap to SDR, yadif/bwdif). No production bugs found. Not covered: hardware encoders (fallback only), HDR needs libx265 (skips if absent).
 - Phase 6 (CI/packaging): D (platform proof), UP01–UP04, UP06–UP08, T05, S08, S09, SBOM
 - Phase 7 (UX/a11y): UI01–UI12, UI14–UI16, L10, 22b, 26, 31
 - Phase 8 (benchmarks): F, M05, UI10, C10
