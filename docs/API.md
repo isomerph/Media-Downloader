@@ -88,3 +88,21 @@ python src/core/system/integration.py serve --port 8765
 ```
 
 Starts the same API with no Qt and no display (token file and routes unchanged). `python src/core/system/integration.py cli --url <link> --folder <dir>` runs the batch CLI the same way.
+
+## When the app is busy or closing
+
+Every request that touches the queue is handed to the app's main thread. The wait is bounded:
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `503` with `retry_after` and "Nothing was changed" | The main thread did not start the request within 15 seconds (for example a dialog is open). The request was abandoned, not queued for later. | Safe to retry, including `POST /v1/downloads`. |
+| `504` "still working" | The request started but had not finished 15 seconds after the first deadline. It cannot be interrupted and may still complete. | Look at `GET /v1/downloads` before retrying, so nothing is added twice. |
+| `503` "closing" | The app is shutting down; waiting requests are answered at once. | Start the app again, then retry. |
+
+Pause, resume and cancel are idempotent, so retrying them is always safe.
+
+## Retrying safely: `Idempotency-Key`
+
+Send an `Idempotency-Key` header (any text up to 80 characters) with `POST /v1/downloads`. The first successful answer is kept for 10 minutes. A retry with the same key and the same body gets that answer back and adds nothing; the same key with different content is refused with `422`. Failures are not kept, so a retry after an error runs normally. Use it whenever you might retry after a timeout or a `504`.
+
+If the client hangs up before the answer is written, the work is still done (the request was already accepted); read `GET /v1/downloads` to see it.

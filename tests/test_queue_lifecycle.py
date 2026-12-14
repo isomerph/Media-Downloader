@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -75,6 +76,56 @@ class RetryKeepsTheJobTests(unittest.TestCase):
         self.assertEqual(item["video_id"], "abc")
         self.assertEqual(item["retry_policy"]["max_retries"], 7)
         self.assertEqual(item["options"]["format"], "best")
+
+
+class VerificationLifecycleTests(unittest.TestCase):
+    def _verifying(self):
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        item = _item("Verifying", file_path=str(__import__("pathlib").Path(tempfile.gettempdir()) / "v.mp4"), title="T")
+        manager.queue_items["a"] = item
+        manager._verification_aborts["a"] = threading.Event()
+        return manager, item
+
+    def test_cancel_during_verification_signals_ffmpeg_and_keeps_the_file_as_done(self):
+        manager, item = self._verifying()
+        manager.cancel_item("a")
+        self.assertTrue(manager._verification_aborts["a"].is_set())
+        self.assertEqual(item["status"], "Verifying")  # still true until the worker reports back
+        manager._completion._on_verified("a", 1.0, {"aborted": True})
+        self.assertEqual(item["status"], "Done")
+        self.assertEqual(item["verification_status"], "unavailable")
+        self.assertNotIn("a", manager._verification_aborts)
+
+    def test_pause_during_verification_ends_paused(self):
+        manager, item = self._verifying()
+        manager.pause_item("a")
+        self.assertTrue(manager._verification_aborts["a"].is_set())
+        manager._completion._on_verified("a", 1.0, {"aborted": True})
+        self.assertEqual(item["status"], "Paused")
+
+    def test_a_result_that_arrives_after_removal_is_ignored(self):
+        manager, _ = self._verifying()
+        manager.queue_items.pop("a")
+        manager._completion._on_verified("a", 1.0, {"ok": True})  # must not raise or resurrect the item
+        self.assertNotIn("a", manager.queue_items)
+
+    def test_remove_during_verification_is_deferred_until_ffmpeg_stops(self):
+        manager, item = self._verifying()
+        manager.remove_item("a")
+        self.assertIn("a", manager.queue_items)
+        self.assertTrue(manager._verification_aborts["a"].is_set())
+        manager._completion._on_verified("a", 1.0, {"aborted": True})
+        self.assertNotIn("a", manager.queue_items)
+
+    def test_a_failed_verification_is_not_retried_automatically(self):
+        manager, item = self._verifying()
+        manager._completion._on_verified(
+            "a", 1.0, {"ok": False, "available": True, "error": "connection reset timeout"}
+        )
+        self.assertEqual(item["status"], "Failed")
+        self.assertEqual(item.get("error_category"), "verification")
+        self.assertFalse(manager.has_pending_retry("a"))
 
 
 class UrlValidationTests(unittest.TestCase):

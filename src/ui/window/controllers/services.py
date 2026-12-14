@@ -47,7 +47,7 @@ class ServicesController:
             from ui.system.tools import ApiController
 
             self._w._api = ApiController(self._w)
-            QApplication.instance().aboutToQuit.connect(self._w._api.stop)
+            QApplication.instance().aboutToQuit.connect(self._w._api.shutdown)
         return self._w._api
 
     def _on_api_toggled(self, checked: bool) -> None:

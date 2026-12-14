@@ -31,6 +31,9 @@ loosely: practical releases use date-based versions in the pattern
 ---
 
 ## 0.1.3 — unreleased
+- New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
+
+- Fix: an API request can no longer hang forever when the app is busy or closing. It is answered with `503` (not started, nothing changed, safe to retry), `504` (started, outcome unknown) or `503` "closing". See "When the app is busy or closing" in `docs/API.md`.
 
 - Fix: a rare crash when two parts of the app stopped the same timer at the same moment.
 

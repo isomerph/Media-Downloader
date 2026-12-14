@@ -370,6 +370,8 @@ class ApiService:
         self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
         self.invoke = invoke or (lambda fn: fn())
         self.allowed_origins = set(allowed_origins)
+        self._idem: dict[str, tuple[float, str, int, Any]] = {}  # see handle(): replayed answers for Idempotency-Key
+        self._idem_lock = threading.Lock()
 
     # ---- security ------------------------------------------------------------------------------------
     def check_headers(self, headers: dict[str, str], needs_auth: bool = True) -> str:
@@ -403,7 +405,37 @@ class ApiService:
         raise ApiError(401, "Missing or wrong API token")
 
     # ---- routing -------------------------------------------------------------------------------------
+    IDEMPOTENCY_SECONDS = 600
+    IDEMPOTENCY_MAX = 256
+
     def handle(self, method: str, raw_path: str, headers: dict[str, str], body: bytes = b"") -> tuple[int, Any]:
+        """Answer one request. A ``POST /v1/downloads`` that carries an ``Idempotency-Key`` header is run once: a retry
+        with the same key (and the same body) gets the first answer back instead of adding the links again."""
+        key = (headers.get("idempotency-key") or "").strip()
+        if not key or method != "POST" or urlparse(raw_path).path.rstrip("/") != "/v1/downloads":
+            return self._handle(method, raw_path, headers, body)
+        if len(key) > 80:
+            return 400, {"error": "Idempotency-Key may be at most 80 characters"}
+        who = (headers.get("authorization") or "") + "\0" + key  # the token is hashed, never stored
+        slot = hashlib.sha256(who.encode()).hexdigest()
+        digest = hashlib.sha256(body).hexdigest()
+        with self._idem_lock:  # keyed requests run one at a time, so a racing retry cannot add twice
+            now = time.monotonic()
+            for stale in [k for k, v in self._idem.items() if v[0] < now]:
+                del self._idem[stale]
+            hit = self._idem.get(slot)
+            if hit is not None:
+                if hit[1] != digest:
+                    return 422, {"error": "This Idempotency-Key was already used with different content"}
+                return hit[2], dict(hit[3]) if isinstance(hit[3], dict) else hit[3]
+            status, payload = self._handle(method, raw_path, headers, body)
+            if status == 200:
+                while len(self._idem) >= self.IDEMPOTENCY_MAX:
+                    self._idem.pop(next(iter(self._idem)))
+                self._idem[slot] = (now + self.IDEMPOTENCY_SECONDS, digest, status, payload)
+            return status, payload
+
+    def _handle(self, method: str, raw_path: str, headers: dict[str, str], body: bytes = b"") -> tuple[int, Any]:
         try:
             url = urlparse(raw_path)
             path = url.path.rstrip("/") or "/"
@@ -460,6 +492,15 @@ class ApiService:
             if exc.retry_after:
                 payload["retry_after"] = max(1, math.ceil(exc.retry_after))
             return exc.status, payload
+        except ConnectionAbortedError:  # core.net.gui_call.Closing
+            return 503, {"error": "Media Downloader is closing"}
+        except TimeoutError as exc:  # core.net.gui_call.NotStarted / StillRunning (the app was busy)
+            if type(exc).__name__ == "NotStarted":
+                return 503, {
+                    "error": "The app was busy and did not start this. Nothing was changed; try again.",
+                    "retry_after": 2,
+                }
+            return 504, {"error": "The app is still working on this. Check the queue before trying again."}
         except Exception as exc:  # noqa: BLE001 - never let a bug kill the server thread
             LOG.exception("API error")
             return 500, {"error": f"Internal error: {type(exc).__name__}"}
