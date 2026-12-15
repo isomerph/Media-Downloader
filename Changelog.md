@@ -30,6 +30,11 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Unreleased
+
+- **Queue:** the combined speed graph is hidden until you press the new **Speed graph** button, and it is no longer cut off at the bottom.
+- **Queue:** clicking a selected card again, or the empty space around the cards, clears the selection.
+
 ## 0.1.3 — 2026-12-15
 - New: the app checks the Sigstore signature on a release's `SHA256SUMS` before installing an update, and refuses an update whose signature is missing or wrong (releases from 0.1.3 on).
 - Fix: updates were refused as "no checksum" because the app looked for per-file `.sha256` files that releases do not publish. It now reads `SHA256SUMS`.

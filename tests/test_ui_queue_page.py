@@ -83,6 +83,35 @@ class QueueToolbarTests(unittest.TestCase):
             if not b.text():
                 self.assertTrue(b.accessibleName() or b.toolTip())
 
+    def test_speed_graph_is_hidden_until_the_button_is_on(self):
+        q = self.q
+        self.assertFalse(q.total_graph.isVisible())
+        q.speed_btn.setChecked(True)
+        self.assertTrue(q.total_graph.isVisible())
+        self.assertEqual(q.total_graph.height(), 80)
+        q.speed_btn.setChecked(False)
+        self.assertFalse(q.total_graph.isVisible())
+
+    def test_click_on_empty_space_deselects(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        q = self.q
+        q._selected_item_id = "a"
+        QTest.mouseClick(q._cards_host, Qt.LeftButton)
+        self.assertIsNone(q._selected_item_id)
+
+    def test_second_click_on_a_card_deselects_it(self):
+        q = self.q
+        q._selected_item_id = None
+        q._on_card_clicked("a")
+        self.assertEqual(q._selected_item_id, "a")
+        q._on_card_clicked("b")
+        self.assertEqual(q._selected_item_id, "b")
+        q._on_card_clicked("b")
+        self.assertIsNone(q._selected_item_id)
+        self.assertFalse(q.detail_container.isVisible())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -428,12 +428,14 @@ class QueueActionsMixin:
         # Cards view: full re-layout is cheap at queue sizes.
         self._reposition_cards()
 
+    def _toggle_total_graph(self, on: bool) -> None:
+        self.total_graph.setVisible(bool(on))
+        if on:
+            self.total_graph.set_data(self.manager.sample_total_speed())
+
     def _tick_total_speed(self) -> None:
         history = self.manager.sample_total_speed()
-        show = self.manager.total_speed.has_activity()
-        if show != self.total_graph.isVisible():
-            self.total_graph.setVisible(show)
-        if show:
+        if self.speed_btn.isChecked():
             self.total_graph.set_data(history)
 
     def _refresh_summary(self) -> None:
@@ -526,7 +528,8 @@ class QueueActionsMixin:
         self._refresh_detail(item_id)
 
     def _on_card_clicked(self, item_id: str) -> None:
-        self._set_selected_item(item_id)
+        # A second click on the selected card clears the selection.
+        self._set_selected_item(None if item_id == self._selected_item_id else item_id)
 
     def _on_card_double_clicked(self, item_id: str) -> None:
         item = self.manager.get_item(item_id)
