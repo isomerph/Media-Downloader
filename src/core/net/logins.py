@@ -349,12 +349,12 @@ def parse_digest_challenge(header: str) -> dict | None:
     """The fields of a ``WWW-Authenticate: Digest ...`` header, or None when it is some other scheme."""
     import re
 
-    text = (header or "").strip()
+    text = (header or "").strip()[:4096]
     if not text.lower().startswith("digest "):
         return None
     fields = {
         m.group(1).lower(): (m.group(2) if m.group(2) is not None else m.group(3))
-        for m in re.finditer(r'([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))', text[7:])
+        for m in re.finditer(r'(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))', text[7:])
     }
     return fields if fields.get("nonce") and fields.get("realm") is not None else None
 
