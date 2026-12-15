@@ -108,10 +108,12 @@ class RealFilterTests(unittest.TestCase):
         subprocess.run(
             [FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=2:s=320x240:r=25", "-vf", "format=yuv420p10le",
              "-c:v", "libx264", "-profile:v", "high10",
+             "-x264-params", "colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc",
              "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", str(hdr)],
             capture_output=True,
         )  # fmt: skip
         self.assertTrue(hdr.exists())
+        self.assertEqual(stream(hdr).get("color_transfer"), "smpte2084")
         out = self.dir / "sdr.mp4"
         result = vp.run_video_processing(
             vp.VideoProcessingOptions(video_codec="h264", tonemap_hdr=True), str(hdr), str(out)

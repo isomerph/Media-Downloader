@@ -354,7 +354,7 @@ def parse_digest_challenge(header: str) -> dict | None:
         return None
     fields = {
         m.group(1).lower(): (m.group(2) if m.group(2) is not None else m.group(3))
-        for m in re.finditer(r'(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))', text[7:])
+        for m in re.finditer(r'(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|([^\s,]*))', text[7:])
     }
     return fields if fields.get("nonce") and fields.get("realm") is not None else None
 

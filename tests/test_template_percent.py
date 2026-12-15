@@ -13,7 +13,7 @@ class PercentTests(unittest.TestCase):
             template = output_template_in(Path(folder), "%(title)s.%(ext)s")
             ydl = yt_dlp.YoutubeDL({"outtmpl": template, "quiet": True})
             name = ydl.prepare_filename({"title": "T", "ext": "mp4", "id": "1"})
-            self.assertEqual(name, f"{folder}/T.mp4")
+            self.assertEqual(Path(name), Path(folder) / "T.mp4")
 
 
 if __name__ == "__main__":
