@@ -347,15 +347,40 @@ def adopt_url_credentials(url: str, path=None) -> str:
 
 def parse_digest_challenge(header: str) -> dict | None:
     """The fields of a ``WWW-Authenticate: Digest ...`` header, or None when it is some other scheme."""
-    import re
-
     text = (header or "").strip()[:4096]
     if not text.lower().startswith("digest "):
         return None
-    fields = {
-        m.group(1).lower(): (m.group(2) if m.group(2) is not None else m.group(3))
-        for m in re.finditer(r'(?<![\w-])([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))', text[7:])
-    }
+    body = text[7:]
+    fields: dict[str, str] = {}
+    pos, size = 0, len(body)
+    while pos < size:
+        while pos < size and body[pos] in " \t,":
+            pos += 1
+        eq = body.find("=", pos)
+        if eq < 0:
+            break
+        key = body[pos:eq].strip().lower()
+        pos = eq + 1
+        while pos < size and body[pos] in " \t":
+            pos += 1
+        if pos < size and body[pos] == '"':
+            pos += 1
+            chars: list[str] = []
+            while pos < size and body[pos] != '"':
+                if body[pos] == "\\" and pos + 1 < size:
+                    pos += 1
+                chars.append(body[pos])
+                pos += 1
+            pos += 1
+            value = "".join(chars)
+        else:
+            end = pos
+            while end < size and body[end] not in " \t,":
+                end += 1
+            value = body[pos:end]
+            pos = end
+        if key and key.replace("-", "").replace("_", "").isalnum():
+            fields[key] = value
     return fields if fields.get("nonce") and fields.get("realm") is not None else None
 
 
