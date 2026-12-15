@@ -520,7 +520,9 @@ def build_video_filter_chain(options: VideoProcessingOptions, source_info: dict 
             # runner surfaces the error. That's preferable to silently
             # falling back to zscale, which produces visibly different
             # output.
-            filters.append("libplacebo=tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709")
+            filters.append(
+                "libplacebo=tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:color_trc=bt709,format=yuv420p"
+            )
         else:
             # zscale route: two zscale passes with a tonemap in
             # between. The linear intermediate (format=gbrpf32le) is

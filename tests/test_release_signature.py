@@ -11,7 +11,9 @@ from core.system import app_update
 from core.system import release_signature as rs
 
 REPO = "isomerph/Media-Downloader"
-ASSET = "MediaDownloaderUltra-linux-x86_64.zip"
+import platform as _pf
+
+ASSET = f"MediaDownloaderUltra-{ {'Windows': 'windows', 'Darwin': 'darwin'}.get(_pf.system(), 'linux') }-x86_64.zip"
 DIGEST = hashlib.sha256(b"package").hexdigest()
 SUMS = f"{DIGEST}  {ASSET}\n{'0' * 64}  other.zip\n".encode()
 
