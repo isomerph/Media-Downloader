@@ -211,3 +211,54 @@ def _windows_high_contrast() -> bool:
         0,
     )
     return bool(hc.dwFlags & HCF_HIGHCONTRASTON)
+
+
+def name_controls_from_labels(root) -> int:
+    """Give form controls that have no accessible name the text of the label beside them.
+
+    Screen readers announce a field by its accessible name; a QLabel in the next grid cell does not provide one unless
+    it is the control's buddy. For every grid layout under ``root`` this takes the label to the left of a nameless
+    input (same row), sets it as the label's buddy, and uses its text (without the trailing colon) as the name.
+    Controls that already have a name are left alone. Returns how many were named."""
+    from PySide6.QtWidgets import (
+        QAbstractSpinBox,
+        QComboBox,
+        QGridLayout,
+        QLabel,
+        QLineEdit,
+        QPlainTextEdit,
+        QSlider,
+        QTextEdit,
+    )
+
+    inputs = (QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QSlider)
+    named = 0
+    layouts = [root.layout(), *root.findChildren(QGridLayout)]
+    for grid in {id(g): g for g in layouts if isinstance(g, QGridLayout)}.values():
+        label_for_row: dict[int, tuple] = {}
+        for index in range(grid.count()):
+            item = grid.itemAt(index)
+            widget = item.widget() if item else None
+            if widget is None:
+                continue
+            row, column, _rows, _cols = grid.getItemPosition(index)
+            if isinstance(widget, QLabel):
+                text = widget.text().replace("&", "").strip().rstrip(":").strip()
+                if text:
+                    label_for_row[row] = (column, widget, text)
+                continue
+            if isinstance(widget, inputs) and not (widget.accessibleName() or "").strip():
+                entry = label_for_row.get(row)
+                if entry and entry[0] < column:
+                    entry[1].setBuddy(widget)
+                    widget.setAccessibleName(entry[2])
+                    named += 1
+    for edit in root.findChildren(QLineEdit):
+        if (edit.accessibleName() or "").strip() or edit.parent() is None or edit.objectName() == "qt_spinbox_lineedit":
+            continue
+        if isinstance(edit.parent(), QAbstractSpinBox | QComboBox):
+            continue
+        if edit.placeholderText().strip():  # last resort: the hint text says what the field is for
+            edit.setAccessibleName(edit.placeholderText().strip())
+            named += 1
+    return named

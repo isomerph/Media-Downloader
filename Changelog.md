@@ -40,6 +40,7 @@ loosely: practical releases use date-based versions in the pattern
 - New: releases include a software bill of materials (CycloneDX) next to the checksums.
 - Fix: FFmpeg builds tagged like `n7.1` are now recognised by the minimum-version check.
 - New: `docs/THIRD_PARTY.md` lists the bundled Python packages with their licences.
+- Fix: form fields in the options panel and the History filters now have names a screen reader can announce.
 - New: automatic retries can double the delay after each failed attempt (Settings, retry options; off by default).
 - New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
 

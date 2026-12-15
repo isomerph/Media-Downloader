@@ -102,6 +102,23 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         super().__init__(tr("Format", "OptionsPanel"), parent)
         self._collapsed_frame: QWidget | None = None
         self._build()
+        from ui.toolkit.accessibility import name_controls_from_labels
+
+        name_controls_from_labels(self)
+        # Controls whose label is not in the cell beside them (a checkbox row, a compound row) are named here.
+        for control, name in (
+            (self.quality_preset_combo, tr("Quality preset", "OptionsPanel")),
+            (self.filename_format_combo, tr("File name format", "OptionsPanel")),
+            (self.cookie_profile_combo, tr("Cookie profile", "OptionsPanel")),
+            (self.proxy_edit, tr("Proxy", "OptionsPanel")),
+            (self.min_request_interval_spin, tr("Minimum seconds between requests", "OptionsPanel")),
+            (self.aria2c_connections_spin, tr("aria2c connections per file", "OptionsPanel")),
+            (self.sponsorblock_combo, tr("SponsorBlock categories", "OptionsPanel")),
+            (self.clip_start_edit, tr("Clip start time", "OptionsPanel")),
+            (self.clip_end_edit, tr("Clip end time", "OptionsPanel")),
+        ):
+            if not control.accessibleName().strip():
+                control.setAccessibleName(name)
         self._apply_help_tooltips()
         self._on_filename_format_changed()
 
