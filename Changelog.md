@@ -34,6 +34,10 @@ loosely: practical releases use date-based versions in the pattern
 - New: the app checks the Sigstore signature on a release's `SHA256SUMS` before installing an update, and refuses an update whose signature is missing or wrong (releases from 0.1.3 on).
 - Fix: updates were refused as "no checksum" because the app looked for per-file `.sha256` files that releases do not publish. It now reads `SHA256SUMS`.
 - Fix: media verification now also fails a file when ffmpeg reports an error but still exits normally (damaged data in the middle of a file could pass before).
+- Fix: choosing "Recommended" after a saved profile now restores the options and folder you had before the profile.
+- Fix: custom file name templates are checked in one place: they can no longer end in a typed extension such as `.exe`, are limited to 200 characters, and lose control characters.
+- Fix: lossless audio (FLAC, WAV) shows "Lossless" instead of "Unknown bitrate"; dropping links on the link box now emits its `urls_dropped` signal.
+- New: releases include a software bill of materials (CycloneDX) next to the checksums.
 - New: automatic retries can double the delay after each failed attempt (Settings, retry options; off by default).
 - New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
 

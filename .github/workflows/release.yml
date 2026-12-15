@@ -54,6 +54,14 @@ jobs:
       - name: Windows build must be there
         run: test -f dist/MediaDownloaderUltra-windows.zip
 
+      # Software bill of materials: every locked runtime package with its version and hash (CycloneDX 1.5), written from
+      # uv.lock so it describes exactly what the build was made from. It is listed in SHA256SUMS and so is signed too.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Write the software bill of materials
+        run: uv export --format cyclonedx1.5 --frozen --no-dev --output-file dist/MediaDownloaderUltra-sbom.cdx.json
+
       - name: Write the checksums and the release notes
         env:
           TAG: ${{ github.ref_name }}
@@ -81,6 +89,7 @@ jobs:
           subject-path: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.cdx.json
 
       - name: Create the release
         env:
@@ -91,6 +100,6 @@ jobs:
           # Versions below 1.0 and tags such as v1.0.0-rc1 are marked as pre-releases.
           flags=""
           if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then flags="--prerelease"; fi
-          files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name SHA256SUMS -o -name SHA256SUMS.sigstore.json \) | sort)
+          files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.cdx.json' -o -name SHA256SUMS -o -name SHA256SUMS.sigstore.json \) | sort)
           gh release create "$TAG" $files \
             --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags

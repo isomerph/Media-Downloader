@@ -2890,13 +2890,9 @@ class SettingsPanel:
 
         choice = self._text("filename_format", "Title")
         if choice == "Custom":
-            custom = self._text("custom_filename_template")
-            if not custom:
-                return FILENAME_TEMPLATES["Title"]
-            custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
-            if len(custom) >= 2 and custom[1] == ":":  # "C:name" is drive-relative on Windows
-                custom = custom[0] + "_" + custom[2:]
-            return custom if "%(ext)s" in custom else custom + ".%(ext)s"
+            from core.downloads.template_check import safe_custom_template
+
+            return safe_custom_template(self._text("custom_filename_template"), FILENAME_TEMPLATES["Title"])
         return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
 
     # --- network -------------------------------------------------------------------------------

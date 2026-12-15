@@ -69,7 +69,7 @@ def release_notes(tag: str, changelog: str, repo_url: str = "") -> str:
 
 def checksums(folder: Path) -> str:
     rows = []
-    for path in sorted([*folder.glob("*.zip"), *folder.glob("*.tar.gz")]):
+    for path in sorted([*folder.glob("*.zip"), *folder.glob("*.tar.gz"), *folder.glob("*.cdx.json")]):
         digest = hashlib.sha256()
         with open(path, "rb") as handle:
             for block in iter(lambda: handle.read(1 << 20), b""):

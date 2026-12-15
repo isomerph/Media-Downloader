@@ -84,9 +84,20 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | Resource caps | Implemented | `api_limits` (requests/min, links per request, queue size) from Phase P1; unchanged |
 | 6.x done items | Done | see "Done so far" in `ROADMAP.md` (security suite, durability, update integrity, digest login, read-only pairing, activity API, doctor, speed caches, total-speed graph) |
 
+| P09 | Done | `ProfilesController._restore_pre_profile_settings`: the options and folder from before the first profile was applied are remembered, and "Recommended" restores them. `tests/test_profile_reset.py` (3) |
+| D15 | Done | `core/downloads/template_check.py` (`safe_custom_template`): control characters, `..`, separators, drive prefix removed; 200 characters; always ends with `%(ext)s` so a typed `.exe` cannot become the extension. One function for the panel and the queue manager (they had two copies). `tests/test_template_check.py` (7) |
+| M04 | Done (traced) | `_safe_int` makes non-numeric probe sizes 0; pinned in `tests/test_backlog_traces.py` |
+| D09 | Done | lossless audio shows "Lossless (flac)" instead of "Unknown bitrate" |
+| UP01 | Done (traced) | versions compared with `parse_version` (numbers), pinned in test |
+| UP03 | Done (traced) | `APP_UPDATE_REPO` is the real repository; placeholder guard exists |
+| UP04 | Done (code traced) | frozen builds take a separate branch in `update.py` instead of running `sys.executable -m pip`; not run on a real frozen build (T05) |
+| Q20 | Done (code traced) | average speed is `final_size / duration` at completion; live speed/ETA are cleared (`completion.py`) |
+| SBOM | Implemented (unproven in CI) | release workflow writes `MediaDownloaderUltra-sbom.cdx.json` with `uv export --format cyclonedx1.5` (71 components locally), checksums and signs it, attaches and attests it. Third-party notices and a bundled-binary (ffmpeg, aria2c) version/hash inventory are still Open |
+| C (dead code) | Partial | vulture run: one real bug found and fixed (`UrlDropTextEdit.urls_dropped` was never emitted: unreachable line), regression test added. Unused `group_total_hint` parameter kept for call compatibility. The rest are facade re-exports |
+
 ## Unverified inherited IDs (to be traced, by phase)
-- Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, D15 field allow-list, audit A connect-time check, audit B (in-app Sigstore verification: Implemented, see the row above)
-- Phase 2 still unverified (P09 answered below): D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q20, Q28 (dead-code check), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
+- Phase 1 remaining: S02–S05, S08–S10, U05, U08, D14, audit A connect-time check, audit B (in-app Sigstore verification: Implemented, see the row above)
+- Phase 2 still unverified: D02 (disputed, needs a repro), Q09 (drag reorder, UI), Q18, Q28 (partly covered by the vulture row), U06 (repeat requests), P09 (profile switch leaves custom values), M01/M03 (dialog UI: template load, export confirmation widget), M07 (verification state wording)
 - Phase 3 (activity/error model): C (timeline GUI missing: Partial), C09, error taxonomy
 - Phase 4 (API deadlines): E (per-route timeouts: Open, needs decision), shutdown UI13
 - Phase 5 (media real files): M04, D09. Real-file tests now exist: `test_video_real_files.py` (11), `test_audio_real_files.py` (7), `test_verify_real_files.py` (4), `test_video_filters_real.py` (3: subtitle burn-in timing, HDR tonemap to SDR, yadif/bwdif). No production bugs found. Not covered: hardware encoders (fallback only), HDR needs libx265 (skips if absent).

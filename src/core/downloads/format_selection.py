@@ -303,10 +303,16 @@ def check_link_status(url, cookie_opts=None):
         return {"valid": False, "error": f"Unexpected error: {_utils.clean_error_text(str(e))}"}
 
 
+_LOSSLESS_EXTS = frozenset({"flac", "wav", "alac", "aiff", "aif"})
+
+
 def audio_label(fmt: dict) -> str:
     bitrate = fmt.get("abr")
+    ext = str(fmt.get("ext", "unknown"))
+    if not bitrate and ext.lower() in _LOSSLESS_EXTS:
+        return f"Lossless ({ext})"  # D09: a bitrate is meaningless for FLAC/WAV/ALAC; "Unknown bitrate" misleads
     bitrate_text = f"{bitrate:.0f} kbps" if bitrate else "Unknown bitrate"
-    return f"{bitrate_text} ({fmt.get('ext', 'unknown')})"
+    return f"{bitrate_text} ({ext})"
 
 
 _VCODEC_LABELS = (
