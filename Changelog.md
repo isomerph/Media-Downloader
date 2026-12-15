@@ -30,6 +30,52 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## 0.1.3 — 2026-12-15
+- New: the app checks the Sigstore signature on a release's `SHA256SUMS` before installing an update, and refuses an update whose signature is missing or wrong (releases from 0.1.3 on).
+- Fix: updates were refused as "no checksum" because the app looked for per-file `.sha256` files that releases do not publish. It now reads `SHA256SUMS`.
+- Fix: media verification now also fails a file when ffmpeg reports an error but still exits normally (damaged data in the middle of a file could pass before).
+- Fix: choosing "Recommended" after a saved profile now restores the options and folder you had before the profile.
+- Fix: custom file name templates are checked in one place: they can no longer end in a typed extension such as `.exe`, are limited to 200 characters, and lose control characters.
+- Fix: lossless audio (FLAC, WAV) shows "Lossless" instead of "Unknown bitrate"; dropping links on the link box now emits its `urls_dropped` signal.
+- New: releases include a software bill of materials (CycloneDX) next to the checksums.
+- Fix: FFmpeg builds tagged like `n7.1` are now recognised by the minimum-version check.
+- New: `docs/THIRD_PARTY.md` lists the bundled Python packages with their licences.
+- Fix: form fields in the options panel and the History filters now have names a screen reader can announce.
+- New: automatic retries can double the delay after each failed attempt (Settings, retry options; off by default).
+- New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
+- Fix: an API request can no longer hang forever when the app is busy or closing. It is answered with `503` (not started, nothing changed, safe to retry), `504` (started, outcome unknown) or `503` "closing". See "When the app is busy or closing" in `docs/API.md`.
+- Fix: a rare crash when two parts of the app stopped the same timer at the same moment.
+- New: right-click a download → "Activity and status..." shows why it is waiting, slow or stuck, and its timeline (with error category). The same is available from the API (`/explain`, `/activity`).
+- The activity timeline now has a fixed set of event kinds, records verification steps, is dropped when the download is removed, and is documented as in-memory only.
+- Fix: pausing or cancelling an aria2c download works even while aria2c prints nothing.
+- Fix: Undo after removing a download keeps its queue and size estimate.
+- Fix: checking a link that yt-dlp returns nothing for, or a playlist with unavailable videos, no longer errors.
+- Fix: dropping the same link spelled two ways adds it once.
+- Fix: choosing a cookie profile that was deleted now sends no cookies (and logs why) instead of quietly using another source.
+- Docs: which failures are retried automatically.
+- Fix: link checks now send your custom User-Agent (the proxy was already used).
+- Fix: the verification report CSV opens correctly in Excel for non-English titles.
+- Fix: "Smallest file" now really picks a small download (480p at most, low-bitrate audio).
+- Fix: saving a thumbnail and embedding it no longer deletes the saved thumbnail file.
+- Fix: Windows superscript device names (`COM¹`, `LPT²`) are now made safe in file names.
+- Fix: a `%` in the download folder name no longer corrupts the output template.
+- Fix: a custom filename template starting with a drive letter (`C:name`) can no longer escape the download folder on Windows.
+- Fix: the pending app-update marker is written atomically.
+- Security: yt-dlp requests made for a public page can no longer be steered to loopback, private or link-local addresses (a page you point at on your own network is unaffected).
+- Security: the per-download activity timeline now strips web addresses, auth headers and user-folder names from error text.
+- Each download keeps a short timeline (queued, started, paused, resumed, retried, finished or failed); `GET /v1/downloads/{id}/activity` returns it.
+- **Faster start of a download:** pressing Download right after a link check no longer looks the link up a second time; it starts from what the check found (kept for five minutes, used once).
+- **Faster start of a file download:** the size check and the download no longer both probe the server; the download reuses the check's answer for a minute.
+- **Faster first link:** yt-dlp's site extractors and the torrent engine's library are now loaded in the background while the window opens.
+- **Torrents find peers sooner:** the BitTorrent engine now saves its DHT routing table when it stops and reloads it at the next start, instead of rebuilding it from scratch each time.
+- **Fix:** direct downloads with a published hash (SHA-1, MD5 and so on) broke on the unreleased Digest change; fixed before release.
+- Export Everything / Import Everything also carries the named queues (limits, pause switch, weekly window).
+- Direct file downloads can sign in to servers that use HTTP Digest, with the login saved for that host.
+- Paired devices can be listed and revoked one at a time (`GET /v1/pair`, `DELETE /v1/pair/<id>`).
+- Read-only pairing: `POST /v1/pair` with `{"read_only": true}` gives a token that can only view the status and the queue.
+- New `--doctor` (with `--json`) for the command line: checks the tools, database, settings and download folder.
+
+
 ## 0.1.2 — 2026-12-12
 
 - Export Everything / Import Everything now also carries subscriptions and site rules.

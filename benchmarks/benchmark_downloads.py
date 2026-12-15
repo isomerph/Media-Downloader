@@ -7,6 +7,7 @@ A browser uses one connection per file, so "1 connection" is the browser baselin
 that gives each connection the same fixed speed, the way many file hosts do. Real servers differ: some already give
 one connection your full speed, and then extra connections gain nothing. Run it with --url to see your own case.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -59,7 +60,7 @@ def start_server(data: bytes, per_connection_bytes_per_s: int):
             pause = chunk / per_connection_bytes_per_s
             try:
                 for i in range(start, end + 1, chunk):
-                    self.wfile.write(data[i:min(i + chunk, end + 1)])
+                    self.wfile.write(data[i : min(i + chunk, end + 1)])
                     time.sleep(pause)
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -105,7 +106,12 @@ def main() -> int:
             baseline = baseline or seconds
             rows.append((count, seconds, baseline / seconds))
             print(f"{count:>2} connection(s): {seconds:6.1f} s   {baseline / seconds:4.1f}x", flush=True)
-        lines = [f"# Download benchmark ({label})", "", "| Connections | Time (s) | Speed-up vs 1 |", "| --- | --- | --- |"]
+        lines = [
+            f"# Download benchmark ({label})",
+            "",
+            "| Connections | Time (s) | Speed-up vs 1 |",
+            "| --- | --- | --- |",
+        ]
         lines += [f"| {c}{' (browser-like)' if c == 1 else ''} | {t:.1f} | {x:.1f}x |" for c, t, x in rows]
         Path(args.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"\nWritten to {args.out}")

@@ -5,6 +5,7 @@ errors may only go down: fix some, then lower BASELINE here in the same commit.
 
 Usage: python check_mypy_count.py MYPY_OUTPUT_FILE
 """
+
 import re
 import sys
 from pathlib import Path

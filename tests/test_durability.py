@@ -203,7 +203,12 @@ class DatabaseDamageTests(Isolated):
 def test_export_payload_carries_subscriptions_and_site_rules():
     from core.system import comprehensive_export as ce
 
-    raw = {"schema_version": 1, "subscriptions": [{"id": "a"}], "site_rules": [{"host": "x.org"}]}
+    raw = {
+        "schema_version": 1,
+        "subscriptions": [{"id": "a"}],
+        "site_rules": [{"host": "x.org"}],
+        "queue_settings": {"Night": {"max_concurrent": 1}},
+    }
     import json
     import os
     import tempfile
@@ -215,6 +220,7 @@ def test_export_payload_carries_subscriptions_and_site_rules():
         ok, _, payload = ce.load_export_file(path)
     assert ok and payload["subscriptions"] == [{"id": "a"}] and payload["site_rules"] == [{"host": "x.org"}]
     assert "Subscriptions: 1" in ce.describe_payload(payload)
+    assert payload["queue_settings"] == {"Night": {"max_concurrent": 1}} and "Queues: 1" in ce.describe_payload(payload)
 
 
 if __name__ == "__main__":

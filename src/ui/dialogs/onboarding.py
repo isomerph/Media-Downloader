@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.3": (
+        "What's new:\n"
+        "  \u2022 Updates are now checked against the project's signed checksums before anything is installed\n"
+        '  \u2022 "Why is it waiting?": right-click a download for Activity and status\n'
+        "  \u2022 Retries can double their delay each time (Settings)\n"
+        '  \u2022 Choosing "Recommended" undoes what a profile changed\n'
+        "  \u2022 Stricter file checks, safer file name templates, and screen-reader names for settings fields\n"
+    ),
     "0.1.2": (
         "What's new:\n"
         "  \u2022 Phones and the browser extension can no longer send links that point inside your network (a setting allows it)\n"

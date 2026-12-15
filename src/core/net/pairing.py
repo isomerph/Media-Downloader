@@ -23,10 +23,22 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9_\-]{16,64}")
 DEVICE_ROUTES = (
     ("GET", re.compile(r"/status")),
     ("GET", re.compile(r"/downloads")),
+    ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
     ("POST", re.compile(r"/downloads")),
     ("POST", re.compile(r"/downloads/[\w\-]+/(pause|resume|retry)")),
     ("POST", re.compile(r"/queue/(pause|resume)")),
 )
+
+
+READ_ONLY_ROUTES = (
+    ("GET", re.compile(r"/status")),
+    ("GET", re.compile(r"/downloads")),
+    ("GET", re.compile(r"/downloads/[\w\-]+/(activity|explain)")),
+)
+
+
+def read_only_allowed(method: str, route: str) -> bool:
+    return any(method == m and pattern.fullmatch(route) for m, pattern in READ_ONLY_ROUTES)
 
 
 def device_allowed(method: str, route: str) -> bool:
@@ -39,14 +51,50 @@ class PairingBook:
     def __init__(self, days: float = PAIRING_DAYS, clock=time.time):
         self._days, self._clock = days, clock
         self._tokens: dict[str, float] = {}
+        self._read_only: set[str] = set()
         self._lock = threading.Lock()
 
-    def create(self) -> str:
+    def create(self, read_only: bool = False) -> str:
+        """A new device token. A read-only one can look at the status and the queue but change nothing."""
         token = secrets.token_urlsafe(18)
         with self._lock:
             self._purge()
             self._tokens[token] = self._clock() + self._days * 86400
+            if read_only:
+                self._read_only.add(token)
         return token
+
+    @staticmethod
+    def device_id(token: str) -> str:
+        """A short public name for a device: it identifies the token without being able to use it."""
+        import hashlib
+
+        return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()[:10]
+
+    def devices(self) -> list[dict]:
+        """The paired devices, soonest to expire first: ``{"id", "read_only", "expires"}``. No token is shown."""
+        with self._lock:
+            self._purge()
+            rows = [
+                {"id": self.device_id(t), "read_only": t in self._read_only, "expires": until}
+                for t, until in self._tokens.items()
+            ]
+        return sorted(rows, key=lambda r: r["expires"])
+
+    def revoke(self, device_id: str) -> bool:
+        """End one device by its id. False when no device has that id."""
+        with self._lock:
+            self._purge()
+            for token in list(self._tokens):
+                if self.device_id(token) == device_id:
+                    del self._tokens[token]
+                    self._read_only.discard(token)
+                    return True
+        return False
+
+    def is_read_only(self, token: str) -> bool:
+        with self._lock:
+            return token in self._read_only and token in self._tokens
 
     def valid(self, token: str) -> bool:
         if not token or not TOKEN_RE.fullmatch(token):
@@ -60,6 +108,7 @@ class PairingBook:
             self._purge()  # expired ones are already gone; do not count them as devices
             count = len(self._tokens)
             self._tokens.clear()
+            self._read_only.clear()
             return count
 
     def count(self) -> int:
@@ -71,6 +120,7 @@ class PairingBook:
         now = self._clock()
         for token in [t for t, until in self._tokens.items() if until <= now]:
             del self._tokens[token]
+            self._read_only.discard(token)
 
 
 def _hostname_addresses(timeout: float) -> list[str]:

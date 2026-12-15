@@ -38,8 +38,10 @@ from core.base import (
     save_queue_settings,
     tr,
 )
+from core.downloads.activity_log import ActivityLog
 from core.downloads.completion import CompletionPipeline, _log_safe
 from core.downloads.partial_files import PartialFiles
+from core.downloads.progress_view import TotalSpeed
 from core.downloads.queue_item import QueueItem
 from core.downloads.retry_control import RetryControl
 from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
@@ -136,11 +138,14 @@ class QueueManager:
         "retry_stalled": True,
         "retry_delay_seconds": 5,
         "retry_delay_schedule": "",
+        "retry_exponential": False,
         "resume_partial_downloads": True,
     }
 
     def __init__(self, scheduler: Scheduler | None = None):
         super().__init__()
+        self.activity = ActivityLog()
+        self.total_speed = TotalSpeed()
         self._partials = PartialFiles(self)
         self._state = StateStore(self)
         self._schedule = ScheduleControl(self)
@@ -1035,6 +1040,7 @@ class QueueManager:
         self._queue_had_work = True
         self.item_added.emit(item_id)
         self.log.emit(f"Queued: {_log_safe(self.queue_items[item_id], self.queue_items[item_id]['title'])}")
+        self._note(item_id, "queued", "Added to the queue")
         self.summary_changed.emit()
         # Arm the periodic scheduler, since the item just became pending
         # work. Needed even when auto_start=True (because _try_start_next
@@ -1311,6 +1317,7 @@ class QueueManager:
                 self.active_by_domain[domain] = self.active_by_domain.get(domain, 0) + 1
                 self.pause_flags[item_id] = False
                 item["status"] = "Downloading"
+                self._note(item_id, "started", f"Started ({self.active_count} running)")
                 self.item_changed.emit(item_id)
                 if item.get("group_id"):
                     self.group_changed.emit(item["group_id"])
@@ -1538,6 +1545,51 @@ class QueueManager:
         if actual_format:
             item["actual_format_id"] = str(actual_format)
 
+    def _note(self, item_id: str, kind: str, text: str = "", category: str | None = None) -> None:
+        item = self.queue_items.get(item_id)
+        self.activity.note(item_id, kind, text, private=bool(item and item.get("private")), category=category)
+
+    def sample_total_speed(self, now: float | None = None) -> list[float]:
+        """Add this second's combined speed to the overall graph and return the graph's samples."""
+        self.total_speed.sample(list(self.queue_items.values()), time.monotonic() if now is None else now)
+        return list(self.total_speed.history)
+
+    def activity_for(self, item_id: str) -> list[dict]:
+        return self.activity.events(item_id)
+
+    def explain(self, item_id: str) -> list[dict]:
+        """Why this download is waiting, slow or stuck, from its actual state (see core.downloads.explain)."""
+        from core.downloads.explain import explain_item
+
+        item = self.queue_items.get(item_id)
+        if item is None:
+            return []
+        last = item.get("_last_progress_at")
+        ctx = {
+            "queue_paused": self.queue_paused,
+            "queue_gated": not self._queue_may_start(item.get("queue", DEFAULT_QUEUE), self._running_by_queue()),
+            "active_count": self.active_count,
+            "max_concurrent": self.max_concurrent,
+            "domain_active": self.active_by_domain.get(item.get("domain", ""), 0),
+            "max_per_domain": self.max_concurrent_per_domain,
+            "stall_timeout": self.stall_timeout_seconds,
+            "quiet_for": time.monotonic() - last if isinstance(last, (int, float)) else None,
+        }
+        try:
+            limit = self._live_limits.get(item.get("url", ""))
+            ctx["speed_limit"] = int(limit) if limit else None
+        except (TypeError, ValueError):
+            pass
+        return explain_item(dict(item), ctx)
+
+    def _running_by_queue(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for other in self.queue_items.values():
+            if other.get("status") == "Downloading":
+                name = other.get("queue", DEFAULT_QUEUE)
+                counts[name] = counts.get(name, 0) + 1
+        return counts
+
     def _on_debug_message(self, item_id: str, message: str) -> None:
         """Raw yt-dlp warnings worth showing the user. Currently just
         the thumbnail/embed ones forwarded by _ThumbnailAwareLogger.
@@ -1595,6 +1647,7 @@ class QueueManager:
                 return
             item["status"] = "Paused"
             item.pop("_status_text_override", None)
+            self._note(item_id, "paused", "Paused")
             self.item_changed.emit(item_id)
             self.log.emit(f"Paused: {_log_safe(item, item['title'])} (resume to continue from where it left off)")
             if item.get("group_id"):
@@ -1820,6 +1873,7 @@ class QueueManager:
         self.pause_flags[item_id] = False
         item["status"] = "Queued"
         item.pop("_status_text_override", None)
+        self._note(item_id, "resumed", "Back in the queue")
         self.pending_ids.append(item_id)
         self.item_changed.emit(item_id)
         self.log.emit(f"Resuming: {_log_safe(item, item['title'])}")
@@ -2072,6 +2126,7 @@ class QueueManager:
             except ValueError:
                 pass
         item = self.queue_items.pop(item_id, None)
+        self.activity.forget(item_id)
         self.cancel_events.pop(item_id, None)
         self.pause_flags.pop(item_id, None)
         if item is not None:
@@ -2835,11 +2890,9 @@ class SettingsPanel:
 
         choice = self._text("filename_format", "Title")
         if choice == "Custom":
-            custom = self._text("custom_filename_template")
-            if not custom:
-                return FILENAME_TEMPLATES["Title"]
-            custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
-            return custom if "%(ext)s" in custom else custom + ".%(ext)s"
+            from core.downloads.template_check import safe_custom_template
+
+            return safe_custom_template(self._text("custom_filename_template"), FILENAME_TEMPLATES["Title"])
         return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
 
     # --- network -------------------------------------------------------------------------------

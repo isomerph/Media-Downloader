@@ -370,6 +370,8 @@ class ApiService:
         self.allowed_hosts = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
         self.invoke = invoke or (lambda fn: fn())
         self.allowed_origins = set(allowed_origins)
+        self._idem: dict[str, tuple[float, str, int, Any]] = {}  # see handle(): replayed answers for Idempotency-Key
+        self._idem_lock = threading.Lock()
 
     # ---- security ------------------------------------------------------------------------------------
     def check_headers(self, headers: dict[str, str], needs_auth: bool = True) -> str:
@@ -403,7 +405,37 @@ class ApiService:
         raise ApiError(401, "Missing or wrong API token")
 
     # ---- routing -------------------------------------------------------------------------------------
+    IDEMPOTENCY_SECONDS = 600
+    IDEMPOTENCY_MAX = 256
+
     def handle(self, method: str, raw_path: str, headers: dict[str, str], body: bytes = b"") -> tuple[int, Any]:
+        """Answer one request. A ``POST /v1/downloads`` that carries an ``Idempotency-Key`` header is run once: a retry
+        with the same key (and the same body) gets the first answer back instead of adding the links again."""
+        key = (headers.get("idempotency-key") or "").strip()
+        if not key or method != "POST" or urlparse(raw_path).path.rstrip("/") != "/v1/downloads":
+            return self._handle(method, raw_path, headers, body)
+        if len(key) > 80:
+            return 400, {"error": "Idempotency-Key may be at most 80 characters"}
+        who = (headers.get("authorization") or "") + "\0" + key  # the token is hashed, never stored
+        slot = hashlib.sha256(who.encode()).hexdigest()
+        digest = hashlib.sha256(body).hexdigest()
+        with self._idem_lock:  # keyed requests run one at a time, so a racing retry cannot add twice
+            now = time.monotonic()
+            for stale in [k for k, v in self._idem.items() if v[0] < now]:
+                del self._idem[stale]
+            hit = self._idem.get(slot)
+            if hit is not None:
+                if hit[1] != digest:
+                    return 422, {"error": "This Idempotency-Key was already used with different content"}
+                return hit[2], dict(hit[3]) if isinstance(hit[3], dict) else hit[3]
+            status, payload = self._handle(method, raw_path, headers, body)
+            if status == 200:
+                while len(self._idem) >= self.IDEMPOTENCY_MAX:
+                    self._idem.pop(next(iter(self._idem)))
+                self._idem[slot] = (now + self.IDEMPOTENCY_SECONDS, digest, status, payload)
+            return status, payload
+
+    def _handle(self, method: str, raw_path: str, headers: dict[str, str], body: bytes = b"") -> tuple[int, Any]:
         try:
             url = urlparse(raw_path)
             path = url.path.rstrip("/") or "/"
@@ -420,18 +452,34 @@ class ApiService:
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
             data = self._json(body) if method in ("POST", "PUT", "DELETE") and body else {}
             if scope == "device":
-                from core.net.pairing import device_allowed
+                from core.net.pairing import device_allowed, read_only_allowed
 
+                supplied = (headers.get("authorization") or "").partition(" ")[2].strip()
+                if (
+                    self.pairing is not None
+                    and self.pairing.is_read_only(supplied)
+                    and not read_only_allowed(method, route)
+                ):
+                    raise ApiError(403, "This device may only look at the status and the queue")
                 if not device_allowed(method, route):
                     raise ApiError(403, "This device may only add links, watch the queue and pause or resume")
                 if route == "/downloads" and method == "POST":
                     data = {"urls": data.get("urls")}  # no folder, headers, mirrors or other options from a phone
+            one_device = route.startswith("/pair/") and method == "DELETE"
+            if one_device or (route == "/pair" and method == "GET"):
+                if scope != "full" or self.pairing is None:
+                    raise ApiError(403, "Pairing is managed with the main API token")
+                if method == "GET":
+                    return 200, {"devices": self.pairing.devices()}
+                if not self.pairing.revoke(route[len("/pair/") :]):
+                    raise ApiError(404, "No paired device has that id")
+                return 200, {"revoked": 1}
             if route == "/pair" and method in ("POST", "DELETE"):
                 if scope != "full" or self.pairing is None:
                     raise ApiError(403, "Pairing is managed with the main API token")
                 if method == "DELETE":
                     return 200, {"revoked": self.pairing.revoke_all()}
-                return 200, {"token": self.pairing.create()}
+                return 200, {"token": self.pairing.create(read_only=bool(data.get("read_only")))}
             if limits is not None:
                 self._charge_work(client, limits, method, route, query, data)
             max_queued = limits.max_queued if limits is not None else 0
@@ -444,6 +492,15 @@ class ApiService:
             if exc.retry_after:
                 payload["retry_after"] = max(1, math.ceil(exc.retry_after))
             return exc.status, payload
+        except ConnectionAbortedError:  # core.net.gui_call.Closing
+            return 503, {"error": "Media Downloader is closing"}
+        except TimeoutError as exc:  # core.net.gui_call.NotStarted / StillRunning (the app was busy)
+            if type(exc).__name__ == "NotStarted":
+                return 503, {
+                    "error": "The app was busy and did not start this. Nothing was changed; try again.",
+                    "retry_after": 2,
+                }
+            return 504, {"error": "The app is still working on this. Check the queue before trying again."}
         except Exception as exc:  # noqa: BLE001 - never let a bug kill the server thread
             LOG.exception("API error")
             return 500, {"error": f"Internal error: {type(exc).__name__}"}
@@ -533,12 +590,20 @@ class ApiService:
                 raise ApiError(400, '"queues" must be an object of {name: {max_concurrent, paused, days, start, end}}')
             mgr.set_queue_settings(data["queues"])
             return {"queues": mgr.queue_summary()}
-        m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry))?", route)
+        m = re.fullmatch(r"/downloads/([\w\-]+)(?:/(pause|resume|cancel|retry|activity|explain))?", route)
         if m:
             item_id, action = m.groups()
             item = mgr.get_item(item_id)
             if item is None:
                 raise ApiError(404, "No such download")
+            if action == "explain":
+                if method != "GET":
+                    raise ApiError(405, "The explanation can only be read")
+                return {"id": item_id, "reasons": mgr.explain(item_id)}
+            if action == "activity":
+                if method != "GET":
+                    raise ApiError(405, "The activity list can only be read")
+                return {"id": item_id, "events": mgr.activity_for(item_id)}
             if action is None and method == "GET":
                 return public_item(item_id, item)
             if action is None and method == "DELETE":
@@ -1783,6 +1848,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Expected SHA-256 of a single file link; the download fails if it does not match",
     )
+    p.add_argument(
+        "--doctor", action="store_true", help="Check the setup (tools, folders, database, settings) and exit"
+    )
+    p.add_argument("--json", action="store_true", help="With --doctor: print the result as JSON")
     p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
     p.add_argument(
         "--db-rebuild",
@@ -1904,9 +1973,68 @@ def run_torrents_cli(sources: list, folder: str, args, hub=None) -> int:
     return code
 
 
+def doctor_report(folder: str = "") -> list[dict]:
+    """Checks of the setup, each ``{"name", "ok", "detail", "required"}``. Never raises."""
+    import shutil
+
+    checks: list[dict] = []
+
+    def add(name: str, ok: bool, detail: str, required: bool = True) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail, "required": required})
+
+    add("Python", sys.version_info >= (3, 12), sys.version.split()[0])
+    try:
+        import yt_dlp
+
+        add("yt-dlp", True, getattr(yt_dlp.version, "__version__", "installed"))
+    except Exception as e:  # noqa: BLE001
+        add("yt-dlp", False, f"not importable: {e}")
+    try:
+        from core.utils import find_ffmpeg
+
+        path = find_ffmpeg()
+    except Exception:  # noqa: BLE001
+        path = shutil.which("ffmpeg")
+    add("ffmpeg", bool(path), path or "not found (merging and converting need it)")
+    add("aria2c", bool(shutil.which("aria2c")), shutil.which("aria2c") or "not found (optional)", required=False)
+    try:
+        from core.base import check_database, load_settings
+
+        report = check_database()
+        add("Database", report["ok"], report["detail"])
+        add("Settings", isinstance(load_settings(), dict), "readable")
+    except Exception as e:  # noqa: BLE001
+        add("Database and settings", False, str(e))
+    target = Path(folder).expanduser() if folder else Path.home() / "Downloads"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        probe = target / ".mdu_doctor_probe"
+        probe.write_text("x")
+        probe.unlink()
+        free = shutil.disk_usage(target).free / 1e9
+        add("Download folder", True, f"{target} is writable, {free:.1f} GB free")
+    except OSError as e:
+        add("Download folder", False, f"{target}: {e}")
+    return checks
+
+
+def run_doctor(args) -> int:
+    checks = doctor_report(args.folder or "")
+    failed = [c for c in checks if not c["ok"] and c["required"]]
+    if args.json:
+        print(json.dumps({"ok": not failed, "checks": checks}, indent=2))
+    else:
+        for c in checks:
+            mark = "ok  " if c["ok"] else ("FAIL" if c["required"] else "warn")
+            print(f"[{mark}] {c['name']}: {c['detail']}")
+    return 1 if failed else 0
+
+
 def cli_main(argv: list) -> int:
     """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
     args = build_parser().parse_args(argv)
+    if args.doctor:
+        return run_doctor(args)
     if args.db_check or args.db_rebuild:
         from core.base import check_database, rebuild_database
 

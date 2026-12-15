@@ -106,4 +106,8 @@ class RetryControl:
             delay = float(policy.get("retry_delay_seconds", RETRY_BACKOFF_BASE_SECONDS))
         except (TypeError, ValueError):
             delay = RETRY_BACKOFF_BASE_SECONDS
-        return min(max(1.0, delay), 3600.0)
+        delay = max(1.0, delay)
+        if policy.get("retry_exponential"):
+            # Doubles each attempt (5, 10, 20, 40 ...). The exponent is capped so a huge attempt number cannot overflow.
+            delay *= 2 ** min(max(0, attempt - 1), 20)
+        return min(delay, 3600.0)

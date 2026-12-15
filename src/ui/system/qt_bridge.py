@@ -1,7 +1,6 @@
 """Qt adapter, API bridge, job builder and the screenshot tool (split out of tools)."""
 
 import os
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from core.base import API_TOKEN_PATH, Scheduler, __version__
 from core.downloads import services as core_workers
 from core.downloads.queue_manager import QueueManager
 from core.net import api_limits
+from core.net.gui_call import DeadlineInvoker
 from core.system.integration import ApiBackend, ApiServer, ApiService, load_or_create_token
 
 
@@ -127,29 +127,24 @@ def run_in_background(fn, *args, on_done=None, on_error=None, pool=None, **kwarg
 
 
 class GuiInvoker(QObject):
-    """Runs a callable on the GUI thread and hands back its result (blocking the calling worker)."""
+    """Runs a callable on the GUI thread for an API worker, with a deadline (see core.net.gui_call)."""
 
-    _run = Signal(object)
+    _post = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._run.connect(self._exec, Qt.BlockingQueuedConnection)
+        self._post.connect(self._exec, Qt.QueuedConnection)
+        self._invoker = DeadlineInvoker(self._post.emit)
 
     @Slot(object)
-    def _exec(self, box: dict) -> None:
-        try:
-            box["result"] = box["fn"]()
-        except BaseException as exc:  # noqa: BLE001 - re-raised on the calling thread
-            box["error"] = exc
+    def _exec(self, task) -> None:
+        task()
 
     def __call__(self, fn: Callable[[], Any]) -> Any:
-        if threading.current_thread() is threading.main_thread():
-            return fn()
-        box = {"fn": fn}
-        self._run.emit(box)
-        if "error" in box:
-            raise box["error"]
-        return box.get("result")
+        return self._invoker(fn)
+
+    def close(self) -> None:
+        self._invoker.close()
 
 
 class WindowBackend(ApiBackend):
@@ -316,6 +311,11 @@ class ApiController:
         if self.server:
             self.server.stop(drain=2.0)
             self.server = None
+
+    def shutdown(self) -> None:
+        """App exit: first release every request waiting for the GUI thread (it is going away), then stop."""
+        self.invoker.close()
+        self.stop()
 
     @property
     def url(self) -> str:

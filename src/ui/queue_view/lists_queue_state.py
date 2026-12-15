@@ -107,6 +107,8 @@ class QueueStateMixin:
                     "download_settings": copy.deepcopy(item.get("download_settings") or {}),
                     "retry_policy": copy.deepcopy(item.get("retry_policy") or {}),
                     "private": bool(item.get("private", False)),
+                    "estimated_size_bytes": item.get("estimated_size_bytes"),
+                    "queue": item.get("queue"),
                 }
             )
         if kept_active:
@@ -173,6 +175,8 @@ class QueueStateMixin:
                 video_id=rec.get("video_id"),
                 download_settings=rec.get("download_settings"),
                 retry_policy=rec.get("retry_policy"),
+                estimated_size_bytes=rec.get("estimated_size_bytes"),
+                queue=rec.get("queue"),
             )
             restored += 1
         self.manager.log.emit(f"Undo: restored {restored} item(s) to the end of the queue.")
@@ -503,7 +507,14 @@ class QueueStateMixin:
             menu.addSeparator()
             menu.addAction(tr("Remove", "QueueWidget"), lambda: self.manager.remove_item(item_id))
 
+        menu.addSeparator()
+        menu.addAction(tr("Activity and status...", "QueueWidget"), lambda: self._show_activity(item_id))
         menu.exec(global_pos)
+
+    def _show_activity(self, item_id: str) -> None:
+        from ui.dialogs.activity_dialog import ActivityDialog
+
+        ActivityDialog(self.manager.explain(item_id), self.manager.activity_for(item_id), self).exec()
 
     def _show_group_menu(self, group_id: str, global_pos: QPoint) -> None:
         group = self.manager.get_group(group_id)

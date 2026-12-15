@@ -95,3 +95,30 @@ def speed_summary(history) -> dict:
     if not values:
         return {"now": 0.0, "peak": 0.0, "average": 0.0, "seconds": 0}
     return {"now": values[-1], "peak": max(values), "average": sum(values) / len(values), "seconds": len(values)}
+
+
+class TotalSpeed:
+    """The combined speed of every running download over the last two minutes, one sample a second."""
+
+    def __init__(self) -> None:
+        self.history: list[float] = []
+        self._last = -1e9
+
+    def sample(self, items, now: float) -> bool:
+        """Add the current total (bytes/s of the items that are downloading). True when a sample was added."""
+        if 0 <= now - self._last < SPEED_SAMPLE_SECONDS:
+            return False
+        total = 0.0
+        for item in items:
+            if item.get("status") == "Downloading":
+                value = _number(item.get("speed"))
+                if value is not None and value > 0:
+                    total += value
+        self.history.append(total)
+        if len(self.history) > SPEED_HISTORY_MAX:
+            del self.history[: len(self.history) - SPEED_HISTORY_MAX]
+        self._last = now
+        return True
+
+    def has_activity(self) -> bool:
+        return any(v > 0 for v in self.history)

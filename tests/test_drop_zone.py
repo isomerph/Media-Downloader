@@ -207,5 +207,21 @@ class SettingsValidationTests(unittest.TestCase):
         self.assertIs(validate_settings({"drop_zone_visible": True})["drop_zone_visible"], True)
 
 
+class SpellingDedupeTests(unittest.TestCase):
+    def test_same_address_in_different_spellings_is_one_item(self):
+        from core.downloads.dropped import items_from_dropped
+
+        out = items_from_dropped(
+            [
+                "HTTPS://Example.com/a",
+                "https://example.com/a",
+                "https://example.com:443/a#frag",
+                "https://example.com:8443/a",
+            ],
+            [],
+        )
+        self.assertEqual(len(out), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

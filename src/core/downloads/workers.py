@@ -18,6 +18,7 @@ from core.base import (
     Scheduler,
 )
 from core.net.logins import login_for
+from core.net.ydl_guard import guard_ydl
 from core.utils import (
     HOST_LIMITER,
     CancelledError,
@@ -139,6 +140,7 @@ if _ARIA2_ADAPTER_AVAILABLE:
             callback_errors = []
             callback_lock = threading.Lock()
             last_progress = None
+            last_status: dict | None = None
 
             def consume(line: bytes) -> None:
                 nonlocal last_progress
@@ -146,7 +148,9 @@ if _ARIA2_ADAPTER_AVAILABLE:
                 progress = parse_aria2c_progress(text)
                 if progress is None or callback_errors:
                     return
+                nonlocal last_status
                 status = {"status": "downloading", **progress, "info_dict": info_dict}
+                last_status = status
                 try:
                     with callback_lock:
                         # M10: call the hook BEFORE the dedup short-circuits.
@@ -216,9 +220,27 @@ if _ARIA2_ADAPTER_AVAILABLE:
             )
             stdout_thread.start()
             stderr_thread.start()
-            returncode = process.wait()
+            while True:
+                try:
+                    returncode = process.wait(timeout=1.0)
+                    break
+                except subprocess.TimeoutExpired:
+                    # aria2c can go quiet for a long time; Pause/Cancel must still be noticed.
+                    if last_status is not None and not callback_errors:
+                        try:
+                            with callback_lock:
+                                self._hook_progress(last_status, info_dict)
+                        except BaseException as error:  # noqa: BLE001
+                            callback_errors.append(error)
+                            try:
+                                process.terminate()
+                            except OSError:
+                                pass
             stdout_thread.join()
             stderr_thread.join()
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
 
             if callback_errors:
                 raise callback_errors[0]
@@ -627,8 +649,12 @@ class DownloadWorker:
         if wait > 0:
             self.cancel_event.wait(wait)
 
+    _started_bytes = False
+
     def _progress_hook(self, d: dict) -> None:
         status = d.get("status")
+        if status == "downloading":
+            self._started_bytes = True
 
         # M10: do NOT honour a pending cancel/pause on the terminal
         # `finished` event. `finished` is yt-dlp's confirmation that
@@ -721,6 +747,25 @@ class DownloadWorker:
             return
         self.signals.postprocessor_progress.emit(self.item_id, d)
 
+    def _download_from_cache_or_site(self) -> None:
+        """Download, starting from what the link check just learned when that is still good. Any trouble before
+        the first byte falls back to the usual route, which looks the link up again."""
+        from core.net import info_cache
+
+        info = info_cache.take(self.url, self.options)
+        if info is not None:
+            self._started_bytes = False
+            try:
+                self._ydl.process_ie_result(info, download=True)
+                return
+            except (PauseException, CancelledError):
+                raise
+            except Exception:  # noqa: BLE001 - an expired address or a changed page: ask the site again
+                if self._started_bytes or self.cancel_event.is_set():
+                    raise
+                self._ydl = guard_ydl(yt_dlp.YoutubeDL(self._ydl.params), self.url)
+        self._ydl.download([self.url])
+
     def run(self) -> None:
         start_time = time.time()
         options = dict(self.options)
@@ -748,8 +793,8 @@ class DownloadWorker:
                 saved = login_for(self.url)
                 if saved and not options.get("username"):
                     options["username"], options["password"] = saved  # for sites whose extractor logs in
-                self._ydl = yt_dlp.YoutubeDL(options)
-                self._ydl.download([self.url])
+                self._ydl = guard_ydl(yt_dlp.YoutubeDL(options), self.url)
+                self._download_from_cache_or_site()
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
                 if _is_throttle_error(str(error)):
                     HOST_LIMITER.penalize(host)

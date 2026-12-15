@@ -266,6 +266,14 @@ class QueueBuildMixin:
         self.overall_progress_bar.setTextVisible(False)
         progress_row.addWidget(self.overall_progress_bar)
         layout.addLayout(progress_row)
+        # The combined speed of everything that is downloading; shown while something moved in the last two minutes.
+        self.total_graph = SpeedGraph(name=tr("Overall speed graph", "QueueWidget"), compact=True)
+        self.total_graph.setVisible(False)
+        layout.addWidget(self.total_graph)
+        self._total_timer = QTimer(self)
+        self._total_timer.setInterval(1000)
+        self._total_timer.timeout.connect(self._tick_total_speed)
+        self._total_timer.start()
 
         # -- Content stack: empty / cards / tree ---------------------------
         self.content_stack = QStackedWidget()

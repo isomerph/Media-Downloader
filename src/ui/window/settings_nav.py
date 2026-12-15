@@ -78,6 +78,7 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
         "max_retries",
         "retry_delay_seconds",
         "retry_delay_schedule",
+        "retry_exponential",
         "retry_network",
         "retry_http",
         "retry_timeout",

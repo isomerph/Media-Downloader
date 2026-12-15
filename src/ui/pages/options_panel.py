@@ -102,6 +102,23 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         super().__init__(tr("Format", "OptionsPanel"), parent)
         self._collapsed_frame: QWidget | None = None
         self._build()
+        from ui.toolkit.accessibility import name_controls_from_labels
+
+        name_controls_from_labels(self)
+        # Controls whose label is not in the cell beside them (a checkbox row, a compound row) are named here.
+        for control, name in (
+            (self.quality_preset_combo, tr("Quality preset", "OptionsPanel")),
+            (self.filename_format_combo, tr("File name format", "OptionsPanel")),
+            (self.cookie_profile_combo, tr("Cookie profile", "OptionsPanel")),
+            (self.proxy_edit, tr("Proxy", "OptionsPanel")),
+            (self.min_request_interval_spin, tr("Minimum seconds between requests", "OptionsPanel")),
+            (self.aria2c_connections_spin, tr("aria2c connections per file", "OptionsPanel")),
+            (self.sponsorblock_combo, tr("SponsorBlock categories", "OptionsPanel")),
+            (self.clip_start_edit, tr("Clip start time", "OptionsPanel")),
+            (self.clip_end_edit, tr("Clip end time", "OptionsPanel")),
+        ):
+            if not control.accessibleName().strip():
+                control.setAccessibleName(name)
         self._apply_help_tooltips()
         self._on_filename_format_changed()
 
@@ -892,7 +909,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.retry_stalled_check, row, 0, 1, 4)
         row += 1
 
-        grid.addWidget(QLabel(tr("Fixed retry delay:", "OptionsPanel")), row, 0)
+        grid.addWidget(QLabel(tr("Retry delay:", "OptionsPanel")), row, 0)
         self.retry_delay_spin = QSpinBox()
         self.retry_delay_spin.setRange(1, 3600)
         self.retry_delay_spin.setValue(5)
@@ -908,6 +925,16 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             )
         )
         grid.addWidget(self.retry_schedule_edit, row, 3)
+        row += 1
+        self.retry_exponential_check = QCheckBox(tr("Double the delay after each failed attempt", "OptionsPanel"))
+        self.retry_exponential_check.setToolTip(
+            tr(
+                "Waits the fixed delay, then twice as long, then four times as long, and so on (up to one hour). "
+                "A delay schedule, when filled in, takes priority.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.retry_exponential_check, row, 0, 1, 4)
         row += 1
         self.resume_partial_check = QCheckBox(tr("Resume partial downloads when retrying", "OptionsPanel"))
         self.resume_partial_check.setChecked(True)
@@ -963,6 +990,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             self.retry_stalled_check,
             self.retry_delay_spin,
             self.retry_schedule_edit,
+            self.retry_exponential_check,
             self.resume_partial_check,
         )
         for control in retry_controls:

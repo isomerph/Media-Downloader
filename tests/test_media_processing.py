@@ -448,7 +448,7 @@ class MediaToolFixes(unittest.TestCase):
         d = tempfile.mkdtemp()
         p = os.path.join(d, "r.csv")
         export_verification_report([{"title": '=HYPERLINK("x")', "file_path": "a"}], p)
-        with open(p, encoding="utf-8") as fh:
+        with open(p, encoding="utf-8-sig") as fh:
             row = next(csv.DictReader(fh))
         self.assertTrue(row["title"].startswith("'="))
 

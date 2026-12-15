@@ -16,6 +16,8 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 | `POST /v1/downloads` | `{"urls": [...], "folder": "optional", "queue": "optional name", "sha256": "optional, one file link only", "find_checksum": false, "mirrors": []}` queues links with your saved options; a file download fails if its SHA-256 does not match; `find_checksum: true` looks for `NAME.sha256` or `NAME.sha256sum` beside the link; `mirrors` (up to 8 http(s) links, one url only) are tried in order if the first address fails |
 | `GET /v1/downloads/{id}` | One download; `kind` is `file` for a plain-file download and `media` for a yt-dlp one |
 | `POST /v1/downloads/{id}/pause` · `resume` · `cancel` · `retry` | Act on one download |
+| `GET /v1/downloads/{id}/activity` | The download's timeline. Each event has `time`, `kind` (one of queued, started, paused, resumed, retry, verifying, finished, failed, canceled, note), `text` (web addresses, auth headers and user-folder names removed, 300 characters at most) and, for a failure, a stable `category` such as `network`. Kept in memory only: the latest 500 downloads, 60 events each, dropped when the download is removed and lost when the app closes. Private downloads keep the steps but no text and no category |
+| `GET /v1/downloads/{id}/explain` | Why the download is waiting, slow or stuck, as `reasons: [{code, text}]` from its real state (paused queue, low disk, concurrency or per-site limit, no data for a while, speed limit, verifying). No addresses or titles in the text. View-only and device tokens may read both this and `activity` |
 | `DELETE /v1/downloads/{id}` | Remove from the queue |
 | `POST /v1/queue/pause` · `resume` · `cancel` · `retry-failed` | Act on the whole queue |
 | `GET /v1/queues` | Named queues: settings, waiting and running counts, whether each may start now |
@@ -40,6 +42,11 @@ Each client is counted on its own: the main token, and every paired phone separa
 authentication use no allowance.
 
 ### Links that point inside your network
+
+**Managing devices.** `GET /v1/pair` lists the paired devices (`id`, `read_only`, `expires`; never the token) and `DELETE /v1/pair/<id>` ends one. Both need the main token.
+
+**Read-only devices.** With the main token, `POST /v1/pair` with `{"read_only": true}` returns a token that can only call
+`GET /v1/status` and `GET /v1/downloads`; everything else answers 403. Revoking all pairings ends these tokens too.
 
 A paired phone, or the browser extension (it sends `X-MDU-Client: extension`), cannot add a link whose host is this
 computer or a private, link-local or otherwise internal address: the request gets `403` and nothing is queued. This
@@ -81,3 +88,21 @@ python src/core/system/integration.py serve --port 8765
 ```
 
 Starts the same API with no Qt and no display (token file and routes unchanged). `python src/core/system/integration.py cli --url <link> --folder <dir>` runs the batch CLI the same way.
+
+## When the app is busy or closing
+
+Every request that touches the queue is handed to the app's main thread. The wait is bounded:
+
+| Answer | Meaning | What to do |
+|---|---|---|
+| `503` with `retry_after` and "Nothing was changed" | The main thread did not start the request within 15 seconds (for example a dialog is open). The request was abandoned, not queued for later. | Safe to retry, including `POST /v1/downloads`. |
+| `504` "still working" | The request started but had not finished 15 seconds after the first deadline. It cannot be interrupted and may still complete. | Look at `GET /v1/downloads` before retrying, so nothing is added twice. |
+| `503` "closing" | The app is shutting down; waiting requests are answered at once. | Start the app again, then retry. |
+
+Pause, resume and cancel are idempotent, so retrying them is always safe.
+
+## Retrying safely: `Idempotency-Key`
+
+Send an `Idempotency-Key` header (any text up to 80 characters) with `POST /v1/downloads`. The first successful answer is kept for 10 minutes. A retry with the same key and the same body gets that answer back and adds nothing; the same key with different content is refused with `422`. Failures are not kept, so a retry after an error runs normally. Use it whenever you might retry after a timeout or a `504`.
+
+If the client hangs up before the answer is written, the work is still done (the request was already accepted); read `GET /v1/downloads` to see it.

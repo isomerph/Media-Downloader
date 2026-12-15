@@ -1246,6 +1246,10 @@ _WINDOWS_RESERVED_NAMES = frozenset(
         "NUL",
         *(f"COM{i}" for i in range(1, 10)),
         *(f"LPT{i}" for i in range(1, 10)),
+        # Windows also reserves the superscript forms (COM¹, COM², COM³, LPT¹, LPT², LPT³).
+        *(f"{base}{digit}" for base in ("COM", "LPT") for digit in "¹²³"),
+        "CONIN$",
+        "CONOUT$",
     }
 )
 
@@ -1369,7 +1373,7 @@ def check_ffmpeg() -> tuple:
         # Typical: "ffmpeg version 6.1.1 Copyright (c) 2000-2023 ..."
         import re as _re
 
-        match = _re.search(r"ffmpeg version (\d+)\.", first_line)
+        match = _re.search(r"ffmpeg version n?(\d+)\.", first_line)
         location = "Bundled" if bundled else "System install"
         if match:
             major = int(match.group(1))

@@ -93,18 +93,9 @@ class OptionsValues:
     def current_outtmpl(self) -> str:
         choice = self.filename_format()
         if choice == "Custom":
-            custom = self.custom_filename_template().strip()
-            if not custom:
-                return FILENAME_TEMPLATES["Title"]
-            custom = custom.replace("..", "").replace("/", "_").replace("\\", "_")
-            # L5: a template like "%(title)s" produces a file with no
-            # extension. Players, "Open File", and SAFE_TO_OPEN_EXTENSIONS
-            # all rely on the extension — the last one then refuses to
-            # open such a file and only reveals it. Append the yt-dlp
-            # extension placeholder if the user didn't include one.
-            if "%(ext)s" not in custom:
-                custom = custom + ".%(ext)s"
-            return custom
+            from core.downloads.template_check import safe_custom_template
+
+            return safe_custom_template(self.custom_filename_template(), FILENAME_TEMPLATES["Title"])
         return FILENAME_TEMPLATES.get(choice, FILENAME_TEMPLATES["Title"])
 
     def folder_structure(self) -> str:
@@ -140,6 +131,10 @@ class OptionsValues:
             profile = next((p for p in load_cookie_profiles() if p.get("id") == profile_id), None)
             if profile:
                 return cookie_options_from_profile(profile)
+            import logging
+
+            logging.getLogger(__name__).warning("The selected cookie profile no longer exists; sending no cookies.")
+            return {}
         source = self.cookie_source_combo.currentText()
         if source == "None":
             return {}
@@ -217,6 +212,7 @@ class OptionsValues:
             "retry_stalled": self.retry_stalled_check.isChecked(),
             "retry_delay_seconds": self.retry_delay_spin.value(),
             "retry_delay_schedule": self.retry_schedule_edit.text().strip(),
+            "retry_exponential": self.retry_exponential_check.isChecked(),
             "resume_partial_downloads": self.resume_partial_check.isChecked(),
         }
 

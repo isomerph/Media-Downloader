@@ -24,6 +24,7 @@ _URL_IN_TEXT_RE = re.compile(r"(?:https?://|ftps?://|www\.)[^\s<>\"{}]+", re.IGN
 
 
 import core.utils as _utils  # read at call time: core.utils imports this module
+from core.system import release_signature as _rs
 
 # Prerelease rank per PEP 440-ish ordering, extended to cover the tags
 # release managers actually use: alpha < beta < rc < final. A final
@@ -231,39 +232,33 @@ def check_app_update(current_version: str, channel: str, repo: str | None = None
         asset_name = str(chosen_asset.get("name", ""))
 
         expected_sha256 = None
+        signature = "unsigned"
         if asset_url and _is_trusted_release_host(asset_url):
-            checksum_name = f"{asset_name}.sha256"
-            checksum_url = next(
-                (
-                    a.get("browser_download_url")
-                    for a in assets
-                    if isinstance(a, dict) and a.get("name") == checksum_name
-                ),
-                None,
-            )
-            if checksum_url and _is_trusted_release_host(checksum_url):
-                try:
-                    expected_sha256 = _fetch_checksum(
-                        checksum_url,
-                        asset_name,
-                        proxy=proxy,
-                    )
-                except Exception as error:  # noqa: BLE001
-                    return {
-                        "status": "error",
-                        "error": (
-                            f"Couldn't fetch the release's checksum sidecar: {_utils.clean_error_text(str(error))}"
-                        ),
-                    }
+            try:
+                expected_sha256, signature = _release_checksum(
+                    assets, asset_name, tag, repo or APP_UPDATE_REPO, version=_version, proxy=proxy
+                )
+            except _rs.SignatureError as error:
+                return {
+                    "status": "error",
+                    "error": (
+                        f"The {tag} release's signature could not be verified ({error}), so it was not installed."
+                    ),
+                }
+            except Exception as error:  # noqa: BLE001
+                return {
+                    "status": "error",
+                    "error": f"Couldn't fetch the release's checksums: {_utils.clean_error_text(str(error))}",
+                }
 
         if asset_url and expected_sha256 is None:
             return {
                 "status": "error",
                 "error": (
-                    f"The latest {channel} release doesn't publish a "
-                    "checksum sidecar (<asset>.sha256), so the download "
+                    f"The latest {channel} release doesn't publish checksums "
+                    "(SHA256SUMS), so the download "
                     "cannot be verified and was not installed. Wait for "
-                    "a release that includes one."
+                    "a release that includes them."
                 ),
             }
 
@@ -276,6 +271,7 @@ def check_app_update(current_version: str, channel: str, repo: str | None = None
                 "html_url": rel.get("html_url", ""),
                 "asset_url": asset_url,
                 "expected_sha256": expected_sha256,
+                "signature": signature,
                 "prerelease": bool(rel.get("prerelease")),
             },
         }
@@ -373,6 +369,49 @@ def _is_trusted_release_host(url: str) -> bool:
         return False
     host = (parsed.hostname or "").lower()
     return any(host == h or host.endswith("." + h) for h in _TRUSTED_UPDATE_HOSTS)
+
+
+def _fetch_small(url: str, proxy: str = "") -> bytes:
+    """A small release file (checksums, signature). Raises on any failure; refuses anything over 1 MB."""
+    req = urllib.request.Request(url, headers={"User-Agent": "media-downloader-ultra-update-check"})
+    with _utils.build_proxy_opener(proxy).open(req, timeout=10) as resp:
+        data = resp.read(_rs.MAX_BYTES + 1)
+    if len(data) > _rs.MAX_BYTES:
+        raise ValueError("file is larger than expected")
+    return data
+
+
+def _asset_url(assets: list, name: str) -> str | None:
+    url = next((a.get("browser_download_url") for a in assets if isinstance(a, dict) and a.get("name") == name), None)
+    return url if url and _is_trusted_release_host(url) else None
+
+
+def _release_checksum(
+    assets: list, asset_name: str, tag: str, repo: str, version: tuple, proxy: str = ""
+) -> tuple[str | None, str]:
+    """``(sha256 for asset_name, "verified" | "unsigned")``. The hash is None when the release publishes none.
+
+    Releases from FIRST_SIGNED_RELEASE on must carry SHA256SUMS plus its Sigstore signature; the signature is checked
+    before the hash is believed. Older releases fall back to SHA256SUMS or an ``<asset>.sha256`` file, unsigned.
+    Raises SignatureError when a signature is required and missing, or present and wrong."""
+    sums_url = _asset_url(assets, _rs.SUMS_NAME)
+    bundle_url = _asset_url(assets, _rs.BUNDLE_NAME)
+    must_sign = _rs.requires_signature(version)
+    if sums_url:
+        sums = _fetch_small(sums_url, proxy)
+        digest = _rs.parse_sha256sums(sums.decode("utf-8", errors="replace")).get(asset_name)
+        if bundle_url and must_sign:
+            _rs.verify_sums_signature(sums, _fetch_small(bundle_url, proxy), repo, tag)
+            return digest, "verified"
+        if must_sign:
+            raise _rs.SignatureError("this release has no signature file")
+        return digest, "unsigned"
+    if must_sign:
+        raise _rs.SignatureError("this release has no signed checksum file")
+    sidecar = _asset_url(assets, f"{asset_name}.sha256")
+    if sidecar:
+        return _fetch_checksum(sidecar, asset_name, proxy=proxy), "unsigned"
+    return None, "unsigned"
 
 
 def _fetch_checksum(checksum_url: str, asset_name: str, proxy: str = "") -> str | None:
@@ -712,13 +751,20 @@ _MAX_UPDATE_UNPACKED_BYTES = 3 * 1024 * 1024 * 1024
 _MAX_UPDATE_MEMBERS = 50_000
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write beside the target and swap it in, so a crash leaves the old file or the new one, never half."""
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _save_pending_update(app_dir_path: Path, pending_renames: list) -> None:
     """pending_renames: list of (dest_path_str, staged_path_str) pairs
     still waiting to be swapped in - see apply_pending_app_update()."""
     import json
 
     path = app_dir_path / _PENDING_UPDATE_FILENAME
-    path.write_text(json.dumps(pending_renames), encoding="utf-8")
+    _write_text_atomic(path, json.dumps(pending_renames))
     # R-Update: owner-only. The file lists full paths under the
     # install directory; not credentials, but on a shared system
     # another user shouldn't be able to read the update history,
@@ -790,7 +836,7 @@ def apply_pending_app_update(app_dir: str) -> None:
             still_pending.append((dest_str, staged_str))
 
     if still_pending:
-        marker.write_text(json.dumps(still_pending), encoding="utf-8")
+        _write_text_atomic(marker, json.dumps(still_pending))
     else:
         marker.unlink(missing_ok=True)
 

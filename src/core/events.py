@@ -78,12 +78,13 @@ class PeriodicTimer:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread is not None:
+        thread = self._thread  # another thread may be stopping the timer too: work on one reference
+        if thread is not None:
             # BUG-28: stop() is called from the timer's own callback under the
             # synchronous scheduler; a thread cannot join itself.
-            if self._thread is not threading.current_thread():
-                self._thread.join(timeout=1.0)
-            if not self._thread.is_alive():
+            if thread is not threading.current_thread():
+                thread.join(timeout=1.0)
+            if not thread.is_alive() and self._thread is thread:
                 self._thread = None
 
     def is_active(self) -> bool:

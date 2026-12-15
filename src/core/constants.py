@@ -352,7 +352,7 @@ COOKIE_PROFILE_BROWSER_MAP = {
 APP_NAME = "Media Downloader Ultra"
 
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 
 SETTINGS_SCHEMA_VERSION = 1
@@ -754,7 +754,8 @@ BUILTIN_DOWNLOAD_PROFILES = {
 QUALITY_PRESET_MAP = {
     "Best quality": "bestvideo+bestaudio/best",
     "Best compatibility": "bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/best[ext=mp4]",
-    "Smallest file": "bestvideo[height<=720]+bestaudio/best[height<=720]",
+    # Small on purpose: at most 480p video with low-bitrate audio; falls back to the smallest stream if nothing fits.
+    "Smallest file": "bestvideo[height<=480]+bestaudio[abr<=?96]/best[height<=480]/worst",
     "1080p H.264": "bestvideo[height<=1080][vcodec^=avc1]+bestaudio/best[height<=1080]",
     # Renamed from "4K HDR" - the selector below only caps *height* at
     # 2160, it doesn't require an HDR dynamic range. The preset did
@@ -878,6 +879,7 @@ RETRY_POLICY_KEYS = frozenset(
         "retry_stalled",
         "retry_delay_seconds",
         "retry_delay_schedule",
+        "retry_exponential",
         "resume_partial_downloads",
     }
 )

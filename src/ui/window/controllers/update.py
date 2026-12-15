@@ -690,7 +690,7 @@ class UpdateController:
             if release.get("html_url"):
                 self._w._open_url_in_browser(release["html_url"])  # only http(s) addresses reach the system
         elif install_btn is not None and clicked is install_btn:
-            self._run_app_update(release["asset_url"], release.get("expected_sha256"))
+            self._run_app_update(release["asset_url"], release.get("expected_sha256"), release.get("signature", ""))
 
     def _restore_previous_version(self) -> None:
         from core.utils import get_app_install_dir, list_app_backups, restore_app_backup
@@ -722,10 +722,16 @@ class UpdateController:
             self._w, tr("Previous version", "MainWindow"), message
         )
 
-    def _run_app_update(self, asset_url: str, expected_sha256: str | None = None) -> None:
+    def _run_app_update(self, asset_url: str, expected_sha256: str | None = None, signature: str = "") -> None:
         from core.utils import download_and_apply_app_update, get_app_install_dir
 
-        if expected_sha256:
+        if expected_sha256 and signature == "verified":
+            verification_note = tr(
+                "The release's checksums carry a valid signature from this project's release workflow, and the "
+                "download will be checked against them before anything is installed.",
+                "MainWindow",
+            )
+        elif expected_sha256:
             verification_note = tr(
                 "Its checksum will be verified against the one the release published before anything is installed.",
                 "MainWindow",

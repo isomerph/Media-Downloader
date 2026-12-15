@@ -23,6 +23,11 @@ from core.utils import (
 # ---------------------------------------------------------------------------
 
 
+def output_template_in(folder: Path, outtmpl: str) -> str:
+    """The folder joined to a yt-dlp template. A ``%`` in the folder name is literal text, not a field."""
+    return str(folder / outtmpl).replace(str(folder), str(folder).replace("%", "%%"), 1)
+
+
 def build_base_options(
     options_panel,
     retry_policy: dict,
@@ -45,7 +50,7 @@ def build_base_options(
     """
     opts = {
         **resolve_optional_ydl_extras(),
-        "outtmpl": str(folder / outtmpl),
+        "outtmpl": output_template_in(folder, outtmpl),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -510,10 +515,9 @@ def build_media_options(
         # PP do its own thing is what makes --write-thumbnail
         # --embed-thumbnail work from the CLI.
         options["writethumbnail"] = True
+        # Keep the standalone picture when the user also asked for it (yt-dlp deletes it after embedding otherwise).
         options.setdefault("postprocessors", []).append(
-            {
-                "key": "EmbedThumbnail",
-            }
+            {"key": "EmbedThumbnail", "already_have_thumbnail": bool(panel.download_thumb())}
         )
 
     if panel.clip_enabled():

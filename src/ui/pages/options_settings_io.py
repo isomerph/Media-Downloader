@@ -109,6 +109,7 @@ class OptionsSettingsIO:
         self.min_request_interval_spin.setValue(num("min_request_interval_ms", 0))
         self.max_request_interval_spin.setValue(num("max_request_interval_ms", 0))
         self.retry_schedule_edit.setText(s.get("retry_delay_schedule", ""))
+        self.retry_exponential_check.setChecked(bool(s.get("retry_exponential", False)))
         self.resume_partial_check.setChecked(s.get("resume_partial_downloads", True))
         # setChecked no-ops if aria2c isn't available since the checkbox
         # itself is disabled in __init__, so a saved "on" from a machine

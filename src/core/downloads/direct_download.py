@@ -256,6 +256,9 @@ class DirectDownloader:
         # one for the same file, e.g. when a signed link expires.
         self.refresh_url = refresh_url
         self._refreshes = 0
+        self._digest_auth: tuple | None = None  # (challenge, (user, password)) once a server asked for Digest
+        self._digest_nc = 0
+        self._digest_tried = False
         self._refresh_lock = threading.Lock()
 
     # ---- probing -------------------------------------------------------------------------------------------
@@ -265,12 +268,70 @@ class DirectDownloader:
         if now.netloc.lower() != self._origin or (self._origin_scheme == "https" and now.scheme.lower() != "https"):
             # after a redirect to another server, or from https down to http: no cookies, no login
             headers = {k: v for k, v in headers.items() if k.lower() not in ("cookie", "authorization")}
+        if (
+            self._digest_auth is not None
+            and now.netloc.lower() == self._origin
+            and not any(k.lower() == "authorization" for k in headers)
+        ):
+            header = self._digest_header(method)
+            if header:
+                headers["Authorization"] = header
         req = urllib.request.Request(self.url, headers=headers, method=method)
-        return self._opener.open(req, timeout=self.timeout)
+        try:
+            return self._opener.open(req, timeout=self.timeout)
+        except urllib.error.HTTPError as exc:
+            retry = self._answer_digest(exc, headers, method)
+            if retry is None:
+                raise
+            exc.close()
+            return self._opener.open(retry, timeout=self.timeout)
+
+    def _digest_header(self, method: str) -> str | None:
+        from core.net import logins
+
+        challenge, login = self._digest_auth or (None, None)
+        if not challenge or not login:
+            return None
+        with self._lock:
+            self._digest_nc += 1
+            count = self._digest_nc
+        return logins.digest_authorization(challenge, method, self.url, login[0], login[1], nc=count)
+
+    def _answer_digest(self, exc, headers: dict, method: str):
+        """A request that answers a 401 ``Digest`` challenge with the saved login of this host, or None."""
+        if exc.code != 401 or any(k.lower() == "authorization" for k in headers) or self._digest_tried:
+            return None
+        if urlparse(self.url).netloc.lower() != self._origin:
+            return None
+        from core.net import logins
+
+        challenge = logins.parse_digest_challenge(exc.headers.get("WWW-Authenticate", ""))
+        login = logins.login_for(self.url) if challenge else None
+        if not challenge or not login:
+            return None
+        self._digest_tried = True
+        self._digest_auth = (challenge, login)
+        self._digest_nc = 0
+        header = self._digest_header(method)
+        if not header:
+            return None
+        return urllib.request.Request(self.url, headers={**headers, "Authorization": header}, method=method)
 
     def probe(self) -> Probe:
         """Size, Range support and file name. Tries HEAD, then a 1-byte ranged GET."""
         info: Probe | None = None
+        from core.net import info_cache
+
+        kept = info_cache.take_probe(self.url)
+        if kept and kept.get("size"):
+            return Probe(
+                kept["url"],
+                kept["size"],
+                True,
+                filename_from_headers(kept.get("disposition", ""), kept["url"]),
+                kept.get("etag", ""),
+                kept.get("last_modified", ""),
+            )
         try:
             with self._open(method="HEAD") as r:
                 length = r.headers.get("Content-Length")

@@ -404,4 +404,16 @@ class ExportsController:
         except Exception as e:  # noqa: BLE001
             self._w.log(f"Comprehensive import: site rules failed: {e}")
             failed.append(tr("site rules", "MainWindow"))
+        try:
+            if payload.get("queue_settings"):
+                manager = getattr(self._w, "_core_queue_manager", None)
+                if manager is not None:
+                    manager.set_queue_settings(payload["queue_settings"])
+                else:
+                    from core.base import save_queue_settings
+
+                    save_queue_settings(payload["queue_settings"])
+        except Exception as e:  # noqa: BLE001
+            self._w.log(f"Comprehensive import: queues failed: {e}")
+            failed.append(tr("queues", "MainWindow"))
         return failed

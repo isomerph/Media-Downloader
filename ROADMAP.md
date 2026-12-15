@@ -1,40 +1,35 @@
 # Roadmap
 
+> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-15 for 0.1.3). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+
 The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
 `IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
 Update this file when an item changes status. Tags: **(you)** needs the owner, **(win)** needs a real Windows or macOS
-machine, **(decide)** needs a decision first (see the end).
+machine, **(decide)** needs a decision first (listed in the backlog file under "Needs something I cannot provide").
 
-## Done so far (short)
+## What has been done so far (summary)
 
-- P1: security regression suite (`tests/test_security_suite.py`), durability suite (`tests/test_durability.py`), performance measured (50,000-row history saves in 0.14 s and loads in 0.05 s; a 2,000-item queue saves and loads in about 0.01 s, so no virtualisation needed).
-- Released 0.1.1. CI is green (tests on Windows and Linux, code quality, Docker image smoke test). The intermittent
-  `test_audit_fixes` crash is fixed (a test started a real worker thread). Windows skip gate allows 6.
-- P5 maintainability finished: all window mixins are controllers (methods that call `super()`, `__init__` and static
-  methods stay in the mixins on purpose); `OptionsPanel._build` and `TorrentsPage._build` are section methods and the
-  torrents detail pane is its own module; `QueueItem` and `HistoryEntry` (`core/history/history_entry.py`) type the
-  queue and history dicts in the UI; Windows runs `-W error`; the coverage job fails under 62% (measured 65%, raise
-  the floor as it rises).
-- Docker image smoke-tested in CI; systemd service unit and guide (`docs/SYSTEMD.md`).
-- Threat model written (`docs/THREAT_MODEL.md`). Decisions settled: Python 3.12–3.13, local-network links refused
-  from phones and the extension, Sigstore keyless signing, merge commits for release PRs.
+Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
+[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0, 0.1.1, 0.1.2. Prepared: **0.1.3**.
 
-- Maintainability: `base.py` split (`subscriptions.py`, `site_profiles.py`); `torrents.py` and `options_panel.py` split
-  into page, dialogs, widgets, values and settings I/O; one `unique_path`; typed `QueueItem` for the queue manager;
-  Ruff `I`/`UP`/`S` on; code formatted with `ruff format`.
-- Shortcut editor swaps two shortcuts; the help links follow the running version (tag for a packaged build, `main`
-  from source).
-- API limits: per-client requests, links, expensive operations and queue cap, with 429 and `Retry-After`; the rest of
-  item 14 is still open (see the table).
-- Security passes 1–4: folder and path checks, Basic auth only over https, archive pre-checks and caps, proxy for RSS,
-  `.torrent` and FTP probing, SSRF check on redirects, DPAPI prototypes and token ACL, short-lived pairing tokens,
-  shutdown, thumbnails, `open_db`, and the rest of the review's Phase 2.
-- Structure: `core/` and `ui/` are packages; `kit.py`, `utils.py`, `services.py`, `tools.py`, `panels.py` are facades;
-  `QueueManager` split by composition; controllers started.
-- Engines: BitTorrent (libtorrent, stages 1–3), FTP/FTPS, headless core, `serve` and `cli`, web console, LAN pairing.
-- UX parts U1–U17: queue, torrents, history, settings, download page, tools cards, link-card chips, contrast and
-  accessibility checks, finish toasts, pseudo-locale, error fixes, shortcuts editor, history paging, phone web console,
-  screenshot baselines, help topics. Details in `Changelog.md` and `docs/ACCESSIBILITY.md`.
+- **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
+  console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
+- **Security:** threat model; folder, path, archive and proxy checks; SSRF checks on redirects and, new in 0.1.3, on
+  yt-dlp's own requests; local-network links refused from phones and the extension; secrets redacted from logs and
+  diagnostics; short-lived pairing tokens; security regression suite.
+- **Releases:** SHA-256 checksums signed with Sigstore (keyless); from 0.1.3 the app verifies that signature before
+  installing an update, and releases carry a software bill of materials. Update integrity is tested (tampered, cut-off,
+  half-finished and rolled-back installs).
+- **Reliability:** durability suite, performance measured (history of 50,000 rows saves in 0.14 s; the History page
+  opens in about 100 ms at 50,000 entries), API limits and deadlines (503/504 answers, `Idempotency-Key`, graceful
+  shutdown), per-download activity timeline and "why is it waiting" explanations.
+- **Media:** real-file tests with ffmpeg for video, audio, verification and filters; stricter verification; fixed
+  post-processing order; FFmpeg version check.
+- **UX and accessibility:** queue, torrents, history, settings, download page, tools cards, undo, reset buttons,
+  shortcuts editor, history paging, help topics, contrast checks, screen-reader names on settings fields, exponential
+  retry option, "Recommended" restores what a profile changed.
+- **Maintainability:** `core/` and `ui/` packages, controllers, typed queue and history items, Ruff and mypy clean,
+  coverage floor 62%, Windows runs `-W error`, one test process per file.
 
 ## Status model
 
@@ -46,9 +41,8 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
-| 1 | Release 0.1.2 (serve and Docker fixes, local-link policy, Python 3.12, signed checksums) | planned | you + agent | CI green on `unstable` incl. the new 3.12 job; PR to `main` merged with a merge commit; tag `v0.1.2`; release workflow green (first run of the signing step) | v0.1.1 is released but its `serve` script mode and Docker start-up fail |
-| 4 | Signed update manifests and release provenance | in progress | agent | done: `SHA256SUMS` is signed with Sigstore keyless signing in the release workflow (0.1.2); tested (`tests/test_update_integrity.py`): corrupted, cut-off and tampered packages change nothing, a failure half way restores every file, backups restore, a tampered pending marker is ignored; still to do: the app verifies a signed manifest before installing an update (needs a Sigstore verifier in the app; decide whether to bundle one); SBOM and third-party notices published | decision taken: keyless (no private key to keep); the first signed release will show whether the workflow step works |
-| 5 | Python support matrix | in progress | agent | decision taken: source installs and CI cover 3.12 and 3.13; packaged builds ship 3.13; 3.11 is not supported | done: `requires-python >=3.12`, lockfile re-resolved, Linux CI runs 3.12 and 3.13; still to do: a first green CI run on 3.12, Windows on 3.12 |
+| 4 | Prove the signed-update path | implemented | you + CI | the app verifies the signature (done, `core/system/release_signature.py`, tested with fakes); still to do: the first real signature. Publish 0.1.3, then check for an update from 0.1.2 and confirm the prompt says the checksums carry a valid signature; confirm the SBOM and the frozen build with the sigstore data files in CI; record exact FFmpeg, aria2c and Deno versions and hashes | 0.1.2's signature uses cosign 2's old layout and cannot be read; the workflow now pins cosign 3 |
+| 5 | Python 3.12 on CI | planned | CI | a first green CI run on 3.12 (Linux) and Windows on 3.12 | Python range is 3.12 to 3.13 for source installs; packaged builds ship 3.13 |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
 | 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
 | 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
@@ -71,17 +65,8 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 | 14 | API hardening as one task | implemented | agent | per-token requests per minute, links per minute, queue cap, expensive-operation limit (done); configurable in settings (done); tests for the limiter, the service and over the wire, plus shutdown with an idle client and with a request finishing during the drain (done); separate drain times (window 2 s, headless 10 s) and shutdown with a request waiting on the GUI thread are tested (done); still to do: request timeouts per route (a stalled client is already cut off after 15 s; a timeout cannot cancel work already started, so this needs a decision on what a timed-out request should do) | `tests/test_api_limits.py` (22 tests); not yet verified in CI or on Windows |
 | 15 | LAN TLS: hardening, certificate trust UX, platform checks | in progress | agent + platform test | trust steps documented per system; expiry and renewal tested | HTTPS pairing and certificate renewal exist; `@lan` now also accepts 100.64.0.0/10 (Tailscale, carrier-grade NAT), tested |
 | 18 | Folder and file collision tests for the API | in progress | agent | done: `tests/test_collisions.py` (taken names, hidden names, links including dangling ones, reserved and path-like names, read-only folder, the overwrite rule written in its docstring); a folder path that is an existing file is tested; still to do: Windows junctions and locked files (platform test) | arbitrary absolute folders are allowed on purpose; a link in the target name is now treated as taken |
-| 20 | Settings backup and restore (no tokens, cookies or logins by default) | partly done | agent | export and import settings, profiles, subscriptions, site rules and queue setup | settings, profiles, subscriptions and site rules are in Export/Import Everything; queue setup is not |
 
 ## P2. UX gaps (user-visible polish)
-
-Done: 21 undo for cancel (queued and paused items go through the undo bar); 22 "Reset this group to the defaults" on the
-Downloads, Network, Authentication and Privacy pages; 23 "Try as a file download" for links yt-dlp does not know
-(failed items and link cards; torrent links already have their button); 25 History "Convert or edit video/audio"
-and non-modal processing dialogs (group menus already existed); 27 "?" help beside four more advanced controls
-(connections per file, SponsorBlock, cookie profile, filename format); 28 dates shown on screen follow the locale
-(`format_timestamp_localized`) and the cookie sentence is translatable (RTL layout direction was already handled);
-29 the design-system gallery is in the screenshot set (light and dark).
 
 Still open:
 
@@ -102,13 +87,12 @@ Still open:
 30. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
     capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
 31. **Web console:** history, torrent details, settings; live updates over SSE.
-32. **CLI:** IDM-style switches, `mdu-cli doctor` / `--check`, JSON output.
+32. **CLI:** IDM-style switches, JSON output for downloads (`--doctor --json` exists).
 33. **Per-download cookies and "refresh link"** for expired URLs.
 34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-35. **SHA-1/MD5** for Metalink and Digest logins.
 36. **Per-download report:** why a link or file was blocked or flagged.
 37. **Aggregate queue speed graph.**
-38. **Per-device pairing management** and API rate/queue limits.
+38b. **Per-device pairing management in the window** (the API can list and revoke one device).
 39. **Unified RSS feeds** for video and torrents.
 40. **Background media-processing queue.**
 41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
@@ -119,10 +103,9 @@ Still open:
 46. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
 47. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
     limits, speed, schedule and destination saved together).
-48. **Per-download activity log** (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
+48. **Per-download activity log** (the timeline is kept and served at `/v1/downloads/{id}/activity`; redirects, mirror changes and a window view are still to do) (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
     this and the per-download report above can share one view with the integrity details.
 49. **Queue import and export** between machines, without secrets; portable-mode migration.
-50. **Read-only API mode** (monitor without permission to add, pause or remove).
 51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
     source, type, status and destination; global search across queue and history; duplicate detection by file hash;
     automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.
@@ -139,21 +122,3 @@ Still open:
 
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
-
-## Decisions (settled; the defaults are in use)
-
-| ID | Question | Default |
-|----|----------|---------|
-| D1 | SFTP library | paramiko, optional |
-| D2 | Site grabbing scope | depth only, no script rendering |
-| D3 | Plugin model | in-process first |
-| D4 | Translations | on hold |
-| D5 | Docker | supported |
-| E1 | UX decision 1 | yes |
-| E2 | UX decision 2 | yes |
-| E3 | Package name field | hide it, keep Private |
-| E4 | Screenshot check in CI | informational only |
-| P1 | Python range | source 3.12–3.13, packaged builds 3.13 |
-| P2 | Local-network links from phones and the extension | refused unless a setting allows them; desktop and main token allowed |
-| P3 | Update signing | Sigstore keyless, no private key |
-| P4 | Release PRs | merge commit for `unstable` to `main` (turn on "Allow merge commits"), squash for the rest |

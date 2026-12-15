@@ -103,6 +103,7 @@ class ShellMixin:
         self._bulk_duplicate_choice: str | None = None
         self._checking_count = 0
         self._pending_quality_preset: str | None = None
+        self._pre_profile_state: dict | None = None
 
         self._aria2c_missing_warned = False
 

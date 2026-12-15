@@ -18,12 +18,12 @@ def _colors(widget):
 class SpeedGraph(QWidget):
     """Speed over the last two minutes: a filled line with the peak marked."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, name: str = "", compact: bool = False):
         super().__init__(parent)
         self._history: list = []
-        self.setMinimumHeight(64)
-        self.setMaximumHeight(96)
-        self.setAccessibleName(tr("Speed graph", "QueueWidget"))
+        self.setMinimumHeight(44 if compact else 64)
+        self.setMaximumHeight(64 if compact else 96)
+        self.setAccessibleName(name or tr("Speed graph", "QueueWidget"))
 
     def set_data(self, history) -> None:
         self._history = [float(v) for v in (history or []) if isinstance(v, (int, float)) and v == v and v >= 0]

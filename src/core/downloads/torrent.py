@@ -528,7 +528,13 @@ class TorrentEngine:
             | lt.alert.category_t.dht_notification
         )
         try:
-            self.session = lt.session(self._usable(pack))  # type: ignore[call-overload]
+            self.session: Any
+            params = self._saved_session_params()
+            if params is not None:
+                params.settings = self._usable(pack)
+                self.session = lt.session(params)
+            else:
+                self.session = lt.session(self._usable(pack))  # type: ignore[call-overload]
         except (RuntimeError, ValueError, TypeError) as exc:
             raise TorrentError(f"The BitTorrent engine could not start: {exc}")
         self._apply_filter()
@@ -536,6 +542,30 @@ class TorrentEngine:
         self._restore()
         if start_paused:
             self.session.pause()
+
+    # -- session state (the DHT routing table) --------------------------------
+
+    @property
+    def _state_path(self) -> Path:
+        return self.dir / "session.state"
+
+    def _saved_session_params(self):
+        """The DHT routing table kept from the last run, so peers are found at once instead of after a fresh
+        bootstrap. None when there is none, it is damaged, or this libtorrent build cannot read it."""
+        try:
+            data = self._state_path.read_bytes()
+            if not data or len(data) > 4 * 1024 * 1024:
+                return None
+            return lt.read_session_params(lt.bdecode(data), lt.save_state_flags_t.save_dht_state)
+        except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+            return None
+
+    def save_session_state(self) -> None:
+        try:
+            buf = lt.write_session_params_buf(self.session.session_state(lt.save_state_flags_t.save_dht_state))
+            atomic_write(self._state_path, buf)
+        except Exception:  # noqa: BLE001 - losing the routing table only costs a slower start
+            pass
 
     # -- settings ----------------------------------------------------------
 
@@ -1460,6 +1490,7 @@ class TorrentEngine:
             self._follow_alt_speed(now)
             if time.monotonic() - self._last_resume >= self.settings["resume_save_seconds"]:
                 self.save_resume_all()
+                self.save_session_state()
 
     def _follow_alt_speed(self, now: datetime | None) -> None:
         want = effective_alt_speed(self.settings, now)
@@ -1822,6 +1853,7 @@ class TorrentEngine:
                     handle.save_resume_data(lt.torrent_handle.save_info_dict | lt.torrent_handle.flush_disk_cache)
                     pending += 1
             self._save_meta()
+            self.save_session_state()
         deadline = time.monotonic() + timeout
         while pending > 0 and time.monotonic() < deadline:
             self.session.wait_for_alert(500)

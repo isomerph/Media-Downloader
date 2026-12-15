@@ -108,6 +108,8 @@ class TabsController:
             cookie_opts = dict(self._w.options_panel.cookie_ydl_options())
             if self._w.options_panel.proxy():
                 cookie_opts["proxy"] = self._w.options_panel.proxy()  # link checks go through the proxy too
+            if self._w.options_panel.user_agent():  # ...and send the same User-Agent the download will
+                cookie_opts["http_headers"] = {"User-Agent": self._w.options_panel.user_agent()}
             run_in_background(
                 check_link_auto,
                 url,

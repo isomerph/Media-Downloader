@@ -210,6 +210,7 @@ class UrlDropTextEdit(QPlainTextEdit):
             return
         event.acceptProposedAction()
         self.add_urls(urls)
+        self.urls_dropped.emit(urls)  # documented on the signal; it was unreachable code after add_urls' return
 
     def add_urls(self, urls: list[str]) -> int:
         """Append ``urls`` not already present, one per line. Returns how
@@ -230,7 +231,6 @@ class UrlDropTextEdit(QPlainTextEdit):
             cursor.insertText("\n".join(new_lines))
             self.setTextCursor(cursor)
         return len(new_lines)
-        self.urls_dropped.emit(urls)
 
 
 class FlowLayout(QLayout):

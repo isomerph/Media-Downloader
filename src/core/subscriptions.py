@@ -8,6 +8,8 @@ import time
 import uuid
 from collections.abc import Callable
 
+from core.net.ydl_guard import guard_ydl
+
 
 def _base():
     # Looked up at call time so a test that patches a path or helper on ``core.base`` still takes effect.
@@ -239,6 +241,7 @@ def fetch_feed(url: str, cookie_opts: dict | None = None, limit: int = FETCH_LIM
         **(cookie_opts or {}),
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
+        guard_ydl(ydl, url)
         info = ydl.extract_info(url, download=False) or {}
     entries = []
     for entry in _flatten(info.get("entries") if "entries" in info else [info])[:limit]:

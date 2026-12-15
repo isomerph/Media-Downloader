@@ -89,6 +89,7 @@ class ProfilesController:
             return
 
         self._w.settings["download_profile_id"] = ""
+        self._restore_pre_profile_settings()
         # M24.3: only flip the media-type combo when the *preset itself*
         # implies a type. Picking "Recommended" (data="") used to force
         # Video and silently undo a user's Audio selection; picking any
@@ -105,6 +106,18 @@ class ProfilesController:
             for tab in self._w.video_tabs.values():
                 tab.apply_preset_format_selector(None)
             self._w._refresh_all_quality_options()
+
+    def _restore_pre_profile_settings(self) -> None:
+        """Undo what the last profile changed (P09). Does nothing when no profile was applied in this session."""
+        state = getattr(self._w, "_pre_profile_state", None)
+        if not state:
+            return
+        self._w._pre_profile_state = None
+        self._w.options_panel.apply_settings(state["settings"])
+        self._w.folder_edit.setText(state["folder"])
+        index = self._w.media_type_combo.findData(self._w.options_panel.media_type())
+        if index >= 0:
+            self._w.media_type_combo.setCurrentIndex(index)
 
     def _refresh_download_profile_combo(self) -> None:
         current = self._w.download_preset_combo.currentData() if hasattr(self._w, "download_preset_combo") else ""
@@ -245,6 +258,13 @@ class ProfilesController:
         # return None, dropping the selector and reverting the profile
         # to "Recommended". See constants.LEGACY_QUALITY_PRESET_ALIASES.
         quick_preset = normalize_quality_preset(profile.get("quick_preset", ""))
+        # P09: remember what the options and folder were before the first profile was applied, so choosing
+        # "Recommended" can put them back instead of leaving the profile's values active.
+        if getattr(self._w, "_pre_profile_state", None) is None:
+            self._w._pre_profile_state = {
+                "settings": self._w.options_panel.current_settings_dict(),
+                "folder": self._w.folder_edit.text(),
+            }
         self._w.options_panel.apply_settings(profile["settings"])
         self._w.media_type_combo.setCurrentIndex(self._w.media_type_combo.findData(self._w.options_panel.media_type()))
         self._w.folder_edit.setText(profile.get("destination") or profile["settings"].get("folder", ""))

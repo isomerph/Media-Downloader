@@ -34,6 +34,8 @@ MP3"* or *"video larger than 500 MB → move to D:\Archive"*. Rules run top to b
 Failed cards say what went wrong and offer a one-click fix (for example *Use cookies* or *Lower quality*).
 Right-click queue items for **Retry with…** and bulk actions.
 
+**Automatic retries.** Only network, proxy, HTTP and rate-limit failures are retried, each under its own toggle in Settings. Errors that will not change on a second try (not found, private or removed video, login required, disk full, verification failed) are never retried automatically; use **Retry** to try again by hand. The delay is the fixed number of seconds you set, or your per-attempt schedule if you entered one.
+
 ## 6. Handy shortcuts and tips
 
 | Do this | To get this |
@@ -107,6 +109,7 @@ python main.py --cli --url URL --dry-run
 | `--queue NAME` | Join a named queue (its limit, pause switch and time window apply) |
 | `--sha256 HASH` | Expected SHA-256 of a single file link; the download fails on a mismatch |
 | `--dry-run` | Print what would be queued |
+| `--doctor` | Check the setup (Python, yt-dlp, ffmpeg, aria2c, database, settings, download folder) and exit; `0` when every required check passes. Add `--json` for machine-readable output |
 | `--db-check` | Check the history and queue database, then exit |
 | `--db-rebuild` | Rebuild a damaged database from its readable rows, then exit |
 | `--quiet` | Reduce output |

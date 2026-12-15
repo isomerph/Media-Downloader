@@ -404,6 +404,7 @@ class HistoryWidget(QWidget):
         pop.setHorizontalSpacing(10)
         pop.setVerticalSpacing(8)
         self.status_filter = QComboBox()
+        self.status_filter.setAccessibleName(tr("Status", "HistoryWidget"))
         self.status_filter.addItem(tr("All", "HistoryWidget"), None)
         self.status_filter.addItem(tr("Completed", "HistoryWidget"), "Completed")
         self.status_filter.addItem(tr("Failed", "HistoryWidget"), "Failed")
@@ -411,6 +412,7 @@ class HistoryWidget(QWidget):
         self.status_filter.currentIndexChanged.connect(self._refresh)
 
         self.site_filter = QComboBox()
+        self.site_filter.setAccessibleName(tr("Site", "HistoryWidget"))
         self.site_filter.setMinimumWidth(130)
         self.site_filter.addItem(tr("All", "HistoryWidget"), None)
         self.site_filter.currentIndexChanged.connect(self._refresh)

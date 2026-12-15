@@ -14,6 +14,9 @@
    - runs the whole test suite and builds the Windows app (zip and portable zip), plus the experimental Linux tarball
      and macOS `.app` zip (if one of those fails the release still goes out without it),
    - writes `SHA256SUMS` and the release notes (from the version's Changelog section, or **Unreleased** if there is none),
+   - writes a software bill of materials (`MediaDownloaderUltra-sbom.cdx.json`, CycloneDX 1.5, from `uv.lock`, runtime packages only) and lists it in `SHA256SUMS`,
+   - signs `SHA256SUMS` with cosign 3 (the app verifies this signature before installing an update; after the first
+     release signed this way, check for an update from the previous version and confirm the prompt mentions a valid signature),
    - records build provenance for the zips (verify with `gh attestation verify <file> --repo isomerph/Media-Downloader`),
    - publishes the GitHub release. Versions below 1.0, and tags with a suffix such as `-rc1`, are marked pre-release.
 5. Open the release page, read the notes, and (once you have a certificate) check the files are signed.

@@ -17,6 +17,7 @@ from core.base import (
     VIDEO_QUALITY_PRESETS,
 )
 from core.formatting import format_size
+from core.net.ydl_guard import guard_ydl
 
 
 def source_audio_family(fmt: dict | None) -> str | None:
@@ -183,8 +184,14 @@ def check_link_status(url, cookie_opts=None):
             **(cookie_opts or {}),
         }
         with yt_dlp.YoutubeDL({**base_opts, "extract_flat": True}) as ydl:
+            guard_ydl(ydl, url)
             flat_info = ydl.extract_info(url, download=False)
-            if flat_info.get("_type") == "url" and flat_info.get("url") and flat_info["url"] != url:
+            if (
+                isinstance(flat_info, dict)
+                and flat_info.get("_type") == "url"
+                and flat_info.get("url")
+                and flat_info["url"] != url
+            ):
                 flat_info = ydl.extract_info(flat_info["url"], download=False) or flat_info
 
         if not isinstance(flat_info, dict):
@@ -193,7 +200,8 @@ def check_link_status(url, cookie_opts=None):
         selected_video_entry = None
 
         if is_playlist:
-            flat_entries = list(flat_info.get("entries") or [])
+            # Unavailable videos can show up as None entries; they are not downloadable and must not crash the check.
+            flat_entries = [entry for entry in (flat_info.get("entries") or []) if isinstance(entry, dict)]
             if selected_video_id:
                 selected_video_entry = next(
                     (entry for entry in flat_entries if str(entry.get("id")) == selected_video_id),
@@ -219,6 +227,7 @@ def check_link_status(url, cookie_opts=None):
                 if first_url:
                     try:
                         with yt_dlp.YoutubeDL(base_opts) as ydl2:
+                            guard_ydl(ydl2, url)
                             sample = ydl2.extract_info(first_url, download=False) or {}
                     except Exception:
                         sample = {}
@@ -234,6 +243,12 @@ def check_link_status(url, cookie_opts=None):
             display_info = flat_info
             formats = flat_info.get("formats", [])
             entries = None
+            try:
+                from core.net import info_cache
+
+                info_cache.put(url, flat_info, base_opts)
+            except Exception:  # noqa: BLE001 - the cache only saves time
+                pass
 
         website = display_info.get("extractor_key") or display_info.get("extractor")
         if not website:
@@ -288,10 +303,16 @@ def check_link_status(url, cookie_opts=None):
         return {"valid": False, "error": f"Unexpected error: {_utils.clean_error_text(str(e))}"}
 
 
+_LOSSLESS_EXTS = frozenset({"flac", "wav", "alac", "aiff", "aif"})
+
+
 def audio_label(fmt: dict) -> str:
     bitrate = fmt.get("abr")
+    ext = str(fmt.get("ext", "unknown"))
+    if not bitrate and ext.lower() in _LOSSLESS_EXTS:
+        return f"Lossless ({ext})"  # D09: a bitrate is meaningless for FLAC/WAV/ALAC; "Unknown bitrate" misleads
     bitrate_text = f"{bitrate:.0f} kbps" if bitrate else "Unknown bitrate"
-    return f"{bitrate_text} ({fmt.get('ext', 'unknown')})"
+    return f"{bitrate_text} ({ext})"
 
 
 _VCODEC_LABELS = (
