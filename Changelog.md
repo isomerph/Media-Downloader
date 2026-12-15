@@ -38,6 +38,8 @@ loosely: practical releases use date-based versions in the pattern
 - Fix: custom file name templates are checked in one place: they can no longer end in a typed extension such as `.exe`, are limited to 200 characters, and lose control characters.
 - Fix: lossless audio (FLAC, WAV) shows "Lossless" instead of "Unknown bitrate"; dropping links on the link box now emits its `urls_dropped` signal.
 - New: releases include a software bill of materials (CycloneDX) next to the checksums.
+- Fix: FFmpeg builds tagged like `n7.1` are now recognised by the minimum-version check.
+- New: `docs/THIRD_PARTY.md` lists the bundled Python packages with their licences.
 - New: automatic retries can double the delay after each failed attempt (Settings, retry options; off by default).
 - New: `POST /v1/downloads` accepts an `Idempotency-Key` header, so retrying after a timeout cannot add the same links twice.
 

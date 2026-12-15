@@ -1373,7 +1373,7 @@ def check_ffmpeg() -> tuple:
         # Typical: "ffmpeg version 6.1.1 Copyright (c) 2000-2023 ..."
         import re as _re
 
-        match = _re.search(r"ffmpeg version (\d+)\.", first_line)
+        match = _re.search(r"ffmpeg version n?(\d+)\.", first_line)
         location = "Bundled" if bundled else "System install"
         if match:
             major = int(match.group(1))

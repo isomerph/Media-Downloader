@@ -14,16 +14,16 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | S01 (private items) | Implemented | history/log paths skip or mask private items (`completion.py`); `test_durability.py::test_private_items_are_never_written` |
 | D04 | Done (folder part) | `download_service.output_template_in`, `tests/test_template_percent.py`. Title text is a yt-dlp field value, not template text |
 | D11 | Done | `utils.run_post_download_command`: shlex, shell=False, `{file}` as one argv, batch-arg refusal, 60 s timeout |
-| D15 | Partial | custom template strips `..`, slashes, drive prefix; field names are not allow-listed |
+| D15 | Done | see the D15 row above (one safe template function; fields themselves are yt-dlp's and are not allow-listed because yt-dlp already sanitizes their values) |
 | S06 | Partial | state stores atomic; app-update markers made atomic; user-requested exports still direct writes (low risk) |
-| S07 | Implemented | `QLockFile` in `ui/main.py`; not exercised by a test |
+| S07 | Done | `tests/test_backlog_traces2.py`: second lock fails until the first lets go; app source uses the lock next to config |
 | Q01, Q02, Q14, Q15 | Done | `remove_item` defers while a worker runs; `pause_all` sets `queue_paused` first; `save_queue_state` keeps Verifying; `cancel_all` takes Queued/Paused. `tests/test_queue_lifecycle.py` |
 | U04, U09 | Done (basic cases) | `tests/test_queue_lifecycle.py::UrlValidationTests` |
 | D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
-| Q27 | Implemented | `state_store.restore_state` starts once after all items are restored (comment ~line 143); no dedicated test |
+| Q27 | Done | `tests/test_restore_order.py`: options callback for every item, then exactly one start |
 | UP05, UP09 | Done (traversal, checksum, host, rollback) | `tests/test_update_integrity.py` (13 tests) |
 | B (signature check) | Implemented, unproven on a real signature | `core/system/release_signature.py` (`sigstore` 4.6.0), `docs/RESEARCH_SIGSTORE.md`, `tests/test_release_signature.py` (14). Also fixed: the updater only looked for `<asset>.sha256` files that releases never publish, so it refused every release; it now reads `SHA256SUMS`. 0.1.2 signature is cosign-2 legacy layout (unreadable); workflow now pins cosign 3. First real proof is the 0.1.3 release |
-| S02 | Implemented | deleting a managed profile unlinks its cookie file unless shared (`dialogs_cookies.py`); no test |
+| S02 | Done | `tests/test_cookie_profile_delete.py`: managed file removed, user's own file kept, shared file kept until last profile goes |
 | S03, S10 | Done | `cookie_files.py` 0600 create, tab/newline rows dropped, `#HttpOnly_` and session cookies round-trip; `tests/test_cookie_files.py` |
 | S04 | Implemented | login browser clears cookies and deletes the page on close (`browser_login.py`); needs WebEngine, not testable headless |
 | S05 | Unverified | needs an interactive WebEngine login; not traced |
@@ -34,8 +34,8 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | D03 | Done | "Smallest file" is now 480p max + audio ≤96 kbps, falling back to `worst`; "4K HDR" renamed earlier. `tests/test_phase2_choices.py` |
 | D05 | Done | `validate_clip` blocks enqueue; builder never half-applies a bad range. `test_media_options.py`, `test_phase2_choices.py` |
 | D06 | Done | `EmbedThumbnail already_have_thumbnail` follows "save thumbnail", so the sidecar survives embedding (matches the yt-dlp CLI). `test_media_options.py` |
-| D07 | Partial | metadata/chapters/thumbnail/clip mapping tested independently; subtitles and SponsorBlock ordering not yet tested |
-| D08 | Implemented | User-Agent sent as `http_headers["User-Agent"]` (`build_base_options`); no request-level test |
+| D07 | Done | `tests/test_postprocessor_order.py`: cut, then subtitles, then metadata, then thumbnail (last); audio has no subtitle embed |
+| D08 | Done | `tests/test_backlog_traces2.py`: User-Agent and Referer reach yt-dlp options |
 | D09 | Done | lossless formats show no bitrate (`format_dialog.py`, `options_panel.py`) |
 | D10 | Done by design | `retry_item` repeats the original job's saved options (not current settings) |
 | D12 | Done | `test_phase2_choices.py::CollisionNameTests` |
@@ -43,25 +43,25 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | Retry delay | Done | Fixed delay, optional per-attempt schedule, and now an option "Double the delay after each failed attempt" (`retry_exponential`, off by default, capped at 1 h; a schedule takes priority). Tests in `test_phase2_choices.py` |
 | Q03 | Done | `_queue_is_complete` counts Paused and pending retries; fires once (`_queue_had_work`). Tested |
 | Q04, Q05 | Done | `is_valid_schedule_time` (blank = no schedule); overnight window tests in `test_queue_and_storage.py`, `test_live_speed_limit.py` |
-| Q16, Q19 | Implemented | late cancel is reported Canceled, not Done (`workers.py` M10); percentage clamped 0–100. No dedicated test |
+| Q16, Q19 | Done | `tests/test_cancel_progress.py`: cancel on `finished` keeps the file path; cancel while downloading/post-processing stops; percentage always 0-100 |
 | U01, U10 | Done | link checks carry the proxy and now the User-Agent (`tabs.py`, `link_router._checks_user_agent`); other callers (subscriptions, playlist page) not re-checked |
 | U02 | Done | the info cache keys on proxy/headers/cookies and stores successes only |
 | U07 | Done | `_poll_watch_folder` returns on a blank or missing folder |
-| M06 | Implemented | chart draws a single point (`stats_dashboard.py` ~624); no test |
+| M06 | Done | `tests/test_backlog_traces2.py`: line and bar charts render for no, one, equal and huge values |
 | M08 | Done | verification CSV now `utf-8-sig`; history CSV already was. `test_phase2_choices.py::CsvForExcelTests`. Queue report returns text; its writer was not traced |
 | P02, P03, P06, P07 | Partial | `tests/test_settings_roundtrip.py`: apply→save→apply is stable and audio mode survives; preset-specific stale state not tested |
 | P04 | Implemented | limits live in the queue widget and `queue_settings`; export round trip tested, GUI persistence not |
-| P08 | Partial | `_coerce_bool` handles "false"/"0"/"no"/"off" correctly; import overwrite prompts not traced |
+| P08 | Done (bool coercion); import prompts not traced | `tests/test_restore_order.py::CoerceBoolTests` |
 | Q12 | Done (decision) | history/stats record only the final outcome of a retried download (`completion.py`); attempts go to the log and activity timeline |
 | Q13 | Done | user cancel writes a Canceled history row (not for private items, not for shutdown pauses) |
-| Q25 | Implemented | stats updates are wrapped so a bad value cannot interrupt completion |
+| Q25 | Done | `tests/test_cancel_progress.py`: bad speed/eta values cannot break the update |
 | Q07 | Done | `retry_item` keeps private, video id, priority, policy, queue (`test_queue_lifecycle.py::RetryKeepsTheJobTests`) |
 | Q08 | Done | Undo-remove now restores the queue name and size estimate too (was dropped) |
 | Q10 | Done | group row stays visible when a child matches the filter (`lists_queue_state.py`, L11) |
 | Q11 | Done | verification failures use `_on_verified` and are `retryable=False` |
 | Q21 | Done | documented in `docs/USAGE.md`; `categorize_error` test |
 | Q22 | Done | aria2c: Pause/Cancel is checked every second while it is silent, and its pipes are closed. `tests/test_aria2_quiet_cancel.py` |
-| Q23 | Implemented | a late cancel is reported Canceled and the finished file is kept |
+| Q23 | Done | cancel on the finished event keeps the path (see Q16) |
 | Q26 | Done | `cancel_group` routes every non-terminal child through `cancel_item` |
 | D07 | Done | cut → metadata/thumbnail order, subtitle convert → embed keeps sidecar. `test_media_options.py` |
 | D08 | Done | yt-dlp's `_calc_headers` carries the configured User-Agent (test) |
@@ -93,6 +93,8 @@ Done = verified in code AND a test. Implemented = code exists, not re-verified h
 | UP04 | Done (code traced) | frozen builds take a separate branch in `update.py` instead of running `sys.executable -m pip`; not run on a real frozen build (T05) |
 | Q20 | Done (code traced) | average speed is `final_size / duration` at completion; live speed/ETA are cleared (`completion.py`) |
 | SBOM | Implemented (unproven in CI) | release workflow writes `MediaDownloaderUltra-sbom.cdx.json` with `uv export --format cyclonedx1.5` (71 components locally), checksums and signs it, attaches and attests it. Third-party notices and a bundled-binary (ffmpeg, aria2c) version/hash inventory are still Open |
+| FFmpeg check | Done | `tests/test_ffmpeg_check.py` (7): too old, supported, `n7.1` tag form (now read; was ignored), git builds, missing, bundled preferred, unrunnable binary not called too old |
+| Third-party notices | Done (packages); binary inventory by name only | `docs/THIRD_PARTY.md` generated by `tools/third_party.py` (71 packages with licences, plus FFmpeg/aria2c/Deno). Exact bundled binary versions/hashes are not recorded yet |
 | C (dead code) | Partial | vulture run: one real bug found and fixed (`UrlDropTextEdit.urls_dropped` was never emitted: unreachable line), regression test added. Unused `group_total_hint` parameter kept for call compatibility. The rest are facade re-exports |
 
 ## Unverified inherited IDs (to be traced, by phase)
