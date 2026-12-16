@@ -3,7 +3,6 @@
 Split out of lists_queue_widget.py so no single file holds the whole window."""
 
 import os
-from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -25,9 +24,10 @@ from core.utils import (
     open_file,
     open_folder,
     retry_overrides,
+    reveal_file,
     translated_error_text,
 )
-from ui.queue_view.lists_queue_cards import _AUDIO_EXTS, _VIDEO_EXTS, _confirm_plain, _priority_display
+from ui.queue_view.lists_queue_cards import _confirm_plain, _priority_display
 
 
 class QueueStateMixin:
@@ -491,15 +491,13 @@ class QueueStateMixin:
         elif status == "Done":
             menu.addAction(tr("Restart", "QueueWidget"), lambda: self._restart_item(item_id))
             if item.get("file_path") and os.path.isfile(item.get("file_path", "")):
-                # 2.5: "Play" for audio/video, "Open File" for the
-                # rest. Both call open_file (extension allow-listed).
-                _ext = Path(item["file_path"]).suffix.lower()
-                _is_media = _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
-                _label = tr("Play", "QueueWidget") if _is_media else tr("Open File", "QueueWidget")
-                menu.addAction(_label, lambda: open_file(item["file_path"]))
+                # Same wording as the finished-download notification: Open file / Show in folder.
+                menu.addAction(tr("Open file", "QueueWidget"), lambda: open_file(item["file_path"]))
                 menu.addAction(tr("Delete File", "QueueWidget"), lambda: self._delete_item_file(item_id))
-            if item.get("folder"):
-                menu.addAction(tr("Open Containing Folder", "QueueWidget"), lambda: open_folder(item["folder"]))
+            if item.get("file_path") and os.path.isfile(item.get("file_path", "")):
+                menu.addAction(tr("Show in folder", "QueueWidget"), lambda: reveal_file(item["file_path"]))
+            elif item.get("folder"):
+                menu.addAction(tr("Show in folder", "QueueWidget"), lambda: open_folder(item["folder"]))
             if item.get("file_path"):
                 menu.addAction(tr("Copy File Path", "QueueWidget"), lambda: self._copy_to_clipboard(item["file_path"]))
             if item.get("url"):

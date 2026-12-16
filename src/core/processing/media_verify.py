@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import os
+import platform
 import subprocess
 import threading
 import time
@@ -22,6 +23,16 @@ from core.processing.media_probe import (
     find_ffprobe,
 )
 from core.utils import _subprocess_creation_flags, find_ffmpeg
+
+
+def _low_priority_flags() -> dict:
+    """Popen options that run the check below normal priority, so the machine stays usable while it decodes."""
+    flags = _subprocess_creation_flags()
+    if platform.system() == "Windows":
+        flags["creationflags"] = flags.get("creationflags", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    else:
+        flags["preexec_fn"] = lambda: os.nice(10)  # type: ignore[attr-defined,unused-ignore]
+    return flags
 
 
 def _probe_container_duration(path: str) -> float | None:
@@ -177,6 +188,9 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
         # pipe can't fill up and block ffmpeg.
         "-progress",
         "pipe:1",
+        # Two decoder threads, not one per core: the check should not take a whole laptop for half an hour.
+        "-threads",
+        "2",
         "-i",
         str(media_path),
         "-map",
@@ -204,7 +218,7 @@ def verify_media_file(path: str, abort_event: threading.Event | None = None) -> 
             text=True,
             encoding="utf-8",
             errors="replace",
-            **_subprocess_creation_flags(),
+            **_low_priority_flags(),
         )
     except OSError as error:
         return {"available": False, "ok": False, "error": str(error)}

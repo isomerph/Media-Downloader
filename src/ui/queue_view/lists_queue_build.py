@@ -38,7 +38,7 @@ from core.utils import (
     open_file,
     parse_speed,
 )
-from ui.queue_view.lists_queue_cards import QueueGroupHeader, QueueItemCard, _muted
+from ui.queue_view.lists_queue_cards import QUEUE_DRAG_MIME, QueueGroupHeader, QueueItemCard, _muted
 from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
 from ui.toolkit import kit as ui_kit
 
@@ -253,6 +253,13 @@ class QueueBuildMixin:
         self.cards_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_CARDS))
         self.table_view_btn.clicked.connect(lambda: self._switch_view(self.VIEW_TABLE))
         bulk.addWidget(self.view_toggle)
+        # The combined speed graph is off until asked for.
+        self.speed_btn = QToolButton()
+        self.speed_btn.setText(tr("Speed graph", "QueueWidget"))
+        self.speed_btn.setCheckable(True)
+        self.speed_btn.setToolTip(tr("Show or hide the combined download speed graph", "QueueWidget"))
+        self.speed_btn.toggled.connect(self._toggle_total_graph)
+        bulk.addWidget(self.speed_btn)
         layout.addLayout(bulk)
 
         # -- Summary and overall progress (one compact row) ------------------
@@ -268,6 +275,16 @@ class QueueBuildMixin:
         layout.addLayout(progress_row)
         # The combined speed of everything that is downloading; shown while something moved in the last two minutes.
         self.total_graph = SpeedGraph(name=tr("Overall speed graph", "QueueWidget"), compact=True)
+        self.total_graph.setVisible(False)
+        layout.addWidget(self.total_graph)
+        self._total_timer = QTimer(self)
+        self._total_timer.setInterval(1000)
+        self._total_timer.timeout.connect(self._tick_total_speed)
+        self._total_timer.start()
+
+        # The combined speed of everything that is downloading; shown only while the Speed graph button is on.
+        self.total_graph = SpeedGraph(name=tr("Overall speed graph", "QueueWidget"))
+        self.total_graph.setFixedHeight(80)
         self.total_graph.setVisible(False)
         layout.addWidget(self.total_graph)
         self._total_timer = QTimer(self)
@@ -380,6 +397,10 @@ class QueueBuildMixin:
 
         # -- Keyboard shortcuts on the tree view only ----------------------
         self.tree.installEventFilter(self)
+        # Clicking the empty space around the cards clears the selection; dropping a card there reorders.
+        self._cards_host.installEventFilter(self)
+        self._cards_host.setAcceptDrops(True)
+        self.cards_scroll.viewport().installEventFilter(self)
         self.tree.setToolTip(
             tr(
                 "Delete: remove \u00b7 Space: pause/resume \u00b7 Enter: open file or "
@@ -390,6 +411,22 @@ class QueueBuildMixin:
         )
 
     def eventFilter(self, obj, event) -> bool:
+        if obj is self._cards_host and event.type() in (
+            QEvent.DragEnter,
+            QEvent.DragMove,
+            QEvent.Drop,
+        ):
+            if event.mimeData().hasFormat(QUEUE_DRAG_MIME):
+                event.acceptProposedAction()
+                if event.type() == QEvent.Drop:
+                    self._drop_card(bytes(event.mimeData().data(QUEUE_DRAG_MIME)).decode(), event.position().toPoint())
+                return True
+        if (
+            obj in (self._cards_host, self.cards_scroll.viewport())
+            and event.type() == QEvent.MouseButtonPress
+            and self._selected_item_id is not None
+        ):
+            self._set_selected_item(None)
         if obj is self.tree and event.type() == QEvent.KeyPress:
             key = event.key()
             rows = self._selected_item_ids()

@@ -30,6 +30,16 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Unreleased
+
+- **Queue:** the combined speed graph is hidden until you press the new **Speed graph** button, and it is no longer cut off at the bottom.
+- **Advanced options:** every tab (Audio, Subtitles, Metadata, Files, Authentication, Network, Extras, Processing) now holds its own controls; they had all been drawn on the Format tab. The Audio tab says when it only applies to Audio only downloads.
+- **Filename format:** when a preset is chosen, the greyed-out box shows that preset instead of old custom text (your custom text is kept for when you pick Custom again). Template names such as `CON`, `NUL` or `COM1` get a leading underscore.
+- **Queue:** waiting items can be dragged into a new order. The right-click menu says **Open file** and **Show in folder** (as the finished-download notification does), for every file type; History uses the same names.
+- **Verifying:** only one file is checked at a time, at lower priority and with two decoder threads, so a batch no longer pins every core. The tray tooltip says "Checking N finished file(s)" instead of 0% while files are being checked.
+- **Dialogs:** a dialog taller or wider than the usable screen is shrunk and moved inside it, so its buttons are no longer hidden behind the taskbar.
+- **Queue:** clicking a selected card again, or the empty space around the cards, clears the selection.
+
 ## 0.1.3 — 2026-12-15
 - New: the app checks the Sigstore signature on a release's `SHA256SUMS` before installing an update, and refuses an update whose signature is missing or wrong (releases from 0.1.3 on).
 - Fix: updates were refused as "no checksum" because the app looked for per-file `.sha256` files that releases do not publish. It now reads `SHA256SUMS`.

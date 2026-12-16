@@ -19,6 +19,9 @@ from core.base import (
 from core.downloads.services import heavy_pool, run_in_background
 from core.utils import categorize_error
 
+# One full-decode check at a time: several at once saturate every core for as long as the longest one takes.
+_VERIFY_SLOT = threading.Semaphore(1)
+
 
 def _verify_downloaded_media(path: str, abort_event=None) -> dict:
     """Runs on the helper pool. `abort_event` (optional threading.Event)
@@ -26,7 +29,13 @@ def _verify_downloaded_media(path: str, abort_event=None) -> dict:
     media_tools.verify_media_file's docstring."""
     from core.processing.media import verify_media_file
 
-    return verify_media_file(path, abort_event=abort_event)
+    while not _VERIFY_SLOT.acquire(timeout=0.25):
+        if abort_event is not None and abort_event.is_set():
+            return {"available": True, "ok": False, "aborted": True, "error": "Verification was canceled."}
+    try:
+        return verify_media_file(path, abort_event=abort_event)
+    finally:
+        _VERIFY_SLOT.release()
 
 
 def _container_label(item: dict) -> str:

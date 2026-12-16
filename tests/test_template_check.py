@@ -55,6 +55,11 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(panel.current_outtmpl(), safe_custom_template("../x/%(title)s.bat", DEFAULT))
         panel.deleteLater()
 
+    def test_windows_device_names_get_an_underscore(self):
+        self.assertEqual(safe_custom_template("CON", DEFAULT), "_CON.%(ext)s")
+        self.assertEqual(safe_custom_template("nul.txt", DEFAULT), "_nul.txt.%(ext)s")
+        self.assertEqual(safe_custom_template("console", DEFAULT), "console.%(ext)s")
+
 
 if __name__ == "__main__":
     unittest.main()
