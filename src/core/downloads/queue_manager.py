@@ -2648,6 +2648,13 @@ def build_direct_job(panel, folder, retry_policy: dict, url: str, website: str =
         if key.lower() not in ("cookie", "authorization"):
             headers[key] = value
     connections = getattr(panel, "aria2c_connections", None)
+    sorter = getattr(panel, "direct_kind_folders", None)
+    if sorter is not None and sorter():
+        from core.downloads.file_kinds import kind_folder
+
+        sub = kind_folder(url)
+        if sub:
+            folder = Path(folder) / sub
     options = {
         "_job_kind": DIRECT_KIND,
         "direct_folder": str(folder),
@@ -2795,6 +2802,9 @@ class SettingsPanel:
 
     def _text(self, key: str, default: str = "") -> str:
         return str(self.s.get(key, default) or default).strip()
+
+    def direct_kind_folders(self) -> bool:
+        return bool(self.s.get("direct_kind_folders", False))
 
     def _flag(self, key: str, default: bool = False) -> bool:
         return bool(self.s.get(key, default))

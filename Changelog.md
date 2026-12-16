@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Command line:** `--json` now works for downloads (one JSON document with every result, exit code and failure count on stdout) and for `--dry-run`.
+- **Plain file downloads:** new option *Sort plain file downloads into Archives, Documents, Installers, Images...* (Advanced options → Files).
+- **Queue:** *Retry with... → A new link...* for a failed download whose signed link expired; a *Preset* box in Queue settings (Full speed, Balanced, Quiet, Metered connection) sets parallel downloads and speed limit together.
+
 - **Docs:** new [Run from source](docs/RUN_FROM_SOURCE.md) guide (git, uv, FFmpeg, Linux system libraries, troubleshooting); README, install, usage, development and systemd pages refreshed.
 - **Server dependencies:** `requirements-server.txt` is gone. The headless server's packages are now the `server` group in `pyproject.toml`, locked in `uv.lock`; the Dockerfile, CI paths, Dependabot and the systemd guide use `uv sync --only-group server`.
 

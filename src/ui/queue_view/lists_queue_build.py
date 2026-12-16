@@ -33,6 +33,7 @@ from core.base import (
     SPEED_LIMIT_OPTIONS,
     tr,
 )
+from core.downloads.bandwidth_profiles import PROFILES
 from core.downloads.queue_manager import QueueManager
 from core.utils import (
     open_file,
@@ -151,6 +152,19 @@ class QueueBuildMixin:
         self.scheduled_start_edit.editingFinished.connect(self._on_schedule_editing_finished)
         grid.addWidget(QLabel(tr("Start at:", "QueueWidget")), 4, 0)
         grid.addWidget(self.scheduled_start_edit, 4, 1)
+
+        # Presets set the two controls above in one step; the box goes back to its heading so it never lies.
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem(tr("Choose a preset...", "QueueWidget"))
+        for _name, _parallel, _limit in PROFILES:
+            self.preset_combo.addItem(tr(_name, "QueueWidget"), _name)
+        self.preset_combo.setAccessibleName(tr("Bandwidth preset", "QueueWidget"))
+        self.preset_combo.setToolTip(
+            tr("Set the number of parallel downloads and the speed limit together.", "QueueWidget")
+        )
+        self.preset_combo.activated.connect(self._apply_preset)
+        grid.addWidget(QLabel(tr("Preset:", "QueueWidget")), 5, 0)
+        grid.addWidget(self.preset_combo, 5, 1)
         pop.addLayout(grid)
 
         self.queues_btn = QPushButton(tr("Queues...", "QueueWidget"))

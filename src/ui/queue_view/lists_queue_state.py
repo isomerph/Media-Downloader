@@ -645,6 +645,7 @@ class QueueStateMixin:
             tr("Audio only", "QueueWidget"),
             lambda: self._retry_with(item_id, "audio_only"),
         )
+        sub.addAction(tr("A new link...", "QueueWidget"), lambda: self._retry_with_new_link(item_id, item))
         if options.get("proxy"):
             sub.addAction(
                 tr("No proxy", "QueueWidget"),
@@ -663,6 +664,28 @@ class QueueStateMixin:
                     str(profile.get("name") or tr("Unnamed", "QueueWidget")),
                     lambda p=profile: self._retry_with(item_id, "cookies", p),
                 )
+
+    def _retry_with_new_link(self, item_id: str, item: QueueItem) -> None:
+        """For a link that expired (signed download URLs do): paste the fresh one and the download starts again with
+        the same settings and folder."""
+        from PySide6.QtWidgets import QInputDialog
+
+        from core.utils import validate_url
+
+        text, accepted = QInputDialog.getText(
+            self,
+            tr("A new link", "QueueWidget"),
+            tr("Paste the new link for this download:", "QueueWidget"),
+            text=str(item.get("url") or ""),
+        )
+        url = text.strip()
+        if not accepted or not url:
+            return
+        ok, message = validate_url(url)
+        if not ok:
+            QMessageBox.warning(self, tr("A new link", "QueueWidget"), message)
+            return
+        self.manager.retry_item(item_id, new_url=url)
 
     def _retry_with(self, item_id: str, kind: str, cookie_profile: dict | None = None):
         item = self.manager.get_item(item_id)

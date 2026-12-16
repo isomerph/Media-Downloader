@@ -274,15 +274,16 @@ class QueueHistoryDialogTests(unittest.TestCase):
             qw.QueueWidget._add_retry_with_menu(fake, menu, "a", {"options": {"proxy": "http://p"}})
         sub = menu.actions()[0].menu()
         labels = [a.text() for a in sub.actions()]
-        self.assertEqual(labels[:3], ["Best available quality", "Audio only", "No proxy"])
-        self.assertEqual(labels[3], "Cookie profile")
-        self.assertEqual(sub.actions()[3].menu().actions()[0].text(), "Work")
+        self.assertEqual(labels[:4], ["Best available quality", "Audio only", "A new link...", "No proxy"])
+        self.assertEqual(labels[4], "Cookie profile")
+        self.assertEqual(sub.actions()[4].menu().actions()[0].text(), "Work")
         fake2 = MagicMock()
         menu2 = QMenu()
         with patch("core.base.load_cookie_profiles", return_value=[]):
             qw.QueueWidget._add_retry_with_menu(fake2, menu2, "a", {"options": {}})
         self.assertEqual(
-            [a.text() for a in menu2.actions()[0].menu().actions()], ["Best available quality", "Audio only"]
+            [a.text() for a in menu2.actions()[0].menu().actions()],
+            ["Best available quality", "Audio only", "A new link..."],
         )
 
     def test_link_card_failure_shows_reason_and_fix(self):

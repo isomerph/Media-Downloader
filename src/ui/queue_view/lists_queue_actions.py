@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.downloads.bandwidth_profiles import profile_values
 from core.downloads.queue_item import QueueItem
 from core.utils import (
     format_bytes_progress,
@@ -442,6 +443,15 @@ class QueueActionsMixin:
                 break
         if item_id in waiting:
             self.manager.move_item_before(item_id, target)
+
+    def _apply_preset(self, index: int) -> None:
+        name = self.preset_combo.itemData(index)
+        values = profile_values(name) if name else None
+        if values:
+            parallel, limit = values
+            self.concurrency_spin.setValue(parallel)
+            self.speed_limit_combo.setCurrentText(limit)
+        self.preset_combo.setCurrentIndex(0)
 
     def _toggle_total_graph(self, on: bool) -> None:
         self.total_graph.setVisible(bool(on))
