@@ -223,7 +223,7 @@ class QueueStateMixin:
         group = self.manager.get_group(item_id)
         haystack = ""
         if item:
-            haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
+            haystack = f"{item.get('title', '')} {item.get('url', '')} {item.get('folder') or ''}".lower()
         elif group:
             haystack = group.get("title", "").lower()
             # L11: a group row should also be visible when any of its
@@ -237,7 +237,7 @@ class QueueStateMixin:
             for child_id in group.get("child_ids", []):
                 child_item = self.manager.get_item(child_id)
                 if child_item:
-                    child_haystack = f"{child_item.get('title', '')} {child_item.get('url', '')}".lower()
+                    child_haystack = f"{child_item.get('title', '')} {child_item.get('url', '')} {child_item.get('folder') or ''}".lower()
                     if query in child_haystack:
                         row.setHidden(False)
                         return
@@ -256,7 +256,7 @@ class QueueStateMixin:
         if item is None:
             card.setVisible(False)
             return
-        haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
+        haystack = f"{item.get('title', '')} {item.get('url', '')} {item.get('folder') or ''}".lower()
         matched = query in haystack
         if not matched and item.get("group_id"):
             group = self.manager.get_group(item["group_id"])
@@ -645,6 +645,7 @@ class QueueStateMixin:
             tr("Audio only", "QueueWidget"),
             lambda: self._retry_with(item_id, "audio_only"),
         )
+        sub.addAction(tr("A new link...", "QueueWidget"), lambda: self._retry_with_new_link(item_id, item))
         if options.get("proxy"):
             sub.addAction(
                 tr("No proxy", "QueueWidget"),
@@ -663,6 +664,28 @@ class QueueStateMixin:
                     str(profile.get("name") or tr("Unnamed", "QueueWidget")),
                     lambda p=profile: self._retry_with(item_id, "cookies", p),
                 )
+
+    def _retry_with_new_link(self, item_id: str, item: QueueItem) -> None:
+        """For a link that expired (signed download URLs do): paste the fresh one and the download starts again with
+        the same settings and folder."""
+        from PySide6.QtWidgets import QInputDialog
+
+        from core.utils import validate_url
+
+        text, accepted = QInputDialog.getText(
+            self,
+            tr("A new link", "QueueWidget"),
+            tr("Paste the new link for this download:", "QueueWidget"),
+            text=str(item.get("url") or ""),
+        )
+        url = text.strip()
+        if not accepted or not url:
+            return
+        ok, message = validate_url(url)
+        if not ok:
+            QMessageBox.warning(self, tr("A new link", "QueueWidget"), message)
+            return
+        self.manager.retry_item(item_id, new_url=url)
 
     def _retry_with(self, item_id: str, kind: str, cookie_profile: dict | None = None):
         item = self.manager.get_item(item_id)

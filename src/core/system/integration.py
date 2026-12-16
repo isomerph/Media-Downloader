@@ -1851,7 +1851,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--doctor", action="store_true", help="Check the setup (tools, folders, database, settings) and exit"
     )
-    p.add_argument("--json", action="store_true", help="With --doctor: print the result as JSON")
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the result as JSON on stdout: the doctor report, or for downloads one document with every result",
+    )
     p.add_argument("--db-check", action="store_true", help="Check the history/queue database and exit (0 = healthy)")
     p.add_argument(
         "--db-rebuild",
@@ -2030,6 +2034,22 @@ def run_doctor(args) -> int:
     return 1 if failed else 0
 
 
+def _json_result(entry: dict) -> dict:
+    """The few fields of a finished download that a script needs (never cookies, headers or options)."""
+    keys = ("status", "title", "url", "file_path", "folder", "size", "error", "category")
+    return {key: entry.get(key) for key in keys if entry.get(key) not in (None, "")}
+
+
+def _json_report(results: list, failures: list, timed_out: bool, code: int) -> dict:
+    return {
+        "exit_code": code,
+        "ok": code == EXIT_OK,
+        "timed_out": timed_out,
+        "failed": len(failures),
+        "results": results,
+    }
+
+
 def cli_main(argv: list) -> int:
     """Headless batch download. 0 = all succeeded, 1 = a failure, 2 = bad arguments, 3 = timeout."""
     args = build_parser().parse_args(argv)
@@ -2105,8 +2125,11 @@ def cli_main(argv: list) -> int:
         if dry_profile:
             dry_panel.apply_settings(dry_profile.get("settings") or {})
         dry_panel.current_settings_dict()
-        for url in accepted:
-            print(f"would queue: {url}")
+        if args.json:
+            print(json.dumps({"dry_run": True, "would_queue": list(accepted)}, indent=2, ensure_ascii=False))
+        else:
+            for url in accepted:
+                print(f"would queue: {url}")
         return 0
     configure_logging()
     core = HeadlessCore()
@@ -2125,8 +2148,10 @@ def cli_main(argv: list) -> int:
         return 2
 
     failures: list = []
+    results: list = []
 
     def on_history(entry):
+        results.append(_json_result(entry))
         if entry.get("status") == "Failed":
             failures.append(entry.get("title") or entry.get("url") or "?")
         if not args.quiet:
@@ -2180,7 +2205,10 @@ def cli_main(argv: list) -> int:
     core.scheduler.call(queue_all)
     if not queued_ids:
         core.shutdown()
-        return EXIT_FAILED if failures or invalid or torrent_code != EXIT_OK else EXIT_OK
+        code = EXIT_FAILED if failures or invalid or torrent_code != EXIT_OK else EXIT_OK
+        if args.json:
+            print(json.dumps(_json_report(results, failures, False, code), indent=2, ensure_ascii=False))
+        return code
 
     finished = core.run_until_done(float(args.timeout))
     timed_out = []
@@ -2193,6 +2221,8 @@ def cli_main(argv: list) -> int:
     code = exit_code(failures, bool(timed_out))
     if code == EXIT_OK and (torrent_code != EXIT_OK or invalid):
         code = torrent_code if torrent_code != EXIT_OK else EXIT_FAILED
+    if args.json:
+        print(json.dumps(_json_report(results, failures, bool(timed_out), code), indent=2, ensure_ascii=False))
     return code
 
 

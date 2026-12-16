@@ -104,6 +104,9 @@ class OptionsValues:
     def folder_structure(self) -> str:
         return self.folder_structure_combo.currentText()
 
+    def direct_kind_folders(self) -> bool:
+        return self.direct_kind_folders_check.isChecked()
+
     def subdirectory_extractor(self) -> bool:
         return self.subdirectory_extractor_check.isChecked()
 

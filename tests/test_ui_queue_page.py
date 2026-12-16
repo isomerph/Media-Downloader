@@ -83,6 +83,33 @@ class QueueToolbarTests(unittest.TestCase):
             if not b.text():
                 self.assertTrue(b.accessibleName() or b.toolTip())
 
+    def test_choosing_a_bandwidth_preset_sets_both_controls_and_resets_the_box(self):
+        from core.downloads.bandwidth_profiles import PROFILES
+
+        q = self.q
+        name, parallel, limit = PROFILES[2]
+        index = q.preset_combo.findData(name)
+        self.assertGreater(index, 0)
+        q._apply_preset(index)
+        self.assertEqual(q.concurrency_spin.value(), parallel)
+        self.assertEqual(q.speed_limit_combo.currentText(), limit)
+        self.assertEqual(q.preset_combo.currentIndex(), 0)
+
+    def test_filter_matches_the_destination_folder(self):
+        from PySide6.QtWidgets import QWidget
+
+        q = self.q
+        card = QWidget()
+        item = {"title": "Alpha clip", "url": "https://a.test/a", "folder": "/data/zebra-stuff"}
+        with (
+            patch.dict(q._cards, {"fake": card}),
+            patch.object(q.manager, "get_item", return_value=item),
+        ):
+            q._apply_filter_to_card("fake", "zebra-stuff")
+            self.assertFalse(card.isHidden())
+            q._apply_filter_to_card("fake", "no-such-folder")
+            self.assertTrue(card.isHidden())
+
     def test_speed_graph_is_hidden_until_the_button_is_on(self):
         q = self.q
         self.assertFalse(q.total_graph.isVisible())

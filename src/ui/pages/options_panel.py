@@ -647,6 +647,18 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.subdirectory_extractor_check, row, 0, 1, 4)
         row += 1
 
+        self.direct_kind_folders_check = QCheckBox(
+            tr("Sort plain file downloads into Archives, Documents, Installers, Images...", "OptionsPanel")
+        )
+        self.direct_kind_folders_check.setToolTip(
+            tr(
+                "Only for direct links to files (not videos). A file of an unknown kind stays in the main folder.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.direct_kind_folders_check, row, 0, 1, 4)
+        row += 1
+
         self.subdirectory_playlist_title_check = QCheckBox(tr("Give each playlist its own subfolder", "OptionsPanel"))
         self.subdirectory_playlist_title_check.setChecked(True)
         grid.addWidget(self.subdirectory_playlist_title_check, row, 0, 1, 4)

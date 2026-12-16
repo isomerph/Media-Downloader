@@ -2159,6 +2159,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
         raw["post_download_rules"] if "post_download_rules" in raw else (base or {}).get("post_download_rules", [])
     )
     validated["avoid_overwrite"] = _bool_field(raw, base, "avoid_overwrite", True)
+    validated["direct_kind_folders"] = _bool_field(raw, base, "direct_kind_folders", False)
     validated["embed_metadata"] = _bool_field(raw, base, "embed_metadata", False)
     validated["embed_chapters"] = _bool_field(raw, base, "embed_chapters", False)
     validated["embed_thumb_in_file"] = _bool_field(raw, base, "embed_thumb_in_file", False)
