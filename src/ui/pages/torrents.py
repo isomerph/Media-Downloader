@@ -67,6 +67,16 @@ from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import ChipGroup
 
 
+def scan_badge(status) -> str:
+    """Plain words for a torrent's virus-scan state ("" when it has none)."""
+    return {
+        "clean": tr("Scanned: clean", "Torrents"),
+        "infected": tr("The scan flagged a file", "Torrents"),
+        "running": tr("Scanning...", "Torrents"),
+        "interrupted": tr("Scan interrupted", "Torrents"),
+    }.get(str(status or ""), "")
+
+
 class TorrentsPage(TorrentDetailMixin, QWidget):
     """Torrent list on top, details below, and the controls a torrent client has."""
 
@@ -819,11 +829,14 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
             text, sort = (f"{value} ({total})" if total else str(value)), value
         else:
             text, sort = str(value if value is not None else ""), str(value if value is not None else "").lower()
+        scan = scan_badge(t.get("scan_status"))
+        if key == "name" and t.get("scan_status") == "infected":
+            text = "\u26a0 " + text  # a flagged torrent is visible in the list without opening its details
         if item.text() != text:
             item.setText(text)
         item.setData(SORT_ROLE, sort)
         if key == "name":
-            item.setToolTip(f"{t['name']}\n{t['save_path']}")
+            item.setToolTip(f"{t['name']}\n{t['save_path']}" + (f"\n{scan}" if scan else ""))
 
     def _apply_filter(self) -> None:
         wanted = self.filter_combo.currentData() or "All"
