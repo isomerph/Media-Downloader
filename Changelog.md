@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Docs:** new [Run from source](docs/RUN_FROM_SOURCE.md) guide (git, uv, FFmpeg, Linux system libraries, troubleshooting); README, install, usage, development and systemd pages refreshed.
+- **Server dependencies:** `requirements-server.txt` is gone. The headless server's packages are now the `server` group in `pyproject.toml`, locked in `uv.lock`; the Dockerfile, CI paths, Dependabot and the systemd guide use `uv sync --only-group server`.
+
 - **Queue:** the combined speed graph is hidden until you press the new **Speed graph** button, and it is no longer cut off at the bottom.
 - **Advanced options:** every tab (Audio, Subtitles, Metadata, Files, Authentication, Network, Extras, Processing) now holds its own controls; they had all been drawn on the Format tab. The Audio tab says when it only applies to Audio only downloads.
 - **Filename format:** when a preset is chosen, the greyed-out box shows that preset instead of old custom text (your custom text is kept for when you pick Custom again). Template names such as `CON`, `NUL` or `COM1` get a leading underscore.

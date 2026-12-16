@@ -5,9 +5,9 @@ name: Docker image
 on:
   push:
     branches: [main, unstable]
-    paths: ["Dockerfile", "docker-compose.yml", "requirements-server.txt", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
+    paths: ["Dockerfile", "docker-compose.yml", "pyproject.toml", "uv.lock", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
   pull_request:
-    paths: ["Dockerfile", "docker-compose.yml", "requirements-server.txt", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
+    paths: ["Dockerfile", "docker-compose.yml", "pyproject.toml", "uv.lock", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
   workflow_dispatch:
 
 permissions:

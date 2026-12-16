@@ -17,7 +17,7 @@ convert files automatically, follow channels for new uploads, and script it all 
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)
 ![Status](https://img.shields.io/badge/Status-Active%20Development-orange?style=for-the-badge)
 
-[Install](#install) · [Features](docs/FEATURES.md) · [How to use](docs/USAGE.md) · [Development](docs/DEVELOPMENT.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [License](#license)
+[Install](#-install) · [Run from source](docs/RUN_FROM_SOURCE.md) · [Features](docs/FEATURES.md) · [How to use](docs/USAGE.md) · [Development](docs/DEVELOPMENT.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [License](#license)
 
 </div>
 
@@ -56,36 +56,49 @@ Everyday tasks need no command-line arguments; power users get raw yt-dlp option
 
 The complete list is in [docs/FEATURES.md](docs/FEATURES.md).
 
-## Install
+## 🚀 Install
 
-**Windows:** download the latest zip from the [Releases](../../releases) page, unzip it and run `MediaDownloaderUltra.exe`.
-The portable zip keeps its settings next to the program. Check the download against `SHA256SUMS` on the release.
-Builds are not code-signed yet, so Windows SmartScreen may warn the first time.
+Pick the way that suits you. Every release lists a `SHA256SUMS` file; from 0.1.3 on it is also signed
+(`SHA256SUMS.sigstore.json`), and the app's own updater checks that signature before it installs an update.
 
-**Linux and macOS (experimental):** the Releases page also has a Linux tarball and a macOS (Apple silicon) `.app` zip. They are unsigned. On macOS, right-click the app and choose Open the first time. On Linux you may need the Qt system libraries (for example `libegl1` on Debian or Ubuntu).
+| | Platform | How |
+|---|---|---|
+| 🪟 **Windows** (main target) | Windows 10 / 11 | Download the zip from [Releases](../../releases), unzip it and run `MediaDownloaderUltra.exe`. The portable zip keeps its settings next to the program. Builds are not code-signed yet, so SmartScreen may warn the first time. |
+| 🐧 **Linux** (experimental) | x86-64 | Download the `.tar.gz`, unpack it, run `./MediaDownloaderUltra/MediaDownloaderUltra`. Needs FFmpeg. [Details](docs/INSTALL.md) |
+| 🍎 **macOS** (experimental) | Apple silicon | Download the `.app` zip, drag it to Applications, right-click → Open the first time. Needs FFmpeg. [Details](docs/INSTALL.md) |
+| 🧑‍💻 **From source** | Windows, macOS, Linux | See below, or the [full guide](docs/RUN_FROM_SOURCE.md). |
+| 🐳 **Server** | Docker, systemd | A headless server with a web console: [`docker-compose.yml`](docker-compose.yml), [SYSTEMD.md](docs/SYSTEMD.md). |
 
-**From source (Windows, macOS, Linux):**
+### Run from source in four commands
 
 ```bash
 git clone https://github.com/isomerph/Media-Downloader.git
 cd Media-Downloader
-uv sync
-uv run python src/ui/main.py
+uv sync --python 3.13          # a private .venv with Python and every locked package
+uv run python src/ui/main.py   # start the app
 ```
 
-You need [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 or newer and the locked packages) and FFmpeg and FFprobe on your `PATH` (or set in the app). aria2 and Deno are optional.
-Where to get them: [FFmpeg](https://ffmpeg.org/download.html) · [Deno](https://deno.com/runtime) · [aria2](https://github.com/aria2/aria2/releases).
+You need **[git](https://git-scm.com/downloads)**, **[uv](https://docs.astral.sh/uv/getting-started/installation/)**
+and **[FFmpeg](https://ffmpeg.org/download.html) with FFprobe** on your `PATH`. You do not need to install Python: uv
+fetches it. aria2 and Deno are optional.
+
+Installing those three tools, Linux system libraries, running the command line and the server, updating and
+troubleshooting are all in **[docs/RUN_FROM_SOURCE.md](docs/RUN_FROM_SOURCE.md)**.
 
 ## Documentation
 
 | | |
 |---|---|
+| [Run from source](docs/RUN_FROM_SOURCE.md) | Clone, install uv and the dependencies, start the app, troubleshooting |
+| [Install a release](docs/INSTALL.md) | Linux and macOS builds, checksums and signatures |
 | [How to use](docs/USAGE.md) | First download, playlists, automation, command line, headless mode |
 | [Features](docs/FEATURES.md) | The full feature list and technology stack |
 | [Development](docs/DEVELOPMENT.md) | Tests, automated checks, project structure |
 | [Local API and MCP](docs/API.md) | Control the app from scripts and other tools |
 | [Browser extension](docs/BROWSER_EXTENSION.md) | Send links from your browser |
 | [Roadmap](ROADMAP.md) · [Changelog](Changelog.md) | What is planned and what changed |
+| [Server (systemd)](docs/SYSTEMD.md) | Run the headless server at boot |
+| [Security](SECURITY.md) · [Threat model](docs/THREAT_MODEL.md) | Reporting problems and what the app defends against |
 | [Releasing](docs/releasing.md) | How a release is made |
 
 ## Contributing

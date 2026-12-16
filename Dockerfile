@@ -6,8 +6,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements-server.txt .
-RUN pip install --no-cache-dir -r requirements-server.txt
+# The server's packages are the "server" group in pyproject.toml, locked in uv.lock (no Qt).
+COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-default-groups --only-group server
+ENV PATH="/app/.venv/bin:$PATH"
 
 COPY src/core ./src/core
 RUN useradd --create-home --uid 1000 mdu && mkdir -p /config /downloads && chown mdu /config /downloads

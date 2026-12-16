@@ -12,9 +12,11 @@ Thanks for helping. Bug reports, ideas, translations and code are all welcome.
 ```bash
 git clone https://github.com/isomerph/Media-Downloader.git
 cd Media-Downloader
-uv sync                      # Python 3.13 and the locked packages, in .venv
+uv sync --python 3.13        # Python 3.13 and the locked packages, in .venv
 uv run python src/ui/main.py
 ```
+
+New to uv or on Linux? [docs/RUN_FROM_SOURCE.md](docs/RUN_FROM_SOURCE.md) explains each step, including FFmpeg and the system libraries Qt needs.
 
 [uv](https://docs.astral.sh/uv/), Node.js (checks the browser extension rules) and FFmpeg/FFprobe on your PATH are needed for the full test suite.
 
@@ -33,8 +35,8 @@ Run these from the repository root; CI runs the same:
 ```bash
 uvx ruff check src tests
 uv run --with mypy mypy             # must report no issues (the CI baseline is 0)
-uv run python -m unittest tests.test_<area> -v        # the tests you touched
-uv run python -m unittest discover -s tests -v        # the whole suite
+uv run python -m pytest tests/test_<area>.py -q       # the tests you touched (run from the repository root)
+uv run python tests/run_suite.py                       # the whole suite, one process per file (what CI runs)
 ```
 
 Rules the tests enforce, and the usual causes of review comments:

@@ -1,6 +1,6 @@
 # How to use
 
-A walkthrough of everyday tasks, the command line and headless mode. Install steps are in the [README](../README.md#install).
+A walkthrough of everyday tasks, the command line and headless mode. Install steps are in the [README](../README.md#-install); running from a clone is in [RUN_FROM_SOURCE.md](RUN_FROM_SOURCE.md).
 
 ## 1. Your first download
 
@@ -29,14 +29,26 @@ MP3"* or *"video larger than 500 MB → move to D:\Archive"*. Rules run top to b
    - **Add to the queue automatically** — only when the link box is empty; otherwise you are told instead.
 3. **Check now** to try it. The first check records existing videos so nothing old is downloaded.
 
-## 5. When something fails
+## 5. Working with the queue
+
+- **Reorder:** drag a *waiting* card up or down (cards that are already downloading or finished stay put), or use
+  right-click → **Move up / down / to top / to bottom**.
+- **Select:** click a card to see its details; click it again, or the empty space beside the cards, to clear the selection.
+- **Speed graph:** the **Speed graph** button next to Cards / Table shows or hides the combined download speed.
+- **Open or find a finished file:** right-click → **Open file** or **Show in folder** (the same two actions as the
+  notification when a download finishes). History uses the same names.
+- **Checking finished files:** after a download the app can decode the file to make sure it is complete. Only one file
+  is checked at a time, so a large batch shows *Verifying* for a while; the tray tooltip says how many are being
+  checked. The check, and which files it covers, can be changed in the options (Files → automatic verification).
+
+## 6. When something fails
 
 Failed cards say what went wrong and offer a one-click fix (for example *Use cookies* or *Lower quality*).
 Right-click queue items for **Retry with…** and bulk actions.
 
 **Automatic retries.** Only network, proxy, HTTP and rate-limit failures are retried, each under its own toggle in Settings. Errors that will not change on a second try (not found, private or removed video, login required, disk full, verification failed) are never retried automatically; use **Retry** to try again by hand. The delay is the fixed number of seconds you set, or your per-attempt schedule if you entered one.
 
-## 6. Handy shortcuts and tips
+## 7. Handy shortcuts and tips
 
 | Do this | To get this |
 |---|---|
@@ -46,7 +58,7 @@ Right-click queue items for **Retry with…** and bulk actions.
 | Private session | Nothing is saved to history; wipe it from the top bar |
 | Export diagnostic bundle (File menu) | A redacted zip for bug reports |
 
-## 7. Settings explained
+## 8. Settings explained
 
 ### Parallel downloads
 How many downloads run at the same time (Queue page, **Queue settings**). More is faster until your connection or the
@@ -82,8 +94,15 @@ browser where you are signed in and choose it here; the downloader then acts as 
 computer.
 
 ### File names
-**Filename format** chooses how files are named. *Custom* takes a yt-dlp output template, for example
-`%(uploader)s - %(title)s.%(ext)s`. Characters that are not allowed in file names are replaced for you.
+**Filename format** (Download page → Advanced options → **Files**) chooses how files are named. *Custom* takes a yt-dlp
+output template, for example `%(uploader)s - %(title)s.%(ext)s`. Characters that are not allowed in file names are
+replaced for you, paths that try to leave the folder are neutralised, and Windows device names such as `CON` or `NUL`
+get an underscore. The box is greyed out unless *Custom* is chosen; it then shows the preset's template and keeps your
+own text for the next time you pick *Custom*.
+
+### Advanced download options
+The **Advanced options** window has one tab per area: **Format**, **Audio**, **Subtitles**, **Metadata**, **Files**,
+**Authentication**, **Network**, **Extras**, **Processing** and **Developer**. **Apply to all tabs** (on the Format tab) re-applies the preferred quality to every link tab.
 
 ---
 
@@ -91,13 +110,13 @@ computer.
 
 ```bash
 # Download a single URL
-python main.py --cli --url https://example.com/video --folder ./downloads
+uv run python src/ui/main.py --cli --url https://example.com/video --folder ./downloads
 
 # Download URLs from a file using a profile
-python main.py --cli --urls-file links.txt --profile "Podcast MP3"
+uv run python src/ui/main.py --cli --urls-file links.txt --profile "Podcast MP3"
 
 # Preview without downloading
-python main.py --cli --url URL --dry-run
+uv run python src/ui/main.py --cli --url URL --dry-run
 ```
 
 | Option | Description |
@@ -125,7 +144,7 @@ python main.py --cli --url URL --dry-run
 ## Run headless with the web console or Docker
 
 ```
-python src/core/system/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
+uv run python src/core/system/integration.py serve --host 0.0.0.0 --allowed-host nas.lan
 ```
 
-Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: edit the token in `docker-compose.yml`, then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker files have not been built or run yet.
+Open `http://nas.lan:8765/` and sign in with the API token (the token file path is printed at start, or set `MDU_API_TOKEN`). With Docker: edit the token in `docker-compose.yml`, then `docker compose up -d`. The server speaks plain HTTP; put it behind an HTTPS reverse proxy before exposing it to the internet. The Docker image is built from the locked `server` dependency group and smoke-tested by CI on every change to it. For a service at boot see [SYSTEMD.md](SYSTEMD.md).

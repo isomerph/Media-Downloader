@@ -1,6 +1,17 @@
 # Development
 
-How to run the tests, what the automated checks do, and where things live. Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md); releases are in [releasing.md](releasing.md).
+How to set up a working copy, run the tests, what the automated checks do, and where things live. Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md); releases are in [releasing.md](releasing.md).
+
+## 🛠️ Set up
+
+Follow [RUN_FROM_SOURCE.md](RUN_FROM_SOURCE.md) (git, uv, FFmpeg, `uv sync --python 3.13`). Then, for development:
+
+```bash
+uv pip install pytest ruff mypy vulture   # the checks CI runs (uvx/uv run --with works too)
+git switch unstable                       # work happens here; release PRs go to main
+```
+
+The server needs no Qt and has its own locked group: `uv sync --no-default-groups --only-group server`.
 
 ## 🧪 Testing
 
@@ -16,7 +27,7 @@ uv run python -m mypy                   # run from the repo root
 is logged as FLAKY and the run still shows it, so flaky tests are visible and not hidden. Do not use
 `unittest discover`: tests rely on one process per file.
 
-Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`). Python 3.12 or newer is required (the packaged builds ship 3.13).
+Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`; the headless server is the `server` group in the same file). After editing dependencies run `uv lock` and commit both files. Python 3.12 or newer is required (the packaged builds ship 3.13).
 Install [Node.js](https://nodejs.org) too (it checks the browser extension's capture rules). FFmpeg and FFprobe are
 found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).
 Everything the tests share lives in `tests/_testkit.py`: it makes Qt run without opening windows, quiets the cosmetic
@@ -39,9 +50,10 @@ and then extra connections gain nothing. The result is written to `benchmarks/la
 | `tests.yml` | `tests/run_suite.py` on Windows, Linux and macOS, FFmpeg check, skipped-test check, log upload |
 | `code-quality.yml` | Ruff (F, E9, B, I, UP, S rules), mypy and a compile check |
 | `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies; also runs weekly |
+| `docker.yml` | Builds the server image from the locked `server` group and runs a smoke test |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |
 | `build.yml` | PyInstaller build of the Windows app, file check, starts `mdu-cli.exe`, uploads a zip |
-| `release.yml` | Push a tag such as `v1.0.0`: version check, tests, build, then a GitHub release with the zips, checksums, notes and build provenance (see [releasing.md](releasing.md)) |
+| `release.yml` | Push a tag such as `v1.0.0`: version check, tests, build, then a GitHub release with the zips, checksums, a Sigstore signature, an SBOM, notes and build provenance (see [releasing.md](releasing.md)) |
 | `pr.yml` | Labels pull requests by the files they change and checks the title |
 | `dependabot.yml` | Weekly update pull requests for Python packages and for the actions themselves |
 
@@ -64,6 +76,7 @@ Media-Downloader/
 │   └── ui/             # PySide6 interface (subpackages: window, dialogs, pages, queue_view, toolkit, system)
 ├── tests/              # Automated tests (one file per area, plus small helpers starting with _)
 ├── Changelog.md
+├── Dockerfile / docker-compose.yml   # the headless server image
 ├── LICENSE
 ├── project_structure.txt
 ├── pyproject.toml      # dependencies, Ruff, mypy and coverage settings

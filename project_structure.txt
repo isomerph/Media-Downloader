@@ -314,7 +314,6 @@
 +-- project_structure.txt
 +-- pyproject.toml
 +-- README.md
-+-- requirements-server.txt
 +-- ROADMAP.md
 +-- SECURITY.md
 +-- uv.lock
