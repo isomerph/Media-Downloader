@@ -223,7 +223,7 @@ class QueueStateMixin:
         group = self.manager.get_group(item_id)
         haystack = ""
         if item:
-            haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
+            haystack = f"{item.get('title', '')} {item.get('url', '')} {item.get('folder') or ''}".lower()
         elif group:
             haystack = group.get("title", "").lower()
             # L11: a group row should also be visible when any of its
@@ -237,7 +237,7 @@ class QueueStateMixin:
             for child_id in group.get("child_ids", []):
                 child_item = self.manager.get_item(child_id)
                 if child_item:
-                    child_haystack = f"{child_item.get('title', '')} {child_item.get('url', '')}".lower()
+                    child_haystack = f"{child_item.get('title', '')} {child_item.get('url', '')} {child_item.get('folder') or ''}".lower()
                     if query in child_haystack:
                         row.setHidden(False)
                         return
@@ -256,7 +256,7 @@ class QueueStateMixin:
         if item is None:
             card.setVisible(False)
             return
-        haystack = f"{item.get('title', '')} {item.get('url', '')}".lower()
+        haystack = f"{item.get('title', '')} {item.get('url', '')} {item.get('folder') or ''}".lower()
         matched = query in haystack
         if not matched and item.get("group_id"):
             group = self.manager.get_group(item["group_id"])
