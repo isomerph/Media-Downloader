@@ -485,8 +485,11 @@ class DialogsController:
         elif self._w.queue_manager.battery_hold:
             status = tr("\U0001f50b {status} \u2022 on battery", "MainWindow").format(status=status)
         tooltip = f"{APP_NAME}\n{status}"
-        if active:
+        if active_items:
             tooltip += f"\nProgress: {progress}%"
+        elif verifying:
+            # Finished downloading, now being checked: there is no percentage to show.
+            tooltip += "\n" + tr("Checking {n} finished file(s)", "MainWindow").format(n=verifying)
         self._w._tray_icon.setToolTip(tooltip[:127])
         self._w._tray_status_action.setText(status)
         self._w._tray_pause_action.setEnabled(queue_active > 0)

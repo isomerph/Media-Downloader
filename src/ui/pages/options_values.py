@@ -88,6 +88,9 @@ class OptionsValues:
         return self.filename_format_combo.currentText()
 
     def custom_filename_template(self) -> str:
+        stash = getattr(self, "_custom_stash", None)
+        if stash is not None and self.filename_format_combo.currentText() != "Custom":
+            return stash  # the box shows the preset; the user's own text is kept aside
         return self.custom_filename_edit.text()
 
     def current_outtmpl(self) -> str:

@@ -173,6 +173,7 @@ from ui.toolkit.kit import (
     _extract_urls_from_mime,
     install_menu_style,
 )
+from ui.toolkit.screen_fit import install_screen_fit
 from ui.window.main_parts import _NAV_ITEMS, DownloaderWindowParts, _extract_mdu_scheme_url
 from ui.window.main_support import (  # noqa: F401  (re-exported: other modules and tests use these names from main)
     _MAX_URL_FILE_BYTES,
@@ -304,6 +305,7 @@ def main() -> None:
     ButtonEffects.install(app)
     install_accessibility_namer(app)
     install_menu_style(app)
+    install_screen_fit(app)
 
     # Set the application-wide icon. Qt applies this to every window
     # and dialog created after this call - including the first-run

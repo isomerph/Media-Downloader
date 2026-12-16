@@ -428,6 +428,21 @@ class QueueActionsMixin:
         # Cards view: full re-layout is cheap at queue sizes.
         self._reposition_cards()
 
+    def _drop_card(self, item_id: str, pos: QPoint) -> None:
+        """A queued card was dropped at ``pos`` (cards-host coordinates): put it before the waiting card under
+        the pointer, or after the last waiting card when dropped below them."""
+        waiting = set(self.manager.get_pending_order())
+        target = None
+        for other_id in self.manager.get_pending_order():
+            card = self._cards.get(other_id)
+            if card is None or other_id == item_id or not card.isVisible():
+                continue
+            if pos.y() < card.geometry().center().y():
+                target = other_id
+                break
+        if item_id in waiting:
+            self.manager.move_item_before(item_id, target)
+
     def _toggle_total_graph(self, on: bool) -> None:
         self.total_graph.setVisible(bool(on))
         if on:

@@ -2334,6 +2334,20 @@ class QueueManager:
         self.queue_reordered.emit()
         return True
 
+    def move_item_before(self, item_id: str, target_id: str | None) -> bool:
+        """Put a waiting item just before ``target_id`` (the end when ``target_id`` is None or not waiting)."""
+        item = self.queue_items.get(item_id)
+        if not item or item["status"] != "Queued" or item_id not in self.pending_ids or item_id == target_id:
+            return False
+        order = [i for i in self.pending_ids if i != item_id]
+        at = order.index(target_id) if target_id in order else len(order)
+        order.insert(at, item_id)
+        if order == list(self.pending_ids):
+            return False
+        self.pending_ids = deque(order)
+        self.queue_reordered.emit()
+        return True
+
     def get_pending_order(self) -> list[str]:
         return list(self.pending_ids)
 

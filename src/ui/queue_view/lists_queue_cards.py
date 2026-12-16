@@ -2,9 +2,10 @@
 
 Split out of lists_queue.py; everything here is still importable from lists_queue."""
 
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QDrag, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -156,6 +157,9 @@ def _muted(text: str = "") -> QLabel:
 # ---------------------------------------------------------------------------
 # Per-item card
 # ---------------------------------------------------------------------------
+
+
+QUEUE_DRAG_MIME = "application/x-mdu-queue-item"
 
 
 class QueueItemCard(QFrame):
@@ -459,8 +463,37 @@ class QueueItemCard(QFrame):
         pos = self.menu_btn.mapToGlobal(QPoint(self.menu_btn.width(), self.menu_btn.height()))
         self.menu_requested.emit(self.item_id, pos)
 
+    def mousePressEvent(self, event) -> None:
+        self._drag_start = event.position().toPoint() if event.button() == Qt.LeftButton else None
+        self._dragged = False
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        start = getattr(self, "_drag_start", None)
+        if (
+            start is not None
+            and self._status == "Queued"
+            and (event.position().toPoint() - start).manhattanLength() >= QApplication.startDragDistance()
+        ):
+            # Only waiting items can be reordered. The drop is handled by the queue page.
+            self._drag_start = None
+            self._dragged = True
+            mime = QMimeData()
+            mime.setData(QUEUE_DRAG_MIME, self.item_id.encode())
+            drag = QDrag(self)
+            drag.setMimeData(mime)
+            drag.setPixmap(self.grab().scaledToWidth(min(self.width(), 360), Qt.SmoothTransformation))
+            drag.setHotSpot(start)
+            drag.exec(Qt.MoveAction)
+            return
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+        if (
+            event.button() == Qt.LeftButton
+            and not getattr(self, "_dragged", False)
+            and self.rect().contains(event.position().toPoint())
+        ):
             self.clicked.emit(self.item_id)
         super().mouseReleaseEvent(event)
 

@@ -55,6 +55,7 @@ from core.utils import (
     format_size,
     open_file,
     open_folder,
+    reveal_file,
 )
 from ui.queue_view.facade import FacadeProxy
 from ui.queue_view.lists_history_card import (
@@ -1379,18 +1380,16 @@ class HistoryWidget(QWidget):
         folder = entry.get("folder")
 
         if file_path and os.path.isfile(file_path):
-            # 2.5: label "Play" for audio/video so the intent is
-            # obvious; "Open File" for anything else (PDF, image,
-            # text). Both route through open_file's default-handler
-            # path with its extension allow-list.
+            # One name for every kind of file, matching the finished-download notification.
             _ext = Path(file_path).suffix.lower()
             _is_media = _ext in _VIDEO_EXTS or _ext in _AUDIO_EXTS
-            _label = tr("Play", "HistoryWidget") if _is_media else tr("Open File", "HistoryWidget")
-            menu.addAction(_label, lambda e=entry: self._play_entry(e))
+            menu.addAction(tr("Open file", "HistoryWidget"), lambda e=entry: self._play_entry(e))
             if _is_media and library_dialogs.preview_available():
                 menu.addAction(tr("Preview here", "HistoryWidget"), lambda e=entry: self._preview_entry(e))
-        if folder and os.path.isdir(folder):
-            menu.addAction(tr("Open Folder", "HistoryWidget"), lambda p=folder: open_folder(p))
+        if file_path and os.path.isfile(file_path):
+            menu.addAction(tr("Show in folder", "HistoryWidget"), lambda p=file_path: reveal_file(p))
+        elif folder and os.path.isdir(folder):
+            menu.addAction(tr("Show in folder", "HistoryWidget"), lambda p=folder: open_folder(p))
         if file_path:
             menu.addAction(
                 tr("Copy File Path", "HistoryWidget"), lambda p=file_path: QApplication.clipboard().setText(p)

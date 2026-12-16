@@ -254,15 +254,15 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         add_category, grid, grid_host, row = self._build_basics(outer)
         (row,) = self._build_preferred_quality_advanced(grid, row)
         grid, row = self._build_container_audio_format(add_category, grid, row)
-        (row,) = self._build_subtitles(add_category, grid, row)
-        (row,) = self._build_thumbnail_metadata_chapters(add_category, grid, row)
-        (row,) = self._build_filename_template(add_category, grid, row)
-        (row,) = self._build_auto_organize(grid, row)
-        (row,) = self._build_automatic_verification_rules(grid, row)
-        (row,) = self._build_cookies(add_category, grid, row)
-        (row,) = self._build_network(add_category, grid, row)
-        self._build_aria2c_external_downloader(add_category)
-        (row,) = self._build_virus_scan(grid, row)
+        grid, row = self._build_subtitles(add_category, grid, row)
+        grid, row = self._build_thumbnail_metadata_chapters(add_category, grid, row)
+        grid, row = self._build_filename_template(add_category, grid, row)
+        grid, row = self._build_auto_organize(grid, row)
+        grid, row = self._build_automatic_verification_rules(grid, row)
+        grid, row = self._build_cookies(add_category, grid, row)
+        grid, row = self._build_network(add_category, grid, row)
+        grid = self._build_aria2c_external_downloader(add_category)
+        (row,) = self._build_virus_scan(grid, 0)
         self._build_clip_trim(add_category, grid, row)
         self._build_advanced_options_toggle(grid_host, outer)
 
@@ -308,7 +308,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         row = 0
         self._media_only_pages = []  # tabs that mean nothing for a plain file (zip, iso...)
 
-        def add_category(name: str, media_only: bool = False) -> None:
+        def add_category(name: str, media_only: bool = False) -> QGridLayout:
             nonlocal grid, row
             page = QWidget()
             if media_only:
@@ -318,6 +318,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             grid.setVerticalSpacing(6)
             grid_host.addTab(page, name)
             row = 0
+            return grid
 
         add_category(tr("Format", "OptionsPanel"), media_only=True)
         return add_category, grid, grid_host, row
@@ -370,7 +371,8 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         video_format_grid = grid
         video_format_row = row
 
-        add_category(tr("Audio", "OptionsPanel"), media_only=True)
+        grid = add_category(tr("Audio", "OptionsPanel"), media_only=True)
+        row = 0
         self.audio_format_label = QLabel(tr("Save as:", "OptionsPanel"))
         self.audio_format_combo = QComboBox()
         # Display text is translated; the stored/compared value is the
@@ -413,6 +415,12 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.mp3_quality_label, row, 2)
         grid.addWidget(self.mp3_quality_combo, row, 3)
         row += 1
+        self.audio_tab_note = QLabel(
+            tr("These options apply to Audio only downloads. Choose Audio only above.", "OptionsPanel")
+        )
+        self.audio_tab_note.setWordWrap(True)
+        grid.addWidget(self.audio_tab_note, row, 0, 1, 4)
+        grid.setRowStretch(row + 1, 1)
 
         grid = video_format_grid
         row = video_format_row
@@ -433,7 +441,8 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
 
     def _build_subtitles(self, add_category, grid, row):
         # -- Subtitles ------------------------------------------------------
-        add_category(tr("Subtitles", "OptionsPanel"), media_only=True)
+        grid = add_category(tr("Subtitles", "OptionsPanel"), media_only=True)
+        row = 0
         self.download_subs_check = QCheckBox(tr("Download subtitles, languages:", "OptionsPanel"))
         self.download_subs_check.toggled.connect(self._on_subs_toggled)
         grid.addWidget(self.download_subs_check, row, 0)
@@ -500,11 +509,12 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.subtitle_delivery_combo.setEnabled(False)
         grid.addWidget(self.subtitle_delivery_combo, row, 3)
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_thumbnail_metadata_chapters(self, add_category, grid, row):
         # -- Thumbnail / metadata / chapters ---------------------------------
-        add_category(tr("Metadata", "OptionsPanel"), media_only=True)
+        grid = add_category(tr("Metadata", "OptionsPanel"), media_only=True)
+        row = 0
         self.download_thumb_check = QCheckBox(tr("Download thumbnail image", "OptionsPanel"))
         grid.addWidget(self.download_thumb_check, row, 0, 1, 2)
 
@@ -580,11 +590,12 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         )
         grid.addWidget(self.save_comments_check, row, 0, 1, 4)
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_filename_template(self, add_category, grid, row):
         # -- Filename template ------------------------------------------------
-        add_category(tr("Files", "OptionsPanel"))
+        grid = add_category(tr("Files", "OptionsPanel"))
+        row = 0
         grid.addWidget(QLabel(tr("Filename format:", "OptionsPanel")), row, 0)
         self.filename_format_combo = QComboBox()
         self.filename_format_combo.addItems(FILENAME_FORMAT_OPTIONS)
@@ -620,7 +631,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         grid.addWidget(self.filename_preview_label, row, 1, 1, 3)
         self.custom_filename_edit.textChanged.connect(self._update_filename_preview)
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_auto_organize(self, grid, row):
         # -- Auto-organize -------------------------------------------------
@@ -655,7 +666,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             4,
         )
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_automatic_verification_rules(self, grid, row):
         # -- Automatic verification rules -----------------------------------
@@ -691,11 +702,12 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             4,
         )
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_cookies(self, add_category, grid, row):
         # -- Cookies ---------------------------------------------------------
-        add_category(tr("Authentication", "OptionsPanel"))
+        grid = add_category(tr("Authentication", "OptionsPanel"))
+        row = 0
         grid.addWidget(QLabel(tr("Saved cookie profile:", "OptionsPanel")), row, 0)
         self.cookie_profile_combo = QComboBox()
         grid.addWidget(_with_help(self.cookie_profile_combo, "cookie_profile"), row, 1)
@@ -748,11 +760,12 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.cookie_file_browse_btn.clicked.connect(self._browse_cookie_file)
         grid.addWidget(self.cookie_file_browse_btn, row, 3)
         row += 1
-        return (row,)
+        return grid, row
 
     def _build_network(self, add_category, grid, row):
         # -- Proxy / user-agent / retries -------------------------------------
-        add_category(tr("Network", "OptionsPanel"))
+        grid = add_category(tr("Network", "OptionsPanel"))
+        row = 0
         proxy_label = QWidget()
         proxy_row = QHBoxLayout(proxy_label)
         proxy_row.setContentsMargins(0, 0, 0, 0)
@@ -1006,11 +1019,11 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                     else self.retry_policy_changed.emit(self.retry_policy())
                 )
             )
-        return (row,)
+        return grid, row
 
     def _build_aria2c_external_downloader(self, add_category):
         # -- aria2c external downloader ---------------------------------
-        add_category(tr("Extras", "OptionsPanel"))
+        return add_category(tr("Extras", "OptionsPanel"))
 
     def _build_virus_scan(self, grid, row):
         # -- Virus scan of finished downloads (works for every kind of file) -------------------
@@ -1201,7 +1214,8 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
 
     def _build_clip_trim(self, add_category, grid, row):
         # -- Clip / trim -------------------------------------------------------
-        add_category(tr("Processing", "OptionsPanel"), media_only=True)
+        grid = add_category(tr("Processing", "OptionsPanel"), media_only=True)
+        row = 0
         self.clip_enabled_check = QCheckBox(tr("Clip a time range only", "OptionsPanel"))
         self.clip_enabled_check.toggled.connect(self._on_clip_toggled)
         grid.addWidget(self.clip_enabled_check, row, 0)
@@ -1314,6 +1328,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.max_size_spin.setVisible(is_video)
         self.audio_format_label.setVisible(not is_video)
         self.audio_format_combo.setVisible(not is_video)
+        self.audio_tab_note.setVisible(is_video)
         self._on_audio_format_changed()
         self.quality_options_changed.emit()
 
@@ -1352,7 +1367,21 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.subtitle_delivery_combo.setEnabled(checked)
 
     def _on_filename_format_changed(self, *_args) -> None:
-        is_custom = self.filename_format_combo.currentText() == "Custom"
+        choice = self.filename_format_combo.currentText()
+        is_custom = choice == "Custom"
+        # The box shows the chosen preset while it is greyed out; the user's own text waits in the stash.
+        if is_custom:
+            stash = getattr(self, "_custom_stash", None)
+            if stash is not None:
+                self.custom_filename_edit.setText(stash)
+                self._custom_stash = None
+        elif choice in FILENAME_TEMPLATES:
+            if (
+                getattr(self, "_custom_stash", None) is None
+                and self.custom_filename_edit.text() not in FILENAME_TEMPLATES.values()
+            ):
+                self._custom_stash = self.custom_filename_edit.text()
+            self.custom_filename_edit.setText(FILENAME_TEMPLATES[choice])
         self.custom_filename_edit.setEnabled(is_custom)
         if hasattr(self, "filename_insert_btn"):
             self.filename_insert_btn.setEnabled(is_custom)

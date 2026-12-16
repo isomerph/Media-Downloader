@@ -38,7 +38,7 @@ from core.utils import (
     open_file,
     parse_speed,
 )
-from ui.queue_view.lists_queue_cards import QueueGroupHeader, QueueItemCard, _muted
+from ui.queue_view.lists_queue_cards import QUEUE_DRAG_MIME, QueueGroupHeader, QueueItemCard, _muted
 from ui.queue_view.progress_graphs import SegmentMap, SpeedGraph
 from ui.toolkit import kit as ui_kit
 
@@ -314,9 +314,6 @@ class QueueBuildMixin:
         self._cards_layout.setContentsMargins(2, 2, 2, 2)
         self._cards_layout.setSpacing(8)
         self._cards_layout.addStretch(1)
-        # A click on the empty space around the cards clears the selection.
-        self._cards_host.installEventFilter(self)
-        self.cards_scroll.viewport().installEventFilter(self)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(7)
@@ -400,6 +397,10 @@ class QueueBuildMixin:
 
         # -- Keyboard shortcuts on the tree view only ----------------------
         self.tree.installEventFilter(self)
+        # Clicking the empty space around the cards clears the selection; dropping a card there reorders.
+        self._cards_host.installEventFilter(self)
+        self._cards_host.setAcceptDrops(True)
+        self.cards_scroll.viewport().installEventFilter(self)
         self.tree.setToolTip(
             tr(
                 "Delete: remove \u00b7 Space: pause/resume \u00b7 Enter: open file or "
@@ -410,6 +411,16 @@ class QueueBuildMixin:
         )
 
     def eventFilter(self, obj, event) -> bool:
+        if obj is self._cards_host and event.type() in (
+            QEvent.DragEnter,
+            QEvent.DragMove,
+            QEvent.Drop,
+        ):
+            if event.mimeData().hasFormat(QUEUE_DRAG_MIME):
+                event.acceptProposedAction()
+                if event.type() == QEvent.Drop:
+                    self._drop_card(bytes(event.mimeData().data(QUEUE_DRAG_MIME)).decode(), event.position().toPoint())
+                return True
         if (
             obj in (self._cards_host, self.cards_scroll.viewport())
             and event.type() == QEvent.MouseButtonPress
