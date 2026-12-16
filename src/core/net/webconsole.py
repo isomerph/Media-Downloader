@@ -103,7 +103,35 @@ function render(items){
   });
   Object.keys(rows).forEach(function(k){if(!seen[k]){var r=rows[k];if(r.parentNode)r.parentNode.removeChild(r);delete rows[k]}});
 }
+var view='downloads';
+function fmtRate(n){n=parseFloat(n);if(!isFinite(n)||n<=0)return '';return (n>=1048576?(n/1048576).toFixed(1)+' MB/s':Math.round(n/1024)+' KB/s')}
+function simple(rowsData){
+  var box=$('list');rows={};box.textContent='';
+  if(!rowsData.length){box.appendChild(el('div','meta','Nothing here.'));return}
+  rowsData.forEach(function(r){var row=el('div','item'),head=el('div','row');
+    head.appendChild(el('span','title grow',r.title));head.appendChild(el('span','pill '+(r.cls||''),r.pill));
+    row.appendChild(head);if(r.meta)row.appendChild(el('div','meta',r.meta));box.appendChild(row)});
+}
+function showOther(){
+  var path=view==='history'?'/history?limit=100':'/torrents';
+  return api('GET',path).then(function(j){
+    setText($('msg'),notice||'');
+    if(view==='history'){
+      simple((j.entries||[]).map(function(e){return{title:e.title||e.url||'',pill:e.status||'',cls:e.status,
+        meta:[e.date,e.website,e.file_path].filter(Boolean).join(' · ')}}));
+      setText($('status'),(j.entries||[]).length+' recent');
+    }else{
+      var list=j.torrents||[];
+      simple(list.map(function(t){var pct=parseFloat(t.progress);
+        var bits=[isFinite(pct)?Math.round(pct*(pct<=1?100:1))+'%':'',t.size,fmtRate(t.down_rate)&&'down '+fmtRate(t.down_rate),
+          fmtRate(t.up_rate)&&'up '+fmtRate(t.up_rate),t.peers!=null?t.peers+' peers':'',t.scan_status&&'scan: '+t.scan_status,t.error];
+        return{title:t.name||t.id,pill:t.paused?'paused':(t.state||''),meta:bits.filter(Boolean).join(' · ')}}));
+      setText($('status'),list.length+' torrent(s)');
+    }
+  }).catch(function(e){if(e.status===501){simple([]);setText($('msg'),'Torrents are not available in this app.')}else showErr(e)});
+}
 function refresh(){
+  if(view!=='downloads'){return showOther()}
   if(inflight){again=true;return inflight}           // one request at a time: an older reply can never overwrite a newer one
   inflight=Promise.all([api('GET','/downloads'),api('GET','/status')]).then(function(r){
     setText($('msg'),notice||(limited?LIMIT:''));render(r[0].items||[]);
@@ -123,6 +151,7 @@ $('addform').addEventListener('submit',function(e){e.preventDefault();
     var bad=(r.items||[]).filter(function(i){return i.status==='Rejected'});
     say(bad.length?bad.length+' link(s) were rejected: '+(bad[0].error||'not accepted')+(bad.length>1?' (and others)':''):'');refresh()}).catch(showErr)});
 [['pauseall','/queue/pause'],['resumeall','/queue/resume'],['retryall','/queue/retry-failed']].forEach(function(p){$(p[0]).addEventListener('click',act(p[1]))});
+$('view').addEventListener('change',function(){view=this.value;rows={};$('list').textContent='';$('filter').classList.toggle('hidden',view!=='downloads');['pauseall','resumeall','retryall'].forEach(function(i){$(i).classList.toggle('hidden',view!=='downloads')});refresh()});
 $('filter').addEventListener('change',function(){filter=this.value;refresh()});
 $('signout').addEventListener('click',function(){signOut('')});
 if(token)start();
@@ -141,6 +170,7 @@ _BODY = """<main>
 <section class="card"><form id="addform"><label for="urls">Links (one per line: web pages, files, magnets, .torrent, Metalink, ftp)</label>
 <textarea id="urls" rows="3"></textarea><div class="row end gap"><button class="primary" type="submit">Add downloads</button></div></form></section>
 <section class="card"><div class="row"><span id="status" class="grow" role="status"></span>
+<select id="view" aria-label="View"><option value="downloads">Downloads</option><option value="torrents">Torrents</option><option value="history">History</option></select>
 <select id="filter" aria-label="Show"><option value="">All</option><option value="downloading">Downloading</option><option value="queued">Queued</option>
 <option value="paused">Paused</option><option value="done">Done</option><option value="failed">Failed</option><option value="canceled">Canceled</option></select>
 <button id="pauseall" type="button">Pause all</button><button id="resumeall" type="button">Resume all</button>

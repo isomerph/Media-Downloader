@@ -1356,6 +1356,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertNotIn("unsafe-inline", webconsole.CSP)
         self.assertNotIn("innerHTML", page)
 
+    def test_console_offers_downloads_torrents_and_history_views_read_only(self):
+        page = webconsole.PAGE.decode()
+        for value in ("downloads", "torrents", "history"):
+            self.assertIn(f'<option value="{value}">', page)
+        self.assertIn("/history?limit=100", page)
+        self.assertIn("'/torrents'", page)
+        self.assertNotIn("/torrents/settings", page)  # settings are never edited from the browser page
+
     def test_unknown_host_is_refused_for_page_and_api(self):
         port = self.start()
         self.assertEqual(request(port, "GET", "/", host="evil.example")[0], 403)
