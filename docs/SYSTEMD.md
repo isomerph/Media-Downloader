@@ -5,11 +5,12 @@ on Linux. (Docker users: see `docker-compose.yml` instead.)
 
 ## 1. Install
 
+Install [uv](https://docs.astral.sh/uv/) first (`curl -LsSf https://astral.sh/uv/install.sh | sh`). The full source setup is in [RUN_FROM_SOURCE.md](RUN_FROM_SOURCE.md).
+
 ```
 git clone https://github.com/isomerph/Media-Downloader /opt/media-downloader
 cd /opt/media-downloader
-python3 -m venv .venv
-.venv/bin/pip install -r requirements-server.txt   # the server needs no Qt
+uv sync --python 3.13 --no-default-groups --only-group server   # the server needs no Qt
 ```
 
 FFmpeg must be on the `PATH` of the service (install it with your package manager).
@@ -55,4 +56,4 @@ user's home folder, and use `systemctl` without `--user`.
   for that.
 - The unit makes most of the system read-only for the service. If you save downloads somewhere else, add that folder to
   `ReadWritePaths=`.
-- Updating: `git pull && .venv/bin/pip install -r requirements-server.txt && systemctl --user restart mdu-serve`.
+- Updating: `git pull && uv sync --python 3.13 --no-default-groups --only-group server && systemctl --user restart mdu-serve`.

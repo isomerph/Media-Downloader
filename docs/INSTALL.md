@@ -3,7 +3,7 @@
 Each release can include a Linux and a macOS build next to the Windows one. They are built by GitHub Actions, are
 **not signed**, and are only checked by starting the packaged program in the build job. Treat them as experimental and
 please report problems with your system and the app's log. If a build is missing from a release, that platform's build
-failed that time; run from source instead (see the README).
+failed that time; [run from source](RUN_FROM_SOURCE.md) instead.
 
 You always need **FFmpeg and FFprobe** installed. They are not bundled.
 
@@ -11,8 +11,10 @@ You always need **FFmpeg and FFprobe** installed. They are not bundled.
 
 1. Download `MediaDownloaderUltra-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:
    `sha256sum -c SHA256SUMS --ignore-missing`
-   To also check that the checksums were signed by this project's release workflow (needs [cosign](https://docs.sigstore.dev/cosign/installation/)), download `SHA256SUMS.sigstore.json` too:
+   From 0.1.3 on the checksums are also signed by this project's release workflow (Sigstore). To check that yourself
+   (needs [cosign](https://docs.sigstore.dev/cosign/installation/)), download `SHA256SUMS.sigstore.json` too:
    `cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp '^https://github.com/isomerph/Media-Downloader/\.github/workflows/release\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
+   The app's built-in update check does the same verification for you.
 2. Unpack and run:
    ```bash
    tar -xzf MediaDownloaderUltra-linux-x86_64.tar.gz
@@ -36,7 +38,7 @@ Start at sign-in (Settings) writes `~/.config/autostart/media-downloader-ultra.d
 4. Install FFmpeg, for example with [Homebrew](https://brew.sh): `brew install ffmpeg-full`. The plain `ffmpeg` formula has no subtitle support (libass), so "burn subtitles" would fail with it.
 
 The command-line program is inside the app: `/Applications/MediaDownloaderUltra.app/Contents/MacOS/mdu-cli --help`.
-Intel Macs are not built; run from source there.
+Intel Macs are not built; [run from source](RUN_FROM_SOURCE.md) there.
 
 ## What does not work yet
 
