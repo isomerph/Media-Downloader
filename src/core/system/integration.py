@@ -2126,7 +2126,10 @@ def cli_main(argv: list) -> int:
             dry_panel.apply_settings(dry_profile.get("settings") or {})
         dry_panel.current_settings_dict()
         if args.json:
-            print(json.dumps({"dry_run": True, "would_queue": list(accepted)}, indent=2, ensure_ascii=False))
+            from core.net.login_preflight import check_batch
+
+            report = {"dry_run": True, "would_queue": list(accepted), "logins": check_batch(list(accepted))}
+            print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
             for url in accepted:
                 print(f"would queue: {url}")

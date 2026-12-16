@@ -44,7 +44,9 @@ class JsonReportTests(unittest.TestCase):
             code = integration.cli_main(["--url", "https://example.com/v", "--dry-run", "--json"])
         self.assertEqual(code, 0)
         document = json.loads(out.getvalue())
-        self.assertEqual(document, {"dry_run": True, "would_queue": ["https://example.com/v"]})
+        self.assertTrue(document["dry_run"])
+        self.assertEqual(document["would_queue"], ["https://example.com/v"])
+        self.assertEqual([entry["host"] for entry in document["logins"]], ["example.com"])
 
 
 if __name__ == "__main__":
