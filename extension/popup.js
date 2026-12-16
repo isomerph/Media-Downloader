@@ -14,6 +14,16 @@ $("send").onclick = () => api.tabs.query({ active: true, currentWindow: true }, 
   });
 });
 
+// Send every open tab of this window (web pages and magnets only; the app skips what it cannot download).
+$("sendTabs").onclick = () => api.tabs.query({ currentWindow: true }, (tabs) => {
+  const urls = (tabs || []).map((t) => t.url).filter((u) => /^https?:\/\//i.test(u || ""));
+  if (!urls.length) { $("status").className = "bad"; $("status").textContent = "No web pages are open in this window."; return; }
+  api.runtime.sendMessage({ type: "send-urls", urls: Array.from(new Set(urls)) }, (r) => {
+    $("status").className = r && r.ok ? "ok" : "bad";
+    $("status").textContent = r && r.ok ? `Sent ${urls.length} tab(s) to the app` : ((r && r.error) || "Could not reach the app");
+  });
+});
+
 const RULES = typeof MDU_DEFAULT_RULES !== "undefined" ? MDU_DEFAULT_RULES : { captureDownloads: true, minMb: 1, blockedSites: [], passLogins: false };
 let activeHost = "";
 

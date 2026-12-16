@@ -432,6 +432,15 @@ class ExtensionFilesTests(unittest.TestCase):
         for ref in refs:
             self.assertTrue((self.dir / ref).is_file(), ref)
 
+    def test_send_all_tabs_button_and_alarm_based_badge_reset(self):
+        self.assertIn("alarms", self.manifest["permissions"])
+        self.assertIn('id="sendTabs"', (self.dir / "popup.html").read_text(encoding="utf-8"))
+        self.assertIn("sendTabs", (self.dir / "popup.js").read_text(encoding="utf-8"))
+        self.assertNotIn(
+            "setTimeout",
+            (self.dir / "background.js").read_text(encoding="utf-8").split("api.alarms")[0].split("function notify")[1],
+        )
+
     def test_pinned_key_gives_a_stable_id(self):
         ext_id = bi.chromium_extension_id()
         self.assertRegex(ext_id, r"^[a-p]{32}$")
