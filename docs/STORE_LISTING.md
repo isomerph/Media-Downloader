@@ -30,6 +30,7 @@ no server of ours is involved.
 | `contextMenus` | Adds the right-click entries for links, media and pages. |
 | `downloads` | Only for the optional "take over browser downloads" switch: it reads a new download's address and cancels the browser's copy once the app has accepted it. |
 | `storage` | Remembers that one switch on this device. |
+| `alarms` | Clears the small "sent" badge on the toolbar icon a few seconds after a link is sent. A timer alone would be lost when the browser stops the extension's background worker. |
 | `scripting` | Only when you press "Choose links on this page": runs one small function in the current tab that lists its links, so you can choose which to send. Nothing runs on its own. |
 | `activeTab` | Reads the address of the current tab when you click the toolbar button or the page menu entry. |
 
