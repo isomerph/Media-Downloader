@@ -649,6 +649,7 @@ class DirectDownloader:
     def _run(self) -> Result:
         self.folder.mkdir(parents=True, exist_ok=True)
         probe = self.probe()
+        self.final_url = probe.url  # where the link really led, for the activity timeline
         name = self.filename or probe.filename
         final = self._claimed = claim_output(self.folder / name, self.overwrite)
         part = final.with_name(final.name + PART_SUFFIX)

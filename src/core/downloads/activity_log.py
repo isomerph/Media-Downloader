@@ -15,7 +15,20 @@ MAX_TEXT = 300
 
 # The event kinds, in the order a download normally passes through them. Anything else is stored as "note",
 # so the timeline only ever holds names the API and the views know about.
-KINDS = ("queued", "started", "paused", "resumed", "retry", "verifying", "finished", "failed", "canceled", "note")
+KINDS = (
+    "queued",
+    "started",
+    "paused",
+    "resumed",
+    "retry",
+    "redirect",
+    "mirror",
+    "verifying",
+    "finished",
+    "failed",
+    "canceled",
+    "note",
+)
 
 
 class ActivityLog:

@@ -118,5 +118,31 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(manager.activity_for(item_id), [])
 
 
+class RedirectAndMirrorNotesTests(unittest.TestCase):
+    def test_new_kinds_are_known(self):
+        from core.downloads.activity_log import KINDS
+
+        self.assertIn("redirect", KINDS)
+        self.assertIn("mirror", KINDS)
+
+    def test_worker_notes_a_redirect_to_another_host(self):
+        import threading
+        from types import SimpleNamespace
+
+        from core.downloads.direct_worker import DirectWorker
+
+        notes = []
+        worker = DirectWorker("id", "https://a.test/f", {}, threading.Event(), lambda: False)
+        worker.note_hook = lambda kind, text: notes.append((kind, text))
+        worker._engine = SimpleNamespace(final_url="https://cdn.b.test/f?token=secret")
+        worker._note_redirect("https://a.test/f")
+        self.assertEqual(notes, [("redirect", "a.test sent the download to cdn.b.test")])
+        self.assertNotIn("secret", str(notes))
+        notes.clear()
+        worker._engine = SimpleNamespace(final_url="https://a.test/other")
+        worker._note_redirect("https://a.test/f")
+        self.assertEqual(notes, [])  # same host: nothing to report
+
+
 if __name__ == "__main__":
     unittest.main()
