@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **New Feeds page.** RSS feeds have their own place in the sidebar (Ctrl+7) instead of a dialog inside Torrents; the Torrents toolbar button still opens the same list.
+- **Page names.** The sidebar now says Add (was Download) and Downloads (was Queue). Shortcuts and routes are unchanged.
+- **Docs.** `docs/UI_AUDIT.md` and `docs/DESIGN_SYSTEM.md` describe the current interface and the redesign plan; two more inline styles moved into the theme.
+
 ## 0.1.4 — 2026-12-17
 
 - **Command line:** `--json` now works for downloads (one JSON document with every result, exit code and failure count on stdout) and for `--dry-run`.

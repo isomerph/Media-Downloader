@@ -123,7 +123,7 @@ class NavRailTests(unittest.TestCase):
         self.assertIsInstance(_window.nav_list, NavRailList)
         self.assertIsInstance(_window._nav_delegate, NavRailDelegate)
         self.assertIsInstance(_window.pages, surfaces.FadeStack)
-        self.assertEqual(_window.nav_list.count(), 6)
+        self.assertEqual(_window.nav_list.count(), 7)
 
     def test_old_nav_api_still_works(self):
         _window._show_page("history")

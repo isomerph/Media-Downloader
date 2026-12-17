@@ -282,6 +282,7 @@ class PagesController:
             "download": self._w._build_download_page,
             "queue": self._w._build_queue_page,
             "torrents": self._w._build_torrents_page,
+            "feeds": self._w._build_feeds_page,
             "history": self._w._build_history_page,
             "tools": self._w._build_tools_page,
             "settings": self._w._build_settings_page,
@@ -868,6 +869,12 @@ class PagesController:
         if torrent_core.available() and torrent_core.has_saved_torrents():
             QTimer.singleShot(0, self._w.torrents_page.engine)  # carry on with last session's torrents
         return self._w.torrents_page
+
+    def _build_feeds_page(self) -> QWidget:
+        from ui.pages.feeds_page import FeedsPage
+
+        self._w.feeds_page = FeedsPage(lambda: self._w.torrents_page.rss_check(True))
+        return self._w.feeds_page
 
     def _build_history_page(self) -> QWidget:
         self._w.history_widget = HistoryWidget()

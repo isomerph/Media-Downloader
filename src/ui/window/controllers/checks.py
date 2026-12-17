@@ -6,6 +6,7 @@ import time
 
 from PySide6.QtCore import QTimer
 
+from core import shortcuts as shortcut_defaults
 from core import utils as command_search
 from core.base import (
     tr,
@@ -84,11 +85,11 @@ class ChecksController:
                 f"{nav} {tr(label, 'MainWindow')}",
                 tr("Navigate", "MainWindow"),
                 (name,),
-                f"Ctrl+{index}",
+                shortcut_defaults.ACTIONS.get(f"go.{name}", ("", ""))[1],
                 icon_name,
                 lambda n=name: self._w._show_page(n),
             )
-            for index, (name, icon_name, label) in enumerate(_NAV_ITEMS, 1)
+            for name, icon_name, label in _NAV_ITEMS
         ]
         commands += [
             Command(
