@@ -1,6 +1,6 @@
 # Roadmap
 
-> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-15 for 0.1.3). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-17 for 0.1.4 and the UI redesign plan). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
 
 The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
 `IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
@@ -30,6 +30,27 @@ Details are in `Changelog.md`; the finished backlog IDs and their evidence are s
   retry option, "Recommended" restores what a profile changed.
 - **Maintainability:** `core/` and `ui/` packages, controllers, typed queue and history items, Ruff and mypy clean,
   coverage floor 62%, Windows runs `-W error`, one test process per file.
+
+## UI. Desktop redesign track (priority; source: the 2026-12-17 Features & Improvement Plan)
+
+A staged redesign of the Qt Widgets interface into one coherent download workbench. It builds on the existing
+controllers and core services; it does not rewrite the engines, queue model or storage, and it adds no WebView, QML or
+second UI framework. Each phase leaves the app launchable, ships as its own small pull request, and keeps every
+existing page route and shortcut working. Advanced controls are grouped, never removed.
+
+| Phase | Scope | Exit gate | Status |
+|-------|-------|-----------|--------|
+| UI-0 | Audit and experience specification: screen inventory, routes, shortcuts, dialogs, settings ownership, duplicated or dead controls, low-fidelity layouts for Overview, Add/Analyse, Downloads, Details, History, Settings | an inventory in `docs/UI_AUDIT.md` (written, awaiting your review and the open decisions at its end); nothing can disappear by accident | in progress |
+| UI-1 | Design foundations: theme tokens, type and spacing scales, surface levels, control variants, icon rules, focus, empty/loading/error patterns, motion rules; a component gallery | existing colour presets still work; contrast and widget tests pass; no per-page copy-pasted styling | planned |
+| UI-2 | Application shell and navigation: sidebar, page headers, global search entry, primary Add Download action, feedback placement; fix navigation highlight alignment (the oval highlight with a rectangular shadow) and resize behaviour | all pages reachable, shortcuts valid, no duplicated navigation state, screenshots at normal and narrow widths | planned |
+| UI-3 | Add/Analyse workflow: URL entry, batch analysis, result selection, advanced options disclosure, destination and filename summary, one queue action; absorbs 24, 25b | single and batch flows work, selected-only queueing correct, tests for cancel, invalid, duplicate, playlist, partial failure | planned |
+| UI-4 | Downloads and detail inspector: compact list, state hierarchy, bulk actions, inspector (overview, activity, files, settings, advanced) | every lifecycle state clear; actions still call existing controllers; tests for selection, reorder, live updates | planned |
+| UI-5 | History, Torrents, Feeds, Tools on the shared shell; cross-view search | the 50,000-entry history benchmark does not regress; torrent and RSS behaviour unchanged | planned |
+| UI-6 | Settings: global defaults separate from per-download properties, searchable groups, safe group resets; absorbs 22b, 27b | settings round-trip tests, reset tests for values and side effects | planned |
+| UI-7 | Qualification: motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text, title bars; absorbs 26, 28b | screenshot and accessibility evidence; effects degrade gracefully; no startup regression | planned |
+
+Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
+no setting that is ambiguous between global default and one download, no removed power-user control.
 
 ## Status model
 
@@ -68,7 +89,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 ## P2. UX gaps (user-visible polish)
 
-Still open:
+Still open (each is mapped to a UI phase above, not a separate project):
 
 22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
     once somewhere else, so each needs a "set to default" function before a reset can be offered.
@@ -103,7 +124,27 @@ Still open:
 44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
     you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
 51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files
-    and sidecars; first-run dependency wizard.
+    and sidecars (the manual partial-file cleanup exists); first-run dependency wizard.
+
+### New or sharpened items from the 2026-12-17 plan
+
+- **P1 security and trust:** connect-time check for yt-dlp's own connections (see #8; test the real networking path);
+  API timeout and cancellation semantics with an operation ID and status lookup; saved-login storage on Linux and macOS
+  (research, migration and failure behaviour first); atomic writes for user-requested exports; RAR password handling
+  (document the limit if no safe interface exists); bundled-binary inventory (tool, version, source, SHA-256, licence
+  text) checked at release.
+- **P2 features:** global search across Queue and History (privacy rules kept, debounced); safe cleanup of stale
+  partial files and sidecars (a manual "Clean Up Partial Files" with a list and confirmation already exists in Tools;
+  still open: age rules, sidecars, quarantine, never automatic by default); first-run dependency and capability wizard
+  built on the Diagnostics Center; remaining Settings reset groups (inside UI-6); quick download of a single link card
+  (inside UI-3).
+- **P3 companion:** extension quality picker (API contract first), Firefox build and store preparation (owner
+  publishes), capture while the app is closed, web console SSE (read-only), hardware encoders (needs hardware),
+  reproducible torrent benchmark (no libtorrent tuning before it).
+
+Execution order: 0.1.4 release proof; roadmap reconciliation; UI-0 to UI-7 in order; security and reliability work
+alongside where practical (an immediate exposure is never held back for the UI); then binary inventory, global search
+and cleanup; then extension and web console; then hardware encoders and the benchmark.
 
 ## P4. Large or decision-gated
 
