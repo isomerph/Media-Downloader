@@ -45,6 +45,9 @@ class PagesMixin:
     def _show_torrent_in_history(self, name):
         return self._pages._show_torrent_in_history(name)
 
+    def _queue_feed_items(self, urls, folder):
+        return self._pages._queue_feed_items(urls, folder)
+
     def _show_page(self, name):
         return self._pages._show_page(name)
 

@@ -15,13 +15,13 @@ The exact versions and hashes of each release are in its software bill of materi
 | cffi | 2.1.1 | MIT-0 |
 | charset-normalizer | 3.5.3 | MIT |
 | colorama | 0.4.6 | BSD License |
-| cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause |
-| curl-cffi | 0.17.0 | MIT |
+| cryptography | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
+| curl-cffi | 0.17.1 | MIT |
 | dnspython | 2.9.2 | ISC |
 | email-validator | 2.4.0 | The Unlicense (Unlicense) |
 | greenlet | 3.5.6 | MIT AND PSF-2.0 |
 | id | 1.6.1 | Apache Software License |
-| idna | 3.20 | BSD-3-Clause |
+| idna | 3.22 | BSD-3-Clause |
 | inflate64 | 1.0.4 | GNU Lesser General Public License v2 or later (LGPLv2+) |
 | libtorrent | 2.1.3 | BSD |
 | markdown-it-py | 4.3.0 | MIT License |
@@ -48,7 +48,7 @@ The exact versions and hashes of each release are in its software bill of materi
 | pyftpdlib | 2.2.0 | see the package |
 | pygments | 2.21.0 | BSD-2-Clause |
 | pyjwt | 2.15.1 | MIT |
-| pyppmd | 1.3.1 | LGPL-2.1-or-later |
+| pyppmd | 1.3.3 | LGPL-2.1-or-later |
 | pyqtgraph | 0.14.0 | MIT |
 | pyside6 | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
 | pyside6-addons | 6.12.1 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only |
@@ -69,14 +69,14 @@ The exact versions and hashes of each release are in its software bill of materi
 | sigstore | 4.6.0 | Apache-2.0 |
 | sigstore-models | 0.0.6 | see the package |
 | sigstore-rekor-types | 0.0.18 | Apache Software License |
-| texttable | 1.7.4 | MIT |
+| texttable | 1.7.5 | MIT |
 | tuf | 7.0.1 | Apache-2.0 OR MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | typing-inspection | 0.4.5 | MIT |
 | urllib3 | 2.8.0 | MIT |
 | websockets | 17.4 | BSD-3-Clause |
-| yt-dlp | 2026.11.23 | Unlicense |
-| yt-dlp-ejs | 0.8.0 | Unlicense AND MIT AND ISC |
+| yt-dlp | 2026.12.6 | Unlicense |
+| yt-dlp-ejs | 0.9.0 | Unlicense AND MIT AND ISC |
 
 ## Programs shipped or used next to the app
 

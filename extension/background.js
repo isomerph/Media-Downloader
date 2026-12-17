@@ -38,8 +38,10 @@ function notify(text, ok, tabId) {
   api.action.setBadgeText({ text: ok ? "OK" : "!" });
   api.action.setBadgeBackgroundColor({ color: ok ? "#2e7d32" : "#c62828" });
   api.action.setTitle({ title: "Media Downloader Ultra: " + text });
-  setTimeout(() => api.action.setBadgeText({ text: "" }), 4000);
+  // A service worker can be stopped before a timer fires, so the badge is cleared by an alarm instead.
+  try { api.alarms.create("mdu-clear-badge", { when: Date.now() + 4000 }); } catch (e) { api.action.setBadgeText({ text: "" }); }
 }
+api.alarms.onAlarm.addListener((alarm) => { if (alarm.name === "mdu-clear-badge") api.action.setBadgeText({ text: "" }); });
 
 api.runtime.onInstalled.addListener(() => {
   api.contextMenus.removeAll(() => {

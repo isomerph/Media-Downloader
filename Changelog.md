@@ -523,6 +523,11 @@ A large interface, accessibility and safety release. The main changes:
 
 ## ✨ Added
 
+- **RSS feeds for videos and audio.** A feed can now hold videos and audio as well as torrents; new items go to the normal download queue.
+- **Web console views.** Read-only Torrents and History views next to Downloads.
+- **Extension: send all tabs**, and the badge reset no longer depends on a timer the browser can stop.
+- **Batch login preflight** in `--dry-run --json`, tray balloon throttle, torrent scan state in the torrent list, queue filter matches the destination folder.
+
 - **Site logins for plain files.** Settings > Authentication > "Manage site logins..." saves a username and password for a site (`files.example.com`, or `*.example.com` for every subdomain). Plain-file downloads, size checks, the site grabber and mirrors then sign in with HTTP Basic, and only for the site the login is saved for (never after a redirect to another host). A link written as `https://user:pass@host/file.zip` works too: the app moves the login into the store and strips it from the address, so it never lands in the queue, history or settings backups. Passwords are encrypted for your Windows account (the Windows Data Protection API); on other systems they are only obscured and the file is readable by its owner alone. yt-dlp jobs also get the saved username and password for sites whose extractor logs in. Digest and NTLM sign-in are not supported and show as a 401 error.
 - **Download properties.** Right-click a queued, paused, failed or cancelled download > "Properties..." to change its address (paste a fresh link when the old one expired: what was already downloaded is kept when the new address serves the same file), referer, user agent, speed limit, number of connections, and the site login. Saving restarts the download. Running and finished downloads can't be edited; pause or cancel first.
 
@@ -1109,6 +1114,8 @@ persisted file mean "no override" rather than "unlimited".
 ---
 
 ## 🔄 Changed
+
+- Dependencies updated: cryptography 51.0.1, yt-dlp 2026.12.6, yt-dlp-ejs 0.9.0, curl-cffi, idna, pyppmd, texttable, playwright, pyinstaller-hooks-contrib; cosign-installer 4.1.4 (cosign itself stays pinned at v3.0.1).
 
 - Diagnostics Center shows per-tool version-mismatch errors with
   actionable upgrade instructions.

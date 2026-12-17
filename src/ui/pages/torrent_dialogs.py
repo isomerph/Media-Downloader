@@ -795,6 +795,10 @@ class FeedEditDialog(QDialog):
         self.interval_spin.setRange(rss.MIN_INTERVAL, 10080)
         self.interval_spin.setSuffix(tr(" minutes", "Torrents"))
         self.interval_spin.setValue(int(feed.get("interval_min", 30)))
+        self.kind_combo = QComboBox()
+        self.kind_combo.addItem(tr("Torrents (magnet or .torrent links)", "Torrents"), "torrent")
+        self.kind_combo.addItem(tr("Videos and audio (pages for the download queue)", "Torrents"), "media")
+        self.kind_combo.setCurrentIndex(1 if feed.get("kind") == "media" else 0)
         self.enabled_check = QCheckBox(tr("Check this feed", "Torrents"))
         self.enabled_check.setChecked(feed.get("enabled", True) is not False)
         self.existing_check = QCheckBox(tr("Also add the items already in the feed", "Torrents"))
@@ -802,6 +806,7 @@ class FeedEditDialog(QDialog):
         for widget, name in (
             (self.name_edit, "Name"),
             (self.url_edit, "Feed address"),
+            (self.kind_combo, "Feed contains"),
             (self.include_edit, "Add items that match"),
             (self.exclude_edit, "Skip items that match"),
             (self.label_edit, "Label"),
@@ -846,6 +851,7 @@ class FeedEditDialog(QDialog):
             "label": self.label_edit.text().strip(),
             "folder": self.folder_edit.text().strip(),
             "interval_min": self.interval_spin.value(),
+            "kind": self.kind_combo.currentData(),
             "enabled": self.enabled_check.isChecked(),
             "add_existing": self.existing_check.isChecked(),
         }

@@ -432,6 +432,15 @@ class ExtensionFilesTests(unittest.TestCase):
         for ref in refs:
             self.assertTrue((self.dir / ref).is_file(), ref)
 
+    def test_send_all_tabs_button_and_alarm_based_badge_reset(self):
+        self.assertIn("alarms", self.manifest["permissions"])
+        self.assertIn('id="sendTabs"', (self.dir / "popup.html").read_text(encoding="utf-8"))
+        self.assertIn("sendTabs", (self.dir / "popup.js").read_text(encoding="utf-8"))
+        self.assertNotIn(
+            "setTimeout",
+            (self.dir / "background.js").read_text(encoding="utf-8").split("api.alarms")[0].split("function notify")[1],
+        )
+
     def test_pinned_key_gives_a_stable_id(self):
         ext_id = bi.chromium_extension_id()
         self.assertRegex(ext_id, r"^[a-p]{32}$")
@@ -1346,6 +1355,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn(webconsole._hash(style), webconsole.CSP)
         self.assertNotIn("unsafe-inline", webconsole.CSP)
         self.assertNotIn("innerHTML", page)
+
+    def test_console_offers_downloads_torrents_and_history_views_read_only(self):
+        page = webconsole.PAGE.decode()
+        for value in ("downloads", "torrents", "history"):
+            self.assertIn(f'<option value="{value}">', page)
+        self.assertIn("/history?limit=100", page)
+        self.assertIn("'/torrents'", page)
+        self.assertNotIn("/torrents/settings", page)  # settings are never edited from the browser page
 
     def test_unknown_host_is_refused_for_page_and_api(self):
         port = self.start()

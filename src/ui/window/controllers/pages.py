@@ -399,6 +399,15 @@ class PagesController:
                 return
         self._w.history_widget.add_entry(entry)
 
+    def _queue_feed_items(self, urls: list, folder: str) -> None:
+        """New items of a "videos and audio" RSS feed go to the normal download queue (same URL rules as pasting)."""
+        from ui.system.qt_bridge import WindowBackend
+
+        try:
+            WindowBackend(self._w).add_urls([str(u) for u in urls], folder or None)
+        except Exception:  # noqa: BLE001 - a feed must never break the window; the items stay unseen only if added
+            pass
+
     def _show_torrent_in_history(self, name: str) -> None:
         self._w._show_page("history")
         self._w.history_widget.search_edit.setText(name)

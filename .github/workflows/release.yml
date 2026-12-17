@@ -74,7 +74,7 @@ jobs:
       # Keyless signing (Sigstore): no private key to keep. The signature names this repository's workflow, so a stolen
       # account cannot sign a build as if it came from here without running this workflow.
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.0.0
+        uses: sigstore/cosign-installer@v4.1.4
         with:
           # cosign 3 writes the standard Sigstore bundle (with the transparency-log inclusion proof) that the app's
           # verifier reads. cosign 2 wrote a legacy layout the 0.1.2 release still has.

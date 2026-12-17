@@ -67,9 +67,20 @@ from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import ChipGroup
 
 
+def scan_badge(status) -> str:
+    """Plain words for a torrent's virus-scan state ("" when it has none)."""
+    return {
+        "clean": tr("Scanned: clean", "Torrents"),
+        "infected": tr("The scan flagged a file", "Torrents"),
+        "running": tr("Scanning...", "Torrents"),
+        "interrupted": tr("Scan interrupted", "Torrents"),
+    }.get(str(status or ""), "")
+
+
 class TorrentsPage(TorrentDetailMixin, QWidget):
     """Torrent list on top, details below, and the controls a torrent client has."""
 
+    media_feed_items = Signal(list, str)  # page links from a "videos and audio" feed, and its save folder
     rss_found = Signal(list)  # [(feed, new items)] from the background check
     message = Signal(str)  # something short to show in the status bar
     torrent_finished = Signal(str)  # name, for a notification
@@ -545,6 +556,14 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
     def _on_rss_found(self, results: list) -> None:
         self._rss_busy = False
         for feed, items in results:
+            if feed.get("kind") == "media":
+                self.media_feed_items.emit([item["link"] for item in items], feed.get("folder", ""))
+                self.message.emit(
+                    tr("RSS {name}: sent {n} item(s) to the download queue", "Torrents").format(
+                        name=feed["name"], n=len(items)
+                    )
+                )
+                continue
             self.add_sources_later(
                 [item["link"] for item in items],
                 label=feed.get("label", ""),
@@ -819,11 +838,14 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
             text, sort = (f"{value} ({total})" if total else str(value)), value
         else:
             text, sort = str(value if value is not None else ""), str(value if value is not None else "").lower()
+        scan = scan_badge(t.get("scan_status"))
+        if key == "name" and t.get("scan_status") == "infected":
+            text = "\u26a0 " + text  # a flagged torrent is visible in the list without opening its details
         if item.text() != text:
             item.setText(text)
         item.setData(SORT_ROLE, sort)
         if key == "name":
-            item.setToolTip(f"{t['name']}\n{t['save_path']}")
+            item.setToolTip(f"{t['name']}\n{t['save_path']}" + (f"\n{scan}" if scan else ""))
 
     def _apply_filter(self) -> None:
         wanted = self.filter_combo.currentData() or "All"

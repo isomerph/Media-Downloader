@@ -49,6 +49,7 @@ from ui.dialogs.dialogs import (
 from ui.pages.panels import run_palette
 from ui.queue_view.lists import _confirm_plain, _safe_pct
 from ui.toolkit import kit as ui_kit
+from ui.toolkit.notify_throttle import NotifyThrottle
 from ui.window.main_support import _MAX_URL_FILE_BYTES, _find_app_icon_path
 
 try:
@@ -645,6 +646,9 @@ class DialogsController:
             return
 
         if self._w._tray_icon is not None and self._w._tray_icon.supportsMessages():
+            throttle = self.__dict__.setdefault("_balloon_throttle", NotifyThrottle())
+            if not throttle.allow():
+                return  # a burst of finished files: the queue and History already list them
             icon = QSystemTrayIcon.Information if success else QSystemTrayIcon.Warning
             self._w._tray_icon.showMessage(title, message, icon, 6000)
             return
