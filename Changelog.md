@@ -32,6 +32,8 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+## 0.1.4 — 2026-12-17
+
 - **Command line:** `--json` now works for downloads (one JSON document with every result, exit code and failure count on stdout) and for `--dry-run`.
 - **Plain file downloads:** new option *Sort plain file downloads into Archives, Documents, Installers, Images...* (Advanced options → Files).
 - **Queue:** *Retry with... → A new link...* for a failed download whose signed link expired; a *Preset* box in Queue settings (Full speed, Balanced, Quiet, Metered connection) sets parallel downloads and speed limit together.
