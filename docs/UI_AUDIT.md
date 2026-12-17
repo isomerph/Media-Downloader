@@ -119,3 +119,7 @@ real Windows window must come from the owner.
 - Details: a hideable side pane, hidden by default, only on wide windows, after the shell and Add flow.
 - Density: one compact design, no setting.
 - Reference colour preset: dark (light and dark both checked); other presets get automatic contrast checks only.
+
+Open question from the colour decision: the app has six presets (obsidian, graphite, midnight, stone, expressive,
+porcelain), each with light and dark palettes, and `expressive` is the default. "Dark preset" needs a name:
+obsidian, graphite or midnight? Also note `ui_density` already exists as a setting (see `docs/DESIGN_SYSTEM.md`).
