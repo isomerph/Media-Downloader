@@ -90,10 +90,13 @@ Settings or the options panel because that was easier; the plan wants this separ
 ## 6. Findings to act on
 
 1. The first page is an input form, not a summary. Decide whether an Overview adds value before building it.
-2. The nav highlight: the delegate skips drawing the selected row when the view is the rail
-   (`selected and not rail`); the rail's selection is drawn elsewhere. The user's report of an oval highlight with a
-   rectangular shadow is probably in that second drawing path. Trace it in UI-2 with a screenshot of the real
-   Windows window before changing anything.
+2. The nav highlight. The selection pill is one shape drawn by `NavRailList.paintEvent` on the viewport (a rounded
+   pill, with a gradient, a light band and an accent hairline), and the delegate draws nothing for the selected row on
+   the rail. A render of the real window with Qt's offscreen platform on Linux (History selected, after the slide
+   animation finished) shows a clean rounded pill with no rectangular shadow. So the oval-with-rectangle defect the
+   owner saw on Windows is not reproduced here and is probably specific to Windows (native style, DPI, or the
+   translucent glass effect). Trace it in UI-2 from a close screenshot of the real Windows window; do not change the
+   drawing blind.
 3. Names: "Download" (add page) versus "Queue" (the downloads) versus the plan's "Downloads". Pick words once.
 4. Feeds are hidden inside Torrents although they now feed the normal queue.
 5. Details of a download open in a dialog; an inspector pane is a new layout, not a restyle.
