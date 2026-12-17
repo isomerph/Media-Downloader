@@ -46,9 +46,10 @@ def _text(element) -> str:
     return (element.text or "").strip() if element is not None else ""
 
 
-def parse_feed(data: bytes) -> list[dict]:
+def parse_feed(data: bytes, kind: str = "torrent") -> list[dict]:
     """Items of an RSS 2.0 or Atom feed as [{"id", "title", "link"}]; ``link`` is a magnet link or a .torrent address
-    (an item with neither is left out). Feeds that declare entities are refused (they can blow up memory)."""
+    (an item with neither is left out). With ``kind="media"`` the link is the item's web page instead (a channel or
+    podcast feed), for the normal download queue. Feeds that declare entities are refused (they can blow up memory)."""
     if not isinstance(data, (bytes, bytearray)) or len(data) > MAX_FEED_BYTES:
         raise FeedError("The feed is missing or too large.")
     data = bytes(data)
@@ -91,10 +92,30 @@ def parse_feed(data: bytes) -> list[dict]:
                 found = _MAGNET.search(_text(child))
                 if found:
                     candidates.append((found.group(0), False))
+        if kind == "media":
+            link = _page_link(node)
+            if link:
+                items.append({"id": guid or link, "title": title or link, "link": link})
+            continue
         link = next((_unescape(c) for c, certain in candidates if certain or _is_torrent_link(c)), "")
         if link:
             items.append({"id": guid or link, "title": title or link, "link": link})
     return items
+
+
+def _page_link(node) -> str:
+    """The web page of a feed item: Atom ``<link rel="alternate" href>`` or RSS ``<link>text</link>``."""
+    fallback = ""
+    for child in node:
+        if _local(child.tag) != "link":
+            continue
+        address = (child.get("href") or _text(child) or "").strip()
+        if not re.match(r"https?://", address, re.I):
+            continue
+        if (child.get("rel") or "alternate") == "alternate":
+            return _unescape(address)
+        fallback = fallback or _unescape(address)
+    return fallback
 
 
 def _unescape(link: str) -> str:
@@ -179,6 +200,7 @@ def clean_feed(raw) -> dict | None:
         "name": str(raw.get("name") or urlsplit(url).netloc)[:100],
         "url": url,
         "enabled": raw.get("enabled", True) is not False,
+        "kind": "media" if raw.get("kind") == "media" else "torrent",
         "include": str(raw.get("include") or "")[:2000],
         "exclude": str(raw.get("exclude") or "")[:2000],
         "label": str(raw.get("label") or "")[:60],
@@ -226,7 +248,7 @@ def check_feed(feed: dict, fetch: Callable[[str], bytes] = fetch_feed, now: floa
     """Read one feed. Returns the new matching items; updates ``feed`` (seen list, time, last error) in place."""
     feed["last_checked"] = time.time() if now is None else now
     try:
-        items = parse_feed(fetch(feed["url"]))
+        items = parse_feed(fetch(feed["url"]), feed.get("kind", "torrent"))
     except FeedError as exc:
         feed["last_error"] = str(exc)[:300]
         return []

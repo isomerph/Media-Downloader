@@ -211,6 +211,7 @@ class ShellMixin:
         if hasattr(self, "torrents_page"):
             self.torrents_page.history_entry.connect(self._add_torrent_history)
             self.torrents_page.show_in_history.connect(self._show_torrent_in_history)
+            self.torrents_page.media_feed_items.connect(self._queue_feed_items)
         self.queue_manager.file_relocated.connect(self.history_widget.relocate_file)
         self.queue_manager.set_post_download_rules_provider(lambda: self.settings.get("post_download_rules", []))
         self._setup_tray()

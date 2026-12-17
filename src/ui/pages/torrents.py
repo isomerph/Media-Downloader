@@ -80,6 +80,7 @@ def scan_badge(status) -> str:
 class TorrentsPage(TorrentDetailMixin, QWidget):
     """Torrent list on top, details below, and the controls a torrent client has."""
 
+    media_feed_items = Signal(list, str)  # page links from a "videos and audio" feed, and its save folder
     rss_found = Signal(list)  # [(feed, new items)] from the background check
     message = Signal(str)  # something short to show in the status bar
     torrent_finished = Signal(str)  # name, for a notification
@@ -555,6 +556,14 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
     def _on_rss_found(self, results: list) -> None:
         self._rss_busy = False
         for feed, items in results:
+            if feed.get("kind") == "media":
+                self.media_feed_items.emit([item["link"] for item in items], feed.get("folder", ""))
+                self.message.emit(
+                    tr("RSS {name}: sent {n} item(s) to the download queue", "Torrents").format(
+                        name=feed["name"], n=len(items)
+                    )
+                )
+                continue
             self.add_sources_later(
                 [item["link"] for item in items],
                 label=feed.get("label", ""),
