@@ -10,7 +10,7 @@ machine, **(decide)** needs a decision first (listed in the backlog file under "
 ## What has been done so far (summary)
 
 Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
-[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0, 0.1.1, 0.1.2. Prepared: **0.1.3**.
+[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.3. Prepared: **0.1.4** (tag it after merging the version-bump PR).
 
 - **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
   console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
@@ -84,31 +84,26 @@ Still open:
 
 ## P3. Features, by value for effort
 
-30. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
-    capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
-31. **Web console:** history, torrent details, settings; live updates over SSE.
-32. **CLI:** IDM-style switches, JSON output for downloads (`--doctor --json` exists).
-33. **Per-download cookies and "refresh link"** for expired URLs.
-34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-36. **Per-download report:** why a link or file was blocked or flagged.
-37. **Aggregate queue speed graph.**
-38b. **Per-device pairing management in the window** (the API can list and revoke one device).
-39. **Unified RSS feeds** for video and torrents.
-40. **Background media-processing queue.**
-41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
-42. **Batch with different logins** (pre-flight check).
-43. **SFTP** (decide D1).
-44. **Reproducible benchmarks.**
-45. **Download categories and smart destinations** (media, archives, documents, installers into folders).
-46. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
-47. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
-    limits, speed, schedule and destination saved together).
-48. **Per-download activity log** (the timeline is kept and served at `/v1/downloads/{id}/activity`; redirects, mirror changes and a window view are still to do) (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
-    this and the per-download report above can share one view with the integrity details.
-49. **Queue import and export** between machines, without secrets; portable-mode migration.
-51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
-    source, type, status and destination; global search across queue and history; duplicate detection by file hash;
-    automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.
+Done (code and tests; see `Changelog.md`): 32 CLI `--json` for downloads and `--dry-run`; 33 retry with a new link;
+34 torrent scan state in the list; 36 and 48 activity timeline including redirects and mirror changes (window view
+exists); 37 speed graph; 38b pairing management; 39 RSS feeds for videos and audio; 40 post-processing runs on its own
+background pool; 42 login preflight in `--dry-run --json`; 45 optional folders by file type; 46 duplicate and
+conflict dialog plus filename preview; 47 bandwidth presets; 49 queue export and import; 51 queue filter by
+destination, tray notification throttle, duplicate detection by file hash.
+
+Still open:
+
+30. **Browser extension:** quality picker (needs a quality field in the add-download API), Firefox build and store
+    listings (need Firefox and your developer accounts), capture while the app is closed, cancel after the native
+    round trip. Done: send all tabs, alarm-based badge reset.
+31. **Web console:** settings editing (left out on purpose: a stolen token should not change app behaviour) and live
+    updates over SSE. Done: read-only Torrents and History views.
+41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback. Needs
+    matching hardware to test.
+44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
+    you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
+51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files
+    and sidecars; first-run dependency wizard.
 
 ## P4. Large or decision-gated
 
