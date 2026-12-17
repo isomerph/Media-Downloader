@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.4": (
+        "What's new:\n"
+        "  \u2022 RSS feeds can follow videos and audio, not only torrents\n"
+        "  \u2022 Web console: read-only Torrents and History views\n"
+        "  \u2022 Browser extension: send all tabs in a window\n"
+        '  \u2022 Bandwidth presets, optional folders by file type, and "A new link..." when retrying\n'
+        "  \u2022 Queue filter also matches the destination folder\n"
+    ),
     "0.1.3": (
         "What's new:\n"
         "  \u2022 Updates are now checked against the project's signed checksums before anything is installed\n"
