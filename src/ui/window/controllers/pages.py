@@ -309,10 +309,6 @@ class PagesController:
         self._w.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
         self._w.nav_toggle_btn.setIconSize(QSize(18, 18))
         self._w.nav_toggle_btn.setFixedSize(36, 36)
-        self._w.nav_toggle_btn.setStyleSheet(
-            "QToolButton#navToggle { border: none; background: transparent; border-radius: 18px; padding: 0; min-width: 0; min-height: 0; }"
-            "QToolButton#navToggle:hover { background: rgba(127, 127, 127, 40); }"
-        )
         self._w.nav_toggle_btn.clicked.connect(
             lambda: self._w._set_nav_collapsed(not self._w._nav_collapsed, remember=True)
         )

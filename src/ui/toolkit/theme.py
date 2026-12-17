@@ -829,6 +829,21 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     #topBar QLabel[role="subtitle"] {{
         color: {t["muted"]};
     }}
+    QToolButton#navToggle {{
+        border: none;
+        background: transparent;
+        border-radius: 18px;
+        padding: 0;
+        min-width: 0;
+        min-height: 0;
+    }}
+    QToolButton#navToggle:hover {{
+        background: rgba(127, 127, 127, 40);
+    }}
+    #toolCard:focus {{
+        border: 2px solid {t["accent"]};
+        border-radius: 10px;
+    }}
     #sidebar QListWidget#navList::item {{
         padding: 10px 12px;
         margin: 1px 0;

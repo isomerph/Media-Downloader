@@ -112,9 +112,10 @@ shortcut table in section 1, the History benchmark number, startup time to the f
 page in light and dark on Windows. Only the first four can be produced from the agent workspace; screenshots of the
 real Windows window must come from the owner.
 
-## 8. Open decisions for the owner
+## 8. Decisions (owner, 2026-12-17)
 
-- Keep six destinations, or add Overview and a Feeds entry?
-- Inspector as a side pane, or keep a dialog for details?
-- Which colour presets must be maintained at the same quality?
-- Is compact versus comfortable density wanted, given it must be maintained twice?
+- Destinations: Add, Downloads, Torrents, Feeds, History, Tools, Settings. No Overview; the Add page gets a compact
+  "active now" strip.
+- Details: a hideable side pane, hidden by default, only on wide windows, after the shell and Add flow.
+- Density: one compact design, no setting.
+- Reference colour preset: dark (light and dark both checked); other presets get automatic contrast checks only.

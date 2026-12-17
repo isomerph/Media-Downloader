@@ -49,6 +49,12 @@ existing page route and shortcut working. Advanced controls are grouped, never r
 | UI-6 | Settings: global defaults separate from per-download properties, searchable groups, safe group resets; absorbs 22b, 27b | settings round-trip tests, reset tests for values and side effects | planned |
 | UI-7 | Qualification: motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text, title bars; absorbs 26, 28b | screenshot and accessibility evidence; effects degrade gracefully; no startup regression | planned |
 
+Decisions (owner, 2026-12-17): destinations become Add (today's Download page, with a compact "active now" strip),
+Downloads (today's Queue), Torrents, Feeds (new, split out of Torrents), History, Tools, Settings; no separate Overview.
+A download's details open in a hideable side pane (hidden by default, wide windows only), built after the shell and the
+Add flow. One compact density, no density setting. The reference colour preset is the dark preset (light and dark both
+checked); other presets get automatic contrast checks only.
+
 Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
 no setting that is ambiguous between global default and one download, no removed power-user control.
 
