@@ -172,7 +172,10 @@ class StateLayerOverlay(QWidget):
         base = self._content_color()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setClipPath(rounded(rect, self._radius()))
+        painter.setPen(Qt.NoPen)
+        # Fill rounded shapes directly instead of clipping a rectangle: a clip can come out square on some
+        # platforms and window materials, which showed as a rectangular tint around a rounded button.
+        shape = rounded(rect, self._radius())
         layers = (
             (self._hover.value, STATE["hover"]),
             (self._focus.value, STATE["focus"]),
@@ -180,7 +183,8 @@ class StateLayerOverlay(QWidget):
         )
         for amount, opacity in layers:
             if amount > 0.001:
-                painter.fillRect(self.rect(), color(base, opacity * min(1.0, amount)))
+                painter.setBrush(color(base, opacity * min(1.0, amount)))
+                painter.drawPath(shape)
         if self._ripple_alpha.value > 0.001 and self._ripple_size.value > 0.001:
             far = max(
                 math.hypot(self._ripple_center.x() - x, self._ripple_center.y() - y)
@@ -188,9 +192,10 @@ class StateLayerOverlay(QWidget):
                 for y in (0, self.height())
             )
             radius = far * min(1.0, self._ripple_size.value)
-            painter.setPen(Qt.NoPen)
+            circle = QPainterPath()
+            circle.addEllipse(self._ripple_center, radius, radius)
             painter.setBrush(color(base, 0.14 * min(1.0, self._ripple_alpha.value)))
-            painter.drawEllipse(self._ripple_center, radius, radius)
+            painter.drawPath(shape.intersected(circle))
         painter.end()
 
 
