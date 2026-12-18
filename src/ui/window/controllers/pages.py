@@ -291,7 +291,9 @@ class PagesController:
             self._w.pages.addWidget(page_builders[name]())
 
         self._w.nav_list.currentRowChanged.connect(self._w.pages.setCurrentIndex)
+        self._w.nav_list.currentRowChanged.connect(self._update_page_title)
         self._w._show_page("download")
+        self._update_page_title(self._w.nav_list.currentRow())
 
         self._w._build_status_bar()
 
@@ -416,6 +418,13 @@ class PagesController:
         if name == "settings" and hasattr(self._w, "settings_tabs"):
             self._w._refresh_settings_marks()  # the dots reflect what was changed since the last visit
 
+    def _update_page_title(self, row: int) -> None:
+        """The top bar names the current page (one shared header instead of a title row per page)."""
+        if 0 <= row < len(_NAV_ITEMS):
+            title = tr(_NAV_ITEMS[row][2], "MainWindow")
+            self._w.topbar_context_label.setText(title)
+            self._w.pages.setAccessibleName(title)
+
     def _refresh_nav_icons(self, *_args) -> None:
         palette = ui_kit.palette()
         for row in range(self._w.nav_list.count()):
@@ -464,7 +473,7 @@ class PagesController:
         layout.setSpacing(8)
 
         self._w.topbar_context_label = QLabel("")
-        self._w.topbar_context_label.setProperty("role", "subtitle")
+        self._w.topbar_context_label.setProperty("role", "titleLarge")
         layout.addWidget(self._w.topbar_context_label)
 
         # PART 2: private-session indicator. Visible only when the

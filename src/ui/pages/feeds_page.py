@@ -18,9 +18,6 @@ class FeedsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(8)
-        title = QLabel(tr("Feeds", "Feeds"))
-        title.setProperty("role", "headline")
-        layout.addWidget(title)
         note = QLabel(
             tr(
                 "Follow RSS or Atom feeds. Torrent feeds add torrents to the Torrents page; video and audio feeds "
