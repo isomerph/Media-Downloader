@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import glob
 import re
+import shutil
+import time
 from pathlib import Path
 
 import yt_dlp
@@ -27,7 +29,7 @@ class PartialFiles:
             return
         self._clear_partial_download_files(item)
 
-    def find_orphaned_partials(self, folder: str) -> list:
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
         """Item 12: find .part / .ytdl / .aria2 files in `folder` that
         don't belong to any queue item.
 
@@ -44,6 +46,9 @@ class PartialFiles:
         are never flagged as orphaned. That's the right failure mode:
         leaving a stray .part behind is recoverable, but deleting a
         live download's partial is not.
+
+        `min_age_days` keeps only files not modified for that long, so a partial from today's session is never
+        offered while one abandoned weeks ago is.
 
         Returns a sorted list of Path objects. Non-recursive: only
         scans the immediate folder, matching the safety scope of
@@ -161,19 +166,41 @@ class PartialFiles:
                 continue
             if str(resolved) in owned:
                 continue
+            if min_age_days > 0:
+                try:
+                    if time.time() - resolved.stat().st_mtime < min_age_days * 86400:
+                        continue
+                except OSError:
+                    continue
             orphaned.append(resolved)
         return sorted(orphaned)
 
-    def delete_orphaned_partials(self, paths: list) -> tuple:
+    def delete_orphaned_partials(self, paths: list, quarantine: str | Path | None = None) -> tuple:
         """Item 12: delete the given orphaned partial files. Returns
         (deleted_count, error_messages). Errors are non-fatal - one
-        locked file shouldn't stop the rest of the sweep."""
+        locked file shouldn't stop the rest of the sweep.
+
+        With `quarantine`, files are moved into that folder instead of deleted, so a wrong guess can be undone;
+        a name that is already taken there gets a number added."""
         deleted = 0
         errors: list = []
+        if quarantine is not None:
+            try:
+                Path(quarantine).mkdir(parents=True, exist_ok=True)
+            except OSError as e:
+                return 0, [f"{quarantine}: {e}"]
         for p in paths:
             try:
                 if p.is_file():
-                    p.unlink()
+                    if quarantine is None:
+                        p.unlink()
+                    else:
+                        target = Path(quarantine) / p.name
+                        n = 1
+                        while target.exists():
+                            target = Path(quarantine) / f"{p.name}.{n}"
+                            n += 1
+                        shutil.move(str(p), str(target))
                     deleted += 1
             except OSError as e:
                 errors.append(f"{p}: {e}")

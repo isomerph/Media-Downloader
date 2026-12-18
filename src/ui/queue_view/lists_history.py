@@ -51,6 +51,7 @@ from core.downloads import services as library_thumbs
 from core.downloads.services import heavy_pool
 from core.history.history_entry import HistoryEntry
 from core.processing.media import _csv_safe_cell
+from core.system.atomic_file import atomic_open
 from core.utils import (
     format_size,
     open_file,
@@ -1118,7 +1119,7 @@ class HistoryWidget(QWidget):
             # (and LibreOffice) then decode the rest as UTF-8. Every
             # other reader (Python csv, pandas) handles the BOM
             # transparently.
-            with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            with atomic_open(path, encoding="utf-8-sig", newline="") as f:
                 writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
                 writer.writeheader()
                 for entry in rows:

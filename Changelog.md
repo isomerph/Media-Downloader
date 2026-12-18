@@ -32,6 +32,14 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+## 0.1.5 — 2026-12-18
+
+- **Add and quick download:** each checked link card has a *Download this* button that queues only that link and leaves the rest of the batch on the page. An unusable folder or an invalid clip range shows a banner on the page instead of a pop-up.
+- **Details pane:** Downloads has a *Details* button that shows the selected download's details beside the list on wide windows (under it on narrow ones); hidden by default.
+- **Safer exports:** exports and reports (link list, playlist set-up, history CSV, media reports) are written to a temporary file first, so a failed export never leaves a half-written file.
+- **Partial files:** the storage cleanup can limit itself to files not touched for 1, 7 or 30 days, and moves them into a `_stale` folder instead of deleting (on by default).
+- **Release tooling:** `tools/binary_inventory.py` records and checks the version, SHA-256, source and licence of the bundled FFmpeg, FFprobe, aria2c and Deno.
+
 ### Changed
 - Add page: an unusable folder or an invalid clip range now shows a banner on the page instead of a pop-up.
 - Downloads page: a "Details" button shows the selected download's details in a side pane on wide windows (hidden by default).

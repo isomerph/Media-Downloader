@@ -22,6 +22,7 @@ from core.processing.media_duplicates import (
 from core.processing.media_probe import (
     find_ffprobe,
 )
+from core.system.atomic_file import atomic_open
 from core.utils import _subprocess_creation_flags, find_ffmpeg
 
 
@@ -530,10 +531,10 @@ def export_verification_report(entries: list, destination: str) -> str:
     generated = time.strftime("%Y-%m-%d %H:%M:%S")
     extension = Path(destination).suffix.lower()
     if extension == ".json":
-        with open(destination, "w", encoding="utf-8") as report_file:
+        with atomic_open(destination, encoding="utf-8") as report_file:
             json.dump({"generated_at": generated, "summary": summary, "entries": rows}, report_file, indent=2)
     elif extension == ".csv":
-        with open(destination, "w", encoding="utf-8-sig", newline="") as report_file:
+        with atomic_open(destination, encoding="utf-8-sig", newline="") as report_file:
             writer = csv.DictWriter(report_file, fieldnames=_VERIFICATION_REPORT_FIELDS)
             writer.writeheader()
             # Titles come from the web: neutralise spreadsheet formulas.
@@ -559,6 +560,6 @@ def export_verification_report(entries: list, destination: str) -> str:
             if row["error"]:
                 lines.append(f"  Error: {row['error']}")
             lines.append("")
-        with open(destination, "w", encoding="utf-8") as report_file:
+        with atomic_open(destination, encoding="utf-8") as report_file:
             report_file.write("\n".join(lines))
     return destination

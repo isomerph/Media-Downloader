@@ -22,6 +22,12 @@ class EnqueueMixin:
     def _add_all_to_queue(self):
         return self._enqueue._add_all_to_queue()
 
+    def _batch_tabs(self):
+        return self._enqueue._batch_tabs()
+
+    def _quick_download(self, url):
+        return self._enqueue._quick_download(url)
+
     def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
         return self._enqueue._enqueue_batch(is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules)
 

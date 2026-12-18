@@ -76,6 +76,21 @@ class EnqueueController:
             self._w.url_text.setPlainText("\n".join(kept))
             self._w._show_page("torrents")
 
+    def _batch_tabs(self) -> list:
+        """The (link, tab) pairs a run works on: the whole batch, or one link for a quick download."""
+        only = getattr(self._w, "_only_url", None)
+        return [(u, t) for u, t in list(self._w.video_tabs.items()) if only is None or u == only]
+
+    def _quick_download(self, url: str) -> None:
+        """Queue one link of the batch with the page's current options; the other links stay where they are."""
+        if self._w.video_tabs.get(url) is None:
+            return
+        self._w._only_url = url
+        try:
+            self._w._add_all_to_queue()
+        finally:
+            self._w._only_url = None
+
     def _add_all_to_queue(self) -> None:
         # Reset the per-batch "skip embed" flag BEFORE anything can
         # early-return. _check_thumbnail_embed_compatibility (called a
@@ -104,7 +119,7 @@ class EnqueueController:
             self._w._toast(tr("Paste at least one link first.", "MainWindow"), "warning")
             self._w.url_text.setFocus()
             return
-        if self._w._checking_count > 0:
+        if self._w._checking_count > 0 and getattr(self._w, "_only_url", None) is None:
             self._w._toast(tr("Some links are still being checked - try again in a moment.", "MainWindow"), "info")
             return
         # NEW: ask about the WebM-thumbnail conflict before doing any
@@ -276,7 +291,7 @@ class EnqueueController:
             edit.setFocus()
 
     def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
-        for url, tab in list(self._w.video_tabs.items()):
+        for url, tab in self._w._batch_tabs():
             if not self._w._url_allowed(url):
                 skipped_by_rules += 1
                 continue
@@ -469,7 +484,7 @@ class EnqueueController:
 
     def _choose_playlist_downloads(self) -> bool:
         self._w._pending_playlist_choices = {}
-        for url, tab in self._w.video_tabs.items():
+        for url, tab in self._w._batch_tabs():
             result = tab.check_result
             if not (result and result.get("valid") and result.get("is_playlist") and result.get("entries")):
                 continue

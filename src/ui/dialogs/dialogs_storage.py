@@ -5,6 +5,8 @@ Split out of dialogs_basic.py; everything here is still importable from dialogs_
 from pathlib import Path
 
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -110,6 +112,19 @@ class StorageCleanupDialog(QDialog):
             )
         )
         partial_btn.clicked.connect(self._remove_partials)
+        self.partial_age = QComboBox()
+        for days, label in (
+            (0, "Any age"),
+            (1, "Not touched for 1 day"),
+            (7, "Not touched for 7 days"),
+            (30, "Not touched for 30 days"),
+        ):
+            self.partial_age.addItem(tr(label, "Dialogs"), days)
+        self.partial_age.setAccessibleName(tr("Age of partial files to remove", "Dialogs"))
+        self.partial_quarantine = QCheckBox(tr("Move them to a _stale folder instead of deleting", "Dialogs"))
+        self.partial_quarantine.setChecked(True)
+        layout.addWidget(self.partial_age)
+        layout.addWidget(self.partial_quarantine)
         layout.addWidget(partial_btn)
         layout.addWidget(self.partial_label)
 
@@ -179,7 +194,7 @@ class StorageCleanupDialog(QDialog):
         # partial that MIGHT belong to a live download shows up as
         # orphaned and is left for the confirmation dialog below,
         # where the user sees exactly what will be deleted.
-        orphans = self.queue_manager.find_orphaned_partials(self.folder)
+        orphans = self.queue_manager.find_orphaned_partials(self.folder, self.partial_age.currentData() or 0)
         if not orphans:
             QMessageBox.information(
                 self,
@@ -206,15 +221,21 @@ class StorageCleanupDialog(QDialog):
             self,
             tr("Remove partial files", "Dialogs"),
             tr(
-                "Delete {count} orphaned partial file(s) ({size})?\n\n{preview}",
+                "{action} {count} orphaned partial file(s) ({size})?\n\n{preview}",
                 "Dialogs",
-            ).format(count=len(orphans), size=self._format_size(total), preview=preview),
+            ).format(
+                action=tr("Move", "Dialogs") if self.partial_quarantine.isChecked() else tr("Delete", "Dialogs"),
+                count=len(orphans),
+                size=self._format_size(total),
+                preview=preview,
+            ),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
             return
-        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans)
+        quarantine = Path(self.folder) / "_stale" if self.partial_quarantine.isChecked() else None
+        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans, quarantine)
         if errors:
             QMessageBox.warning(
                 self,
