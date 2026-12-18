@@ -83,7 +83,6 @@ class LinksController:
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(16)
 
-        layout.addWidget(self._w._page_header(tr("Tools", "MainWindow")))
         layout.addWidget(
             _muted(
                 tr(
@@ -571,8 +570,6 @@ class LinksController:
         outer = QVBoxLayout(root)
         outer.setContentsMargins(18, 18, 18, 18)
         outer.setSpacing(12)
-
-        outer.addWidget(self._w._page_header(tr("Settings", "MainWindow")))
 
         self._w.settings_search_edit = QLineEdit()
         self._w.settings_search_edit.setClearButtonEnabled(True)

@@ -462,6 +462,17 @@ class PagesController:
         torrents = self._w._torrent_activity()
         self._w._nav_delegate.set_badge(self._w._nav_rows["torrents"], torrents["active"] + torrents["queued"])
         self._w.nav_list.viewport().update()
+        strip = getattr(self._w, "active_strip", None)
+        if strip is not None:
+            if counts["active"] or counts["queued"]:
+                strip.setText(
+                    tr("{active} downloading, {queued} waiting. View Downloads", "MainWindow").format(
+                        active=counts["active"], queued=counts["queued"]
+                    )
+                )
+                strip.setVisible(True)
+            else:
+                strip.setVisible(False)
 
     def _build_top_bar(self) -> QWidget:
         bar = QWidget()
@@ -580,8 +591,6 @@ class PagesController:
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
 
-        layout.addWidget(self._w._page_header(tr("Download", "MainWindow")))
-
         # Phase 6: dynamic banner host. Missing-tool, network-failure,
         # and folder problems appear here, above the URL box, where the
         # user sees them without a modal stealing focus. Widget is kept
@@ -592,6 +601,13 @@ class PagesController:
         self._w._banner_host.setContentsMargins(0, 0, 0, 0)
         self._w._banner_host.setSpacing(6)
         layout.addWidget(self._w._banner_host_widget)
+
+        # What is running right now, with a way to the Downloads page; hidden when nothing is.
+        self._w.active_strip = QPushButton("")
+        self._w.active_strip.setProperty("variant", "tonal")
+        self._w.active_strip.setVisible(False)
+        self._w.active_strip.clicked.connect(lambda: self._w._show_page("queue"))
+        layout.addWidget(self._w.active_strip, 0, Qt.AlignLeft)
 
         layout.addWidget(self._w._build_url_box())
 

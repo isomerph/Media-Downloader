@@ -97,16 +97,23 @@ class _CommandDelegate(QStyledItemDelegate):
 
 
 class CommandPalette(ExpressiveDialog):
-    def __init__(self, commands: Sequence[cs.Command], recent: Sequence[str] = (), parent: QWidget | None = None):
+    def __init__(
+        self,
+        commands: Sequence[cs.Command],
+        recent: Sequence[str] = (),
+        parent: QWidget | None = None,
+        extra=None,
+    ):
         super().__init__(parent, _tr("Command palette"), width=560, closable=False)
         self._commands = list(commands)
         self._recent = list(recent)
+        self._extra = extra  # query -> more commands (matches in the queue and History)
         self._chosen: cs.Command | None = None
         self.header.setVisible(False)
         self.footer.setVisible(False)
         self.body_layout.setContentsMargins(16, 16, 16, 12)
 
-        self.search = TextField(_tr("Type a command"), icon="search", clearable=True)
+        self.search = TextField(_tr("Type a command, or search your downloads"), icon="search", clearable=True)
         self.search.textChanged.connect(self._refilter)
         self.search.edit.installEventFilter(self)
         self.body_layout.addWidget(self.search)
@@ -137,7 +144,13 @@ class CommandPalette(ExpressiveDialog):
 
     def _refilter(self, *_args) -> None:
         self.list.clear()
-        for command in cs.rank(self._commands, self.search.text(), self._recent):
+        found = list(cs.rank(self._commands, self.search.text(), self._recent))
+        if self._extra is not None and self.search.text().strip():
+            try:
+                found += list(self._extra(self.search.text()))
+            except Exception:  # noqa: BLE001 - a failing search must not break the palette
+                pass
+        for command in found:
             item = QListWidgetItem()
             item.setData(ROLE_COMMAND, command)
             item.setData(Qt.AccessibleTextRole, f"{command.group} {command.title}")
@@ -175,20 +188,21 @@ class CommandPalette(ExpressiveDialog):
         return super().eventFilter(obj, event)
 
 
-def run_palette(parent: QWidget, commands: Sequence[cs.Command], recent: list[str]) -> str | None:
+def run_palette(parent: QWidget, commands: Sequence[cs.Command], recent: list[str], extra=None) -> str | None:
     """Open the palette; run the chosen command after it has closed (so a command
     may open its own dialog). Returns the command id, and moves it to the front
     of `recent`."""
-    palette_dialog = CommandPalette(commands, recent, parent)
+    palette_dialog = CommandPalette(commands, recent, parent, extra)
     if not palette_dialog.exec():
         return None
     command = palette_dialog.chosen()
     if command is None:
         return None
-    if command.id in recent:
-        recent.remove(command.id)
-    recent.insert(0, command.id)
-    del recent[12:]
+    if not command.id.startswith("result."):  # found items are not remembered as commands
+        if command.id in recent:
+            recent.remove(command.id)
+        recent.insert(0, command.id)
+        del recent[12:]
     if command.run is not None:
         QTimer.singleShot(0, command.run)
     return command.id

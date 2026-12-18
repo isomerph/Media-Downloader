@@ -32,6 +32,9 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Search from the command palette (Ctrl+K).** Typing two or more characters also finds matching downloads in the queue and in History and takes you to them.
+- **Add page.** A strip shows how many downloads are running and waiting, with a link to Downloads; the page title now lives in the top bar only.
+
 - **New Feeds page.** RSS feeds have their own place in the sidebar (Ctrl+7) instead of a dialog inside Torrents; the Torrents toolbar button still opens the same list.
 - **Page names.** The sidebar now says Add (was Download) and Downloads (was Queue). Shortcuts and routes are unchanged.
 - **Docs.** `docs/UI_AUDIT.md` and `docs/DESIGN_SYSTEM.md` describe the current interface and the redesign plan; two more inline styles moved into the theme.
