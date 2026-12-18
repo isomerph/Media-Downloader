@@ -285,6 +285,7 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
     def _build_status_and_timers(self, key, outer):
         # -- status and timers
         self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
         self.status_label.setProperty("role", "muted")
         outer.addWidget(self.status_label)
 

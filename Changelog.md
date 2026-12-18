@@ -37,6 +37,7 @@ loosely: practical releases use date-based versions in the pattern
 - Downloads page: a "Details" button shows the selected download's details in a side pane on wide windows (hidden by default).
 
 ### Fixed
+- Torrents page: at larger text sizes the status line forced the page wider than a narrow window; it now wraps.
 - Colour, Windows and Wallpaper accent sources did nothing in the built app (the colour-scheme modules were not bundled). They are now included, and a load failure is shown in the dialog instead of being ignored.
 
 - **Search from the command palette (Ctrl+K).** Typing two or more characters also finds matching downloads in the queue and in History and takes you to them.
