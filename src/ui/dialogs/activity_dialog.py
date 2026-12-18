@@ -24,6 +24,8 @@ _KIND_LABELS = {
     "paused": "Paused",
     "resumed": "Resumed",
     "retry": "Retry scheduled",
+    "redirect": "Sent to another server",
+    "mirror": "Tried another address",
     "verifying": "Checking the file",
     "finished": "Finished",
     "failed": "Failed",

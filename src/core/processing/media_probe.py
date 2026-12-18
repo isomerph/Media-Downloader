@@ -8,6 +8,7 @@ import subprocess
 from fractions import Fraction
 
 from core.base import tr
+from core.system.atomic_file import atomic_open
 from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, format_size
 
 
@@ -71,7 +72,7 @@ def probe_media_file(path: str) -> dict:
 
 def export_probe_json(data: dict, destination: str) -> str:
     """Write the complete FFprobe result to a UTF-8 JSON file."""
-    with open(destination, "w", encoding="utf-8") as output_file:
+    with atomic_open(destination, encoding="utf-8") as output_file:
         json.dump(data, output_file, indent=2, ensure_ascii=False)
         output_file.write("\n")
     return destination
@@ -198,7 +199,7 @@ def build_media_inspector_sections(data: dict) -> dict:
 
 def export_media_report(sections: dict, destination: str) -> str:
     """Export all Media Inspector views as one UTF-8 plain-text report."""
-    with open(destination, "w", encoding="utf-8") as report_file:
+    with atomic_open(destination, encoding="utf-8") as report_file:
         for title, content in sections.items():
             report_file.write(f"{title}\n{'=' * len(title)}\n{content}\n\n")
     return destination

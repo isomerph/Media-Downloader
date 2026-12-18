@@ -664,11 +664,12 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     QMenuBar {{
         background: {t["bg"]};
         color: {t["fg"]};
-        padding: 2px 6px;
+        padding: 0px 6px;
     }}
     QMenuBar::item {{
         background: transparent;
-        padding: 6px 10px;
+        padding: 4px 10px;
+        margin: 3px 2px;
         border-radius: {rs}px;
     }}
     QMenuBar::item:selected {{
@@ -828,6 +829,21 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
     }}
     #topBar QLabel[role="subtitle"] {{
         color: {t["muted"]};
+    }}
+    QToolButton#navToggle {{
+        border: none;
+        background: transparent;
+        border-radius: 18px;
+        padding: 0;
+        min-width: 0;
+        min-height: 0;
+    }}
+    QToolButton#navToggle:hover {{
+        background: rgba(127, 127, 127, 40);
+    }}
+    #toolCard:focus {{
+        border: 2px solid {t["accent"]};
+        border-radius: 10px;
     }}
     #sidebar QListWidget#navList::item {{
         padding: 10px 12px;

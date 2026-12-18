@@ -90,5 +90,8 @@ class PagesMixin:
     def _build_torrents_page(self):
         return self._pages._build_torrents_page()
 
+    def _build_feeds_page(self):
+        return self._pages._build_feeds_page()
+
     def _build_history_page(self):
         return self._pages._build_history_page()

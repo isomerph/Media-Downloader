@@ -48,6 +48,7 @@ class LinkCard(QFrame):
     more_info_requested = Signal(str)
     # (url, action id from core.utils) - a one-click fix for a failed check
     fix_requested = Signal(str, str)
+    quick_download_requested = Signal(str)
 
     THUMB_WIDTH = 160
     THUMB_HEIGHT = 90
@@ -160,6 +161,14 @@ class LinkCard(QFrame):
         self.change_btn.setVisible(False)
         self.change_btn.clicked.connect(lambda: self.change_format_requested.emit(self.url))
         layout.addWidget(self.change_btn, 0, Qt.AlignVCenter)
+
+        # Queue just this link, leaving the rest of the batch on the page.
+        self.quick_btn = QPushButton(tr("Download this", "LinkCard"))
+        self.quick_btn.setProperty("variant", "tonal")
+        self.quick_btn.setVisible(False)
+        self.quick_btn.setToolTip(tr("Add only this link to the queue", "LinkCard"))
+        self.quick_btn.clicked.connect(lambda: self.quick_download_requested.emit(self.url))
+        layout.addWidget(self.quick_btn, 0, Qt.AlignVCenter)
 
     # ------------------------------------------------------------------
     # State updates
@@ -326,6 +335,7 @@ class LinkCard(QFrame):
         is_file = bool(result.get("direct"))
         self.change_btn.setVisible(not is_file)
         self.more_info_btn.setVisible(True)
+        self.quick_btn.setVisible(True)
         if is_file:
             self.set_kind_icon(str(result.get("file_kind") or "other"))
 

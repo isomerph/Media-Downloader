@@ -85,6 +85,15 @@ class Gallery(QMainWindow):
             )
         )
 
+        variant_widgets = []
+        for variant in ("accent", "tonal", "danger", "text", None):
+            for enabled in (True, False):
+                label = (variant or "default").capitalize() + ("" if enabled else " (disabled)")
+                button = ui_kit.IconPushButton(label, "download", variant)
+                button.setEnabled(enabled)
+                variant_widgets.append(button)
+        root.addWidget(_section("Button variants and states", *variant_widgets))
+
         combo = QComboBox()
         combo.addItems(["Best quality", "1080p", "720p"])
         spin = QSpinBox()

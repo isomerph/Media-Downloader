@@ -857,13 +857,15 @@ class FeedEditDialog(QDialog):
         }
 
 
-class RssDialog(QDialog):
-    """The list of feeds. Changes are saved as they are made; ``check_now`` runs a check straight away."""
+class RssFeedsPanel(QWidget):
+    """The list of feeds. Changes are saved as they are made; ``check_now`` runs a check straight away.
+
+    Used by the Feeds page and, wrapped in ``RssDialog``, by the Torrents toolbar."""
+
+    checked = Signal()  # "Check now" was pressed
 
     def __init__(self, check_now=None, parent: QWidget | None = None, path=None):
         super().__init__(parent)
-        self.setWindowTitle(tr("RSS feeds", "Torrents"))
-        self.resize(640, 380)
         self._path, self._check_now = path, check_now
         self._feeds = rss.load_feeds(path)
         outer = QVBoxLayout(self)
@@ -891,10 +893,12 @@ class RssDialog(QDialog):
             btn.clicked.connect(slot)
             row.addWidget(btn)
         row.addStretch(1)
-        close = QPushButton(tr("Close", "Torrents"))
-        close.clicked.connect(self.accept)
-        row.addWidget(close)
         outer.addLayout(row)
+        self._fill()
+
+    def reload(self) -> None:
+        """Re-read the saved feeds (a background check updates "Last check")."""
+        self._feeds = rss.load_feeds(self._path)
         self._fill()
 
     def _fill(self) -> None:
@@ -945,7 +949,29 @@ class RssDialog(QDialog):
     def check_now(self) -> None:
         if self._check_now:
             self._check_now()
-            self.close()
+            self.checked.emit()
+
+
+class RssDialog(QDialog):
+    """``RssFeedsPanel`` in a dialog, for the Torrents toolbar."""
+
+    def __init__(self, check_now=None, parent: QWidget | None = None, path=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("RSS feeds", "Torrents"))
+        self.resize(640, 380)
+        outer = QVBoxLayout(self)
+        self.panel = RssFeedsPanel(check_now, self, path)
+        self.panel.checked.connect(self.close)
+        self.table = self.panel.table
+        self.add_feed, self.edit_feed = self.panel.add_feed, self.panel.edit_feed
+        self.remove_feed, self.check_now = self.panel.remove_feed, self.panel.check_now
+        outer.addWidget(self.panel, 1)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        close = QPushButton(tr("Close", "Torrents"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        outer.addLayout(row)
 
 
 class _CreateWorker(QObject):

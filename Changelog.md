@@ -32,6 +32,30 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+## 0.1.5 — 2026-12-18
+
+- **Add and quick download:** each checked link card has a *Download this* button that queues only that link and leaves the rest of the batch on the page. An unusable folder or an invalid clip range shows a banner on the page instead of a pop-up.
+- **Details pane:** Downloads has a *Details* button that shows the selected download's details beside the list on wide windows (under it on narrow ones); hidden by default.
+- **Safer exports:** exports and reports (link list, playlist set-up, history CSV, media reports) are written to a temporary file first, so a failed export never leaves a half-written file.
+- **Partial files:** the storage cleanup can limit itself to files not touched for 1, 7 or 30 days, and moves them into a `_stale` folder instead of deleting (on by default).
+- **Look:** the hover tint on buttons follows the rounded shape instead of showing a rectangle behind it, and the File and Help menu highlights sit inside the menu bar.
+- **Release tooling:** `tools/binary_inventory.py` records and checks the version, SHA-256, source and licence of the bundled FFmpeg, FFprobe, aria2c and Deno.
+
+### Changed
+- Add page: an unusable folder or an invalid clip range now shows a banner on the page instead of a pop-up.
+- Downloads page: a "Details" button shows the selected download's details in a side pane on wide windows (hidden by default).
+
+### Fixed
+- Torrents page: at larger text sizes the status line forced the page wider than a narrow window; it now wraps.
+- Colour, Windows and Wallpaper accent sources did nothing in the built app (the colour-scheme modules were not bundled). They are now included, and a load failure is shown in the dialog instead of being ignored.
+
+- **Search from the command palette (Ctrl+K).** Typing two or more characters also finds matching downloads in the queue and in History and takes you to them.
+- **Add page.** A strip shows how many downloads are running and waiting, with a link to Downloads; the page title now lives in the top bar only.
+
+- **New Feeds page.** RSS feeds have their own place in the sidebar (Ctrl+7) instead of a dialog inside Torrents; the Torrents toolbar button still opens the same list.
+- **Page names.** The sidebar now says Add (was Download) and Downloads (was Queue). Shortcuts and routes are unchanged.
+- **Docs.** `docs/UI_AUDIT.md` and `docs/DESIGN_SYSTEM.md` describe the current interface and the redesign plan; two more inline styles moved into the theme.
+
 ## 0.1.4 — 2026-12-17
 
 - **Command line:** `--json` now works for downloads (one JSON document with every result, exit code and failure count on stdout) and for `--dry-run`.

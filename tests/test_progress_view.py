@@ -190,6 +190,7 @@ class DetailPanelTests(unittest.TestCase):
         widget = QueueWidget(manager, lambda: False)
         item_id = manager.enqueue("https://example.com/f", {}, "T", "/tmp", auto_start=False)
         item = manager.queue_items[item_id]
+        widget.details_btn.setChecked(True)
         widget._refresh_detail(item_id)
         self.assertTrue(widget.detail_container.isVisibleTo(widget))
         self.assertFalse(widget.speed_graph.isVisibleTo(widget))

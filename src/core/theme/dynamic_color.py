@@ -72,7 +72,10 @@ def _scheme_class(variant: str):
         "monochrome": ("scheme_monochrome", "SchemeMonochrome"),
     }
     module, name = modules.get(variant, modules["tonal_spot"])
-    return getattr(importlib.import_module(f"materialyoucolor.scheme.{module}"), name)
+    try:
+        return getattr(importlib.import_module(f"materialyoucolor.scheme.{module}"), name)
+    except (ImportError, AttributeError) as error:
+        raise DynamicColorUnavailable(f"Dynamic colour could not load its '{variant}' scheme ({error}).") from error
 
 
 def _hex(argb: int) -> str:
@@ -131,8 +134,11 @@ _ROLE_MAP = {
 
 
 def _one(seed: str, dark: bool, variant: str, contrast: float) -> dict[str, str]:
-    from materialyoucolor.dynamiccolor.material_dynamic_colors import MaterialDynamicColors
-    from materialyoucolor.hct import Hct
+    try:
+        from materialyoucolor.dynamiccolor.material_dynamic_colors import MaterialDynamicColors
+        from materialyoucolor.hct import Hct
+    except ImportError as error:
+        raise DynamicColorUnavailable(f"Dynamic colour could not load ({error}).") from error
 
     scheme = _scheme_class(variant)(Hct.from_int(0xFF000000 | int(seed[1:], 16)), dark, float(contrast))
     out = {key: _hex(getattr(MaterialDynamicColors, role).get_argb(scheme)) for key, role in _ROLE_MAP.items()}

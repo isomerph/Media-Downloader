@@ -336,7 +336,37 @@ class DialogsController:
         self._w._refresh_all_quality_options()
 
     def _open_command_palette(self) -> None:
-        run_palette(self._w, self._w._build_commands(), self._w._recent_commands)
+        run_palette(self._w, self._w._build_commands(), self._w._recent_commands, self._search_commands)
+
+    def _search_commands(self, query: str) -> list:
+        """Matches in the queue and History, shown under the commands in the palette."""
+        from core.history.command_search import Command
+        from core.history.global_search import search
+
+        w = self._w
+        history = getattr(getattr(w, "history_widget", None), "history", [])
+        commands = []
+        for hit in search(query, w.manager.queue_items, history):
+            title, queue = hit["title"], hit["source"] == "queue"
+
+            def go(title=title, queue=queue):
+                if queue:
+                    w._show_page("queue")
+                    w.queue_widget.filter_edit.setText(title)
+                else:
+                    w._show_page("history")
+                    w.history_widget.search_edit.setText(title)
+
+            commands.append(
+                Command(
+                    f"result.{hit['source']}.{hit['id']}",
+                    title,
+                    tr("Downloads", "MainWindow") if queue else tr("History", "MainWindow"),
+                    icon="list-checks" if queue else "history",
+                    run=go,
+                )
+            )
+        return commands
 
     def _confirm_enough_space(self, base_folder: Path) -> bool:
         """Warn before queueing a batch that likely won't fit. The large-

@@ -103,6 +103,9 @@ hiddenimports = [
     "mutagen.oggvorbis",
 ]
 hiddenimports += collect_submodules("sigstore")
+# Colour schemes are loaded by name (core/theme/dynamic_color.py), so analysis cannot see them; without
+# these the Colour, Windows and Wallpaper accent sources silently do nothing in the built exe.
+hiddenimports += collect_submodules("materialyoucolor")
 if sys.platform.startswith("win"):
     hiddenimports.append("plyer.platforms.win.notification")
 elif sys.platform == "darwin":

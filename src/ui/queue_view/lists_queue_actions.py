@@ -4,7 +4,7 @@ Split out of lists_queue_widget.py so no single file holds the whole window."""
 
 import math
 
-from PySide6.QtCore import QPoint, QSize
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QProgressBar,
@@ -543,7 +543,7 @@ class QueueActionsMixin:
             card.set_selected(iid == item_id)
         if item_id is None:
             self.tree.clearSelection()
-            self.detail_container.setVisible(False)
+            self._show_detail(False)
             return
         row = self._tree_items.get(item_id)
         if row is not None and self.tree.currentItem() is not row:
@@ -631,9 +631,31 @@ class QueueActionsMixin:
         # control that isn't on the card itself.
         pass
 
+    def _show_detail(self, visible: bool) -> None:
+        """The details pane follows the selection, but only while the user has switched it on."""
+        self.detail_container.setVisible(bool(visible) and self.details_btn.isChecked())
+
+    def _toggle_details(self, on: bool) -> None:
+        self._show_detail(bool(on) and bool(self._selected_item_id))
+        if on and self._selected_item_id:
+            self._refresh_detail(self._selected_item_id)
+
+    def _place_details_pane(self) -> None:
+        """Beside the list on a wide window, under it on a narrow one."""
+        wide = self.width() >= 1000
+        want = Qt.Horizontal if wide else Qt.Vertical
+        if self.detail_split.orientation() != want:
+            self.detail_split.setOrientation(want)
+            if wide:
+                self.detail_split.setSizes([max(300, self.width() - 360), 340])
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_details_pane()
+
     def _refresh_detail(self, key: str) -> None:
         if not key:
-            self.detail_container.setVisible(False)
+            self._show_detail(False)
             return
         if self.manager.get_group(key) is not None:
             summary = self.manager.group_summary(key)
@@ -648,16 +670,16 @@ class QueueActionsMixin:
                         total=summary["total"],
                     )
                 )
-                self.detail_container.setVisible(True)
+                self._show_detail(True)
             return
         item = self.manager.get_item(key)
         if not item:
-            self.detail_container.setVisible(False)
+            self._show_detail(False)
             return
         self.detail_progress.setValue(int(_safe_pct(item.get("percentage"))))
         self.detail_label.setText(self._item_detail_text(item))
         self._refresh_detail_graphs(item)
-        self.detail_container.setVisible(True)
+        self._show_detail(True)
 
     def _refresh_detail_graphs(self, item: QueueItem) -> None:
         """The speed graph (any download with a few samples) and the connection map (downloads split into parts)."""

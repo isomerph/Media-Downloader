@@ -76,6 +76,21 @@ class EnqueueController:
             self._w.url_text.setPlainText("\n".join(kept))
             self._w._show_page("torrents")
 
+    def _batch_tabs(self) -> list:
+        """The (link, tab) pairs a run works on: the whole batch, or one link for a quick download."""
+        only = getattr(self._w, "_only_url", None)
+        return [(u, t) for u, t in list(self._w.video_tabs.items()) if only is None or u == only]
+
+    def _quick_download(self, url: str) -> None:
+        """Queue one link of the batch with the page's current options; the other links stay where they are."""
+        if self._w.video_tabs.get(url) is None:
+            return
+        self._w._only_url = url
+        try:
+            self._w._add_all_to_queue()
+        finally:
+            self._w._only_url = None
+
     def _add_all_to_queue(self) -> None:
         # Reset the per-batch "skip embed" flag BEFORE anything can
         # early-return. _check_thumbnail_embed_compatibility (called a
@@ -104,7 +119,7 @@ class EnqueueController:
             self._w._toast(tr("Paste at least one link first.", "MainWindow"), "warning")
             self._w.url_text.setFocus()
             return
-        if self._w._checking_count > 0:
+        if self._w._checking_count > 0 and getattr(self._w, "_only_url", None) is None:
             self._w._toast(tr("Some links are still being checked - try again in a moment.", "MainWindow"), "info")
             return
         # NEW: ask about the WebM-thumbnail conflict before doing any
@@ -193,28 +208,22 @@ class EnqueueController:
                 self._w.options_panel.clip_end(),
             )
             if not ok:
-                QMessageBox.warning(
-                    self._w,
-                    tr("Invalid clip range", "MainWindow"),
+                self._add_problem(
                     tr(
-                        "The clip time range is invalid: {error}\n\n"
-                        "Fix the clip fields in Advanced options, or uncheck "
-                        '"Clip a time range only".',
+                        "The clip time range is invalid: {error}. Fix the clip fields in Advanced options, "
+                        'or uncheck "Clip a time range only".',
                         "MainWindow",
-                    ).format(error=error),
+                    ).format(error=error)
                 )
                 return
 
+        self._w._remove_banner("add_problem")
         base_folder = Path(self._w.folder_edit.text())
 
         try:
             base_folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            QMessageBox.critical(
-                self._w,
-                tr("Invalid folder", "MainWindow"),
-                tr("Can't use that folder:\n{err}", "MainWindow").format(err=e),
-            )
+            self._add_problem(tr("Can't use that folder: {err}", "MainWindow").format(err=e))
             return
 
         is_private = self._w.private_mode_check.isChecked()
@@ -225,7 +234,7 @@ class EnqueueController:
 
         writable_ok, writable_detail = check_folder_writable(str(base_folder))
         if not writable_ok:
-            QMessageBox.critical(self._w, tr("Invalid folder", "MainWindow"), writable_detail)
+            self._add_problem(writable_detail)
             return
 
         self._w._pending_playlist_choices = {}
@@ -274,8 +283,15 @@ class EnqueueController:
             self._w.package_edit.clear()
         self._w._finish_add_all(added, skipped_invalid, skipped_duplicate, skipped_by_rules)
 
+    def _add_problem(self, message: str) -> None:
+        """Show why nothing was queued as a banner on the Add page (no modal) and point at the folder field."""
+        self._w._show_banner("add_problem", "error", message)
+        edit = getattr(self._w, "folder_edit", None)
+        if edit is not None:
+            edit.setFocus()
+
     def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
-        for url, tab in list(self._w.video_tabs.items()):
+        for url, tab in self._w._batch_tabs():
             if not self._w._url_allowed(url):
                 skipped_by_rules += 1
                 continue
@@ -468,7 +484,7 @@ class EnqueueController:
 
     def _choose_playlist_downloads(self) -> bool:
         self._w._pending_playlist_choices = {}
-        for url, tab in self._w.video_tabs.items():
+        for url, tab in self._w._batch_tabs():
             result = tab.check_result
             if not (result and result.get("valid") and result.get("is_playlist") and result.get("entries")):
                 continue

@@ -90,6 +90,7 @@ class TabsController:
         card.change_format_requested.connect(self._w._on_card_change_format)
         card.more_info_requested.connect(self._w._on_card_more_info)
         card.fix_requested.connect(self._w._on_card_fix)
+        card.quick_download_requested.connect(self._w._quick_download)
         self._w._link_cards[url] = card
         self._w._link_cards_layout.addWidget(card)
 

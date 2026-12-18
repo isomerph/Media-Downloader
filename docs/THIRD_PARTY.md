@@ -8,7 +8,7 @@ The exact versions and hashes of each release are in its software bill of materi
 | --- | --- | --- |
 | altgraph | 0.17.5 | MIT License |
 | annotated-types | 0.8.0 | MIT |
-| backports-zstd | 1.8.1 | PSF-2.0 |
+| backports-zstd | 1.9.0 | PSF-2.0 |
 | brotli | 1.2.1 | MIT |
 | brotlicffi | not installed here | - |
 | certifi | 2026.11.20 | Mozilla Public License 2.0 (MPL 2.0) |

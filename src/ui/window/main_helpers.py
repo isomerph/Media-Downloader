@@ -22,9 +22,10 @@ from core.net.link_router import (
 # Kept as one module constant so _build_sidebar and _build_ui agree on
 # order and count without threading tuples between them.
 _NAV_ITEMS = (
-    ("download", "download", "Download"),
-    ("queue", "list-checks", "Queue"),
+    ("download", "download", "Add"),
+    ("queue", "list-checks", "Downloads"),
     ("torrents", "share-2", "Torrents"),
+    ("feeds", "rss", "Feeds"),
     ("history", "history", "History"),
     ("tools", "wrench", "Tools"),
     ("settings", "settings", "Settings"),

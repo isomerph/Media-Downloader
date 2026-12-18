@@ -13,7 +13,7 @@ import sys
 import time
 from unittest.mock import patch
 
-PAGES = ("download", "queue", "history", "torrents", "tools", "settings")
+PAGES = ("download", "queue", "history", "torrents", "feeds", "tools", "settings")
 
 
 def _line(kind: str, text: str) -> None:

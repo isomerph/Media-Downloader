@@ -1,6 +1,6 @@
 # Roadmap
 
-> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-15 for 0.1.3). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-18 for 0.1.5 and the UI redesign plan). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
 
 The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
 `IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
@@ -10,7 +10,7 @@ machine, **(decide)** needs a decision first (listed in the backlog file under "
 ## What has been done so far (summary)
 
 Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
-[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0, 0.1.1, 0.1.2. Prepared: **0.1.3**.
+[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.4. Prepared: **0.1.5** (tag it after merging the release PR to `main`; the version is already bumped).
 
 - **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
   console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
@@ -30,6 +30,35 @@ Details are in `Changelog.md`; the finished backlog IDs and their evidence are s
   retry option, "Recommended" restores what a profile changed.
 - **Maintainability:** `core/` and `ui/` packages, controllers, typed queue and history items, Ruff and mypy clean,
   coverage floor 62%, Windows runs `-W error`, one test process per file.
+
+## UI. Desktop redesign track (priority; source: the 2026-12-17 Features & Improvement Plan)
+
+A staged redesign of the Qt Widgets interface into one coherent download workbench. It builds on the existing
+controllers and core services; it does not rewrite the engines, queue model or storage, and it adds no WebView, QML or
+second UI framework. Each phase leaves the app launchable, ships as its own small pull request, and keeps every
+existing page route and shortcut working. Advanced controls are grouped, never removed.
+
+| Phase | Scope | Exit gate | Status |
+|-------|-------|-----------|--------|
+| UI-0 | Audit and experience specification: screen inventory, routes, shortcuts, dialogs, settings ownership, duplicated or dead controls, low-fidelity layouts for Overview, Add/Analyse, Downloads, Details, History, Settings | an inventory in `docs/UI_AUDIT.md` (written, awaiting your review and the open decisions at its end); nothing can disappear by accident | in progress |
+| UI-1 | (done: documented in `docs/DESIGN_SYSTEM.md`; tokens, variants, presets and contrast tests already existed) Design foundations: theme tokens, type and spacing scales, surface levels, control variants, icon rules, focus, empty/loading/error patterns, motion rules; a component gallery | existing colour presets still work; contrast and widget tests pass; no per-page copy-pasted styling | implemented (the gallery now has a variants and states section) |
+| UI-2 | Application shell and navigation: sidebar, page headers, global search entry (done through the command palette), primary Add Download action, feedback placement; fix navigation highlight alignment (the oval highlight with a rectangular shadow) and resize behaviour | all pages reachable, shortcuts valid, no duplicated navigation state, screenshots at normal and narrow widths | in progress (Feeds page, page names and the shared page title in the top bar done; global search entry, narrow-width pass and the Windows nav highlight still to do) |
+| UI-3 | Add/Analyse workflow: URL entry, batch analysis, result selection, advanced options disclosure, destination and filename summary, one queue action; absorbs 24, 25b | single and batch flows work, selected-only queueing correct, tests for cancel, invalid, duplicate, playlist, partial failure | in progress (Add page errors for folder and clip range are now inline banners; the large-playlist, free-space and FFmpeg questions stay dialogs because they need a decision; *Download this* on a link card queues one link; batch result selection still to do) |
+| UI-4 | Downloads and detail inspector: compact list, state hierarchy, bulk actions, inspector (overview, activity, files, settings, advanced) | every lifecycle state clear; actions still call existing controllers; tests for selection, reorder, live updates | in progress (a Details button shows a pane for the selected download, beside the list on windows 1000 px or wider and under it otherwise, hidden by default; the inspector tabs for activity, files, settings and advanced are still to do) |
+| UI-5 | History, Torrents, Feeds, Tools on the shared shell; cross-view search | the 50,000-entry history benchmark does not regress; torrent and RSS behaviour unchanged | in progress (every page now shows its name in the shared top bar, checked by `tests/test_ui_matrix.py`; cross-view search runs through the command palette; the Torrents status line wraps instead of forcing a wide page; History, Torrents and Tools keep their own toolbars, which still need merging into one pattern) |
+| UI-6 | Settings: global defaults separate from per-download properties, searchable groups, safe group resets; absorbs 22b, 27b | settings round-trip tests, reset tests for values and side effects | in progress (searchable groups and per-group "Reset this group" already exist and are tested; still to do: separate global defaults from per-download properties in the wording, and the 22b/27b items) |
+| UI-7 | Qualification: motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text, title bars; absorbs 26, 28b | screenshot and accessibility evidence; effects degrade gracefully; no startup regression | in progress (`tests/test_ui_matrix.py` runs every page under all six presets, both densities, 100% and 130% text and a wide and a narrow window, and found the Torrents width problem; still needs the manual passes: high DPI, screen reader, title bars, keyboard walk on Windows) |
+
+Decisions (owner, 2026-12-17): destinations become Add (today's Download page, with a compact "active now" strip),
+Downloads (today's Queue), Torrents, Feeds (new, split out of Torrents), History, Tools, Settings; no separate Overview.
+A download's details open in a hideable side pane (hidden by default, wide windows only), built after the shell and the
+Add flow. The existing density setting (comfortable or compact) stays; it is part of the redesign's test matrix, not removed.
+The reference colour preset is Material 3 Expressive (the default). The other presets get automatic contrast checks only
+and a vibrancy review: Warm Stone + Orange and the other dark presets were reported as washed out and need richer
+accents and less grey surfaces (UI-1 follow-up, judged on screenshots from the owner's screen).
+
+Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
+no setting that is ambiguous between global default and one download, no removed power-user control.
 
 ## Status model
 
@@ -68,7 +97,7 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 ## P2. UX gaps (user-visible polish)
 
-Still open:
+Still open (each is mapped to a UI phase above, not a separate project):
 
 22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
     once somewhere else, so each needs a "set to default" function before a reset can be offered.
@@ -84,31 +113,46 @@ Still open:
 
 ## P3. Features, by value for effort
 
-30. **Browser extension:** send all open tabs, quality picker, Firefox build, store listings (`docs/STORE_LISTING.md`),
-    capture while the app is closed. Also: `setTimeout` in the service worker, cancel after the native round trip.
-31. **Web console:** history, torrent details, settings; live updates over SSE.
-32. **CLI:** IDM-style switches, JSON output for downloads (`--doctor --json` exists).
-33. **Per-download cookies and "refresh link"** for expired URLs.
-34. **Torrent history rows and scan badge;** sequential mode and tracker list if missing.
-36. **Per-download report:** why a link or file was blocked or flagged.
-37. **Aggregate queue speed graph.**
-38b. **Per-device pairing management in the window** (the API can list and revoke one device).
-39. **Unified RSS feeds** for video and torrents.
-40. **Background media-processing queue.**
-41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback.
-42. **Batch with different logins** (pre-flight check).
-43. **SFTP** (decide D1).
-44. **Reproducible benchmarks.**
-45. **Download categories and smart destinations** (media, archives, documents, installers into folders).
-46. **Filename preview and conflict policy** (overwrite, skip, rename, version) shown before starting.
-47. **Bandwidth profiles and queue presets** (unrestricted, balanced, background, scheduled; parallelism, per-site
-    limits, speed, schedule and destination saved together).
-48. **Per-download activity log** (the timeline is kept and served at `/v1/downloads/{id}/activity`; redirects, mirror changes and a window view are still to do) (redirects, retries, mirror changes, rate-limit replies, failures as a timeline);
-    this and the per-download report above can share one view with the integrity details.
-49. **Queue import and export** between machines, without secrets; portable-mode migration.
-51. **Smaller ideas:** retry presets with a countdown; throttle or disable progress notifications; queue filter by
-    source, type, status and destination; global search across queue and history; duplicate detection by file hash;
-    automatic cleanup of stale partial files and sidecars; redacted diagnostic report; first-run dependency wizard.
+Done (code and tests; see `Changelog.md`): 32 CLI `--json` for downloads and `--dry-run`; 33 retry with a new link;
+34 torrent scan state in the list; 36 and 48 activity timeline including redirects and mirror changes (window view
+exists); 37 speed graph; 38b pairing management; 39 RSS feeds for videos and audio; 40 post-processing runs on its own
+background pool; 42 login preflight in `--dry-run --json`; 45 optional folders by file type; 46 duplicate and
+conflict dialog plus filename preview; 47 bandwidth presets; 49 queue export and import; 51 queue filter by
+destination, tray notification throttle, duplicate detection by file hash; one-link quick download; atomic writes for
+exports; age rules and a quarantine folder for stale partial files; bundled-binary inventory tool (release step open).
+
+Still open:
+
+30. **Browser extension:** quality picker (needs a quality field in the add-download API), Firefox build and store
+    listings (need Firefox and your developer accounts), capture while the app is closed, cancel after the native
+    round trip. Done: send all tabs, alarm-based badge reset.
+31. **Web console:** settings editing (left out on purpose: a stolen token should not change app behaviour) and live
+    updates over SSE. Done: read-only Torrents and History views.
+41. **Hardware-encoder choice** (NVENC, Quick Sync, VAAPI) in presets and post rules, with software fallback. Needs
+    matching hardware to test.
+44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
+    you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
+51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files
+    and sidecars (the manual partial-file cleanup exists); first-run dependency wizard.
+
+### New or sharpened items from the 2026-12-17 plan
+
+- **P1 security and trust:** connect-time check for yt-dlp's own connections (see #8; test the real networking path);
+  API timeout and cancellation semantics with an operation ID and status lookup; saved-login storage on Linux and macOS
+  (research, migration and failure behaviour first); RAR password handling
+  (document the limit if no safe interface exists); bundled-binary inventory (the tool exists: `tools/binary_inventory.py`; fill the sources file and run it in the release
+  workflow).
+- **P2 features:** global search across Queue and History (privacy rules kept, debounced); safe cleanup of stale
+  partial files and sidecars (a manual "Clean Up Partial Files" with a list, confirmation, an age rule and a `_stale` quarantine now exists in Tools;
+  still open: sidecar files and any automatic run, which stays off by default); first-run dependency and capability wizard
+  built on the Diagnostics Center; remaining Settings reset groups (inside UI-6).
+- **P3 companion:** extension quality picker (API contract first), Firefox build and store preparation (owner
+  publishes), capture while the app is closed, web console SSE (read-only), hardware encoders (needs hardware),
+  reproducible torrent benchmark (no libtorrent tuning before it).
+
+Execution order: 0.1.4 release proof; roadmap reconciliation; UI-0 to UI-7 in order; security and reliability work
+alongside where practical (an immediate exposure is never held back for the UI); then binary inventory, global search
+and cleanup; then extension and web console; then hardware encoders and the benchmark.
 
 ## P4. Large or decision-gated
 

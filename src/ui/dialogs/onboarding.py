@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.5": (
+        "What's new:\n"
+        "  \u2022 A new Feeds page, and the sidebar now says Add and Downloads\n"
+        '  \u2022 "Download this" on a link card queues just that link\n'
+        "  \u2022 A Details button on Downloads, and search in the command palette (Ctrl+K) finds downloads and history\n"
+        "  \u2022 The Colour, Windows and Wallpaper colour sources work again in the packaged app\n"
+        "  \u2022 Exports are written safely, and the partial-file cleanup can keep recent files\n"
+    ),
     "0.1.4": (
         "What's new:\n"
         "  \u2022 RSS feeds can follow videos and audio, not only torrents\n"

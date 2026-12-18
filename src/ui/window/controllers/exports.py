@@ -17,6 +17,7 @@ from core.base import (
     save_download_profiles,
     tr,
 )
+from core.system.atomic_file import atomic_open
 
 
 class ExportsController:
@@ -32,7 +33,7 @@ class ExportsController:
         if not path:
             return
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with atomic_open(path, encoding="utf-8") as f:
                 f.write(self._w.url_text.toPlainText())
             self._w.log(f"Exported URLs to {path}")
         except OSError as e:
@@ -78,7 +79,7 @@ class ExportsController:
             )
             return
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with atomic_open(path, encoding="utf-8") as f:
                 f.write(content)
         except OSError as e:
             QMessageBox.critical(

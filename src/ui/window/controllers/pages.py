@@ -282,6 +282,7 @@ class PagesController:
             "download": self._w._build_download_page,
             "queue": self._w._build_queue_page,
             "torrents": self._w._build_torrents_page,
+            "feeds": self._w._build_feeds_page,
             "history": self._w._build_history_page,
             "tools": self._w._build_tools_page,
             "settings": self._w._build_settings_page,
@@ -290,7 +291,9 @@ class PagesController:
             self._w.pages.addWidget(page_builders[name]())
 
         self._w.nav_list.currentRowChanged.connect(self._w.pages.setCurrentIndex)
+        self._w.nav_list.currentRowChanged.connect(self._update_page_title)
         self._w._show_page("download")
+        self._update_page_title(self._w.nav_list.currentRow())
 
         self._w._build_status_bar()
 
@@ -309,10 +312,6 @@ class PagesController:
         self._w.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
         self._w.nav_toggle_btn.setIconSize(QSize(18, 18))
         self._w.nav_toggle_btn.setFixedSize(36, 36)
-        self._w.nav_toggle_btn.setStyleSheet(
-            "QToolButton#navToggle { border: none; background: transparent; border-radius: 18px; padding: 0; min-width: 0; min-height: 0; }"
-            "QToolButton#navToggle:hover { background: rgba(127, 127, 127, 40); }"
-        )
         self._w.nav_toggle_btn.clicked.connect(
             lambda: self._w._set_nav_collapsed(not self._w._nav_collapsed, remember=True)
         )
@@ -419,6 +418,13 @@ class PagesController:
         if name == "settings" and hasattr(self._w, "settings_tabs"):
             self._w._refresh_settings_marks()  # the dots reflect what was changed since the last visit
 
+    def _update_page_title(self, row: int) -> None:
+        """The top bar names the current page (one shared header instead of a title row per page)."""
+        if 0 <= row < len(_NAV_ITEMS):
+            title = tr(_NAV_ITEMS[row][2], "MainWindow")
+            self._w.topbar_context_label.setText(title)
+            self._w.pages.setAccessibleName(title)
+
     def _refresh_nav_icons(self, *_args) -> None:
         palette = ui_kit.palette()
         for row in range(self._w.nav_list.count()):
@@ -456,6 +462,17 @@ class PagesController:
         torrents = self._w._torrent_activity()
         self._w._nav_delegate.set_badge(self._w._nav_rows["torrents"], torrents["active"] + torrents["queued"])
         self._w.nav_list.viewport().update()
+        strip = getattr(self._w, "active_strip", None)
+        if strip is not None:
+            if counts["active"] or counts["queued"]:
+                strip.setText(
+                    tr("{active} downloading, {queued} waiting. View Downloads", "MainWindow").format(
+                        active=counts["active"], queued=counts["queued"]
+                    )
+                )
+                strip.setVisible(True)
+            else:
+                strip.setVisible(False)
 
     def _build_top_bar(self) -> QWidget:
         bar = QWidget()
@@ -467,7 +484,7 @@ class PagesController:
         layout.setSpacing(8)
 
         self._w.topbar_context_label = QLabel("")
-        self._w.topbar_context_label.setProperty("role", "subtitle")
+        self._w.topbar_context_label.setProperty("role", "titleLarge")
         layout.addWidget(self._w.topbar_context_label)
 
         # PART 2: private-session indicator. Visible only when the
@@ -574,8 +591,6 @@ class PagesController:
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
 
-        layout.addWidget(self._w._page_header(tr("Download", "MainWindow")))
-
         # Phase 6: dynamic banner host. Missing-tool, network-failure,
         # and folder problems appear here, above the URL box, where the
         # user sees them without a modal stealing focus. Widget is kept
@@ -586,6 +601,14 @@ class PagesController:
         self._w._banner_host.setContentsMargins(0, 0, 0, 0)
         self._w._banner_host.setSpacing(6)
         layout.addWidget(self._w._banner_host_widget)
+
+        # What is running right now, with a way to the Downloads page; hidden when nothing is.
+        self._w.active_strip = QPushButton("")
+        self._w.active_strip.setProperty("variant", "tonal")
+        self._w.active_strip.setAccessibleName(tr("Running downloads, open Downloads", "MainWindow"))
+        self._w.active_strip.setVisible(False)
+        self._w.active_strip.clicked.connect(lambda: self._w._show_page("queue"))
+        layout.addWidget(self._w.active_strip, 0, Qt.AlignLeft)
 
         layout.addWidget(self._w._build_url_box())
 
@@ -872,6 +895,12 @@ class PagesController:
         if torrent_core.available() and torrent_core.has_saved_torrents():
             QTimer.singleShot(0, self._w.torrents_page.engine)  # carry on with last session's torrents
         return self._w.torrents_page
+
+    def _build_feeds_page(self) -> QWidget:
+        from ui.pages.feeds_page import FeedsPage
+
+        self._w.feeds_page = FeedsPage(lambda: self._w.torrents_page.rss_check(True))
+        return self._w.feeds_page
 
     def _build_history_page(self) -> QWidget:
         self._w.history_widget = HistoryWidget()

@@ -16,12 +16,13 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "dropzone": ("Show or hide the drop zone", "Ctrl+Shift+D"),
     "shortcuts": ("Keyboard shortcuts", "F1"),
     "deps.check": ("Check dependencies", "F5"),
-    "go.download": ("Go to Download", "Ctrl+1"),
-    "go.queue": ("Go to Queue", "Ctrl+2"),
+    "go.download": ("Go to Add", "Ctrl+1"),
+    "go.queue": ("Go to Downloads", "Ctrl+2"),
     "go.torrents": ("Go to Torrents", "Ctrl+3"),
     "go.history": ("Go to History", "Ctrl+4"),
     "go.tools": ("Go to Tools", "Ctrl+5"),
     "go.settings": ("Go to Settings", "Ctrl+6"),
+    "go.feeds": ("Go to Feeds", "Ctrl+7"),
 }
 
 # Keys the app or the system already uses; they cannot be given to another action.

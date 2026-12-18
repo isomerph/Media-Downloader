@@ -1,6 +1,6 @@
 # Canonical backlog ledger
 
-Audit/reconciliation date: 2026-12-13, updated 2026-12-15 for release 0.1.3. Branch `unstable`. This file now lists only
+Audit/reconciliation date: 2026-12-13, updated 2026-12-18 (0.1.4 released, 0.1.5 prepared, UI-3 to UI-7 started). Branch `unstable`, reconciled at commit 3e59de7. This file now lists only
 what is **not finished**. Finished rows were removed on purpose; their evidence is the named test files, `Changelog.md`
 and git history.
 
@@ -26,9 +26,9 @@ By area:
 |---|---|---|
 | Audit A (yt-dlp SSRF) | Partial | `net/ydl_guard.py` wraps `ydl.urlopen` at the download, probe and subscription sites; `tests/test_ydl_ssrf.py`. Name is checked just before each request, not at connect time (rebinding window) |
 | S01 (private items) | Implemented | history/log paths skip or mask private items (`completion.py`); `test_durability.py::test_private_items_are_never_written` |
-| S06 | Partial | state stores atomic; app-update markers made atomic; user-requested exports still direct writes (low risk) |
-| D13 | Implemented | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
-| B (signature check) | Implemented, unproven on a real signature | `core/system/release_signature.py` (`sigstore` 4.6.0), `docs/RESEARCH_SIGSTORE.md`, `tests/test_release_signature.py` (14). Also fixed: the updater only looked for `<asset>.sha256` files that releases never publish, so it refused every release; it now reads `SHA256SUMS`. 0.1.2 signature is cosign-2 legacy layout (unreadable); workflow now pins cosign 3. First real proof is the 0.1.3 release |
+| S06 | Done | state stores and app-update markers were atomic; user-requested exports (link list, playlist set-up, history CSV, media reports) now use `core/system/atomic_file.py`; `tests/test_atomic_file.py`. Settings export already wrote through a temporary file |
+| D13 | Verified on Windows by the user (Show in folder) | `utils.reveal_file` opens folder or `explorer /select`, never the file; Windows run not verified |
+| B (signature check) | Implemented, unproven on a real signature | `core/system/release_signature.py` (`sigstore` 4.6.0), `docs/RESEARCH_SIGSTORE.md`, `tests/test_release_signature.py` (14). Also fixed: the updater only looked for `<asset>.sha256` files that releases never publish, so it refused every release; it now reads `SHA256SUMS`. 0.1.2 signature is cosign-2 legacy layout (unreadable); workflow now pins cosign 3. The real 0.1.3 bundle was verified offline by this verifier; the in-app prompt needs a release after 0.1.3 (0.1.4) |
 | S04 | Implemented | login browser clears cookies and deletes the page on close (`browser_login.py`); needs WebEngine, not testable headless |
 | S05 | Unverified | needs an interactive WebEngine login; not traced |
 | P02, P03, P06, P07 | Partial | `tests/test_settings_roundtrip.py`: apply→save→apply is stable and audio mode survives; preset-specific stale state not tested |
@@ -40,20 +40,20 @@ By area:
 | Phase 6 (CI, packaging, platform) | Blocked on running CI | Reviewed, not changed except release (SBOM, cosign 3). Existing: Windows 3.13, Linux (Python matrix) and macOS test jobs, Windows/Linux/macOS builds, code quality, coverage, security, docker, release. Cannot be run from this workspace, so nothing here is proof for Windows or macOS. New risks to watch on the first CI run after this branch: `sigstore` pulls native wheels (`rfc3161-client`), the PyInstaller spec now collects sigstore data files, the SBOM step needs `uv export --format cyclonedx1.5` (uv >= 0.9), and the skip budget (Linux 0, Windows 6) is unchanged: the new tests add no skips |
 | Q18 | Open | no concrete failing case found; playlist tests pass. Needs a report with a playlist that misbehaves |
 | C (dead code) | Partial | vulture run: one real bug found and fixed (`UrlDropTextEdit.urls_dropped` was never emitted: unreachable line), regression test added. Unused `group_total_hint` parameter kept for call compatibility. The rest are facade re-exports |
-| Q09 | Open | drag reorder needs a real mouse on a real screen |
 | U06 | Open | repeat requests; needs hands-on UI use |
 | D02 | Open | disputed; needs steps to reproduce |
 | E (per-route API timeouts) | Open | needs a decision on what a timed-out request should do |
 | Hardware encoders | Open | only the fallback path is tested; needs a machine with NVENC, QuickSync or VideoToolbox |
-| Bundled binary inventory | Open | exact FFmpeg, aria2c and Deno versions and hashes are not recorded by the build |
+| Bundled binary inventory | Tool done, release step open | `tools/binary_inventory.py` writes and checks `packaging/binaries.json` (version, SHA-256, source, licence), `tests/test_binary_inventory.py`; still to do: fill `packaging/binaries.sources.json`, put the real binaries in `bin/` for a build and run `check` in the release workflow |
 | Third-party notices for binaries | Partial | packages are listed in `docs/THIRD_PARTY.md`; binary licences are named, not bundled as text |
-| 22b, 24, 25b, 26, 27b, 28b, 31 | Open | UX items listed in `ROADMAP.md` |
+| 22b, 24, 26, 27b, 28b | Open, mapped to UI phases | 22b and 27b in UI-6, 24 in UI-3 (folder and clip errors are inline; the playlist, free-space and FFmpeg questions remain dialogs because they need a decision), 26 and 28b in UI-7 (see `ROADMAP.md`). 25b is done: *Download this* on a link card (`tests/test_quick_download.py`) |
+| 31 | Partly done | read-only Torrents and History views exist; SSE not done; settings editing excluded on purpose |
+| Release 0.1.4 | Published (pre-release) | check the signature prompt from 0.1.3 and the assets once; 0.1.5 is prepared on `unstable` |
 
 ## Not yet traced (inherited IDs with no row above)
 Phase 1: S08, S09, , , . Phase 2: M01, M03, M07. Phase 3: C09. Phase 4: UI13. Phase 5: video items 32 to 41. Phase 6: UP02, UP06, UP07, UP08, T05, S08, S09. Phase 7: UI01 to UI09, UI11, UI12, UI14 to UI16, L10. Phase 8: F. Phase 9: candidates and idea bank. Code health: C01 to C08, C11, T01 to T04, T06.
 
 ## Needs something I cannot provide from the agent workspace
-- **A CI run on Windows and macOS:** platform proof, the frozen build with sigstore, the SBOM step, Windows-only behaviour (D13).
-- **The 0.1.3 release itself:** the first real Sigstore signature in the new layout (0.1.2's is the old layout and cannot be read).
+- **Release 0.1.4 and 0.1.5:** a signature made with the bumped cosign-installer, and the in-app "valid signature" prompt (0.1.3's real signature was verified offline).
 - **A person or device:** drag reorder, screen readers, tab order, high-DPI, interactive login browser (S05), hardware encoders.
-- **Your decisions:** connect-time SSRF check, per-route API timeouts, binary inventory, optional features (Phase 9).
+- **Your decisions:** connect-time SSRF check, per-route API timeouts, binary inventory sources and a release step, optional features (Phase 9).

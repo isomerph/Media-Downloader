@@ -34,6 +34,7 @@ from core.base import (
     tr,
 )
 from core.processing import media as ps
+from core.system.atomic_file import atomic_open
 from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import ExpressiveDialog, FadeStack, Segmented, Switch, TextField, color, pal
 
@@ -1000,7 +1001,7 @@ class PlaylistPicker(ExpressiveDialog):
         if not path:
             return
         try:
-            with open(path, "w", encoding="utf-8") as handle:
+            with atomic_open(path, encoding="utf-8") as handle:
                 json.dump(self.configuration_data(), handle, indent=2, ensure_ascii=False)
         except OSError as error:
             QMessageBox.critical(self, _tr_dialogs("Save playlist configuration"), str(error))

@@ -55,6 +55,10 @@ def page_link_refresher(
     return refresh
 
 
+def _host(url: str) -> str:
+    return (urlparse(url).hostname or "").lower() or "another address"
+
+
 class DirectWorker:
     def __init__(
         self,
@@ -79,6 +83,20 @@ class DirectWorker:
         self.speed_limit_getter: Callable[[], int | None] | None = None
         self._follower: LiveSpeedFollower | None = None
         self._engine: Any = None
+        # Set by the queue manager: records a step (kind, text) on the download's activity timeline.
+        self.note_hook: Callable[[str, str], None] | None = None
+
+    def _note(self, kind: str, text: str) -> None:
+        if self.note_hook is not None:
+            try:
+                self.note_hook(kind, text)
+            except Exception:  # noqa: BLE001 - the timeline must never break a download
+                LOG.debug("activity note failed", exc_info=True)
+
+    def _note_redirect(self, candidate: str) -> None:
+        final = str(getattr(self._engine, "final_url", "") or "")
+        if final and _host(final) != _host(candidate):
+            self._note("redirect", f"{_host(candidate)} sent the download to {_host(final)}")
 
     # The engine only knows one "stop" event; a watcher folds cancel and pause into it.
     def _watch(self) -> None:
@@ -184,6 +202,7 @@ class DirectWorker:
                         **extra,
                     )
                     result = self._engine.run()
+                    self._note_redirect(candidate)
                     break
                 except Cancelled:
                     raise  # Cancel or Pause is for the whole job, never "try the next mirror"
@@ -193,6 +212,7 @@ class DirectWorker:
                     LOG.info(
                         "Address %d of %d failed (%s); trying the next one", position + 1, len(candidates), failure
                     )
+                    self._note("mirror", f"{_host(candidate)} failed; trying {_host(candidates[position + 1])}")
         except Cancelled:
             if self.pause_flag_getter() and not self.cancel_event.is_set():
                 self.signals.paused.emit(self.item_id)

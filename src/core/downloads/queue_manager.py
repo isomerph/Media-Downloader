@@ -1418,6 +1418,7 @@ class QueueManager:
         if self.speed_limit_provider is not None:
             # A running download follows the limit that applies now (a time-of-day window starting or ending).
             worker.speed_limit_getter = lambda url=item["url"]: self._live_speed_limit(url)
+        worker.note_hook = lambda kind, text, iid=item_id: self._note(iid, kind, text)
         worker.signals.progress_detail.connect(lambda *a: self.scheduler.post(self._on_progress_detail, *a))
         worker.signals.metrics.connect(lambda *a: self.scheduler.post(self._on_metrics, *a))
         worker.signals.file_ready.connect(lambda *a: self.scheduler.post(self._on_file_ready, *a))
@@ -2050,11 +2051,11 @@ class QueueManager:
     def cleanup_partial_files(self, item_id: str) -> None:
         self._partials.cleanup_partial_files(item_id)
 
-    def find_orphaned_partials(self, folder: str) -> list:
-        return self._partials.find_orphaned_partials(folder)
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
+        return self._partials.find_orphaned_partials(folder, min_age_days)
 
-    def delete_orphaned_partials(self, paths: list) -> tuple:
-        return self._partials.delete_orphaned_partials(paths)
+    def delete_orphaned_partials(self, paths: list, quarantine=None) -> tuple:
+        return self._partials.delete_orphaned_partials(paths, quarantine)
 
     def _clear_partial_download_files(self, item: QueueItem) -> None:
         self._partials._clear_partial_download_files(item)
