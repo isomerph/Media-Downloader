@@ -52,8 +52,10 @@ existing page route and shortcut working. Advanced controls are grouped, never r
 Decisions (owner, 2026-12-17): destinations become Add (today's Download page, with a compact "active now" strip),
 Downloads (today's Queue), Torrents, Feeds (new, split out of Torrents), History, Tools, Settings; no separate Overview.
 A download's details open in a hideable side pane (hidden by default, wide windows only), built after the shell and the
-Add flow. One compact density, no density setting. The reference colour preset is the dark preset (light and dark both
-checked); other presets get automatic contrast checks only.
+Add flow. The existing density setting (comfortable or compact) stays; it is part of the redesign's test matrix, not removed.
+The reference colour preset is Material 3 Expressive (the default). The other presets get automatic contrast checks only
+and a vibrancy review: Warm Stone + Orange and the other dark presets were reported as washed out and need richer
+accents and less grey surfaces (UI-1 follow-up, judged on screenshots from the owner's screen).
 
 Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
 no setting that is ambiguous between global default and one download, no removed power-user control.

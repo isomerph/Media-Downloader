@@ -112,14 +112,11 @@ shortcut table in section 1, the History benchmark number, startup time to the f
 page in light and dark on Windows. Only the first four can be produced from the agent workspace; screenshots of the
 real Windows window must come from the owner.
 
-## 8. Decisions (owner, 2026-12-17)
+## 8. Decisions (owner, 2026-12-17 and 2026-12-18)
 
 - Destinations: Add, Downloads, Torrents, Feeds, History, Tools, Settings. No Overview; the Add page gets a compact
   "active now" strip.
 - Details: a hideable side pane, hidden by default, only on wide windows, after the shell and Add flow.
-- Density: one compact design, no setting.
-- Reference colour preset: dark (light and dark both checked); other presets get automatic contrast checks only.
-
-Open question from the colour decision: the app has six presets (obsidian, graphite, midnight, stone, expressive,
-porcelain), each with light and dark palettes, and `expressive` is the default. "Dark preset" needs a name:
-obsidian, graphite or midnight? Also note `ui_density` already exists as a setting (see `docs/DESIGN_SYSTEM.md`).
+- Density: the existing comfortable/compact setting stays and is part of the test matrix.
+- Reference colour preset: Material 3 Expressive. The others get contrast checks and a vibrancy review. The owner
+  finds Warm Stone + Orange (and by implication the other dark presets) faded and washed out.

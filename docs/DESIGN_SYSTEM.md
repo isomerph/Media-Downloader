@@ -40,10 +40,10 @@ run time) read the palette through `ui_kit.palette()`.
 
 ## Colour presets
 
-Six presets: obsidian, graphite, midnight, stone, expressive (the default) and porcelain, each with light and dark
-palettes. `tests/test_theme_contrast.py` checks WCAG AA for text, accent and status colours on every surface of every
-preset, and caps the number of hard-coded colours in the interface. The reference for visual review is the dark
-palette of the owner's chosen preset (see the open question in `docs/UI_AUDIT.md`).
+Six presets: obsidian, graphite, midnight, stone, expressive (the default) and porcelain, each one a single palette (five dark, porcelain
+light) that the app applies on top of the base theme. `tests/test_theme_contrast.py` checks WCAG AA for text, accent and status colours on every surface of every
+preset, and caps the number of hard-coded colours in the interface. The reference for visual review is Material 3 Expressive.
+Owner feedback: the other presets look faded, so surfaces are too grey and accents too pastel; see ROADMAP UI-1.
 
 ## Controls
 
@@ -60,9 +60,8 @@ palette of the owner's chosen preset (see the open question in `docs/UI_AUDIT.md
 
 ## Density
 
-`ui_density` (`comfortable` or `compact`) already exists as a setting and `apply_density` shrinks padding by 30 percent.
-The owner's decision is one compact design with no density setting. Removing the setting is a separate, small change
-in UI-7 (it would also need a settings migration); until then both values work.
+`ui_density` (`comfortable` or `compact`) is an existing setting and stays. `apply_density` shrinks padding by 30
+percent. Every redesigned screen is checked in both densities.
 
 ## Gaps for UI-2 onwards
 
