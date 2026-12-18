@@ -139,6 +139,28 @@ class QueueToolbarTests(unittest.TestCase):
         self.assertIsNone(q._selected_item_id)
         self.assertFalse(q.detail_container.isVisible())
 
+    def test_details_pane_is_hidden_until_switched_on(self):
+        from PySide6.QtCore import Qt
+
+        q = self.q
+        self.assertFalse(q.details_btn.isChecked())
+        q._show_detail(True)
+        self.assertFalse(q.detail_container.isVisibleTo(q))
+        q.details_btn.setChecked(True)
+        q._selected_item_id = ""
+        q._show_detail(True)
+        self.assertTrue(q.detail_container.isVisibleTo(q))
+        q.details_btn.setChecked(False)
+        self.assertFalse(q.detail_container.isVisibleTo(q))
+        q.resize(1200, 700)
+        q._place_details_pane()
+        self.assertEqual(q.detail_split.orientation(), Qt.Horizontal)
+        q.resize(700, 700)
+        q._place_details_pane()
+        self.assertEqual(q.detail_split.orientation(), Qt.Vertical)
+        q.resize(1100, 720)
+        app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -193,28 +193,22 @@ class EnqueueController:
                 self._w.options_panel.clip_end(),
             )
             if not ok:
-                QMessageBox.warning(
-                    self._w,
-                    tr("Invalid clip range", "MainWindow"),
+                self._add_problem(
                     tr(
-                        "The clip time range is invalid: {error}\n\n"
-                        "Fix the clip fields in Advanced options, or uncheck "
-                        '"Clip a time range only".',
+                        "The clip time range is invalid: {error}. Fix the clip fields in Advanced options, "
+                        'or uncheck "Clip a time range only".',
                         "MainWindow",
-                    ).format(error=error),
+                    ).format(error=error)
                 )
                 return
 
+        self._w._remove_banner("add_problem")
         base_folder = Path(self._w.folder_edit.text())
 
         try:
             base_folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            QMessageBox.critical(
-                self._w,
-                tr("Invalid folder", "MainWindow"),
-                tr("Can't use that folder:\n{err}", "MainWindow").format(err=e),
-            )
+            self._add_problem(tr("Can't use that folder: {err}", "MainWindow").format(err=e))
             return
 
         is_private = self._w.private_mode_check.isChecked()
@@ -225,7 +219,7 @@ class EnqueueController:
 
         writable_ok, writable_detail = check_folder_writable(str(base_folder))
         if not writable_ok:
-            QMessageBox.critical(self._w, tr("Invalid folder", "MainWindow"), writable_detail)
+            self._add_problem(writable_detail)
             return
 
         self._w._pending_playlist_choices = {}
@@ -273,6 +267,13 @@ class EnqueueController:
         if added and package_name and hasattr(self._w, "package_edit"):
             self._w.package_edit.clear()
         self._w._finish_add_all(added, skipped_invalid, skipped_duplicate, skipped_by_rules)
+
+    def _add_problem(self, message: str) -> None:
+        """Show why nothing was queued as a banner on the Add page (no modal) and point at the folder field."""
+        self._w._show_banner("add_problem", "error", message)
+        edit = getattr(self._w, "folder_edit", None)
+        if edit is not None:
+            edit.setFocus()
 
     def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
         for url, tab in list(self._w.video_tabs.items()):

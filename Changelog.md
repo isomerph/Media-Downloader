@@ -32,6 +32,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+### Changed
+- Add page: an unusable folder or an invalid clip range now shows a banner on the page instead of a pop-up.
+- Downloads page: a "Details" button shows the selected download's details in a side pane on wide windows (hidden by default).
+
 ### Fixed
 - Colour, Windows and Wallpaper accent sources did nothing in the built app (the colour-scheme modules were not bundled). They are now included, and a load failure is shown in the dialog instead of being ignored.
 

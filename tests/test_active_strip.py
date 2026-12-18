@@ -15,6 +15,7 @@ class ActiveStripTests(unittest.TestCase):
     def test_strip_appears_with_activity_and_opens_downloads(self):
         w = main.DownloaderWindow()
         self.addCleanup(w.close)
+        w._show_page("download")
         self.assertFalse(w.active_strip.isVisibleTo(w))
         counts = {"active": 2, "queued": 3, "paused": 0}
         with patch.object(w.queue_manager, "summary_counts", return_value=counts):

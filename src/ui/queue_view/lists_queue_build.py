@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QToolButton,
     QTreeWidget,
@@ -229,6 +230,13 @@ class QueueBuildMixin:
         more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
         bulk.addWidget(self.settings_btn)
+        self.details_btn = QToolButton()
+        self.details_btn.setText(tr("Details", "QueueWidget"))
+        self.details_btn.setCheckable(True)
+        self.details_btn.setToolTip(tr("Show or hide the details of the selected download", "QueueWidget"))
+        self.details_btn.setAccessibleName(tr("Show details pane", "QueueWidget"))
+        self.details_btn.toggled.connect(self._toggle_details)
+        bulk.addWidget(self.details_btn)
 
         self.filter_edit = QLineEdit()
         self.filter_edit.setClearButtonEnabled(True)
@@ -361,7 +369,11 @@ class QueueBuildMixin:
         self.content_stack.addWidget(self.empty_state)
         self.content_stack.addWidget(self.cards_scroll)
         self.content_stack.addWidget(self.tree)
-        layout.addWidget(self.content_stack, 1)
+        # The list and the details pane share a splitter: the pane sits beside the list on a wide window.
+        self.detail_split = QSplitter(Qt.Vertical)
+        self.detail_split.setChildrenCollapsible(False)
+        self.detail_split.addWidget(self.content_stack)
+        layout.addWidget(self.detail_split, 1)
 
         # -- Detail panel: hidden when nothing is selected ----------------
         self.detail_container = QWidget()
@@ -380,7 +392,10 @@ class QueueBuildMixin:
         self.speed_graph.setVisible(False)
         detail_layout.addWidget(self.speed_graph)
         self.detail_container.setVisible(False)
-        layout.addWidget(self.detail_container)
+        self.detail_container.setMinimumWidth(260)
+        self.detail_label.setWordWrap(True)
+        self.detail_split.addWidget(self.detail_container)
+        self.detail_split.setStretchFactor(0, 1)
 
         layout.addWidget(
             _muted(
