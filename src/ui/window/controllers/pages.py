@@ -605,6 +605,7 @@ class PagesController:
         # What is running right now, with a way to the Downloads page; hidden when nothing is.
         self._w.active_strip = QPushButton("")
         self._w.active_strip.setProperty("variant", "tonal")
+        self._w.active_strip.setAccessibleName(tr("Running downloads, open Downloads", "MainWindow"))
         self._w.active_strip.setVisible(False)
         self._w.active_strip.clicked.connect(lambda: self._w._show_page("queue"))
         layout.addWidget(self._w.active_strip, 0, Qt.AlignLeft)
