@@ -55,7 +55,7 @@ A download's details open in a hideable side pane (hidden by default, wide windo
 Add flow. The existing density setting (comfortable or compact) stays; it is part of the redesign's test matrix, not removed.
 The reference colour preset is Material 3 Expressive (the default). The other presets get automatic contrast checks only
 and a vibrancy review: Warm Stone + Orange and the other dark presets were reported as washed out and need richer
-accents and less grey surfaces. Done in 0.1.6 (Unreleased): Stone has a real orange accent on warm surfaces, and Obsidian, Graphite and Midnight have more saturated accents and richer surfaces; the owner still needs to judge them on screen.
+accents and less grey surfaces. Done after 0.1.5 (unreleased, confirmed on Windows by the owner: colour fix, halo, menu bar, presets): Stone has a real orange accent on warm surfaces, and Obsidian, Graphite and Midnight have more saturated accents and richer surfaces; the owner still needs to judge them on screen.
 
 Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
 no setting that is ambiguous between global default and one download, no removed power-user control.
@@ -132,7 +132,7 @@ Still open:
     matching hardware to test.
 44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
     you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
-51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files
+51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files (done: opt-in setting, manual stays default)
     and sidecars (the manual partial-file cleanup exists); first-run dependency wizard.
 
 ### New or sharpened items from the 2026-12-17 plan
@@ -169,3 +169,11 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
+
+## Decisions and status after 0.1.5 (owner notes)
+
+- Done, unreleased: first-run helper-tool wizard (winget install of chosen tools plus user PATH), automatic stale-partial cleanup setting (manual default), batch result selection, Details pane tabs, nav highlight fix for compact density.
+- Dependabot: `dependabot.yml` has no requirements-server entry; the stale branches were deleted by the owner.
+- Python 3.12 on Linux: the old segfault in `test_ui_kit_components` did not reproduce under gdb or a core-dump run, and the Linux 3.12 job has passed since commit 99b8ea2 (cause unknown; the temporary debug workflow is removed). 3.12 stays supported; if the crash comes back, 3.12 support is dropped (owner approved).
+- Still open UI: merge the History / Torrents / Tools toolbars into one pattern, narrow-window pass, settings items 22b/27b.
+- Owner still to check: update-to-latest through the signature prompt.

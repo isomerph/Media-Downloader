@@ -34,6 +34,12 @@ loosely: practical releases use date-based versions in the pattern
 
 - **Colour presets:** Warm Stone + Orange now uses a real orange on warmer, richer surfaces, and Obsidian, Graphite and Midnight have more saturated accents and surfaces with more colour. Material 3 Expressive is unchanged; contrast tests still pass for every preset.
 - **Settings:** a note at the top says they are defaults for new downloads, and where to change one download only.
+- **Helper tools wizard:** on first run (and from Help > Set up helper tools...) the app lists missing ffmpeg, aria2c and Deno, tells you to add them to PATH, and can install all or only the ones you tick (winget on Windows) and add them to your user PATH.
+- **Stale partial files:** new Settings option to clean them up automatically (default stays manual), with an age choice. Files are moved to `_stale`, not deleted.
+- **Add page:** each result has a tick box and "Download selected (N)" downloads only the ticked ones.
+- **Details pane:** now has Overview, Activity and Files tabs.
+- **Navigation:** the selected-item highlight no longer shows a rectangular shadow in compact density.
+- **History:** measured at 20,000 rows (save about 95 ms, load about 50 ms); it was already SQLite, so no change.
 
 ## 0.1.5 — 2026-12-18
 
