@@ -38,7 +38,7 @@ class SettingsController:
         button.setObjectName("resetGroupButton")
         button.setToolTip(
             tr(
-                "Puts every setting on this page back to its default. Your downloads and history are not touched.",
+                "Puts the settings on this page back to their defaults. Your downloads and history are not touched, and so are light or dark mode and anything you typed yourself, such as commands and addresses.",
                 "MainWindow",
             )
         )
@@ -51,7 +51,7 @@ class SettingsController:
     def _reset_settings_group(self, stable_id: str, ask: bool = True) -> bool:
         """Put the settings of one group back to the defaults and show them. Returns whether it was done."""
         from core.base import validate_settings
-        from ui.window.settings_nav import RESETTABLE
+        from ui.window.settings_nav import APPLIED_GROUPS, RESETTABLE
 
         keys = RESETTABLE.get(stable_id)
         if not keys:
@@ -70,12 +70,38 @@ class SettingsController:
             if box.exec() != QMessageBox.Yes:
                 return False
         defaults = validate_settings({})
+        if stable_id in APPLIED_GROUPS:
+            return self._reset_applied_group(stable_id, keys, defaults)
         current = self._w._current_settings_dict()
         for key in keys:
             if key in defaults:
                 current[key] = defaults[key]
         self._w.options_panel.apply_settings(current)
         self._w.settings.update({k: defaults[k] for k in keys if k in defaults})
+        self._w._save_settings_now()
+        self._w._refresh_settings_marks()
+        self._w._toast(
+            tr("{group} settings are back to the defaults.", "MainWindow").format(
+                group=tr(stable_id, "SettingsNavigation")
+            )
+        )
+        return True
+
+    def _reset_applied_group(self, stable_id: str, keys: tuple[str, ...], defaults: dict) -> bool:
+        """Reset a group whose controls act at once: update the settings, then let the apply path move the widgets."""
+        new = dict(self._w.settings)
+        new.update({k: defaults[k] for k in keys if k in defaults})
+        if stable_id == "Appearance":
+            for key in ("ui_density", "ui_layout_direction"):
+                combo = getattr(self._w, "density_combo" if key == "ui_density" else "layout_direction_combo", None)
+                if combo is not None and key in new:
+                    idx = combo.findData(new[key])
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(idx if idx >= 0 else 0)
+                    combo.blockSignals(False)
+        self._w._apply_window_level_settings(new)
+        if stable_id == "Appearance":
+            self._w._apply_theme(self._w.dark_mode)
         self._w._save_settings_now()
         self._w._refresh_settings_marks()
         self._w._toast(

@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMenu,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -212,10 +211,7 @@ class QueueBuildMixin:
         cancel_all_btn.clicked.connect(lambda _c=False: self._cancel_all())
         bulk.addWidget(cancel_all_btn)
 
-        more_btn = QToolButton()
-        more_btn.setText(tr("More", "QueueWidget"))
-        more_btn.setPopupMode(QToolButton.InstantPopup)
-        more_menu = QMenu(more_btn)
+        more_btn, more_menu = ui_kit.more_button(tr("More", "QueueWidget"), tr("More queue actions", "QueueWidget"))
         more_menu.addAction(tr("Open download folder", "QueueWidget"), lambda: self.open_folder_requested.emit(""))
         more_menu.addAction(tr("Clear completed / failed", "QueueWidget"), self._clear_completed)
         more_menu.addSeparator()
@@ -229,7 +225,6 @@ class QueueBuildMixin:
                 tr(f"Export report ({fmt.upper()})...", "QueueWidget"),
                 lambda f=fmt: self.report_export_requested.emit(f),
             )
-        more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
         bulk.addWidget(self.settings_btn)
         self.details_btn = QToolButton()

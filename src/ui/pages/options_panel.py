@@ -116,6 +116,14 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
             (self.sponsorblock_combo, tr("SponsorBlock categories", "OptionsPanel")),
             (self.clip_start_edit, tr("Clip start time", "OptionsPanel")),
             (self.clip_end_edit, tr("Clip end time", "OptionsPanel")),
+            (self.max_retries_spin, tr("Retries", "OptionsPanel")),
+            (self.stall_timeout_spin, tr("Stall timeout", "OptionsPanel")),
+            (self.virus_scan_combo, tr("Virus scan", "OptionsPanel")),
+            (self.min_free_space_spin, tr("Minimum free space", "OptionsPanel")),
+            (self.duplicate_action_combo, tr("Duplicate files", "OptionsPanel")),
+            (self.fragment_downloads_spin, tr("Fragment downloads", "OptionsPanel")),
+            (self.force_ip_combo, tr("IP version", "OptionsPanel")),
+            (self.user_agent_edit, tr("User agent", "OptionsPanel")),
         ):
             if not control.accessibleName().strip():
                 control.setAccessibleName(name)
@@ -791,7 +799,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
 
         grid.addWidget(QLabel(tr("User-Agent (optional):", "OptionsPanel")), row, 0)
         self.user_agent_edit = QLineEdit()
-        grid.addWidget(self.user_agent_edit, row, 1, 1, 3)
+        grid.addWidget(_with_help(self.user_agent_edit, "user_agent"), row, 1, 1, 3)
         row += 1
 
         # Item 9: Referer header - many sites reject requests without a
@@ -833,7 +841,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.force_ip_combo.addItem(tr("Auto", "OptionsPanel"), "auto")
         self.force_ip_combo.addItem(tr("IPv4 only", "OptionsPanel"), "ipv4")
         self.force_ip_combo.addItem(tr("IPv6 only", "OptionsPanel"), "ipv6")
-        grid.addWidget(self.force_ip_combo, row, 1)
+        grid.addWidget(_with_help(self.force_ip_combo, "force_ip"), row, 1)
         grid.addWidget(QLabel(tr("Source address:", "OptionsPanel")), row, 2)
         self.source_address_edit = QLineEdit()
         self.source_address_edit.setPlaceholderText(
@@ -872,7 +880,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.max_retries_spin, row, 1)
+        grid.addWidget(_with_help(self.max_retries_spin, "retries"), row, 1)
         grid.addWidget(_muted(tr("0 = no retries", "OptionsPanel")), row, 2, 1, 2)
         row += 1
 
@@ -891,7 +899,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.stall_timeout_spin, row, 1)
+        grid.addWidget(_with_help(self.stall_timeout_spin, "stall_timeout"), row, 1)
         grid.addWidget(_muted(tr("30-600 s", "OptionsPanel")), row, 2, 1, 2)
         row += 1
 
@@ -1063,7 +1071,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.virus_scan_combo, row, 1, 1, 2)
+        grid.addWidget(_with_help(self.virus_scan_combo, "virus_scan"), row, 1, 1, 2)
         row += 1
         self.virus_scan_delete_check = QCheckBox(tr("Delete a file the scan flags", "OptionsPanel"))
         grid.addWidget(self.virus_scan_delete_check, row, 0, 1, 3)
@@ -1080,7 +1088,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.min_free_space_spin, row, 1, 1, 2)
+        grid.addWidget(_with_help(self.min_free_space_spin, "free_space"), row, 1, 1, 2)
         row += 1
         grid.addWidget(QLabel(tr("When a link is already known", "OptionsPanel")), row, 0)
         self.duplicate_action_combo = QComboBox()
@@ -1093,7 +1101,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         self.duplicate_action_combo.setAccessibleName(
             tr("What to do with a link already in the queue or history", "OptionsPanel")
         )
-        grid.addWidget(self.duplicate_action_combo, row, 1, 1, 2)
+        grid.addWidget(_with_help(self.duplicate_action_combo, "duplicates"), row, 1, 1, 2)
         row += 1
         self.aria2c_enabled_check = QCheckBox(tr("Use aria2c for faster downloads (direct files only)", "OptionsPanel"))
         self._aria2c_available = find_aria2c() is not None
@@ -1146,7 +1154,7 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
                 "OptionsPanel",
             )
         )
-        grid.addWidget(self.fragment_downloads_spin, row, 1)
+        grid.addWidget(_with_help(self.fragment_downloads_spin, "fragments"), row, 1)
         grid.addWidget(
             _muted(
                 tr(

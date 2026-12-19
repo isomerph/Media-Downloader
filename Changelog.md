@@ -39,6 +39,7 @@ loosely: practical releases use date-based versions in the pattern
 - **Add page:** each result has a tick box and "Download selected (N)" downloads only the ticked ones.
 - **Details pane:** now has Overview, Activity and Files tabs.
 - **Navigation:** the selected-item highlight no longer shows a rectangular shadow in compact density.
+- **Settings:** "Reset this group" now also works on Appearance, Automation, Notifications and General, and eight more advanced controls have a "?" help button. The History, Torrents and queue toolbars use the same "More" button.
 - **History:** measured at 20,000 rows (save about 95 ms, load about 50 ms); it was already SQLite, so no change.
 
 ## 0.1.5 — 2026-12-18

@@ -82,7 +82,7 @@ failing is skipped for a while.
 ### Connections per file
 Settings > Downloads > Advanced. With aria2c turned on, a file is fetched in pieces over several connections. More can
 be faster, but many servers limit connections per person, and too many gets you slowed down or blocked. Start with
-the default.
+the default. **Fragment downloads** does the same for streamed videos (HLS or DASH): how many pieces are fetched at once.
 
 ### SponsorBlock
 Skips parts of a video that the community has marked (sponsor reads, intros, outros, self-promotion). Pick which kinds
@@ -99,6 +99,22 @@ output template, for example `%(uploader)s - %(title)s.%(ext)s`. Characters that
 replaced for you, paths that try to leave the folder are neutralised, and Windows device names such as `CON` or `NUL`
 get an underscore. The box is greyed out unless *Custom* is chosen; it then shows the preset's template and keeps your
 own text for the next time you pick *Custom*.
+
+### Retries and timeouts
+**Retries** is how many times a failed download is attempted again. **Stall timeout** is how long a download may make no
+progress before it is treated as stalled and retried. The *Retry on* boxes choose which kinds of failure are retried.
+
+### Virus scan
+Optionally runs a scanner on each finished file. Pick what happens if the scanner is missing, and whether a flagged file
+is deleted.
+
+### Free space and duplicates
+**Minimum free space** pauses or stops downloads when the drive is nearly full. **Duplicates** chooses between skipping,
+renaming and replacing when a file with the same name already exists.
+
+### Network options
+**Force IP version** limits downloads to IPv4 or IPv6, and **User agent** changes the browser name sent to sites. Both are
+best left alone unless a site or network needs them.
 
 ### Advanced download options
 The **Advanced options** window has one tab per area: **Format**, **Audio**, **Subtitles**, **Metadata**, **Files**,

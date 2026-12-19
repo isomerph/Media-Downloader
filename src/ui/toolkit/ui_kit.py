@@ -59,6 +59,22 @@ from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules us
     _read_text_file_safely,
 )
 
+
+def more_button(text: str, accessible_name: str | None = None, parent=None):
+    """The "More" overflow button every page toolbar uses: a text tool button that opens its menu on one click.
+    Returns ``(button, menu)``; add entries to the menu."""
+    from PySide6.QtWidgets import QMenu, QToolButton
+
+    button = QToolButton(parent)
+    button.setText(text)
+    button.setPopupMode(QToolButton.InstantPopup)
+    if accessible_name:
+        button.setAccessibleName(accessible_name)
+    menu = QMenu(button)
+    button.setMenu(menu)
+    return button, menu
+
+
 ui_kit = _sys.modules[__name__]
 from ui.toolkit.icons import pixmap
 

@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTabWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -176,11 +175,7 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
 
     def _build_more_menu(self, bar, key):
         # -- more menu
-        self.more_btn = QToolButton()
-        self.more_btn.setText(tr("More", "Torrents"))
-        self.more_btn.setPopupMode(QToolButton.InstantPopup)
-        self.more_btn.setAccessibleName(tr("More torrent actions", "Torrents"))
-        more_menu = QMenu(self.more_btn)
+        self.more_btn, more_menu = ui_kit.more_button(tr("More", "Torrents"), tr("More torrent actions", "Torrents"))
         self.more_actions: dict[str, QAction] = {}
         for key in ("force", "stopseed", "recheck", None, "create", "alt", "rss", "settings"):
             if key is None:
@@ -194,7 +189,6 @@ class TorrentsPage(TorrentDetailMixin, QWidget):
                 act.setCheckable(True)
                 src.toggled.connect(lambda on, a=act: (a.blockSignals(True), a.setChecked(on), a.blockSignals(False)))
             self.more_actions[key] = act
-        self.more_btn.setMenu(more_menu)
         bar.addWidget(self.more_btn)
         return (key,)
 

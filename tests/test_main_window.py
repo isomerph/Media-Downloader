@@ -1112,7 +1112,19 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         from ui.window.settings_nav import RESETTABLE
 
         defaults = validate_settings({})
-        self.assertEqual(set(RESETTABLE), {"Downloads", "Network", "Authentication", "Privacy"})
+        self.assertEqual(
+            set(RESETTABLE),
+            {
+                "Downloads",
+                "Network",
+                "Authentication",
+                "Privacy",
+                "Appearance",
+                "Automation",
+                "Notifications",
+                "General",
+            },
+        )
         for stable_id in RESETTABLE:  # every resettable page has its button
             page = win.settings_tabs.widget(win._settings_category_rows[stable_id])
             self.assertIsNotNone(page.findChild(QPushButton, "resetGroupButton"), stable_id)
@@ -1129,7 +1141,27 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         self.assertEqual(now["user_agent"], defaults["user_agent"])
         self.assertEqual(now["max_retries"], defaults["max_retries"])
         self.assertFalse(win.settings_tabs.is_changed("Network"))  # the dot goes away with the reset
-        self.assertFalse(win._reset_settings_group("Appearance", ask=False))  # not a resettable page
+
+    def test_reset_applied_groups_keep_what_the_user_wrote(self):
+        win = self.win
+        from core.base import validate_settings
+
+        defaults = validate_settings({})
+        win.settings["ui_density"] = "compact"
+        win.settings["theme_preset"] = "graphite"
+        win.settings["webhook_url"] = "https://example.com/hook"
+        win.settings["notify_on_complete"] = False
+        win.settings["auto_check_app_updates"] = False
+        self.assertTrue(win._reset_settings_group("Appearance", ask=False))
+        self.assertEqual(win.settings["ui_density"], defaults["ui_density"])
+        self.assertEqual(win.settings["theme_preset"], defaults["theme_preset"])
+        self.assertTrue(win._reset_settings_group("Notifications", ask=False))
+        self.assertTrue(win.settings["notify_on_complete"])
+        self.assertTrue(win._reset_settings_group("General", ask=False))
+        self.assertEqual(win.settings["auto_check_app_updates"], defaults["auto_check_app_updates"])
+        self.assertTrue(win._reset_settings_group("Automation", ask=False))
+        self.assertEqual(win.settings["webhook_url"], "https://example.com/hook")  # never reset
+        self.assertFalse(win._reset_settings_group("Nonexistent", ask=False))
 
     def test_failed_link_can_be_tried_as_a_plain_file(self):
         from core.downloads.queue_manager import DownloadJob
