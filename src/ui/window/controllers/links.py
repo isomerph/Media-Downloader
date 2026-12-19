@@ -581,6 +581,18 @@ class LinksController:
         self._w.settings_search_edit.returnPressed.connect(self._w._next_settings_search_hit)
         outer.addWidget(self._w.settings_search_edit)
 
+        scope_note = QLabel(
+            tr(
+                "These are defaults for every new download. To change one download only, use Advanced options "
+                "on the Add page, or the options on its card.",
+                "MainWindow",
+            )
+        )
+        scope_note.setObjectName("settingsScopeNote")
+        scope_note.setProperty("role", "muted")
+        scope_note.setWordWrap(True)
+        outer.addWidget(scope_note)
+
         self._w.settings_tabs = SettingsCategories()
         # L13a: key the row-lookup dict by the stable English ID, not
         # the translated display string. _show_settings_category is

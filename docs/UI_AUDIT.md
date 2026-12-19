@@ -119,4 +119,4 @@ real Windows window must come from the owner.
 - Details: a hideable side pane, hidden by default, only on wide windows, after the shell and Add flow.
 - Density: the existing comfortable/compact setting stays and is part of the test matrix.
 - Reference colour preset: Material 3 Expressive. The others get contrast checks and a vibrancy review. The owner
-  finds Warm Stone + Orange (and by implication the other dark presets) faded and washed out.
+  finds Warm Stone + Orange (and by implication the other dark presets) faded and washed out. Retuned after that (accents more saturated, surfaces with more colour, contrast tests unchanged); awaiting the owner's judgement on screen.

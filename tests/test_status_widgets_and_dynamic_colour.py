@@ -809,7 +809,7 @@ class PresetAndGlassTests(unittest.TestCase):
         from core.theme import presets
 
         out = presets.apply_preset(THEMES, "obsidian")
-        self.assertEqual(out["dark"]["bg"], "#0F1117")
+        self.assertEqual(out["dark"]["bg"], "#0D0F1A")
         self.assertEqual(out["light"], THEMES["light"])
         self.assertEqual(presets.apply_preset(THEMES, "nope"), THEMES)
 
