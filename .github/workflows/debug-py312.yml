@@ -12,7 +12,7 @@ permissions:
 jobs:
   backtrace:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUTF8: "1"
@@ -39,7 +39,7 @@ jobs:
           export PATH="$PWD/.venv/bin:$PATH"
           sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
           ulimit -c unlimited
-          python -X dev -W error tests/run_suite.py test_ui_kit_components 2>&1 | tail -40
+          python tests/run_suite.py --dev-flags "-X dev -W error" 2>&1 | tail -80
       - name: Native backtrace from the core file
         if: always()
         run: |
@@ -48,9 +48,3 @@ jobs:
             [ -f "$c" ] || continue
             gdb -batch -ex "set pagination off" -ex "bt 40" -ex "thread apply all bt 10" .venv/bin/python "$c" 2>&1 | tail -120
           done
-      - name: The whole file once more without gdb or run_suite
-        if: always()
-        continue-on-error: true
-        run: |
-          ulimit -c unlimited
-          .venv/bin/python -X dev -W error -m unittest discover -s tests -p test_ui_kit_components.py 2>&1 | tail -8

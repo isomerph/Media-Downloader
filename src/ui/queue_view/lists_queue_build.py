@@ -13,12 +13,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QTabWidget,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -380,17 +382,35 @@ class QueueBuildMixin:
         detail_layout = QVBoxLayout(self.detail_container)
         detail_layout.setContentsMargins(0, 4, 0, 0)
         detail_layout.setSpacing(4)
+        self.detail_tabs = QTabWidget()
+        self.detail_tabs.setDocumentMode(True)
+        overview = QWidget()
+        overview_layout = QVBoxLayout(overview)
+        overview_layout.setContentsMargins(0, 6, 0, 0)
+        overview_layout.setSpacing(4)
         self.detail_label = _muted("")
-        detail_layout.addWidget(self.detail_label)
+        overview_layout.addWidget(self.detail_label)
         self.detail_progress = QProgressBar()
         self.detail_progress.setTextVisible(False)
-        detail_layout.addWidget(self.detail_progress)
+        overview_layout.addWidget(self.detail_progress)
         self.segment_map = SegmentMap()
         self.segment_map.setVisible(False)
-        detail_layout.addWidget(self.segment_map)
+        overview_layout.addWidget(self.segment_map)
         self.speed_graph = SpeedGraph()
         self.speed_graph.setVisible(False)
-        detail_layout.addWidget(self.speed_graph)
+        overview_layout.addWidget(self.speed_graph)
+        overview_layout.addStretch(1)
+        self.detail_tabs.addTab(overview, tr("Overview", "QueueWidget"))
+        self.detail_activity = QPlainTextEdit()
+        self.detail_activity.setReadOnly(True)
+        self.detail_activity.setAccessibleName(tr("Activity of the selected download", "QueueWidget"))
+        self.detail_tabs.addTab(self.detail_activity, tr("Activity", "QueueWidget"))
+        self.detail_files = QPlainTextEdit()
+        self.detail_files.setReadOnly(True)
+        self.detail_files.setAccessibleName(tr("Files of the selected download", "QueueWidget"))
+        self.detail_tabs.addTab(self.detail_files, tr("Files", "QueueWidget"))
+        self.detail_tabs.currentChanged.connect(lambda _i: self._refresh_detail_tabs())
+        detail_layout.addWidget(self.detail_tabs)
         self.detail_container.setVisible(False)
         self.detail_container.setMinimumWidth(260)
         self.detail_label.setWordWrap(True)

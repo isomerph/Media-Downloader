@@ -2128,6 +2128,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     )
     validated["custom_speed"] = _str_field(raw, base, "custom_speed", "", allow_empty=True)
 
+    # Stale partial files: manual cleanup stays the default; the app sweeps on its own only when asked to.
+    validated["deps_wizard_done"] = _bool_field(raw, base, "deps_wizard_done", False)
+    validated["auto_clean_stale_partials"] = _bool_field(raw, base, "auto_clean_stale_partials", False)
+    validated["auto_clean_stale_days"] = _int_field(raw, base, "auto_clean_stale_days", 30, min_val=1, max_val=365)
     validated["notify_on_complete"] = _bool_field(raw, base, "notify_on_complete", True)
     validated["notify_only_when_all_done"] = _bool_field(raw, base, "notify_only_when_all_done", False)
     validated["scheduled_start"] = _str_field(raw, base, "scheduled_start", "", allow_empty=True)

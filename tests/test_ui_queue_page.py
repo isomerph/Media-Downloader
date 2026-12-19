@@ -161,6 +161,26 @@ class QueueToolbarTests(unittest.TestCase):
         q.resize(1100, 720)
         app.processEvents()
 
+    def test_details_tabs_show_activity_and_files(self):
+        from unittest import mock
+
+        q = self.q
+        item = {"title": "T", "file_path": "/d/T.mp4", "file_size_bytes": 2048, "url": "https://x.test/v"}
+        events = [{"time": 0, "kind": "started", "text": "go"}]
+        q._selected_item_id = "id1"
+        with (
+            mock.patch.object(q.manager, "get_item", return_value=item),
+            mock.patch.object(q.manager, "activity_for", return_value=events),
+        ):
+            q.detail_tabs.setCurrentIndex(1)
+            self.assertIn("Started: go", q.detail_activity.toPlainText())
+            q.detail_tabs.setCurrentIndex(2)
+            text = q.detail_files.toPlainText()
+            self.assertIn("/d/T.mp4", text)
+            self.assertIn("https://x.test/v", text)
+        q.detail_tabs.setCurrentIndex(0)
+        q._selected_item_id = ""
+
 
 if __name__ == "__main__":
     unittest.main()

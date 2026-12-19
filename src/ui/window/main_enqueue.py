@@ -28,6 +28,12 @@ class EnqueueMixin:
     def _quick_download(self, url):
         return self._enqueue._quick_download(url)
 
+    def _download_selected(self):
+        return self._enqueue._download_selected()
+
+    def _refresh_selection_button(self):
+        return self._enqueue._refresh_selection_button()
+
     def _enqueue_batch(self, is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules):
         return self._enqueue._enqueue_batch(is_private, added, skipped_invalid, skipped_duplicate, skipped_by_rules)
 

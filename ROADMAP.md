@@ -160,7 +160,10 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 53. Plugin interface (decide D3).
 54. Cloud destinations.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
-56. SQL-backed history and statistics (measure first, item 11).
+56. SQL-backed history and statistics: measured and closed. History has been stored in SQLite (`mdu.sqlite3`, WAL, indexes on
+    URL and status) since the migration from JSON. `benchmarks/benchmark_history_storage.py` on the 20,000-row cap: full save
+    about 90 ms, load about 50 ms, one append about 1 ms; the page benchmark (`benchmark_history.py`) shows search and filter
+    near 0.2 s at 50,000 rows. No further change is worth the risk; revisit only if a real slowdown is reported.
 
 ## Not planned
 

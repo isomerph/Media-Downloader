@@ -5,6 +5,7 @@ Split out of main.py so no single file holds the whole window."""
 import os
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QMessageBox,
 )
@@ -18,6 +19,7 @@ from core.base import (
 from core.downloads.queue_manager import DownloadJob, QueueManager
 from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
+from core.system import dependency_install
 from core.utils import (
     run_dependency_checks,
 )
@@ -377,12 +379,43 @@ class EventsController:
             on_done=self._w._on_startup_dependencies_ready,
         )
 
+    def _auto_clean_stale_partials(self) -> None:
+        """Move partial files nobody owns, untouched for the chosen number of days, into a _stale folder.
+
+        Off unless the person turned it on in Settings → Downloads. Moved, not deleted, so it can be undone."""
+        if not self._w.settings.get("auto_clean_stale_partials", False):
+            return
+        folder = self._w.folder_edit.text()
+        days = int(self._w.settings.get("auto_clean_stale_days", 30))
+        manager = self._w.queue_manager
+
+        def sweep() -> int:
+            orphans = manager.find_orphaned_partials(folder, days)
+            if not orphans:
+                return 0
+            moved, _errors = manager.delete_orphaned_partials(orphans, Path(folder) / "_stale")
+            return moved
+
+        run_in_background(sweep, on_done=self._w._on_auto_clean_done)
+
+    def _on_auto_clean_done(self, moved) -> None:
+        if isinstance(moved, int) and moved > 0:
+            self._w.log(f"Moved {moved} stale partial file(s) to the _stale folder.")
+            self._w._toast(
+                tr("Moved {count} stale partial file(s) to the _stale folder.", "MainWindow").format(count=moved),
+                "info",
+            )
+
     def _on_startup_dependencies_ready(self, results: list) -> None:
         self._w.log("Startup dependency check: " + summarize_dependency_results(results))
         missing = [r for r in results if r.get("required") and not r.get("ok")]
         if not missing:
             self._w._dismiss_banner("dependencies")
             return
+        tools = dependency_install.missing_tools(results)
+        if tools and not self._w.settings.get("deps_wizard_done", False):
+            self._w.settings["deps_wizard_done"] = True
+            QTimer.singleShot(400, self._w._open_dependency_wizard)
         names = ", ".join(r["name"] for r in missing)
         self._w._show_banner(
             "dependencies",
@@ -393,12 +426,28 @@ class EventsController:
                 "MainWindow",
             ).format(names=names),
             tr("Fix it", "MainWindow"),
-            self._w._manual_dependency_check,
+            self._w._open_dependency_wizard if tools else self._w._manual_dependency_check,
         )
         self._w._toast(
             tr("Missing required tools: {names}", "MainWindow").format(names=names),
             "warning",
         )
+
+    def _open_dependency_wizard(self) -> None:
+        """Choose and install FFmpeg, aria2 or Deno; with nothing missing, open the diagnostics instead."""
+        from ui.dialogs.dependency_wizard import DependencyWizard
+
+        def show(results: list) -> None:
+            tools = dependency_install.missing_tools(results)
+            if not tools:
+                self._w._toast(tr("All helper tools are installed.", "MainWindow"), "info")
+                return
+            DependencyWizard(tools, self._w.folder_edit.text(), self._w).exec()
+            run_in_background(
+                run_dependency_checks, self._w.folder_edit.text(), on_done=self._w._on_startup_dependencies_ready
+            )
+
+        run_in_background(run_dependency_checks, self._w.folder_edit.text(), on_done=show)
 
     def _manual_dependency_check(self) -> None:
         dlg = DependencyDialog(

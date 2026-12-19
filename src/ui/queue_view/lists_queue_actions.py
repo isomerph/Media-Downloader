@@ -679,7 +679,36 @@ class QueueActionsMixin:
         self.detail_progress.setValue(int(_safe_pct(item.get("percentage"))))
         self.detail_label.setText(self._item_detail_text(item))
         self._refresh_detail_graphs(item)
+        self._refresh_detail_tabs()
         self._show_detail(True)
+
+    def _refresh_detail_tabs(self) -> None:
+        """Fill the tab that is showing (Activity and Files are only built when someone looks at them)."""
+        key = self._selected_item_id
+        item = self.manager.get_item(key) if key else None
+        if not item:
+            return
+        tab = self.detail_tabs.currentIndex()
+        if tab == 1:
+            from ui.dialogs.activity_dialog import timeline_lines
+
+            lines = timeline_lines(self.manager.activity_for(key))
+            self.detail_activity.setPlainText(
+                "\n".join(lines) or tr("Nothing has been recorded for this download.", "QueueWidget")
+            )
+        elif tab == 2:
+            self.detail_files.setPlainText(self._item_files_text(item))
+
+    @staticmethod
+    def _item_files_text(item: QueueItem) -> str:
+        path = item.get("file_path")
+        lines = [tr("Saved to:", "QueueWidget") + " " + str(path)] if path else [tr("Not saved yet.", "QueueWidget")]
+        if item.get("file_size_bytes"):
+            lines.append(tr("Size:", "QueueWidget") + " " + format_size(item["file_size_bytes"]))
+        if item.get("destination"):
+            lines.append(tr("Folder:", "QueueWidget") + " " + str(item["destination"]))
+        lines.append(tr("Link:", "QueueWidget") + " " + str(item.get("url") or ""))
+        return "\n".join(lines)
 
     def _refresh_detail_graphs(self, item: QueueItem) -> None:
         """The speed graph (any download with a few samples) and the connection map (downloads split into parts)."""
