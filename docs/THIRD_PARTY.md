@@ -73,7 +73,7 @@ The exact versions and hashes of each release are in its software bill of materi
 | tuf | 7.0.1 | Apache-2.0 OR MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | typing-inspection | 0.4.5 | MIT |
-| urllib3 | 2.8.0 | MIT |
+| urllib3 | 2.8.1 | MIT |
 | websockets | 17.4 | BSD-3-Clause |
 | yt-dlp | 2026.12.6 | Unlicense |
 | yt-dlp-ejs | 0.9.0 | Unlicense AND MIT AND ISC |
