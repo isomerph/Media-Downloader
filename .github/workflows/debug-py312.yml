@@ -32,14 +32,25 @@ jobs:
           .venv/bin/python -VV
           .venv/bin/python -c "import PySide6; print('PySide6', PySide6.__version__)"
           fc-list | wc -l
-      - name: The failing file under gdb
+      - name: Same command as the Tests job, with core dumps
         continue-on-error: true
         run: |
-          gdb -batch -ex "set pagination off" -ex run -ex "bt 40" -ex "info threads" -ex "thread apply all bt 12" \
-            --args .venv/bin/python -X dev -W error -m unittest discover -s tests -p test_ui_kit_components.py -v 2>&1 | tail -150
-      - name: Only the text field tests, five times
-        continue-on-error: true
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          export PATH="$PWD/.venv/bin:$PATH"
+          sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
+          ulimit -c unlimited
+          python -X dev -W error tests/run_suite.py test_ui_kit_components 2>&1 | tail -40
+      - name: Native backtrace from the core file
+        if: always()
         run: |
-          for i in 1 2 3 4 5; do
-            .venv/bin/python -X dev -W error -m unittest -v tests.test_ui_kit_components.TextFieldTests 2>&1 | tail -15
+          ls -la /tmp/core.* 2>/dev/null || echo "no core file"
+          for c in /tmp/core.*; do
+            [ -f "$c" ] || continue
+            gdb -batch -ex "set pagination off" -ex "bt 40" -ex "thread apply all bt 10" .venv/bin/python "$c" 2>&1 | tail -120
           done
+      - name: The whole file once more without gdb or run_suite
+        if: always()
+        continue-on-error: true
+        run: |
+          ulimit -c unlimited
+          .venv/bin/python -X dev -W error -m unittest discover -s tests -p test_ui_kit_components.py 2>&1 | tail -8
