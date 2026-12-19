@@ -175,5 +175,8 @@ are treated as the same link for the duplicate warning on purpose.)
 - Done, unreleased: first-run helper-tool wizard (winget install of chosen tools plus user PATH), automatic stale-partial cleanup setting (manual default), batch result selection, Details pane tabs, nav highlight fix for compact density.
 - Dependabot: `dependabot.yml` has no requirements-server entry; the stale branches were deleted by the owner.
 - Python 3.12 on Linux: the old segfault in `test_ui_kit_components` did not reproduce under gdb or a core-dump run, and the Linux 3.12 job has passed since commit 99b8ea2 (cause unknown; the temporary debug workflow is removed). 3.12 stays supported; if the crash comes back, 3.12 support is dropped (owner approved).
-- Still open UI: merge the History / Torrents / Tools toolbars into one pattern, narrow-window pass, settings items 22b/27b.
+- Narrow windows: `tests/test_ui_matrix.py` already checks every page at 760 px, 6 presets, 2 densities and 130% text; a by-eye pass on a real Windows screen is still the owner's.
+- Still open UI (mine to build): merge the History / Torrents / Tools toolbars into one pattern; 22b (reset for Appearance, Automation, General, Notifications needs a "set to default" function per control first); 27b ("?" help on the remaining advanced controls).
+- Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
+- Owner-only items: merge PR #40, tag and release, click update-to-latest once to test the install step, macOS and Linux desktop checks, a real-swarm torrent benchmark, Firefox build and store listings, real binaries plus `packaging/binaries.sources.json` for the inventory check, extension quality-picker API field.
 - Owner still to check: update-to-latest through the signature prompt.
