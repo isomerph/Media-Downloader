@@ -308,6 +308,31 @@ class DialogTests(unittest.TestCase):
         self.assertIn("Archive (2)", [b.text() for b in d._kind_boxes.values()])
         self.assertFalse(d.add_btn.isEnabled())
 
+    def test_depth_choice_reaches_the_crawler_and_the_report_is_shown(self):
+        from unittest.mock import patch
+
+        from core.net import grabber as G
+
+        d = self.make()
+        d.depth_combo.setCurrentIndex(1)
+        d.max_pages_spin.setValue(7)
+        d.crawl_robots.setChecked(False)
+        seen = {}
+
+        def fake_crawl(url, options, **kw):
+            seen.update(kw)
+            return [G.GrabbedLink(url="http://h/a.zip", kind="archive")], G.CrawlReport(
+                pages_read=3, blocked_by_robots=1
+            )
+
+        with patch.object(G, "crawl_site", fake_crawl):
+            d.scan()
+            pump(lambda: not d._scanning)
+        pump(lambda: not d._refresh_timer.isActive())
+        self.assertEqual((seen["depth"], seen["max_pages"], seen["respect_robots"]), (2, 7, False))
+        self.assertTrue(seen["same_host_only"])
+        self.assertIn("3 pages read", d.status_label.text())
+
     def test_filters_narrow_the_table(self):
         d = self.scanned(self.make())
         d.ext_edit.setText("zip")

@@ -186,6 +186,115 @@ def grab_page(
     return extract_links(html, final_url)
 
 
+MAX_CRAWL_PAGES = 200
+MAX_CRAWL_DEPTH = 4
+
+
+@dataclass
+class CrawlReport:
+    """What a crawl did, so the dialog can say it plainly."""
+
+    pages_read: int = 0
+    pages_failed: int = 0
+    blocked_by_robots: int = 0
+    stopped_at_limit: bool = False
+
+
+def _robots_for(url: str, options: dict | None, timeout: float):
+    """The site's robots.txt rules, or None when there is none or it can't be read (then everything is allowed)."""
+    import urllib.request
+    from urllib.robotparser import RobotFileParser
+
+    parts = urlparse(url)
+    robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
+    policy = NetworkPolicy.from_options(options or {})
+    request = urllib.request.Request(robots_url, headers={"User-Agent": "Mozilla/5.0", **policy.header_dict()})
+    try:
+        with policy.opener().open(request, timeout=timeout) as response:
+            text = response.read(512 * 1024).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - no robots.txt (or unreachable) means no rules
+        return None
+    parser = RobotFileParser()
+    parser.parse(text.splitlines())
+    return parser
+
+
+def crawl_site(
+    start_url: str,
+    options: dict | None = None,
+    depth: int = 1,
+    max_pages: int = 50,
+    same_host_only: bool = True,
+    stay_under_path: bool = False,
+    respect_robots: bool = True,
+    delay: float = 0.5,
+    timeout: float = 15.0,
+    should_stop=None,
+    on_progress=None,
+    fetch=None,
+) -> tuple[list[GrabbedLink], CrawlReport]:
+    """Read ``start_url`` and, for ``depth`` > 1, the pages it links to, collecting every link found.
+
+    Depth 1 is the single-page scan. Deeper crawls are breadth-first, never leave the start site when
+    ``same_host_only`` is set (the default), skip pages disallowed by robots.txt when ``respect_robots`` is set,
+    wait ``delay`` seconds between requests, and stop at ``max_pages``. Links to other pages are kept in the result
+    (kind "page") so the filter can show or hide them. ``fetch`` replaces ``grab_page`` (for tests).
+    """
+    import time
+
+    fetch = fetch or (lambda url: grab_page(url, options, timeout))
+    depth = max(1, min(int(depth), MAX_CRAWL_DEPTH))
+    max_pages = max(1, min(int(max_pages), MAX_CRAWL_PAGES))
+    start = urldefrag(start_url.strip())[0]
+    start_parts = urlparse(start)
+    host = (start_parts.hostname or "").lower()
+    base_path = start_parts.path.rsplit("/", 1)[0] + "/" if "/" in start_parts.path else "/"
+    robots = _robots_for(start, options, timeout) if respect_robots and depth > 1 else None
+    report = CrawlReport()
+    found: dict[str, GrabbedLink] = {}
+    seen_pages = {start}
+    level = [start]
+    for level_number in range(depth):
+        next_level: list[str] = []
+        for page in level:
+            if should_stop is not None and should_stop():
+                return list(found.values()), report
+            if report.pages_read + report.pages_failed >= max_pages:
+                report.stopped_at_limit = True
+                return list(found.values()), report
+            if robots is not None and not robots.can_fetch("*", page):
+                report.blocked_by_robots += 1
+                continue
+            if report.pages_read + report.pages_failed:
+                time.sleep(max(0.0, delay))
+            try:
+                links = fetch(page)
+            except GrabError:
+                if page == start:
+                    raise
+                report.pages_failed += 1
+                continue
+            report.pages_read += 1
+            if on_progress is not None:
+                on_progress(report.pages_read, page)
+            for link in links:
+                found.setdefault(link.url, link)
+                if link.kind != "page" or level_number + 1 >= depth or link.url in seen_pages:
+                    continue
+                parts = urlparse(link.url)
+                if same_host_only and (parts.hostname or "").lower() != host:
+                    continue
+                if stay_under_path and not parts.path.startswith(base_path):
+                    continue
+                seen_pages.add(link.url)
+                next_level.append(link.url)
+        level = next_level
+        if not level:
+            break
+    found.pop(start, None)
+    return list(found.values()), report
+
+
 def _split(text: str) -> list[str]:
     return [p.strip().lower() for p in re.split(r"[,\s;]+", text or "") if p.strip()]
 

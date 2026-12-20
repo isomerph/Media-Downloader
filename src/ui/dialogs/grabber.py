@@ -9,12 +9,14 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -41,6 +43,7 @@ class _SortItem(QTableWidgetItem):
 class SiteGrabberDialog(QDialog):
     scanned = Signal(object, str)  # (links or None, error text)
     size_found = Signal(str, object)  # (address, size)
+    crawl_progress = Signal(int, str)  # (pages read so far, the page just read)
 
     def __init__(self, start_url: str = "", options: dict | None = None, parent=None):
         super().__init__(parent)
@@ -59,13 +62,14 @@ class SiteGrabberDialog(QDialog):
         self._probe_done = 0
         self._pending_sizes: dict[str, object] = {}
         self._icons: dict[tuple, QIcon] = {}
+        self._crawl_report: G.CrawlReport | None = None
 
         layout = QVBoxLayout(self)
         layout.addWidget(
             QLabel(
                 tr(
                     "Enter a web page. The files it links to are listed below; tick the ones you want. "
-                    "Links to other pages are not followed, and pages that build their links with JavaScript may show none.",
+                    "Choose how many pages deep to follow links below. Pages that build their links with JavaScript may show none.",
                     "SiteGrabber",
                 )
             )
@@ -81,6 +85,39 @@ class SiteGrabberDialog(QDialog):
         self.scan_btn.clicked.connect(self.scan)
         top.addWidget(self.scan_btn)
         layout.addLayout(top)
+
+        crawl = QHBoxLayout()
+        crawl.addWidget(QLabel(tr("Follow links:", "SiteGrabber")))
+        self.depth_combo = QComboBox()
+        self.depth_combo.setAccessibleName(tr("How many pages deep to follow links", "SiteGrabber"))
+        for value, label in (
+            (1, tr("This page only", "SiteGrabber")),
+            (2, tr("One page deeper", "SiteGrabber")),
+            (3, tr("Two pages deeper", "SiteGrabber")),
+        ):
+            self.depth_combo.addItem(label, value)
+        crawl.addWidget(self.depth_combo)
+        crawl.addWidget(QLabel(tr("Most pages:", "SiteGrabber")))
+        self.max_pages_spin = QSpinBox()
+        self.max_pages_spin.setRange(1, G.MAX_CRAWL_PAGES)
+        self.max_pages_spin.setValue(50)
+        self.max_pages_spin.setAccessibleName(tr("Most pages to read", "SiteGrabber"))
+        crawl.addWidget(self.max_pages_spin)
+        self.crawl_same_host = QCheckBox(tr("Stay on this site", "SiteGrabber"))
+        self.crawl_same_host.setChecked(True)
+        self.crawl_under_path = QCheckBox(tr("Stay below this folder", "SiteGrabber"))
+        self.crawl_robots = QCheckBox(tr("Follow robots.txt", "SiteGrabber"))
+        self.crawl_robots.setChecked(True)
+        self.crawl_robots.setToolTip(
+            tr(
+                "Skip pages the site asks automated tools not to read. Leave this on unless the site is yours.",
+                "SiteGrabber",
+            )
+        )
+        for box in (self.crawl_same_host, self.crawl_under_path, self.crawl_robots):
+            crawl.addWidget(box)
+        crawl.addStretch(1)
+        layout.addLayout(crawl)
 
         self.kinds_row = QHBoxLayout()
         self.kinds_row.addWidget(QLabel(tr("Show:", "SiteGrabber")))
@@ -157,6 +194,7 @@ class SiteGrabberDialog(QDialog):
         self._refresh_timer.timeout.connect(self._refresh)
         self.scanned.connect(self._on_scanned)
         self.size_found.connect(self._on_size)
+        self.crawl_progress.connect(self._on_crawl_progress)
         self._set_status(tr("Enter an address and press Scan.", "SiteGrabber"))
         # Enter in a filter box must not "press" Scan page (that would reload the page and clear every tick).
         for button in self.findChildren(QPushButton):
@@ -186,10 +224,31 @@ class SiteGrabberDialog(QDialog):
         self.scan_btn.setEnabled(False)
         self._set_status(tr("Reading the page...", "SiteGrabber"))
         options = dict(self._options)
+        depth = int(self.depth_combo.currentData() or 1)
+        max_pages = self.max_pages_spin.value()
+        same_host = self.crawl_same_host.isChecked()
+        under_path = self.crawl_under_path.isChecked()
+        robots = self.crawl_robots.isChecked()
+        if depth > 1:
+            self.pages_check.setChecked(False)
+
+        def progress(count: int, page: str) -> None:
+            self._emit(self.crawl_progress, count, page)
 
         def work():
             try:
-                links = G.grab_page(url, options)
+                links, report = G.crawl_site(
+                    url,
+                    options,
+                    depth=depth,
+                    max_pages=max_pages,
+                    same_host_only=same_host,
+                    stay_under_path=under_path,
+                    respect_robots=robots,
+                    should_stop=self._stop.is_set,
+                    on_progress=progress,
+                )
+                self._crawl_report = report
                 if not self._stop.is_set():
                     self._emit(self.scanned, links, "")
             except G.GrabError as exc:
@@ -348,11 +407,29 @@ class SiteGrabberDialog(QDialog):
             else tr("Add ticked links", "SiteGrabber")
         )
         if self._links and show:
-            self._set_status(
-                tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
-                    shown=len(self._shown), total=len(self._links), ticked=ticked
-                )
+            text = tr("{shown} of {total} links shown, {ticked} ticked.", "SiteGrabber").format(
+                shown=len(self._shown), total=len(self._links), ticked=ticked
             )
+            self._set_status(text + self._crawl_note())
+
+    def _crawl_note(self) -> str:
+        report = self._crawl_report
+        if report is None or (report.pages_read <= 1 and not report.blocked_by_robots):
+            return ""
+        note = " " + tr("{n} pages read.", "SiteGrabber").format(n=report.pages_read)
+        if report.pages_failed:
+            note += " " + tr("{n} could not be opened.", "SiteGrabber").format(n=report.pages_failed)
+        if report.blocked_by_robots:
+            note += " " + tr("{n} skipped because the site asks tools not to read them.", "SiteGrabber").format(
+                n=report.blocked_by_robots
+            )
+        if report.stopped_at_limit:
+            note += " " + tr("Stopped at the page limit.", "SiteGrabber")
+        return note
+
+    def _on_crawl_progress(self, count: int, page: str) -> None:
+        if self._scanning:
+            self._set_status(tr("Read {n} page(s)... {page}", "SiteGrabber").format(n=count, page=page[:80]))
 
     def _set_status(self, text: str) -> None:
         self.status_label.setText(text)

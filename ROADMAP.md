@@ -156,7 +156,7 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 
 ## P4. Large or decision-gated
 
-52. Recursive and script-rendered site grabbing (decide D2).
+52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages (links built by JavaScript) still need a headless browser, which means a new library; research note: Playwright or Selenium would add a browser download of 100+ MB to every install, so the sensible shape is an optional download on request. Needs the owner's approval (D2).
 53. Plugin interface (decide D3).
 54. Cloud destinations.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
