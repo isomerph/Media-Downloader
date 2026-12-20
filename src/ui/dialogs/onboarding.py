@@ -263,6 +263,14 @@ def run_first_run_wizard(parent=None) -> dict | None:
 # multiple versions are skipped (e.g. 0.1.0 -> 0.3.0 shows 0.3.0
 # only).
 _WHATS_NEW_NOTES = {
+    "0.1.6": (
+        "What's new:\n"
+        "  \u2022 A setup wizard for ffmpeg, aria2c and Deno, with PATH help\n"
+        "  \u2022 The site grabber can follow links two pages deep and read script-built pages\n"
+        '  \u2022 Tick boxes on results and "Download selected", and tabs in the Details pane\n'
+        "  \u2022 Optional automatic cleanup of old partial files, and Reset on more Settings pages\n"
+        "  \u2022 Richer dark colour presets and a fix for the sidebar highlight in compact density\n"
+    ),
     "0.1.5": (
         "What's new:\n"
         "  \u2022 A new Feeds page, and the sidebar now says Add and Downloads\n"

@@ -10,7 +10,7 @@ machine, **(decide)** needs a decision first (listed in the backlog file under "
 ## What has been done so far (summary)
 
 Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
-[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.4. Prepared: **0.1.5** (tag it after merging the release PR to `main`; the version is already bumped).
+[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.5. Prepared: **0.1.6** (tag it after merging the release PR to `main`; the version is already bumped).
 
 - **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
   console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
