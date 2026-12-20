@@ -91,6 +91,7 @@ class TabsController:
         card.more_info_requested.connect(self._w._on_card_more_info)
         card.fix_requested.connect(self._w._on_card_fix)
         card.quick_download_requested.connect(self._w._quick_download)
+        card.select_box.toggled.connect(lambda _on: self._w._refresh_selection_button())
         self._w._link_cards[url] = card
         self._w._link_cards_layout.addWidget(card)
 

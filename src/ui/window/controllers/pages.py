@@ -234,6 +234,13 @@ class PagesController:
                 triggered=self._w._replay_first_run_tour,
             )
         )
+        help_menu.addAction(
+            QAction(
+                tr("Set up helper tools...", "MenuBar"),
+                self._w,
+                triggered=self._w._open_dependency_wizard,
+            )
+        )
         help_menu.addSeparator()
         help_menu.addAction(
             QAction(
@@ -764,6 +771,12 @@ class PagesController:
         sticky_layout.addWidget(self._w.package_edit)
 
         sticky_layout.addStretch(1)
+
+        self._w.add_selected_btn = ui_kit.IconPushButton(tr("Download selected", "MainWindow"), "download", "tonal")
+        self._w.add_selected_btn.setVisible(False)
+        self._w.add_selected_btn.setToolTip(tr("Queue only the links whose box is ticked", "MainWindow"))
+        self._w.add_selected_btn.clicked.connect(self._w._download_selected)
+        sticky_layout.addWidget(self._w.add_selected_btn)
 
         self._w.add_all_btn = ui_kit.IconPushButton(
             tr("Download", "MainWindow"),

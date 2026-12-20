@@ -846,8 +846,16 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         border-radius: 10px;
     }}
     #sidebar QListWidget#navList::item {{
-        padding: 10px 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
         margin: 1px 0;
+    }}
+    /* The rail paints its own sliding pill; a QSS background under it shows as
+       a rectangle when density changes the item box. */
+    #sidebar QListWidget#navList::item:selected {{
+        background: transparent;
     }}
 
     /* ---- Phase 3: Download page sticky bar ---------------------------- */

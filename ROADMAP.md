@@ -55,7 +55,7 @@ A download's details open in a hideable side pane (hidden by default, wide windo
 Add flow. The existing density setting (comfortable or compact) stays; it is part of the redesign's test matrix, not removed.
 The reference colour preset is Material 3 Expressive (the default). The other presets get automatic contrast checks only
 and a vibrancy review: Warm Stone + Orange and the other dark presets were reported as washed out and need richer
-accents and less grey surfaces. Done in 0.1.6 (Unreleased): Stone has a real orange accent on warm surfaces, and Obsidian, Graphite and Midnight have more saturated accents and richer surfaces; the owner still needs to judge them on screen.
+accents and less grey surfaces. Done after 0.1.5 (unreleased, confirmed on Windows by the owner: colour fix, halo, menu bar, presets): Stone has a real orange accent on warm surfaces, and Obsidian, Graphite and Midnight have more saturated accents and richer surfaces; the owner still needs to judge them on screen.
 
 Guardrails: no giant cards, no animation of long lists or every progress tick, no translucency that lowers contrast,
 no setting that is ambiguous between global default and one download, no removed power-user control.
@@ -132,7 +132,7 @@ Still open:
     matching hardware to test.
 44. **Benchmarks:** two reproducible scripts exist (`benchmarks/`); a real-swarm torrent benchmark needs a network
     you control. Do not tune libtorrent defaults from the unreproduced "1 to 2 vs 5 MB/s" report.
-51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files
+51. **Smaller ideas still open:** global search across queue and history; automatic cleanup of stale partial files (done: opt-in setting, manual stays default)
     and sidecars (the manual partial-file cleanup exists); first-run dependency wizard.
 
 ### New or sharpened items from the 2026-12-17 plan
@@ -156,13 +156,27 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 
 ## P4. Large or decision-gated
 
-52. Recursive and script-rendered site grabbing (decide D2).
+52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages are done too, without a new library or a download: "Run the page's scripts" opens each page in the already-installed Edge, Chrome, Chromium or Brave, hidden, with a throw-away profile, via `core/net/rendered_page.py` (standard library only; Edge ships with Windows 10 and 11). It keeps the app's rule against private addresses unless a proxy is set. Not covered: pages that need a sign-in (the profile is empty on purpose) and pages that load links only after a click or scroll.
 53. Plugin interface (decide D3).
 54. Cloud destinations.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
-56. SQL-backed history and statistics (measure first, item 11).
+56. SQL-backed history and statistics: measured and closed. History has been stored in SQLite (`mdu.sqlite3`, WAL, indexes on
+    URL and status) since the migration from JSON. `benchmarks/benchmark_history_storage.py` on the 20,000-row cap: full save
+    about 90 ms, load about 50 ms, one append about 1 ms; the page benchmark (`benchmark_history.py`) shows search and filter
+    near 0.2 s at 50,000 rows. No further change is worth the risk; revisit only if a real slowdown is reported.
 
 ## Not planned
 
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
+
+## Decisions and status after 0.1.5 (owner notes)
+
+- Done, unreleased: first-run helper-tool wizard (winget install of chosen tools plus user PATH), automatic stale-partial cleanup setting (manual default), batch result selection, Details pane tabs, nav highlight fix for compact density.
+- Dependabot: `dependabot.yml` has no requirements-server entry; the stale branches were deleted by the owner.
+- Python 3.12 on Linux: the old segfault in `test_ui_kit_components` did not reproduce under gdb or a core-dump run, and the Linux 3.12 job has passed since commit 99b8ea2 (cause unknown; the temporary debug workflow is removed). 3.12 stays supported; if the crash comes back, 3.12 support is dropped (owner approved).
+- Narrow windows: `tests/test_ui_matrix.py` already checks every page at 760 px, 6 presets, 2 densities and 130% text; a by-eye pass on a real Windows screen is still the owner's.
+- Done after 0.1.5: History, Torrents and Queue toolbars share one "More" overflow button helper (`more_button`); 22b: "Reset this group" now also on Appearance, Automation, Notifications and General (light/dark, commands, webhook, folders, server address and hotkey are never reset); 27b: "?" help on retries, stall timeout, virus scan, free space, duplicates, fragment downloads, IP version and user agent.
+- Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
+- Owner-only items: merge PR #40, tag and release, click update-to-latest once to test the install step, macOS and Linux desktop checks, a real-swarm torrent benchmark, Firefox build and store listings, real binaries plus `packaging/binaries.sources.json` for the inventory check, extension quality-picker API field.
+- Owner still to check: update-to-latest through the signature prompt.

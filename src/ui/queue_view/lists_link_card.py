@@ -5,6 +5,7 @@ Split out of lists.py; everything here is still importable from lists."""
 from PySide6.QtCore import QPropertyAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -169,6 +170,14 @@ class LinkCard(QFrame):
         self.quick_btn.setToolTip(tr("Add only this link to the queue", "LinkCard"))
         self.quick_btn.clicked.connect(lambda: self.quick_download_requested.emit(self.url))
         layout.addWidget(self.quick_btn, 0, Qt.AlignVCenter)
+
+        # Which links of a batch "Download selected" should queue.
+        self.select_box = QCheckBox()
+        self.select_box.setChecked(True)
+        self.select_box.setVisible(False)
+        self.select_box.setToolTip(tr("Include this link when you use Download selected", "LinkCard"))
+        self.select_box.setAccessibleName(tr("Include this link", "LinkCard"))
+        layout.addWidget(self.select_box, 0, Qt.AlignVCenter)
 
     # ------------------------------------------------------------------
     # State updates
@@ -336,6 +345,7 @@ class LinkCard(QFrame):
         self.change_btn.setVisible(not is_file)
         self.more_info_btn.setVisible(True)
         self.quick_btn.setVisible(True)
+        self.select_box.setVisible(True)
         if is_file:
             self.set_kind_icon(str(result.get("file_kind") or "other"))
 

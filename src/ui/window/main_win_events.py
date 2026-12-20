@@ -31,6 +31,15 @@ class EventsMixin:
     def _redownload_from_history(self, urls):
         return self._events._redownload_from_history(urls)
 
+    def _open_dependency_wizard(self):
+        return self._events._open_dependency_wizard()
+
+    def _auto_clean_stale_partials(self):
+        return self._events._auto_clean_stale_partials()
+
+    def _on_auto_clean_done(self, moved):
+        return self._events._on_auto_clean_done(moved)
+
     def _startup_dependency_check(self):
         return self._events._startup_dependency_check()
 

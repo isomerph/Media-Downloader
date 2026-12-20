@@ -304,6 +304,39 @@ class QueueController:
             )
         )
 
+        stale = QGroupBox(tr("Stale partial files", "MainWindow"))
+        stale_layout = QVBoxLayout(stale)
+        self._w.settings_auto_clean_check = QCheckBox(
+            tr("Clean up stale partial files automatically when the app starts", "MainWindow")
+        )
+        self._w.settings_auto_clean_check.setChecked(bool(self._w.settings.get("auto_clean_stale_partials", False)))
+        self._w.settings_auto_clean_check.toggled.connect(
+            lambda on: self._w.settings.__setitem__("auto_clean_stale_partials", bool(on))
+        )
+        self._w.settings_auto_clean_days = QComboBox()
+        for days in (7, 14, 30, 90):
+            self._w.settings_auto_clean_days.addItem(tr("Not touched for {n} days", "MainWindow").format(n=days), days)
+        index = self._w.settings_auto_clean_days.findData(int(self._w.settings.get("auto_clean_stale_days", 30)))
+        self._w.settings_auto_clean_days.setCurrentIndex(max(0, index))
+        self._w.settings_auto_clean_days.setAccessibleName(tr("Age of stale partial files", "MainWindow"))
+        self._w.settings_auto_clean_days.currentIndexChanged.connect(
+            lambda _i: self._w.settings.__setitem__(
+                "auto_clean_stale_days", int(self._w.settings_auto_clean_days.currentData() or 30)
+            )
+        )
+        stale_layout.addWidget(self._w.settings_auto_clean_check)
+        stale_layout.addWidget(self._w.settings_auto_clean_days)
+        stale_layout.addWidget(
+            _muted(
+                tr(
+                    "Off by default. Files nothing in the queue owns are moved to a _stale folder inside the download "
+                    "folder, not deleted. You can also clean up by hand from Tools → Storage.",
+                    "MainWindow",
+                )
+            )
+        )
+        layout.addWidget(stale)
+
         # Queue behavior: own spinner here, kept in two-way sync with
         # the Queue page's spinner. The previous code reparented the
         # Queue page's spinner into this group, which left the Queue

@@ -12,13 +12,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMenu,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
     QStackedWidget,
+    QTabWidget,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -210,10 +211,7 @@ class QueueBuildMixin:
         cancel_all_btn.clicked.connect(lambda _c=False: self._cancel_all())
         bulk.addWidget(cancel_all_btn)
 
-        more_btn = QToolButton()
-        more_btn.setText(tr("More", "QueueWidget"))
-        more_btn.setPopupMode(QToolButton.InstantPopup)
-        more_menu = QMenu(more_btn)
+        more_btn, more_menu = ui_kit.more_button(tr("More", "QueueWidget"), tr("More queue actions", "QueueWidget"))
         more_menu.addAction(tr("Open download folder", "QueueWidget"), lambda: self.open_folder_requested.emit(""))
         more_menu.addAction(tr("Clear completed / failed", "QueueWidget"), self._clear_completed)
         more_menu.addSeparator()
@@ -227,7 +225,6 @@ class QueueBuildMixin:
                 tr(f"Export report ({fmt.upper()})...", "QueueWidget"),
                 lambda f=fmt: self.report_export_requested.emit(f),
             )
-        more_btn.setMenu(more_menu)
         bulk.addWidget(more_btn)
         bulk.addWidget(self.settings_btn)
         self.details_btn = QToolButton()
@@ -380,17 +377,35 @@ class QueueBuildMixin:
         detail_layout = QVBoxLayout(self.detail_container)
         detail_layout.setContentsMargins(0, 4, 0, 0)
         detail_layout.setSpacing(4)
+        self.detail_tabs = QTabWidget()
+        self.detail_tabs.setDocumentMode(True)
+        overview = QWidget()
+        overview_layout = QVBoxLayout(overview)
+        overview_layout.setContentsMargins(0, 6, 0, 0)
+        overview_layout.setSpacing(4)
         self.detail_label = _muted("")
-        detail_layout.addWidget(self.detail_label)
+        overview_layout.addWidget(self.detail_label)
         self.detail_progress = QProgressBar()
         self.detail_progress.setTextVisible(False)
-        detail_layout.addWidget(self.detail_progress)
+        overview_layout.addWidget(self.detail_progress)
         self.segment_map = SegmentMap()
         self.segment_map.setVisible(False)
-        detail_layout.addWidget(self.segment_map)
+        overview_layout.addWidget(self.segment_map)
         self.speed_graph = SpeedGraph()
         self.speed_graph.setVisible(False)
-        detail_layout.addWidget(self.speed_graph)
+        overview_layout.addWidget(self.speed_graph)
+        overview_layout.addStretch(1)
+        self.detail_tabs.addTab(overview, tr("Overview", "QueueWidget"))
+        self.detail_activity = QPlainTextEdit()
+        self.detail_activity.setReadOnly(True)
+        self.detail_activity.setAccessibleName(tr("Activity of the selected download", "QueueWidget"))
+        self.detail_tabs.addTab(self.detail_activity, tr("Activity", "QueueWidget"))
+        self.detail_files = QPlainTextEdit()
+        self.detail_files.setReadOnly(True)
+        self.detail_files.setAccessibleName(tr("Files of the selected download", "QueueWidget"))
+        self.detail_tabs.addTab(self.detail_files, tr("Files", "QueueWidget"))
+        self.detail_tabs.currentChanged.connect(lambda _i: self._refresh_detail_tabs())
+        detail_layout.addWidget(self.detail_tabs)
         self.detail_container.setVisible(False)
         self.detail_container.setMinimumWidth(260)
         self.detail_label.setWordWrap(True)

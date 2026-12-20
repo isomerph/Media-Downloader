@@ -53,6 +53,38 @@ TOPICS: dict[str, tuple[str, str]] = {
         "With several proxies listed, each download uses the next one, and a failing proxy is skipped.",
         "Proxy rotation",
     ),
+    "retries": (
+        "How many times a failed download is tried again before it is marked failed.",
+        "Retries and timeouts",
+    ),
+    "stall_timeout": (
+        "How long a download may make no progress before it counts as stalled and is retried.",
+        "Retries and timeouts",
+    ),
+    "virus_scan": (
+        "Runs a scanner on each finished file. Choose what happens when the scanner is missing or flags a file.",
+        "Virus scan",
+    ),
+    "free_space": (
+        "Downloads wait or stop when the drive has less free space than this.",
+        "Free space and duplicates",
+    ),
+    "duplicates": (
+        "What to do when a file with the same name already exists: skip it, rename the new one or replace it.",
+        "Free space and duplicates",
+    ),
+    "fragments": (
+        "How many pieces of a streamed video (HLS or DASH) are fetched at once. Higher is faster on a good connection.",
+        "Connections per file",
+    ),
+    "force_ip": (
+        "Make downloads use only IPv4 or only IPv6. Leave on automatic unless a site or network needs one.",
+        "Network options",
+    ),
+    "user_agent": (
+        "The browser name the downloader sends to sites. Change it only if a site refuses the default.",
+        "Network options",
+    ),
 }
 
 

@@ -159,6 +159,7 @@ from ui.toolkit.ui_kit import (
     help_button,
     icon_button,
     install_accessibility_namer,
+    more_button,
     page_header,
     palette,
     repolish,

@@ -345,6 +345,7 @@ class ShellMixin:
 
         self._restore_window_state()
         QTimer.singleShot(150, self._startup_dependency_check)
+        QTimer.singleShot(4000, self._auto_clean_stale_partials)
         QTimer.singleShot(300, self._check_saved_queue_state)
         QTimer.singleShot(2000, self._maybe_auto_check_ytdlp_update)
         QTimer.singleShot(2500, self._maybe_auto_check_app_update)

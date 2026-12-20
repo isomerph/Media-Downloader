@@ -362,6 +362,7 @@ class ProfilesController:
         else:
             reason = tr("Add the checked links to the queue", "MainWindow")
         self._w.add_all_btn.setToolTip(reason)
+        self._w._refresh_selection_button()
         self._w.add_all_btn.setAccessibleDescription(reason)
 
     def _sync_package_visibility(self) -> None:

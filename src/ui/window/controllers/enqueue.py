@@ -77,19 +77,45 @@ class EnqueueController:
             self._w._show_page("torrents")
 
     def _batch_tabs(self) -> list:
-        """The (link, tab) pairs a run works on: the whole batch, or one link for a quick download."""
-        only = getattr(self._w, "_only_url", None)
-        return [(u, t) for u, t in list(self._w.video_tabs.items()) if only is None or u == only]
+        """The (link, tab) pairs a run works on: the whole batch, or only the chosen links."""
+        only = getattr(self._w, "_only_urls", None)
+        return [(u, t) for u, t in list(self._w.video_tabs.items()) if only is None or u in only]
 
-    def _quick_download(self, url: str) -> None:
-        """Queue one link of the batch with the page's current options; the other links stay where they are."""
-        if self._w.video_tabs.get(url) is None:
+    def _download_urls(self, urls: set) -> None:
+        """Queue just these links with the page's current options; the others stay where they are."""
+        urls = {u for u in urls if u in self._w.video_tabs}
+        if not urls:
             return
-        self._w._only_url = url
+        self._w._only_urls = urls
         try:
             self._w._add_all_to_queue()
         finally:
-            self._w._only_url = None
+            self._w._only_urls = None
+
+    def _quick_download(self, url: str) -> None:
+        self._download_urls({url})
+
+    def _selected_urls(self) -> set:
+        chosen = set()
+        for url, tab in self._w.video_tabs.items():
+            card = self._w._link_cards.get(url)
+            if tab.check_result and tab.check_result.get("valid") and card is not None and card.select_box.isChecked():
+                chosen.add(url)
+        return chosen
+
+    def _download_selected(self) -> None:
+        self._download_urls(self._selected_urls())
+
+    def _refresh_selection_button(self) -> None:
+        """ "Download selected (N)" shows when a batch has several checked links and not all are ticked."""
+        button = getattr(self._w, "add_selected_btn", None)
+        if button is None:
+            return
+        valid = [u for u, t in self._w.video_tabs.items() if t.check_result and t.check_result.get("valid")]
+        chosen = len(self._selected_urls())
+        button.setVisible(len(valid) >= 2)
+        button.setEnabled(0 < chosen < len(valid) or (chosen == len(valid) and chosen > 0))
+        button.setText(tr("Download selected ({n})", "MainWindow").format(n=chosen))
 
     def _add_all_to_queue(self) -> None:
         # Reset the per-batch "skip embed" flag BEFORE anything can
@@ -119,7 +145,7 @@ class EnqueueController:
             self._w._toast(tr("Paste at least one link first.", "MainWindow"), "warning")
             self._w.url_text.setFocus()
             return
-        if self._w._checking_count > 0 and getattr(self._w, "_only_url", None) is None:
+        if self._w._checking_count > 0 and getattr(self._w, "_only_urls", None) is None:
             self._w._toast(tr("Some links are still being checked - try again in a moment.", "MainWindow"), "info")
             return
         # NEW: ask about the WebM-thumbnail conflict before doing any

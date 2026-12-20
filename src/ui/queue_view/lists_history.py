@@ -367,10 +367,9 @@ class HistoryWidget(QWidget):
         self.download_again_btn.setEnabled(False)  # nothing selected yet
         actions_row.addWidget(self.download_again_btn)
 
-        more_btn = QToolButton()
-        more_btn.setText(tr("More", "HistoryWidget"))
-        more_btn.setPopupMode(QToolButton.InstantPopup)
-        more_menu = QMenu(more_btn)
+        more_btn, more_menu = ui_kit.more_button(
+            tr("More", "HistoryWidget"), tr("More history actions", "HistoryWidget")
+        )
         more_menu.addAction(tr("Copy URL", "HistoryWidget"), self._copy_selected_url)
         more_menu.addAction(tr("Export CSV", "HistoryWidget"), self._export_csv)
         more_menu.addAction(tr("Export JSON...", "HistoryWidget"), self._export_json)
@@ -387,7 +386,6 @@ class HistoryWidget(QWidget):
         more_menu.addAction(tr("Refresh", "HistoryWidget"), self._refresh)
         more_menu.addSeparator()
         more_menu.addAction(tr("Clear history", "HistoryWidget"), self._clear_history)
-        more_btn.setMenu(more_menu)
         actions_row.addWidget(more_btn)
         layout.addLayout(actions_row)
 

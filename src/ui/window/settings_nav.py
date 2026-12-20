@@ -173,6 +173,32 @@ RESETTABLE: dict[str, tuple[str, ...]] = {
 }
 
 
+# Groups whose controls act at once. Their reset goes through the same apply path that import and restore use, so the
+# widgets, the theme and the background services follow. Some keys are never reset because they hold something the
+# user wrote or a choice with a real side effect: light/dark, commands and rules, the webhook address, folders, the
+# network-service address and port, the global hotkey and start-with-Windows.
+_KEPT_ON_RESET = {
+    "dark_mode",
+    "theme_mode",
+    "ui_level",
+    "completion_action",
+    "post_download_command",
+    "post_download_rules",
+    "watch_folder_path",
+    "scheduled_start_at",
+    "webhook_url",
+    "webhook_events",
+    "global_hotkey",
+    "api_port",
+    "lan_enabled",
+    "lan_https",
+    "start_with_windows",
+}
+APPLIED_GROUPS = ("Appearance", "Automation", "Notifications", "General")
+for _cid in APPLIED_GROUPS:
+    RESETTABLE[_cid] = tuple(k for k in CATEGORY_KEYS[_cid] if k not in _KEPT_ON_RESET)
+
+
 def changed_keys(settings: dict, defaults: dict, keys: tuple[str, ...]) -> list[str]:
     """Keys of `keys` whose saved value differs from the default (a key never saved counts as default)."""
     return [k for k in keys if k in settings and k in defaults and settings[k] != defaults[k]]
