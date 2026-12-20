@@ -21,6 +21,11 @@
    - publishes the GitHub release. Versions below 1.0, and tags with a suffix such as `-rc1`, are marked pre-release.
 5. Open the release page, read the notes, and (once you have a certificate) check the files are signed.
 
+You can also publish the release on the GitHub website (which creates the tag). It then appears at once with only the
+source archives; when the build finishes, the workflow adds the Windows, Linux and macOS files, the checksums and the
+signature to that same release, and keeps your title, notes and pre-release choice. Pushing the tag yourself is still
+cleaner, because nothing shows up until the files are ready.
+
 If a release fails halfway, delete the tag (`git push --delete origin v0.2.0` and `git tag -d v0.2.0`), fix the cause,
 and tag again. Never reuse a version number for different files once people may have downloaded it.
 
