@@ -101,5 +101,17 @@ jobs:
           flags=""
           if [[ "$TAG" == v0.* || "$TAG" == *-* ]]; then flags="--prerelease"; fi
           files=$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.cdx.json' -o -name SHA256SUMS -o -name SHA256SUMS.sigstore.json \) | sort)
-          gh release create "$TAG" $files \
-            --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags
+          # Publishing a release on the GitHub website creates the tag and the release at once, so the release
+          # already exists (with only the source archives) by the time this job has built the files. In that case
+          # add the files to it instead of failing. The title, pre-release choice and any notes you wrote stay.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; adding the build files to it."
+            gh release upload "$TAG" $files --clobber
+            body=$(gh release view "$TAG" --json body --jq .body)
+            if [ -z "$(echo "$body" | tr -d '[:space:]')" ]; then
+              gh release edit "$TAG" --notes-file release-notes.md
+            fi
+          else
+            gh release create "$TAG" $files \
+              --title "Media Downloader Ultra $TAG" --notes-file release-notes.md $flags
+          fi
