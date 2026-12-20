@@ -2,7 +2,8 @@
 
 Qt-free. ``grab_page`` fetches one page (depth 1: it does not follow links to other pages), ``extract_links``
 reads the HTML, ``filter_links`` narrows the list, and ``probe_sizes`` asks each server for a file size.
-Pages built by JavaScript after loading show no links here: the grabber sees what a plain request sees.
+Pages built by JavaScript after loading show no links with a plain request; ``render=True`` reads them through an
+installed browser (see ``rendered_page``).
 """
 
 from __future__ import annotations
@@ -146,10 +147,25 @@ def extract_links(html: str, page_url: str) -> list[GrabbedLink]:
 
 
 def grab_page(
-    url: str, options: dict | None = None, timeout: float = 15.0, headers: dict | None = None
+    url: str,
+    options: dict | None = None,
+    timeout: float = 15.0,
+    headers: dict | None = None,
+    render: bool = False,
 ) -> list[GrabbedLink]:
-    """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers)."""
+    """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers).
+
+    With ``render`` the page is opened in an installed browser first, so links built by JavaScript are found.
+    """
     import urllib.request
+
+    if render:
+        from core.net.rendered_page import RenderError, render_html
+
+        try:
+            return extract_links(render_html(strip_url_credentials(url.strip()), options), url.strip())
+        except RenderError as exc:
+            raise GrabError(str(exc)) from exc
 
     try:
         parts = urlparse(url.strip())
@@ -232,17 +248,19 @@ def crawl_site(
     should_stop=None,
     on_progress=None,
     fetch=None,
+    render: bool = False,
 ) -> tuple[list[GrabbedLink], CrawlReport]:
     """Read ``start_url`` and, for ``depth`` > 1, the pages it links to, collecting every link found.
 
     Depth 1 is the single-page scan. Deeper crawls are breadth-first, never leave the start site when
     ``same_host_only`` is set (the default), skip pages disallowed by robots.txt when ``respect_robots`` is set,
     wait ``delay`` seconds between requests, and stop at ``max_pages``. Links to other pages are kept in the result
-    (kind "page") so the filter can show or hide them. ``fetch`` replaces ``grab_page`` (for tests).
+    (kind "page") so the filter can show or hide them. ``render`` reads each page in an installed browser (slow; for pages built by JavaScript). ``fetch`` replaces
+    ``grab_page`` (for tests).
     """
     import time
 
-    fetch = fetch or (lambda url: grab_page(url, options, timeout))
+    fetch = fetch or (lambda url: grab_page(url, options, timeout, render=render))
     depth = max(1, min(int(depth), MAX_CRAWL_DEPTH))
     max_pages = max(1, min(int(max_pages), MAX_CRAWL_PAGES))
     start = urldefrag(start_url.strip())[0]

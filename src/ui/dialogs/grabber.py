@@ -69,7 +69,7 @@ class SiteGrabberDialog(QDialog):
             QLabel(
                 tr(
                     "Enter a web page. The files it links to are listed below; tick the ones you want. "
-                    "Choose how many pages deep to follow links below. Pages that build their links with JavaScript may show none.",
+                    "Choose how many pages deep to follow links below. Tick 'Run the page's scripts' for pages that build their links with JavaScript.",
                     "SiteGrabber",
                 )
             )
@@ -114,7 +114,15 @@ class SiteGrabberDialog(QDialog):
                 "SiteGrabber",
             )
         )
-        for box in (self.crawl_same_host, self.crawl_under_path, self.crawl_robots):
+        self.render_check = QCheckBox(tr("Run the page's scripts", "SiteGrabber"))
+        self.render_check.setToolTip(
+            tr(
+                "Opens each page in a hidden Edge or Chrome window so links built by JavaScript show up. "
+                "Slower. Nothing is downloaded or installed; it uses the browser you already have, with no sign-ins.",
+                "SiteGrabber",
+            )
+        )
+        for box in (self.crawl_same_host, self.crawl_under_path, self.crawl_robots, self.render_check):
             crawl.addWidget(box)
         crawl.addStretch(1)
         layout.addLayout(crawl)
@@ -229,6 +237,7 @@ class SiteGrabberDialog(QDialog):
         same_host = self.crawl_same_host.isChecked()
         under_path = self.crawl_under_path.isChecked()
         robots = self.crawl_robots.isChecked()
+        render = self.render_check.isChecked()
         if depth > 1:
             self.pages_check.setChecked(False)
 
@@ -247,6 +256,7 @@ class SiteGrabberDialog(QDialog):
                     respect_robots=robots,
                     should_stop=self._stop.is_set,
                     on_progress=progress,
+                    render=render,
                 )
                 self._crawl_report = report
                 if not self._stop.is_set():
@@ -278,7 +288,7 @@ class SiteGrabberDialog(QDialog):
         if not links:
             self._set_status(
                 tr(
-                    "The page has no links. If it builds its links with JavaScript, they can't be read here.",
+                    'The page has no links. If it builds its links with JavaScript, tick "Run the page\'s scripts" and scan again.',
                     "SiteGrabber",
                 )
             )

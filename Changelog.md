@@ -40,7 +40,7 @@ loosely: practical releases use date-based versions in the pattern
 - **Details pane:** now has Overview, Activity and Files tabs.
 - **Navigation:** the selected-item highlight no longer shows a rectangular shadow in compact density.
 - **Settings:** "Reset this group" now also works on Appearance, Automation, Notifications and General, and eight more advanced controls have a "?" help button. The History, Torrents and queue toolbars use the same "More" button.
-- **Site grabber:** can now follow links one or two pages deep (page limit, stays on the site, optional "stay below this folder", follows robots.txt by default) and says how many pages it read.
+- **Site grabber:** can now follow links one or two pages deep (page limit, stays on the site, optional "stay below this folder", follows robots.txt by default) and says how many pages it read. "Run the page's scripts" reads pages that build their links with JavaScript, using the Edge or Chrome you already have (nothing to download).
 - **History:** measured at 20,000 rows (save about 95 ms, load about 50 ms); it was already SQLite, so no change.
 
 ## 0.1.5 — 2026-12-18

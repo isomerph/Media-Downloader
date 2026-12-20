@@ -156,7 +156,7 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 
 ## P4. Large or decision-gated
 
-52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages (links built by JavaScript) still need a headless browser, which means a new library; research note: Playwright or Selenium would add a browser download of 100+ MB to every install, so the sensible shape is an optional download on request. Needs the owner's approval (D2).
+52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages are done too, without a new library or a download: "Run the page's scripts" opens each page in the already-installed Edge, Chrome, Chromium or Brave, hidden, with a throw-away profile, via `core/net/rendered_page.py` (standard library only; Edge ships with Windows 10 and 11). It keeps the app's rule against private addresses unless a proxy is set. Not covered: pages that need a sign-in (the profile is empty on purpose) and pages that load links only after a click or scroll.
 53. Plugin interface (decide D3).
 54. Cloud destinations.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
