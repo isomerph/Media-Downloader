@@ -379,6 +379,10 @@ class SettingsController:
         command_hint.setWordWrap(True)
         command_hint.setProperty("role", "muted")
         v.addWidget(command_hint)
+        from ui.window.cloud_settings import CloudUploadSettings
+
+        self._w.cloud_settings = CloudUploadSettings(self._w)
+        v.addWidget(self._w.cloud_settings)
         self._w._refresh_rules_summary()
 
         # Item 43: metered-connection hold. The checkbox is disabled

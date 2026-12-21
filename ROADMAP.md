@@ -158,7 +158,7 @@ and cleanup; then extension and web console; then hardware encoders and the benc
 
 52. Site grabbing. Recursive part done after 0.1.5: the grabber follows links up to two pages deep with a page limit, can stay on the site or below the start folder, follows robots.txt by default, waits between requests, and reports what it read, skipped and could not open (`crawl_site`, standard library only, no new dependency). Script-rendered pages are done too, without a new library or a download: "Run the page's scripts" opens each page in the already-installed Edge, Chrome, Chromium or Brave, hidden, with a throw-away profile, via `core/net/rendered_page.py` (standard library only; Edge ships with Windows 10 and 11). It keeps the app's rule against private addresses unless a proxy is set. Not covered: pages that need a sign-in (the profile is empty on purpose) and pages that load links only after a click or scroll.
 53. Plugin interface (decide D3).
-54. Cloud destinations.
+54. Cloud destinations. Done after 0.1.6: optional upload of each finished file through rclone (Settings > Automation; copy or move; destination must be a remote already set up in rclone; never exported or imported; `core/system/rclone.py`). No cloud login is stored by the app. Not done: upload progress in the queue, per-site folders, and a folder picker that browses the cloud.
 55. Translation catalogues and a language selector (on hold, D4; U10 groundwork comes first).
 56. SQL-backed history and statistics: measured and closed. History has been stored in SQLite (`mdu.sqlite3`, WAL, indexes on
     URL and status) since the migration from JSON. `benchmarks/benchmark_history_storage.py` on the 20,000-row cap: full save

@@ -161,6 +161,13 @@ class ShellMixin:
 
         _torrent.hub().scan_rules_provider = self._scan_rules
         self.queue_manager.set_post_download_command_provider(lambda: self.settings.get("post_download_command", ""))
+        self.queue_manager.set_cloud_upload_provider(
+            lambda: (
+                bool(self.settings.get("cloud_upload_enabled")),
+                self.settings.get("cloud_remote", ""),
+                self.settings.get("cloud_upload_mode", "copy"),
+            )
+        )
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
         self.queue_manager.item_finished.connect(self._on_item_finished)

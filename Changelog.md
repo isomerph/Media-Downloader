@@ -30,6 +30,10 @@ loosely: practical releases use date-based versions in the pattern
 
 ---
 
+## Unreleased
+
+- **Cloud upload:** Settings > Automation can send each finished file to a cloud service through rclone (copy or move), using the accounts you set up with `rclone config`. Off by default. The setup wizard can install rclone.
+
 ## 0.1.6 — 2026-12-20
 
 - **Colour presets:** Warm Stone + Orange now uses a real orange on warmer, richer surfaces, and Obsidian, Graphite and Midnight have more saturated accents and surfaces with more colour. Material 3 Expressive is unchanged; contrast tests still pass for every preset.

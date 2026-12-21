@@ -30,6 +30,8 @@ TOOLS: dict[str, Tool] = {
     "ffmpeg": Tool("ffmpeg", "FFmpeg", "ffmpeg", True, "Gyan.FFmpeg", "ffmpeg", "ffmpeg"),
     "aria2c": Tool("aria2c", "aria2", "aria2c", False, "aria2.aria2", "aria2", "aria2"),
     "deno": Tool("deno", "Deno", "deno", False, "DenoLand.Deno", "deno", ""),
+    # Not part of the start-up check: only offered from Settings > Automation when cloud upload is wanted.
+    "rclone": Tool("rclone", "rclone (cloud upload)", "rclone", False, "Rclone.Rclone", "rclone", "rclone"),
 }
 
 # The names run_dependency_checks() uses, mapped to the tool keys here.

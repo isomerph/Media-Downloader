@@ -651,6 +651,9 @@ class EventsController:
         if hasattr(self._w, "post_rules_label"):
             self._w._refresh_rules_summary()
             self._w.post_download_command_edit.setText(s.get("post_download_command", "") or "")
+            cloud = getattr(self._w, "cloud_settings", None)
+            if cloud is not None:
+                cloud.set_from_settings(s)
         if hasattr(self._w, "simple_picker"):
             self._w._apply_ui_level(s.get("ui_level"))
             self._w._sync_simple_picker()

@@ -912,23 +912,65 @@ class CompletionPipeline:
         self._maybe_run_post_download_command(item)
 
     def _maybe_run_post_download_command(self, item: dict) -> None:
+        """Run the post-download command (if any), then the optional cloud upload, in that order."""
+        if not self._start_post_download_command(item):
+            self._maybe_upload_to_cloud(item)
+
+    def _maybe_upload_to_cloud(self, item: dict) -> None:
+        """Send the finished file to the rclone destination chosen in Settings, in the background. Does nothing
+        unless that is switched on. Only reached for non-private items, like the command above."""
+        provider = self._m.cloud_upload_provider
+        if provider is None:
+            return
+        try:
+            enabled, destination, mode = provider()
+        except Exception as e:  # noqa: BLE001
+            self._m.log.emit(f"Cloud upload settings could not be read: {e}")
+            return
+        file_path = item.get("file_path")
+        if not enabled or not destination or not file_path or self._m._shutting_down:
+            return
+        title = item.get("title", "")
+        self._m.log.emit(f"Uploading {title!r} to {destination}")
+        from core.system.rclone import upload_file
+
+        run_in_background(
+            upload_file,
+            file_path,
+            destination,
+            mode,
+            on_done=lambda result, t=title, d=destination: self._on_cloud_upload_done(t, d, result),
+            pool=heavy_pool,
+            scheduler=self._m.scheduler,
+        )
+
+    def _on_cloud_upload_done(self, title: str, destination: str, result) -> None:
+        ok, message = result
+        if ok:
+            self._m.log.emit(f"Uploaded {title!r} to {destination}.")
+        else:
+            self._m.log.emit(f"Cloud upload failed for {title!r}: {message}")
+            self._m.notify.emit("Cloud upload failed", f"{title}: {message}", False)
+
+    def _start_post_download_command(self, item: dict) -> bool:
+        """Start the command in the background. False when there is nothing to run, so the caller goes on."""
         """M27.2: run the user-configured post-download command (if any)
         on a completed file. Called only from the success branch of
         _complete_download, only for non-private items. Runs in the
         background so a long-running command can't freeze the GUI."""
         provider = self._m.post_download_command_provider
         if provider is None:
-            return
+            return False
         try:
             command = (provider() or "").strip()
         except Exception as e:  # noqa: BLE001
             self._m.log.emit(f"Post-download command provider failed: {e}")
-            return
+            return False
         if not command:
-            return
+            return False
         file_path = item.get("file_path")
         if not file_path:
-            return
+            return False
         title = item.get("title", "")
         self._m.log.emit(f"Running post-download command for {title!r}")
         from core.utils import run_post_download_command
@@ -938,14 +980,17 @@ class CompletionPipeline:
             command,
             file_path,
             60.0,
-            on_done=lambda result, t=title: self._on_post_download_command_done(t, result),
+            on_done=lambda result, t=title, it=item: self._on_post_download_command_done(t, result, it),
             pool=heavy_pool,
             scheduler=self._m.scheduler,  # the log line is written on the event thread, like the rest
         )
+        return True
 
-    def _on_post_download_command_done(self, title: str, result) -> None:
+    def _on_post_download_command_done(self, title: str, result, item: dict | None = None) -> None:
         ok, message = result
         if ok:
             self._m.log.emit(f"Post-download command completed for {title!r}.")
         else:
             self._m.log.emit(f"Post-download command failed for {title!r}: {message}")
+        if item is not None:
+            self._maybe_upload_to_cloud(item)

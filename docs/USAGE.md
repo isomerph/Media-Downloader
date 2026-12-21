@@ -60,6 +60,13 @@ Right-click queue items for **Retry with…** and bulk actions.
 
 ## 8. Settings explained
 
+### Send finished files to the cloud
+Settings > Automation can send each finished download to a cloud service through [rclone](https://rclone.org). Install
+rclone (the button in that group does it with winget), run `rclone config` once in a terminal to sign in to your service,
+then pick the destination here, for example `mydrive:Downloads`. **Keep my copy** uploads a copy; **Move** deletes your
+local file after rclone has uploaded it. The app never sees your cloud password, private downloads are never uploaded,
+and the destination is never exported or imported with settings. Failures are shown as a notification and in the log.
+
 ### Parallel downloads
 How many downloads run at the same time (Queue page, **Queue settings**). More is faster until your connection or the
 websites push back. Two to four is a good start.

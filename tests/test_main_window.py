@@ -1142,6 +1142,22 @@ class MainWindowEverydayUxTests(MainWindowBatch8Tests):
         self.assertEqual(now["max_retries"], defaults["max_retries"])
         self.assertFalse(win.settings_tabs.is_changed("Network"))  # the dot goes away with the reset
 
+    def test_cloud_upload_group_saves_and_resets(self):
+        win = self.win
+        cloud = win.cloud_settings
+        cloud.enable_check.setChecked(True)
+        cloud.dest_combo.setCurrentText("mydrive:Media")
+        cloud._on_destination()
+        cloud.mode_combo.setCurrentIndex(cloud.mode_combo.findData("move"))
+        self.assertTrue(win.settings["cloud_upload_enabled"])
+        self.assertEqual(win.settings["cloud_remote"], "mydrive:Media")
+        self.assertEqual(win.settings["cloud_upload_mode"], "move")
+        self.assertEqual(win.queue_manager.cloud_upload_provider(), (True, "mydrive:Media", "move"))
+        self.assertTrue(win._reset_settings_group("Automation", ask=False))
+        self.assertFalse(win.settings["cloud_upload_enabled"])
+        self.assertFalse(cloud.enable_check.isChecked())
+        self.assertEqual(win.settings["cloud_remote"], "mydrive:Media")  # the address you typed is kept
+
     def test_reset_applied_groups_keep_what_the_user_wrote(self):
         win = self.win
         from core.base import validate_settings

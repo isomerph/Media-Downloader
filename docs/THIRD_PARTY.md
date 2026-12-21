@@ -85,6 +85,7 @@ The exact versions and hashes of each release are in its software bill of materi
 | FFmpeg / FFprobe | merging, converting, processing, verification | bundled in the Windows build; the system copy elsewhere (minimum major version 5) |
 | aria2c | optional faster downloads | bundled in the Windows build; the system copy elsewhere |
 | Deno | JavaScript runtime for sites that need it | bundled in the Windows build; optional elsewhere |
+| rclone | optional: send finished files to a cloud service | never bundled; the system copy (the setup wizard can install it with winget) |
 
-Each program keeps its own licence (FFmpeg: LGPL/GPL depending on the build; aria2: GPL-2.0-or-later; Deno: MIT).
+Each program keeps its own licence (FFmpeg: LGPL/GPL depending on the build; aria2: GPL-2.0-or-later; Deno: MIT; rclone: MIT).
 The build that is bundled is recorded in the release's build log.

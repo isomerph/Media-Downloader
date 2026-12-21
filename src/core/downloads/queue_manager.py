@@ -274,6 +274,7 @@ class QueueManager:
         # the only sane way to reach settings from QueueManager, which
         # is Qt-only and doesn't own the settings dict.
         self.post_download_command_provider = None
+        self.cloud_upload_provider = None
         self.post_download_rules_provider = None
         # Optional callable returning the user's current speed limit in
         # bytes/s (or None for "unlimited"). Consulted at _start_worker
@@ -417,6 +418,11 @@ class QueueManager:
         (shlex-split, shell=False, 60s timeout) after each successful
         non-private download. See utils.run_post_download_command."""
         self.post_download_command_provider = provider
+
+    def set_cloud_upload_provider(self, provider) -> None:
+        """Register a zero-argument callable returning ``(enabled, destination, mode)`` for the optional rclone upload
+        that runs after the post-download command on each finished non-private download. See core.system.rclone."""
+        self.cloud_upload_provider = provider
 
     def set_post_download_rules_provider(self, provider) -> None:
         """Register a zero-argument callable returning the user's list of

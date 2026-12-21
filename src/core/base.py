@@ -435,6 +435,10 @@ _DOWNLOAD_SETTINGS_SECRET_KEYS = _QUEUE_SECRET_OPTION_KEYS | frozenset(
         # the URL itself (Discord, Slack, Teams all do this). Strip on
         # export for the same reason proxy URLs are stripped.
         "webhook_url",
+        # Where finished files are sent: a hand-made file must not turn that on or change it.
+        "cloud_upload_enabled",
+        "cloud_remote",
+        "cloud_upload_mode",
         # Phase 7 item 13: post_download_command is a shell command the
         # user configured. Exporting it would hand command execution to
         # whoever receives the file; strip and re-confirm on import.
@@ -2132,6 +2136,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["deps_wizard_done"] = _bool_field(raw, base, "deps_wizard_done", False)
     validated["auto_clean_stale_partials"] = _bool_field(raw, base, "auto_clean_stale_partials", False)
     validated["auto_clean_stale_days"] = _int_field(raw, base, "auto_clean_stale_days", 30, min_val=1, max_val=365)
+    # Cloud upload through rclone (core/system/rclone.py): off by default; never exported or imported.
+    validated["cloud_upload_enabled"] = _bool_field(raw, base, "cloud_upload_enabled", False)
+    validated["cloud_remote"] = _str_field(raw, base, "cloud_remote", "", allow_empty=True).strip()[:300]
+    validated["cloud_upload_mode"] = _enum_field(raw, base, "cloud_upload_mode", ("copy", "move"), "copy")
     validated["notify_on_complete"] = _bool_field(raw, base, "notify_on_complete", True)
     validated["notify_only_when_all_done"] = _bool_field(raw, base, "notify_only_when_all_done", False)
     validated["scheduled_start"] = _str_field(raw, base, "scheduled_start", "", allow_empty=True)
