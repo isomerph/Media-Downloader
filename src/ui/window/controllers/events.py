@@ -17,6 +17,7 @@ from core.base import (
     tr,
 )
 from core.downloads.queue_manager import DownloadJob, QueueManager
+from core.downloads.workers import quick_pool
 from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
 from core.system import dependency_install
@@ -377,6 +378,7 @@ class EventsController:
             run_dependency_checks,
             self._w.folder_edit.text(),
             on_done=self._w._on_startup_dependencies_ready,
+            pool=quick_pool,
         )
 
     def _auto_clean_stale_partials(self) -> None:
@@ -444,10 +446,13 @@ class EventsController:
                 return
             DependencyWizard(tools, self._w.folder_edit.text(), self._w).exec()
             run_in_background(
-                run_dependency_checks, self._w.folder_edit.text(), on_done=self._w._on_startup_dependencies_ready
+                run_dependency_checks,
+                self._w.folder_edit.text(),
+                on_done=self._w._on_startup_dependencies_ready,
+                pool=quick_pool,
             )
 
-        run_in_background(run_dependency_checks, self._w.folder_edit.text(), on_done=show)
+        run_in_background(run_dependency_checks, self._w.folder_edit.text(), on_done=show, pool=quick_pool)
 
     def _manual_dependency_check(self) -> None:
         dlg = DependencyDialog(

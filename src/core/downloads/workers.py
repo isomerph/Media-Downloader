@@ -62,6 +62,12 @@ helper_pool = ThreadPoolExecutor(
     max_workers=4,
     thread_name_prefix="mdu-helper",
 )
+# quick_pool is for the checks a person waits on (update and dependency checks). It is separate so twenty slow link
+# extractions on helper_pool cannot make them wait 15 to 50 seconds (measured; see docs/ROADMAP_BACKLOG.md).
+quick_pool = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="mdu-quick",
+)
 heavy_pool = ThreadPoolExecutor(
     max_workers=2,
     thread_name_prefix="mdu-heavy",

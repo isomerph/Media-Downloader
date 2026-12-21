@@ -1,6 +1,6 @@
 # Canonical backlog ledger
 
-Audit/reconciliation date: 2026-12-13, updated 2026-12-18 (0.1.4 released, 0.1.5 prepared, UI-3 to UI-7 started). Branch `unstable`, reconciled at commit 3e59de7. This file now lists only
+Audit/reconciliation date: 2026-12-13, updated 2026-12-21 (0.1.6 released; the unreleased work is on `unstable`). Branch `unstable`, reconciled at commit 3e59de7. This file now lists only
 what is **not finished**. Finished rows were removed on purpose; their evidence is the named test files, `Changelog.md`
 and git history.
 
@@ -34,7 +34,7 @@ By area:
 | P02, P03, P06, P07 | Partial | `tests/test_settings_roundtrip.py`: apply→save→apply is stable and audio mode survives; preset-specific stale state not tested |
 | P04 | Implemented | limits live in the queue widget and `queue_settings`; export round trip tested, GUI persistence not |
 | Error taxonomy | Partial | one classifier (`error_classify.categorize_error`) feeds retry, UI and timeline; torrent/direct engine errors use the same path via `_complete_download`. Stable machine codes = the category names; no separate internal-code table |
-| Thread pools | Measured, not split | downloads run on their own threads; `helper_pool` (4) serves link checks and small jobs. Synthetic: a quick job waits 1.5 s behind 20 × 0.3 s jobs (idle: 0.1 ms). With real 3–10 s extractions that is 15–50 s head-of-line for update/dependency checks after a big paste. No real-world trace of harm, so no split yet (Candidate) |
+| Thread pools | Done | a separate `quick_pool` (2 threads) now serves the update and dependency checks, so a big paste of links on `helper_pool` cannot make them wait; `tests/test_quick_pool.py` keeps every helper thread busy and shows a quick check still runs at once |
 | Resource caps | Implemented | `api_limits` (requests/min, links per request, queue size) from Phase P1; unchanged |
 | SBOM | Implemented (unproven in CI) | release workflow writes `MediaDownloaderUltra-sbom.cdx.json` with `uv export --format cyclonedx1.5` (71 components locally), checksums and signs it, attaches and attests it. Third-party notices and a bundled-binary (ffmpeg, aria2c) version/hash inventory are still Open |
 | Phase 6 (CI, packaging, platform) | Blocked on running CI | Reviewed, not changed except release (SBOM, cosign 3). Existing: Windows 3.13, Linux (Python matrix) and macOS test jobs, Windows/Linux/macOS builds, code quality, coverage, security, docker, release. Cannot be run from this workspace, so nothing here is proof for Windows or macOS. New risks to watch on the first CI run after this branch: `sigstore` pulls native wheels (`rfc3161-client`), the PyInstaller spec now collects sigstore data files, the SBOM step needs `uv export --format cyclonedx1.5` (uv >= 0.9), and the skip budget (Linux 0, Windows 6) is unchanged: the new tests add no skips |
@@ -46,14 +46,14 @@ By area:
 | Hardware encoders | Open | only the fallback path is tested; needs a machine with NVENC, QuickSync or VideoToolbox |
 | Bundled binary inventory | Tool done, release step open | `tools/binary_inventory.py` writes and checks `packaging/binaries.json` (version, SHA-256, source, licence), `tests/test_binary_inventory.py`; still to do: fill `packaging/binaries.sources.json`, put the real binaries in `bin/` for a build and run `check` in the release workflow |
 | Third-party notices for binaries | Partial | packages are listed in `docs/THIRD_PARTY.md`; binary licences are named, not bundled as text |
-| 22b, 24, 26, 27b, 28b | Open, mapped to UI phases | 22b and 27b in UI-6, 24 in UI-3 (folder and clip errors are inline; the playlist, free-space and FFmpeg questions remain dialogs because they need a decision), 26 and 28b in UI-7 (see `ROADMAP.md`). 25b is done: *Download this* on a link card (`tests/test_quick_download.py`) |
-| 31 | Partly done | read-only Torrents and History views exist; SSE not done; settings editing excluded on purpose |
-| Release 0.1.4 | Published (pre-release) | check the signature prompt from 0.1.3 and the assets once; 0.1.5 is prepared on `unstable` |
+| 22b, 27b | Done | "Reset this group" on Appearance, Automation, Notifications and General (`_reset_applied_group`); "?" help on eight more advanced controls |
+| 24, 26, 28b | Open, need a design or a person | 24: the playlist, free-space and FFmpeg questions remain dialogs because they ask for a decision and need an in-page design. 26: a look by eye at the presets (Windows run confirmed colours, halo, menu bar and presets). 28b: sizes and speeds with the locale's decimal mark are shared with the API and CLI, which must stay in English form, so it needs a display-only layer; a right-to-left review needs a reader of that language. 25b is done: *Download this* on a link card (`tests/test_quick_download.py`) |
+| 31 | Partly done | read-only Torrents and History views exist; the console polls every 2 s while the tab is visible, which is enough, so SSE is deferred until polling shows a real cost; settings editing excluded on purpose |
 
 ## Not yet traced (inherited IDs with no row above)
 Phase 1: S08, S09, , , . Phase 2: M01, M03, M07. Phase 3: C09. Phase 4: UI13. Phase 5: video items 32 to 41. Phase 6: UP02, UP06, UP07, UP08, T05, S08, S09. Phase 7: UI01 to UI09, UI11, UI12, UI14 to UI16, L10. Phase 8: F. Phase 9: candidates and idea bank. Code health: C01 to C08, C11, T01 to T04, T06.
 
 ## Needs something I cannot provide from the agent workspace
-- **Release 0.1.4 and 0.1.5:** a signature made with the bumped cosign-installer, and the in-app "valid signature" prompt (0.1.3's real signature was verified offline).
+- **Release 0.1.6:** click "update to latest" once from an older build to test the install step after the signature prompt.
 - **A person or device:** drag reorder, screen readers, tab order, high-DPI, interactive login browser (S05), hardware encoders.
-- **Your decisions:** connect-time SSRF check, per-route API timeouts, binary inventory sources and a release step, optional features (Phase 9).
+- **Your decisions:** connect-time SSRF check for yt-dlp's own connections (yt-dlp has no hook for a connect-time address check, so it needs either a patch of its socket use or a local proxy), per-route API timeouts, binary inventory sources and a release step, SFTP, translation, plugins (see `docs/RESEARCH_REMAINING.md`).

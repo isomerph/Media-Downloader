@@ -69,6 +69,7 @@ from core.downloads.workers import (  # noqa: E402,F401 (moved out of this file;
     heavy_pool,
     helper_pool,
     parse_aria2c_progress,
+    quick_pool,
     run_in_background,
 )
 from core.history.library import (  # noqa: E402,F401 (moved out of this file; still importable from here)

@@ -71,7 +71,7 @@ check that shows it). "Implemented" is not "verified": only a CI run or a manual
 | # | Item | Status | Owner | Acceptance | Evidence / note |
 |---|------|--------|-------|-----------|-----------------|
 | 4 | Prove the signed-update path | implemented | you + CI | the app verifies the signature (done, `core/system/release_signature.py`, tested with fakes); still to do: the first real signature. Publish 0.1.3, then check for an update from 0.1.2 and confirm the prompt says the checksums carry a valid signature; confirm the SBOM and the frozen build with the sigstore data files in CI; record exact FFmpeg, aria2c and Deno versions and hashes | 0.1.2's signature uses cosign 2's old layout and cannot be read; the workflow now pins cosign 3 |
-| 5 | Python 3.12 on CI | planned | CI | a first green CI run on 3.12 (Linux) and Windows on 3.12 | Python range is 3.12 to 3.13 for source installs; packaged builds ship 3.13 |
+| 5 | Python 3.12 on CI | in progress | CI | a first green CI run on 3.12 (Linux) and Windows on 3.12 | Linux 3.12 has passed since 2026-12-19 after a long run of a segfault in `test_ui_kit_components` that never reproduced under gdb; Windows on 3.12 is not in the matrix yet; if the crash returns, 3.12 support is dropped (owner decision). Python range is 3.12 to 3.13 for source installs; packaged builds ship 3.13 |
 | 6 | Packaged-app smoke test in CI | in progress | agent | build, run `--help` and `--db-check` (done), a window self test (`--self-test`: required packages, bundled icon and extension, settings, tools, main window built and every page shown, offscreen; added, informational until it passes on a runner), first-run config, update path, clean shutdown; the same on macOS and Linux builds | `tests/test_selftest.py`; Windows build step `Self test of the packaged program` |
 | 7 | Windows pass (Mica/acrylic, title bar, 125–200% DPI, token file ACL) | planned | platform test | checked by eye and by test on Windows 10 and 11 | only verified on Linux so far |
 | 8 | Security leftovers | in progress | agent | see the list below | LAN TLS exists (see P1 #15) |
@@ -99,15 +99,14 @@ behaviour is first); OS keyring for saved logins (decide migration and export fi
 
 Still open (each is mapped to a UI phase above, not a separate project):
 
-22b. "Reset this group" for the other pages (Appearance, Automation, General, Notifications): their controls act at
-    once somewhere else, so each needs a "set to default" function before a reset can be offered.
+22b. (done) "Reset this group" for Appearance, Automation, General and Notifications.
 24. Inline warnings instead of dialogs before queuing: "no links" and "still checking" are notices now; the large
     playlist, WebM thumbnail, dry-run, free-space and invalid-folder questions are still dialogs because they ask
     for a decision and need a design for an in-page question.
 25b. Quick download on a link card (needs a way to queue one link of a batch).
 26. Look: motion pass; dialogs and the first-run tour in card style; check the other colour presets by eye (needs a
     person looking at the screen).
-27b. "?" help on the remaining advanced-only controls.
+27b. (done) "?" help on the remaining advanced-only controls.
 28b. i18n: sizes and speeds with the locale's decimal mark (they are shared with the API and the CLI, which must stay
     in English form), a right-to-left review by someone who reads it.
 
@@ -179,6 +178,6 @@ are treated as the same link for the duplicate warning on purpose.)
 - Done after 0.1.5: History, Torrents and Queue toolbars share one "More" overflow button helper (`more_button`); 22b: "Reset this group" now also on Appearance, Automation, Notifications and General (light/dark, commands, webhook, folders, server address and hotkey are never reset); 27b: "?" help on retries, stall timeout, virus scan, free space, duplicates, fragment downloads, IP version and user agent.
 - Research notes for SFTP, cloud destinations, translation and plugins are in `docs/RESEARCH_REMAINING.md`, each with a recommendation and what needs the owner's approval.
 - Dependabot's yt-dlp bump failed because the server group pinned `yt-dlp[default]` with `==` as well; it is now a floor (`>=`), and uv.lock still fixes the version.
-- Release 0.1.6 published (7 files). Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
+- Release 0.1.6 published (7 files). Also done after 0.1.6: a separate quick thread pool for update and dependency checks; an opt-in "also leftover .info.json and .description files" choice in the partial-file cleanup; the navigation collapse button is a three-dot icon. Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
 - Owner-only items: merge PR #40, tag and release, click update-to-latest once to test the install step, macOS and Linux desktop checks, a real-swarm torrent benchmark, Firefox build and store listings, real binaries plus `packaging/binaries.sources.json` for the inventory check, extension quality-picker API field.
 - Owner still to check: update-to-latest through the signature prompt.

@@ -32,6 +32,8 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Speed:** update and dependency checks no longer wait behind a big batch of link checks.
+- **Cleanup:** the partial-file cleanup can also list leftover `.info.json`, `.description` and `.annotations.xml` files whose video is gone (off unless ticked).
 - **Navigation:** the collapse button is now a three-dot icon instead of a small arrow.
 - **Cloud upload:** Settings > Automation can send each finished file to a cloud service through rclone (copy or move), using the accounts you set up with `rclone config`. Off by default. The setup wizard can install rclone.
 

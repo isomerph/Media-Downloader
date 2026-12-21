@@ -13,6 +13,38 @@ import yt_dlp
 from core.downloads.queue_item import QueueItem
 from core.utils import sanitize_filename
 
+SIDECAR_SUFFIXES = (".info.json", ".description", ".annotations.xml")
+
+
+def find_orphaned_sidecars(folder: Path, min_age_days: float = 0) -> list[Path]:
+    """Metadata files yt-dlp writes next to a video (``.info.json``, ``.description``, ``.annotations.xml``) whose
+    video is gone. A file counts only when no other file in the folder shares its name up to the extension, so a
+    sidecar of a finished or in-progress download (its ``.part`` file shares the name) is never listed. Any other
+    file with the same name (a picture, subtitles) also keeps it, to be safe. Not recursive."""
+    folder = Path(folder)
+    try:
+        entries = [p for p in folder.iterdir() if p.is_file()]
+    except OSError:
+        return []
+    names = [p.name for p in entries]
+    found: list[Path] = []
+    for path in entries:
+        suffix = next((s for s in SIDECAR_SUFFIXES if path.name.lower().endswith(s)), None)
+        if suffix is None:
+            continue
+        stem = path.name[: -len(suffix)]
+        prefix = stem + "."
+        if any(n != path.name and n.startswith(prefix) and not n.lower().endswith(SIDECAR_SUFFIXES) for n in names):
+            continue
+        if min_age_days > 0:
+            try:
+                if time.time() - path.stat().st_mtime < min_age_days * 86400:
+                    continue
+            except OSError:
+                continue
+        found.append(path.resolve())
+    return sorted(found)
+
 
 class PartialFiles:
     """Orphaned and leftover download files: finding, deleting and clearing partials (split out of QueueManager)."""
@@ -29,7 +61,7 @@ class PartialFiles:
             return
         self._clear_partial_download_files(item)
 
-    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> list:
         """Item 12: find .part / .ytdl / .aria2 files in `folder` that
         don't belong to any queue item.
 
@@ -49,6 +81,9 @@ class PartialFiles:
 
         `min_age_days` keeps only files not modified for that long, so a partial from today's session is never
         offered while one abandoned weeks ago is.
+
+        `include_sidecars` also lists leftover ``.info.json``, ``.description`` and ``.annotations.xml`` files whose
+        video is gone (see ``find_orphaned_sidecars``); it is off unless asked for.
 
         Returns a sorted list of Path objects. Non-recursive: only
         scans the immediate folder, matching the safety scope of
@@ -173,6 +208,8 @@ class PartialFiles:
                 except OSError:
                     continue
             orphaned.append(resolved)
+        if include_sidecars:
+            orphaned.extend(p for p in find_orphaned_sidecars(folder_path, min_age_days) if p not in orphaned)
         return sorted(orphaned)
 
     def delete_orphaned_partials(self, paths: list, quarantine: str | Path | None = None) -> tuple:

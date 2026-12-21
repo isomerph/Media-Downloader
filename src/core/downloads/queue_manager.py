@@ -2057,8 +2057,8 @@ class QueueManager:
     def cleanup_partial_files(self, item_id: str) -> None:
         self._partials.cleanup_partial_files(item_id)
 
-    def find_orphaned_partials(self, folder: str, min_age_days: float = 0) -> list:
-        return self._partials.find_orphaned_partials(folder, min_age_days)
+    def find_orphaned_partials(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> list:
+        return self._partials.find_orphaned_partials(folder, min_age_days, include_sidecars)
 
     def delete_orphaned_partials(self, paths: list, quarantine=None) -> tuple:
         return self._partials.delete_orphaned_partials(paths, quarantine)

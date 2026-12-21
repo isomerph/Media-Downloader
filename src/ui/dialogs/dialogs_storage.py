@@ -123,7 +123,11 @@ class StorageCleanupDialog(QDialog):
         self.partial_age.setAccessibleName(tr("Age of partial files to remove", "Dialogs"))
         self.partial_quarantine = QCheckBox(tr("Move them to a _stale folder instead of deleting", "Dialogs"))
         self.partial_quarantine.setChecked(True)
+        self.partial_sidecars = QCheckBox(
+            tr("Also leftover .info.json and .description files whose video is gone", "Dialogs")
+        )
         layout.addWidget(self.partial_age)
+        layout.addWidget(self.partial_sidecars)
         layout.addWidget(self.partial_quarantine)
         layout.addWidget(partial_btn)
         layout.addWidget(self.partial_label)
@@ -194,7 +198,9 @@ class StorageCleanupDialog(QDialog):
         # partial that MIGHT belong to a live download shows up as
         # orphaned and is left for the confirmation dialog below,
         # where the user sees exactly what will be deleted.
-        orphans = self.queue_manager.find_orphaned_partials(self.folder, self.partial_age.currentData() or 0)
+        orphans = self.queue_manager.find_orphaned_partials(
+            self.folder, self.partial_age.currentData() or 0, self.partial_sidecars.isChecked()
+        )
         if not orphans:
             QMessageBox.information(
                 self,
