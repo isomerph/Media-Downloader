@@ -8,7 +8,6 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QAction,
     QIcon,
-    QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -317,7 +316,7 @@ class PagesController:
         self._w.nav_toggle_btn.setObjectName("navToggle")
         self._w.nav_toggle_btn.setAutoRaise(True)
         self._w.nav_toggle_btn.setCursor(Qt.PointingHandCursor)
-        self._w.nav_toggle_btn.setIconSize(QSize(18, 18))
+        self._w.nav_toggle_btn.setIconSize(QSize(22, 22))
         self._w.nav_toggle_btn.setFixedSize(36, 36)
         self._w.nav_toggle_btn.clicked.connect(
             lambda: self._w._set_nav_collapsed(not self._w._nav_collapsed, remember=True)
@@ -382,9 +381,8 @@ class PagesController:
         self._w._refresh_nav_toggle_icon()
 
     def _refresh_nav_toggle_icon(self) -> None:
-        pixmap = icons.pixmap("chevron-right", ui_kit.palette()["muted"], 18, 2)
-        if not self._w._nav_collapsed:
-            pixmap = pixmap.transformed(QTransform().scale(-1, 1))  # points left: collapse
+        """The same three-dot icon in both states; the tooltip says what the click will do."""
+        pixmap = icons.pixmap("ellipsis-vertical", ui_kit.palette()["fg"], 22, 2)
         self._w.nav_toggle_btn.setIcon(QIcon(pixmap))
 
     def _auto_collapse_nav(self, width: int) -> None:
