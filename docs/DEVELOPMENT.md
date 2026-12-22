@@ -43,6 +43,12 @@ uses a local server that gives every connection the same fixed speed, the way ma
 `--url https://...` it times your own file on a real server; some servers already give one connection your full speed,
 and then extra connections gain nothing. The result is written to `benchmarks/last_run.md`.
 
+### Benchmark matrix
+
+`python benchmarks/benchmark_matrix.py` runs six server behaviours (clean, per-connection throttle, random drops,
+429 limits, latency, slow first part) against this app, curl and aria2c (when installed), in random order, with a
+SHA-256 check on every result. See [BENCHMARKS.md](BENCHMARKS.md) for how to read it and the latest numbers.
+
 ### Automated checks (GitHub Actions)
 
 | Workflow | What it does |
