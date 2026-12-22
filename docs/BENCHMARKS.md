@@ -30,7 +30,7 @@ Median MiB/s (lowest-highest in brackets):
 | Clean localhost (overhead only) | 186.5 | 180.3 | 981.8 |
 | Throttle, 4 MiB/s per connection | 30.4 | 57.5 | 3.9 |
 | Drops, 3 MiB/s, 2% of blocks | 21.9 | 42.2 | failed 3 of 3 |
-| 429 above 4 connections | 7.0 (4.9-7.0) | 4.9 | 3.9 |
+| 429 above 4 connections (before the cap fix) | 7.0 (4.9-7.0) | 4.9 | 3.9 |
 | 150 ms latency, 4 MiB/s | 23.6 | 42.4 | 3.8 |
 | Slow first part | 15.5 | 15.5 | 3.9 |
 
@@ -41,9 +41,12 @@ Full table: `benchmarks/last_matrix.md` (rewritten by every run).
 1. **Per-connection throttling:** many connections win by a wide margin (about 8 times curl at the default limit, 15
    times at 16). The default limit of 8 per server halves the result against 16; that limit is a politeness choice,
    not a defect, and raising it stays an opt-in decision.
-2. **Rate limits:** against a server that allows 4 connections and answers 429 above that, the app ends at about one
-   connection (4.9 MiB/s, a single-connection speed) although 4 would give about 16. After a 429 the connection cap is
-   lowered and nothing raises it again in the same download. A learned cap that is re-probed is a Q06 item.
+2. **Rate limits:** against a server that allows 4 connections and answers 429 above that, the app used to end at
+   about one connection (4.9 MiB/s) because every refusal of one burst lowered the cap again. Fixed (unreleased): the
+   refusals of a burst are counted together and the cap settles at what the server accepted, a lone refusal is
+   ignored, and the cap is probed upward after a quiet spell. Re-run with a 64 MiB file: median 6.3 MiB/s at both
+   settings (range 4.8-6.3), curl 3.9. The ideal for 4 connections is about 16 MiB/s; the rest is lost to the waits
+   the server asks for (`Retry-After`) and to connections the server still counts after the app closed them.
 3. **Slow first part:** 15.5 MiB/s in both settings. The slow connection holds the end of the download back for
    seconds after the others finish. Racing the slow part with a second connection (with a limit on duplicate bytes) is
    a Q06 item.

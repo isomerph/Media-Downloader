@@ -299,7 +299,18 @@ class DirectDownloader:
         self._lock = threading.Lock()
         self._segments: list[_Segment] = []
         self._downloaded = 0
-        self._cap = self.connections  # lowered when the server pushes back
+        self._cap = self.connections  # lowered when the server pushes back, probed upward again after a quiet spell
+        self._flowing = 0  # connections that have an answer open and are delivering data right now
+        self._flow_peak = 0  # most connections delivering at once since the first refusal of a burst
+        self._refused_at = 0.0
+        self._refusals = 0
+        self._ok_floor = 0  # most connections the server is known to have accepted at once
+        self._contradictions = 0
+        self._small: list[float] = []  # times of recent small refusal episodes
+        self._settling = False  # refusals seen; the cap is set from what the server accepted once the burst ends
+        self._last_lower = 0.0  # time of the last refusal that lowered the cap
+        self._regrow_at = 0.0  # when the cap may next be raised by one
+        self._regrow_wait = 10.0  # seconds to wait before probing; doubles after each refused probe (up to 120)
         self._active = 0
         self._spawn_backoff = 0.0  # seconds to wait before asking for more connections after a refusal
         self._next_spawn = 0.0
@@ -619,8 +630,7 @@ class DirectDownloader:
                         continue
                     failures += 1
                     if isinstance(exc, _Retry) and exc.lower_cap:
-                        with self._lock:
-                            self._cap = max(1, min(self._cap, self._active) - 1)
+                        self._lower_cap()
                     if failures > self.retries:
                         self._fail(DownloadError(f"Too many failed attempts: {exc}"))
                         return
@@ -628,6 +638,54 @@ class DirectDownloader:
                 else:
                     with self._lock:
                         seg.active = False
+
+    def _lower_cap(self) -> None:
+        """A refusal (429/503) was seen. The cap is settled a moment later, in ``_settle_cap``, once the whole burst of
+        refusals is in: a download that opened 16 connections against a server that allows 4 gets 12 refusals at once,
+        and the right answer is 4 (what the server accepted), not 15 and not 1."""
+        with self._lock:
+            if not self._settling:
+                self._flow_peak = self._flowing  # connections the server had accepted when the burst began
+                self._refusals = 0
+            self._refusals += 1
+            self._refused_at = time.monotonic()
+            self._settling = True
+
+    def _settle_cap(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if not self._settling or now - self._refused_at < 0.5:
+                return
+            self._settling = False
+            if self._refusals >= 3:  # a real burst: the server accepted this many, so that is the limit
+                peak = self._flow_peak
+                if peak < self._ok_floor:
+                    # Fewer than the server once accepted. Often our own closing connections still count on its side;
+                    # believe it only when it happens again and again.
+                    self._contradictions += 1
+                    if self._contradictions >= 3:
+                        self._ok_floor, self._contradictions = max(1, peak), 0
+                else:
+                    self._ok_floor, self._contradictions = peak, 0
+                self._cap = max(1, min(self._cap, max(peak, self._ok_floor)))
+            else:
+                # One or two refusals can be a connection that was opened while another was still closing. Ignore them
+                # unless they keep coming, then take one connection off.
+                self._small = [t for t in self._small if now - t < 10.0] + [now]
+                if len(self._small) >= 3:
+                    self._cap, self._small = max(1, self._cap - 1), []
+            if now - self._last_lower > 2.0 and self._last_lower:  # a new episode: wait longer before the next probe
+                self._regrow_wait = min(120.0, self._regrow_wait * 2)
+            self._last_lower = now
+            self._regrow_at = now + self._regrow_wait
+
+    def _maybe_regrow_cap(self) -> None:
+        """After a quiet spell, allow one more connection and see whether the server still accepts it."""
+        now = time.monotonic()
+        with self._lock:
+            if self._cap < self.connections and self._last_lower and now >= self._regrow_at:
+                self._cap += 1
+                self._regrow_at = now + self._regrow_wait
 
     def _sleep(self, seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -684,7 +742,7 @@ class DirectDownloader:
             if code in (401, 403, 404, 410) and self._refresh(used):
                 raise _Retry("The link expired; using a fresh one")
             if code in (429, 503):
-                self.host_limiter.penalize(self.host)
+                self.host_limiter.penalize(self.host, burst_window=2.0)
                 try:
                     delay = min(60.0, float(retry_after))
                 except ValueError:
@@ -709,33 +767,43 @@ class DirectDownloader:
                 raise _Changed("The file's size changed on the server")
             if int(m.group(2)) != want_end:
                 raise _Retry("Server returned a different range")
-            while not self.cancel.is_set():
+            with self._lock:
+                self._flowing += 1
+                self._flow_peak = max(self._flow_peak, self._flowing)
+            try:
+                self._read_segment(resp, seg, fh)
+            finally:
                 with self._lock:
-                    want = seg.end - seg.pos
-                if want <= 0:
-                    return  # another connection took over the tail
-                data = resp.read(min(CHUNK, want))
-                if not data:
-                    if seg.remaining > 0:
-                        raise _Retry("Connection closed early")
-                    return
-                self.limiter.wait(len(data), self.cancel)
-                with self._lock:
-                    n = min(len(data), seg.end - seg.pos)
-                    pos = seg.pos
-                if n <= 0:
-                    return
-                try:
-                    fh.seek(pos)
-                    _write_all(fh, data[:n])
-                except OSError as exc:
-                    raise DownloadError(
-                        f"Could not write to the disk: {exc}. Check the free space and the folder."
-                    ) from exc
-                with self._lock:
-                    n = min(n, max(0, seg.end - seg.pos))  # the tail may have been handed to another connection
-                    seg.pos += n
-                    self._downloaded += n
+                    self._flowing -= 1
+
+    def _read_segment(self, resp, seg: _Segment, fh) -> None:
+        while not self.cancel.is_set():
+            with self._lock:
+                want = seg.end - seg.pos
+            if want <= 0:
+                return  # another connection took over the tail
+            data = resp.read(min(CHUNK, want))
+            if not data:
+                if seg.remaining > 0:
+                    raise _Retry("Connection closed early")
+                return
+            self.limiter.wait(len(data), self.cancel)
+            with self._lock:
+                n = min(len(data), seg.end - seg.pos)
+                pos = seg.pos
+            if n <= 0:
+                return
+            try:
+                fh.seek(pos)
+                _write_all(fh, data[:n])
+            except OSError as exc:
+                raise DownloadError(
+                    f"Could not write to the disk: {exc}. Check the free space and the folder."
+                ) from exc
+            with self._lock:
+                n = min(n, max(0, seg.end - seg.pos))  # the tail may have been handed to another connection
+                seg.pos += n
+                self._downloaded += n
 
     # ---- single-stream fallback ---------------------------------------------------------------------------------
     def _single_stream(self, part: Path, probe: Probe) -> None:
@@ -903,6 +971,8 @@ class DirectDownloader:
                 for _ in range(max(0, min(need, self._cap - len(alive)))):
                     spawn()
             time.sleep(0.1)
+            self._settle_cap()
+            self._maybe_regrow_cap()
             now = time.monotonic()
             if now - last_save >= SAVE_INTERVAL:
                 self._save_state(state_path, probe)

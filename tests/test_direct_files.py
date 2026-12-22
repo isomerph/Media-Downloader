@@ -45,6 +45,8 @@ class Server:
         self.last_modified = ""  # sent as Last-Modified when set
         self.wrong_total = False  # answer ranges with a different total in Content-Range
         self.if_ranges: list = []
+        self.max_conn = 0  # more simultaneous ranged requests than this get 429 (0 = no limit)
+        self.refused = 0
         self.flip_after, self.ranged_seen = 0, 0  # change the ETag when the Nth ranged request arrives
         self.requests, self.max_parallel, self._parallel = [], 0, 0
         self.lock = threading.Lock()
@@ -135,6 +137,9 @@ class Server:
                     fail = outer.fail_503 > 0
                     if fail:
                         outer.fail_503 -= 1
+                    if outer.max_conn and rng and not rng.startswith("bytes=0-0") and outer._parallel > outer.max_conn:
+                        fail = True
+                        outer.refused += 1
                     drop = (
                         outer.drop_after is not None
                         and outer.drop_times > 0
@@ -658,6 +663,32 @@ class DurableResumeTests(Base):
         self.assertEqual(r.path.read_bytes(), DATA)
 
 
+class ConnectionLimitTests(Base):
+    def test_a_server_that_allows_a_few_connections_does_not_collapse_the_cap_to_one(self):
+        from core.utils import HOST_LIMITER
+
+        HOST_LIMITER.set_default_cap(16)
+        self.addCleanup(HOST_LIMITER.set_default_cap, 8)
+        s = self.serve(slow=0.01)
+        s.max_conn = 4
+        d = self.dl(s, connections=16, backoff=0.05, min_segment=128 * 1024, expected_sha256=SHA)
+        seen = []
+        d.progress = lambda p: seen.append(d._cap)
+        r = d.run()
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertGreater(s.refused, 0)  # the server did push back
+        self.assertTrue(seen)
+        self.assertGreaterEqual(min(seen), 3)  # it learned about what the server accepts (4), not 1
+
+    def test_the_cap_is_probed_upward_after_a_quiet_spell(self):
+        d = self.dl(self.serve())
+        d._cap, d._last_lower, d._regrow_at = 3, 1.0, 0.0
+        d._maybe_regrow_cap()
+        self.assertEqual(d._cap, 4)
+        d._maybe_regrow_cap()  # the next probe waits
+        self.assertEqual(d._cap, 4)
+
+
 class StateHardeningTests(Base):
     def _load(self, text, size=100):
         part, state = self.tmp / "f.part", self.tmp / "f.mdu"
@@ -923,6 +954,15 @@ class HostLimiterTests(unittest.TestCase):
         self.assertEqual(lim.cap("h"), 4)
         clk.t = 10_000
         self.assertEqual(lim.cap("h"), 8)
+
+    def test_a_burst_of_complaints_halves_only_once(self):
+        clk = Clock()
+        lim = HostLimiter(default_cap=16, recovery_seconds=30, clock=clk)
+        self.assertEqual(lim.penalize("h", burst_window=2.0), 8)
+        for _ in range(11):  # the other refusals of the same burst
+            self.assertEqual(lim.penalize("h", burst_window=2.0), 8)
+        clk.t = 5  # a later complaint is a new burst
+        self.assertEqual(lim.penalize("h", burst_window=2.0), 4)
 
     def test_cap_never_below_one(self):
         lim = HostLimiter(default_cap=2)

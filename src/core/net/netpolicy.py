@@ -73,11 +73,19 @@ class HostLimiter:
             else:
                 self._in_use.pop(host, None)
 
-    def penalize(self, host: str) -> int:
-        """The server pushed back: halve its cap (never below 1) and return the new cap."""
+    def penalize(self, host: str, burst_window: float = 0.0) -> int:
+        """The server pushed back: halve its cap (never below 1) and return the new cap.
+
+        A download that opens 16 connections at once can get 12 refusals in the same moment. With ``burst_window`` set,
+        complaints that arrive within that many seconds of the last halving belong to the same burst and do not halve
+        again; otherwise 16 would collapse to 1 although the server allows 4."""
         with self._lock:
+            now = self._clock()
+            entry = self._penalty.get(host)
+            if burst_window > 0 and entry is not None and now - entry[1] < burst_window:
+                return self._cap_locked(host)
             new_cap = max(1, self._cap_locked(host) // 2)
-            self._penalty[host] = (new_cap, self._clock())
+            self._penalty[host] = (new_cap, now)
             if len(self._penalty) > self.MAX_REMEMBERED_HOSTS:
                 self._forget_recovered_locked()
             return new_cap
