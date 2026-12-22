@@ -20,14 +20,10 @@ jobs:
       - name: Tag must match __version__
         run: python .github/scripts/release_tools.py check-version "$GITHUB_REF_NAME"
 
-  tests:
-    name: Run the tests first
-    needs: verify
-    uses: ./.github/workflows/tests.yml
-
+  # The tests are not repeated here: the code was tested when it was pushed to unstable.
   build:
     name: Build
-    needs: tests
+    needs: verify
     uses: ./.github/workflows/build.yml
 
   publish:

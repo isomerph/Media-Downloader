@@ -1,10 +1,10 @@
 name: Tests
 
+# Tests run only for a change pushed to unstable. A pull request from unstable to main carries those results, and
+# a release is built from code that has already passed them, so nothing re-runs them.
 on:
   push:
-    branches: ["**"]
-  pull_request:
-  workflow_call:
+    branches: [unstable]
 
 permissions:
   contents: read

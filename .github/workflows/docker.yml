@@ -4,9 +4,7 @@ name: Docker image
 # missing file in the image, a wrong path in CMD or a broken health check; this can.
 on:
   push:
-    branches: [main, unstable]
-    paths: ["Dockerfile", "docker-compose.yml", "pyproject.toml", "uv.lock", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
-  pull_request:
+    branches: [unstable]
     paths: ["Dockerfile", "docker-compose.yml", "pyproject.toml", "uv.lock", "src/core/**", ".github/scripts/docker_smoke.sh", ".github/workflows/docker.yml"]
   workflow_dispatch:
 

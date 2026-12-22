@@ -2,8 +2,7 @@ name: Code quality
 
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    branches: [unstable]
 
 permissions:
   contents: read

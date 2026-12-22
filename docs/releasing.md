@@ -1,6 +1,6 @@
 # Releasing
 
-1. Make sure `main` is green (tests, Ruff, mypy, build).
+1. Make sure the last `unstable` commit is green (tests, Ruff, mypy, build). The release does not run the tests again.
 2. Set `__version__` in `src/core/base.py` (for example `0.2.0`) and move the `Changelog.md` entries from
    **Unreleased** into a `## 0.2.0 — YYYY-MM-DD` section. Merge that through a pull request.
 3. Tag the merge commit and push the tag:

@@ -51,15 +51,19 @@ SHA-256 check on every result. See [BENCHMARKS.md](BENCHMARKS.md) for how to rea
 
 ### Automated checks (GitHub Actions)
 
+Every check except the release and the pull-request labels runs only when a change is pushed to `unstable`. Nothing re-runs
+them for the pull request to `main`, on `main`, on a schedule or for a release: the pull request shows the results of its
+latest `unstable` commit, and a release is built from code that already passed.
+
 | Workflow | What it does |
 |---|---|
 | `tests.yml` | `tests/run_suite.py` on Windows, Linux and macOS, FFmpeg check, skipped-test check, log upload |
 | `code-quality.yml` | Ruff (F, E9, B, I, UP, S rules), mypy and a compile check |
-| `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies; also runs weekly |
+| `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies (one advisory without a fix, CVE-2026-137940 in Pillow's `ImageMath`, is ignored on purpose; see the comment in the workflow) |
 | `docker.yml` | Builds the server image from the locked `server` group and runs a smoke test |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |
 | `build.yml` | PyInstaller build of the Windows app, file check, starts `mdu-cli.exe`, uploads a zip |
-| `release.yml` | Push a tag such as `v1.0.0`: version check, tests, build, then a GitHub release with the zips, checksums, a Sigstore signature, an SBOM, notes and build provenance (see [releasing.md](releasing.md)) |
+| `release.yml` | Push a tag such as `v1.0.0`: version check, build (no tests; they ran on `unstable`), then a GitHub release with the zips, checksums, a Sigstore signature, an SBOM, notes and build provenance (see [releasing.md](releasing.md)) |
 | `pr.yml` | Labels pull requests by the files they change and checks the title |
 | `dependabot.yml` | Weekly update pull requests for Python packages and for the actions themselves |
 
