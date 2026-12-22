@@ -32,6 +32,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Releases:** the release is titled "Media Downloader Ultra v0.x.y" (also when it was published on the website, where GitHub otherwise uses the last commit message), and the files carry the version: `MediaDownloaderUltra-v0.1.7-windows.zip`, `-windows-portable.zip`, `-linux-x86_64.tar.gz`, `-macos-arm64.zip` and `-sbom.cdx.json`. The in-app updater picks the regular Windows package over the portable one.
 - **CI:** every check now runs only when a change is pushed to `unstable` (no duplicate runs for pull requests, none on `main`, none on a schedule), and a release no longer repeats the tests before building. The dependency audit ignores CVE-2026-137940 (Pillow `ImageMath`, no fixed release yet, not used by the app).
 - **Slow last part:** when one connection is slow near the end of a download, idle connections now share what is left of it instead of waiting for it (24.6 -> 35.6 MiB/s in the slow-first-part benchmark with 16 connections).
 - **Servers that limit connections:** when a server answers 429 or 503 to a burst of connections, the download now settles at the number the server accepted instead of dropping to one connection, ignores a lone refusal, and tries one more connection after a quiet spell. The per-server cap halves once per burst, not once per refusal. A new benchmark (`benchmarks/benchmark_matrix.py`, see `docs/BENCHMARKS.md`) compares this app with curl and aria2c under six server behaviours with checksum checks.
