@@ -32,6 +32,8 @@ from core.utils import (
 LOG = logging.getLogger("MediaDownloader")
 CHUNK = 64 * 1024
 MIN_SEGMENT = 1024 * 1024
+TAIL_PIECE = 256 * 1024  # smallest piece a slow last part is split into
+TAIL_SLOW_SECONDS = 1.5  # a running part that needs longer than this to finish may be split with an idle connection
 MAX_CONNECTIONS = 16
 STATE_SUFFIX, PART_SUFFIX = ".mdu", ".part"
 STATE_VERSION = 2  # version 1 (no "v" key) is still read
@@ -223,10 +225,15 @@ def release_output(path: Path | None) -> None:
 
 
 class _Segment:
-    __slots__ = ("start", "end", "pos", "active")
+    __slots__ = ("start", "end", "pos", "active", "t0", "p0")
 
     def __init__(self, start: int, end: int, pos: int | None = None):
         self.start, self.end, self.pos, self.active = start, end, start if pos is None else pos, False
+        self.t0, self.p0 = 0.0, self.pos  # when this part was last handed to a connection, and where it stood
+
+    def rate(self, now: float) -> float:
+        """Bytes per second since a connection took this part (0 while it is too early to tell)."""
+        return (self.pos - self.p0) / (now - self.t0) if self.t0 and now - self.t0 >= 0.5 else 0.0
 
     @property
     def remaining(self) -> int:
@@ -536,19 +543,32 @@ class DirectDownloader:
     def _claim(self) -> _Segment | None:
         """An idle segment, else half of the biggest running one (work stealing)."""
         with self._lock:
+            now = time.monotonic()
             for s in self._segments:
                 if not s.active and s.remaining > 0:
-                    s.active = True
+                    s.active, s.t0, s.p0 = True, now, s.pos
                     return s
             busiest = max((s for s in self._segments if s.active), key=lambda s: s.remaining, default=None)
-            if busiest and busiest.remaining >= 2 * self.min_segment:
+            if busiest is None:
+                return None
+            big = busiest.remaining >= 2 * self.min_segment
+            # The slow tail: a part that is small but would still take a long time at the speed it has shown is split
+            # with the idle connection, so the finish does not wait for one slow connection. No byte is fetched twice.
+            rate = busiest.rate(now)
+            slow = bool(rate) and busiest.remaining >= 2 * TAIL_PIECE and busiest.remaining / rate > TAIL_SLOW_SECONDS
+            if big or slow:
                 mid = busiest.pos + busiest.remaining // 2
                 new = _Segment(mid, busiest.end)
                 busiest.end = mid
-                new.active = True
+                new.active, new.t0, new.p0 = True, now, new.pos
                 self._segments.append(new)
                 return new
         return None
+
+    def _tail_in_progress(self) -> bool:
+        """Parts are still being fetched, so an idle connection may yet get a share of a slow one."""
+        with self._lock:
+            return any(s.active and s.remaining > 2 * TAIL_PIECE for s in self._segments)
 
     # ---- workers ---------------------------------------------------------------------------------------------
     @staticmethod
@@ -584,6 +604,9 @@ class DirectDownloader:
                         return
                 seg = self._claim()
                 if seg is None:
+                    if self._tail_in_progress() and self._error is None:
+                        time.sleep(0.1)  # wait: a running part may turn out to be slow enough to share
+                        continue
                     return
                 started_at = seg.pos
                 try:

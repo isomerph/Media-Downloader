@@ -47,9 +47,10 @@ Full table: `benchmarks/last_matrix.md` (rewritten by every run).
    ignored, and the cap is probed upward after a quiet spell. Re-run with a 64 MiB file: median 6.3 MiB/s at both
    settings (range 4.8-6.3), curl 3.9. The ideal for 4 connections is about 16 MiB/s; the rest is lost to the waits
    the server asks for (`Retry-After`) and to connections the server still counts after the app closed them.
-3. **Slow first part:** 15.5 MiB/s in both settings. The slow connection holds the end of the download back for
-   seconds after the others finish. Racing the slow part with a second connection (with a limit on duplicate bytes) is
-   a Q06 item.
+3. **Slow first part:** a part that would still take more than 1.5 seconds at the speed it has shown is now split
+   with an idle connection (no byte is fetched twice). With a 64 MiB file: 16 connections 24.6 -> 35.6 MiB/s; at the
+   default limit of 8 there is no change (20.7 before and after), because the other connections are still busy with
+   other parts while the slow one runs.
 4. **Clean localhost:** curl moves about five times more data than the app. The Python engine spends time per 64 KiB
    block (a lock and a limiter call each). This only matters on very fast links; a larger read size and a writer
    thread are Q06 items to try, and kept only if they win.

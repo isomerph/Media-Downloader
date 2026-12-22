@@ -689,6 +689,34 @@ class ConnectionLimitTests(Base):
         self.assertEqual(d._cap, 4)
 
 
+class SlowTailTests(Base):
+    def _timed(self, tail_seconds):
+        from unittest.mock import patch
+
+        s = self.serve(slow_first=0.04)  # the request for the start of the file is slow, the others are not
+        with patch("core.downloads.direct_download.TAIL_SLOW_SECONDS", tail_seconds):
+            t = time.monotonic()
+            r = self.dl(s, connections=4, min_segment=1024 * 1024, expected_sha256=SHA).run()
+            took = time.monotonic() - t
+        self.assertEqual(r.path.read_bytes(), DATA)
+        r.path.unlink()
+        return took, s
+
+    def test_a_slow_last_part_is_shared_with_idle_connections(self):
+        without, _ = self._timed(1e9)  # the old behaviour: nobody helps the slow part
+        with_split, s = self._timed(1.5)
+        self.assertLess(with_split, without * 0.8, (with_split, without))
+
+    def test_splitting_the_tail_counts_every_byte_exactly_once(self):
+        from unittest.mock import patch
+
+        s = self.serve(slow_first=0.04)
+        with patch("core.downloads.direct_download.TAIL_SLOW_SECONDS", 0.5):
+            d = self.dl(s, connections=4, min_segment=1024 * 1024, expected_sha256=SHA)
+            d.run()
+        self.assertEqual(d._downloaded, len(DATA))  # the pieces tile the file: nothing missing, nothing written twice
+
+
 class StateHardeningTests(Base):
     def _load(self, text, size=100):
         part, state = self.tmp / "f.part", self.tmp / "f.mdu"
