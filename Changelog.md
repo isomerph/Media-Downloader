@@ -32,6 +32,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Safer resume:** a resumable download flushes the partial file to the disk before it saves its progress, and saves that progress atomically, so a crash or power cut cannot leave a record of bytes that were never written. Ranged requests now carry `If-Range` (strong ETag, else Last-Modified) and each reply's Content-Range (start, end and total size) is checked; if the file changed on the server the old bytes are discarded and the download starts again instead of mixing two versions. A file with no validator at all gets its last 64 KiB compared before resuming. The progress file is versioned, size-limited, strictly checked, and no longer keeps the link's query string or login.
 - **Downloads:** when a connection drops after it has already delivered data, the next one opens at once and does not use up a retry. On a server that drops connections at random, a test download went from 7.8 to 33.5 MiB/s.
 - **Speed:** update and dependency checks no longer wait behind a big batch of link checks.
 - **Cleanup:** the partial-file cleanup can also list leftover `.info.json`, `.description` and `.annotations.xml` files whose video is gone (off unless ticked).

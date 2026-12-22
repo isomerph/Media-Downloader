@@ -34,6 +34,11 @@ CHUNK = 64 * 1024
 MIN_SEGMENT = 1024 * 1024
 MAX_CONNECTIONS = 16
 STATE_SUFFIX, PART_SUFFIX = ".mdu", ".part"
+STATE_VERSION = 2  # version 1 (no "v" key) is still read
+MAX_STATE_BYTES = 1024 * 1024  # a resume file is untrusted input: refuse an absurd one before parsing it
+MAX_STATE_SEGMENTS = 4096
+TAIL_CHECK = 64 * 1024  # bytes compared again before resuming a file the server gave no validator for
+SAVE_INTERVAL = 3.0  # seconds between resume checkpoints; each one flushes the partial file to the disk
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
 
 
@@ -47,6 +52,59 @@ class Cancelled(DownloadError):
 
 class NoRangeSupport(DownloadError):
     pass
+
+
+class _Changed(DownloadError):
+    """The server's file is not the one the saved bytes came from (validator, size or range disagree)."""
+
+
+def _fsync_path(path: Path) -> None:
+    """Flush everything written to ``path`` (by any handle) to the disk. Opened for writing because Windows needs that."""
+    with open(path, "r+b", buffering=0) as fh:
+        os.fsync(fh.fileno())
+
+
+def _fsync_dir(folder: Path) -> None:
+    """Make a rename in ``folder`` durable where the system allows it (not on Windows). Never raises."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_all(fh, data: bytes) -> None:
+    """``fh`` is unbuffered, so one write can be short; keep going until every byte is written."""
+    view = memoryview(data)
+    while view:
+        n = fh.write(view)
+        if not n:
+            raise OSError("The disk accepted no data")
+        view = view[n:]
+
+
+def _validator(probe: "Probe") -> str:
+    """The value for ``If-Range``: a strong ETag, else Last-Modified, else nothing. A weak ETag proves nothing byte-wise."""
+    etag = (probe.etag or "").strip()
+    if etag and not etag.upper().startswith("W/"):
+        return etag
+    return (probe.last_modified or "").strip()
+
+
+def _state_url(url: str) -> str:
+    """The link without sign-in details or query string (signed links carry secrets there)."""
+    p = urlparse(url)
+    host = p.hostname or ""
+    if p.port:
+        host += f":{p.port}"
+    return f"{p.scheme}://{host}{p.path}"
 
 
 @dataclass
@@ -248,6 +306,9 @@ class DirectDownloader:
         self._peak = 0
         self._error: Exception | None = None
         self._no_range = False
+        self._if_range = ""  # validator sent with every ranged request; set once the file is probed
+        self._size: int | None = None
+        self._restarts = 0  # times the file changed on the server and the download began again
         self._speed_marks: list = []
         # How long a lost connection (sleep, Wi-Fi switch, router restart) is waited out before giving up.
         # 0 keeps the old behaviour: only the retry count matters.
@@ -379,26 +440,42 @@ class DirectDownloader:
             segs = [[s.start, s.end, s.pos] for s in self._segments]
         tmp = state_path.with_suffix(STATE_SUFFIX + ".tmp")
         try:
-            tmp.write_text(
-                json.dumps(
-                    {
-                        "url": self.url,
-                        "size": probe.size,
-                        "etag": probe.etag,
-                        "last_modified": probe.last_modified,
-                        "segments": segs,
-                    }
-                ),
-                encoding="utf-8",
-            )
+            # The snapshot above only counts bytes already handed to the system. Make them durable first, so the saved
+            # state never claims data that a crash or power cut could still lose.
+            _fsync_path(state_path.with_suffix(PART_SUFFIX))
+            payload = json.dumps(
+                {
+                    "v": STATE_VERSION,
+                    "url": _state_url(self.url),
+                    "size": probe.size,
+                    "etag": probe.etag,
+                    "last_modified": probe.last_modified,
+                    "segments": segs,
+                }
+            ).encode("utf-8")
+            with open(tmp, "wb") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, state_path)
+            _fsync_dir(state_path.parent)
         except OSError as exc:
             LOG.debug("Could not save resume state: %s", exc)
 
     @staticmethod
     def _load_state(state_path: Path, part: Path, probe: Probe) -> list[_Segment] | None:
         try:
+            if state_path.stat().st_size > MAX_STATE_BYTES:
+                return None
             st = json.loads(state_path.read_text(encoding="utf-8"))
+            if not isinstance(st, dict) or st.get("v", 1) not in range(1, STATE_VERSION + 1):
+                return None
+            raw = st["segments"]
+            if not isinstance(raw, list) or len(raw) > MAX_STATE_SEGMENTS:
+                return None
+            for row in raw:  # whole numbers only: no strings, floats or booleans from a hand-edited file
+                if not isinstance(row, list) or len(row) != 3 or any(type(x) is not int for x in row):
+                    return None
             if (
                 st["size"] != probe.size
                 or (st.get("etag") or "") != probe.etag
@@ -407,7 +484,7 @@ class DirectDownloader:
                 or part.stat().st_size != probe.size
             ):
                 return None
-            segs = [_Segment(int(a), int(b), int(c)) for a, b, c in st["segments"]]
+            segs = [_Segment(a, b, c) for a, b, c in raw]
             ok = all(0 <= s.start <= s.pos <= s.end <= probe.size for s in segs)
             ok = ok and sum(s.end - s.start for s in segs) == probe.size
             # The ranges must tile the file exactly: an overlap plus a gap has the right total but leaves bytes missing.
@@ -419,6 +496,25 @@ class DirectDownloader:
             return segs if ok else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
+
+    def _tail_matches(self, part: Path, segs: list[_Segment]) -> bool:
+        """For a file the server gave no validator for: fetch again the last bytes saved of the furthest-along part and
+        compare. False (start over) on any difference or any trouble reading them."""
+        seg = max(segs, key=lambda s: s.pos - s.start)
+        if seg.pos <= seg.start:
+            return True  # nothing saved yet, nothing to trust
+        first = max(seg.start, seg.pos - TAIL_CHECK)
+        try:
+            with self._open({"Range": f"bytes={first}-{seg.pos - 1}"}) as resp:
+                m = re.match(r"bytes\s+(\d+)-", resp.headers.get("Content-Range", ""))
+                if resp.status != 206 or not m or int(m.group(1)) != first:
+                    return False
+                fresh = resp.read(seg.pos - first)
+            with open(part, "rb") as fh:
+                fh.seek(first)
+                return fresh == fh.read(seg.pos - first) and len(fresh) == seg.pos - first
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+            return False
 
     # ---- segment bookkeeping -------------------------------------------------------------------------------
     def _plan(self, size: int) -> list[_Segment]:
@@ -466,7 +562,7 @@ class DirectDownloader:
         down_since: float | None = None
         trouble = 0
         try:
-            fh = open(part, "r+b")
+            fh = open(part, "r+b", buffering=0)  # unbuffered: a saved position must mean the bytes reached the system
         except OSError as exc:
             self._fail(DownloadError(f"Could not open the file: {exc}"))
             return
@@ -577,7 +673,11 @@ class DirectDownloader:
             return
         used = self.url
         try:
-            resp = self._open({"Range": f"bytes={seg.pos}-{seg.end - 1}"})
+            want_start, want_end = seg.pos, seg.end - 1  # the tail can be handed to another connection meanwhile
+            extra = {"Range": f"bytes={want_start}-{want_end}"}
+            if self._if_range:
+                extra["If-Range"] = self._if_range
+            resp = self._open(extra)
         except urllib.error.HTTPError as exc:
             code, retry_after = exc.code, exc.headers.get("Retry-After", "")
             exc.close()
@@ -597,9 +697,17 @@ class DirectDownloader:
             raise DownloadError(f"The server answered HTTP {code}")
         with resp:
             if resp.status != 206:
+                if self._if_range and resp.status == 200:
+                    # A server that honours Range answers 200 to a failed If-Range: the file is not the one the saved
+                    # bytes came from. Never mix them; the download starts again.
+                    raise _Changed("The file changed on the server")
                 raise NoRangeSupport()
-            m = re.match(r"bytes\s+(\d+)-", resp.headers.get("Content-Range", ""))
-            if not m or int(m.group(1)) != seg.pos:
+            m = re.match(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", resp.headers.get("Content-Range", ""))
+            if not m or int(m.group(1)) != want_start:
+                raise _Retry("Server returned a different range")
+            if m.group(3) != "*" and self._size is not None and int(m.group(3)) != self._size:
+                raise _Changed("The file's size changed on the server")
+            if int(m.group(2)) != want_end:
                 raise _Retry("Server returned a different range")
             while not self.cancel.is_set():
                 with self._lock:
@@ -619,7 +727,7 @@ class DirectDownloader:
                     return
                 try:
                     fh.seek(pos)
-                    fh.write(data[:n])
+                    _write_all(fh, data[:n])
                 except OSError as exc:
                     raise DownloadError(
                         f"Could not write to the disk: {exc}. Check the free space and the folder."
@@ -649,7 +757,20 @@ class DirectDownloader:
     def run(self) -> Result:
         self._claimed: Path | None = None
         try:
-            return self._run()
+            while True:
+                try:
+                    return self._run()
+                except _Changed:
+                    # The saved bytes belong to another version of the file and were removed. Begin again with the new
+                    # validator; if the server still disagrees with itself (mirrors with different ETags), once more
+                    # without the If-Range check (size and Content-Range are still checked); then give up.
+                    release_output(self._claimed)
+                    self._claimed = None
+                    if self._restarts >= 2:
+                        raise DownloadError("The file keeps changing on the server") from None
+                    self._restarts += 1
+                    self._error, self._no_range, self._downloaded = None, False, 0
+                    self._segments, self._cap = [], self.connections
         finally:
             release_output(self._claimed)
 
@@ -677,8 +798,12 @@ class DirectDownloader:
                 break
         resumed = False
         started = time.monotonic()
+        self._size = probe.size
+        self._if_range = "" if self._restarts >= 2 else _validator(probe)
         if probe.size and probe.ranges:
             segs = self._load_state(state_path, part, probe)
+            if segs is not None and not _validator(probe) and not self._tail_matches(part, segs):
+                segs = None  # no validator to trust and the bytes already saved no longer match the server's
             resumed = segs is not None
             if segs is None:
                 with open(part, "wb") as fh:
@@ -698,6 +823,10 @@ class DirectDownloader:
             if probe.size and probe.ranges:
                 self._save_state(state_path, probe)
             raise Cancelled("Download cancelled")
+        if isinstance(self._error, _Changed):
+            part.unlink(missing_ok=True)
+            state_path.unlink(missing_ok=True)
+            raise self._error
         if self._error is not None:
             if probe.size and probe.ranges:
                 self._save_state(state_path, probe)
@@ -722,11 +851,13 @@ class DirectDownloader:
         if final.exists() and not self.overwrite:  # another download took this name while this one was running
             final = claimed = claim_free_file(final)  # reserved on the disk now, so nobody can pick it before the move
         try:
+            _fsync_path(part)
             os.replace(part, final)
         except OSError:
             if claimed is not None:
                 release_free_file(claimed)
             raise
+        _fsync_dir(final.parent)
         state_path.unlink(missing_ok=True)
         self._report("done", started, probe.size or size)
         return Result(final, size, digest, resumed, self._peak or 1)
@@ -773,7 +904,7 @@ class DirectDownloader:
                     spawn()
             time.sleep(0.1)
             now = time.monotonic()
-            if now - last_save >= 1.0:
+            if now - last_save >= SAVE_INTERVAL:
                 self._save_state(state_path, probe)
                 last_save = now
             self._report("downloading", started, probe.size)
