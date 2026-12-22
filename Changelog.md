@@ -32,6 +32,7 @@ loosely: practical releases use date-based versions in the pattern
 
 ## Unreleased
 
+- **Downloads:** when a connection drops after it has already delivered data, the next one opens at once and does not use up a retry. On a server that drops connections at random, a test download went from 7.8 to 33.5 MiB/s.
 - **Speed:** update and dependency checks no longer wait behind a big batch of link checks.
 - **Cleanup:** the partial-file cleanup can also list leftover `.info.json`, `.description` and `.annotations.xml` files whose video is gone (off unless ticked).
 - **Navigation:** the collapse button is now a three-dot icon instead of a small arrow.

@@ -478,6 +478,7 @@ class DirectDownloader:
                 seg = self._claim()
                 if seg is None:
                     return
+                started_at = seg.pos
                 try:
                     self._fetch(seg, fh)
                     failures = 0
@@ -513,6 +514,12 @@ class DirectDownloader:
                             return
                         trouble += 1
                         self._sleep(min(15.0, max(self.backoff, 0.01) * 2 ** min(trouble, 5)))
+                        continue
+                    made_progress = seg.pos > started_at and getattr(exc, "delay", None) is None
+                    if made_progress and not (isinstance(exc, _Retry) and exc.lower_cap):
+                        # The connection delivered data before it dropped: that is a dropped connection, not a failing
+                        # server. Count it as a fresh start and open the next one at once.
+                        failures = 0
                         continue
                     failures += 1
                     if isinstance(exc, _Retry) and exc.lower_cap:

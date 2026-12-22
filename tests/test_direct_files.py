@@ -222,6 +222,15 @@ class EngineTests(Base):
         self.assertGreaterEqual(s.max_parallel, 2)
         self.assertEqual(list(self.tmp.glob("*.part")) + list(self.tmp.glob("*.mdu")), [])
 
+    def test_many_drops_that_each_made_progress_do_not_use_up_the_retries(self):
+        # Every connection hangs up after a slice of the file, many times in a row. Each one delivered data, so none
+        # counts as a failed attempt and none waits: the file arrives even with only two retries allowed.
+        s = self.serve(drop_after=len(DATA) // 40, drop_times=15)
+        started = time.monotonic()
+        r = self.dl(s, connections=1, retries=2, backoff=5.0, expected_sha256=SHA).run()
+        self.assertEqual(r.path.read_bytes(), DATA)
+        self.assertLess(time.monotonic() - started, 4.0, "a dropped connection that had made progress waited")
+
     def test_a_name_taken_while_downloading_is_not_overwritten(self):
         s = self.serve()
         downloader = self.dl(s, connections=1)
@@ -849,28 +858,21 @@ class RecoveryTests(Base):
             ).run()
 
     def test_a_replacement_for_a_different_file_is_not_used(self):
-        s = self.serve(slow=0.01)
-        s.valid_tokens = {"old"}
-        fired = []
-
-        def progress(p):
-            if not fired and p["downloaded"] > 1024 * 1024:
-                fired.append(True)
-                s.valid_tokens = set()
-
-        # the "fresh" link answers with a different size, so its bytes must not be mixed into this file
+        # The refreshed link answers with another size: its bytes must not be mixed into this file, and the old
+        # address stays in place. (Tested on the refresh step itself; a full run would also depend on how many
+        # retries are left when the link expires.)
+        s = self.serve()
         d = dd.DirectDownloader(
-            s.token_url("old"),
-            self.tmp,
-            connections=2,
-            min_segment=256 * 1024,
-            backoff=0.05,
-            retries=1,
-            progress=progress,
-            refresh_url=lambda refused: s.url.replace("/file", "/other"),
+            s.url, self.tmp, connections=2, min_segment=256 * 1024, refresh_url=lambda refused: refused + "?fresh"
         )
-        with self.assertRaises(dd.DownloadError):
-            d.run()
+        d._segments = [dd._Segment(0, len(DATA))]
+        d.probe = lambda: dd.Probe(url=d.url, size=len(DATA) + 1, ranges=True, filename="x.bin")
+        refused = d.url
+        self.assertFalse(d._refresh(refused))
+        self.assertEqual(d.url, refused)
+        d.probe = lambda: dd.Probe(url=d.url, size=len(DATA), ranges=True, filename="x.bin")
+        self.assertTrue(d._refresh(refused))
+        self.assertTrue(d.url.endswith("?fresh"))
 
     def test_the_page_refresher_matches_by_file_name_and_sends_the_cookie_only_to_its_own_site(self):
         seen = []
