@@ -164,6 +164,52 @@ and cleanup; then extension and web console; then hardware encoders and the benc
     about 90 ms, load about 50 ms, one append about 1 ms; the page benchmark (`benchmark_history.py`) shows search and filter
     near 0.2 s at 50,000 rows. No further change is worth the risk; revisit only if a real slowdown is reported.
 
+## Q. Quality and parity programme (from the 2026-12 comparison with Prism and an independent audit)
+
+Goal: be measurably better, not just feature-equal. "Better" means agreed acceptance criteria: correct files, safe resume, repeatable speed under realistic conditions, workflow completion, accessibility, supportability and release trust. Order matters: correctness first, then measurement, then engine tuning, then new capabilities.
+
+Rules for this programme:
+
+- Every engine change needs a recorded baseline, a checksum check and a tested fallback. No tuning from anecdotes.
+- Behaviour is implemented independently; no code is copied from other projects. The project is GPL-3.0-or-later, so any new dependency needs a licence check and a research note.
+- Status words are strict: implemented = code exists; tested = the named test ran; verified = checked on a real device or platform.
+- Each phase ends with a short report: files changed, tests run, benchmark before and after, and manual steps.
+- A higher connection cap is opt-in and learned per host; it is never the default.
+
+### Q0. Housekeeping
+- Q01. Keep `ROADMAP.md`, `docs/ROADMAP_BACKLOG.md` and `Changelog.md` consistent with code and tests; add an evidence note to each P0 and P1 item.
+
+### Q1. Correctness first (P0)
+- Q02. Durable resume for direct downloads: flush and `fsync` the partial file before a state snapshot; write state to a temporary file, sync, then replace atomically (sync the folder where the OS allows); send `If-Range` with a strong ETag, else Last-Modified; accept a resumed response only if it is a 206 whose Content-Range matches the request; on a 200, a size or validator change or a bad range, restart cleanly instead of mixing bytes; with no validators, compare the last 64 KiB before trusting old bytes. Today the state keeps the ETag and Last-Modified and compares them on resume, but there is no `fsync` and no `If-Range`.
+- Q03. State hardening: version field in `.mdu`; segments must tile the file with no gaps or overlaps; size and segment-count caps; malformed state is rejected; secrets from URLs are never stored.
+- Q04. Fault-injection tests: kill at each checkpoint boundary, failed `fsync`, disk full, changed strong ETag, weak ETag, no validators, 200 to a range request, wrong Content-Range, 416, corrupt state, repeated resume.
+
+### Q2. Measure before tuning (P0/P1)
+- Q05. Public benchmark suite: clean link, per-connection throttle, drops, 429/503 with Retry-After, high latency, slow tail, many small files. Compare this app, aria2c, curl and other managers on the same server in randomized order with SHA-256 checks. Report median and spread plus machine, OS, network, file size, connection count and run count. Localhost numbers are labelled as localhost and never presented as internet speed. Published as a docs page.
+- Q06. Engine experiments, each kept only if the benchmark shows a gain: per-worker keep-alive connection reuse; adaptive request size (about two seconds of data per request, bounded); slow-tail racing with a duplicate-byte cap, off when rate-limited; a dedicated writer thread with a bounded memory budget; host-cap learning with a time-to-live and re-probe. Already done: a connection that dropped after making progress reopens at once and costs no retry (the throttled, lossy scenario went from 7.8 to 33.5 MiB/s).
+
+### Q3. Capability gaps (P1/P2)
+- Q07. Site grabber projects: saved projects and results in SQLite, rerun and restore, bounded concurrency, per-site sign-in, scope and credential checks on every redirect, tests with hostile redirects.
+- Q08. MCP parity: wait, stats, queue list, speed and show-window tools; app-absent and headless behaviour; contract tests.
+- Q09. CLI: stable JSON for every key command, a `wait` command and operation IDs.
+- Q10. Browser extension: stream and quality picker, all-links/images/videos capture, accept-then-cancel handshake so a browser download is cancelled only after the app accepts it; store releases (needs the owner's accounts).
+- Q11. Archive and scan polish: RAR5 and Zstd edge cases, custom scanner command, clear "scanner unavailable" policy, one post-processing event format.
+- Q12. Multi-mirror downloads: probe that mirrors are identical, then spread ranges across them.
+- Q13. Segmented FTP/FTPS: feature-gated for servers that support REST, with single-stream fallback.
+- Q14. Hugging Face provider: model and dataset picker, quantization choice, SHA verification; the token is never put in URLs, logs or state and is never sent to CDN hosts.
+- Q15. Queue UX: optional mini progress window, Windows taskbar progress with a fallback elsewhere, sortable scheduler table, bounded size preflight when adding many links, opt-in sounds.
+- Q16. Localization: Qt translator with a language selector and the Qt Linguist workflow (no new library), plus the right-to-left review. Replaces the hold on item 55 once the UI text is stable.
+
+### Q4. Later or decision-gated (P3)
+- Q17. Direct LAN transfer between devices: only after a written threat model (device identity, consent, revocation) and a small first scope.
+- Q18. Packaging: Windows installer or MSI, macOS Intel and Linux packages. A platform is advertised only after a real smoke test.
+- Q19. Cloud destinations beyond rclone: only after a clear credential and delete-after-upload design.
+- Q20. Dedicated HLS/DASH engine: only if real yt-dlp gaps appear.
+- Q21. Carried over: SFTP, translation and plugin decisions, connect-time address check for yt-dlp's own connections, locale decimal marks, item 24 dialogs, web console server-sent events (polling is enough for now).
+
+### Not copied on purpose
+A rewrite in another language, 32 connections by default, HTTP/3 by default, a new HLS/DASH engine, automatically trusted LAN devices, cloud upload before a safe credential lifecycle, visual effects that cost accessibility, and platform claims based only on a CI artifact.
+
 ## Not planned
 
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
