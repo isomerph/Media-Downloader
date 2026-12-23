@@ -1062,6 +1062,16 @@ ERROR_CATEGORIES = {
         "suggestion": "This site or URL format is not supported by yt-dlp.",
         "retryable": False,
     },
+    "host_not_found": {
+        "patterns": ["failed to resolve", "name or service not known", "getaddrinfo failed"],
+        "icon": "\U0001f50d",
+        "title": "Site Not Found",
+        "suggestion": (
+            "No site was found at this address. Check the link for a typing mistake. "
+            "If other sites do not open either, check your internet connection."
+        ),
+        "retryable": True,
+    },
     "network": {
         "patterns": ["network", "connection", "unreachable", "reset", "refused", "dns", "ssl", "certificate"],
         "icon": "\u26a0",

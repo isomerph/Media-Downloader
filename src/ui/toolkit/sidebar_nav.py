@@ -69,6 +69,9 @@ class NavRailDelegate(NavItemDelegate):
         rail = isinstance(view, NavRailList)
 
         row = QRectF(option.rect).adjusted(2, 1, -2, -1)
+        if view is not None and view.property("collapsed"):  # a circle around the icon, like the selection
+            side = min(row.width(), row.height())
+            row = QRectF(row.center().x() - side / 2.0, row.center().y() - side / 2.0, side, side)
         radius = row.height() / 2.0
 
         painter.save()
@@ -187,9 +190,14 @@ class NavRailList(QListWidget):
         position = self._pill.value
         fraction = position - math.floor(position)
         stretch = 1.0 + self.STRETCH * 4.0 * fraction * (1.0 - fraction)
-        height = (first.height() - 2) * stretch
+        width = first.width() - 4
+        base = first.height() - 2
+        if self.property("collapsed"):
+            base = width = float(min(width, base))  # icons only: the pill is a circle, not an oval
+        height = base * stretch
         centre = first.top() + first.height() / 2.0 + position * step
-        return QRectF(first.left() + 2, centre - height / 2.0, first.width() - 4, height)
+        left = first.left() + (first.width() - width) / 2.0
+        return QRectF(left, centre - height / 2.0, width, height)
 
     @staticmethod
     def _paint_pill(painter: QPainter, path: QPainterPath, rect: QRectF, palette: dict) -> None:

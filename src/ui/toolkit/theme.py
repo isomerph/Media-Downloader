@@ -835,8 +835,10 @@ def build_stylesheet(theme_name: str, font_scale: float = 1.0) -> str:
         background: transparent;
         border-radius: 18px;
         padding: 0;
-        min-width: 0;
-        min-height: 0;
+        min-width: 36px;
+        max-width: 36px;
+        min-height: 36px;
+        max-height: 36px;
     }}
     QToolButton#navToggle:hover {{
         background: rgba(127, 127, 127, 40);

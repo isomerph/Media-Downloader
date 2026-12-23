@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -74,7 +74,9 @@ class PieceMap(QWidget):
             if not count:
                 return
             accent = QColor(pal.get("accent", "#6a5af9"))
-            painter.setClipRect(rect)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(rect), 4, 4)  # the pieces follow the track's rounded ends
+            painter.setClipPath(clip)
             width = rect.width() / count
             for index, value in enumerate(self._buckets):
                 if value <= 0:

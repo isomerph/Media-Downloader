@@ -393,6 +393,22 @@ _CATEGORY_RULES: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
     # "Temporary failure in name resolution" used to fall all the way
     # through to Unknown because the old patterns only knew the literal
     # word "dns", and Unknown is non-retryable.
+    # -- The host name does not exist: usually a mistyped link ("nvngx.nvng"), not a network fault. Before "network"
+    # so these messages are no longer filed under it. Still retryable: with no connection at all the same message
+    # appears, and the queue should keep trying then.
+    (
+        "host_not_found",
+        True,
+        (
+            "failed to resolve",
+            "name or service not known",
+            "nodename nor servname provided",
+            "temporary failure in name resolution",
+            "no address associated with hostname",
+            "getaddrinfo failed",
+            "errno 11001",
+        ),
+    ),
     (
         "network",
         True,

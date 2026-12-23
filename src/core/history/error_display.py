@@ -16,6 +16,14 @@ def translated_error_text(error_info: dict) -> tuple:
             tr("Unsupported URL", "ErrorCategories"),
             tr("This site or URL format is not supported by yt-dlp.", "ErrorCategories"),
         ),
+        "host_not_found": (
+            tr("Site Not Found", "ErrorCategories"),
+            tr(
+                "No site was found at this address. Check the link for a typing mistake. "
+                "If other sites do not open either, check your internet connection.",
+                "ErrorCategories",
+            ),
+        ),
         "network": (
             tr("Network Error", "ErrorCategories"),
             tr("Check your internet connection and try again.", "ErrorCategories"),
