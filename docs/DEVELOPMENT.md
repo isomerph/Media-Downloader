@@ -20,6 +20,7 @@ uv sync
 uv run python tests/run_suite.py        # the whole suite, one process per test file (what CI runs)
 uv run python -m pytest tests/test_reach.py -q   # one file, run from the repo root with src on the path
 uvx ruff check src tests
+uvx ruff format --check src tests tools benchmarks   # CI fails on unformatted files; fix with `ruff format`
 uv run python -m mypy                   # run from the repo root
 ```
 
@@ -58,7 +59,7 @@ latest `unstable` commit, and a release is built from code that already passed.
 | Workflow | What it does |
 |---|---|
 | `tests.yml` | `tests/run_suite.py` on Windows, Linux and macOS, FFmpeg check, skipped-test check, log upload |
-| `code-quality.yml` | Ruff (F, E9, B, I, UP, S rules), mypy and a compile check |
+| `code-quality.yml` | Ruff lint (F, E9, B, I, UP, S rules), Ruff format check, mypy (zero errors allowed) and a compile check |
 | `security.yml` | CodeQL for Python and `pip-audit` on the locked dependencies (one advisory without a fix, CVE-2026-137940 in Pillow's `ImageMath`, is ignored on purpose; see the comment in the workflow) |
 | `docker.yml` | Builds the server image from the locked `server` group and runs a smoke test |
 | `coverage.yml` | Coverage report and JUnit results uploaded as an artifact |

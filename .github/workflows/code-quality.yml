@@ -28,10 +28,12 @@ jobs:
           cache-dependency-glob: uv.lock
 
       # The rules are in pyproject.toml: pyflakes (unused names, undefined names) and syntax errors.
-      # Formatting is not checked yet: the code base was never auto-formatted, so a format check would
-      # flag nearly every file. Add `ruff format --check` once a one-time format commit has landed.
       - name: Lint
         run: uvx ruff check src tests --output-format=github
+
+      # The tree is format-clean; a file that is not fails here. Fix it with: ruff format src tests tools benchmarks
+      - name: Format
+        run: uvx ruff format --check src tests tools benchmarks
 
       - name: Compile every module (catches syntax errors on the target Python)
         run: uv run --no-project python -m compileall -q src tests
@@ -58,8 +60,4 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Type check
-        run: |
-          set +e
-          mypy | tee mypy-output.txt
-          python .github/scripts/check_mypy_count.py mypy-output.txt
-          exit $?
+        run: mypy   # any error fails; src/core is at zero and stays there

@@ -4,7 +4,7 @@ services:
     ports:
       - "127.0.0.1:8765:8765"        # change to "8765:8765" only behind HTTPS or on a trusted network
     environment:
-      MDU_API_TOKEN: "change-me-to-a-long-random-value"
+      MDU_API_TOKEN: ""   # REQUIRED to share the server: set a long random value (openssl rand -hex 24); the placeholder "change-me..." is refused. Empty = a random token is made and kept in /config
       MDU_ALLOWED_HOSTS: "localhost,127.0.0.1"   # add the name or IP you open it by, for example nas.lan
       # MDU_TLS_SELF_SIGNED: "1"       # serve HTTPS with a self-signed certificate (the health check follows)
       # MDU_PORT: "8765"               # listen port inside the container

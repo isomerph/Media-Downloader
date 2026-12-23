@@ -26,5 +26,5 @@ EXPOSE 8765
 # verified here: this only asks the server on 127.0.0.1 inside the container whether it is alive).
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import os,ssl,urllib.request as u; t=os.environ.get('MDU_TLS_SELF_SIGNED','').strip().lower() in ('1','true','yes','on') or bool(os.environ.get('MDU_TLS_CERT')); u.urlopen(('https' if t else 'http')+'://127.0.0.1:'+os.environ.get('MDU_PORT','8765')+'/v1/health', timeout=4, context=ssl._create_unverified_context() if t else None)" || exit 1
 
-# Set MDU_API_TOKEN (16+ characters) and MDU_ALLOWED_HOSTS (the name or IP you open it by) in compose or `docker run -e`.
+# Set MDU_API_TOKEN (16+ random characters; sample placeholders like "change-me" are refused) and MDU_ALLOWED_HOSTS (the name or IP you open it by) in compose or `docker run -e`.
 CMD ["python", "src/core/system/integration.py", "serve"]

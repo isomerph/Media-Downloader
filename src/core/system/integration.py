@@ -87,6 +87,45 @@ def _restrict_to_current_user(path: Path) -> bool:
     return True
 
 
+# Values that ship in sample files or are guessed first. A token that contains one of these is refused.
+_PLACEHOLDER_TOKEN_WORDS = (
+    "change-me",
+    "changeme",
+    "change_me",
+    "replace-me",
+    "replaceme",
+    "your-token",
+    "your_token",
+    "example",
+)
+_WEAK_TOKEN_WORDS = ("password", "secret", "token", "qwerty", "123456", "letmein", "admin")
+
+
+def check_token_strength(token: str) -> tuple[str, list[str]]:
+    """Judge a token given by the user (``MDU_API_TOKEN``). Returns ``(refusal, warnings)``: a non-empty refusal
+    means do not start; warnings are shown but the server still starts. An empty token is fine (a random one is
+    made)."""
+    if not token:
+        return "", []
+    if len(token) < 16:
+        return "MDU_API_TOKEN must be at least 16 characters", []
+    low = token.lower()
+    if any(word in low for word in _PLACEHOLDER_TOKEN_WORDS):
+        return (
+            "MDU_API_TOKEN is still a placeholder from a sample file; set your own long random value "
+            "(for example the output of: openssl rand -hex 24)",
+            [],
+        )
+    warnings: list[str] = []
+    if len(set(token)) < 6:
+        warnings.append("MDU_API_TOKEN uses very few different characters and is easy to guess")
+    elif any(word in low for word in _WEAK_TOKEN_WORDS):
+        warnings.append("MDU_API_TOKEN contains a common word and is easier to guess than a random value")
+    if len(token) < 24:
+        warnings.append("MDU_API_TOKEN is short; 32 or more random characters is recommended")
+    return "", warnings
+
+
 def load_or_create_token(path: Path) -> str:
     """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
     applied to a token that already exists too (once per run), in case an older version left it readable."""
@@ -2321,9 +2360,12 @@ def serve_main(argv: list) -> int:
     from core.base import APP_DATA_DIR, append_history, configure_logging, load_history
 
     token = os.environ.get("MDU_API_TOKEN", "").strip()
-    if token and len(token) < 16:
-        print("mdu: MDU_API_TOKEN must be at least 16 characters", file=sys.stderr)
+    refusal, token_warnings = check_token_strength(token)
+    if refusal:
+        print(f"mdu: {refusal}", file=sys.stderr)
         return 2
+    for warning in token_warnings:
+        print(f"mdu: warning: {warning}", file=sys.stderr)
     # Take the instance lock before anything loads the saved queue: a second server must not resume the same downloads.
     instance_lock = acquire_process_lock(Path(APP_DATA_DIR) / "mdu_serve.lock")
     if instance_lock is None:

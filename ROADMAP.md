@@ -223,10 +223,10 @@ Each item below was checked against the code before it was added; claims that we
 Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then the rest.
 
 ### R-P0. Do first
-- R01. **Docker token safety.** The sample compose file ships a placeholder token (`change-me-to-a-long-random-value`, 32 characters, so it passes the 16-character minimum). Refuse to start with a known placeholder value, warn on weak tokens (too short, one repeated character, common words), and warn when the server binds `0.0.0.0` without TLS. Tests for each case; document in `docs/INSTALL.md` (Docker section) and `docs/API.md`.
-- R02. **mypy at a hard zero.** `src/core` has 0 errors; replace the count ratchet (`.github/scripts/check_mypy_count.py`) with a plain failing check and keep it at zero.
-- R03. **`ruff format --check` in CI** (the tree is already format-clean), next to `ruff check`.
-- R04. **Blocking Linux and Windows tests on `unstable`.** Remove `continue-on-error` from the Linux and Windows test jobs once they have been green for a run or two; macOS stays informational until a real macOS check exists. Trigger policy stays as decided: tests run only on pushes to `unstable`.
+- R01. Done (tested, unreleased; `tests/test_serve_token.py`). **Docker token safety.** The sample compose file ships a placeholder token (`change-me-to-a-long-random-value`, 32 characters, so it passes the 16-character minimum). Refuse to start with a known placeholder value, warn on weak tokens (too short, one repeated character, common words), and warn when the server binds `0.0.0.0` without TLS. Tests for each case; document in `docs/INSTALL.md` (Docker section) and `docs/API.md`.
+- R02. Done (implemented, unreleased; first CI run pending). **mypy at a hard zero.** `src/core` has 0 errors; replace the count ratchet (`.github/scripts/check_mypy_count.py`) with a plain failing check and keep it at zero.
+- R03. Done (implemented, unreleased; first CI run pending). **`ruff format --check` in CI** (the tree is already format-clean), next to `ruff check`.
+- R04. Done for Linux (implemented, unreleased; first CI run pending); macOS stays informational. **Blocking Linux and Windows tests on `unstable`.** Remove `continue-on-error` from the Linux and Windows test jobs once they have been green for a run or two; macOS stays informational until a real macOS check exists. Trigger policy stays as decided: tests run only on pushes to `unstable`.
 
 ### R-P1. Engine and queue
 - R05. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
