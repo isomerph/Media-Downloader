@@ -10,6 +10,7 @@ Follow [RUN_FROM_SOURCE.md](RUN_FROM_SOURCE.md) (git, uv, FFmpeg, `uv sync --pyt
 
 ```bash
 uv pip install pytest ruff mypy vulture   # the checks CI runs (uvx/uv run --with works too)
+# CI runs the suite with `python tests/run_suite.py` (unittest, one process per file); use that for the final check, not a single pytest run
 git switch unstable                       # work happens here; release PRs go to main
 ```
 

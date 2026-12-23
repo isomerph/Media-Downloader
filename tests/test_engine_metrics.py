@@ -1,21 +1,17 @@
 """Tests for engine_metrics module."""
 
-import os
-import sys
 import threading
 import time
+import unittest
 
-import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-
+import _testkit  # noqa: F401
 from core.downloads.engine_metrics import EVENTS, EngineMetrics, engine_metrics
 
 
-class TestEngineMetrics:
+class TestEngineMetrics(unittest.TestCase):
     """Test the EngineMetrics class."""
 
-    def setup_method(self):
+    def setUp(self):
         """Reset metrics before each test."""
         engine_metrics.reset()
 
@@ -128,7 +124,7 @@ class TestEngineMetrics:
 
     def test_invalid_event_raises(self):
         """Recording invalid event raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid event"):
+        with self.assertRaisesRegex(ValueError, "Invalid event"):
             engine_metrics.record("example.com", "not_an_event")
 
     def test_concurrent_access(self):
@@ -229,10 +225,10 @@ class TestEngineMetrics:
         assert host_lines[2] == "Host: zebra.com"
 
 
-class TestEngineMetricsIntegration:
+class TestEngineMetricsIntegration(unittest.TestCase):
     """Integration-style tests matching expected usage in direct_download.py."""
 
-    def setup_method(self):
+    def setUp(self):
         engine_metrics.reset()
 
     def test_download_lifecycle(self):
@@ -292,14 +288,19 @@ class TestEngineMetricsIntegration:
         assert snap[host]["bytes"] == 3000
 
 
-def test_ipv6_literals_are_kept_but_ports_and_credentials_are_not():
-    m = EngineMetrics()
-    m.record("::1", "downloads")
-    m.record("fe80::1ff:fe23:4567:890a", "downloads")
-    m.record("host:8080", "downloads")
-    m.record("user:pw@host", "downloads")
-    snap = m.snapshot()
-    assert "::1" in snap
-    assert "fe80::1ff:fe23:4567:890a" in snap
-    assert snap["(invalid)"]["downloads"] == 2
-    assert "pw" not in m.summary_text()
+class IPv6HostTests(unittest.TestCase):
+    def test_ipv6_literals_are_kept_but_ports_and_credentials_are_not(self):
+        m = EngineMetrics()
+        m.record("::1", "downloads")
+        m.record("fe80::1ff:fe23:4567:890a", "downloads")
+        m.record("host:8080", "downloads")
+        m.record("user:pw@host", "downloads")
+        snap = m.snapshot()
+        assert "::1" in snap
+        assert "fe80::1ff:fe23:4567:890a" in snap
+        assert snap["(invalid)"]["downloads"] == 2
+        assert "pw" not in m.summary_text()
+
+
+if __name__ == "__main__":
+    unittest.main()

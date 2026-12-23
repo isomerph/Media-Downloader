@@ -37,6 +37,7 @@ loosely: practical releases use date-based versions in the pattern
 - **Queue restore report:** after resuming a saved queue the app lists every entry it could not bring back (private, no link, damaged, already finished) and warns about restored items whose folder is missing; the same lines go to the log in headless mode.
 - **Silent failures counted:** every broad "ignore this error" handler now records the failure (`core/system/suppressed.py`); the diagnostic bundle has `suppressed_errors.txt`. A test fails on a new silent broad handler.
 - **Engine metrics:** the support bundle has `engine_metrics.txt` (per host: downloads, bytes, retries, rate-limit answers, connection-cap changes, restarts, tail splits, failures, peak connections; host names only).
+- **Tests:** every test file must run under `unittest` (what CI uses); `tests/test_suite_contract.py` fails on a file that needs pytest or would collect zero tests. `test_engine_metrics.py` was pytest-only and broke the CI test jobs; it is now a `unittest` file.
 - **Docs checks:** tests now fail on a broken link or anchor in the docs and when the route table in `docs/API.md` and the service disagree.
 - **Cloud upload:** the Test button now contacts the remote (`rclone lsd`, 20 s limit) and the page stays usable while it runs; choosing "Move" asks for confirmation first.
 - **Cleanup:** the partial-files dialog shows how much space can be recovered.
