@@ -1,16 +1,17 @@
 # Roadmap
 
-> Open-items ledger: [docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md) (updated 2026-12-18 for 0.1.5 and the UI redesign plan). Handoff notes: [docs/DEVELOPMENT_HANDOFF.md](docs/DEVELOPMENT_HANDOFF.md).
+The one plan for Media Downloader Ultra and the **only source of truth for planning**. `Changelog.md` is the only other
+file that records project state, and only as history of what shipped. There is no separate backlog, handoff or research
+file: everything that is open, decided or verified is in this file (earlier versions are in git history).
 
-The one plan for Media Downloader Ultra. It replaces `FEATURE_PLAN.md`, `UPGRADE_PLAN.md`, `UX_PLAN.md`,
-`IMPROVEMENT_PLAN.md` and the old roadmap table (all still in git history). Items are ranked: do the top first.
-Update this file when an item changes status. Tags: **(you)** needs the owner, **(win)** needs a real Windows or macOS
-machine, **(decide)** needs a decision first (listed in the backlog file under "Needs something I cannot provide").
+Items are ranked: do the top first. Update this file when an item changes status; move the history to `Changelog.md`.
+Tags: **(owner)** needs the project owner, **(win)** needs a real Windows or macOS machine, **(decide)** needs a decision
+first (see "Decisions and owner-only items" at the end).
 
 ## What has been done so far (summary)
 
-Details are in `Changelog.md`; the finished backlog IDs and their evidence are summarised in
-[docs/ROADMAP_BACKLOG.md](docs/ROADMAP_BACKLOG.md). Released: 0.1.0 to 0.1.5. Prepared: **0.1.6** (tag it after merging the release PR to `main`; the version is already bumped).
+Details are in `Changelog.md`; finished work keeps its evidence in the named test files, the changelog and git history.
+Released: 0.1.0 to 0.1.6. Work after 0.1.6 is on `unstable` and unreleased.
 
 - **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
   console, LAN pairing with TLS, browser extension, Docker image, systemd unit.
@@ -177,7 +178,7 @@ Rules for this programme:
 - A higher connection cap is opt-in and learned per host; it is never the default.
 
 ### Q0. Housekeeping
-- Q01. Keep `ROADMAP.md`, `docs/ROADMAP_BACKLOG.md` and `Changelog.md` consistent with code and tests; add an evidence note to each P0 and P1 item.
+- Q01. Done (2026-12-23). `ROADMAP.md` is the only planning file; `Changelog.md` is history only. Keep both consistent with code and tests and add an evidence note to each P0 and P1 item. Each platform has one "last verified" date in the table at the end.
 
 ### Q1. Correctness first (P0)
 - Q02. Done (implemented and tested, unreleased). Durable resume for direct downloads: flush and `fsync` the partial file before a state snapshot; write state to a temporary file, sync, then replace atomically (sync the folder where the OS allows); send `If-Range` with a strong ETag, else Last-Modified; accept a resumed response only if it is a 206 whose Content-Range matches the request; on a 200, a size or validator change or a bad range, restart cleanly instead of mixing bytes; with no validators, compare the last 64 KiB before trusting old bytes. Not covered: a real power-loss test; `fsync` behaviour on the owner's Windows disk is unverified.
@@ -186,7 +187,7 @@ Rules for this programme:
 
 ### Q2. Measure before tuning (P0/P1)
 - Q05. Done for this app and curl (aria2c runs when installed; not yet run). Benchmark suite: `benchmarks/benchmark_matrix.py`, results and reading guide in `docs/BENCHMARKS.md`. Public benchmark suite: clean link, per-connection throttle, drops, 429/503 with Retry-After, high latency, slow tail, many small files. Compare this app, aria2c, curl and other managers on the same server in randomized order with SHA-256 checks. Report median and spread plus machine, OS, network, file size, connection count and run count. Localhost numbers are labelled as localhost and never presented as internet speed. Published as a docs page.
-- Q06. Baseline measured (see `docs/BENCHMARKS.md`): against a server that allows 4 connections and answers 429 above that, the app falls to about one connection and never climbs back; a slow first part holds the finish back; clean localhost throughput is about a fifth of curl's. Engine experiments, each kept only if the benchmark shows a gain: per-worker keep-alive connection reuse; adaptive request size (about two seconds of data per request, bounded); slow-tail handling (done as splitting the slow part with an idle connection, which fetches no byte twice: 24.6 -> 35.6 MiB/s at 16 connections, no change at 8; true racing with duplicate bytes is not needed so far); a dedicated writer thread with a bounded memory budget; host-cap learning with a time-to-live and re-probe (partly done: refusal bursts settle the cap at what the server accepted, and the cap is probed upward; 429 scenario 4.9 -> about 6.3 MiB/s, ideal about 16). Already done: a connection that dropped after making progress reopens at once and costs no retry (the throttled, lossy scenario went from 7.8 to 33.5 MiB/s).
+- Q06. (Engine metrics: see R05.) Baseline measured (see `docs/BENCHMARKS.md`): against a server that allows 4 connections and answers 429 above that, the app falls to about one connection and never climbs back; a slow first part holds the finish back; clean localhost throughput is about a fifth of curl's. Engine experiments, each kept only if the benchmark shows a gain: per-worker keep-alive connection reuse; adaptive request size (about two seconds of data per request, bounded); slow-tail handling (done as splitting the slow part with an idle connection, which fetches no byte twice: 24.6 -> 35.6 MiB/s at 16 connections, no change at 8; true racing with duplicate bytes is not needed so far); a dedicated writer thread with a bounded memory budget; host-cap learning with a time-to-live and re-probe (partly done: refusal bursts settle the cap at what the server accepted, and the cap is probed upward; 429 scenario 4.9 -> about 6.3 MiB/s, ideal about 16). Already done: a connection that dropped after making progress reopens at once and costs no retry (the throttled, lossy scenario went from 7.8 to 33.5 MiB/s).
 
 ### Q3. Capability gaps (P1/P2)
 - Q07. Site grabber projects: saved projects and results in SQLite, rerun and restore, bounded concurrency, per-site sign-in, scope and credential checks on every redirect, tests with hostile redirects.
@@ -215,15 +216,133 @@ A rewrite in another language, 32 connections by default, HTTP/3 by default, a n
 Mobile app, visual crop and trim editor, built-in torrent search. (`OPTIONS` returns 501 on purpose; HTTP and HTTPS
 are treated as the same link for the duplicate warning on purpose.)
 
-## Decisions and status after 0.1.5 (owner notes)
 
-- Done, unreleased: first-run helper-tool wizard (winget install of chosen tools plus user PATH), automatic stale-partial cleanup setting (manual default), batch result selection, Details pane tabs, nav highlight fix for compact density.
-- Dependabot: `dependabot.yml` has no requirements-server entry; the stale branches were deleted by the owner.
-- Python 3.12 on Linux: the old segfault in `test_ui_kit_components` did not reproduce under gdb or a core-dump run, and the Linux 3.12 job has passed since commit 99b8ea2 (cause unknown; the temporary debug workflow is removed). 3.12 stays supported; if the crash comes back, 3.12 support is dropped (owner approved).
-- Narrow windows: `tests/test_ui_matrix.py` already checks every page at 760 px, 6 presets, 2 densities and 130% text; a by-eye pass on a real Windows screen is still the owner's.
-- Done after 0.1.5: History, Torrents and Queue toolbars share one "More" overflow button helper (`more_button`); 22b: "Reset this group" now also on Appearance, Automation, Notifications and General (light/dark, commands, webhook, folders, server address and hotkey are never reset); 27b: "?" help on retries, stall timeout, virus scan, free space, duplicates, fragment downloads, IP version and user agent.
-- Research notes for SFTP, cloud destinations, translation and plugins are in `docs/RESEARCH_REMAINING.md`, each with a recommendation and what needs the owner's approval.
-- Dependabot's yt-dlp bump failed because the server group pinned `yt-dlp[default]` with `==` as well; it is now a floor (`>=`), and uv.lock still fixes the version.
-- Release 0.1.6 published (7 files). Also done after 0.1.6: a separate quick thread pool for update and dependency checks; an opt-in "also leftover .info.json and .description files" choice in the partial-file cleanup; the navigation collapse button is a three-dot icon. Owner decisions recorded: SQL history first (measured, closed); SFTP, cloud destinations, plugins, translation and site grabbing each need a short research note and the owner's approval before any library is added; plugins wait for an API-stability promise.
-- Owner-only items: merge PR #40, tag and release, click update-to-latest once to test the install step, macOS and Linux desktop checks, a real-swarm torrent benchmark, Firefox build and store listings, real binaries plus `packaging/binaries.sources.json` for the inventory check, extension quality-picker API field.
-- Owner still to check: update-to-latest through the signature prompt.
+## R. Audit follow-ups (external audit, verified against the code 2026-12-23)
+
+Each item below was checked against the code before it was added; claims that were stale or already done are not listed.
+Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then the rest.
+
+### R-P0. Do first
+- R01. **Docker token safety.** The sample compose file ships a placeholder token (`change-me-to-a-long-random-value`, 32 characters, so it passes the 16-character minimum). Refuse to start with a known placeholder value, warn on weak tokens (too short, one repeated character, common words), and warn when the server binds `0.0.0.0` without TLS. Tests for each case; document in `docs/INSTALL.md` (Docker section) and `docs/API.md`.
+- R02. **mypy at a hard zero.** `src/core` has 0 errors; replace the count ratchet (`.github/scripts/check_mypy_count.py`) with a plain failing check and keep it at zero.
+- R03. **`ruff format --check` in CI** (the tree is already format-clean), next to `ruff check`.
+- R04. **Blocking Linux and Windows tests on `unstable`.** Remove `continue-on-error` from the Linux and Windows test jobs once they have been green for a run or two; macOS stays informational until a real macOS check exists. Trigger policy stays as decided: tests run only on pushes to `unstable`.
+
+### R-P1. Engine and queue
+- R05. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
+- R06. **Queue restore report.** After a start, say what was restored, what was dropped and why (missing folder, bad state file, changed file), with a button to retry or discard each. Tests for each reason.
+- R07. **Silent-exception audit.** Find `except ...: pass` paths in `src/` and log each at debug level with context, and count suppressed failures in Diagnostics so repeated hidden errors become visible. A test fails on a new bare silent handler.
+- R08. **Prerequisites on Windows:** report clearly when symlinks need a privilege that is missing and fall back to a junction or a copy; list Node.js (needed by some yt-dlp extractors) in the first-run wizard and in `docs/INSTALL.md` and `docs/DEVELOPMENT.md`.
+
+### R-P2. Security and data handling
+- R09. **RAR passwords.** `unrar` takes `-p<password>` on the command line (`src/core/processing/archives.py`), which other local users can see in the process list. Look for a stdin route with a real `unrar` (none installed in the sandbox); if none exists, document the limit and offer 7-Zip where it supports a safer route.
+- R10. **OS keychain for saved logins** (Windows Credential Manager, macOS Keychain, Secret Service on Linux), with migration from the current store, an export rule, and a defined failure behaviour when no keychain exists. Research note and owner approval before any library is added.
+- R11. **Binary inventory for real:** fill `packaging/binaries.sources.json`, put real binaries in `bin/` for a build and run `tools/binary_inventory.py check` in the release workflow (owner-dependent: binaries and sources).
+
+### R-P2. Features and workflow
+- R12. **Browser extension (extends Q10):** queue links while the app is closed and retry when it returns, instead of failing; show the retry state in the popup.
+- R13. **Cloud upload follow-ups** (rclone upload exists): upload progress and state in the queue, a health check button for the chosen remote, per-site destination folders, a confirmation for "move" (it deletes the local file after upload).
+- R14. **Cleanup extras:** a preview that shows recoverable space, send to Recycle Bin or quarantine instead of delete, an optional scheduled run (off by default).
+- R15. **Settings scope labels:** every setting says whether it is global, a queue default or per download (feeds UI-6).
+- R16. **Screenshot checks by region** (see P1 #13): crops of key controls instead of a mean over sampled pixels.
+- R17. **API usability:** token creation and rotation UX with a scoped description, an operation ID and status lookup for slow requests (with the per-route timeout decision), `docs/API.md` with an OpenAPI file, request examples, and proxy and TLS samples.
+- R18. **Docs:** a troubleshooting guide (symptom, cause, fix, what to put in a bug report) and a dependency policy (what is pinned, how updates are reviewed, how a new library is approved).
+- R19. **Test hygiene:** warning budgets (new warnings fail the run, as `-W error` already does locally), and checks for Qt object lifetime problems (widgets used after deletion) in the UI matrix.
+
+### Already covered elsewhere (kept as references, not new work)
+Connect-time address check for yt-dlp's own connections (P0 #8, Q21; owner decision), signed-update real test (P0 #4),
+hardware encoders (P3 #41), macOS and Linux platform checks (last-verified table), code signing and store listings
+(Q18, P3 #30), benchmarks and aria2c comparison (Q05), localization (Q16), UI redesign leftovers (UI-0 to UI-7), per-route API
+timeouts (decision list), server-sent events (deferred), OS packaging (Q18).
+
+## Open ledger (inherited items, still not finished)
+
+| ID | Status | Evidence / note |
+|---|---|---|
+| Audit A (yt-dlp SSRF) | Partial | `core/net/ydl_guard.py` wraps `ydl.urlopen` at the download, probe and subscription sites; `tests/test_ydl_ssrf.py`. The name is checked just before each request, not at connect time (rebinding window). yt-dlp has no hook for a connect-time check, so closing it needs a patch of its socket use or a local checked proxy (decision) |
+| B (signature check) | Implemented, unproven on a real signature | `core/system/release_signature.py`, `docs/RESEARCH_SIGSTORE.md`, `tests/test_release_signature.py`. The real 0.1.3 bundle was verified offline; the in-app prompt still needs a click on "update to latest" from an older build |
+| S01 (private items) | Implemented | `tests/test_durability.py::test_private_items_are_never_written` |
+| S04, S05 | Implemented, unverified | the login browser clears cookies on close; needs WebEngine and an interactive login to verify |
+| D13 | Verified on Windows by the owner | Show in folder opens the folder or `explorer /select`, never the file |
+| P02, P03, P06, P07 | Partial | `tests/test_settings_roundtrip.py` covers apply, save, apply; preset-specific stale state is not tested |
+| P04 | Implemented | limits live in the queue widget and `queue_settings`; export round trip tested, GUI persistence not |
+| Error taxonomy | Partial | one classifier (`error_classify.categorize_error`) feeds retry, UI and timeline; category names are the machine codes; no separate internal-code table |
+| Resource caps | Implemented | `api_limits` (requests per minute, links per request, queue size) |
+| SBOM | Implemented, proven on a release | CycloneDX file attached, checksummed, signed and attested on each release |
+| Phase 6 (CI, packaging) | Partly proven | Linux and Windows jobs and builds run on `unstable`; macOS is informational and unverified by hand; the skip budget is Linux 0, Windows 6 |
+| Q18 (playlist) | Open | no failing case found; needs a report with a playlist that misbehaves |
+| C (dead code) | Partial | vulture run once (one real bug fixed); the rest are facade re-exports |
+| U06, D02 | Open | repeat requests and a disputed report; both need steps to reproduce |
+| E (per-route API timeouts) | Open | needs a decision on what a timed-out request should do (see R17) |
+| Hardware encoders | Open | only the software fallback is tested; needs NVENC, Quick Sync or VideoToolbox hardware |
+| Third-party notices for binaries | Partial | packages are in `docs/THIRD_PARTY.md`; binary licences are named, not bundled as text |
+| 24, 26, 28b | Open, need a design or a person | 24: playlist, free-space and FFmpeg questions stay dialogs (need an in-page design); 26: presets judged by eye; 28b: locale decimal marks need a display-only layer (API and CLI stay in English form) and a right-to-left review by a reader |
+| 31 (web console) | Partly done | read-only Torrents and History exist; polling every 2 s while visible; SSE deferred until polling shows a cost; settings editing excluded on purpose |
+
+Not yet traced (old IDs with no row): S08, S09, M01, M03, M07, C09, UI13, UP02, UP06 to UP08, T05, UI01 to UI09, UI11,
+UI12, UI14 to UI16, L10, F, C01 to C08, C11, T01 to T04, T06, and video items 32 to 41. Treat them as closed unless a
+report or an audit brings one back; do not spend time re-tracing them.
+
+## Research notes (decisions pending)
+
+Nothing here is built. Each item adds a library, an outside tool or a stability promise, so it needs the owner's approval.
+
+- **SFTP destination.** Options: the system OpenSSH client (`sftp`/`scp`, no new dependency, key login only because a
+  background process cannot answer a password prompt), `paramiko` (pure Python, LGPL, supports passwords, larger attack
+  surface), `asyncssh` (modern, same trade-offs). Recommendation: system OpenSSH, key login only, a "Test connection"
+  button, host-key checking always on (never `StrictHostKeyChecking=no`). Risk: depends on the user's OpenSSH version.
+- **Cloud destinations.** Done through rclone (see P4 #54): the app never sees a cloud password or token. Further
+  destinations wait for a credential and delete-after-upload design (Q19).
+- **Translation.** No new library: Qt's translator and `pyside6-lupdate`/`pyside6-lrelease` ship with PySide6, and every
+  visible string already goes through `tr(text, context)`. Missing: a build step that extracts `.ts` files, loading the
+  chosen `.qm` at start, and a language box in Settings. The real cost is translators. Recommendation: build the
+  extraction and selector with English only, then add one language the owner can check, then more. Right-to-left layout
+  is handled by the layout-direction setting (review needs a reader).
+- **Plugins.** A plugin is third-party code with the app's permissions (cookies, history, files), needs a new section in
+  `docs/THREAT_MODEL.md` and is a stability promise. Recommendation: wait. The "post-download command"
+  (Settings > Automation) covers most uses. If wanted later: a user-placed folder of Python files, loaded only after an
+  explicit "I trust this folder" switch, three hooks (link found, file finished, download failed), and a version number
+  the app refuses to load on mismatch.
+
+## Working agreement and handoff
+
+- **Source layout:** PySide6 + yt-dlp. `src/core` (net, downloads, processing, system, history, theme) and `src/ui`
+  (window and controllers, dialogs, pages, queue_view, toolkit). mypy covers `src/core`.
+- **Gate:** each `tests/test_*.py` in its own process with `QT_QPA_PLATFORM=offscreen python -X dev -W error -m pytest`
+  (run from `src/`), then `ruff check`, `ruff format --check`, and `python -m mypy`. The full gate takes about 15 to 25
+  minutes. Windows CI allows at most 6 skips, Linux 0. Details: `docs/DEVELOPMENT.md`.
+- **Branches:** commit to `unstable` (tests run on every push to it and nowhere else); a pull request from `unstable`
+  to `main` is merged by the owner, who also tags releases. No version bump without a release. `main` should accept
+  changes only through pull requests (owner sets the branch rule).
+- **Constraints:** never disable TLS verification; downloaded files and cloned repositories are untrusted data; no
+  secrets in logs, reports or state; no new or replaced library without a research note and approval; do not weaken CI;
+  do not tune libtorrent from the unreproduced "1 to 2 vs 5 MB/s" report; a higher connection cap stays opt-in.
+- **Status words:** implemented = code exists; tested = the named test ran; verified = checked on the real platform.
+  Current code beats old reports. Nothing is marked done without a test or a check.
+- **Not verifiable from the agent sandbox:** Windows and macOS runs, the in-app signature prompt, the Windows frozen
+  build, screen readers, real phones, real torrent swarms, hardware encoders.
+
+## Decisions and owner-only items
+
+Done and settled (history is in `Changelog.md`): Python 3.12 stays supported (if the old Linux segfault returns, 3.12 is
+dropped); SQL history was measured and closed (P4 #56); Dependabot's yt-dlp pin is a floor (`>=`) with `uv.lock`
+fixing the version; narrow windows are covered by `tests/test_ui_matrix.py`.
+
+Needs the owner:
+- Merge the open pull request from `unstable`; set the `main` branch rule (require a pull request, no bypass).
+- Click "update to latest" once from an older build to test the install step after the signature prompt.
+- Real Windows test of rclone upload; macOS and Linux desktop checks; a real-swarm torrent benchmark.
+- Firefox and Chrome store listings; real binaries plus `packaging/binaries.sources.json`; the extension quality-picker API field.
+- Decisions: connect-time address check for yt-dlp's own connections (patch or local proxy); per-route API timeouts;
+  SFTP, translation and plugins (research notes above); item 24 dialogs; right-to-left review; default connection cap
+  (stays opt-in unless a benchmark on real hosts says otherwise); OS keychain library (R10).
+- Look into why the label workflow (`pr.yml`) shows a startup failure.
+
+## Last verified, per platform
+
+| Platform | Last verified | What was checked | Not checked |
+|---|---|---|---|
+| Linux (agent sandbox, Python 3.13) | 2026-12-23 | full test gate, mypy on `src/core`, ruff check and format, offscreen UI screenshots | real desktop session, Wayland, packaged build |
+| Linux CI (`unstable` pushes) | see the Actions tab | tests, quality, coverage, security, build | Python 3.12 job history beyond the notes above |
+| Windows (owner, manual) | 2026-12-22 | UI screenshots after the rail, toggle and rounded-corner fixes; earlier: colours, halo, menu bar, Show in folder | rclone upload, installer, DPI 125 to 200%, screen readers, Mica and title bar |
+| macOS | never | nothing by hand (CI build only, informational) | everything |
