@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core.base import tr
+from core.downloads.engine_metrics import engine_metrics
 
 # ============================================================================
 # diagnostics_bundle - PART 2: create a redacted diagnostic bundle for support / bug reports.
@@ -163,6 +164,7 @@ def create_bundle(destination: str, settings: dict, queue_items: dict | None = N
             )
             zf.writestr("queue_summary.txt", _queue_summary(queue_items))
             zf.writestr("cookie_profiles.txt", _cookie_profiles_summary())
+            zf.writestr("engine_metrics.txt", engine_metrics.summary_text())
             from core.system import suppressed
 
             zf.writestr("suppressed_errors.txt", suppressed.summary_text())

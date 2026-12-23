@@ -17,7 +17,7 @@ convert files automatically, follow channels for new uploads, and script it all 
 ![License](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)
 ![Status](https://img.shields.io/badge/Status-Active%20Development-orange?style=for-the-badge)
 
-[Install](#-install) · [Run from source](docs/RUN_FROM_SOURCE.md) · [Features](docs/FEATURES.md) · [How to use](docs/USAGE.md) · [Development](docs/DEVELOPMENT.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [License](#license)
+[Install](#install) · [Run from source](docs/RUN_FROM_SOURCE.md) · [Features](docs/FEATURES.md) · [How to use](docs/USAGE.md) · [Development](docs/DEVELOPMENT.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [License](#license)
 
 </div>
 

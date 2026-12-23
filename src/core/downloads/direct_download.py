@@ -24,6 +24,7 @@ from core.utils import (
     HostLimiter,
     NetworkPolicy,
 )
+from core.downloads.engine_metrics import engine_metrics
 
 # ============================================================================
 # direct_download - Direct-file download engine (Qt-free, standard library only).
@@ -339,6 +340,7 @@ class DirectDownloader:
         self._digest_nc = 0
         self._digest_tried = False
         self._refresh_lock = threading.Lock()
+        self._metrics_host = self.host  # hostname for engine metrics
 
     # ---- probing -------------------------------------------------------------------------------------------
     def _open(self, extra: dict[str, str] | None = None, method: str = "GET"):
@@ -562,6 +564,7 @@ class DirectDownloader:
                 busiest.end = mid
                 new.active, new.t0, new.p0 = True, now, new.pos
                 self._segments.append(new)
+                engine_metrics.record(self._metrics_host, "tail_splits")
                 return new
         return None
 
@@ -652,6 +655,7 @@ class DirectDownloader:
                         failures = 0
                         continue
                     failures += 1
+                    engine_metrics.record(self._metrics_host, "retries")
                     if isinstance(exc, _Retry) and exc.lower_cap:
                         self._lower_cap()
                     if failures > self.retries:
@@ -673,6 +677,7 @@ class DirectDownloader:
             self._refusals += 1
             self._refused_at = time.monotonic()
             self._settling = True
+        engine_metrics.record(self._metrics_host, "cap_lowered")
 
     def _settle_cap(self) -> None:
         now = time.monotonic()
@@ -709,6 +714,7 @@ class DirectDownloader:
             if self._cap < self.connections and self._last_lower and now >= self._regrow_at:
                 self._cap += 1
                 self._regrow_at = now + self._regrow_wait
+        engine_metrics.record(self._metrics_host, "cap_regrown")
 
     def _sleep(self, seconds: float) -> None:
         end = time.monotonic() + seconds
@@ -770,6 +776,7 @@ class DirectDownloader:
                     delay = min(60.0, float(retry_after))
                 except ValueError:
                     delay = None
+                engine_metrics.record(self._metrics_host, "rate_limited")
                 raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay)
             if code == 416 and seg.remaining <= 0:
                 return
@@ -860,6 +867,7 @@ class DirectDownloader:
                     if self._restarts >= 2:
                         raise DownloadError("The file keeps changing on the server") from None
                     self._restarts += 1
+                    engine_metrics.record(self._metrics_host, "restarts_changed")
                     self._error, self._no_range, self._downloaded = None, False, 0
                     self._segments, self._cap = [], self.connections
         finally:
@@ -921,6 +929,7 @@ class DirectDownloader:
         if self._error is not None:
             if probe.size and probe.ranges:
                 self._save_state(state_path, probe)
+            engine_metrics.record(self._metrics_host, "failures")
             raise self._error
         size = part.stat().st_size
         if probe.size is not None and size != probe.size:
@@ -950,6 +959,8 @@ class DirectDownloader:
             raise
         _fsync_dir(final.parent)
         state_path.unlink(missing_ok=True)
+        engine_metrics.record(self._metrics_host, "downloads")
+        engine_metrics.record(self._metrics_host, "bytes", size)
         self._report("done", started, probe.size or size)
         return Result(final, size, digest, resumed, self._peak or 1)
 
@@ -1023,6 +1034,7 @@ class DirectDownloader:
         with self._lock:
             self._spawn_backoff = 0.0
             self._peak = max(self._peak, self._active)
+        engine_metrics.note_connections(self._metrics_host, self._peak)
         try:
             self._worker(part)
         finally:
