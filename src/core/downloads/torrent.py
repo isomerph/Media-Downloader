@@ -29,6 +29,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from core.system import suppressed
+
 try:  # optional dependency
     import libtorrent as lt  # type: ignore
 except Exception:  # noqa: BLE001 - ImportError, or a broken binary wheel
@@ -565,7 +567,7 @@ class TorrentEngine:
             buf = lt.write_session_params_buf(self.session.session_state(lt.save_state_flags_t.save_dht_state))
             atomic_write(self._state_path, buf)
         except Exception:  # noqa: BLE001 - losing the routing table only costs a slower start
-            pass
+            suppressed.note()
 
     # -- settings ----------------------------------------------------------
 
@@ -1396,7 +1398,7 @@ class TorrentEngine:
                 try:
                     self.on_settings_changed(dict(self.settings))  # keep the ban after a restart
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
 
     def add_web_seed(self, ident: str, url: str) -> None:
         with self._lock:
@@ -1577,8 +1579,8 @@ class TorrentEngine:
                     self.session.apply_settings(
                         {"listen_interfaces": _listen_interfaces({**self.settings, "listen_port": 0})}
                     )
-                except Exception:
-                    pass
+                except Exception:  # noqa: BLE001 - the port fallback is best effort
+                    suppressed.note()
         elif kind == "dht_error_alert":
             self._network_note(kind, alert.message())
 
@@ -1867,7 +1869,7 @@ class TorrentEngine:
                                 lt.write_resume_data_buf(alert.params),
                             )
                         except Exception:  # noqa: BLE001 - an invalid handle must not stop the shutdown
-                            pass
+                            suppressed.note()
                         pending -= 1
                     elif name == "save_resume_data_failed_alert":
                         pending -= 1

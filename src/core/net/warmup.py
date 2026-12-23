@@ -8,6 +8,8 @@ from __future__ import annotations
 import threading
 import time
 
+from core.system import suppressed
+
 _started = threading.Event()
 last_seconds: dict[str, float] = {}
 
@@ -17,7 +19,7 @@ def _step(name: str, fn) -> None:
     try:
         fn()
     except Exception:  # noqa: BLE001 - warming up is an optimisation; any failure just means a slower first use
-        pass
+        suppressed.note()
     last_seconds[name] = time.perf_counter() - began
 
 

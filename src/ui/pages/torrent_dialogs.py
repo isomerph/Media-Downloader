@@ -41,6 +41,7 @@ from core.base import tr
 from core.downloads import torrent as T
 from core.formatting import format_timestamp_localized
 from core.net import rss
+from core.system import suppressed
 from core.utils import format_size
 
 # ---------------------------------------------------------------------------
@@ -522,7 +523,7 @@ class AddTorrentDialog(QDialog):
                 if value is not None:
                     box.setChecked(str(value).lower() in ("true", "1"))
         except Exception:  # noqa: BLE001 - remembering the choices is a convenience only
-            pass
+            suppressed.note()
 
     def accept(self) -> None:
         try:
@@ -530,7 +531,7 @@ class AddTorrentDialog(QDialog):
             for key, box in self._boxes.items():
                 store.setValue(key, box.isChecked())
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
         super().accept()
 
     def _pick_files(self) -> None:

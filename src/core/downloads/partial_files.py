@@ -412,3 +412,132 @@ class PartialFiles:
         self._m.item_changed.emit(item_id)
         self._m.log.emit(f"Deleted downloaded file: {path}")
         return True
+
+    def summarize(self, folder: str, min_age_days: float = 0, include_sidecars: bool = False) -> dict:
+        """Item 12 / R14: summarize recoverable space from orphaned partials and completed downloads.
+
+        Returns a dict with:
+          - partial_count: number of orphaned partial files
+          - partial_size_bytes: total size of orphaned partial files
+          - partial_count_after_age: number after min_age_days filter
+          - partial_size_after_age: size after min_age_days filter
+          - completed_count: number of completed downloads with files in folder
+          - completed_size_bytes: total size of completed downloads
+          - oldest_completed_name: name of the oldest completed file
+          - oldest_completed_age_days: age of the oldest completed file in days
+          - sidecar_count: number of orphaned sidecar files (if include_sidecars)
+          - sidecar_size_bytes: total size of orphaned sidecar files
+
+        This is a read-only operation - no files are deleted.
+        """
+        import time
+
+        folder_path = Path(folder).resolve()
+        if not folder_path.is_dir():
+            return {
+                "partial_count": 0,
+                "partial_size_bytes": 0,
+                "partial_count_after_age": 0,
+                "partial_size_after_age": 0,
+                "completed_count": 0,
+                "completed_size_bytes": 0,
+                "oldest_completed_name": "",
+                "oldest_completed_age_days": 0,
+                "sidecar_count": 0,
+                "sidecar_size_bytes": 0,
+            }
+
+        now = time.time()
+        result = {
+            "partial_count": 0,
+            "partial_size_bytes": 0,
+            "partial_count_after_age": 0,
+            "partial_size_after_age": 0,
+            "completed_count": 0,
+            "completed_size_bytes": 0,
+            "oldest_completed_name": "",
+            "oldest_completed_age_days": 0.0,
+            "sidecar_count": 0,
+            "sidecar_size_bytes": 0,
+        }
+        # mypy type narrowing for dict values
+        partial_count: int = 0
+        partial_size_bytes: int = 0
+        partial_count_after_age: int = 0
+        partial_size_after_age: int = 0
+        completed_count: int = 0
+        completed_size_bytes: int = 0
+        oldest_completed_name: str = ""
+        oldest_completed_age_days: float = 0.0
+        sidecar_count: int = 0
+        sidecar_size_bytes: int = 0
+
+        # Orphaned partials (with and without age filter)
+        all_orphans = self.find_orphaned_partials(folder, 0, False)  # sidecars are counted separately below
+        for p in all_orphans:
+            try:
+                size = p.stat().st_size
+            except OSError:
+                size = 0
+            partial_count += 1
+            partial_size_bytes += size
+
+            # Age filter
+            try:
+                mtime = p.stat().st_mtime
+                age_days = (now - mtime) / 86400
+                if age_days >= min_age_days:
+                    partial_count_after_age += 1
+                    partial_size_after_age += size
+            except OSError:
+                pass
+
+        # Sidecars (separate count for clarity)
+        if include_sidecars:
+            sidecars = find_orphaned_sidecars(folder_path, min_age_days)
+            for p in sidecars:
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    size = 0
+                sidecar_count += 1
+                sidecar_size_bytes += size
+
+        # Completed downloads with files in this folder
+        rows = []
+        for item in self._m.queue_items.values():
+            if item.get("status") != "Done":
+                continue
+            file_path = item.get("file_path")
+            if not file_path:
+                continue
+            try:
+                path = Path(file_path).resolve()
+                if folder_path not in path.parents and path != folder_path:
+                    continue
+                size = path.stat().st_size
+                mtime = path.stat().st_mtime
+                rows.append((mtime, path, size))
+            except OSError:
+                continue
+
+        rows.sort(key=lambda r: r[0])  # oldest first
+        completed_count = len(rows)
+        completed_size_bytes = sum(r[2] for r in rows)
+        if rows:
+            oldest_mtime, oldest_path, _ = rows[0]
+            oldest_completed_name = oldest_path.name
+            oldest_completed_age_days = (now - oldest_mtime) / 86400
+
+        result["partial_count"] = partial_count
+        result["partial_size_bytes"] = partial_size_bytes
+        result["partial_count_after_age"] = partial_count_after_age
+        result["partial_size_after_age"] = partial_size_after_age
+        result["completed_count"] = completed_count
+        result["completed_size_bytes"] = completed_size_bytes
+        result["oldest_completed_name"] = oldest_completed_name
+        result["oldest_completed_age_days"] = oldest_completed_age_days
+        result["sidecar_count"] = sidecar_count
+        result["sidecar_size_bytes"] = sidecar_size_bytes
+
+        return result

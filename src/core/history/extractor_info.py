@@ -3,6 +3,8 @@
 import re
 from urllib.parse import urlparse
 
+from core.system import suppressed
+
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
 # ============================================================================
@@ -134,7 +136,7 @@ def list_yt_dlp_extractors(*, force_refresh: bool = False) -> list:
                     sys.stderr.write("\n".join(_kept) + "\n")
                     sys.stderr.flush()
                 except Exception:  # noqa: BLE001 - never let stderr re-emission crash the extractor walk
-                    pass
+                    suppressed.note()
 
     extractors.sort(key=lambda e: e["name"].lower())
     _EXTRACTOR_CACHE = extractors

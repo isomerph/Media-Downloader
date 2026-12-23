@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from core.base import (
     tr,
 )
+from core.system import suppressed
 from core.utils import (
     open_folder,
 )
@@ -61,7 +62,7 @@ class StorageCleanupDialog(QDialog):
         self._free_disk_bytes = free_disk_bytes
 
         self.setWindowTitle(tr("Storage cleanup", "Dialogs"))
-        self.resize(540, 460)
+        self.resize(580, 520)
 
         layout = QVBoxLayout(self)
         layout.addWidget(
@@ -81,6 +82,12 @@ class StorageCleanupDialog(QDialog):
         )
         self.free_label.setProperty("role", "header")
         layout.addWidget(self.free_label)
+
+        # --- Recoverable space summary (R14) ---
+        self.summary_label = QLabel()
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setProperty("role", "muted")
+        layout.addWidget(self.summary_label)
 
         layout.addSpacing(10)
 
@@ -121,11 +128,13 @@ class StorageCleanupDialog(QDialog):
         ):
             self.partial_age.addItem(tr(label, "Dialogs"), days)
         self.partial_age.setAccessibleName(tr("Age of partial files to remove", "Dialogs"))
+        self.partial_age.currentIndexChanged.connect(self._refresh_summary)
         self.partial_quarantine = QCheckBox(tr("Move them to a _stale folder instead of deleting", "Dialogs"))
         self.partial_quarantine.setChecked(True)
         self.partial_sidecars = QCheckBox(
             tr("Also leftover .info.json and .description files whose video is gone", "Dialogs")
         )
+        self.partial_sidecars.toggled.connect(self._refresh_summary)
         layout.addWidget(self.partial_age)
         layout.addWidget(self.partial_sidecars)
         layout.addWidget(self.partial_quarantine)
@@ -162,6 +171,9 @@ class StorageCleanupDialog(QDialog):
         layout.addLayout(btn_row)
         self.finished.connect(self.deleteLater)
 
+        # Initial summary
+        self._refresh_summary()
+
     # ------------------------------------------------------------------
     # Partial files
     # ------------------------------------------------------------------
@@ -189,6 +201,7 @@ class StorageCleanupDialog(QDialog):
                 "Dialogs",
             ).format(count=self._partial_count, size=self._format_size(total))
         )
+        self._refresh_summary()
 
     def _remove_partials(self) -> None:
         # Only orphaned partials are removed. `find_orphaned_partials`
@@ -266,6 +279,7 @@ class StorageCleanupDialog(QDialog):
             )
         self._refresh_partial_label()
         self._refresh_oldest_label()
+        self._refresh_summary()
 
     # ------------------------------------------------------------------
     # Oldest completed downloads
@@ -317,6 +331,75 @@ class StorageCleanupDialog(QDialog):
                 "Dialogs",
             ).format(count=len(rows), size=self._format_size(total), name=rows[0][1].name)
         )
+
+    def _refresh_summary(self) -> None:
+        """Update the recoverable space summary using PartialFiles.summarize() (R14)."""
+        try:
+            partial_files = self.queue_manager.partial_files
+            summary = partial_files.summarize(
+                self.folder,
+                min_age_days=self.partial_age.currentData() or 0,
+                include_sidecars=self.partial_sidecars.isChecked(),
+            )
+        except Exception:  # noqa: BLE001 - a failed estimate must not stop the dialog from opening
+            suppressed.note()
+            self.summary_label.setText(tr("Could not compute recoverable space.", "Dialogs"))
+            return
+
+        lines = []
+        # Partials
+        if summary["partial_count_after_age"] > 0:
+            lines.append(
+                tr(
+                    "Orphaned partial files: {count} ({size}) — deletable at current age filter.",
+                    "Dialogs",
+                ).format(
+                    count=summary["partial_count_after_age"],
+                    size=self._format_size(summary["partial_size_after_age"]),
+                )
+            )
+        elif summary["partial_count"] > 0:
+            lines.append(
+                tr(
+                    "Orphaned partial files: {count} ({size}) — none match the current age filter.",
+                    "Dialogs",
+                ).format(
+                    count=summary["partial_count"],
+                    size=self._format_size(summary["partial_size_bytes"]),
+                )
+            )
+        else:
+            lines.append(tr("No orphaned partial files found.", "Dialogs"))
+
+        # Sidecars
+        if summary["sidecar_count"] > 0:
+            lines.append(
+                tr(
+                    "Orphaned sidecars (.info.json, .description): {count} ({size}).",
+                    "Dialogs",
+                ).format(
+                    count=summary["sidecar_count"],
+                    size=self._format_size(summary["sidecar_size_bytes"]),
+                )
+            )
+
+        # Completed downloads
+        if summary["completed_count"] > 0:
+            lines.append(
+                tr(
+                    "Completed downloads in this folder: {count} ({size}). Oldest: {name} ({age:.0f} days old).",
+                    "Dialogs",
+                ).format(
+                    count=summary["completed_count"],
+                    size=self._format_size(summary["completed_size_bytes"]),
+                    name=summary["oldest_completed_name"] or "—",
+                    age=summary["oldest_completed_age_days"],
+                )
+            )
+        else:
+            lines.append(tr("No completed downloads with files in this folder.", "Dialogs"))
+
+        self.summary_label.setText("\n".join(lines))
 
     def _delete_oldest(self) -> None:
         if not self._oldest_entries:
@@ -373,7 +456,7 @@ class StorageCleanupDialog(QDialog):
             try:
                 self._on_changed()
             except Exception:  # noqa: BLE001 - a save failure must not crash the dialog
-                pass
+                suppressed.note()
         if errors:
             QMessageBox.warning(
                 self,
@@ -394,3 +477,4 @@ class StorageCleanupDialog(QDialog):
             )
         self._refresh_partial_label()
         self._refresh_oldest_label()
+        self._refresh_summary()

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 from pathlib import Path
 
+from core.system import suppressed
 from core.utils import _subprocess_creation_flags, find_bundled_ffprobe, find_ffmpeg
 
 # ---------------------------------------------------------------------------
@@ -663,7 +664,7 @@ def _run_ffmpeg_subprocess(
             try:
                 on_progress(pct)
             except Exception:  # noqa: BLE001 - never let a UI callback kill the worker
-                pass
+                suppressed.note()
 
     try:
         process = subprocess.Popen(

@@ -155,3 +155,42 @@ class CompletionChainTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckRemoteTests(unittest.TestCase):
+    def test_runs_lsd_on_the_remote_as_an_argument_list_with_the_timeout(self):
+        run = mock.Mock(return_value=_done())
+        ok, message = R.check_remote("gdrive:Media", "/r", run, remotes=["gdrive"], timeout=7)
+        self.assertEqual((ok, message), (True, "Reachable: gdrive"))
+        self.assertEqual(run.call_args.args[0], ["/r", "lsd", "gdrive:", "--max-depth", "0"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 7)
+        self.assertFalse(run.call_args.kwargs.get("shell", False))
+        self.assertEqual(run.call_args.kwargs["env"]["RCLONE_ASK_PASSWORD"], "false")
+
+    def test_a_remote_name_without_a_colon_is_accepted(self):
+        run = mock.Mock(return_value=_done())
+        self.assertTrue(R.check_remote("gdrive", "/r", run, remotes=["gdrive"])[0])
+
+    def test_failure_is_a_failure_even_when_the_remote_is_in_the_config(self):
+        run = mock.Mock(return_value=_done(err="couldn't login: token expired", code=1))
+        ok, message = R.check_remote("gdrive:", "/r", run, remotes=["gdrive"])
+        self.assertFalse(ok)
+        self.assertIn("token expired", message)
+
+    def test_failure_text_is_redacted(self):
+        run = mock.Mock(return_value=_done(err="Get https://user:pw@host.example/path?key=abc: refused", code=1))
+        message = R.check_remote("gdrive:", "/r", run, remotes=["gdrive"])[1]
+        self.assertNotIn("host.example", message)
+        self.assertNotIn("pw@", message)
+
+    def test_timeout_missing_binary_unknown_remote_and_start_errors(self):
+        slow = mock.Mock(side_effect=subprocess.TimeoutExpired("r", 1))
+        ok, message = R.check_remote("gdrive:", "/r", slow, remotes=["gdrive"], timeout=3)
+        self.assertFalse(ok)
+        self.assertIn("3 seconds", message)
+        with mock.patch.object(R, "find_rclone", return_value=""):
+            self.assertEqual(R.check_remote("gdrive:"), (False, "rclone is not installed."))
+        self.assertFalse(R.check_remote("other:", "/r", mock.Mock(), remotes=["gdrive"])[0])
+        self.assertFalse(R.check_remote("", "/r", mock.Mock(), remotes=["gdrive"])[0])
+        broken = mock.Mock(side_effect=OSError("no exec"))
+        self.assertIn("Could not start", R.check_remote("gdrive:", "/r", broken, remotes=["gdrive"])[1])

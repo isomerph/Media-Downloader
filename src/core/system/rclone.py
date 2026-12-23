@@ -113,6 +113,52 @@ def build_upload_command(binary: str, file_path: str, remote: str, folder: str, 
     return [binary, verb, "--retries", "3", "--low-level-retries", "10", file_path, f"{remote}:{target}"]
 
 
+CHECK_TIMEOUT = 20.0
+
+
+def check_remote(
+    destination: str,
+    binary: str | None = None,
+    run: Callable | None = None,
+    remotes: list[str] | None = None,
+    timeout: float = CHECK_TIMEOUT,
+) -> tuple[bool, str]:
+    """Really talk to the remote: ``rclone lsd <remote>: --max-depth 0``. Returns ``(ok, one short line)``; never raises.
+
+    Only the remote itself is tested, not the folder (an upload creates a missing folder). A failure is reported as
+    a failure: a remote that is merely listed in the rclone config does not count as reachable."""
+    try:
+        binary = binary if binary is not None else find_rclone()
+        if not binary:
+            return False, "rclone is not installed."
+        known = remotes if remotes is not None else list_remotes(binary, run)
+        remote, _folder = parse_destination(destination if ":" in destination else destination + ":", known)
+        done = (run or subprocess.run)(
+            [binary, "lsd", f"{remote}:", "--max-depth", "0"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            env=_quiet_env(),
+            check=False,
+            **_flags(),
+        )
+    except RcloneError as exc:
+        return False, str(exc)
+    except subprocess.TimeoutExpired:
+        return False, f"No answer from '{destination.split(':')[0]}' after {timeout:g} seconds."
+    except OSError as exc:
+        return False, f"Could not start rclone: {exc}"
+    if done.returncode != 0:
+        from core.system.diagnostics_bundle import redact_log_text
+
+        line = redact_log_text(_first_line(done.stderr)) or f"rclone stopped with code {done.returncode}."
+        return False, line
+    return True, f"Reachable: {remote}"
+
+
 def upload_file(
     file_path: str,
     destination: str,

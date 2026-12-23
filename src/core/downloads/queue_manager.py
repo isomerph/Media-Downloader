@@ -47,6 +47,7 @@ from core.downloads.retry_control import RetryControl
 from core.downloads.schedule_control import _WEEKDAY_NAMES, ScheduleControl
 from core.downloads.services import DIRECT_KIND, DirectWorker, DownloadWorker
 from core.downloads.state_store import StateStore
+from core.system import suppressed
 from core.utils import DIRECT, classify_url, direct_filename, sanitize_filename
 
 # ============================================================================
@@ -500,7 +501,7 @@ class QueueManager:
                 if value and int(value) > 0:
                     return int(value)
             except Exception:  # noqa: BLE001
-                pass
+                suppressed.note()
         return self.stall_timeout_seconds
 
     def set_request_delay_provider(self, provider) -> None:
@@ -520,7 +521,7 @@ class QueueManager:
                 if isinstance(result, tuple) and len(result) == 2:
                     return result
             except Exception:  # noqa: BLE001 - never let a settings read block a download start
-                pass
+                suppressed.note()
         return None, None
 
     def _check_for_stalls(self) -> None:
@@ -572,7 +573,7 @@ class QueueManager:
                 try:
                     event.set()
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
 
     def has_pending_retry(self, item_id: str) -> bool:
         return self._retries.has_pending_retry(item_id)
@@ -707,7 +708,7 @@ class QueueManager:
                 try:
                     event.set()
                 except Exception:  # noqa: BLE001 - never let shutdown fail on a bad event
-                    pass
+                    suppressed.note()
             # Verifying items have no cancel_event (it was popped in
             # _on_finished); they have a verification abort event
             # instead. Set it so the ffmpeg decode terminates before
@@ -717,7 +718,7 @@ class QueueManager:
                 try:
                     abort.set()
                 except Exception:  # noqa: BLE001
-                    pass
+                    suppressed.note()
         # Queued-but-not-yet-started items have never touched the disk.
         # They stay in queue_items (status "Queued") so the state save
         # below records them; clearing pending_ids just stops the

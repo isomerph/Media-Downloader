@@ -30,6 +30,7 @@ from core.base import (
     save_subscriptions,
     tr,
 )
+from core.system import suppressed
 from ui.queue_view.lists import _confirm_plain
 from ui.system.tools import run_in_background
 from ui.toolkit import kit as icons
@@ -311,7 +312,7 @@ class LinksController:
         try:
             webbrowser.open(url)
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
 
     def _on_card_fix(self, url: str, action_id: str) -> None:
         """One-click fix chosen on a link card whose check failed."""

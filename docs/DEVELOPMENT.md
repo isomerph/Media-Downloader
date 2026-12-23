@@ -1,5 +1,7 @@
 # Development
 
+See also: [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (symptoms and what to report), [DEPENDENCIES.md](DEPENDENCIES.md) (pinning, updates, approving a new library).
+
 How to set up a working copy, run the tests, what the automated checks do, and where things live. Contribution rules are in [CONTRIBUTING.md](../CONTRIBUTING.md); releases are in [releasing.md](releasing.md).
 
 ## 🛠️ Set up

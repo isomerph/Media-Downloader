@@ -109,6 +109,7 @@ from PySide6.QtWidgets import (
 
 from core.base import repair_lazy_imports
 from core.processing import media as raw_options
+from core.system import suppressed
 from ui.pages.panels import SimpleFormatPicker, make_level_switch, run_palette
 from ui.system.tools import AppearanceManager
 
@@ -233,7 +234,7 @@ def _unregister_defaults() -> int:
         try:
             step()
         except Exception:  # noqa: BLE001 - one failing step must not stop the others
-            pass
+            suppressed.note()
     return 0
 
 
@@ -346,7 +347,7 @@ def main() -> None:
         try:
             print(f"Portable mode: app data stored at {APP_DATA_DIR}")
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
     lock_path = CONFIG_PATH.with_suffix(".lock")
     instance_lock = QLockFile(str(lock_path))
     # Bump the timeout from 100ms to 1000ms: QLockFile's stale-lock

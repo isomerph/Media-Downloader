@@ -22,6 +22,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from core.system import suppressed
+
 # ============================================================================
 # constants - Constants, enums, and static configuration for Media Downloader Ultra.
 # ============================================================================
@@ -139,7 +141,7 @@ def _resolve_known() -> int:
                 setattr(module, attr, getattr(importlib.import_module(source), attr))
                 fixed += 1
         except Exception:  # noqa: BLE001
-            pass
+            suppressed.note()
     return fixed
 
 

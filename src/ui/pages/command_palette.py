@@ -24,6 +24,7 @@ from core.base import (
     tr,
 )
 from core.processing import media as raw_options
+from core.system import suppressed
 from ui.pages.simple_panel import _tr
 from ui.toolkit import kit as icons
 from ui.toolkit.kit import ExpressiveDialog, TextField, color, pal
@@ -149,7 +150,7 @@ class CommandPalette(ExpressiveDialog):
             try:
                 found += list(self._extra(self.search.text()))
             except Exception:  # noqa: BLE001 - a failing search must not break the palette
-                pass
+                suppressed.note()
         for command in found:
             item = QListWidgetItem()
             item.setData(ROLE_COMMAND, command)

@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote, urldefrag, urljoin, urlparse
 
 from core.net.logins import auth_headers_for, strip_url_credentials
+from core.system import suppressed
 from core.utils import FILE_KIND_LABELS, NetworkPolicy, link_file_kind
 
 MAX_PAGE_BYTES = 5 * 1024 * 1024
@@ -105,7 +106,7 @@ def extract_links(html: str, page_url: str) -> list[GrabbedLink]:
         parser.feed(html or "")
         parser.close()
     except Exception:  # noqa: BLE001 - broken HTML: keep whatever was read before the break
-        pass
+        suppressed.note()
     try:
         base = urljoin(page_url, parser.base) if parser.base else page_url
     except ValueError:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from core.base import tr
 from core.system import dependency_install, rclone
@@ -94,7 +94,28 @@ class CloudUploadSettings(QWidget):
             self._save()
 
     def _on_mode(self) -> None:
-        self._w.settings["cloud_upload_mode"] = self.mode_combo.currentData() or "copy"
+        new_mode = self.mode_combo.currentData() or "copy"
+        if new_mode == "move":
+            # Confirmation dialog for move mode (R13)
+            reply = QMessageBox.question(
+                self,
+                tr("Confirm Move Mode", "MainWindow"),
+                tr(
+                    "Move mode will DELETE your local file after a successful upload.\n\n"
+                    "If the upload fails, your file is NOT deleted. Only on success.\n\n"
+                    "Are you sure you want to enable Move mode?",
+                    "MainWindow",
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                # Revert to copy mode
+                self.mode_combo.blockSignals(True)
+                self.mode_combo.setCurrentIndex(self.mode_combo.findData("copy"))
+                self.mode_combo.blockSignals(False)
+                return
+        self._w.settings["cloud_upload_mode"] = new_mode
         self._save()
 
     def set_from_settings(self, settings: dict) -> None:
@@ -111,22 +132,21 @@ class CloudUploadSettings(QWidget):
 
     def test(self) -> None:
         destination = self.dest_combo.currentText().strip()
-        self.status.setText(tr("Checking...", "MainWindow"))
+        self.test_btn.setEnabled(False)
+        self.status.setText(tr("Testing connection...", "MainWindow"))
 
-        def check() -> str:
-            remotes = rclone.list_remotes()
-            remote, folder = rclone.parse_destination(destination, remotes)
-            return f"{remote}:{folder}"
+        def finish(text: str) -> None:
+            try:  # the settings page may be closed while rclone is still answering
+                self.status.setText(text)
+                self.test_btn.setEnabled(True)
+            except RuntimeError:
+                pass  # the widgets are already deleted; nothing to update
 
-        def done(target: str) -> None:
-            self.status.setText(
-                tr("rclone is set up and '{target}' is a known destination.", "MainWindow").format(target=target)
-            )
+        def done(result: tuple[bool, str]) -> None:
+            ok, message = result
+            finish(tr("Connection OK: {message}", "MainWindow").format(message=message) if ok else message)
 
-        def failed(message: str) -> None:
-            self.status.setText(message)
-
-        run_in_background(check, on_done=done, on_error=failed)
+        run_in_background(lambda: rclone.check_remote(destination), on_done=done, on_error=finish)
 
     def _install(self) -> None:
         from ui.dialogs.dependency_wizard import DependencyWizard

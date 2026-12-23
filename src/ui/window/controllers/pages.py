@@ -35,6 +35,7 @@ from core.base import (
 )
 from core.history.history_entry import HistoryEntry
 from core.processing import media as raw_options
+from core.system import suppressed
 from ui.dialogs.dialogs import (
     show_about_dialog,
 )
@@ -420,7 +421,7 @@ class PagesController:
         try:
             WindowBackend(self._w).add_urls([str(u) for u in urls], folder or None)
         except Exception:  # noqa: BLE001 - a feed must never break the window; the items stay unseen only if added
-            pass
+            suppressed.note()
 
     def _show_torrent_in_history(self, name: str) -> None:
         self._w._show_page("history")

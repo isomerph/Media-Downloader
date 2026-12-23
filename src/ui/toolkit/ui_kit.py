@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
 import ui.toolkit.icons as icons
 from core.base import THEMES, tr
+from core.system import suppressed
 from ui.toolkit.kit_input import (  # noqa: F401  (re-exported: other modules use these through kit)
     FlowLayout,
     NavItemDelegate,
@@ -429,7 +430,7 @@ class _AccessibilityNamer(QObject):
             try:
                 audit_accessibility(obj)
             except Exception:  # noqa: BLE001 - naming controls must never stop a window from opening
-                pass
+                suppressed.note()
         return False
 
 

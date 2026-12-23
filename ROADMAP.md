@@ -231,7 +231,7 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 ### R-P1. Engine and queue
 - R05. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
 - R06. Done (tested, unreleased; `tests/test_restore_order.py::RestoreReportTests`; the dialog text is not checked by eye). **Queue restore report.** After a start, say what was restored, what was dropped and why (missing folder, bad state file, changed file), with a button to retry or discard each. Tests for each reason.
-- R07. **Silent-exception audit.** Find `except ...: pass` paths in `src/` and log each at debug level with context, and count suppressed failures in Diagnostics so repeated hidden errors become visible. A test fails on a new bare silent handler.
+- R07. Done (tested, unreleased; `tests/test_suppressed.py`, `tests/test_no_silent_handlers.py`). Every broad `except ...: pass` now calls `suppressed.note()`; the counts are in the support bundle (`suppressed_errors.txt`). **Silent-exception audit.** Find `except ...: pass` paths in `src/` and log each at debug level with context, and count suppressed failures in Diagnostics so repeated hidden errors become visible. A test fails on a new bare silent handler.
 - R08. **Prerequisites on Windows:** report clearly when symlinks need a privilege that is missing and fall back to a junction or a copy; list Node.js (needed by some yt-dlp extractors) in the first-run wizard and in `docs/INSTALL.md` and `docs/DEVELOPMENT.md`.
 
 ### R-P2. Security and data handling
@@ -241,12 +241,12 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 
 ### R-P2. Features and workflow
 - R12. **Browser extension (extends Q10):** queue links while the app is closed and retry when it returns, instead of failing; show the retry state in the popup.
-- R13. **Cloud upload follow-ups** (rclone upload exists): upload progress and state in the queue, a health check button for the chosen remote, per-site destination folders, a confirmation for "move" (it deletes the local file after upload).
-- R14. **Cleanup extras:** a preview that shows recoverable space, send to Recycle Bin or quarantine instead of delete, an optional scheduled run (off by default).
+- R13. Partly done: Test button really contacts the remote and the move mode asks first (`tests/test_cloud_upload.py`, `tests/test_cloud_settings_ui.py`); queue progress and per-site folders are open. **Cloud upload follow-ups** (rclone upload exists): upload progress and state in the queue, a health check button for the chosen remote, per-site destination folders, a confirmation for "move" (it deletes the local file after upload).
+- R14. Partly done: the cleanup dialog shows recoverable space (`tests/test_partial_cleanup_rules.py::SummaryTests`); recycle/quarantine choice and the schedule are open. **Cleanup extras:** a preview that shows recoverable space, send to Recycle Bin or quarantine instead of delete, an optional scheduled run (off by default).
 - R15. **Settings scope labels:** every setting says whether it is global, a queue default or per download (feeds UI-6).
 - R16. **Screenshot checks by region** (see P1 #13): crops of key controls instead of a mean over sampled pixels.
 - R17. **API usability:** token creation and rotation UX with a scoped description, an operation ID and status lookup for slow requests (with the per-route timeout decision), `docs/API.md` with an OpenAPI file, request examples, and proxy and TLS samples.
-- R18. **Docs:** a troubleshooting guide (symptom, cause, fix, what to put in a bug report) and a dependency policy (what is pinned, how updates are reviewed, how a new library is approved).
+- R18. Done: `docs/TROUBLESHOOTING.md`, `docs/DEPENDENCIES.md`. **Docs:** a troubleshooting guide (symptom, cause, fix, what to put in a bug report) and a dependency policy (what is pinned, how updates are reviewed, how a new library is approved).
 - R19. **Test hygiene:** warning budgets (new warnings fail the run, as `-W error` already does locally), and checks for Qt object lifetime problems (widgets used after deletion) in the UI matrix.
 
 ### Already covered elsewhere (kept as references, not new work)

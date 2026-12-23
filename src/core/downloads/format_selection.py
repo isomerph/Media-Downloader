@@ -18,6 +18,7 @@ from core.base import (
 )
 from core.formatting import format_size
 from core.net.ydl_guard import guard_ydl
+from core.system import suppressed
 
 
 def source_audio_family(fmt: dict | None) -> str | None:
@@ -248,7 +249,7 @@ def check_link_status(url, cookie_opts=None):
 
                 info_cache.put(url, flat_info, base_opts)
             except Exception:  # noqa: BLE001 - the cache only saves time
-                pass
+                suppressed.note()
 
         website = display_info.get("extractor_key") or display_info.get("extractor")
         if not website:

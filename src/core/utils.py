@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 import yt_dlp
 
+from core.system import suppressed
+
 # ============================================================================
 # utils - Pure utility functions - formatting, validation, yt-dlp helpers.
 # ============================================================================
@@ -457,7 +459,7 @@ def reveal_file(path: str) -> None:
         else:
             subprocess.run(["xdg-open", folder], check=False, timeout=15)
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
 
 
 def _open_with_default_handler(path: str) -> None:
@@ -472,7 +474,7 @@ def _open_with_default_handler(path: str) -> None:
         else:
             subprocess.run(["xdg-open", path], check=False, timeout=15)
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
 
 
 def open_file(path: str) -> None:
@@ -524,7 +526,7 @@ def open_folder(path: str) -> None:
         else:
             subprocess.run(["xdg-open", path], check=False, timeout=15)
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
 
 
 _BATCH_DANGEROUS = '&|<>^%!"\r\n'

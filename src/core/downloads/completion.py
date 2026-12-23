@@ -17,6 +17,7 @@ from core.base import (
     tr,
 )
 from core.downloads.services import heavy_pool, run_in_background
+from core.system import suppressed
 from core.utils import categorize_error
 
 # One full-decode check at a time: several at once saturate every core for as long as the longest one takes.
@@ -376,7 +377,7 @@ class CompletionPipeline:
             try:
                 return self._m.scan_rules_provider()
             except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
+                suppressed.note()
         return self._m.scan_rules
 
     def _start_virus_scan(self, item_id: str, item: dict, error_message: str, canceled: bool, duration: float) -> bool:
@@ -462,7 +463,7 @@ class CompletionPipeline:
             try:
                 return self._m.verification_rules_provider()
             except Exception:  # noqa: BLE001 - never let a settings read block a download finishing
-                pass
+                suppressed.note()
         return self._m.verification_rules
 
     def _on_verification_error(self, item_id: str, duration: float, message: str) -> None:

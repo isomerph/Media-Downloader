@@ -25,6 +25,7 @@ import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from core.base import APP_DATA_DIR
+from core.system import suppressed
 
 LOGINS_PATH = APP_DATA_DIR / "site_logins.json"
 _lock = threading.RLock()
@@ -99,7 +100,7 @@ def reveal_password(stored: str) -> str:
         if kind == "b64":
             return blob.decode("utf-8")
     except Exception:  # noqa: BLE001
-        pass
+        suppressed.note()
     return ""
 
 
