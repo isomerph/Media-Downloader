@@ -18,13 +18,13 @@ from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from core.downloads.engine_metrics import engine_metrics
 from core.processing.post_rules import unique_path  # noqa: F401  (the one implementation; re-exported for callers)
 from core.utils import (
     HOST_LIMITER,
     HostLimiter,
     NetworkPolicy,
 )
-from core.downloads.engine_metrics import engine_metrics
 
 # ============================================================================
 # direct_download - Direct-file download engine (Qt-free, standard library only).

@@ -20,4 +20,4 @@
 
 ## Programs that are not Python packages
 - FFmpeg and FFprobe are not bundled; the user installs them ([INSTALL.md](INSTALL.md)). rclone (optional cloud upload) is an external program the user installs; the app never sees its credentials.
-- For a release that bundles programs, `tools/binary_inventory.py` records each file's version, SHA-256 and size, and `check` fails when a bundled file differs or lacks its source or licence entry (`packaging/binaries.sources.json`). No such files are bundled in the repository today (roadmap item R11).
+- For a release that bundles programs, `tools/binary_inventory.py` records each file's version, SHA-256 and size, and `check` fails when a bundled file differs or lacks its source or licence entry (`packaging/binaries.sources.json`, not created yet). No such files are bundled in the repository today (roadmap item R11).

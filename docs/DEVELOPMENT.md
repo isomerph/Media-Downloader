@@ -44,7 +44,7 @@ install, because a skipped test proves nothing.
 `python benchmarks/benchmark_downloads.py` compares one connection (what a browser uses) with several. By default it
 uses a local server that gives every connection the same fixed speed, the way many file hosts do. With
 `--url https://...` it times your own file on a real server; some servers already give one connection your full speed,
-and then extra connections gain nothing. The result is written to `benchmarks/last_run.md`.
+and then extra connections gain nothing. The result is written to `benchmarks/last_run.md` (not created yet; the file appears when you run it).
 
 ### Benchmark matrix
 

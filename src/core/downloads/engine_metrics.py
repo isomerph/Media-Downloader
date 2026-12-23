@@ -26,6 +26,8 @@ EVENTS: Final[tuple[str, ...]] = (
 # Maximum distinct hosts to track individually; overflow goes to "(other)"
 _MAX_HOSTS: Final[int] = 100
 
+_IPV6_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdef:.")
+
 # Characters that are not allowed in hostnames for metrics tracking
 _INVALID_HOST_CHARS: Final[set[str]] = {"/", "?", "@", ":"}
 
@@ -56,7 +58,11 @@ class EngineMetrics:
 
     def _validate_host(self, host: str) -> str:
         """Validate and normalize a hostname."""
-        if not host or any(c in host for c in _INVALID_HOST_CHARS):
+        if not host:
+            return "(invalid)"
+        if host.count(":") >= 2 and all(c in _IPV6_CHARS for c in host.lower()):
+            return host.lower()  # an IPv6 address literal such as ::1 (no port: callers pass urlsplit().hostname)
+        if any(c in host for c in _INVALID_HOST_CHARS):
             return "(invalid)"
         return host.lower()
 

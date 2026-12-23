@@ -178,7 +178,7 @@ Rules for this programme:
 - A higher connection cap is opt-in and learned per host; it is never the default.
 
 ### Q0. Housekeeping
-- Q01. Done (2026-12-23). `ROADMAP.md` is the only planning file; `Changelog.md` is history only. Keep both consistent with code and tests and add an evidence note to each P0 and P1 item. Each platform has one "last verified" date in the table at the end.
+- Q01. Done (2026-12-23). `ROADMAP.md` is the only planning file; `Changelog.md` is history only. Keep both consistent with code and tests and add an evidence note to each P0 and P1 item. Each platform has one "last verified" date in the table at the end. Links and named file paths in the docs are checked by `tests/test_docs_links.py`.
 
 ### Q1. Correctness first (P0)
 - Q02. Done (implemented and tested, unreleased). Durable resume for direct downloads: flush and `fsync` the partial file before a state snapshot; write state to a temporary file, sync, then replace atomically (sync the folder where the OS allows); send `If-Range` with a strong ETag, else Last-Modified; accept a resumed response only if it is a 206 whose Content-Range matches the request; on a 200, a size or validator change or a bad range, restart cleanly instead of mixing bytes; with no validators, compare the last 64 KiB before trusting old bytes. Not covered: a real power-loss test; `fsync` behaviour on the owner's Windows disk is unverified.
@@ -224,12 +224,12 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 
 ### R-P0. Do first
 - R01. Done (tested, unreleased; `tests/test_serve_token.py`). **Docker token safety.** The sample compose file ships a placeholder token (`change-me-to-a-long-random-value`, 32 characters, so it passes the 16-character minimum). Refuse to start with a known placeholder value, warn on weak tokens (too short, one repeated character, common words), and warn when the server binds `0.0.0.0` without TLS. Tests for each case; document in `docs/INSTALL.md` (Docker section) and `docs/API.md`.
-- R02. Done (implemented, unreleased; first CI run pending). **mypy at a hard zero.** `src/core` has 0 errors; replace the count ratchet (`.github/scripts/check_mypy_count.py`) with a plain failing check and keep it at zero.
+- R02. Done (implemented, unreleased; first CI run pending). **mypy at a hard zero.** `src/core` has 0 errors; the count ratchet script is gone; CI runs plain `mypy` and any error fails.
 - R03. Done (implemented, unreleased; first CI run pending). **`ruff format --check` in CI** (the tree is already format-clean), next to `ruff check`.
 - R04. Done for Linux (implemented, unreleased; first CI run pending); macOS stays informational. **Blocking Linux and Windows tests on `unstable`.** Remove `continue-on-error` from the Linux and Windows test jobs once they have been green for a run or two; macOS stays informational until a real macOS check exists. Trigger policy stays as decided: tests run only on pushes to `unstable`.
 
 ### R-P1. Engine and queue
-- R05. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
+- R05. First slice done (tested, unreleased; `tests/test_engine_metrics.py`): per-host counters (downloads, bytes, retries, 429/503, cap changes, restarts, tail splits, failures, peak connections) in `engine_metrics.txt` of the support bundle; the Diagnostics page view and per-download numbers are open. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
 - R06. Done (tested, unreleased; `tests/test_restore_order.py::RestoreReportTests`; the dialog text is not checked by eye). **Queue restore report.** After a start, say what was restored, what was dropped and why (missing folder, bad state file, changed file), with a button to retry or discard each. Tests for each reason.
 - R07. Done (tested, unreleased; `tests/test_suppressed.py`, `tests/test_no_silent_handlers.py`). Every broad `except ...: pass` now calls `suppressed.note()`; the counts are in the support bundle (`suppressed_errors.txt`). **Silent-exception audit.** Find `except ...: pass` paths in `src/` and log each at debug level with context, and count suppressed failures in Diagnostics so repeated hidden errors become visible. A test fails on a new bare silent handler.
 - R08. **Prerequisites on Windows:** report clearly when symlinks need a privilege that is missing and fall back to a junction or a copy; list Node.js (needed by some yt-dlp extractors) in the first-run wizard and in `docs/INSTALL.md` and `docs/DEVELOPMENT.md`.
@@ -237,7 +237,7 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 ### R-P2. Security and data handling
 - R09. **RAR passwords.** `unrar` takes `-p<password>` on the command line (`src/core/processing/archives.py`), which other local users can see in the process list. Look for a stdin route with a real `unrar` (none installed in the sandbox); if none exists, document the limit and offer 7-Zip where it supports a safer route.
 - R10. **OS keychain for saved logins** (Windows Credential Manager, macOS Keychain, Secret Service on Linux), with migration from the current store, an export rule, and a defined failure behaviour when no keychain exists. Research note and owner approval before any library is added.
-- R11. **Binary inventory for real:** fill `packaging/binaries.sources.json`, put real binaries in `bin/` for a build and run `tools/binary_inventory.py check` in the release workflow (owner-dependent: binaries and sources).
+- R11. **Binary inventory for real:** fill `packaging/binaries.sources.json` (not created yet), put real binaries in `bin/` for a build and run `tools/binary_inventory.py check` in the release workflow (owner-dependent: binaries and sources).
 
 ### R-P2. Features and workflow
 - R12. **Browser extension (extends Q10):** queue links while the app is closed and retry when it returns, instead of failing; show the retry state in the popup.
@@ -245,7 +245,7 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 - R14. Partly done: the cleanup dialog shows recoverable space (`tests/test_partial_cleanup_rules.py::SummaryTests`); recycle/quarantine choice and the schedule are open. **Cleanup extras:** a preview that shows recoverable space, send to Recycle Bin or quarantine instead of delete, an optional scheduled run (off by default).
 - R15. **Settings scope labels:** every setting says whether it is global, a queue default or per download (feeds UI-6).
 - R16. **Screenshot checks by region** (see P1 #13): crops of key controls instead of a mean over sampled pixels.
-- R17. **API usability:** token creation and rotation UX with a scoped description, an operation ID and status lookup for slow requests (with the per-route timeout decision), `docs/API.md` with an OpenAPI file, request examples, and proxy and TLS samples.
+- R17. Part done: the route table in `docs/API.md` is checked against the service by `tests/test_api_docs.py`; token UX, operation IDs, OpenAPI file, examples and proxy/TLS samples are open. **API usability:** token creation and rotation UX with a scoped description, an operation ID and status lookup for slow requests (with the per-route timeout decision), `docs/API.md` with an OpenAPI file, request examples, and proxy and TLS samples.
 - R18. Done: `docs/TROUBLESHOOTING.md`, `docs/DEPENDENCIES.md`. **Docs:** a troubleshooting guide (symptom, cause, fix, what to put in a bug report) and a dependency policy (what is pinned, how updates are reviewed, how a new library is approved).
 - R19. **Test hygiene:** warning budgets (new warnings fail the run, as `-W error` already does locally), and checks for Qt object lifetime problems (widgets used after deletion) in the UI matrix.
 
@@ -332,7 +332,7 @@ Needs the owner:
 - Merge the open pull request from `unstable`; set the `main` branch rule (require a pull request, no bypass).
 - Click "update to latest" once from an older build to test the install step after the signature prompt.
 - Real Windows test of rclone upload; macOS and Linux desktop checks; a real-swarm torrent benchmark.
-- Firefox and Chrome store listings; real binaries plus `packaging/binaries.sources.json`; the extension quality-picker API field.
+- Firefox and Chrome store listings; real binaries plus `packaging/binaries.sources.json` (not created yet); the extension quality-picker API field.
 - Decisions: connect-time address check for yt-dlp's own connections (patch or local proxy); per-route API timeouts;
   SFTP, translation and plugins (research notes above); item 24 dialogs; right-to-left review; default connection cap
   (stays opt-in unless a benchmark on real hosts says otherwise); OS keychain library (R10).

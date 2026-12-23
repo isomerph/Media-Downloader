@@ -5,9 +5,11 @@ import sys
 import threading
 import time
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 
-from core.downloads.engine_metrics import engine_metrics, EngineMetrics, EVENTS
+from core.downloads.engine_metrics import EVENTS, EngineMetrics, engine_metrics
 
 
 class TestEngineMetrics:
@@ -126,22 +128,17 @@ class TestEngineMetrics:
 
     def test_invalid_event_raises(self):
         """Recording invalid event raises ValueError."""
-        try:
+        with pytest.raises(ValueError, match="Invalid event"):
             engine_metrics.record("example.com", "not_an_event")
-            assert False, "Should have raised ValueError"
-        except ValueError as e:
-            assert "Invalid event" in str(e)
 
     def test_concurrent_access(self):
         """Thread-safe concurrent recording."""
+
         def worker(host: str, event: str, count: int):
             for _ in range(count):
                 engine_metrics.record(host, event)
 
-        threads = [
-            threading.Thread(target=worker, args=(f"host{i}.com", "downloads", 100))
-            for i in range(10)
-        ]
+        threads = [threading.Thread(target=worker, args=(f"host{i}.com", "downloads", 100)) for i in range(10)]
         for t in threads:
             t.start()
         for t in threads:
@@ -153,15 +150,13 @@ class TestEngineMetrics:
 
     def test_concurrent_peak_connections(self):
         """Thread-safe peak connection tracking."""
+
         def worker(host: str):
             for i in range(1, 21):
                 engine_metrics.note_connections(host, i)
                 time.sleep(0.001)
 
-        threads = [
-            threading.Thread(target=worker, args=(f"host{i}.com",))
-            for i in range(5)
-        ]
+        threads = [threading.Thread(target=worker, args=(f"host{i}.com",)) for i in range(5)]
         for t in threads:
             t.start()
         for t in threads:
@@ -174,9 +169,15 @@ class TestEngineMetrics:
     def test_all_events_constant(self):
         """EVENTS tuple contains all expected events."""
         expected = {
-            "downloads", "bytes", "retries", "rate_limited",
-            "cap_lowered", "cap_regrown", "restarts_changed",
-            "tail_splits", "failures"
+            "downloads",
+            "bytes",
+            "retries",
+            "rate_limited",
+            "cap_lowered",
+            "cap_regrown",
+            "restarts_changed",
+            "tail_splits",
+            "failures",
         }
         assert set(EVENTS) == expected
 
@@ -289,3 +290,16 @@ class TestEngineMetricsIntegration:
         snap = engine_metrics.snapshot()
         assert snap[host]["downloads"] == 2
         assert snap[host]["bytes"] == 3000
+
+
+def test_ipv6_literals_are_kept_but_ports_and_credentials_are_not():
+    m = EngineMetrics()
+    m.record("::1", "downloads")
+    m.record("fe80::1ff:fe23:4567:890a", "downloads")
+    m.record("host:8080", "downloads")
+    m.record("user:pw@host", "downloads")
+    snap = m.snapshot()
+    assert "::1" in snap
+    assert "fe80::1ff:fe23:4567:890a" in snap
+    assert snap["(invalid)"]["downloads"] == 2
+    assert "pw" not in m.summary_text()

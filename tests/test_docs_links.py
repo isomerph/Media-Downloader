@@ -1,344 +1,203 @@
-# Test for documentation link integrity
+"""Links in the Markdown docs must not break silently (Q01/R18).
 
-"""
-Tests that all Markdown links in documentation files are valid.
-Checks:
-- Inline links, reference-style links, images
-- Internal relative links (resolves to files in repo)
-- External HTTP/HTTPS/FTP/magnet links (basic connectivity check)
-- Fragment identifiers (#section)
-- Skips links inside code fences
+Checks relative links, ``#fragment`` anchors (GitHub's rule) and file paths named in backticks. Web links are not
+fetched: a test must not need the network."""
 
-Fails if any broken links are found.
-"""
-
-import os
 import re
-import sys
+import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import urlparse
-import urllib.request
-import urllib.error
 
-# Project root (tests are run from repo root)
-PROJECT_ROOT = Path(__file__).parent.parent
+import _testkit  # noqa: F401
 
-# Documentation files to check
-doc_files = [
-    PROJECT_ROOT / "README.md",
-    PROJECT_ROOT / "ROADMAP.md",
-    PROJECT_ROOT / "Changelog.md",
-    PROJECT_ROOT / "CONTRIBUTING.md",
-]
-# Add all .md files in docs/
-doc_files.extend((PROJECT_ROOT / "docs").glob("*.md"))
+ROOT = Path(__file__).resolve().parent.parent
+FENCE = re.compile(r"^\s*(```|~~~)")
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+LINK = re.compile(r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+REF_USE = re.compile(r"!?\[[^\]]*\]\[([^\]]*)\]")
+REF_DEF = re.compile(r"^\s*\[([^\]]+)\]:\s*<?(\S+?)>?(?:\s+.*)?$")
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+PATH_IN_CODE = re.compile(r"`((?:docs|src|tests|tools|benchmarks|\.github|packaging)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`")
+WEB = ("http://", "https://", "mailto:", "computer://", "tel:")
 
-def is_url(url):
-    """Return True if url looks like a network URL."""
-    return url.startswith(("http://", "https://", "ftp://", "magnet://"))
 
-def is_internal_link(url):
-    """Return True if url is a candidate for internal link checking.
-    Returns False for URLs with schemes, absolute paths, or paths that escape the repo.
-    """
-    # Skip URLs with explicit schemes (http, https, ftp, magnet)
-    if is_url(url):
-        return False
-    # Skip mailto, tel, javascript, data URLs
-    if url.startswith(('mailto:', 'tel:', 'javascript:', 'data:')):
-        return False
-    # Skip absolute paths (starts with /) and paths that go above repo (../, ./)
-    if url.startswith('/') or url.startswith('../') or url.startswith('./'):
-        return False
-    # Otherwise treat as internal (fragment, relative docs path, etc.)
-    return True
-    """Return True if url is relative or fragment-only."""
-    return not is_url(url) and not url.startswith("mailto:") and not url.startswith("tel:")
+def github_slug(text: str) -> str:
+    """GitHub's heading anchor: lower-case, drop everything except letters, digits, spaces, hyphens and underscores,
+    then spaces become hyphens (an emoji disappears but the space after it stays, giving a leading hyphen)."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)  # [text](url) -> text
+    text = text.replace("`", "").lower()
+    text = "".join(c for c in text if c.isalnum() or c in " -_")
+    return text.replace(" ", "-")
 
-def resolve_internal_link(base_path, url):
-    """Resolve a relative link to an absolute path.
-    Returns (Path|None, fragment|None). Returns None for non-existent files.
-    """
-    if url.startswith("#"):
-        # Fragment only - no file part
-        return base_path, url[1:]
-    # Relative path
-    rel_path = Path(url)
-    if rel_path.is_absolute():
-        return None, None  # unexpected absolute path in docs
-    # Resolve against base directory
-    target = (base_path.parent / rel_path).resolve()
-    # Normalize .. segments that go above repo root
-    if not str(target).startswith(str(PROJECT_ROOT)):
-        # Link tries to escape repo - treat as broken
-        return None, None
-    return target, None
 
-def check_fragment(target_path, fragment):
-    """Check if a fragment identifier exists in the target file.
-    Returns True if fragment is found as a heading.
-    """
-    if not fragment:
-        return True
-    if not target_path.is_file():
-        return False
-    try:
-        content = target_path.read_text(encoding="utf-8")
-    except Exception:
-        return False
-    # Find headers (Markdown ATX or setext)
-    header_pattern = re.compile(r"^\s*(#{1,6})\s*(.+?)(?:\s*#*\s*$)", re.MULTILINE)
-    for match in header_pattern.finditer(content):
-        header_text = match.group(2).strip()
-        # Remove links from header text for comparison
-        header_text_clean = re.sub(r"\[.*?\]", "", header_text)
-        header_text_clean = re.sub(r"\]\([^)]*\)", "", header_text_clean)
-        # Normalize whitespace
-        header_text_clean = " ".join(header_text_clean.split())
-        frag_norm = " ".join(fragment.split())
-        if header_text_clean == frag_norm:
-            return True
-    return False
+def anchors(markdown: str) -> set[str]:
+    seen: dict[str, int] = {}
+    out: set[str] = set()
+    in_fence = False
+    for line in markdown.splitlines():
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = HEADING.match(line)
+        if not m:
+            continue
+        slug = github_slug(m.group(2))
+        n = seen.get(slug, 0)
+        seen[slug] = n + 1
+        out.add(slug if n == 0 else f"{slug}-{n}")
+    return out
 
-def check_external_url(url):
-    """Basic connectivity check for external URLs.
-    Returns True if URL is well-formed and optionally reachable.
-    """
-    try:
-        parsed = urlparse(url)
-        if not parsed.scheme or not parsed.netloc:
-            return False
-        # Skip localhost/private IP ranges for network check
-        if parsed.hostname:
-            hostname = parsed.hostname
-            if hostname.startswith("127.") or hostname.startswith("::1"):
-                return True  # local, assume reachable
-            if hostname.startswith("10.") or hostname.startswith("172.") or hostname.startswith("192.168."):
-                return True  # private network, assume reachable
-        # Perform HEAD request with timeout
-        req = urllib.request.Request(url, method="HEAD")
-        # Some servers reject HEAD - try GET as fallback
-        try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                return resp.status < 400
-        except urllib.error.HTTPError as e:
-            return e.code < 400
-        except Exception:
-            # Network error or timeout - still consider URL format valid
-            return True
-    except Exception:
-        return False
 
-def extract_links_from_file(file_path):
-    """Extract all markdown links from a file, skipping HTML tags and code fences.
-    Returns list of tuples: (link_type, url, text, line_number)
-    """
-    links = []
-    try:
-        content = file_path.read_text(encoding="utf-8")
-    except Exception:
-        return links
-    lines = content.splitlines()
-    in_code_fence = False
-    reference_defs = {}
-    for i, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        # Skip empty lines
-        if not stripped:
+def prose_lines(markdown: str):
+    """(line number, text with inline code blanked) for lines outside code fences."""
+    in_fence = False
+    for number, line in enumerate(markdown.splitlines(), 1):
+        if FENCE.match(line):
+            in_fence = not in_fence
             continue
-        # Detect HTML tags - skip entire line if it looks like a tag
-        if (stripped.startswith('<') and stripped.endswith('>')) or stripped.startswith('</') or stripped.startswith('<!--'):
-            continue
-        # Handle code fences
-        if stripped.startswith('```') and not in_code_fence:
-            in_code_fence = True
-            continue
-        if stripped == '```' and in_code_fence:
-            in_code_fence = False
-            continue
-        if in_code_fence:
-            continue
-        # Extract reference definitions [ref]: url
-        ref_match = re.match(r"^\s*\[([^\]]+)\]\s*:\s*([^\s#][^\s]*)", stripped)
-        if ref_match:
-            ref_name = ref_match.group(1).strip()
-            ref_url = ref_match.group(2).strip()
-            reference_defs[ref_name] = ref_url
-            continue
-        # Find inline links and images
-        # Images: ![alt](url)
-        img_match = re.search(r"!\[([^\]]*)\]\(([^)]*)\)", stripped)
-        if img_match:
-            alt = img_match.group(1).strip()
-            url = img_match.group(2).strip()
-            links.append(("image", url, alt, i))
-            continue
-        # Inline links: [text](url)
-        link_match = re.search(r"\[([^\]]*)\]\(([^)]*)\)", stripped)
-        if link_match:
-            text = link_match.group(1).strip()
-            url = link_match.group(2).strip()
-            links.append(("link", url, text, i))
-            continue
-        # Reference-style links: [text][ref]
-        ref_link_match = re.search(r"\[([^\]]*)\]\[(\w[\w\-]*?)\]", stripped)
-        if ref_link_match:
-            text = ref_link_match.group(1).strip()
-            ref = ref_link_match.group(2).strip()
-            url = reference_defs.get(ref, "")
-            if url:
-                links.append(("ref_link", url, text, i))
-            continue
-        # Auto-links: <url> - skip HTML-style auto links
-        if stripped.startswith('<') and stripped.endswith('>'):
-            continue
-    return links
-    """Extract all markdown links from a file, skipping code fences.
-    Returns list of tuples: (link_type, url, text, line_number)
-    """
-    links = []
-    try:
-        content = file_path.read_text(encoding="utf-8")
-    except Exception:
-        return links
-    lines = content.splitlines()
-    in_code_fence = False
-    reference_defs = {}
-    for i, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        # Handle code fences
-        if stripped.startswith("```") and not in_code_fence:
-            in_code_fence = True
-            continue
-        if stripped == "```" and in_code_fence:
-            in_code_fence = False
-            continue
-        if in_code_fence:
-            continue
-        # Extract reference definitions [ref]: url
-        ref_match = re.match(r"^\s*\[([^\]]+)\]\s*:\s*([^\s#][^\s]*)", stripped)
-        if ref_match:
-            ref_name = ref_match.group(1).strip()
-            ref_url = ref_match.group(2).strip()
-            reference_defs[ref_name] = ref_url
-            continue
-        # Find inline links and images
-        # Images: ![alt](url)
-        img_match = re.search(r"!\[([^\]]*)\]\(([^)]*)\)", stripped)
-        if img_match:
-            alt = img_match.group(1).strip()
-            url = img_match.group(2).strip()
-            links.append(("image", url, alt, i))
-            continue
-        # Inline links: [text](url)
-        link_match = re.search(r"\[([^\]]*)\]\(([^)]*)\)", stripped)
-        if link_match:
-            text = link_match.group(1).strip()
-            url = link_match.group(2).strip()
-            links.append(("link", url, text, i))
-            continue
-        # Reference-style links: [text][ref]
-        ref_link_match = re.search(r"\[([^\]]*)\]\[(\w[\w\-]*?)\]", stripped)
-        if ref_link_match:
-            text = ref_link_match.group(1).strip()
-            ref = ref_link_match.group(2).strip()
-            url = reference_defs.get(ref, "")
-            if url:
-                links.append(("ref_link", url, text, i))
-            continue
-        # Auto-links: <url> - skip as they're hard to distinguish from HTML
-        # We already skip lines that look like HTML tags above
-    return links
+        if not in_fence:
+            yield number, INLINE_CODE.sub("``", line)
 
-class TestDocumentationLinks(unittest.TestCase):
-    def test_all_documentation_links_are_valid(self):
-        """Main test that validates all links in documentation files."""
-        broken_links = []
-        for doc_file in doc_files:
-            if not doc_file.is_file():
+
+def doc_files(root: Path) -> list[Path]:
+    files = [root / name for name in ("README.md", "ROADMAP.md", "Changelog.md", "CONTRIBUTING.md")]
+    files += sorted((root / "docs").glob("*.md"))
+    return [f for f in files if f.is_file()]
+
+
+def find_broken_links(root: Path) -> list[str]:
+    problems: list[str] = []
+    cache: dict[Path, set[str]] = {}
+
+    def anchors_of(path: Path) -> set[str]:
+        if path not in cache:
+            cache[path] = anchors(path.read_text("utf-8")) if path.suffix == ".md" else set()
+        return cache[path]
+
+    for doc in doc_files(root):
+        text = doc.read_text("utf-8")
+        defs = {m.group(1).lower(): m.group(2) for line in text.splitlines() if (m := REF_DEF.match(line))}
+        for number, line in prose_lines(text):
+            targets = [m.group(1) for m in LINK.finditer(line)]
+            for m in REF_USE.finditer(line):
+                key = (m.group(1) or "").lower()
+                if key in defs:
+                    targets.append(defs[key])
+            for target in targets:
+                if target.startswith(WEB) or target.startswith("../../"):
+                    continue  # web links; "../../issues" style links are GitHub site paths, not files
+                where = f"{doc.relative_to(root)}:{number}"
+                path_part, _, fragment = target.partition("#")
+                resolved = doc if not path_part else (doc.parent / path_part).resolve()
+                if not resolved.exists():
+                    problems.append(f"{where}: no such file: {target}")
+                elif fragment and resolved.is_file() and resolved.suffix == ".md":
+                    if fragment.lower() not in anchors_of(resolved):
+                        problems.append(f"{where}: no heading for #{fragment} in {resolved.name}")
+    return problems
+
+
+def find_missing_named_paths(root: Path) -> list[str]:
+    """Backticked repo paths that do not exist. ``Changelog.md`` is history (it names files that were renamed or
+    removed since) and a line that says "not created yet" is allowed to name a planned file."""
+    problems = []
+    for doc in doc_files(root):
+        if doc.name == "Changelog.md":
+            continue
+        for number, line in enumerate(doc.read_text("utf-8").splitlines(), 1):
+            if "not created yet" in line:
                 continue
-            links = extract_links_from_file(doc_file)
-            base_path = doc_file
-            for link_type, url, text, line in links:
-                if not url:
-                    continue  # empty URL
-                # Normalize URL whitespace
-                url = url.strip()
-                if is_internal_link(url):
-                    target_path, fragment = resolve_internal_link(base_path, url)
-                    if target_path is None:
-                        broken_links.append({
-                            "file": str(doc_file),
-                            "line": line,
-                            "type": link_type,
-                            "text": text,
-                            "url": url,
-                            "reason": "Internal link resolves to non-existent file or escapes repo",
-                        })
-                        continue
-                    if not target_path.is_file():
-                        broken_links.append({
-                            "file": str(doc_file),
-                            "line": line,
-                            "type": link_type,
-                            "text": text,
-                            "url": url,
-                            "reason": "Target file does not exist",
-                        })
-                        continue
-                    if fragment:
-                        if not check_fragment(target_path, fragment):
-                            broken_links.append({
-                                "file": str(doc_file),
-                                "line": line,
-                                "type": link_type,
-                                "text": text,
-                                "url": url,
-                                "reason": f"Fragment '{fragment}' not found in target",
-                            })
-                            continue
-                    # Valid internal link
+            for m in PATH_IN_CODE.finditer(line):
+                name = m.group(1)
+                if any(ch in name for ch in "*<{") or name.endswith("/"):
                     continue
-                elif is_url(url):
-                    # External URL - basic validation and optional connectivity check
-                    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url):
-                        broken_links.append({
-                            "file": str(doc_file),
-                            "line": line,
-                            "type": link_type,
-                            "text": text,
-                            "url": url,
-                            "reason": "Malformed URL",
-                        })
-                        continue
-                    if url.startswith("magnet://"):
-                        # Basic magnet format validation
-                        if not re.match(r"^magnet:\/\/[^\s]+$", url):
-                            broken_links.append({
-                                "file": str(doc_file),
-                                "line": line,
-                                "type": link_type,
-                                "text": text,
-                                "url": url,
-                                "reason": "Invalid magnet URL format",
-                            })
-                            continue
-                    # Optional connectivity check (can be flaky)
-                    try:
-                        check_external_url(url)
-                    except Exception:
-                        pass
-                    continue
-                else:
-                    # Other URL types (mailto:, tel:, etc.) - skip validation
-                    continue
-        # Report broken links if any
-        if broken_links:
-            # Print detailed report for debugging
-            for bl in broken_links:
-                print(f"{bl['file']}:{bl['line']} - {bl['type']} '{bl['text']}' -> {bl['url']} ({bl['reason']})")
-            self.fail(f"Found {len(broken_links)} broken documentation links")
+                if not (root / name).exists():
+                    problems.append(f"{doc.relative_to(root)}:{number}: `{name}` does not exist")
+    return problems
+
+
+class RepoTests(unittest.TestCase):
+    def test_no_broken_links_in_the_docs(self):
+        self.assertEqual(find_broken_links(ROOT), [])
+
+    def test_files_named_in_backticks_exist(self):
+        self.assertEqual(find_missing_named_paths(ROOT), [])
+
+
+class CheckerTests(unittest.TestCase):
+    """The checker itself must be able to fail."""
+
+    def make(self, files: dict[str, str]) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, content in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, "utf-8")
+        return root
+
+    def test_broken_and_good_relative_links(self):
+        root = self.make({"README.md": "[ok](docs/A.md) [bad](docs/Z.md)\n", "docs/A.md": "# A\n"})
+        problems = find_broken_links(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("docs/Z.md", problems[0])
+
+    def test_fragments(self):
+        root = self.make(
+            {
+                "README.md": "[ok](docs/A.md#second-part) [bad](docs/A.md#nope) [self](#top) [selfbad](#zzz)\n# Top\n",
+                "docs/A.md": "# A\n## Second part\n",
+            }
+        )
+        problems = find_broken_links(root)
+        self.assertEqual(len(problems), 2)
+        self.assertTrue(any("#nope" in p for p in problems))
+        self.assertTrue(any("#zzz" in p for p in problems))
+
+    def test_emoji_heading_gives_a_leading_hyphen_like_github(self):
+        self.assertEqual(github_slug("🚀 Install"), "-install")
+        root = self.make({"README.md": "[a](#-install) [b](#install)\n## 🚀 Install\n"})
+        problems = find_broken_links(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("#install", problems[0])
+
+    def test_duplicate_headings_get_numbers_and_punctuation_is_dropped(self):
+        self.assertEqual(anchors("# A\n# A\n# A\n"), {"a", "a-1", "a-2"})
+        self.assertEqual(github_slug("What's new? (v0.1)"), "whats-new-v01")
+        self.assertEqual(github_slug("The `serve` [command](x.md)"), "the-serve-command")
+
+    def test_code_fences_and_inline_code_are_skipped(self):
+        root = self.make({"README.md": "```\n[x](nope.md)\n```\ntext `[y](nope2.md)` end\n"})
+        self.assertEqual(find_broken_links(root), [])
+
+    def test_reference_style_links(self):
+        root = self.make({"README.md": "[a][one] [b][two]\n\n[one]: docs/A.md\n[two]: docs/Z.md\n", "docs/A.md": "x\n"})
+        problems = find_broken_links(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("docs/Z.md", problems[0])
+
+    def test_web_links_are_not_fetched(self):
+        root = self.make({"README.md": "[w](https://example.invalid/x) [m](mailto:a@b.c)\n"})
+        self.assertEqual(find_broken_links(root), [])
+
+    def test_named_paths_skip_history_and_planned_files(self):
+        root = self.make(
+            {
+                "Changelog.md": "old `tests/test_gone.py`\n",
+                "ROADMAP.md": "plan `docs/LATER.md` (not created yet)\n",
+            }
+        )
+        self.assertEqual(find_missing_named_paths(root), [])
+
+    def test_named_paths(self):
+        root = self.make({"ROADMAP.md": "see `docs/A.md` and `docs/GONE.md` and `docs/*.md`\n", "docs/A.md": "x\n"})
+        problems = find_missing_named_paths(root)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("docs/GONE.md", problems[0])
+
 
 if __name__ == "__main__":
     unittest.main()
