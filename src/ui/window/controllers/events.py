@@ -180,14 +180,19 @@ class EventsController:
                 ),
             )
             self._w.log(f"Restored {restored} download(s) from previous session.")
-            if skipped:
+            report_lines = self._w.queue_manager.last_restore_report.lines()
+            if report_lines or skipped:
+                shown = report_lines[:12]
+                if len(report_lines) > len(shown):
+                    shown.append(f"... and {len(report_lines) - len(shown)} more (see the log).")
                 QMessageBox.information(
                     self._w,
                     tr("Resume Previous Session", "MainWindow"),
-                    tr(
-                        "{count} private download(s) can't be resumed and were discarded.",
-                        "MainWindow",
-                    ).format(count=skipped),
+                    tr("Restored {restored} download(s). Some entries need your attention:", "MainWindow").format(
+                        restored=restored
+                    )
+                    + "\n\n"
+                    + "\n".join(shown),
                 )
         QueueManager.clear_saved_state()
 

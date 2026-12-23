@@ -230,7 +230,7 @@ Order of work: R01, then R02 to R04, then R05 with Q06, then R06 to R08, then th
 
 ### R-P1. Engine and queue
 - R05. **Engine metrics in Diagnostics** (part of Q06): per download and per host, connections in use, the learned cap and why it changed, retries, 429/503 counts, restarts after a changed file, and bytes per second over time. Shown in the Diagnostics Center and in the support bundle; secrets redacted.
-- R06. **Queue restore report.** After a start, say what was restored, what was dropped and why (missing folder, bad state file, changed file), with a button to retry or discard each. Tests for each reason.
+- R06. Done (tested, unreleased; `tests/test_restore_order.py::RestoreReportTests`; the dialog text is not checked by eye). **Queue restore report.** After a start, say what was restored, what was dropped and why (missing folder, bad state file, changed file), with a button to retry or discard each. Tests for each reason.
 - R07. **Silent-exception audit.** Find `except ...: pass` paths in `src/` and log each at debug level with context, and count suppressed failures in Diagnostics so repeated hidden errors become visible. A test fails on a new bare silent handler.
 - R08. **Prerequisites on Windows:** report clearly when symlinks need a privilege that is missing and fall back to a junction or a copy; list Node.js (needed by some yt-dlp extractors) in the first-run wizard and in `docs/INSTALL.md` and `docs/DEVELOPMENT.md`.
 

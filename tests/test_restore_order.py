@@ -40,6 +40,48 @@ class RestoreTests(unittest.TestCase):
         self.assertEqual((restored, skipped), (0, 3))
 
 
+class RestoreReportTests(unittest.TestCase):
+    def _restore(self, items):
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        state = {"items": items, "pending_ids": list(items), "skipped_private": 2}
+        with mock.patch.object(manager, "_try_start_next"):
+            manager.restore_state(state)
+        return manager.last_restore_report
+
+    def test_every_dropped_entry_has_a_reason(self):
+        report = self._restore(
+            {
+                "a": dict(saved("https://a.test/p"), private=True),
+                "b": saved(""),
+                "c": "junk",
+                "d": saved("https://a.test/done", "Completed"),
+                "e": saved("https://a.test/ok"),
+            }
+        )
+        self.assertEqual(report.restored, ["https://a.test/ok"])
+        self.assertEqual(sorted(reason for _t, reason in report.dropped), ["malformed", "no_url", "private", "status"])
+        self.assertEqual(report.private_dropped_earlier, 2)
+        text = "\n".join(report.lines())
+        self.assertIn("damaged", text)
+        self.assertIn("already finished", text)
+        self.assertIn("2 private download(s)", text)
+
+    def test_a_missing_folder_is_a_warning_not_a_drop(self):
+        item = dict(saved("https://a.test/x"), folder="/no/such/drive/at/all/folder")
+        report = self._restore({"a": item})
+        self.assertEqual(len(report.restored), 1)
+        self.assertEqual(report.dropped, [])
+        self.assertTrue(any("folder is missing" in line for line in report.lines()))
+
+    def test_a_clean_restore_has_nothing_to_report(self):
+        manager = QueueManager(scheduler=SynchronousScheduler())
+        self.addCleanup(manager.shutdown, 200)
+        with mock.patch.object(manager, "_try_start_next"):
+            manager.restore_state({"items": {"a": saved("https://a.test/1")}, "pending_ids": ["a"]})
+        self.assertEqual(manager.last_restore_report.lines(), [])
+
+
 class CoerceBoolTests(unittest.TestCase):
     def test_p08_text_and_numbers_mean_what_they_say(self):
         for value in ("false", "False", "0", "no", "off", " OFF ", 0, False):

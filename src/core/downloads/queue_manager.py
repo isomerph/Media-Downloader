@@ -2623,6 +2623,11 @@ class QueueManager:
     def restore_state(self, state: dict, on_item_restored=None) -> tuple[int, int]:
         return self._state.restore_state(state, on_item_restored)
 
+    @property
+    def last_restore_report(self):
+        """What the last ``restore_state`` brought back and dropped (a ``RestoreReport``)."""
+        return self._state.last_report
+
 
 # ============================================================================
 # headless - job building and a Qt-free runner (no widgets, no event loop)
@@ -3192,6 +3197,8 @@ class HeadlessCore:
             LOG_ML.warning("The restored queue could not be saved yet; the previous saved queue is kept")
         restored, skipped = result[0] if result else (0, 0)
         LOG_ML.info("Restored %d download(s) from the last run (%d could not be resumed)", restored, skipped)
+        for line in self.manager.last_restore_report.lines():
+            LOG_ML.warning("Queue restore: %s", line)
         return restored
 
     def save_queue(self) -> bool:
