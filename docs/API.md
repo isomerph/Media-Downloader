@@ -78,7 +78,7 @@ address.
 ```
 
 Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,
-`retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`.
+`retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`, `wait_for_download` (waits up to 300 s per call, then returns the current state with `timed_out`), `explain_download`, `download_activity`.
 
 
 ## Running without a window

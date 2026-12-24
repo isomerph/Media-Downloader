@@ -1105,6 +1105,9 @@ class ApiServer:
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "media-downloader-ultra", "version": "1"}
+WAIT_MAX_SECONDS = 300  # one tool call never blocks longer than this; the caller can ask again
+WAIT_DEFAULT_SECONDS = 60
+WAIT_POLL_SECONDS = 1.0
 
 _ID = {"type": "string", "description": "Download id from list_downloads"}
 TOOLS = [
@@ -1164,6 +1167,31 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"id": _ID}, "required": ["id"]},
     },
     {
+        "name": "wait_for_download",
+        "description": (
+            "Wait until a download is Done, Failed or Canceled, or until the time limit passes (then the current "
+            "state is returned with timed_out true; call again to keep waiting)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX_SECONDS},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "explain_download",
+        "description": "Why a download failed or is waiting: the plain-language reason and what to try.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
+        "name": "download_activity",
+        "description": "The timeline of one download (redirects, retries, connection changes).",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
         "name": "queue_status",
         "description": "Queue counts and whether the queue is paused.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -1219,8 +1247,44 @@ class ApiClient:
             )
 
 
+def wait_for_download(
+    api: ApiClient,
+    item_id: str,
+    timeout: float,
+    poll: float = WAIT_POLL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Poll one download until it finishes or ``timeout`` seconds pass. Returns the item plus ``timed_out``.
+    A missing download or an unreachable app raises (the caller reports it); the wait never runs past the limit."""
+    from urllib.parse import quote
+
+    timeout = max(1.0, min(float(timeout), float(WAIT_MAX_SECONDS)))
+    deadline = clock() + timeout
+    path = f"/downloads/{quote(str(item_id), safe='')}"
+    while True:
+        item = api.request("GET", path)
+        status = item.get("status") if isinstance(item, dict) else None
+        if status in FINISHED_STATUSES:
+            return {**item, "timed_out": False}
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return {**(item if isinstance(item, dict) else {}), "timed_out": True}
+        sleep(min(poll, remaining))
+
+
 def call_tool(api: ApiClient, name: str, args: dict[str, Any]) -> Any:
     from urllib.parse import quote
+
+    if name == "wait_for_download":
+        try:
+            seconds = float(args.get("timeout_seconds", WAIT_DEFAULT_SECONDS))
+        except (TypeError, ValueError):
+            raise RuntimeError('"timeout_seconds" must be a number') from None
+        return wait_for_download(api, str(args.get("id", "")), seconds)
+    if name in ("explain_download", "download_activity"):
+        item_id = quote(str(args.get("id", "")), safe="")
+        return api.request("GET", f"/downloads/{item_id}/{'explain' if name == 'explain_download' else 'activity'}")
 
     if name == "add_downloads":
         return api.request(
