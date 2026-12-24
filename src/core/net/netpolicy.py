@@ -243,6 +243,20 @@ def _make_redirect_handler():
 _SameHostCredentialsRedirect = _make_redirect_handler()
 
 
+def _scoped_redirect(allowed):
+    class ScopedRedirect(_SameHostCredentialsRedirect):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            try:
+                ok = bool(allowed(newurl))
+            except Exception:  # noqa: BLE001 - a broken check must refuse, not allow
+                ok = False
+            if not ok:
+                raise urllib.error.URLError("refused a redirect outside the allowed scope")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return ScopedRedirect
+
+
 def cookie_header_for(url: str, cookie_opts: dict | None) -> str:
     """The ``Cookie`` header the user's chosen cookie source holds for this URL ("" when none).
 
@@ -307,9 +321,14 @@ class NetworkPolicy:
     def header_dict(self) -> dict[str, str]:
         return dict(self.headers)
 
-    def opener(self):
-        """urllib opener that honours the proxy; used by the direct-file engine."""
+    def opener(self, redirect_allowed=None):
+        """urllib opener that honours the proxy; used by the direct-file engine.
+
+        ``redirect_allowed(url) -> bool`` is asked before every redirect is followed; a refusal stops the request
+        (the site grabber uses it to keep a crawl inside the site it was started on)."""
         handlers: list = [_SameHostCredentialsRedirect()]
+        if redirect_allowed is not None:
+            handlers = [_scoped_redirect(redirect_allowed)()]
         if self.proxy:
             handlers.append(urllib.request.ProxyHandler({"http": self.proxy, "https": self.proxy}))
         else:  # with a proxy the peer is the proxy itself, and the redirect check ran on the URL

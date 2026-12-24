@@ -153,6 +153,7 @@ def grab_page(
     timeout: float = 15.0,
     headers: dict | None = None,
     render: bool = False,
+    redirect_allowed=None,
 ) -> list[GrabbedLink]:
     """Fetch ``url`` and return its links. ``options`` are the usual job options (proxy, headers).
 
@@ -181,7 +182,7 @@ def grab_page(
         headers={"User-Agent": "Mozilla/5.0", **policy.header_dict(), **(headers or {}), **login},
     )
     try:
-        with policy.opener().open(request, timeout=timeout) as response:
+        with policy.opener(redirect_allowed).open(request, timeout=timeout) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if content_type and not (
                 content_type.startswith("text/") or "html" in content_type or "xml" in content_type
@@ -205,6 +206,21 @@ def grab_page(
 
 MAX_CRAWL_PAGES = 200
 MAX_CRAWL_DEPTH = 4
+MAX_CRAWL_WORKERS = 4
+
+
+def _site_key(hostname: str | None) -> str:
+    """A host name for comparing sites: lower case, and ``www.example.com`` is the same site as ``example.com``."""
+    host = (hostname or "").lower().rstrip(".")
+    return host[4:] if host.startswith("www.") else host
+
+
+def _attempt(read, page: str):
+    """``(links, None)`` or ``(None, GrabError)``; anything else is a bug and propagates."""
+    try:
+        return read(page), None
+    except GrabError as exc:
+        return None, exc
 
 
 @dataclass
@@ -250,6 +266,7 @@ def crawl_site(
     on_progress=None,
     fetch=None,
     render: bool = False,
+    workers: int = 1,
 ) -> tuple[list[GrabbedLink], CrawlReport]:
     """Read ``start_url`` and, for ``depth`` > 1, the pages it links to, collecting every link found.
 
@@ -257,56 +274,96 @@ def crawl_site(
     ``same_host_only`` is set (the default), skip pages disallowed by robots.txt when ``respect_robots`` is set,
     wait ``delay`` seconds between requests, and stop at ``max_pages``. Links to other pages are kept in the result
     (kind "page") so the filter can show or hide them. ``render`` reads each page in an installed browser (slow; for pages built by JavaScript). ``fetch`` replaces
-    ``grab_page`` (for tests).
+    ``grab_page`` (for tests). Up to ``workers`` pages (at most MAX_CRAWL_WORKERS) are read at once; request starts
+    are still spaced ``delay`` seconds apart. With ``same_host_only`` or ``stay_under_path`` a redirect that leaves
+    that scope is refused, not followed (the page counts as failed).
     """
+    import threading
     import time
 
-    fetch = fetch or (lambda url: grab_page(url, options, timeout, render=render))
+    workers = max(1, min(int(workers), MAX_CRAWL_WORKERS))
+    start0 = urldefrag(start_url.strip())[0]
+    scope_host = _site_key(urlparse(start0).hostname)
+    scope_path = urlparse(start0).path.rsplit("/", 1)[0] + "/" if "/" in urlparse(start0).path else "/"
+
+    def in_scope(url: str) -> bool:
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https"):
+            return False
+        if same_host_only and _site_key(parts.hostname) != scope_host:
+            return False
+        return not (stay_under_path and not parts.path.startswith(scope_path))
+
+    scoped = same_host_only or stay_under_path
+    fetch = fetch or (
+        lambda url: grab_page(url, options, timeout, render=render, redirect_allowed=in_scope if scoped else None)
+    )
     depth = max(1, min(int(depth), MAX_CRAWL_DEPTH))
     max_pages = max(1, min(int(max_pages), MAX_CRAWL_PAGES))
     start = urldefrag(start_url.strip())[0]
     start_parts = urlparse(start)
-    host = (start_parts.hostname or "").lower()
+    host = _site_key(start_parts.hostname)
     base_path = start_parts.path.rsplit("/", 1)[0] + "/" if "/" in start_parts.path else "/"
     robots = _robots_for(start, options, timeout) if respect_robots and depth > 1 else None
     report = CrawlReport()
     found: dict[str, GrabbedLink] = {}
     seen_pages = {start}
     level = [start]
+    gate = threading.Lock()
+    last_start = [0.0]
+
+    def read(page: str):
+        with gate:  # spaces the request starts, whatever the number of workers
+            wait = last_start[0] + max(0.0, delay) - time.monotonic()
+            if last_start[0] and wait > 0:
+                time.sleep(wait)
+            last_start[0] = time.monotonic()
+        return fetch(page)
+
     for level_number in range(depth):
         next_level: list[str] = []
-        for page in level:
+        pending = list(level)
+        while pending:
             if should_stop is not None and should_stop():
                 return list(found.values()), report
-            if report.pages_read + report.pages_failed >= max_pages:
+            room = max_pages - (report.pages_read + report.pages_failed)
+            if room <= 0:
                 report.stopped_at_limit = True
                 return list(found.values()), report
-            if robots is not None and not robots.can_fetch("*", page):
-                report.blocked_by_robots += 1
+            batch: list[str] = []
+            while pending and len(batch) < min(workers, room):
+                page = pending.pop(0)
+                if robots is not None and not robots.can_fetch("*", page):
+                    report.blocked_by_robots += 1
+                    continue
+                batch.append(page)
+            if not batch:
                 continue
-            if report.pages_read + report.pages_failed:
-                time.sleep(max(0.0, delay))
-            try:
-                links = fetch(page)
-            except GrabError:
-                if page == start:
-                    raise
-                report.pages_failed += 1
-                continue
-            report.pages_read += 1
-            if on_progress is not None:
-                on_progress(report.pages_read, page)
-            for link in links:
-                found.setdefault(link.url, link)
-                if link.kind != "page" or level_number + 1 >= depth or link.url in seen_pages:
+            if len(batch) == 1:
+                outcomes = [(batch[0], _attempt(read, batch[0]))]
+            else:
+                with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                    outcomes = list(zip(batch, pool.map(lambda p: _attempt(read, p), batch)))
+            for page, (links, error) in outcomes:
+                if error is not None:
+                    if page == start:
+                        raise error
+                    report.pages_failed += 1
                     continue
-                parts = urlparse(link.url)
-                if same_host_only and (parts.hostname or "").lower() != host:
-                    continue
-                if stay_under_path and not parts.path.startswith(base_path):
-                    continue
-                seen_pages.add(link.url)
-                next_level.append(link.url)
+                report.pages_read += 1
+                if on_progress is not None:
+                    on_progress(report.pages_read, page)
+                for link in links or []:
+                    found.setdefault(link.url, link)
+                    if link.kind != "page" or level_number + 1 >= depth or link.url in seen_pages:
+                        continue
+                    parts = urlparse(link.url)
+                    if same_host_only and _site_key(parts.hostname) != host:
+                        continue
+                    if stay_under_path and not parts.path.startswith(base_path):
+                        continue
+                    seen_pages.add(link.url)
+                    next_level.append(link.url)
         level = next_level
         if not level:
             break

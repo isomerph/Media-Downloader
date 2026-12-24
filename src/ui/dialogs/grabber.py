@@ -13,8 +13,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from core.base import tr
 from core.net import grabber as G
+from core.net import grabber_projects as GP
 from core.utils import FILE_KIND_LABELS, format_size
 from ui.toolkit import kit as ui_kit
 
@@ -63,6 +66,8 @@ class SiteGrabberDialog(QDialog):
         self._pending_sizes: dict[str, object] = {}
         self._icons: dict[tuple, QIcon] = {}
         self._crawl_report: G.CrawlReport | None = None
+        self._project_id: int | None = None  # the saved project this scan belongs to
+        self._scanned_fresh = False
 
         layout = QVBoxLayout(self)
         layout.addWidget(
@@ -85,6 +90,31 @@ class SiteGrabberDialog(QDialog):
         self.scan_btn.clicked.connect(self.scan)
         top.addWidget(self.scan_btn)
         layout.addLayout(top)
+
+        projects = QHBoxLayout()
+        projects.addWidget(QLabel(tr("Saved projects:", "SiteGrabber")))
+        self.project_combo = QComboBox()
+        self.project_combo.setAccessibleName(tr("Saved projects", "SiteGrabber"))
+        projects.addWidget(self.project_combo, 1)
+        self.project_open_btn = QPushButton(tr("Open", "SiteGrabber"))
+        self.project_open_btn.setToolTip(
+            tr("Restore the address, the settings and the links found last time. Nothing is downloaded.", "SiteGrabber")
+        )
+        self.project_open_btn.clicked.connect(self.open_project)
+        self.project_save_btn = QPushButton(tr("Save as project", "SiteGrabber"))
+        self.project_save_btn.setToolTip(
+            tr(
+                "Keep this address, these settings and the links found. Sign-in details are never saved here.",
+                "SiteGrabber",
+            )
+        )
+        self.project_save_btn.clicked.connect(self.save_project)
+        self.project_delete_btn = QPushButton(tr("Delete", "SiteGrabber"))
+        self.project_delete_btn.clicked.connect(self.delete_project)
+        for button in (self.project_open_btn, self.project_save_btn, self.project_delete_btn):
+            projects.addWidget(button)
+        layout.addLayout(projects)
+        self._reload_projects()
 
         crawl = QHBoxLayout()
         crawl.addWidget(QLabel(tr("Follow links:", "SiteGrabber")))
@@ -259,6 +289,7 @@ class SiteGrabberDialog(QDialog):
                     render=render,
                 )
                 self._crawl_report = report
+                self._scanned_fresh = True
                 if not self._stop.is_set():
                     self._emit(self.scanned, links, "")
             except G.GrabError as exc:
@@ -269,6 +300,104 @@ class SiteGrabberDialog(QDialog):
                     self._emit(self.scanned, None, str(exc))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _settings(self) -> dict:
+        return {
+            "depth": int(self.depth_combo.currentData() or 1),
+            "max_pages": self.max_pages_spin.value(),
+            "same_host_only": self.crawl_same_host.isChecked(),
+            "stay_under_path": self.crawl_under_path.isChecked(),
+            "respect_robots": self.crawl_robots.isChecked(),
+            "render": self.render_check.isChecked(),
+        }
+
+    def _reload_projects(self, select: int | None = None) -> None:
+        try:
+            projects = GP.list_projects()
+        except Exception:  # noqa: BLE001 - a damaged database must not stop the grabber opening
+            projects = []
+        self.project_combo.clear()
+        for project in projects:
+            self.project_combo.addItem(f"{project.name}  ({project.url})", project.id)
+        if select is not None:
+            index = self.project_combo.findData(select)
+            if index >= 0:
+                self.project_combo.setCurrentIndex(index)
+        has = self.project_combo.count() > 0
+        self.project_open_btn.setEnabled(has)
+        self.project_delete_btn.setEnabled(has)
+
+    def open_project(self) -> None:
+        project_id = self.project_combo.currentData()
+        if project_id is None or self._scanning:
+            return
+        try:
+            project = GP.get_project(project_id)
+            links = GP.load_results(project.id)
+        except GP.ProjectError as exc:
+            self._set_status(str(exc))
+            self._reload_projects()
+            return
+        s = project.settings
+        self.url_edit.setText(project.url)
+        index = self.depth_combo.findData(s["depth"])
+        if index >= 0:
+            self.depth_combo.setCurrentIndex(index)
+        self.max_pages_spin.setValue(s["max_pages"])
+        self.crawl_same_host.setChecked(s["same_host_only"])
+        self.crawl_under_path.setChecked(s["stay_under_path"])
+        self.crawl_robots.setChecked(s["respect_robots"])
+        self.render_check.setChecked(s["render"])
+        self._project_id = project.id
+        self._on_scanned(links, "")
+        if links:
+            self._set_status(
+                tr("Restored %1 links saved last time. Scan page to check for changes.", "SiteGrabber").replace(
+                    "%1", str(len(links))
+                )
+            )
+
+    def save_project(self) -> None:
+        url = self.url_edit.text().strip()
+        if not url:
+            return
+        try:
+            if self._project_id is not None:
+                GP.update_project(self._project_id, url=url, settings=self._settings())
+                project_id = self._project_id
+            else:
+                name, ok = QInputDialog.getText(
+                    self, tr("Save as project", "SiteGrabber"), tr("Name for this project:", "SiteGrabber"), text=url
+                )
+                if not ok:
+                    return
+                project_id = GP.create_project(name, url, self._settings()).id
+                self._project_id = project_id
+            if self._links:
+                GP.save_results(project_id, self._links, self._crawl_report)
+        except GP.ProjectError as exc:
+            self._set_status(str(exc))
+            return
+        self._reload_projects(project_id)
+        self._set_status(tr("Project saved.", "SiteGrabber"))
+
+    def delete_project(self) -> None:
+        project_id = self.project_combo.currentData()
+        if project_id is None:
+            return
+        if (
+            QMessageBox.question(
+                self,
+                tr("Delete project", "SiteGrabber"),
+                tr("Delete this saved project and its links? Downloaded files are not touched.", "SiteGrabber"),
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        GP.delete_project(project_id)
+        if self._project_id == project_id:
+            self._project_id = None
+        self._reload_projects()
 
     def _on_scanned(self, links, error: str) -> None:
         self._scanning = False
@@ -281,6 +410,17 @@ class SiteGrabberDialog(QDialog):
             self._set_status(error or tr("Nothing was found.", "SiteGrabber"))
             return
         self._links = links
+        if self._project_id is not None and self._crawl_report is not None and self._scanned_fresh:
+            try:
+                new, gone = GP.save_results(self._project_id, links, self._crawl_report)
+                self._set_status(
+                    tr("Project updated: %1 new, %2 gone.", "SiteGrabber")
+                    .replace("%1", str(new))
+                    .replace("%2", str(gone))
+                )
+            except GP.ProjectError:
+                self._project_id = None
+        self._scanned_fresh = False
         self._checked.clear()
         self._probed.clear()
         self._rebuild_kind_boxes()
