@@ -80,12 +80,12 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ### S4. OS keychain for saved logins
 - **Status:** planned · **Priority:** soon · **Tags:** (decide) (owner)
-- **Goal:** saved logins live in Windows Credential Manager, macOS Keychain or the Linux Secret Service. Today they are
-  encrypted only on Windows (DPAPI); elsewhere they sit in an owner-only file.
-- **Detail:** needs migration from the current store, an export rule, and a defined behaviour when no keychain exists
-  (headless Linux, Docker).
-- **Next step:** write the research note (library, licence, size, what it can reach) and get the owner's approval before
-  any library is added.
+- **Goal:** saved logins live in the system's own secret store. Today they are encrypted only on Windows (DPAPI, tied
+  to the Windows user); on macOS and Linux they sit in an owner-only file (`site_logins.json`, mode 0600).
+- **Research note:** see "Keychain for saved logins" under Research notes. The agent recommends option A there and
+  will not add any library until the owner approves it.
+- **Next step:** the owner picks option A, B or C; then the agent builds it with tests (migration, failure behaviour,
+  export rule) and updates `docs/THREAT_MODEL.md`.
 - **Was:** R10, part of P0 #8.
 
 ### S5. Wrong-password retry behaviour
@@ -654,6 +654,26 @@ Needs the owner:
 
 Nothing here is built. Each item adds a library, an outside tool or a stability promise, so it needs the owner's approval.
 
+- **Keychain for saved logins (S4).** Windows already uses DPAPI, which protects the file for the signed-in Windows
+  user; Credential Manager would add little there, so the gain is on macOS and Linux. Options:
+  - **A. The `keyring` library** (MIT licence, pure Python). Backends: macOS Keychain, Freedesktop Secret Service,
+    KWallet (needs `dbus-python`, which does not always install) and Windows Credential Locker. Extra packages by
+    system: `pywin32-ctypes` on Windows; `SecretStorage` and `jeepney` on Linux in the versions checked (25.5 to
+    25.7 list them differently, so pin and check the lock file). Use it only on macOS and Linux (platform markers) and
+    keep DPAPI on Windows. Risks: backend discovery in the frozen build (entry points can be missed, so the self test
+    must open the store), and no backend at all on headless Linux and in Docker.
+  - **B. No new library, system tools.** macOS `security`: `-w <password>` on the command line is visible to other
+    users, so the only safe use is its `-i` mode, which reads commands from stdin (other projects do this and
+    base64-encode the password, because `security` prints non-printable bytes back as hex and a newline would start a
+    second command). Linux `libsecret`'s `secret-tool`: reads the password from stdin (not checked here). More code of
+    our own, depends on the tools being installed, and macOS may show its own permission prompts.
+  - **C. Keep the owner-only file** on macOS and Linux and say so in the docs (the status quo).
+  - **Recommendation:** A for macOS and Linux only, DPAPI stays on Windows. Behaviour to build and test: on the first
+    start with a usable keychain, move each password into it and rewrite the file with the password removed (if any
+    step fails, keep the file untouched and say so); with no usable keychain, keep the file and show that in Settings
+    and Diagnostics; never silently switch back and forth; backup export keeps today's rule (decide whether passwords
+    are exported at all); the support bundle never contains passwords (already redacted). Unverified here: a real
+    keychain on any system; the sandbox has none.
 - **SFTP destination (F15).** Options: the system OpenSSH client (`sftp`/`scp`, no new dependency, key login only
   because a background process cannot answer a password prompt), `paramiko` (pure Python, LGPL, supports passwords,
   larger attack surface), `asyncssh` (modern, same trade-offs). Recommendation: system OpenSSH, key login only, a "Test
