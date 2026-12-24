@@ -22,36 +22,25 @@ file; earlier versions of this file are in git history.
 | B | Reported bugs |
 
 - An ID is given once, **never changes and is never reused**, not even after the task is finished. A task that changes
-  scope keeps its ID. A new task takes the next free number of its letter (see "Next free IDs").
+  scope keeps its ID. A new task takes the next free number of its letter (see "Next free IDs", which also keeps retired IDs from being reused).
 - Commit messages, tests and the changelog may name a task by its ID. The old numbers (`R05`, `Q06`, `UI-3`, `P1 #14`,
   `item 24`) appear as "Was" lines so that old references can be traced.
 - **Status words:** `planned` (not started), `in progress`, `implemented` (code exists), `tested` (the named test ran),
   `verified` (checked on the real platform), `blocked`, `deferred`. A task is **done** only when it is tested (or
-  verified, where the task is about a platform) and nothing is left open; done tasks move to the Done register.
+  verified, where the task is about a platform) and nothing is left open.
 - **Priority:** `now` (do next), `soon`, `later`, `gated` (waits for a decision, hardware or an owner action).
 - **Tags:** `(owner)` needs the project owner; `(win)` needs a real Windows or macOS machine; `(decide)` needs a
   decision first (see "Decisions and owner-only items").
-- **Layout:** open tasks are blocks with the same fields; finished tasks are one row each in the Done register.
-  Update this file in the same change that changes a task, and move the history to `Changelog.md`.
+- **Layout:** every task is a block with the same fields.
+  A finished task is **deleted from this file** and recorded in `Changelog.md` with its ID; its ID stays retired.
+  Update this file in the same change that changes a task.
 
 **Next free IDs:** S9, C10, P7, U17, F33, A8, R10, E18, D5, B4.
 
 ## Where the project stands
 
-Details are in `Changelog.md`. Released: 0.1.0 to 0.1.6. Work after 0.1.6 is on `unstable` and unreleased (open pull
-request from `unstable` to `main`, merged by the owner).
-
-- **Engines and surfaces:** yt-dlp downloads, BitTorrent (libtorrent), FTP/FTPS, headless core, `serve` and `cli`, web
-  console, LAN pairing with TLS, browser extension, Docker image, systemd unit, local API, MCP server, `--ctl`.
-- **Security:** threat model; folder, path, archive and proxy checks; SSRF checks on redirects and on yt-dlp's own
-  requests; local-network links refused from phones and the extension; secrets redacted from logs and diagnostics;
-  short-lived pairing tokens; security regression suite.
-- **Releases:** SHA-256 checksums signed with Sigstore (keyless); the app verifies the signature before installing an
-  update; releases carry a software bill of materials; update integrity is tested.
-- **Reliability:** durability suite, measured performance (50,000-row history saves in 0.14 s), API limits and
-  deadlines, activity timeline and "why is it waiting" explanations.
-- **Quality:** Ruff and mypy pinned and clean, strict test runner (one process per file, a first failure always fails),
-  coverage floor 62%, Windows runs `-W error`.
+Released: 0.1.0 to 0.1.6. Work after 0.1.6 is on `unstable`, unreleased, in the open pull request to `main` (merged
+by the owner). What has shipped, and every finished task, is in `Changelog.md`; this file lists only what is still open.
 
 ## Do next (in this order)
 
@@ -614,52 +603,6 @@ Closed unless a report brings one back; do not spend time re-tracing old IDs.
 
 ---
 
-# Done register
-
-One row per finished task. Evidence is the test file or check that shows it.
-
-| ID | Task | Evidence | Was |
-|---|---|---|---|
-| S1 | Docker token safety: a placeholder token refuses to start, weak tokens warn, `0.0.0.0` without TLS warns | `tests/test_serve_token.py` | R01 |
-| C1 | Durable resume: `fsync` before a state snapshot, atomic state writes, `If-Range` with a strong ETag, a resumed response accepted only as a matching 206, clean restart otherwise, tail comparison when no validators | `tests/test_direct_files.py::DurableResumeTests` | Q02 |
-| C2 | State hardening: version field, segments must tile the file, size and count caps, malformed state rejected, no secrets from URLs | `StateHardeningTests` | Q03 |
-| C3 | Fault injection: kill at each checkpoint, failed `fsync`, disk full, changed or weak ETag, 200 to a range request, wrong Content-Range, 416, corrupt state, repeated resume | `DurableResumeTests` (includes a killed process) | Q04 |
-| C4 | Queue restore report: what was restored, what was dropped and why, with retry or discard | `tests/test_restore_order.py::RestoreReportTests` | R06 |
-| C5 | Silent-exception audit: every broad handler records to `suppressed`; counts in the support bundle; a test fails on a new silent handler | `tests/test_suppressed.py`, `tests/test_no_silent_handlers.py` | R07 |
-| P1 | Benchmark suite: clean link, throttle, drops, 429/503, latency, slow tail, many small files; compared with curl (aria2c when installed) | `benchmarks/benchmark_matrix.py`, `docs/BENCHMARKS.md` | Q05 |
-| P3 | Engine metrics: per-host counters in the support bundle and a Diagnostics Center pane next to the hidden-error counts | `tests/test_engine_metrics.py`, `tests/test_diagnostics_engine_view.py` | R05 |
-| P6 | SQL history: measured and closed (SQLite since the JSON migration; 20,000-row save about 90 ms, 50,000-row search near 0.2 s); revisit only on a real slowdown | `benchmarks/benchmark_history_storage.py`, `benchmark_history.py` | item 56 |
-| U2 | Design foundations: tokens, variants, presets, contrast tests, component gallery | `docs/DESIGN_SYSTEM.md` | UI-1 |
-| F1 | Site grabber crawl: depth up to 4 pages, stay on the site or folder, robots.txt, delay, report; script-rendered pages through the installed Edge, Chrome, Chromium or Brave (no new library; private addresses refused unless a proxy is set). Not covered: sign-in pages through the render mode, links that load after a click or scroll | `tests/test_site_tools.py` | item 52 |
-| F17 | First-run dependency wizard: FFmpeg, aria2, Deno or Node.js, PATH help | `tests/test_dependency_install.py`, `tests/test_dependency_wizard.py` | part of item 51, R08 |
-| F18 | CLI `--json` for downloads and `--dry-run` | `tests/test_integration.py` | 32 |
-| F19 | Retry with a new link | tests in the queue suite | 33 |
-| F20 | Torrent scan state in the list | torrent suite | 34 |
-| F21 | Activity timeline including redirects and mirror changes | `explain` and `activity` routes | 36, 48 |
-| F22 | Total speed graph | `core/downloads/progress_view.py` | 37 |
-| F23 | Pairing management | `tests/test_integration.py` | 38b |
-| F24 | RSS feeds for videos and audio | feeds tests | 39 |
-| F25 | Post-processing on its own background pool | queue suite | 40 |
-| F26 | Login preflight in `--dry-run --json` | CLI tests | 42 |
-| F27 | Optional folders by file type | settings tests | 45 |
-| F28 | Duplicate and conflict dialog plus filename preview | queue suite | 46 |
-| F29 | Bandwidth presets | schedule tests | 47 |
-| F30 | Queue export and import | queue suite | 49 |
-| F31 | Queue filter by destination, tray notification throttle, duplicate detection by file hash | queue suite | part of 51 |
-| F32 | One-link quick download from a link card | UI tests | 25b |
-| A1 | API hardening: per-token requests per minute, links per minute, queue cap, expensive-operation limit, configurable; 503/504 answers, `Idempotency-Key`, graceful shutdown | `tests/test_api_limits.py` | P1 #14, ledger "Resource caps" |
-| A4 | MCP parity: `wait_for_download`, `explain_download`, `download_activity`, `get_stats`, `show_window`, grabber project tools, a contract test for every tool, a clear error when the app or token is missing | `tests/test_mcp_wait.py`, `tests/test_mcp_contract.py` | Q08 |
-| A6 | `--ctl`: stable JSON envelope, exit statuses, error codes, `wait`, operation IDs (`docs/USAGE.md`) | `tests/test_ctl.py` | Q09 |
-| R8 | Software bill of materials: CycloneDX attached, checksummed, signed and attested on each release | release workflow | ledger SBOM |
-| E1 | mypy at a hard zero on `src/core`; plain `mypy` in CI | CI quality job | R02 |
-| E2 | `ruff format --check` in CI | CI quality job | R03 |
-| E4 | Pinned Ruff and mypy in the `dev` group, locked versions in CI, strict test runner, one canonical runner contract, `AGENTS.md` | `tests/test_suite_contract.py`, `tests/test_run_suite_policy.py` | audit urgent items |
-| D1 | `ROADMAP.md` is the only planning file | `tests/test_docs_links.py` | Q01 |
-| D2 | Troubleshooting guide and dependency policy | `docs/TROUBLESHOOTING.md`, `docs/DEPENDENCIES.md` | R18 |
-| D3 | Docs are checked against the code: links and file names, and the API route table | `tests/test_docs_links.py`, `tests/test_api_docs.py` | new |
-
----
-
 # Reference
 
 ## Rules for the engine and quality work
@@ -679,7 +622,7 @@ HTTP and HTTPS are treated as the same link for the duplicate warning on purpose
 
 ## Decisions and owner-only items
 
-Settled (history is in `Changelog.md`): Python 3.12 stays supported (R2); SQL history was measured and closed (P6);
+Settled (history is in `Changelog.md`): Python 3.12 stays supported (R2); SQL history was measured and closed;
 Dependabot's yt-dlp pin is a floor (`>=`) with `uv.lock` fixing the version; narrow windows are covered by
 `tests/test_ui_matrix.py`.
 
