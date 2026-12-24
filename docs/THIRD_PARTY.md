@@ -44,8 +44,7 @@ The exact versions and hashes of each release are in its software bill of materi
 | pycryptodomex | 3.24.2 | BSD License; Public Domain |
 | pydantic | 2.14.4 | MIT |
 | pydantic-core | 2.50.5 | MIT |
-| pyflakes | 4.1.0 | MIT License |
-| pyftpdlib | 2.2.0 | see the package |
+| pyftpdlib | 2.2.0 | MIT License (test-only: local FTP server for tests; dev group) |
 | pygments | 2.21.0 | BSD-2-Clause |
 | pyjwt | 2.15.1 | MIT |
 | pyppmd | 1.3.3 | LGPL-2.1-or-later |

@@ -27,8 +27,8 @@ uvx ruff format --check src tests tools benchmarks   # CI fails on unformatted f
 uv run python -m mypy                   # run from the repo root
 ```
 
-`tests/run_suite.py` runs each test file in its own process. A file that fails is retried once; if the retry passes it
-is logged as FLAKY and the run still shows it, so flaky tests are visible and not hidden. Do not use
+`tests/run_suite.py` runs each test file in its own process. A file that fails is run once more for
+diagnosis; if the retry passes it is logged as FLAKY, but the first failure still fails the run (a flaky test is a bug). Do not use
 `unittest discover`: tests rely on one process per file.
 
 Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`; the headless server is the `server` group in the same file). After editing dependencies run `uv lock` and commit both files. Python 3.12 or newer is required (the packaged builds ship 3.13).

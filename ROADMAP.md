@@ -255,6 +255,24 @@ hardware encoders (P3 #41), macOS and Linux platform checks (last-verified table
 (Q18, P3 #30), benchmarks and aria2c comparison (Q05), localization (Q16), UI redesign leftovers (UI-0 to UI-7), per-route API
 timeouts (decision list), server-sent events (deferred), OS packaging (Q18).
 
+## S. Engineering hardening (from the 2026-12-23 code-quality audit; verified against the code)
+
+The audit's urgent items are done: the CI test failure (a pytest-only test file), one canonical runner contract
+(`tests/test_suite_contract.py`), first failures are no longer hidden by a retry, Ruff and mypy are pinned in the `dev`
+group and CI uses the locked versions, the test-only FTP server and an unused linter left the runtime dependencies, and
+`AGENTS.md` records the rules for agents. The rest is long-term work; do one small step at a time, with tests first, and
+never mixed with a feature.
+
+- S01. **Import seams.** `ui/main.py` has a file-wide `# ruff: noqa: F401` and tests patch names through `tests/main_patch.py`, which scans every window module. Introduce explicit service bundles (settings reader, update service, queue factory, dialogs, clock) passed into the window and controllers; migrate tests area by area; then remove the blanket suppression and `main_patch`.
+- S02. **Facade governance.** Eight modules carry file-wide F401 suppressions (`ui.main`, `ui.window.main_parts`, `ui.toolkit.kit`, `ui.dialogs.dialogs`, `ui.queue_view.lists`, `core.processing.media`, ...) and `core.utils` has a lazy `_MOVED` map. Give each an explicit `__all__`, an import-surface test and a status (public or temporary with a removal rule).
+- S03. **Large modules** (do not split blindly; extract pure logic first, keep a facade): `queue_manager.py` (3.3k lines), `core/base.py` (2.8k: settings schema, persistence, migrations, logging), `system/integration.py` (2.5k: API, HTTP server, MCP, native host, CLI), `torrent.py` (2.3k), `core/utils.py` (2.0k), `lists_history.py`, `options_panel.py`, `dialogs_playlist.py`. Write a responsibility map first.
+- S04. **Large test files.** Split `test_direct_files.py`, `test_integration.py`, `test_torrents.py`, `test_media_processing.py` by failure domain, with shared servers and fixtures in small support modules.
+- S05. **Types.** Grow mypy beyond `src/core`: first core-facing tests and Qt-free UI contracts, then controllers; add `warn_unused_ignores`; run a POSIX-platform pass besides `win32`; replace `dict[str, Any]` internal contracts with dataclasses or `TypedDict`.
+- S06. **Ruff rules.** Re-enable `B904` (exception chaining) and `B905` (strict zip) first, then `B007`, `B008`; keep the security ignores narrow with reasons; extend the lint scope to `tools` and `benchmarks` in CI.
+- S07. **PR checks.** Safe `pull_request` runs (read-only) for tests and quality, once the owner decides that pull requests, not only `unstable` pushes, should be tested; the `main` branch rule is an owner item. Keep `pull_request_target` away from untrusted code. Investigate the `pr.yml` startup failure.
+- S08. **Coverage** is shown but its run was cancelled on the audited commit; confirm a full run, then only ever raise the floor, with direct tests for resume, update verification, queue state and network policy.
+- S09. **Quarantine policy** for a genuinely flaky test: an owner, a reason, an expiry date and a visible report. No silent retries or skips.
+
 ## Open ledger (inherited items, still not finished)
 
 | ID | Status | Evidence / note |

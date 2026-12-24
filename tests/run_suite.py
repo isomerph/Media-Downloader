@@ -7,9 +7,8 @@ process on Windows and macOS those interact and the interpreter crashes at a ran
 "Fatal Python error: Aborted" in code that has nothing to do with the cause). One process per file keeps every file
 independent, the way the tests are run during development, and a crash names the file that caused it.
 
-A file that fails is run once more. If it passes the second time the log says "FLAKY" (the run still passes, but the
-line is there to be seen); a file that fails twice fails the run. The torrent tests move real data between engines
-in one process and are timing sensitive on slow CI machines.
+A file that fails is run once more, for diagnosis only: if it passes the second time the log says "FLAKY", but the
+file still counts as FAILED and the run fails. A flaky test is a defect to fix (or to quarantine openly), not a pass.
 
 Exit status: 0 when every file passed, 1 otherwise. The log has the usual "Ran N tests" and "skipped=N" lines, so
 .github/scripts/check_test_log.py still works on it.
@@ -72,11 +71,13 @@ def main(argv: list[str]) -> int:
     for path in files:
         ok, output, seconds = run_file(path, flags)
         if not ok:
-            print(f"===== {path.name}: FAILED, running it once more =====", flush=True)
+            print(f"===== {path.name}: FAILED, running it once more to diagnose =====", flush=True)
             print("\n".join(output.splitlines()[-60:]), flush=True)
-            ok, output, seconds = run_file(path, flags)
-            if ok:
-                flaky.append(path.name)
+            retry_ok, retry_output, seconds = run_file(path, flags)
+            if retry_ok:
+                flaky.append(path.name)  # the first failure still counts; this line only tells you it is intermittent
+            else:
+                output = retry_output
         ran = re.findall(r"^Ran (\d+) tests? in ", output, re.M)
         total += sum(int(n) for n in ran)
         print(f"===== {path.name}: {'ok' if ok else 'FAILED'} ({seconds:.0f}s) =====", flush=True)
@@ -94,7 +95,7 @@ def main(argv: list[str]) -> int:
             failed.append(path.name)
     print(f"\nRan {total} tests in {time.monotonic() - started_all:.0f}s over {len(files)} files.")
     if flaky:
-        print("FLAKY (failed once, passed on the second run): " + ", ".join(flaky))
+        print("FLAKY (failed once, passed on the second run; counted as FAILED): " + ", ".join(flaky))
     if failed:
         print("FAILED FILES: " + ", ".join(failed))
         return 1

@@ -29,17 +29,17 @@ jobs:
 
       # The rules are in pyproject.toml: pyflakes (unused names, undefined names) and syntax errors.
       - name: Lint
-        run: uvx ruff check src tests --output-format=github
+        run: uv run --frozen ruff check src tests --output-format=github
 
       # The tree is format-clean; a file that is not fails here. Fix it with: ruff format src tests tools benchmarks
       - name: Format
-        run: uvx ruff format --check src tests tools benchmarks
+        run: uv run --frozen ruff format --check src tests tools benchmarks
 
       - name: Compile every module (catches syntax errors on the target Python)
-        run: uv run --no-project python -m compileall -q src tests
+        run: uv run --frozen python -m compileall -q src tests
 
   mypy:
-    name: Type check core/ (error count may only go down)
+    name: Type check core/ (no errors allowed)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,11 +53,8 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
-      - name: Install mypy and the runtime packages
-        run: |
-          uv sync --frozen
-          uv pip install mypy
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Install the locked packages (mypy is pinned in the dev group)
+        run: uv sync --frozen
 
       - name: Type check
-        run: mypy   # any error fails; src/core is at zero and stays there
+        run: uv run --frozen mypy   # any error fails; src/core is at zero and stays there
