@@ -1581,6 +1581,33 @@ class ArchivePasswordNotOnCommandLineTests(unittest.TestCase):
             self.assertNotIn("s3cret", args)
         self.assertIn("|s3cret", seen)
 
+    def test_unrar_gets_the_password_on_its_input_not_in_its_arguments(self):
+        from core.processing import archives
+
+        archives._extract_tool(self.tmp / "a.rar", self.out, "s3cret", None, None, self.fake)
+        lines = [x for x in self.log.read_text(encoding="utf-8").splitlines() if x]
+        self.assertEqual(len(lines), 2)  # the listing check and the extraction
+        for line in lines:
+            args, _, typed = line.partition("|")
+            self.assertNotIn("s3cret", args)
+            self.assertIn("'-p'", args)  # -p alone: unrar asks, and reads the answer from its input
+            self.assertEqual(typed, "s3cret")
+
+    def test_unrar_without_a_password_never_asks(self):
+        from core.processing import archives
+
+        archives._extract_tool(self.tmp / "a.rar", self.out, "", None, None, self.fake)
+        for line in [x for x in self.log.read_text(encoding="utf-8").splitlines() if x]:
+            args, _, typed = line.partition("|")
+            self.assertIn("'-p-'", args)
+            self.assertEqual(typed, "")
+
+    def test_a_password_with_a_line_break_cannot_type_a_second_answer(self):
+        from core.processing import archives
+
+        self.assertEqual(archives._unrar_password("ab\ncd"), ("-p", "abcd\n"))
+        self.assertEqual(archives._unrar_password(""), ("-p-", None))
+
     def test_an_archive_without_a_password_is_run_without_input(self):
         from core.processing import archives
 

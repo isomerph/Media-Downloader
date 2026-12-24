@@ -7,6 +7,8 @@ failed that time; [run from source](RUN_FROM_SOURCE.md) instead.
 
 You always need **FFmpeg and FFprobe** installed. They are not bundled.
 
+Some sites need yt-dlp to run JavaScript to find the media link. For that, install **Deno** or **Node.js 20 or newer** (either one is enough; the app prefers Deno). The setup wizard offers one of them when neither is found.
+
 ## Linux (x86-64)
 
 1. Download `MediaDownloaderUltra-v<version>-linux-x86_64.tar.gz` from the release and check it against `SHA256SUMS`:

@@ -22,6 +22,23 @@ class Choosing(unittest.TestCase):
         ]
         self.assertEqual([t.key for t in di.missing_tools(results)], ["ffmpeg", "deno"])
 
+    def test_deno_and_node_are_alternatives(self):
+        def offered(deno_ok, node_ok):
+            results = [
+                {"name": "Deno", "ok": deno_ok},
+                {"name": "Node.js", "ok": node_ok},
+            ]
+            return [t.key for t in di.missing_tools(results)]
+
+        self.assertEqual(sorted(offered(False, False)), ["deno", "node"])
+        self.assertEqual(offered(True, False), [])
+        self.assertEqual(offered(False, True), [])
+
+    def test_node_install_commands(self):
+        node = di.TOOLS["node"]
+        self.assertEqual(di.install_command(node, "windows", HAS_WINGET)[3], "OpenJS.NodeJS.LTS")
+        self.assertEqual(di.manual_command(node, "linux"), "sudo apt install nodejs")
+
     def test_commands_per_system(self):
         ff = di.TOOLS["ffmpeg"]
         win = di.install_command(ff, "windows", HAS_WINGET)

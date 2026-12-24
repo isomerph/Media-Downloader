@@ -119,6 +119,6 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 | **curl-cffi** | Browser impersonation for protected sites |
 | **FFmpeg / FFprobe** | Conversion, processing and inspection |
 | **aria2** *(optional)* | External download acceleration |
-| **Deno** *(optional)* | JavaScript runtime for some extractors |
+| **Deno** or **Node.js 20+** *(optional)* | JavaScript runtime for some extractors; Deno is preferred, Node.js is used when Deno is missing |
 
 </details>

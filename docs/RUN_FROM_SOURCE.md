@@ -23,7 +23,7 @@ start the app and how to fix the usual problems. No Python knowledge is needed.
 | **uv** | installs the right Python and every locked package into a private `.venv` | yes |
 | **FFmpeg and FFprobe** | merging, converting, verifying and the media tools | yes |
 | aria2 | optional external download engine | no |
-| Deno | optional, needed by yt-dlp for some sites | no |
+| Deno or Node.js 20+ | optional, needed by yt-dlp for some sites (one of them is enough) | no |
 | Node.js | only to run the full test suite | developers only |
 
 You do **not** need to install Python yourself: uv downloads it. Python **3.12 or 3.13** works; use **3.13**. Python 3.14

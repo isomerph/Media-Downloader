@@ -45,7 +45,7 @@ These are open on purpose or not done yet; see `ROADMAP.md` for the owner and st
 
 - yt-dlp's own connections are not checked against internal addresses at connect time. Links from phones and the
   extension that point inside the network are refused when they are added (see `API.md`).
-- `unrar` takes the password on the command line (7-Zip does not).
+- RAR passwords are typed to `unrar` on its input (`-p` with no value, so it asks and reads the pipe), never put on the command line; this follows the RAR source and could not be run against a real `unrar` here, so check it once with a password-protected RAR on Windows. 7-Zip is used first when it is installed.
 - Saved logins are only encrypted on Windows (DPAPI); elsewhere they sit in an owner-only file.
 - LAN pairing can use HTTPS with a self-signed certificate, but there is no way yet to trust it other than comparing
   the fingerprint by eye.

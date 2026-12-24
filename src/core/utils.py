@@ -268,6 +268,47 @@ def find_bundled_deno() -> str | None:
     return _bundled_binary("deno")
 
 
+def find_bundled_node() -> str | None:
+    """Path to a Node.js executable (bundled or on PATH), or None."""
+    return _bundled_binary("node")
+
+
+NODE_MIN_MAJOR = 20  # the oldest Node.js yt-dlp accepts as a JavaScript runtime
+_NODE_VERSIONS: dict[str, tuple[int, str]] = {}
+
+
+def node_major_version(path: str) -> tuple[int, str]:
+    """``(major version, first output line)`` of the Node.js at ``path``; major 0 when it cannot be run."""
+    if path in _NODE_VERSIONS:
+        return _NODE_VERSIONS[path]
+    try:
+        done = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+            **_subprocess_creation_flags(),
+        )
+        line = ((done.stdout or "").strip().splitlines() or [""])[0]
+        match = re.match(r"v?(\d+)\.", line)
+        result = (int(match.group(1)), line[:40]) if match and done.returncode == 0 else (0, line[:40])
+    except (OSError, subprocess.SubprocessError):
+        result = (0, "")
+    _NODE_VERSIONS[path] = result
+    return result
+
+
+def usable_node() -> str | None:
+    """A Node.js new enough for yt-dlp, or None."""
+    found = find_bundled_node()
+    if found and node_major_version(found)[0] >= NODE_MIN_MAJOR:
+        return found
+    return None
+
+
 def update_ytdlp_with_rollback(python: str, previous: str, run=None, timeout: int = 120) -> tuple[bool, str]:
     """``pip install -U yt-dlp``, then check the new copy still starts; if it does not, put ``previous`` back.
 
@@ -353,6 +394,10 @@ def resolve_optional_ydl_extras() -> dict:
     deno_found = find_bundled_deno()
     if deno_found:
         extras["js_runtimes"] = {"deno": {"path": deno_found}}
+    else:  # Deno is preferred; a recent Node.js does the same job
+        node_found = usable_node()
+        if node_found:
+            extras["js_runtimes"] = {"node": {"path": node_found}}
     return extras
 
 
@@ -1402,6 +1447,16 @@ def check_deno() -> tuple:
     return False, "Not installed - only affects sites that need JS execution to resolve a link"
 
 
+def check_node() -> tuple:
+    found = find_bundled_node()
+    if not found:
+        return False, "Not installed - optional; Deno or Node.js lets yt-dlp run the JavaScript some sites need"
+    major, line = node_major_version(found)
+    if major >= NODE_MIN_MAJOR:
+        return True, f"Found ({found}) {line}"
+    return False, f"Found ({found}) but it is {line or 'not runnable'}; yt-dlp needs Node.js {NODE_MIN_MAJOR} or newer"
+
+
 def check_aria2c() -> tuple:
     bundled = find_bundled_aria2c()
     if bundled:
@@ -1428,12 +1483,14 @@ def run_dependency_checks(folder_path: str) -> list:
     yt_dlp_ok, yt_dlp_detail = check_yt_dlp()
     ffmpeg_ok, ffmpeg_detail = check_ffmpeg()
     deno_ok, deno_detail = check_deno()
+    node_ok, node_detail = check_node()
     aria2c_ok, aria2c_detail = check_aria2c()
     folder_ok, folder_detail = check_folder_writable(folder_path)
     return [
         {"name": "yt-dlp", "ok": yt_dlp_ok, "detail": yt_dlp_detail, "required": True},
         {"name": "ffmpeg", "ok": ffmpeg_ok, "detail": ffmpeg_detail, "required": True},
         {"name": "Deno", "ok": deno_ok, "detail": deno_detail, "required": False},
+        {"name": "Node.js", "ok": node_ok, "detail": node_detail, "required": False},
         {"name": "aria2c", "ok": aria2c_ok, "detail": aria2c_detail, "required": False},
         {"name": "Download folder", "ok": folder_ok, "detail": folder_detail, "required": True},
     ]
