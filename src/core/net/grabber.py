@@ -55,6 +55,14 @@ class GrabError(Exception):
     pass
 
 
+class GrabAuthRequired(GrabError):
+    """The server answered 401: the page needs a sign-in for ``host`` (saved with ``core.net.logins.set_login``)."""
+
+    def __init__(self, host: str, message: str):
+        super().__init__(message)
+        self.host = host
+
+
 class _LinkParser(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -159,6 +167,7 @@ def grab_page(
 
     With ``render`` the page is opened in an installed browser first, so links built by JavaScript are found.
     """
+    import urllib.error
     import urllib.request
 
     if render:
@@ -193,6 +202,10 @@ def grab_page(
             final_url = response.geturl()
     except GrabError:
         raise
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            raise GrabAuthRequired(urlparse(url.strip()).hostname or "", "The site asks for a sign-in (401).") from exc
+        raise GrabError(f"Could not open the page: {exc}") from exc
     except Exception as exc:  # noqa: BLE001
         raise GrabError(f"Could not open the page: {exc}") from exc
     if len(body) > MAX_PAGE_BYTES:

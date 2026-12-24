@@ -2,8 +2,11 @@
 
 import json
 import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _testkit  # noqa: F401
 from core.system.integration import ApiService
@@ -41,6 +44,11 @@ HANDLED = {
     ("GET", "/v1/queues"),
     ("PUT", "/v1/queues"),
     ("GET", "/v1/history"),
+    ("GET", "/v1/stats"),
+    ("POST", "/v1/window/show"),
+    ("GET", "/v1/grab/projects"),
+    ("GET", "/v1/grab/projects/{id}"),
+    ("POST", "/v1/grab/projects/{id}/run"),
     ("GET", "/v1/torrents"),
     ("POST", "/v1/torrents"),
     ("GET", "/v1/torrents/{id}"),
@@ -91,6 +99,8 @@ SAMPLE_TORRENT = "a" * 40
 
 
 def concrete(path: str) -> str:
+    if path.startswith("/v1/grab/"):
+        return path.replace("{id}", "1")
     if path.startswith("/v1/torrents/") and "{id}" in path:
         return path.replace("{id}", SAMPLE_TORRENT).replace("{action}", "pause")
     return path.replace("{id}", SAMPLE_ID).replace("{action}", "pause")
@@ -128,6 +138,17 @@ class DocsMatchCodeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.documented = parse_table(API_MD.read_text("utf-8"))
+        # The grabber routes read the app database: use an empty one so no real project is scanned.
+        import core.base as base
+
+        cls._dir = tempfile.mkdtemp()
+        cls._patch = patch.object(base, "HISTORY_PATH", Path(cls._dir) / "h.json")
+        cls._patch.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._patch.stop()
+        shutil.rmtree(cls._dir, True)
 
     def test_the_table_was_found(self):
         self.assertGreater(len(self.documented), 20)

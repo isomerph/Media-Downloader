@@ -18,7 +18,7 @@ class FakeApi:
         self.statuses = list(statuses or ["Done"])
         self.requests = []
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, timeout=None):
         self.requests.append((method, path, body))
         if (method, path) in self.answers:
             answer = self.answers[(method, path)]
@@ -48,6 +48,26 @@ class EnvelopeTests(unittest.TestCase):
         self.assertEqual(
             docs, [{"schema": 1, "ok": True, "command": "status", "result": {"version": "1", "queued": 2}}]
         )
+
+    def test_stats_and_show_window(self):
+        api = FakeApi({("GET", "/stats"): {"speed_bytes_per_second": 0}, ("POST", "/window/show"): {"shown": True}})
+        self.assertEqual(run(["stats"], api)[0], 0)
+        self.assertEqual(run(["show-window"], api)[0], 0)
+        refused = FakeApi({("POST", "/window/show"): ApiRequestError("API returned 501: no window", 501)})
+        self.assertEqual(run(["show-window"], refused)[0], 1)
+
+    def test_project_commands(self):
+        api = FakeApi(
+            {
+                ("GET", "/grab/projects"): {"projects": []},
+                ("GET", "/grab/projects/3?limit=500&kind=video"): {"total": 0, "links": []},
+                ("POST", "/grab/projects/3/run"): {"found": 0, "new": 0, "gone": 0},
+            }
+        )
+        for argv in (["projects"], ["project", "3", "--kind", "video"], ["project-run", "3"]):
+            code, docs = run(argv, api)
+            self.assertEqual((code, docs[0]["ok"]), (0, True), argv)
+        self.assertEqual(run(["project", "abc"], FakeApi())[0], 2)
 
     def test_usage_errors_are_json_and_exit_2(self):
         for argv in ([], ["nope"], ["add"], ["queue", "explode"], ["wait"]):

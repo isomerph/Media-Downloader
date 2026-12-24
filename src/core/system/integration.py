@@ -368,6 +368,10 @@ class ApiBackend:
     def history(self, query: str, limit: int) -> list[dict]:
         return []
 
+    def show_window(self) -> bool:
+        """Bring the main window to the front. False when there is no window (the headless server)."""
+        return False
+
     def torrents(self):
         """The torrent hub (``core.downloads.torrent.TorrentHub``); tests replace it."""
         from core.downloads import torrent
@@ -525,6 +529,12 @@ class ApiService:
             restricted = scope == "device" or headers.get("x-mdu-client") == "extension"
             if restricted and not self._local_links_allowed() and route == "/downloads" and method == "POST":
                 self._refuse_local_links(data)
+            if route == "/grab" or route.startswith("/grab/"):
+                if restricted:
+                    raise ApiError(403, "Site grabber projects are not available to this client")
+                if method == "POST" and limits is not None:
+                    self._take(client, "expensive", 1, limits.expensive_per_minute, "site scans")
+                return 200, self._grab(method, route, query)
             return 200, self.invoke(lambda: self._dispatch(method, route, query, data, max_queued))
         except ApiError as exc:
             payload: dict[str, Any] = {"error": exc.message}
@@ -607,6 +617,12 @@ class ApiService:
             except Exception:  # noqa: BLE001 - torrents are optional here
                 status["torrents"] = {}
             return status
+        if route == "/stats" and method == "GET":
+            return self._stats(mgr)
+        if route == "/window/show" and method == "POST":
+            if not self.backend.show_window():
+                raise ApiError(501, "There is no window: this is the headless server")
+            return {"shown": True}
         if route == "/downloads" and method == "GET":
             wanted = {s.strip().lower() for s in (query.get("status") or "").split(",") if s.strip()}
             try:
@@ -667,6 +683,85 @@ class ApiService:
         if route.startswith("/torrents"):
             return self._torrents(method, route, query, data)
         raise ApiError(404 if route != "/" else 400, "Unknown route or method")
+
+    @staticmethod
+    def _stats(mgr) -> dict:
+        """Live numbers: the combined speed of what is downloading now, who is downloading, and the counts."""
+        active = []
+        total = 0.0
+        for item_id, item in list(mgr.queue_items.items()):
+            if item.get("status") != "Downloading":
+                continue
+            speed = item.get("speed")
+            speed = float(speed) if isinstance(speed, (int, float)) and math.isfinite(speed) and speed > 0 else 0.0
+            total += speed
+            active.append({"id": item_id, "title": item.get("title"), "speed": speed, "eta": item.get("eta")})
+        return {
+            "speed_bytes_per_second": total,
+            "active": active,
+            "counts": mgr.summary_counts(),
+            "paused": bool(getattr(mgr, "queue_paused", False)),
+        }
+
+    # ---- site grabber projects (they need no window, so they run on the request thread) ---------------
+    GRAB_RUN_SECONDS = 120.0
+
+    def _grab(self, method: str, route: str, query: dict) -> Any:
+        from core.net import grabber_projects as gp
+        from core.net.grabber import GrabError
+
+        def project_json(p) -> dict:
+            return {
+                "id": p.id,
+                "name": p.name,
+                "url": p.url,
+                "settings": p.settings,
+                "last_run": p.last_run,
+                "last_report": p.last_report,
+            }
+
+        try:
+            if route == "/grab/projects" and method == "GET":
+                return {"projects": [project_json(p) for p in gp.list_projects()]}
+            m = re.fullmatch(r"/grab/projects/(\d+)(/run)?", route)
+            if m is None:
+                raise ApiError(404, "Unknown route or method")
+            pid = int(m.group(1))
+            if m.group(2) is None and method == "GET":
+                try:
+                    limit = max(1, min(5000, int(query.get("limit", 500))))
+                except ValueError:
+                    raise ApiError(400, "limit must be a number")
+                links = gp.load_results(pid)
+                kind = query.get("kind", "")
+                shown = [link for link in links if not kind or link.kind == kind]
+                return {
+                    "project": project_json(gp.get_project(pid)),
+                    "total": len(links),
+                    "links": [
+                        {"url": l.url, "name": l.name, "kind": l.kind, "size": l.size, "text": l.text}
+                        for l in shown[:limit]
+                    ],
+                }
+            if m.group(2) and method == "POST":
+                deadline = time.monotonic() + self.GRAB_RUN_SECONDS
+                result = gp.run_project(pid, should_stop=lambda: time.monotonic() > deadline)
+                finished = time.monotonic() <= deadline
+                return {
+                    "finished": finished,
+                    "saved": finished,
+                    "found": len(result.links),
+                    "new": result.new,
+                    "gone": result.gone,
+                    "pages_read": result.report.pages_read,
+                    "pages_failed": result.report.pages_failed,
+                    "stopped_at_limit": result.report.stopped_at_limit,
+                }
+            raise ApiError(404, "Unknown route or method")
+        except gp.ProjectError as exc:
+            raise ApiError(404, str(exc))
+        except GrabError as exc:
+            raise ApiError(502, f"The site could not be read: {exc}")
 
     # ---- torrents ---------------------------------------------------------------------------------
     def _torrent_engine(self):
@@ -1192,6 +1287,39 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     },
     {
+        "name": "get_stats",
+        "description": "Live numbers: combined download speed in bytes per second, the downloads running now with their speed and ETA, and the queue counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "show_window",
+        "description": "Bring the Media Downloader window to the front (not available when the app runs without a window).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "list_grab_projects",
+        "description": "Saved site-grabber projects (address, scan settings, when each was last scanned).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_grab_project",
+        "description": "The links a saved site-grabber project found on its last scan.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "kind": {"type": "string", "description": "Only this kind, such as video, archive or document"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["id"],
+        },
+    },
+    {
+        "name": "run_grab_project",
+        "description": "Scan a saved site-grabber project again (up to two minutes) and report new and gone links.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+    },
+    {
         "name": "queue_status",
         "description": "Queue counts and whether the queue is paused.",
         "inputSchema": {"type": "object", "properties": {}},
@@ -1227,7 +1355,7 @@ class ApiClient:
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
         self.client = client  # "extension" when the browser's native host is calling
 
-    def request(self, method: str, path: str, body: dict | None = None) -> Any:
+    def request(self, method: str, path: str, body: dict | None = None, timeout: float | None = None) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(
             self.base + "/v1" + path,
@@ -1241,7 +1369,7 @@ class ApiClient:
         )
         try:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the app is local: no proxy
-            with opener.open(req, timeout=self.timeout) as resp:
+            with opener.open(req, timeout=timeout or self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             try:
@@ -1305,6 +1433,21 @@ def call_tool(api: ApiClient, name: str, args: dict[str, Any]) -> Any:
         return api.request(
             "GET", "/downloads" + (f"?status={quote(str(args['status']))}" if args.get("status") else "")
         )
+    if name == "get_stats":
+        return api.request("GET", "/stats")
+    if name == "show_window":
+        return api.request("POST", "/window/show", {})
+    if name == "list_grab_projects":
+        return api.request("GET", "/grab/projects")
+    if name in ("get_grab_project", "run_grab_project"):
+        try:
+            pid = int(args.get("id"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise RuntimeError('"id" must be a project number') from None
+        if name == "run_grab_project":
+            return api.request("POST", f"/grab/projects/{pid}/run", {}, timeout=ApiService.GRAB_RUN_SECONDS + 30)
+        extra = "".join(f"&{k}={quote(str(args[k]))}" for k in ("kind", "limit") if args.get(k) not in (None, ""))
+        return api.request("GET", f"/grab/projects/{pid}" + (f"?{extra[1:]}" if extra else ""))
     if name == "queue_status":
         return api.request("GET", "/status")
     if name == "queue_control":
@@ -1354,7 +1497,9 @@ def handle_message(msg: dict, api: ApiClient) -> dict | None:
     if method == "tools/call":
         raw_params = msg.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
-        name, args = params.get("name"), params.get("arguments") or {}
+        name, args = params.get("name"), params.get("arguments")
+        if args is None:
+            args = {}
         if name not in {t["name"] for t in TOOLS}:
             return err(-32602, f"Unknown tool: {name}")
         if not isinstance(args, dict):
@@ -1363,7 +1508,10 @@ def handle_message(msg: dict, api: ApiClient) -> dict | None:
             result = call_tool(api, name, args)
             return ok({"content": [{"type": "text", "text": json.dumps(result, indent=2)}], "isError": False})
         except Exception as exc:  # noqa: BLE001 - report tool failures to the model, not as protocol errors
-            return ok({"content": [{"type": "text", "text": str(exc)}], "isError": True})
+            text = str(exc)
+            if isinstance(exc, ApiRequestError) and exc.status in (401, 403) and not text.endswith("."):
+                text += ". The API token was missing or refused: set MDU_API_TOKEN, or start the app so its token file exists."
+            return ok({"content": [{"type": "text", "text": text}], "isError": True})
     return err(-32601, f"Method not found: {method}")
 
 

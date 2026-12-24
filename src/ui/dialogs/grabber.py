@@ -46,6 +46,7 @@ class _SortItem(QTableWidgetItem):
 class SiteGrabberDialog(QDialog):
     scanned = Signal(object, str)  # (links or None, error text)
     size_found = Signal(str, object)  # (address, size)
+    sign_in_needed = Signal(str)  # host that answered 401
     crawl_progress = Signal(int, str)  # (pages read so far, the page just read)
 
     def __init__(self, start_url: str = "", options: dict | None = None, parent=None):
@@ -68,6 +69,7 @@ class SiteGrabberDialog(QDialog):
         self._crawl_report: G.CrawlReport | None = None
         self._project_id: int | None = None  # the saved project this scan belongs to
         self._scanned_fresh = False
+        self._asked_sign_in = ""
 
         layout = QVBoxLayout(self)
         layout.addWidget(
@@ -101,6 +103,11 @@ class SiteGrabberDialog(QDialog):
             tr("Restore the address, the settings and the links found last time. Nothing is downloaded.", "SiteGrabber")
         )
         self.project_open_btn.clicked.connect(self.open_project)
+        self.project_rerun_btn = QPushButton(tr("Rerun", "SiteGrabber"))
+        self.project_rerun_btn.setToolTip(
+            tr("Open the project and scan it again, then show what is new or gone.", "SiteGrabber")
+        )
+        self.project_rerun_btn.clicked.connect(self.rerun_project)
         self.project_save_btn = QPushButton(tr("Save as project", "SiteGrabber"))
         self.project_save_btn.setToolTip(
             tr(
@@ -111,7 +118,7 @@ class SiteGrabberDialog(QDialog):
         self.project_save_btn.clicked.connect(self.save_project)
         self.project_delete_btn = QPushButton(tr("Delete", "SiteGrabber"))
         self.project_delete_btn.clicked.connect(self.delete_project)
-        for button in (self.project_open_btn, self.project_save_btn, self.project_delete_btn):
+        for button in (self.project_open_btn, self.project_rerun_btn, self.project_save_btn, self.project_delete_btn):
             projects.addWidget(button)
         layout.addLayout(projects)
         self._reload_projects()
@@ -152,6 +159,15 @@ class SiteGrabberDialog(QDialog):
                 "SiteGrabber",
             )
         )
+        self.workers_spin = QSpinBox()
+        self.workers_spin.setRange(1, G.MAX_CRAWL_WORKERS)
+        self.workers_spin.setValue(1)
+        self.workers_spin.setPrefix(tr("Pages at once: ", "SiteGrabber"))
+        self.workers_spin.setToolTip(
+            tr("How many pages are read at the same time. Higher is faster but harder on the site.", "SiteGrabber")
+        )
+        self.workers_spin.setAccessibleName(tr("Pages read at once", "SiteGrabber"))
+        crawl.addWidget(self.workers_spin)
         for box in (self.crawl_same_host, self.crawl_under_path, self.crawl_robots, self.render_check):
             crawl.addWidget(box)
         crawl.addStretch(1)
@@ -231,6 +247,7 @@ class SiteGrabberDialog(QDialog):
         self._refresh_timer.setInterval(150)
         self._refresh_timer.timeout.connect(self._refresh)
         self.scanned.connect(self._on_scanned)
+        self.sign_in_needed.connect(self._on_sign_in_needed)
         self.size_found.connect(self._on_size)
         self.crawl_progress.connect(self._on_crawl_progress)
         self._set_status(tr("Enter an address and press Scan.", "SiteGrabber"))
@@ -268,6 +285,7 @@ class SiteGrabberDialog(QDialog):
         under_path = self.crawl_under_path.isChecked()
         robots = self.crawl_robots.isChecked()
         render = self.render_check.isChecked()
+        workers = self.workers_spin.value()
         if depth > 1:
             self.pages_check.setChecked(False)
 
@@ -287,11 +305,15 @@ class SiteGrabberDialog(QDialog):
                     should_stop=self._stop.is_set,
                     on_progress=progress,
                     render=render,
+                    workers=workers,
                 )
                 self._crawl_report = report
                 self._scanned_fresh = True
                 if not self._stop.is_set():
                     self._emit(self.scanned, links, "")
+            except G.GrabAuthRequired as exc:
+                if not self._stop.is_set():
+                    self._emit(self.sign_in_needed, exc.host)
             except G.GrabError as exc:
                 if not self._stop.is_set():
                     self._emit(self.scanned, None, str(exc))
@@ -301,6 +323,41 @@ class SiteGrabberDialog(QDialog):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _on_sign_in_needed(self, host: str) -> None:
+        """A page answered 401: ask for a login once, keep it in the login store (never in a project), scan again."""
+        self._scanning = False
+        self.scan_btn.setEnabled(True)
+        url = self.url_edit.text().strip()
+        if not url.lower().startswith("https://") or not host:
+            self._set_status(tr("The site asks for a sign-in. A saved login is only sent over https.", "SiteGrabber"))
+            return
+        if self._asked_sign_in == host:  # the saved login was refused: do not loop
+            self._set_status(tr("The site refused the saved login for {host}.", "SiteGrabber").format(host=host))
+            return
+        user, ok = QInputDialog.getText(
+            self, tr("Sign in", "SiteGrabber"), tr("User name for {host}:", "SiteGrabber").format(host=host)
+        )
+        if not ok or not user.strip():
+            self._set_status(tr("The site asks for a sign-in.", "SiteGrabber"))
+            return
+        password, ok = QInputDialog.getText(
+            self,
+            tr("Sign in", "SiteGrabber"),
+            tr("Password for {user}:", "SiteGrabber").format(user=user.strip()),
+            QLineEdit.EchoMode.Password,
+        )
+        if not ok:
+            return
+        from core.net import logins
+
+        try:
+            logins.set_login(host, user.strip(), password)
+        except OSError as exc:
+            self._set_status(str(exc))
+            return
+        self._asked_sign_in = host
+        self.scan()
+
     def _settings(self) -> dict:
         return {
             "depth": int(self.depth_combo.currentData() or 1),
@@ -309,6 +366,7 @@ class SiteGrabberDialog(QDialog):
             "stay_under_path": self.crawl_under_path.isChecked(),
             "respect_robots": self.crawl_robots.isChecked(),
             "render": self.render_check.isChecked(),
+            "workers": self.workers_spin.value(),
         }
 
     def _reload_projects(self, select: int | None = None) -> None:
@@ -325,6 +383,7 @@ class SiteGrabberDialog(QDialog):
                 self.project_combo.setCurrentIndex(index)
         has = self.project_combo.count() > 0
         self.project_open_btn.setEnabled(has)
+        self.project_rerun_btn.setEnabled(has)
         self.project_delete_btn.setEnabled(has)
 
     def open_project(self) -> None:
@@ -348,6 +407,7 @@ class SiteGrabberDialog(QDialog):
         self.crawl_under_path.setChecked(s["stay_under_path"])
         self.crawl_robots.setChecked(s["respect_robots"])
         self.render_check.setChecked(s["render"])
+        self.workers_spin.setValue(s["workers"])
         self._project_id = project.id
         self._on_scanned(links, "")
         if links:
@@ -356,6 +416,11 @@ class SiteGrabberDialog(QDialog):
                     "%1", str(len(links))
                 )
             )
+
+    def rerun_project(self) -> None:
+        self.open_project()
+        if self._project_id is not None and not self._scanning:
+            self.scan()
 
     def save_project(self) -> None:
         url = self.url_edit.text().strip()
@@ -400,6 +465,7 @@ class SiteGrabberDialog(QDialog):
         self._reload_projects()
 
     def _on_scanned(self, links, error: str) -> None:
+        self._asked_sign_in = ""
         self._scanning = False
         self.scan_btn.setEnabled(True)
         if links is None:

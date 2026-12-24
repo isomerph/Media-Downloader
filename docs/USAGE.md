@@ -182,7 +182,7 @@ uv run python src/ui/main.py --ctl status
 {"schema": 1, "ok": false, "command": "get", "error": {"code": "not_found", "message": "API returned 404: ..."}}
 ```
 
-- Commands: `status`, `list [--status S]`, `get ID`, `explain ID`, `activity ID`, `add URL... [--folder F] [--allow-duplicates] [--wait --timeout N]`, `wait ID... [--timeout N]`, `pause|resume|cancel|retry|remove ID`, `queue pause|resume|cancel|retry-failed`, `history [--query Q] [--limit N]`.
+- Commands: `status`, `list [--status S]`, `get ID`, `explain ID`, `activity ID`, `add URL... [--folder F] [--allow-duplicates] [--wait --timeout N]`, `wait ID... [--timeout N]`, `pause|resume|cancel|retry|remove ID`, `queue pause|resume|cancel|retry-failed`, `history [--query Q] [--limit N]`, `stats`, `show-window`, `projects`, `project ID [--kind K] [--limit N]`, `project-run ID`.
 - **Operation IDs** are the download IDs that `add` returns in `result.ids`; pass them to `get`, `wait` and the others. Links the app refused are listed in `result.rejected`.
 - `wait` and `add --wait` return when every download is Done, Failed or Canceled, or when the time limit (at most 300 seconds) passes; then each item has `timed_out`.
 - **Exit status:** 0 success; 1 a download failed or was canceled, or the app refused the request; 2 wrong arguments; 3 timed out while waiting; 4 the app is not reachable or the token was rejected.

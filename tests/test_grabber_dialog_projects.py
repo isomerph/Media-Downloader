@@ -68,6 +68,50 @@ class GrabberDialogProjectTests(unittest.TestCase):
         self.assertFalse(dialog.project_open_btn.isEnabled())
         self.assertIsNotNone(project)
 
+    def test_workers_are_saved_and_restored(self):
+        dialog = SiteGrabberDialog("https://example.com/")
+        self.addCleanup(dialog.deleteLater)
+        dialog.workers_spin.setValue(3)
+        with patch.object(QInputDialog, "getText", return_value=("w", True)):
+            dialog.save_project()
+        self.assertEqual(GP.list_projects()[0].settings["workers"], 3)
+        other = SiteGrabberDialog("")
+        self.addCleanup(other.deleteLater)
+        other.open_project()
+        self.assertEqual(other.workers_spin.value(), 3)
+
+    def test_rerun_opens_then_scans(self):
+        GP.create_project("x", "https://example.com/")
+        dialog = SiteGrabberDialog("")
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(SiteGrabberDialog, "scan") as scan:
+            dialog.rerun_project()
+        scan.assert_called_once()
+        self.assertEqual(dialog.url_edit.text(), "https://example.com/")
+
+    def test_401_asks_once_saves_login_and_rescans_but_not_forever(self):
+        dialog = SiteGrabberDialog("https://example.com/private/")
+        self.addCleanup(dialog.deleteLater)
+        answers = iter([("bob", True), ("pw", True)])
+        with (
+            patch.object(QInputDialog, "getText", side_effect=lambda *a, **k: next(answers)),
+            patch("core.net.logins.set_login") as set_login,
+            patch.object(SiteGrabberDialog, "scan") as scan,
+        ):
+            dialog._on_sign_in_needed("example.com")
+            set_login.assert_called_once_with("example.com", "bob", "pw")
+            scan.assert_called_once()
+            dialog._on_sign_in_needed("example.com")  # refused again: no second prompt
+            set_login.assert_called_once()
+            scan.assert_called_once()
+
+    def test_401_over_plain_http_never_prompts(self):
+        dialog = SiteGrabberDialog("http://example.com/")
+        self.addCleanup(dialog.deleteLater)
+        with patch.object(QInputDialog, "getText") as ask:
+            dialog._on_sign_in_needed("example.com")
+        ask.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

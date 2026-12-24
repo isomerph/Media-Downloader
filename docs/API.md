@@ -23,6 +23,11 @@ curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]
 | `GET /v1/queues` | Named queues: settings, waiting and running counts, whether each may start now |
 | `PUT /v1/queues` | `{"queues": {"Night": {"max_concurrent": 2, "paused": false, "days": "weekend", "start": "22:00", "end": "06:00"}}}` replaces the queue rules |
 | `GET /v1/history?q=text&limit=50` | Search finished downloads |
+| `GET /v1/stats` | Combined speed (bytes per second), the downloads running now, queue counts |
+| `POST /v1/window/show` | Bring the app window to the front (501 when the app runs without a window) |
+| `GET /v1/grab/projects` | Saved site-grabber projects |
+| `GET /v1/grab/projects/{id}?kind=video&limit=500` | The links a project found on its last scan |
+| `POST /v1/grab/projects/{id}/run` | Scan the project again (up to two minutes); answers `found`, `new`, `gone`, `pages_read`, `finished`. Not available to the browser extension or paired devices |
 | `GET /v1/torrents` | Every torrent (state, progress, speeds, ratio, peers, queue position) plus global status |
 | `POST /v1/torrents` | `{"sources": ["magnet:?...", "https://x.test/a.torrent", "C:/files/b.torrent"], "folder": "...", "paused": false, "sequential": false, "label": "", "trackers": [], "file_priorities": [4, 0, 7], "force_start": false}` (`file_priorities` works with one source: one 0-7 value per file, 0 = skip) |
 | `GET /v1/torrents/{id}` | Detail: files with priorities, trackers, peers, piece map, info (comment, piece size, magnet link) |
@@ -78,7 +83,7 @@ address.
 ```
 
 Tools: `add_downloads`, `list_downloads`, `get_download`, `pause_download`, `resume_download`, `cancel_download`,
-`retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`, `wait_for_download` (waits up to 300 s per call, then returns the current state with `timed_out`), `explain_download`, `download_activity`.
+`retry_download`, `remove_download`, `queue_status`, `queue_control`, `search_history`, `wait_for_download` (waits up to 300 s per call, then returns the current state with `timed_out`), `explain_download`, `download_activity`, `get_stats`, `show_window`, `list_grab_projects`, `get_grab_project`, `run_grab_project`.
 
 
 ## Running without a window

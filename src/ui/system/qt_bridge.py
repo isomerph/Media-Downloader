@@ -156,6 +156,15 @@ class WindowBackend(ApiBackend):
     def manager(self):
         return self.w._core_queue_manager
 
+    def show_window(self) -> bool:
+        w = self.w
+        if w.isMinimized():
+            w.showNormal()
+        w.show()
+        w.raise_()
+        w.activateWindow()
+        return True
+
     def default_folder(self) -> str:
         panel = self.w.options_panel
         return str(

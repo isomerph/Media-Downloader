@@ -80,6 +80,16 @@ def build_parser() -> argparse.ArgumentParser:
     history = sub.add_parser("history", help="search finished downloads")
     history.add_argument("--query", default="")
     history.add_argument("--limit", type=int, default=20)
+    sub.add_parser("stats", help="combined speed, running downloads and queue counts")
+    sub.add_parser("show-window", help="bring the app window to the front")
+    sub.add_parser("projects", help="list saved site-grabber projects")
+    project = sub.add_parser("project", help="the links a saved site-grabber project found")
+    project.add_argument("id", type=int)
+    project.add_argument("--kind", default="")
+    project.add_argument("--limit", type=int, default=500)
+    sub.add_parser("project-run", help="scan a saved site-grabber project again (up to two minutes)").add_argument(
+        "id", type=int
+    )
     return p
 
 
@@ -168,6 +178,17 @@ def run(args: argparse.Namespace, api: Any, out: TextIO) -> int:
         _emit(out, cmd, result=api.request("DELETE", f"/downloads/{q(args.id)}"))
     elif cmd == "queue":
         _emit(out, cmd, result=api.request("POST", f"/queue/{args.action}"))
+    elif cmd == "stats":
+        _emit(out, cmd, result=api.request("GET", "/stats"))
+    elif cmd == "show-window":
+        _emit(out, cmd, result=api.request("POST", "/window/show", {}))
+    elif cmd == "projects":
+        _emit(out, cmd, result=api.request("GET", "/grab/projects"))
+    elif cmd == "project":
+        extra = f"&kind={q(args.kind)}" if args.kind else ""
+        _emit(out, cmd, result=api.request("GET", f"/grab/projects/{args.id}?limit={max(1, args.limit)}{extra}"))
+    elif cmd == "project-run":
+        _emit(out, cmd, result=api.request("POST", f"/grab/projects/{args.id}/run", {}, timeout=150.0))
     elif cmd == "history":
         _emit(out, cmd, result=api.request("GET", f"/history?q={q(args.query)}&limit={max(1, int(args.limit))}"))
     return EXIT_OK
