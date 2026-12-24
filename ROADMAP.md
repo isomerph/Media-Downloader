@@ -44,14 +44,13 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ## Do next (in this order)
 
-1. **S8** Dependabot alerts on `main`.
-2. **P2** the two untried engine experiments (connection reuse, writer thread), each only if the benchmark gains.
-3. **S4** keychain research note, then the owner's approval.
-4. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
-5. **A3** API usability (token UX, OpenAPI file, examples).
-6. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
-7. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
-8. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
+1. **P2** the two untried engine experiments (connection reuse, writer thread), each only if the benchmark gains.
+2. **S4** keychain research note, then the owner's approval.
+3. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
+4. **A3** API usability (token UX, OpenAPI file, examples).
+5. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
+6. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+7. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
 
@@ -108,11 +107,15 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 - **Next step:** needs WebEngine and an interactive login to check.
 - **Was:** ledger S04, S05.
 
-### S8. Dependabot alerts on `main`
-- **Status:** planned · **Priority:** now · **Tags:** (owner)
-- **Goal:** GitHub reports 2 moderate vulnerabilities on the default branch. Read them at
-  `github.com/isomerph/Media-Downloader/security/dependabot`, update or dismiss each with a reason.
-- **Next step:** the agent can prepare the dependency updates once the owner shares which packages are named.
+### S8. Dependabot alerts on `main` (Pillow, no fix released)
+- **Status:** blocked · **Priority:** soon · **Tags:** (owner)
+- **Finding (2026-12-25):** both open alerts (#1 `uv.lock`, #2 `pyproject.toml`) are the same advisory,
+  GHSA-rr9w-vmjp-9cg9: Pillow's `ImageMath` integer division and modulo can trigger a hardware exception. It affects
+  Pillow 13.0.0 and older, and no patched version exists yet (the newest on PyPI is 13.0.0). The app, its tests and
+  its tools never call `ImageMath`, so the vulnerable code is not reachable.
+- **Next step:** the owner dismisses both alerts on GitHub as "vulnerable code is not actually used", with that reason.
+  When Pillow publishes a fix, raise the pin in `pyproject.toml`, run `uv lock`, keep `revision = 5`, update
+  `docs/THIRD_PARTY.md` and delete this task.
 - **Was:** new.
 
 ## C. Correctness and reliability
@@ -628,7 +631,7 @@ Dependabot's yt-dlp pin is a floor (`>=`) with `uv.lock` fixing the version; nar
 
 Needs the owner:
 - Merge the open pull request from `unstable`; set the `main` branch rule (require a pull request, no bypass) (E11).
-- Read the Dependabot alerts (S8); tick pre-release on 0.1.6 (R9).
+- Dismiss the two Pillow Dependabot alerts with the reason in S8; tick pre-release on 0.1.6 (R9).
 - Click "update to latest" once from an older build (R1).
 - Real Windows tests: rclone upload (F3), a password-protected RAR (S2), power loss (C9); macOS and Linux desktop checks
   (R5); a real-swarm torrent benchmark (P5).
