@@ -46,7 +46,7 @@ These are open on purpose or not done yet; see `ROADMAP.md` for the owner and st
 - yt-dlp's own connections are not checked against internal addresses at connect time. Links from phones and the
   extension that point inside the network are refused when they are added (see `API.md`).
 - RAR passwords are typed to `unrar` on its input (`-p` with no value, so it asks and reads the pipe), never put on the command line; this follows the RAR source and could not be run against a real `unrar` here, so check it once with a password-protected RAR on Windows. 7-Zip is used first when it is installed.
-- Saved logins are only encrypted on Windows (DPAPI); elsewhere they sit in an owner-only file.
+- Saved logins: Windows data protection (DPAPI) on Windows; the system keychain on macOS and Linux when one is available (`keyring` library; not run against a real keychain in CI); otherwise an owner-only file. Settings and Diagnostics say which. The torrent proxy password still uses the old file form on macOS and Linux. Backups and exports never contain logins.
 - LAN pairing can use HTTPS with a self-signed certificate, but there is no way yet to trust it other than comparing
   the fingerprint by eye.
 - The app checks the Sigstore signature on `SHA256SUMS` (exact release workflow and tag, GitHub Actions issuer) before it

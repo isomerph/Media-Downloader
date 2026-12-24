@@ -37,13 +37,18 @@ class SiteLoginsDialog(QDialog):
         note = QLabel(
             tr(
                 "A login is sent only to the site it is saved for. Use *.example.com for every subdomain. "
-                "Plain files use HTTP Basic sign-in. Passwords are encrypted for your Windows account; "
-                "on other systems they are only protected by the file's permissions.",
+                "Plain files use HTTP Basic sign-in. Passwords are encrypted for your Windows account, or kept in "
+                "the system keychain on macOS and Linux; with no keychain they are only protected by the file's "
+                "permissions.",
                 "SiteLogins",
             )
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        self.storage_label = QLabel(L.storage_status()[1])
+        self.storage_label.setWordWrap(True)
+        self.storage_label.setAccessibleName(tr("Where passwords are kept", "SiteLogins"))
+        layout.addWidget(self.storage_label)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(
             [tr("Site", "SiteLogins"), tr("Username", "SiteLogins"), tr("Password", "SiteLogins")]

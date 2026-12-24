@@ -1650,6 +1650,14 @@ def run_diagnostic_checks(
     add("Deno test", lambda: _check_binary_version(deno_binary, ["--version"], "Deno"), required=False)
     add("Download folder", lambda: check_folder_writable(folder_path))
 
+    def login_storage():
+        from core.net.logins import storage_status
+
+        kind, text = storage_status()
+        return kind != "file", text  # a plain file is a warning, never a failure
+
+    add("Login storage", login_storage, required=False)
+
     def database_check():
         from core.base import check_database
 

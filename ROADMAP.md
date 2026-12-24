@@ -35,7 +35,7 @@ file; earlier versions of this file are in git history.
   A finished task is **deleted from this file** and recorded in `Changelog.md` with its ID; its ID stays retired.
   Update this file in the same change that changes a task.
 
-**Next free IDs:** S9, C10, P7, U17, F33, A8, R10, E18, D5, B4.
+**Next free IDs:** S9, C10, P7, U17, F33, A8, R11, E18, D5, B4.
 
 ## Where the project stands
 
@@ -45,11 +45,10 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **P2** the spread in the 429 scenario (some runs still fall to about 5 MiB/s).
-2. **S4** keychain research note, then the owner's approval.
-3. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
-4. **A3** API usability (token UX, OpenAPI file, examples).
-5. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
-6. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+2. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
+3. **A3** API usability (token UX, OpenAPI file, examples).
+4. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
+5. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
 7. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
@@ -77,16 +76,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
   yt-dlp has no hook for a connect-time check.
 - **Next step:** the owner chooses: patch yt-dlp's socket use, or route yt-dlp through a local checked proxy.
 - **Was:** Audit A, P0 #8, Q21.
-
-### S4. OS keychain for saved logins
-- **Status:** planned · **Priority:** soon · **Tags:** (decide) (owner)
-- **Goal:** saved logins live in the system's own secret store. Today they are encrypted only on Windows (DPAPI, tied
-  to the Windows user); on macOS and Linux they sit in an owner-only file (`site_logins.json`, mode 0600).
-- **Research note:** see "Keychain for saved logins" under Research notes. The agent recommends option A there and
-  will not add any library until the owner approves it.
-- **Next step:** the owner picks option A, B or C; then the agent builds it with tests (migration, failure behaviour,
-  export rule) and updates `docs/THREAT_MODEL.md`.
-- **Was:** R10, part of P0 #8.
 
 ### S5. Wrong-password retry behaviour
 - **Status:** planned · **Priority:** later · **Tags:** (decide)
@@ -493,6 +482,13 @@ no setting that is ambiguous between global default and one download, no removed
   `tools/binary_inventory.py check` in the release workflow. The tool exists.
 - **Was:** R11, part of P3.
 
+### R10. Check the keychain for saved logins on real systems
+- **Status:** planned · **Priority:** soon · **Tags:** (mac) (linux) (owner)
+- **Goal:** the keychain code for saved logins (built in S4, tested with a fake keychain only) is checked against a
+  real macOS Keychain and a real Linux Secret Service, and in the frozen build (self test line "login storage" must say
+  keychain). Also open: the torrent proxy password still uses the older file form on macOS and Linux.
+- **Was:** S4.
+
 ### R9. Tick pre-release on 0.1.6
 - **Status:** planned · **Priority:** now · **Tags:** (owner)
 - **Goal:** release housekeeping that only the owner can do on GitHub.
@@ -646,7 +642,7 @@ Needs the owner:
   (R5); a real-swarm torrent benchmark (P5).
 - Firefox and Chrome store listings and the extension quality-picker API field (F4); real binaries plus
   `packaging/binaries.sources.json` (not created yet) (R7).
-- Decisions: connect-time address check (S3); OS keychain library (S4); wrong-password behaviour (S5); per-route API
+- Decisions: connect-time address check (S3); wrong-password behaviour (S5); per-route API
   timeouts (A2); SFTP (F15), plugins (F14), translation (U15); in-page questions (U9); right-to-left review (U14);
   default connection cap (stays opt-in unless a benchmark on real hosts says otherwise); LAN transfer (F12).
 
@@ -654,26 +650,6 @@ Needs the owner:
 
 Nothing here is built. Each item adds a library, an outside tool or a stability promise, so it needs the owner's approval.
 
-- **Keychain for saved logins (S4).** Windows already uses DPAPI, which protects the file for the signed-in Windows
-  user; Credential Manager would add little there, so the gain is on macOS and Linux. Options:
-  - **A. The `keyring` library** (MIT licence, pure Python). Backends: macOS Keychain, Freedesktop Secret Service,
-    KWallet (needs `dbus-python`, which does not always install) and Windows Credential Locker. Extra packages by
-    system: `pywin32-ctypes` on Windows; `SecretStorage` and `jeepney` on Linux in the versions checked (25.5 to
-    25.7 list them differently, so pin and check the lock file). Use it only on macOS and Linux (platform markers) and
-    keep DPAPI on Windows. Risks: backend discovery in the frozen build (entry points can be missed, so the self test
-    must open the store), and no backend at all on headless Linux and in Docker.
-  - **B. No new library, system tools.** macOS `security`: `-w <password>` on the command line is visible to other
-    users, so the only safe use is its `-i` mode, which reads commands from stdin (other projects do this and
-    base64-encode the password, because `security` prints non-printable bytes back as hex and a newline would start a
-    second command). Linux `libsecret`'s `secret-tool`: reads the password from stdin (not checked here). More code of
-    our own, depends on the tools being installed, and macOS may show its own permission prompts.
-  - **C. Keep the owner-only file** on macOS and Linux and say so in the docs (the status quo).
-  - **Recommendation:** A for macOS and Linux only, DPAPI stays on Windows. Behaviour to build and test: on the first
-    start with a usable keychain, move each password into it and rewrite the file with the password removed (if any
-    step fails, keep the file untouched and say so); with no usable keychain, keep the file and show that in Settings
-    and Diagnostics; never silently switch back and forth; backup export keeps today's rule (decide whether passwords
-    are exported at all); the support bundle never contains passwords (already redacted). Unverified here: a real
-    keychain on any system; the sandbox has none.
 - **SFTP destination (F15).** Options: the system OpenSSH client (`sftp`/`scp`, no new dependency, key login only
   because a background process cannot answer a password prompt), `paramiko` (pure Python, LGPL, supports passwords,
   larger attack surface), `asyncssh` (modern, same trade-offs). Recommendation: system OpenSSH, key login only, a "Test
