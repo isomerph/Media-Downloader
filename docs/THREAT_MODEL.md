@@ -1,7 +1,7 @@
 # Threat model
 
 Who and what the app trusts, and where it checks. Use this before changing anything that touches the network, files,
-other programs or the local API: a change that moves a boundary needs a test in the security suite (ROADMAP item 16).
+other programs or the local API: a change that moves a boundary needs a test in the security suite (ROADMAP task S6 covers the LAN side).
 For reporting problems see `SECURITY.md`; for the API see `API.md`.
 
 ## What we protect
@@ -26,7 +26,7 @@ For reporting problems see `SECURITY.md`; for the API see `API.md`.
 | Website metadata (titles, file names, playlist entries, subtitles) | Untrusted | Cleaned before becoming a file name or folder; length, reserved names, separators, control characters and trailing dots are handled. |
 | Downloaded files and archives | Untrusted | Never run by the app. Archives are checked before extraction (paths, links, size, ratio, entry count) and extracted into a folder the app created. A scan hook can mark files. |
 | yt-dlp, FFmpeg, 7-Zip, libtorrent | Separate trust boundaries | They parse hostile input. The app keeps them away from secrets where it can (passwords go by standard input, not the command line, for 7-Zip), runs them without a shell, and keeps their output out of the log unless asked. Their own bugs are reported upstream. |
-| The update source (GitHub release) | Trusted after checks | The checksum comes from the same release as the file, so today a stolen release account could ship a bad build. Signed manifests (ROADMAP item 4) close this. |
+| The update source (GitHub release) | Trusted after checks | The checksum comes from the same release as the file, so today a stolen release account could ship a bad build. Signed checksums (ROADMAP task R1) close this. |
 
 ## Boundaries and the checks that guard them
 

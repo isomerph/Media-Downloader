@@ -1,7 +1,7 @@
 # Rules for coding agents (and people) working on Media Downloader Ultra
 
 Read this, `docs/DEVELOPMENT.md` and the owning module's tests before editing. The plan is `ROADMAP.md` (the only
-planning file); history is `Changelog.md`. The long-form standard this file is taken from is `docs/ENGINEERING_STANDARD.md`.
+planning file); history is `Changelog.md`.
 
 ## Workflow
 1. One bounded task per branch off `unstable`. Note the base commit and `git status` first. Two agents never share a checkout.
@@ -9,7 +9,7 @@ planning file); history is `Changelog.md`. The long-form standard this file is t
 3. Smallest coherent change. No unrelated refactors, repository-wide formatting, new files outside the task, or scratch scripts in the repo.
 4. A behaviour change needs a test that **fails first** on the old code. Show that.
 5. Commit to `unstable`; never to `main`. Do not merge, tag or release: the owner merges the pull request and tags releases.
-6. Update `ROADMAP.md` (status plus the test that proves it) and `Changelog.md` in the same change.
+6. Name the task by its roadmap ID (for example `S3`, `P2`) in the commit message. IDs never change and are never reused; a new task takes the next free number of its letter (see the top of `ROADMAP.md`). Update `ROADMAP.md` (status plus the test that proves it) and `Changelog.md` in the same change.
 7. Report: base commit, files changed and why, exact commands and outcomes, what you did not verify. Never write "all tests pass" unless you ran them.
 
 ## Checks (all must pass)

@@ -52,7 +52,7 @@ names removed; video titles can still appear in log lines, so skim it before sha
 - **Report:** the first lines the container prints (without the token).
 
 ## Windows SmartScreen warns on first start
-- **Likely cause:** the program file is not signed with a publisher certificate yet (code signing is on the [roadmap](../ROADMAP.md), item Q18). The release checksums are signed instead.
+- **Likely cause:** the program file is not signed with a publisher certificate yet (code signing is on the [roadmap](../ROADMAP.md), task R6). The release checksums are signed instead.
 - **Do:** check the checksum as described in [INSTALL.md](INSTALL.md), then choose "More info" and "Run anyway".
 
 ## Antivirus removes or blocks a file
