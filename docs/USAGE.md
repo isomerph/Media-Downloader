@@ -164,6 +164,32 @@ uv run python src/ui/main.py --cli --url URL --dry-run
 
 ---
 
+
+### Controlling a running app from a script (`--ctl`)
+
+`--cli` downloads on its own and exits. `--ctl` instead talks to an app or server that is already running (Local API on),
+so a script can queue links, wait for them and read the result. Every command prints **one JSON document** on stdout and
+nothing else there (warnings go to stderr):
+
+```bash
+uv run python src/ui/main.py --ctl add https://example.com/a.mp4 --folder ./downloads --wait --timeout 600
+uv run python src/ui/main.py --ctl wait ID1 ID2 --timeout 120
+uv run python src/ui/main.py --ctl status
+```
+
+```json
+{"schema": 1, "ok": true,  "command": "add", "result": {"ids": ["a1b2"], "items": [], "rejected": [], "wait": {}}}
+{"schema": 1, "ok": false, "command": "get", "error": {"code": "not_found", "message": "API returned 404: ..."}}
+```
+
+- Commands: `status`, `list [--status S]`, `get ID`, `explain ID`, `activity ID`, `add URL... [--folder F] [--allow-duplicates] [--wait --timeout N]`, `wait ID... [--timeout N]`, `pause|resume|cancel|retry|remove ID`, `queue pause|resume|cancel|retry-failed`, `history [--query Q] [--limit N]`.
+- **Operation IDs** are the download IDs that `add` returns in `result.ids`; pass them to `get`, `wait` and the others. Links the app refused are listed in `result.rejected`.
+- `wait` and `add --wait` return when every download is Done, Failed or Canceled, or when the time limit (at most 300 seconds) passes; then each item has `timed_out`.
+- **Exit status:** 0 success; 1 a download failed or was canceled, or the app refused the request; 2 wrong arguments; 3 timed out while waiting; 4 the app is not reachable or the token was rejected.
+- **Error codes:** `usage`, `unreachable`, `unauthorized`, `not_found`, `rate_limited`, `bad_request`, `server_error`.
+- Connection: `MDU_API_TOKEN` (or the token file of the app), `MDU_API_URL` or `MDU_API_PORT` (default 8765).
+- The schema number changes only when an existing field changes meaning or is removed; new fields can appear.
+
 ## Run headless with the web console or Docker
 
 ```

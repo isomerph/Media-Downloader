@@ -42,6 +42,12 @@ if "--serve" in sys.argv[1:]:
 
     sys.exit(_serve_main([a for a in sys.argv[1:] if a != "--serve"]))
 
+if "--ctl" in sys.argv[1:2]:
+    # `main.py --ctl status|list|add|wait ...`: talk to a running app or server over the Local API; JSON on stdout.
+    from core.system.ctl import ctl_main as _ctl_main
+
+    sys.exit(_ctl_main(sys.argv[2:]))
+
 # If any CLI flag is present, force offscreen Qt *before* PySide6 is
 # imported. Do not raise this check into a function: the platform
 # plugin is chosen on the first Qt import, and changing QT_QPA_PLATFORM

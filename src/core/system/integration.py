@@ -1213,6 +1213,15 @@ TOOLS = [
 ]
 
 
+class ApiRequestError(RuntimeError):
+    """The Local API could not be used. ``status`` is the HTTP status the app answered with, or ``None`` when the
+    app could not be reached at all."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 class ApiClient:
     def __init__(self, base: str, token: str, timeout: float = 30.0, client: str = ""):
         self.base, self.token, self.timeout = base.rstrip("/"), token, timeout
@@ -1240,11 +1249,11 @@ class ApiClient:
             except Exception:  # noqa: BLE001
                 detail = ""
             exc.close()
-            raise RuntimeError(f"API returned {exc.code}: {detail}")
+            raise ApiRequestError(f"API returned {exc.code}: {detail}", exc.code) from None
         except (urllib.error.URLError, OSError) as exc:
-            raise RuntimeError(
+            raise ApiRequestError(
                 f"Media Downloader is not reachable. Open the app and enable Local API in Settings. ({exc})"
-            )
+            ) from None
 
 
 def wait_for_download(
@@ -2572,4 +2581,8 @@ if __name__ == "__main__":
         sys.exit(_module.serve_main(sys.argv[2:]))
     if _command == "cli":
         sys.exit(_module.cli_main(sys.argv[2:]))
-    sys.exit("usage: python integration.py {mcp|native-host|serve|cli}")
+    if _command == "ctl":
+        from core.system.ctl import ctl_main
+
+        sys.exit(ctl_main(sys.argv[2:]))
+    sys.exit("usage: python integration.py {mcp|native-host|serve|cli|ctl}")

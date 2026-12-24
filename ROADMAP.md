@@ -192,7 +192,7 @@ Rules for this programme:
 ### Q3. Capability gaps (P1/P2)
 - Q07. Site grabber projects: saved projects and results in SQLite, rerun and restore, bounded concurrency, per-site sign-in, scope and credential checks on every redirect, tests with hostile redirects.
 - Q08. MCP parity. Done so far (tested, unreleased; `tests/test_mcp_wait.py`): `wait_for_download` (bounded, 300 s per call), `explain_download`, `download_activity`. Open: speed and stats, show-window tool, app-absent and headless behaviour, contract tests for every tool. Note: the stdio server handles one request at a time, so a long wait blocks other requests until it returns.
-- Q09. CLI: stable JSON for every key command, a `wait` command and operation IDs.
+- Q09. Done (tested, unreleased; `tests/test_ctl.py`, real-server round trip included): `--ctl` commands with a versioned JSON envelope, documented exit statuses and error codes, a `wait` command with a shared time limit, and the download IDs from `add` as operation IDs (`docs/USAGE.md`). Open: the older `--cli` mode keeps its own `--json` document and exit codes; a stable schema test for it, and `--ctl` for torrents.
 - Q10. Browser extension: stream and quality picker, all-links/images/videos capture, accept-then-cancel handshake so a browser download is cancelled only after the app accepts it; store releases (needs the owner's accounts).
 - Q11. Archive and scan polish: RAR5 and Zstd edge cases, custom scanner command, clear "scanner unavailable" policy, one post-processing event format.
 - Q12. Multi-mirror downloads: probe that mirrors are identical, then spread ranges across them.
