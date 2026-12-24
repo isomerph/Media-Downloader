@@ -311,6 +311,8 @@ class DirectDownloader:
         self._flowing = 0  # connections that have an answer open and are delivering data right now
         self._flow_peak = 0  # most connections delivering at once since the first refusal of a burst
         self._refused_at = 0.0
+        self._last_response_end = 0.0  # when a connection last finished delivering an answer
+        self._burst_after_close = False  # the current refusal burst began right after a connection of ours closed
         self._refusals = 0
         self._ok_floor = 0  # most connections the server is known to have accepted at once
         self._contradictions = 0
@@ -674,6 +676,7 @@ class DirectDownloader:
             if not self._settling:
                 self._flow_peak = self._flowing  # connections the server had accepted when the burst began
                 self._refusals = 0
+                self._burst_after_close = time.monotonic() - self._last_response_end < 1.0
             self._refusals += 1
             self._refused_at = time.monotonic()
             self._settling = True
@@ -687,9 +690,13 @@ class DirectDownloader:
             self._settling = False
             if self._refusals >= 3:  # a real burst: the server accepted this many, so that is the limit
                 peak = self._flow_peak
+                if peak < self._ok_floor and self._burst_after_close:
+                    # Parts that end together reopen together while the server still counts the old connections: the
+                    # refusals say nothing about the limit. Never let them lower what the server is known to accept.
+                    peak = self._ok_floor
                 if peak < self._ok_floor:
-                    # Fewer than the server once accepted. Often our own closing connections still count on its side;
-                    # believe it only when it happens again and again.
+                    # Fewer than the server once accepted, and not just after our own connections closed: believe it
+                    # only when it happens again and again.
                     self._contradictions += 1
                     if self._contradictions >= 3:
                         self._ok_floor, self._contradictions = max(1, peak), 0
@@ -805,6 +812,7 @@ class DirectDownloader:
             finally:
                 with self._lock:
                     self._flowing -= 1
+                    self._last_response_end = time.monotonic()
 
     def _read_segment(self, resp, seg: _Segment, fh) -> None:
         while not self.cancel.is_set():

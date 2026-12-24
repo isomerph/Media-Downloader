@@ -680,6 +680,29 @@ class ConnectionLimitTests(Base):
         self.assertTrue(seen)
         self.assertGreaterEqual(min(seen), 3)  # it learned about what the server accepts (4), not 1
 
+    def _burst(self, d, flowing, after_close):
+        """One refusal burst (three refusals) seen while ``flowing`` connections deliver data, then settled."""
+        d._flowing = flowing
+        d._last_response_end = time.monotonic() - (0.1 if after_close else 30.0)
+        for _ in range(3):
+            d._lower_cap()
+        d._refused_at -= 1.0  # the burst is over
+        d._settle_cap()
+
+    def test_refusals_right_after_our_own_connections_closed_do_not_lower_what_the_server_accepts(self):
+        d = self.dl(self.serve())
+        d._cap, d._ok_floor = 4, 4
+        for _ in range(6):  # parts that end together reopen together: seen over and over in a long download
+            self._burst(d, flowing=0, after_close=True)
+        self.assertEqual((d._cap, d._ok_floor, d._contradictions), (4, 4, 0))
+
+    def test_refusals_with_few_connections_open_and_none_just_closed_still_lower_it_in_the_end(self):
+        d = self.dl(self.serve())
+        d._cap, d._ok_floor = 4, 4
+        for _ in range(3):  # three times in a row the server refused although only one was open: believe it
+            self._burst(d, flowing=1, after_close=False)
+        self.assertEqual((d._cap, d._ok_floor), (1, 1))
+
     def test_the_cap_is_probed_upward_after_a_quiet_spell(self):
         d = self.dl(self.serve())
         d._cap, d._last_lower, d._regrow_at = 3, 1.0, 0.0

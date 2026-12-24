@@ -44,7 +44,7 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ## Do next (in this order)
 
-1. **P2** the two untried engine experiments (connection reuse, writer thread), each only if the benchmark gains.
+1. **P2** the spread in the 429 scenario (some runs still fall to about 5 MiB/s).
 2. **S4** keychain research note, then the owner's approval.
 3. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
 4. **A3** API usability (token UX, OpenAPI file, examples).
@@ -165,8 +165,17 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 - **Tried and dropped (2026-12-24):** a reused `readinto` buffer, no seek when the position matches, 256 KiB chunks. No
   measurable difference on the 2-CPU sandbox (clean localhost 306 to 320 MiB/s before and after); the limit there is
   Python plus the benchmark server sharing two CPUs. Reopen only with numbers from a faster machine.
-- **Open:** per-worker keep-alive connection reuse; a dedicated writer thread with a bounded memory budget; a time to
-  live and re-probe for the learned host cap.
+- **Done 2026-12-25:** in a long download the parts end together and reopen together while the server still counts the
+  old connections; the refusal bursts that followed were taken as a lower limit and the cap fell to 1 after about nine
+  seconds. A burst that begins within a second of one of the app's own answers ending no longer lowers the cap (128 MiB
+  file: 7.4 to about 11 MiB/s; 64 MiB median 9.0; `tests/test_direct_files.py::ConnectionLimitTests`).
+- **Analysed, not pursued:** keep-alive connection reuse. A worker makes one ranged request per part, so reuse would save
+  one handshake per part; the benchmark server cannot show that (localhost handshakes cost nothing, and the 150 ms
+  latency scenario delays every response whether or not the connection is reused). Reopen with a real-network
+  measurement. A dedicated writer thread: the clean-localhost limit is CPU, not the disk, so it cannot show a gain here
+  either.
+- **Open:** the 429 scenario still reaches about 9 of an ideal 16 MiB/s with a wide spread (4.9 to 9.0 in 3 trials);
+  find what the remaining runs lose (the `Retry-After` waits, or a burst that begins while a part is still open).
 - **Was:** Q06.
 
 ### P4. Per-host speed over time

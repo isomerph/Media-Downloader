@@ -30,7 +30,7 @@ Median MiB/s (lowest-highest in brackets):
 | Clean localhost (overhead only) | 186.5 | 180.3 | 981.8 |
 | Throttle, 4 MiB/s per connection | 30.4 | 57.5 | 3.9 |
 | Drops, 3 MiB/s, 2% of blocks | 21.9 | 42.2 | failed 3 of 3 |
-| 429 above 4 connections (before the cap fix) | 7.0 (4.9-7.0) | 4.9 | 3.9 |
+| 429 above 4 connections | 9.0 (4.9-9.0) | 9.0 | 3.9 |
 | 150 ms latency, 4 MiB/s | 23.6 | 42.4 | 3.8 |
 | Slow first part | 15.5 | 15.5 | 3.9 |
 
@@ -47,6 +47,12 @@ Full table: `benchmarks/last_matrix.md` (rewritten by every run).
    ignored, and the cap is probed upward after a quiet spell. Re-run with a 64 MiB file: median 6.3 MiB/s at both
    settings (range 4.8-6.3), curl 3.9. The ideal for 4 connections is about 16 MiB/s; the rest is lost to the waits
    the server asks for (`Retry-After`) and to connections the server still counts after the app closed them.
+   Second fix (2026-12-25, 64 MiB, 3 trials): in a long download the parts end together and reopen together while
+   the server still counts the old connections, and the resulting refusal bursts were taken as proof of a lower
+   limit, so the cap fell to 1 after about nine seconds (128 MiB file: 7.4 MiB/s, cap 1 for the rest of the run).
+   A burst that begins within a second of one of the app's own answers ending no longer lowers what the server is
+   known to accept: the same file now runs at about 11 MiB/s with the cap staying at 4, and the 64 MiB median is
+   9.0 (one run in three still fell to 4.9, so the spread is wide).
 3. **Slow first part:** a part that would still take more than 1.5 seconds at the speed it has shown is now split
    with an idle connection (no byte is fetched twice). With a 64 MiB file: 16 connections 24.6 -> 35.6 MiB/s; at the
    default limit of 8 there is no change (20.7 before and after), because the other connections are still busy with
