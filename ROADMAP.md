@@ -482,8 +482,9 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
 
 ### E16. Settings round-trip gaps
 - **Status:** planned · **Priority:** later
-- **Goal:** `tests/test_settings_roundtrip.py` covers apply, save, apply; add preset-specific stale state and the GUI
-  persistence of queue limits (export round trip is tested).
+- **Goal:** `tests/test_settings_roundtrip.py` covers apply, save, apply (every quality preset, a stale preset name, every
+  saved key known to `validate_settings`); still missing: the GUI persistence of queue limits (the export round trip is
+  tested).
 - **Was:** ledger P02, P03, P06, P07, P04.
 
 ### E17. Dead code
