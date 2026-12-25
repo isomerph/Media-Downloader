@@ -324,13 +324,36 @@ class QueueController:
                 "auto_clean_stale_days", int(self._w.settings_auto_clean_days.currentData() or 30)
             )
         )
+        self._w.settings_auto_clean_action = QComboBox()
+        self._w.settings_auto_clean_action.addItem(tr("Move to a _stale folder", "MainWindow"), "stale")
+        self._w.settings_auto_clean_action.addItem(tr("Move to the Recycle Bin / Trash", "MainWindow"), "trash")
+        self._w.settings_auto_clean_action.setCurrentIndex(
+            max(
+                0, self._w.settings_auto_clean_action.findData(self._w.settings.get("auto_clean_stale_action", "stale"))
+            )
+        )
+        self._w.settings_auto_clean_action.setAccessibleName(tr("Where stale partial files go", "MainWindow"))
+        self._w.settings_auto_clean_action.currentIndexChanged.connect(
+            lambda _i: self._w.settings.__setitem__(
+                "auto_clean_stale_action", str(self._w.settings_auto_clean_action.currentData() or "stale")
+            )
+        )
+        self._w.settings_auto_clean_daily = QCheckBox(
+            tr("Also check once a day while the app stays open", "MainWindow")
+        )
+        self._w.settings_auto_clean_daily.setChecked(bool(self._w.settings.get("auto_clean_stale_daily", False)))
+        self._w.settings_auto_clean_daily.toggled.connect(
+            lambda on: self._w.settings.__setitem__("auto_clean_stale_daily", bool(on))
+        )
         stale_layout.addWidget(self._w.settings_auto_clean_check)
         stale_layout.addWidget(self._w.settings_auto_clean_days)
+        stale_layout.addWidget(self._w.settings_auto_clean_action)
+        stale_layout.addWidget(self._w.settings_auto_clean_daily)
         stale_layout.addWidget(
             _muted(
                 tr(
                     "Off by default. Files nothing in the queue owns are moved to a _stale folder inside the download "
-                    "folder, not deleted. You can also clean up by hand from Tools → Storage.",
+                    "folder or to the Recycle Bin, never deleted for good. You can also clean up by hand from Tools → Storage.",
                     "MainWindow",
                 )
             )

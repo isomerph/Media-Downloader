@@ -27,7 +27,7 @@ class StorageDialog(unittest.TestCase):
             os.utime(old, (past, past))
             dialog = StorageCleanupDialog(d, QueueManager())
             self.addCleanup(dialog.close)
-            self.assertTrue(dialog.partial_quarantine.isChecked())
+            self.assertEqual(dialog.partial_action.currentData(), "stale")
             dialog.partial_age.setCurrentIndex(dialog.partial_age.findData(30))
             with (
                 patch.object(QMessageBox, "question", return_value=QMessageBox.Yes),

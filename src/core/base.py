@@ -2137,6 +2137,10 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     # Stale partial files: manual cleanup stays the default; the app sweeps on its own only when asked to.
     validated["deps_wizard_done"] = _bool_field(raw, base, "deps_wizard_done", False)
     validated["auto_clean_stale_partials"] = _bool_field(raw, base, "auto_clean_stale_partials", False)
+    validated["auto_clean_stale_action"] = _enum_field(
+        raw, base, "auto_clean_stale_action", ("stale", "trash"), "stale"
+    )
+    validated["auto_clean_stale_daily"] = _bool_field(raw, base, "auto_clean_stale_daily", False)
     validated["auto_clean_stale_days"] = _int_field(raw, base, "auto_clean_stale_days", 30, min_val=1, max_val=365)
     # Cloud upload through rclone (core/system/rclone.py): off by default; never exported or imported.
     validated["cloud_upload_enabled"] = _bool_field(raw, base, "cloud_upload_enabled", False)

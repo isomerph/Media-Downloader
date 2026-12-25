@@ -387,29 +387,37 @@ class EventsController:
         )
 
     def _auto_clean_stale_partials(self) -> None:
-        """Move partial files nobody owns, untouched for the chosen number of days, into a _stale folder.
+        """Move partial files nobody owns, untouched for the chosen number of days, into a _stale folder (or the
+        Recycle Bin, when chosen).
 
-        Off unless the person turned it on in Settings → Downloads. Moved, not deleted, so it can be undone."""
+        Off unless the person turned it on in Settings → Downloads. Moved, never deleted for good, so it can be undone.
+        Runs at start and, when "once a day" is on, again every 24 hours while the app stays open."""
         if not self._w.settings.get("auto_clean_stale_partials", False):
             return
         folder = self._w.folder_edit.text()
         days = int(self._w.settings.get("auto_clean_stale_days", 30))
         manager = self._w.queue_manager
+        to_trash = self._w.settings.get("auto_clean_stale_action", "stale") == "trash"
 
         def sweep() -> int:
             orphans = manager.find_orphaned_partials(folder, days)
             if not orphans:
                 return 0
-            moved, _errors = manager.delete_orphaned_partials(orphans, Path(folder) / "_stale")
+            if to_trash:
+                moved, _errors = manager.delete_orphaned_partials(orphans, None, True)
+            else:
+                moved, _errors = manager.delete_orphaned_partials(orphans, Path(folder) / "_stale")
             return moved
 
         run_in_background(sweep, on_done=self._w._on_auto_clean_done)
 
     def _on_auto_clean_done(self, moved) -> None:
         if isinstance(moved, int) and moved > 0:
-            self._w.log(f"Moved {moved} stale partial file(s) to the _stale folder.")
+            to_trash = self._w.settings.get("auto_clean_stale_action", "stale") == "trash"
+            where = tr("the Recycle Bin", "MainWindow") if to_trash else tr("the _stale folder", "MainWindow")
+            self._w.log(f"Moved {moved} stale partial file(s) to {where}.")
             self._w._toast(
-                tr("Moved {count} stale partial file(s) to the _stale folder.", "MainWindow").format(count=moved),
+                tr("Moved {count} stale partial file(s) to {where}.", "MainWindow").format(count=moved, where=where),
                 "info",
             )
 

@@ -45,10 +45,9 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **P2** the spread in the 429 scenario (some runs still fall to about 5 MiB/s).
-2. **C6** cleanup extras (Recycle Bin or quarantine choice, schedule).
-3. **A3** API usability (token UX, OpenAPI file, examples).
-4. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
-5. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+2. **A3** API usability (token UX, OpenAPI file, examples).
+3. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
+4. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
 7. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
@@ -108,15 +107,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 - **Was:** new.
 
 ## C. Correctness and reliability
-
-### C6. Partial-file cleanup extras
-- **Status:** in progress · **Priority:** soon
-- **Goal:** cleaning stale partial files is safe and visible.
-- **Done:** a manual "Clean Up Partial Files" in Tools with a list, confirmation, an age rule, a `_stale` quarantine
-  and a recoverable-space preview (`tests/test_partial_cleanup_rules.py::SummaryTests`); an opt-in automatic setting.
-- **Open:** a choice of Recycle Bin or quarantine instead of delete; sidecar files; an optional scheduled run (off by
-  default).
-- **Was:** R14, part of P3 #51.
 
 ### C7. Collision tests for Windows junctions and locked files
 - **Status:** in progress · **Priority:** later · **Tags:** (win)
@@ -638,7 +628,7 @@ Needs the owner:
 - Merge the open pull request from `unstable`; set the `main` branch rule (require a pull request, no bypass) (E11).
 - Dismiss the two Pillow Dependabot alerts with the reason in S8; tick pre-release on 0.1.6 (R9).
 - Click "update to latest" once from an older build (R1).
-- Real Windows tests: rclone upload (F3), a password-protected RAR (S2), power loss (C9); macOS and Linux desktop checks
+- Real Windows tests: rclone upload (F3), a password-protected RAR (S2), power loss (C9), the Recycle Bin move (C6, retired); macOS and Linux desktop checks
   (R5); a real-swarm torrent benchmark (P5).
 - Firefox and Chrome store listings and the extension quality-picker API field (F4); real binaries plus
   `packaging/binaries.sources.json` (not created yet) (R7).

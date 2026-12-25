@@ -212,15 +212,29 @@ class PartialFiles:
             orphaned.extend(p for p in find_orphaned_sidecars(folder_path, min_age_days) if p not in orphaned)
         return sorted(orphaned)
 
-    def delete_orphaned_partials(self, paths: list, quarantine: str | Path | None = None) -> tuple:
+    def delete_orphaned_partials(
+        self, paths: list, quarantine: str | Path | None = None, to_trash: bool = False
+    ) -> tuple:
         """Item 12: delete the given orphaned partial files. Returns
         (deleted_count, error_messages). Errors are non-fatal - one
         locked file shouldn't stop the rest of the sweep.
 
         With `quarantine`, files are moved into that folder instead of deleted, so a wrong guess can be undone;
-        a name that is already taken there gets a number added."""
+        a name that is already taken there gets a number added. With `to_trash` they go to the system's Recycle Bin /
+        Trash instead; a file the system refuses to take is kept and reported (never deleted for good)."""
         deleted = 0
         errors: list = []
+        if to_trash:
+            from core.system.trash import move_to_trash
+
+            for p in paths:
+                try:
+                    if p.is_file():
+                        move_to_trash(p)
+                        deleted += 1
+                except OSError as e:
+                    errors.append(f"{p}: {e}")
+            return deleted, errors
         if quarantine is not None:
             try:
                 Path(quarantine).mkdir(parents=True, exist_ok=True)

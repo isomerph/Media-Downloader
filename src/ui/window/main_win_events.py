@@ -37,6 +37,10 @@ class EventsMixin:
     def _auto_clean_stale_partials(self):
         return self._events._auto_clean_stale_partials()
 
+    def _auto_clean_stale_daily(self):
+        if self.settings.get("auto_clean_stale_daily", False):
+            self._events._auto_clean_stale_partials()
+
     def _on_auto_clean_done(self, moved):
         return self._events._on_auto_clean_done(moved)
 

@@ -129,15 +129,18 @@ class StorageCleanupDialog(QDialog):
             self.partial_age.addItem(tr(label, "Dialogs"), days)
         self.partial_age.setAccessibleName(tr("Age of partial files to remove", "Dialogs"))
         self.partial_age.currentIndexChanged.connect(self._refresh_summary)
-        self.partial_quarantine = QCheckBox(tr("Move them to a _stale folder instead of deleting", "Dialogs"))
-        self.partial_quarantine.setChecked(True)
+        self.partial_action = QComboBox()
+        self.partial_action.addItem(tr("Move them to a _stale folder", "Dialogs"), "stale")
+        self.partial_action.addItem(tr("Move them to the Recycle Bin / Trash", "Dialogs"), "trash")
+        self.partial_action.addItem(tr("Delete them for good", "Dialogs"), "delete")
+        self.partial_action.setAccessibleName(tr("What to do with partial files", "Dialogs"))
         self.partial_sidecars = QCheckBox(
             tr("Also leftover .info.json and .description files whose video is gone", "Dialogs")
         )
         self.partial_sidecars.toggled.connect(self._refresh_summary)
         layout.addWidget(self.partial_age)
         layout.addWidget(self.partial_sidecars)
-        layout.addWidget(self.partial_quarantine)
+        layout.addWidget(self.partial_action)
         layout.addWidget(partial_btn)
         layout.addWidget(self.partial_label)
 
@@ -243,7 +246,9 @@ class StorageCleanupDialog(QDialog):
                 "{action} {count} orphaned partial file(s) ({size})?\n\n{preview}",
                 "Dialogs",
             ).format(
-                action=tr("Move", "Dialogs") if self.partial_quarantine.isChecked() else tr("Delete", "Dialogs"),
+                action=tr("Delete", "Dialogs")
+                if self.partial_action.currentData() == "delete"
+                else tr("Move", "Dialogs"),
                 count=len(orphans),
                 size=self._format_size(total),
                 preview=preview,
@@ -253,8 +258,9 @@ class StorageCleanupDialog(QDialog):
         )
         if reply != QMessageBox.Yes:
             return
-        quarantine = Path(self.folder) / "_stale" if self.partial_quarantine.isChecked() else None
-        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans, quarantine)
+        action = self.partial_action.currentData()
+        quarantine = Path(self.folder) / "_stale" if action == "stale" else None
+        deleted, errors = self.queue_manager.delete_orphaned_partials(orphans, quarantine, action == "trash")
         if errors:
             QMessageBox.warning(
                 self,

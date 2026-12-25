@@ -353,6 +353,10 @@ class ShellMixin:
         self._restore_window_state()
         QTimer.singleShot(150, self._startup_dependency_check)
         QTimer.singleShot(4000, self._auto_clean_stale_partials)
+        # Optional "once a day while the app is open" repeat; the sweep itself checks the settings each time.
+        self._stale_clean_timer = QTimer(self)
+        self._stale_clean_timer.timeout.connect(self._auto_clean_stale_daily)
+        self._stale_clean_timer.start(24 * 3600 * 1000)
         QTimer.singleShot(300, self._check_saved_queue_state)
         QTimer.singleShot(2000, self._maybe_auto_check_ytdlp_update)
         QTimer.singleShot(2500, self._maybe_auto_check_app_update)
