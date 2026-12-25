@@ -176,7 +176,11 @@ no setting that is ambiguous between global default and one download, no removed
 - **Goal:** sidebar, page headers, global search entry, primary Add Download action and feedback placement, with all
   pages reachable, valid shortcuts, no duplicated navigation state and screenshots at normal and narrow widths.
 - **Done:** Feeds page, page names and the shared page title in the top bar; global search through the command palette.
-- **Open:** a narrow-width pass; resize behaviour. (The Windows highlight bug is B3.)
+- **Done 2026-12-25:** narrow-width pass on every page at 700 px (screenshots checked by eye): Settings was cut off on the
+  right, now its categories sit above the page under 760 px (`tests/test_settings_narrow.py`). The screenshot script had
+  forced a stale page index since Feeds was added (every page after Torrents was mislabelled); fixed, Feeds added,
+  baselines remade.
+- **Open:** resize behaviour while dragging on real Windows. (The Windows highlight bug is B3.)
 - **Was:** UI-2.
 
 ### U4. Add and Analyse workflow
