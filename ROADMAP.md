@@ -464,8 +464,10 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
 
 ### E12. Coverage
 - **Status:** planned · **Priority:** later
-- **Goal:** the coverage run was cancelled on the audited commit; confirm a full run, then only ever raise the floor
-  (now 62%), with direct tests for resume, update verification, queue state and network policy.
+- **Goal:** only ever raise the floor (now 68%; the full run measures 70%). The weakest files are the UI dialogs and
+  controllers: `ui/selftest.py` (0%, only run in the frozen build), `ui/toolkit/ui_gallery.py`, `history/extractor_info.py`
+  (11%), `dialogs/browser_login.py`, `dialogs_cookies.py`, `dialogs_deps_sites.py`, `controllers/update.py` (35%).
+  Add direct tests there, then raise the floor by the gain.
 - **Was:** S08 (audit).
 
 ### E14. Screenshot checks by region
@@ -474,23 +476,12 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
   compare regions or crops of key controls, not a mean over sampled pixels (which can miss a clipped label).
 - **Was:** P1 #13, R16.
 
-### E15. Test hygiene
-- **Status:** planned · **Priority:** later
-- **Goal:** warning budgets (new warnings fail the run, as `-W error` already does locally) and checks for Qt object
-  lifetime problems (widgets used after deletion) in the UI matrix.
-- **Was:** R19.
-
 ### E16. Settings round-trip gaps
 - **Status:** planned · **Priority:** later
 - **Goal:** `tests/test_settings_roundtrip.py` covers apply, save, apply (every quality preset, a stale preset name, every
   saved key known to `validate_settings`); still missing: the GUI persistence of queue limits (the export round trip is
   tested).
 - **Was:** ledger P02, P03, P06, P07, P04.
-
-### E17. Dead code
-- **Status:** planned · **Priority:** later
-- **Goal:** vulture ran once (one real bug fixed); the rest are facade re-exports (listed in `__all__`).
-- **Was:** ledger C.
 
 ## D. Documentation
 

@@ -16,8 +16,6 @@ def guide_url() -> str:
     return f"{_REPO}/{ref}/docs/USAGE.md"
 
 
-GUIDE_URL = guide_url()  # kept for older callers; use guide_url() when the answer must follow a change at run time
-
 # topic id -> (one-line explanation, heading in docs/USAGE.md)
 TOPICS: dict[str, tuple[str, str]] = {
     "parallel": (

@@ -947,7 +947,6 @@ class QueueManager:
         priority: str | None = None,
         retry_count: int = 0,
         group_title: str | None = None,
-        group_total_hint: int | None = None,
         private: bool = False,
         queue: str | None = None,
         auto_start: bool = True,

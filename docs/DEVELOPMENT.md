@@ -31,6 +31,12 @@ uv run python -m mypy                   # run from the repo root
 diagnosis; if the retry passes it is logged as FLAKY, but the first failure still fails the run (a flaky test is a bug). Do not use
 `unittest discover`: tests rely on one process per file.
 
+The suite has a warning budget of zero: a test file fails if it prints a Qt message that `tests/_testkit.py` does not
+silence on purpose, or if an exception escapes a Qt slot or a thread, even when every test in it passes. CI also runs
+with `-W error`, so Python warnings fail too (run it like CI with `--dev-flags "-X dev -W error"`). A flaky test file
+can be quarantined openly in `tests/quarantine.json` (owner, reason, expiry within 60 days; it still runs and is
+reported); see `tests/quarantine.py`.
+
 Dependencies come from `pyproject.toml` and `uv.lock` (there is no `requirements.txt`; the headless server is the `server` group in the same file). After editing dependencies run `uv lock` and commit both files. Python 3.12 or newer is required (the packaged builds ship 3.13).
 Install [Node.js](https://nodejs.org) too (it checks the browser extension's capture rules). FFmpeg and FFprobe are
 found the same way the app finds them (the `bin/` folder, the project root, your Downloads folder, `PATH`).

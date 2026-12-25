@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-GB = 1024**3
 MB = 1024**2
 DEFAULT_RESERVE_MB = 500
 _TRACKING_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "igshid", "si", "feature", "ref", "ref_src"}

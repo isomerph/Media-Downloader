@@ -37,6 +37,21 @@ def test_files(names: list[str]) -> list[Path]:
     return sorted(p for p in TESTS.glob("test_*.py") if p.name != "test_support.py")
 
 
+MARKERS = ("QT-MESSAGE: ", "UNHANDLED-EXCEPTION: ")  # printed by tests/_testkit.py, see there
+
+
+def marker_lines(output: str) -> list[str]:
+    """Qt messages and escaped exceptions a test file printed. Any of them fails the file (warning budget: zero)."""
+    # unittest -v prints a test's name before its output on one line, so look inside the line, not at its start
+    found = []
+    for line in output.splitlines():
+        for marker in MARKERS:
+            if marker in line:
+                found.append(line[line.index(marker) :])
+                break
+    return found
+
+
 def run_file(path: Path, flags: list[str]) -> tuple[bool, str, float]:
     """(passed, combined output, seconds) for one test file run as its own unittest process."""
     command = [sys.executable, *flags, "-m", "unittest", "discover", "-s", str(TESTS), "-p", path.name, "-v"]
@@ -47,6 +62,16 @@ def run_file(path: Path, flags: list[str]) -> tuple[bool, str, float]:
         )
         output = (done.stdout or "") + (done.stderr or "")
         ok = done.returncode == 0 and re.search(r"^Ran \d+ tests? in ", output, re.M) is not None
+        noise = marker_lines(output)
+        if ok and noise:
+            ok = False
+            output += (
+                "\nWARNING BUDGET EXCEEDED (zero allowed): "
+                + path.name
+                + " printed:\n  "
+                + "\n  ".join(noise[:20])
+                + "\n"
+            )
         if done.returncode != 0 and not re.search(r"^Ran \d+ tests? in ", output, re.M):
             output += f"\nPROCESS CRASHED: {path.name} exited with status {done.returncode} before finishing.\n"
     except subprocess.TimeoutExpired as exc:

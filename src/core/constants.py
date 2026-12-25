@@ -179,26 +179,12 @@ SUBSCRIPTIONS_PATH = APP_DATA_DIR / ".ytdlp_gui_subscriptions.json"
 URL_RULES_PATH = APP_DATA_DIR / ".ytdlp_gui_url_rules.json"
 
 
-DEFAULT_STALL_TIMEOUT_SECONDS = 90
-
-
-# Phase 5 items 1-2: bandwidth scheduling defaults. Both are
-# empty by default so no behavioural change until the user opts in.
-DEFAULT_BANDWIDTH_SCHEDULES: list = []
-
-
-DEFAULT_PER_SITE_SPEED_LIMITS: dict = {}
-
-
 # Phase 5 item 8: queue completion action. "none" is the safe
 # default so a fresh install never shuts down a machine unasked.
 COMPLETION_ACTIONS = ["none", "sleep", "shutdown"]
 
 
 DEFAULT_COMPLETION_ACTION = "none"
-
-
-DEFAULT_COMPLETION_ACTION_DELAY_SECONDS = 60
 
 
 # Phase 7 item 11: remote notification webhook. The user configures a
@@ -208,9 +194,6 @@ DEFAULT_COMPLETION_ACTION_DELAY_SECONDS = 60
 # Discord/Slack/Teams webhook URLs contain their own auth token, and a
 # file that leaks the URL lets anyone post messages as the user.
 WEBHOOK_EVENTS = ["per_download", "queue_complete", "queue_failed"]
-
-
-DEFAULT_WEBHOOK_EVENTS: list = []
 
 
 # Item 54: minimum dependency versions. Below these, yt-dlp / FFmpeg
@@ -820,11 +803,8 @@ PRIORITY_RANK = {"High": 0, "Normal": 1, "Low": 2}
 
 
 # Auto-retry backoff for transient failures: each successive retry waits
-# twice as long as the previous one, capped at the max.
+# twice as long as the previous one.
 RETRY_BACKOFF_BASE_SECONDS = 2.0
-
-
-RETRY_BACKOFF_MAX_SECONDS = 60.0
 
 
 RETRY_CATEGORY_KEYS = {
@@ -1254,9 +1234,6 @@ ERROR_CATEGORIES = {
         "retryable": False,
     },
 }
-
-
-TRANSIENT_ERROR_TYPES = {"network", "http", "timeout", "extraction", "fragment", "postprocessing"}
 
 
 # L25: DownloadStatus (a str-based Enum) used to live here but was
