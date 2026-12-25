@@ -45,7 +45,7 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
-2. **F33, F34, F35** per-domain proxy policy, subtitle-only and thumbnail-only downloads, audio language and tracks
+2. **F33, F35** per-domain proxy policy, audio language and tracks
    (small, high-value gaps found by the competitor audit of 2026-12-25).
 3. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
 4. **F36, F37** the `.torrent` watch folder and editable category rules, then **F4** once the owner has store accounts.
@@ -369,14 +369,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Evidence needed:** tests with a fake proxy that fails, for each policy; a test that "required" never opens a direct
   socket; a log and timeline check that no proxy password appears.
 - **Was:** competitor audit 2026-12-25 (P0.3).
-
-### F34. Subtitle-only and thumbnail-only downloads
-- **Status:** planned · **Priority:** soon
-- **Goal:** download only the subtitles (chosen languages, formats, automatic captions on request) for one video or a whole
-  playlist, or only the thumbnail as an image file, without fetching the media. Today subtitles are a sidecar, embed or
-  burn-in choice and the thumbnail is saved or embedded next to the media. yt-dlp supports both (`skip_download`).
-- **Evidence needed:** options tests, a history entry that says what was saved, no empty media file left behind.
-- **Was:** competitor audit 2026-12-25 (P1.1 items 1 and 3).
 
 ### F35. Audio language and multiple audio tracks
 - **Status:** planned · **Priority:** soon

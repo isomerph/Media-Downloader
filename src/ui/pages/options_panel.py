@@ -523,6 +523,20 @@ class OptionsPanel(OptionsValues, OptionsSettingsIO, QGroupBox):
         # -- Thumbnail / metadata / chapters ---------------------------------
         grid = add_category(tr("Metadata", "OptionsPanel"), media_only=True)
         row = 0
+        grid.addWidget(QLabel(tr("What to download:", "OptionsPanel")), row, 0)
+        self.download_scope_combo = QComboBox()
+        self.download_scope_combo.addItem(tr("The media file", "OptionsPanel"), "media")
+        self.download_scope_combo.addItem(tr("Subtitles only", "OptionsPanel"), "subtitles")
+        self.download_scope_combo.addItem(tr("Thumbnail only", "OptionsPanel"), "thumbnail")
+        self.download_scope_combo.setToolTip(
+            tr(
+                "Subtitles only: save the subtitle files (languages and format from the Subtitles tab) "
+                "without the video.\nThumbnail only: save the cover image without the video.",
+                "OptionsPanel",
+            )
+        )
+        grid.addWidget(self.download_scope_combo, row, 1, 1, 3)
+        row += 1
         self.download_thumb_check = QCheckBox(tr("Download thumbnail image", "OptionsPanel"))
         grid.addWidget(self.download_thumb_check, row, 0, 1, 2)
 

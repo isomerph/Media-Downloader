@@ -331,6 +331,61 @@ def check_thumbnail_embed_compatibility(
 # ---------------------------------------------------------------------------
 
 
+# Post-processors that only touch the saved subtitle or picture file; every other step needs the media file.
+_SCOPE_KEEP_PP = {"subtitles": {"FFmpegSubtitlesConvertor"}, "thumbnail": {"FFmpegThumbnailsConvertor"}}
+_MEDIA_ONLY_KEYS = (
+    "format",
+    "merge_output_format",
+    "audioformat",
+    "audioquality",
+    "embedsubtitles",
+    "embedthumbnail",
+    "embedmetadata",
+    "embedchapters",
+    "sponsorblock_remove",
+    "download_ranges",
+    "force_keyframes_at_cuts",
+    "split_chapters",
+    "format_sort",
+)
+
+
+def apply_download_scope(options: dict, panel, scope: str) -> dict:
+    """F34: turn media options into "only the subtitles" or "only the thumbnail" options.
+
+    The media file is never fetched (`skip_download`), so every step that needs it (format choice, merge,
+    embed, SponsorBlock, clipping) is dropped and only the converter for the wanted file stays. Subtitles
+    are saved even when the "Download subtitles" box is off, because asking for them only is the request."""
+    out = {key: value for key, value in options.items() if key not in _MEDIA_ONLY_KEYS}
+    out["skip_download"] = True
+    # A media format may not exist at all (audio-only pages, rate-limited formats); that must not fail a
+    # job that never downloads one.
+    out["ignore_no_formats_error"] = True
+    keep = _SCOPE_KEEP_PP[scope]
+    out["postprocessors"] = [pp for pp in out.get("postprocessors", []) if pp.get("key") in keep]
+    if not out["postprocessors"]:
+        out.pop("postprocessors")
+    if scope == "subtitles":
+        out.pop("writethumbnail", None)
+        out["writesubtitles"] = True
+        out["subtitleslangs"] = panel.sub_langs()
+        if panel.include_auto_captions():
+            out["writeautomaticsub"] = True
+        sub_format = panel.sub_format()
+        if sub_format:
+            out["subtitlesformat"] = sub_format.lower()
+        if sub_format and not out.get("postprocessors"):
+            out["postprocessors"] = [{"key": "FFmpegSubtitlesConvertor", "format": sub_format.lower()}]
+    else:
+        for key in ("writesubtitles", "writeautomaticsub", "subtitleslangs", "subtitlesformat"):
+            out.pop(key, None)
+        out["writethumbnail"] = True
+        fmt = panel.thumbnail_format()
+        if fmt in ("JPG", "PNG") and not out.get("postprocessors"):
+            out["postprocessors"] = [{"key": "FFmpegThumbnailsConvertor", "format": fmt.lower()}]
+    return out
+
+
 def build_media_options(
     panel,
     quality_value: str,
@@ -555,4 +610,7 @@ def build_media_options(
     if panel.save_description():
         options["writedescription"] = True
 
+    scope = getattr(panel, "download_scope", lambda: "media")()
+    if scope in ("subtitles", "thumbnail"):
+        options = apply_download_scope(options, panel, scope)
     return raw_options.apply(options)

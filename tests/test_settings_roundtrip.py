@@ -44,6 +44,11 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual((once["media_type"], twice["media_type"]), ("audio", "audio"))
         self.assertEqual(twice["audio_format"], once["audio_format"])
 
+    def test_what_to_download_survives(self):
+        for scope in ("media", "subtitles", "thumbnail"):
+            once, twice = self._roundtrip(download_scope=scope)
+            self.assertEqual((once["download_scope"], twice["download_scope"]), (scope, scope))
+
     def test_every_quality_preset_and_a_stale_value_survive(self):
         from core.constants import VIDEO_QUALITY_PRESETS
 

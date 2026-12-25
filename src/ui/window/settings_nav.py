@@ -33,6 +33,7 @@ CATEGORY_KEYS: dict[str, tuple[str, ...]] = {
         "download_subs",
         "include_auto_captions",
         "download_thumb",
+        "download_scope",
         "embed_subs",
         "embed_thumb_in_file",
         "embed_metadata",

@@ -900,6 +900,10 @@ THUMBNAIL_FORMAT_OPTIONS = ["Original", "JPG", "PNG"]
 #   "burn_in"  - re-encode the video with subtitles permanently visible
 SUBTITLE_DELIVERY_MODES = ["sidecar", "embed", "burn_in"]
 
+# F34: what a job fetches. "media" is the normal download; "subtitles" and "thumbnail" save only that
+# file next to where the media would have gone (yt-dlp `skip_download`), with no media file at all.
+DOWNLOAD_SCOPES = ["media", "subtitles", "thumbnail"]
+
 
 # SponsorBlock category presets -> yt-dlp sponsorblock_remove values.
 SPONSORBLOCK_PRESETS = [

@@ -41,6 +41,7 @@ class OptionsSettingsIO:
         self.download_subs_check.setChecked(s.get("download_subs", False))
         self.auto_captions_check.setChecked(s.get("include_auto_captions", True))
         self.download_thumb_check.setChecked(s.get("download_thumb", False))
+        self._select_data(self.download_scope_combo, s.get("download_scope", "media"))
         self.sub_lang_edit.setText(s.get("sub_lang", "en"))
         self.sub_format_combo.setCurrentText(s.get("sub_format", "SRT"))
         self.folder_structure_combo.setCurrentText(s.get("folder_structure", FOLDER_STRUCTURE_OPTIONS[0]))
@@ -166,6 +167,7 @@ class OptionsSettingsIO:
             "download_subs": self.download_subs(),
             "include_auto_captions": self.include_auto_captions(),
             "download_thumb": self.download_thumb(),
+            "download_scope": self.download_scope(),
             "sub_lang": self.sub_lang_edit.text(),
             "sub_format": self.sub_format(),
             "folder_structure": self.folder_structure(),

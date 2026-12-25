@@ -1788,6 +1788,7 @@ def validate_settings(raw: dict, base: dict | None = None) -> dict:
     validated["download_subs"] = _bool_field(raw, base, "download_subs", False)
     validated["include_auto_captions"] = _bool_field(raw, base, "include_auto_captions", True)
     validated["download_thumb"] = _bool_field(raw, base, "download_thumb", False)
+    validated["download_scope"] = _enum_field(raw, base, "download_scope", DOWNLOAD_SCOPES, "media")
     validated["dark_mode"] = _bool_field(raw, base, "dark_mode", False)
     validated["auto_check_ytdlp_updates"] = _bool_field(raw, base, "auto_check_ytdlp_updates", True)
     validated["auto_check_app_updates"] = _bool_field(raw, base, "auto_check_app_updates", True)
@@ -2639,6 +2640,7 @@ from core.constants import (  # noqa: E402,F401 (moved out of this file; still i
     DEFAULT_MAX_CONCURRENT_DOWNLOADS,
     DOWNLOAD_PROFILES_PATH,
     DOWNLOAD_PROFILES_SCHEMA_VERSION,
+    DOWNLOAD_SCOPES,
     ERROR_CATEGORIES,
     FILENAME_FORMAT_OPTIONS,
     FILENAME_TEMPLATES,

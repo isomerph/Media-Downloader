@@ -53,6 +53,9 @@ def _container_label(item: dict) -> str:
     download - yt-dlp reports the actual output path after merging,
     remuxing, and conversion. Failures have no file_path, so we fall
     back to whatever the container option said, then to "Unknown"."""
+    options = item.get("options") or {}
+    if options.get("skip_download") and item.get("saved_files"):
+        return "Subtitles" if options.get("writesubtitles") else "Thumbnail"
     path = item.get("file_path") or ""
     ext = Path(path).suffix.lstrip(".").upper()
     if ext:
@@ -183,6 +186,21 @@ class CompletionPipeline:
         if item.pop("_restart_requested", False):
             self._m._restart_item_now(item_id)
             return
+
+        if success and (item.get("options") or {}).get("skip_download"):
+            # F34: no media file was asked for. Done only if a subtitle or picture file really landed.
+            if not item.get("saved_files"):
+                success = False
+                error_message = (
+                    tr("Nothing was saved: no subtitles were found for the chosen languages.", "QueueManager")
+                    if (item.get("options") or {}).get("writesubtitles")
+                    else tr("Nothing was saved: the site offers no thumbnail for this link.", "QueueManager")
+                )
+            else:
+                item["verification_status"] = "skipped"
+                item["verification_error"] = tr("No media file was requested.", "QueueManager")
+                self._complete_download(item_id, success, error_message, canceled, duration)
+                return
 
         if success and item.get("file_path") and not item.pop("_verification_finished", False):
             from core.processing.media import should_auto_verify
@@ -585,6 +603,7 @@ class CompletionPipeline:
                             "status": "Completed",
                             "folder": item.get("folder", ""),
                             "file_path": item.get("file_path"),
+                            "saved_files": list(item.get("saved_files") or []),
                             "url": item["url"],
                             "video_id": item.get("video_id"),
                             "file_sha256": item.get("file_sha256"),

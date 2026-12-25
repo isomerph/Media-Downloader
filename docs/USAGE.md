@@ -127,6 +127,8 @@ best left alone unless a site or network needs them.
 The **Advanced options** window has one tab per area: **Format**, **Audio**, **Subtitles**, **Metadata**, **Files**,
 **Authentication**, **Network**, **Extras**, **Processing** and **Developer**. **Apply to all tabs** (on the Format tab) re-applies the preferred quality to every link tab.
 
+**Subtitles or thumbnail only:** on the Metadata tab, **What to download** can be set to *Subtitles only* or *Thumbnail only*. The video is not fetched; the subtitles (languages and format from the Subtitles tab, automatic captions as set there) or the cover image are saved with the usual file name, for one link or a playlist. If nothing is found, the item fails with a reason rather than showing Done.
+
 ---
 
 ## ⌨️ Command-line mode

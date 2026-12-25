@@ -59,6 +59,7 @@ class QueueItem(TypedDict, total=False):
     verification_error: str
     verification_checked_at: float
     verification_history: list[Any]
+    saved_files: list[str]  # F34: the subtitle or picture files a subtitles-only / thumbnail-only job wrote
     cloud_state: str  # '', 'uploading', 'uploaded' or 'failed' (the optional rclone upload)
     scan_status: str
     scan_detail: str

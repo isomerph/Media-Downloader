@@ -69,6 +69,10 @@ class OptionsValues:
         """Item 21: extract comments into the info.json sidecar."""
         return self.save_comments_check.isChecked()
 
+    def download_scope(self) -> str:
+        """F34: "media" | "subtitles" | "thumbnail"."""
+        return self.download_scope_combo.currentData() or "media"
+
     def download_thumb(self) -> bool:
         return self.download_thumb_check.isChecked()
 

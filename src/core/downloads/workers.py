@@ -1,6 +1,7 @@
 """Background work primitives, Qt-free (split out of services.py)."""
 
 import math
+import os
 import re
 import subprocess
 import threading
@@ -12,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yt_dlp
+from yt_dlp.postprocessor import PostProcessor
 
 from core.base import (
     Event,
@@ -511,6 +513,22 @@ class DownloadSignals:
         self.paused = Event()  # item_id
 
 
+class _SavedFilesReporter(PostProcessor):
+    """F34: for a subtitles-only or thumbnail-only job yt-dlp never reports a finished media file, so this
+    notes where the files it writes will end up (its move list). The worker reports the ones that really
+    exist once the job is over."""
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.paths: list[str] = []
+
+    def run(self, information):
+        for final in dict(information.get("__files_to_move") or {}).values():
+            if final and final not in self.paths:
+                self.paths.append(final)
+        return [], information
+
+
 class _ThumbnailAwareLogger(QuietLogger):
     """QuietLogger that forwards thumbnail and postprocessor warnings
     to the Developer console.
@@ -800,7 +818,14 @@ class DownloadWorker:
                 if saved and not options.get("username"):
                     options["username"], options["password"] = saved  # for sites whose extractor logs in
                 self._ydl = guard_ydl(yt_dlp.YoutubeDL(options), self.url)
+                reporter = None
+                if options.get("skip_download"):
+                    reporter = _SavedFilesReporter()
+                    self._ydl.add_post_processor(reporter, when="before_dl")
                 self._download_from_cache_or_site()
+                for written in reporter.paths if reporter else ():
+                    if os.path.isfile(written):
+                        self.signals.file_ready.emit(self.item_id, written)
             except Exception as error:  # noqa: BLE001 - re-raised below after teaching the limiter
                 if _is_throttle_error(str(error)):
                     HOST_LIMITER.penalize(host)

@@ -1488,6 +1488,11 @@ class QueueManager:
         if item is None:
             return
         item["file_path"] = filename
+        if (item.get("options") or {}).get("skip_download"):
+            # F34: a subtitles-only or thumbnail-only job saves several small files; keep all their names.
+            saved = item.setdefault("saved_files", [])
+            if filename not in saved:
+                saved.append(filename)
         try:
             item["file_size_bytes"] = os.path.getsize(filename)
         except OSError:
@@ -2859,6 +2864,10 @@ class SettingsPanel:
 
     def download_thumb(self):
         return self._flag("download_thumb")
+
+    def download_scope(self):
+        scope = self._text("download_scope", "media")
+        return scope if scope in ("subtitles", "thumbnail") else "media"
 
     def sub_format(self):
         return self._text("sub_format", "SRT")

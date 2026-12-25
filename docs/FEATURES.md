@@ -7,7 +7,7 @@ Everything Media Downloader Ultra can do, grouped by area. For a short overview 
 - Video with audio, video only, or audio only; resolutions from 360p to 2160p where offered.
 - Frame rate, video/audio codec, bitrate and container (MP4, MKV, WebM).
 - Extract audio to MP3, M4A, AAC, Opus, Vorbis, FLAC or WAV.
-- Subtitles: save beside the video, embed, or burn in.
+- Subtitles: save beside the video, embed, or burn in; or download only the subtitles (or only the thumbnail) without the video.
 - Embed metadata, thumbnails and chapters; save `.info.json`, descriptions and comments.
 - **File-size cap:** best quality that stays under a limit.
 - **One-click presets:** Podcast MP3, Music MP3 320, Phone-friendly MP4, Archive MKV and more.
