@@ -4,6 +4,7 @@ import re
 
 from core.base import (
     ERROR_CATEGORIES,
+    RETRY_CATEGORY_KEYS,
 )
 
 # ============================================================================
@@ -540,6 +541,45 @@ def categorize_error(error_message: str) -> dict:
                     "retryable": retryable,
                 }
     return {**_UNKNOWN_ERROR_META, "category": "unknown", "retryable": False}
+
+
+def error_code_table() -> list[dict]:
+    """Every category code the app uses, with what it means for retrying: the documented, tested list
+    (``docs/ERROR_CODES.md`` is made from it by ``tools/make_error_codes.py``).
+
+    Each row: ``code``, ``title``, ``retry`` ("yes", "no" or "by status": the HTTP rule retries only server-side
+    status codes), ``setting`` (the Settings switch that allows the retry, or ""), ``source`` ("message" when
+    ``categorize_error`` picks it from the error text, "app" when the app sets it directly) and ``icon``."""
+    from_rules: dict[str, set[bool]] = {}
+    for category, retryable, _patterns in _CATEGORY_RULES:
+        from_rules.setdefault(category, set()).add(retryable)
+    codes = list(dict.fromkeys([*from_rules, *ERROR_CATEGORIES, *_EXTRA_CATEGORY_META]))
+    rows = []
+    for code in sorted(codes):
+        meta = ERROR_CATEGORIES.get(code) or _EXTRA_CATEGORY_META.get(code) or _UNKNOWN_ERROR_META
+        flags = from_rules.get(code)
+        retry = "no" if not flags or flags == {False} else ("yes" if flags == {True} else "by status")
+        rows.append(
+            {
+                "code": code,
+                "title": meta["title"],
+                "icon": meta["icon"],
+                "retry": retry,
+                "setting": RETRY_CATEGORY_KEYS.get(code, ""),
+                "source": "message" if code in from_rules else "app",
+            }
+        )
+    rows.append(
+        {
+            "code": "unknown",
+            "title": _UNKNOWN_ERROR_META["title"],
+            "icon": _UNKNOWN_ERROR_META["icon"],
+            "retry": "no",
+            "setting": "",
+            "source": "fallback",
+        }
+    )
+    return rows
 
 
 _IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")

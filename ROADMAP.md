@@ -108,12 +108,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 - **Goal:** the API and the queue pick safe names when a target exists, even through junctions or locked files.
 - **Was:** P1 #18.
 
-### C8. Error taxonomy: an internal code table
-- **Status:** planned · **Priority:** later
-- **Goal:** one classifier (`error_classify.categorize_error`) already feeds retry, UI and timeline; add a table that
-  maps internal codes to category names so the machine codes are documented and tested.
-- **Was:** ledger "Error taxonomy".
-
 ### C9. Real power-loss and `fsync` check
 - **Status:** planned · **Priority:** later · **Tags:** (win)
 - **Goal:** confirm on the owner's Windows disk that resume survives a power cut (durable resume is tested with a killed
