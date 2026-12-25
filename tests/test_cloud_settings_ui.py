@@ -40,6 +40,13 @@ class CloudSettingsUiTests(unittest.TestCase):
         self.assertEqual(window.settings["cloud_upload_mode"], "copy")
         self.assertEqual(saved, [])
 
+    def test_the_site_folders_box_shows_and_saves_the_setting(self):
+        widget, window, saved = self.make()
+        self.assertEqual(widget.sites_edit.toPlainText(), "")
+        widget.sites_edit.setPlainText("example.com = Videos")
+        self.assertEqual(window.settings["cloud_site_folders"], "example.com = Videos")
+        self.assertTrue(saved)
+
     def test_accepting_it_saves_move(self):
         widget, window, saved = self.make()
         with mock.patch.object(cloud_settings.QMessageBox, "question", return_value=QMessageBox.Yes):

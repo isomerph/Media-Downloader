@@ -276,6 +276,7 @@ class QueueManager:
         # is Qt-only and doesn't own the settings dict.
         self.post_download_command_provider = None
         self.cloud_upload_provider = None
+        self.cloud_site_folders_provider = None
         self.post_download_rules_provider = None
         # Optional callable returning the user's current speed limit in
         # bytes/s (or None for "unlimited"). Consulted at _start_worker
@@ -419,6 +420,10 @@ class QueueManager:
         (shlex-split, shell=False, 60s timeout) after each successful
         non-private download. See utils.run_post_download_command."""
         self.post_download_command_provider = provider
+
+    def set_cloud_site_folders_provider(self, provider) -> None:
+        """Register a zero-argument callable returning the ``site=folder`` text from Settings (see core.system.rclone)."""
+        self.cloud_site_folders_provider = provider
 
     def set_cloud_upload_provider(self, provider) -> None:
         """Register a zero-argument callable returning ``(enabled, destination, mode)`` for the optional rclone upload

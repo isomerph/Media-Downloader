@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from core.base import tr
 from core.system import dependency_install, rclone
@@ -50,6 +60,16 @@ class CloudUploadSettings(QWidget):
         row.addWidget(self.install_btn)
         layout.addLayout(row)
 
+        self.sites_edit = QPlainTextEdit()
+        self.sites_edit.setAccessibleName(tr("Cloud folder for each site", "MainWindow"))
+        self.sites_edit.setPlaceholderText(
+            tr("One site per line, e.g.  example.com = Videos  (added to the destination folder)", "MainWindow")
+        )
+        self.sites_edit.setPlainText(settings.get("cloud_site_folders", "") or "")
+        self.sites_edit.setMaximumHeight(72)
+        self.sites_edit.textChanged.connect(self._on_sites)
+        layout.addWidget(self.sites_edit)
+
         self.status = QLabel(
             tr(
                 "Uses the accounts you set up with rclone config; this app never sees a password. "
@@ -92,6 +112,10 @@ class CloudUploadSettings(QWidget):
         if text != (self._w.settings.get("cloud_remote") or ""):
             self._w.settings["cloud_remote"] = text
             self._save()
+
+    def _on_sites(self) -> None:
+        self._w.settings["cloud_site_folders"] = self.sites_edit.toPlainText()[:4000]
+        self._save()
 
     def _on_mode(self) -> None:
         new_mode = self.mode_combo.currentData() or "copy"

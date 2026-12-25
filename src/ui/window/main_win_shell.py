@@ -168,6 +168,7 @@ class ShellMixin:
                 self.settings.get("cloud_upload_mode", "copy"),
             )
         )
+        self.queue_manager.set_cloud_site_folders_provider(lambda: self.settings.get("cloud_site_folders", ""))
         self.queue_manager.log.connect(self.log)
         self.queue_manager.notify.connect(self._show_notification)
         self.queue_manager.item_finished.connect(self._on_item_finished)

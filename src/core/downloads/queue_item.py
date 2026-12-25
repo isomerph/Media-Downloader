@@ -59,6 +59,7 @@ class QueueItem(TypedDict, total=False):
     verification_error: str
     verification_checked_at: float
     verification_history: list[Any]
+    cloud_state: str  # '', 'uploading', 'uploaded' or 'failed' (the optional rclone upload)
     scan_status: str
     scan_detail: str
     # -- internal bookkeeping (leading underscore: never saved)

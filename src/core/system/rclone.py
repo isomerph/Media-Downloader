@@ -106,6 +106,38 @@ def parse_destination(text: str, remotes: list[str]) -> tuple[str, str]:
     return name, folder
 
 
+def parse_site_folders(text: str) -> dict[str, str]:
+    """``site=folder`` lines to ``{site: folder}``. A site is a host name (``example.com``; it also covers its
+    sub-domains), lower case and without ``www.``. Blank lines, ``#`` comments, lines without ``=``, an empty site or
+    folder and any folder containing ``..`` are ignored."""
+    found: dict[str, str] = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        site, _, folder = line.partition("=")
+        site = site.strip().lower().removeprefix("www.")
+        folder = folder.replace("\\", "/").strip().strip("/")
+        if not site or not folder or "\x00" in folder or any(part == ".." for part in folder.split("/")):
+            continue
+        found[site] = folder
+    return found
+
+
+def site_destination(destination: str, host: str, site_folders: dict[str, str]) -> str:
+    """``destination`` with the folder chosen for this site added at the end (``mydrive:Downloads`` plus
+    ``example.com=Videos`` gives ``mydrive:Downloads/Videos``). The most specific match wins; no match keeps it as is."""
+    host = (host or "").strip().lower().removeprefix("www.")
+    best = ""
+    for site in site_folders:
+        if (host == site or host.endswith("." + site)) and len(site) > len(best):
+            best = site
+    if not best or not destination:
+        return destination
+    sep = "" if destination.endswith((":", "/")) else "/"
+    return destination + sep + site_folders[best]
+
+
 def build_upload_command(binary: str, file_path: str, remote: str, folder: str, mode: str = "copy") -> list[str]:
     """The argument list for one upload. The destination always starts with the remote name, never with a dash."""
     verb = "moveto" if mode == "move" else "copyto"

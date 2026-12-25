@@ -295,8 +295,11 @@ no setting that is ambiguous between global default and one download, no removed
   must be a remote already set up in rclone; never exported or imported; `core/system/rclone.py`); the Test button
   really contacts the remote; "move" asks before it deletes the local file (`tests/test_cloud_upload.py`,
   `tests/test_cloud_settings_ui.py`). The app stores no cloud login.
-- **Open:** upload progress and state in the queue; per-site destination folders; a folder picker that browses the
-  cloud; a real Windows test of the upload.
+- **Open:** a folder picker that browses the cloud; byte-by-byte upload progress (rclone's own progress is not read yet;
+  the queue shows uploading, uploaded or failed); a real Windows test of the upload.
+- **Done 2026-12-25:** the queue entry shows "Done · Uploading / Uploaded / Upload failed" and the timeline notes each
+  step; a folder per site (Settings > Automation, one `site = folder` per line, sub-domains included,
+  `tests/test_cloud_site_folders.py`).
 - **Was:** item 54, R13.
 
 ### F4. Browser extension

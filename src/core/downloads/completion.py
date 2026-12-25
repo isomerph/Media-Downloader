@@ -932,21 +932,44 @@ class CompletionPipeline:
         if not enabled or not destination or not file_path or self._m._shutting_down:
             return
         title = item.get("title", "")
+        from core.system.rclone import parse_site_folders, site_destination, upload_file
+
+        folders_provider = self._m.cloud_site_folders_provider
+        if folders_provider is not None:
+            try:
+                host = item.get("domain") or item.get("website") or ""
+                destination = site_destination(destination, host, parse_site_folders(folders_provider() or ""))
+            except Exception as e:  # noqa: BLE001
+                self._m.log.emit(f"Cloud folders per site could not be read: {e}")
         self._m.log.emit(f"Uploading {title!r} to {destination}")
-        from core.system.rclone import upload_file
+        self._set_cloud_state(item, "uploading", f"Uploading to {destination}")
 
         run_in_background(
             upload_file,
             file_path,
             destination,
             mode,
-            on_done=lambda result, t=title, d=destination: self._on_cloud_upload_done(t, d, result),
+            on_done=lambda result, t=title, d=destination, it=item: self._on_cloud_upload_done(t, d, result, it),
             pool=heavy_pool,
             scheduler=self._m.scheduler,
         )
 
-    def _on_cloud_upload_done(self, title: str, destination: str, result) -> None:
+    def _set_cloud_state(self, item: dict, state: str, text: str) -> None:
+        """Show the upload's state on the queue entry and in its timeline."""
+        item["cloud_state"] = state
+        item_id = next((k for k, v in self._m.queue_items.items() if v is item), None)
+        if item_id is not None:
+            self._m._note(item_id, "note", text)
+            self._m.item_changed.emit(item_id)
+
+    def _on_cloud_upload_done(self, title: str, destination: str, result, item: dict | None = None) -> None:
         ok, message = result
+        if item is not None:
+            self._set_cloud_state(
+                item,
+                "uploaded" if ok else "failed",
+                f"Upload to {destination} " + ("finished" if ok else f"failed: {message}"),
+            )
         if ok:
             self._m.log.emit(f"Uploaded {title!r} to {destination}.")
         else:

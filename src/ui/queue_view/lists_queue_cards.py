@@ -127,6 +127,11 @@ def _status_display(item: QueueItem) -> str:
     # (circle, chevron, half-moon, pause bars, check, cross, X) so they
     # remain distinguishable at a glance even in greyscale. Colour +
     # glyph + text - three redundant signals.
+    cloud = {"uploading": tr("Uploading to cloud...", "QueueWidget"), "uploaded": tr("Uploaded", "QueueWidget")}
+    cloud["failed"] = tr("Upload failed", "QueueWidget")
+    if item.get("status") == "Done" and item.get("cloud_state") in cloud:
+        glyph = "\u2713 " if item.get("cloud_state") != "failed" else "\u26a0 "
+        return glyph + tr("Done", "QueueWidget") + " \u00b7 " + cloud[item["cloud_state"]]
     return {
         "Queued": "\u25cb " + tr("Queued", "QueueWidget"),
         "Downloading": "\u25bc " + tr("Downloading", "QueueWidget"),
