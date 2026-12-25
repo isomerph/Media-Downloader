@@ -35,7 +35,7 @@ file; earlier versions of this file are in git history.
   A finished task is **deleted from this file** and recorded in `Changelog.md` with its ID; its ID stays retired.
   Update this file in the same change that changes a task.
 
-**Next free IDs:** S9, C10, P7, U17, F33, A8, R11, E18, D5, B4.
+**Next free IDs:** S9, C10, P8, U17, F33, A8, R11, E18, D5, B4.
 
 ## Where the project stands
 
@@ -44,11 +44,9 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ## Do next (in this order)
 
-1. **P2** the spread in the 429 scenario (some runs still fall to about 5 MiB/s).
-2. **A3** API usability (token UX, OpenAPI file, examples).
-3. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
-4. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
-7. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
+1. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
+2. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+3. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
 
@@ -129,33 +127,14 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ## P. Performance and the download engine
 
-### P2. Engine tuning experiments
-- **Status:** in progress · **Priority:** now
-- **Goal:** each experiment is kept only if `benchmarks/benchmark_matrix.py` shows a gain, with a checksum check and a
-  tested fallback. No tuning from anecdotes; a higher connection cap stays opt-in and learned per host.
-- **Baseline** (`docs/BENCHMARKS.md`): against a server that allows 4 connections and answers 429 above that, the app fell
-  to about one connection and never climbed back; a slow first part held the finish back; clean localhost throughput is
-  about a fifth of curl's.
-- **Done:** a connection that dropped after making progress reopens at once and costs no retry (throttled lossy
-  scenario 7.8 to 33.5 MiB/s); slow-tail handling by splitting the slow part with an idle connection (24.6 to
-  35.6 MiB/s at 16 connections, no change at 8); host-cap learning, partly (refusal bursts settle the cap at what the
-  server accepted and the cap is probed upward: 429 scenario 4.9 to about 6.3 MiB/s, ideal about 16); adaptive request
-  size.
-- **Tried and dropped (2026-12-24):** a reused `readinto` buffer, no seek when the position matches, 256 KiB chunks. No
-  measurable difference on the 2-CPU sandbox (clean localhost 306 to 320 MiB/s before and after); the limit there is
-  Python plus the benchmark server sharing two CPUs. Reopen only with numbers from a faster machine.
-- **Done 2026-12-25:** in a long download the parts end together and reopen together while the server still counts the
-  old connections; the refusal bursts that followed were taken as a lower limit and the cap fell to 1 after about nine
-  seconds. A burst that begins within a second of one of the app's own answers ending no longer lowers the cap (128 MiB
-  file: 7.4 to about 11 MiB/s; 64 MiB median 9.0; `tests/test_direct_files.py::ConnectionLimitTests`).
-- **Analysed, not pursued:** keep-alive connection reuse. A worker makes one ranged request per part, so reuse would save
-  one handshake per part; the benchmark server cannot show that (localhost handshakes cost nothing, and the 150 ms
-  latency scenario delays every response whether or not the connection is reused). Reopen with a real-network
-  measurement. A dedicated writer thread: the clean-localhost limit is CPU, not the disk, so it cannot show a gain here
-  either.
-- **Open:** the 429 scenario still reaches about 9 of an ideal 16 MiB/s with a wide spread (4.9 to 9.0 in 3 trials);
-  find what the remaining runs lose (the `Retry-After` waits, or a burst that begins while a part is still open).
-- **Was:** Q06.
+### P7. Engine measurements on a real network and a faster machine
+- **Status:** planned · **Priority:** later · **Tags:** (owner)
+- **Goal:** settle what the sandbox cannot show. Keep-alive connection reuse (one handshake per part) and a dedicated
+  writer thread are analysed in `docs/BENCHMARKS.md` and not built: the localhost benchmark cannot show a gain. Reopen
+  with numbers from a real server and from a machine with more than 2 CPUs (the clean-localhost limit is CPU). The 429
+  scenario now runs 9.0 (64 MiB) to 11.3 (128 MiB) MiB/s with no spread, against an ideal of about 16 that is lost to the
+  server's `Retry-After` waits.
+- **Was:** P2, Q06.
 
 ### P4. Per-host speed over time
 - **Status:** planned · **Priority:** later
@@ -402,13 +381,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Goal:** a stalled client is already cut off after 15 s, but a timeout cannot cancel work that has started. Decide what
   a timed-out request should do, then add per-route timeouts and an operation ID with a status lookup for slow requests.
 - **Was:** ledger E, part of R17.
-
-### A3. API usability
-- **Status:** in progress · **Priority:** soon
-- **Done:** the route table in `docs/API.md` is checked against the service (`tests/test_api_docs.py`).
-- **Open:** token creation and rotation UX with a scoped description; an OpenAPI file; request examples; proxy and TLS
-  samples.
-- **Was:** R17.
 
 ### A5. MCP stdio server handles one request at a time
 - **Status:** planned · **Priority:** soon

@@ -126,20 +126,8 @@ def check_token_strength(token: str) -> tuple[str, list[str]]:
     return "", warnings
 
 
-def load_or_create_token(path: Path) -> str:
-    """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
-    applied to a token that already exists too (once per run), in case an older version left it readable."""
-    try:
-        token = Path(path).read_text(encoding="utf-8").strip()
-        if len(token) >= 24:
-            key = os.path.normcase(str(path))
-            if sys.platform == "win32" and key not in _ACL_DONE:
-                if _restrict_to_current_user(Path(path)):
-                    _ACL_DONE.add(key)
-            return token
-    except OSError:
-        pass
-    token = secrets.token_urlsafe(32)
+def _write_token(path: Path, token: str) -> bool:
+    """Save ``token`` to ``path``: owner-only from the first byte, complete or not at all. False when it could not be saved."""
     temp = Path(str(path) + f".{os.getpid()}.tmp")
     try:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -162,6 +150,33 @@ def load_or_create_token(path: Path) -> str:
             temp.unlink()
         except OSError:
             pass
+    else:
+        return True
+    return False
+
+
+def rotate_token(path: Path) -> str:
+    """Make a new random API token and save it over the old one (the old token stops working once the running app or
+    server uses the new one). Returns the new token, or "" when it could not be saved (the old one is then unchanged)."""
+    token = secrets.token_urlsafe(32)
+    return token if _write_token(path, token) else ""
+
+
+def load_or_create_token(path: Path) -> str:
+    """Return the saved token, creating a new random one on first use. On Windows the file's permissions are
+    applied to a token that already exists too (once per run), in case an older version left it readable."""
+    try:
+        token = Path(path).read_text(encoding="utf-8").strip()
+        if len(token) >= 24:
+            key = os.path.normcase(str(path))
+            if sys.platform == "win32" and key not in _ACL_DONE:
+                if _restrict_to_current_user(Path(path)):
+                    _ACL_DONE.add(key)
+            return token
+    except OSError:
+        pass
+    token = secrets.token_urlsafe(32)
+    _write_token(path, token)
     return token
 
 
@@ -2529,6 +2544,18 @@ def _saved_allow_local() -> bool:
     return bool(load_settings().get("api_allow_local_links", False))
 
 
+def rotate_token_main() -> int:
+    """``python integration.py rotate-token``: make a new API token file. A running app or server keeps the old token
+    until it is restarted (the app has its own "New API token" button that switches at once)."""
+    from core.base import API_TOKEN_PATH
+
+    if not rotate_token(Path(API_TOKEN_PATH)):
+        print("The new token could not be saved; the old one is unchanged.", file=sys.stderr)
+        return 1
+    print(f"A new API token was saved to {API_TOKEN_PATH}. Restart a running server to use it.")
+    return 0
+
+
 def serve_main(argv: list) -> int:
     """Run the local API with no window: ``python integration.py serve [--port N]``."""
     import argparse
@@ -2729,8 +2756,10 @@ if __name__ == "__main__":
         sys.exit(_module.serve_main(sys.argv[2:]))
     if _command == "cli":
         sys.exit(_module.cli_main(sys.argv[2:]))
+    if _command == "rotate-token":
+        sys.exit(_module.rotate_token_main())
     if _command == "ctl":
         from core.system.ctl import ctl_main
 
         sys.exit(ctl_main(sys.argv[2:]))
-    sys.exit("usage: python integration.py {mcp|native-host|serve|cli|ctl}")
+    sys.exit("usage: python integration.py {mcp|native-host|serve|cli|ctl|rotate-token}")

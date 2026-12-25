@@ -378,6 +378,26 @@ class ServicesController:
         QApplication.clipboard().setText(self._api_controller().token)
         self._w._toast(tr("API token copied.", "MainWindow"), "info")
 
+    def _rotate_api_token(self) -> None:
+        answer = QMessageBox.question(
+            self._w,
+            tr("New API token", "MainWindow"),
+            tr(
+                "Make a new API token?\n\nThe old one stops working at once. The token gives full control of the "
+                "downloader on this computer, so replace it in every script, browser extension and AI-assistant "
+                "setup that uses it. Paired phones are not affected.",
+                "MainWindow",
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        if self._api_controller().rotate_token():
+            self._w._toast(tr("New API token made. Use Copy API token to get it.", "MainWindow"), "info")
+        else:
+            self._w._toast(tr("Could not save a new API token; the old one still works.", "MainWindow"), "error")
+
     def _on_clipboard_monitor_toggled(self, checked: bool) -> None:
         if checked:
             try:

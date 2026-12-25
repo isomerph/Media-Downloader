@@ -76,6 +76,9 @@ class ServicesMixin:
     def _open_default_apps(self):
         self._services._open_default_apps()
 
+    def _rotate_api_token(self):
+        self._services._rotate_api_token()
+
     def _copy_api_token(self):
         self._services._copy_api_token()
 

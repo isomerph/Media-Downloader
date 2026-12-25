@@ -8,6 +8,10 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/v1/status
 curl -H "Authorization: Bearer $TOKEN" -d '{"urls":["https://example.com/video"]}' http://127.0.0.1:8765/v1/downloads
 ```
 
+The same routes are in [`docs/openapi.json`](openapi.json) (OpenAPI 3.0, made from this table by
+`python tools/make_openapi.py`; a test keeps it current). Load it in Swagger UI, Postman or a client generator. It
+lists the routes and parameters; the request bodies are described in the table below.
+
 | Method and path | What it does |
 |---|---|
 | `GET /v1/health` | `{"ok": true}` (no token needed) |
@@ -71,6 +75,77 @@ nothing. To change a number, set `api_limits` in the settings file, for example
 `{"device": {"requests_per_minute": 60}, "full": {"urls_per_minute": 0}}`; `0` turns that limit off. Values that are
 missing or invalid keep their defaults. A request body is at most 1 MiB, at most 200 links per request, and at most 64
 connections are served at once.
+
+### The token
+
+The token is a random 43-character text kept in a file in the app's data folder (owner-only). It gives **full
+control** of the downloader on this computer, so treat it like a password. **Settings → Automation** has **Copy API
+token** and **New API token…**: the second one makes a new token after a confirmation, the old one stops working at
+once (scripts, the browser extension and AI-assistant setups must get the new one). Paired phones have their own
+tokens and are not affected; give a phone or a script that only needs to look a read-only pairing token instead (see
+below). Without a window: `python src/core/system/integration.py rotate-token` writes a new token file (a running
+`serve` keeps the old token until it is restarted).
+
+### Examples
+
+Set `TOKEN` to the copied token first.
+
+```
+# curl (Linux, macOS, Windows 10+)
+curl -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: job-1" \
+     -d '{"urls":["https://example.com/video"],"folder":"Movies"}' http://127.0.0.1:8765/v1/downloads
+```
+
+```
+# PowerShell
+$h = @{ Authorization = "Bearer $env:TOKEN" }
+Invoke-RestMethod http://127.0.0.1:8765/v1/status -Headers $h
+Invoke-RestMethod http://127.0.0.1:8765/v1/downloads -Method Post -Headers $h -ContentType "application/json" `
+  -Body '{"urls":["https://example.com/video"]}'
+```
+
+```python
+# Python (no packages)
+import json, os, urllib.request
+req = urllib.request.Request(
+    "http://127.0.0.1:8765/v1/downloads?status=Queued",
+    headers={"Authorization": "Bearer " + os.environ["TOKEN"]},
+)
+print(json.load(urllib.request.urlopen(req)))
+```
+
+```js
+// Node.js 18+
+const r = await fetch("http://127.0.0.1:8765/v1/stats", { headers: { Authorization: `Bearer ${process.env.TOKEN}` } });
+console.log(await r.json());
+```
+
+A call that comes back `429` carries `Retry-After`; wait that many seconds and send it again.
+
+### Encrypted connections and proxies
+
+On the loopback address plain HTTP is fine. For a phone or another computer, turn on LAN access and HTTPS in the "Send
+from phone" window: the app makes a self-signed certificate in its data folder. To call it from a script, trust that
+one certificate instead of switching checking off:
+
+```
+curl --cacert /path/to/lan-cert.pem -H "Authorization: Bearer $TOKEN" https://192.168.1.20:8765/v1/status
+```
+
+`python src/core/system/integration.py serve --tls-cert cert.pem --tls-key key.pem --host 0.0.0.0 --allowed-host nas.lan`
+serves HTTPS without a window, with a certificate you made or bought. Behind a reverse proxy, keep the app on
+`127.0.0.1`, let the proxy terminate TLS and pass the request on; this nginx block is a sketch that has not been run
+against the app here:
+
+```
+location /mdu/ {
+    proxy_pass http://127.0.0.1:8765/;
+    proxy_set_header Host 127.0.0.1:8765;   # the app only answers its own host names
+    proxy_read_timeout 330s;                # wait_for_download style calls can take long
+}
+```
+
+The proxy must not add an `Origin` header and should not be open to the internet: the token is the only protection.
 
 ## MCP (AI assistants)
 
