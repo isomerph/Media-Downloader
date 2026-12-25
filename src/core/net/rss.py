@@ -65,7 +65,7 @@ def parse_feed(data: bytes, kind: str = "torrent") -> list[dict]:
         scan.Parse(data, True)
         root = ET.fromstring(data)  # noqa: S314 (the expat pass above refused entities and doctypes)
     except (ET.ParseError, expat.ExpatError) as exc:
-        raise FeedError(f"This is not a valid feed: {exc}")
+        raise FeedError(f"This is not a valid feed: {exc}") from exc
     items = []
     for node in root.iter():
         if _local(node.tag) not in ("item", "entry"):
@@ -170,7 +170,7 @@ def fetch_feed(url: str) -> bytes:
         with opener.open(request, timeout=30) as response:
             data = response.read(MAX_FEED_BYTES + 1)
     except Exception as exc:  # noqa: BLE001
-        raise FeedError(f"Could not read the feed: {exc}")
+        raise FeedError(f"Could not read the feed: {exc}") from exc
     if len(data) > MAX_FEED_BYTES:
         raise FeedError("The feed is too large.")
     return data

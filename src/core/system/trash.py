@@ -90,7 +90,7 @@ def _windows_trash(path: Path) -> None:
     op.wFunc = FO_DELETE
     op.pFrom = str(path.absolute()) + "\0"  # the API wants a double-null-terminated list
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
-    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))  # type: ignore[attr-defined]
+    result = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if result != 0 or op.fAnyOperationsAborted:
         raise OSError(f"The Recycle Bin refused {path} (code {result})")
 

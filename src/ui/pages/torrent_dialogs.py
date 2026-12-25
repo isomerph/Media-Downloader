@@ -317,7 +317,7 @@ class TorrentSettingsDialog(QDialog):
             scroller.setFrameShape(QFrame.NoFrame)
             scroller.setWidget(page)
             self.tabs.addTab(scroller, tr(name, "Torrents"))
-        for key, default, kind, low, high in T.SETTINGS_TABLE:
+        for key, _default, kind, low, high in T.SETTINGS_TABLE:
             tab, label, tip, suffix = SETTING_UI[key]
             widget = self._make(key, kind, low, high, suffix)
             widget.setToolTip(tr(tip, "Torrents") if tip else "")

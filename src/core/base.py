@@ -880,7 +880,7 @@ def rebuild_database() -> dict:
     try:
         old = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10.0, isolation_level=None)
         try:
-            for table, bucket, query in (
+            for _table, bucket, query in (
                 ("history", history_rows, "SELECT id, date, status, url, title, data FROM history ORDER BY seq"),
                 ("kv", kv_rows, "SELECT key, value FROM kv"),
             ):

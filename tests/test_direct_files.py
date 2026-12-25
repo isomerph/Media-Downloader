@@ -497,7 +497,7 @@ class DurableResumeTests(Base):
             d.run()
 
     def _ranged_if_ranges(self, s):
-        return [ir for rng, ir in zip(s.requests, s.if_ranges) if rng and not rng.startswith("bytes=0-0")]
+        return [ir for rng, ir in zip(s.requests, s.if_ranges, strict=False) if rng and not rng.startswith("bytes=0-0")]
 
     def test_every_ranged_request_carries_the_strong_etag_as_if_range(self):
         s = self.serve()
@@ -799,7 +799,7 @@ class HelperTests(unittest.TestCase):
             segs = d._plan(size)
             self.assertEqual(segs[0].start, 0)
             self.assertEqual(segs[-1].end, size)
-            self.assertTrue(all(a.end == b.start for a, b in zip(segs, segs[1:])))
+            self.assertTrue(all(a.end == b.start for a, b in zip(segs, segs[1:], strict=False)))
 
 
 HERE = Path(__file__).resolve().parent

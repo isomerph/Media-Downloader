@@ -44,9 +44,9 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 
 ## Do next (in this order)
 
-1. **F3** cloud upload follow-ups (progress in the queue, per-site folders).
+1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
 2. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
-3. **E5 to E13** engineering hardening, one small step at a time, never mixed with a feature.
+3. **E5 to E18** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
 
@@ -57,8 +57,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ### S2. RAR passwords typed to `unrar`, not put on its command line
 - **Status:** tested (fake `unrar`), unreleased · **Priority:** soon · **Tags:** (win)
 - **Goal:** other users on the computer cannot read an archive password in the process list.
-- **Done:** the password is typed to `unrar` (`-p` with no value; the RAR source reads the answer from a redirected
-  input) and is never an argument. 7-Zip is still used first when installed.
 - **Open:** no real `unrar` was available in the sandbox. Check once on Windows with a password-protected RAR; a wrong
   result would show as "password is wrong", not as a leak.
 - **Evidence:** `tests/test_site_tools.py::ArchivePasswordNotOnCommandLineTests`.
@@ -84,7 +82,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 - **Status:** in progress · **Priority:** later · **Tags:** (win)
 - **Goal:** HTTPS pairing is hard to misuse: trust steps per system, certificate expiry and renewal tested, a way to
   trust the self-signed certificate other than comparing the fingerprint by eye.
-- **Done:** HTTPS pairing and certificate renewal exist; `@lan` also accepts 100.64.0.0/10 (Tailscale), tested.
 - **Was:** P1 #15.
 
 ### S7. Login browser clears cookies on close
@@ -109,8 +106,6 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ### C7. Collision tests for Windows junctions and locked files
 - **Status:** in progress · **Priority:** later · **Tags:** (win)
 - **Goal:** the API and the queue pick safe names when a target exists, even through junctions or locked files.
-- **Done:** `tests/test_collisions.py` (taken and hidden names, links including dangling ones, reserved and path-like
-  names, read-only folder, a folder path that is an existing file). Arbitrary absolute folders are allowed on purpose.
 - **Was:** P1 #18.
 
 ### C8. Error taxonomy: an internal code table
@@ -167,7 +162,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** now · **Tags:** (owner)
 - **Goal:** an inventory of screens, routes, shortcuts, dialogs, settings ownership and duplicated or dead controls, so
   nothing can disappear by accident.
-- **Done:** `docs/UI_AUDIT.md` is written.
 - **Open:** the owner's review and the decisions listed at its end.
 - **Was:** UI-0.
 
@@ -175,11 +169,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** soon
 - **Goal:** sidebar, page headers, global search entry, primary Add Download action and feedback placement, with all
   pages reachable, valid shortcuts, no duplicated navigation state and screenshots at normal and narrow widths.
-- **Done:** Feeds page, page names and the shared page title in the top bar; global search through the command palette.
-- **Done 2026-12-25:** narrow-width pass on every page at 700 px (screenshots checked by eye): Settings was cut off on the
-  right, now its categories sit above the page under 760 px (`tests/test_settings_narrow.py`). The screenshot script had
-  forced a stale page index since Feeds was added (every page after Torrents was mislabelled); fixed, Feeds added,
-  baselines remade.
 - **Open:** resize behaviour while dragging on real Windows. (The Windows highlight bug is B3.)
 - **Was:** UI-2.
 
@@ -188,7 +177,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Goal:** URL entry, batch analysis, result selection, advanced options disclosure, destination and filename summary
   and one queue action; single and batch flows work, selected-only queueing is correct, with tests for cancel, invalid,
   duplicate, playlist and partial failure.
-- **Done:** inline banners for folder and clip-range errors; "Download this" on a link card queues one link (F32).
 - **Open:** batch result selection. (The dialogs that should become inline questions are U9.)
 - **Was:** UI-3.
 
@@ -196,8 +184,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** soon
 - **Goal:** compact list, clear state hierarchy, bulk actions and an inspector (overview, activity, files, settings,
   advanced); actions still call the existing controllers; tests for selection, reorder and live updates.
-- **Done:** a Details button shows a pane for the selected download, beside the list on windows 1000 px or wider and
-  under it otherwise, hidden by default.
 - **Open:** the inspector tabs for activity, files, settings and advanced.
 - **Was:** UI-4.
 
@@ -205,8 +191,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** later
 - **Goal:** one toolbar and layout pattern across these pages; the 50,000-entry history benchmark does not regress;
   torrent and RSS behaviour unchanged.
-- **Done:** every page shows its name in the shared top bar (`tests/test_ui_matrix.py`); cross-view search runs through
-  the command palette; the Torrents status line wraps instead of forcing a wide page.
 - **Open:** History, Torrents and Tools keep their own toolbars; merge them into one pattern.
 - **Was:** UI-5.
 
@@ -214,8 +198,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** later
 - **Goal:** global defaults are clearly separate from one download's properties; searchable groups; safe group resets;
   round-trip and reset tests.
-- **Done:** searchable groups; "Reset this group" for Appearance, Automation, General and Notifications; "?" help on the
-  advanced-only controls; Settings says they are defaults for new downloads and points to Advanced options.
 - **Open:** the scope labels (U11).
 - **Was:** UI-6, 22b, 27b.
 
@@ -223,8 +205,6 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** in progress · **Priority:** later · **Tags:** (win)
 - **Goal:** motion, density, colour presets, high DPI, narrow windows, keyboard, screen reader, 200% text and title bars
   with screenshot and accessibility evidence; effects degrade gracefully; no startup regression.
-- **Done:** `tests/test_ui_matrix.py` runs every page under all six presets, both densities, 100% and 130% text and a
-  wide and a narrow window (it found the Torrents width problem).
 - **Open:** manual passes on Windows: high DPI, screen reader, title bars, keyboard walk.
 - **Was:** UI-7.
 
@@ -280,12 +260,6 @@ no setting that is ambiguous between global default and one download, no removed
 
 ### F2. Site grabber projects
 - **Status:** tested (one part open), unreleased · **Priority:** later
-- **Done:** saved projects and their links in SQLite (`core/net/grabber_projects.py`; only known settings kept, URL
-  passwords stripped, a stopped run saves nothing); open, save, rerun and delete in the dialog; a rescan reports new and
-  gone links; bounded parallel crawl (`workers`, at most 4, request starts spaced by the delay); redirects that leave
-  the crawl scope are refused; a pages-at-once control; a sign-in prompt on 401 (login goes to the login store, only
-  over https, asked once per scan); Local API routes `/v1/grab/projects` (not for the extension or paired devices),
-  MCP tools and `--ctl projects|project|project-run`.
 - **Open:** ticked links still join the normal batch; a visible queue group for one scan needs a group ID in the add
   flow.
 - **Evidence:** `tests/test_grabber_projects.py`, `tests/test_grabber_dialog_projects.py`, `tests/test_grab_api.py`
@@ -295,15 +269,8 @@ no setting that is ambiguous between global default and one download, no removed
 
 ### F3. Cloud upload follow-ups (rclone)
 - **Status:** in progress · **Priority:** soon · **Tags:** (win)
-- **Done:** optional upload of each finished file through rclone (Settings > Automation; copy or move; the destination
-  must be a remote already set up in rclone; never exported or imported; `core/system/rclone.py`); the Test button
-  really contacts the remote; "move" asks before it deletes the local file (`tests/test_cloud_upload.py`,
-  `tests/test_cloud_settings_ui.py`). The app stores no cloud login.
 - **Open:** a folder picker that browses the cloud; byte-by-byte upload progress (rclone's own progress is not read yet;
   the queue shows uploading, uploaded or failed); a real Windows test of the upload.
-- **Done 2026-12-25:** the queue entry shows "Done · Uploading / Uploaded / Upload failed" and the timeline notes each
-  step; a folder per site (Settings > Automation, one `site = folder` per line, sub-domains included,
-  `tests/test_cloud_site_folders.py`).
 - **Was:** item 54, R13.
 
 ### F4. Browser extension
@@ -312,14 +279,12 @@ no setting that is ambiguous between global default and one download, no removed
   and videos, an accept-then-cancel handshake so a browser download is cancelled only after the app accepts it,
   queueing links while the app is closed with a retry state in the popup, Firefox build and store listings (the owner's
   developer accounts).
-- **Done:** send all tabs; alarm-based badge reset.
 - **Was:** item 30, Q10, R12.
 
 ### F5. Web console: live updates and settings
 - **Status:** deferred · **Priority:** later
 - **Goal:** server-sent events instead of polling (every 2 s while visible; wait until polling shows a cost). Settings
   editing is left out on purpose: a stolen token should not change app behaviour.
-- **Done:** read-only Torrents and History views.
 - **Was:** item 31.
 
 ### F6. Hardware-encoder choice
@@ -331,7 +296,6 @@ no setting that is ambiguous between global default and one download, no removed
 ### F7. Global search across queue and history
 - **Status:** in progress · **Priority:** later
 - **Goal:** one search over queue and history with the privacy rules kept and debounced input.
-- **Done:** cross-view search through the command palette.
 - **Was:** part of item 51.
 
 ### F8. Multi-mirror downloads
@@ -405,8 +369,6 @@ no setting that is ambiguous between global default and one download, no removed
 ### R1. Prove the signed-update path
 - **Status:** implemented · **Priority:** now · **Tags:** (owner) (win)
 - **Goal:** the in-app update prompt says the checksums carry a valid signature, from a real signed release.
-- **Done:** the app verifies the signature (`core/system/release_signature.py`, tested with fakes); the real 0.1.3 bundle
-  was verified offline; the workflow pins cosign 3 (0.1.2's signature uses cosign 2's old layout and cannot be read).
 - **Open:** click "update to latest" once from an older build; confirm the SBOM and the frozen build with the sigstore
   data files in CI; record exact FFmpeg, aria2c and Deno versions and hashes.
 - **Evidence:** `tests/test_release_signature.py`, `docs/RESEARCH_SIGSTORE.md`.
@@ -467,24 +429,12 @@ no setting that is ambiguous between global default and one download, no removed
 
 Long-term work; do one small step at a time, with tests first, and never mixed with a feature.
 
-### E3. Blocking tests on `unstable`
-- **Status:** implemented · **Priority:** now
-- **Goal:** the Linux and Windows test jobs have no `continue-on-error`. Done for Linux; keep Windows blocking after its
-  first green run; macOS stays informational until a real macOS check exists. Tests run only on pushes to `unstable`.
-- **Was:** R04.
-
 ### E5. Import seams
 - **Status:** planned · **Priority:** later
-- **Goal:** `ui/main.py` has a file-wide `# ruff: noqa: F401` and tests patch names through `tests/main_patch.py`.
+- **Goal:** tests patch names on `ui/main.py` (its re-exports are listed in `__all__`) through `tests/main_patch.py`.
   Introduce explicit service bundles (settings reader, update service, queue factory, dialogs, clock) passed into the
-  window and controllers; migrate tests area by area; then remove the blanket suppression and `main_patch`.
+  window and controllers; migrate tests area by area; then remove `main_patch` and the re-exports.
 - **Was:** S01 (audit).
-
-### E6. Facade governance
-- **Status:** planned · **Priority:** later
-- **Goal:** eight modules carry file-wide F401 suppressions and `core.utils` has a lazy `_MOVED` map. Give each an
-  explicit `__all__`, an import-surface test and a status (public, or temporary with a removal rule).
-- **Was:** S02 (audit).
 
 ### E7. Large modules
 - **Status:** planned · **Priority:** later
@@ -501,14 +451,9 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
 
 ### E9. Types beyond `src/core`
 - **Status:** planned · **Priority:** later
-- **Goal:** mypy covers core-facing tests and Qt-free UI contracts, then controllers; add `warn_unused_ignores`; run a
-  POSIX-platform pass besides `win32`; replace `dict[str, Any]` internal contracts with dataclasses or `TypedDict`.
+- **Goal:** mypy covers core-facing tests and Qt-free UI contracts, then controllers; run a
+  POSIX-platform pass besides `win32` (46 platform-specific errors today in six files); replace `dict[str, Any]` internal contracts with dataclasses or `TypedDict`.
 - **Was:** S05 (audit).
-
-### E10. Ruff rules
-- **Status:** planned · **Priority:** later
-- **Goal:** re-enable `B904` and `B905` first, then `B007` and `B008`; keep the security ignores narrow with reasons.
-- **Was:** S06 (audit).
 
 ### E11. Pull-request checks
 - **Status:** planned · **Priority:** later · **Tags:** (owner) (decide)
@@ -522,11 +467,6 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
 - **Goal:** the coverage run was cancelled on the audited commit; confirm a full run, then only ever raise the floor
   (now 62%), with direct tests for resume, update verification, queue state and network policy.
 - **Was:** S08 (audit).
-
-### E13. Quarantine policy for a flaky test
-- **Status:** planned · **Priority:** later
-- **Goal:** an owner, a reason, an expiry date and a visible report. No silent retries or skips.
-- **Was:** S09 (audit).
 
 ### E14. Screenshot checks by region
 - **Status:** planned · **Priority:** later
@@ -548,7 +488,7 @@ Long-term work; do one small step at a time, with tests first, and never mixed w
 
 ### E17. Dead code
 - **Status:** planned · **Priority:** later
-- **Goal:** vulture ran once (one real bug fixed); the rest are facade re-exports (see E6).
+- **Goal:** vulture ran once (one real bug fixed); the rest are facade re-exports (listed in `__all__`).
 - **Was:** ledger C.
 
 ## D. Documentation

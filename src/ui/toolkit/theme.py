@@ -46,7 +46,7 @@ def _mix(foreground: str, background: str, amount: float) -> str:
     """Blend two #RRGGBB colours; amount is the share of `foreground`."""
     f = [int(foreground[i : i + 2], 16) for i in (1, 3, 5)]
     b = [int(background[i : i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(fc * amount + bc * (1 - amount)):02X}" for fc, bc in zip(f, b))
+    return "#" + "".join(f"{round(fc * amount + bc * (1 - amount)):02X}" for fc, bc in zip(f, b, strict=False))
 
 
 def level_colors(theme_name: str) -> dict:

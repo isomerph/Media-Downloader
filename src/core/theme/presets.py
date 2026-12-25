@@ -32,7 +32,7 @@ def _hex(rgb) -> str:
 def mix(a: str, b: str, amount: float) -> str:
     """``amount`` of ``b`` mixed into ``a`` (0 gives a, 1 gives b)."""
     ra, rb = _rgb(a), _rgb(b)
-    return _hex(tuple(x + (y - x) * amount for x, y in zip(ra, rb)))
+    return _hex(tuple(x + (y - x) * amount for x, y in zip(ra, rb, strict=False)))
 
 
 def _luminance(value: str) -> float:

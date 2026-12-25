@@ -356,7 +356,7 @@ def crawl_site(
                 outcomes = [(batch[0], _attempt(read, batch[0]))]
             else:
                 with ThreadPoolExecutor(max_workers=len(batch)) as pool:
-                    outcomes = list(zip(batch, pool.map(lambda p: _attempt(read, p), batch)))
+                    outcomes = list(zip(batch, pool.map(lambda p: _attempt(read, p), batch), strict=False))
             for page, (links, error) in outcomes:
                 if error is not None:
                     if page == start:

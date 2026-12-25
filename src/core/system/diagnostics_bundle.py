@@ -29,7 +29,7 @@ def _versions_text() -> str:
         f"Platform: {platform.platform()}",
     ]
     try:
-        from PySide6 import __version__ as qt_version  # type: ignore
+        from PySide6 import __version__ as qt_version
 
         lines.append(f"PySide6: {qt_version}")
     except Exception:

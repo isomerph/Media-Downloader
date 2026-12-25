@@ -1,7 +1,6 @@
 """Lists: split into lists_queue, lists_history, lists_history_card, lists_link_card, lists_library.
 
 This module re-exports all of it so `import lists` / `from lists import X` keep working."""
-# ruff: noqa: F401
 
 import csv
 import math
@@ -63,8 +62,6 @@ from core.base import (
     save_history,
     tr,
 )
-from core.downloads import services as library
-from core.downloads import services as library_thumbs
 from core.downloads.queue_manager import QueueManager
 from core.downloads.services import heavy_pool
 from core.processing.media import _csv_safe_cell
@@ -86,9 +83,6 @@ from core.utils import (
     translated_error_text,
 )
 from ui.system.tools import run_in_background
-from ui.toolkit import kit as motion
-from ui.toolkit import kit as theme
-from ui.toolkit import kit as ui_kit
 from ui.toolkit.kit import CardProgress, StatusChip, focus_sibling_card, tone_for_status
 
 # Former module names. Call sites such as `icons.pixmap(...)` read the same as before the merge.
@@ -134,3 +128,125 @@ from ui.queue_view.lists_queue import (
     _safe_pct,
     _status_display,
 )
+
+# Re-exports kept for existing callers and for tests that patch these names (see E6 in the roadmap).
+__all__ = [
+    "CardProgress",
+    "FolderIntegrityDialog",
+    "HISTORY_SEARCH_DEBOUNCE_MS",
+    "HistoryCard",
+    "HistoryWidget",
+    "LinkCard",
+    "MAX_CONCURRENT_DOWNLOADS_CAP",
+    "MIN_CONCURRENT_DOWNLOADS",
+    "MonthlyBars",
+    "Optional",
+    "PRIORITY_LEVELS",
+    "Path",
+    "PreviewDialog",
+    "QAbstractItemView",
+    "QApplication",
+    "QButtonGroup",
+    "QCheckBox",
+    "QColor",
+    "QComboBox",
+    "QDialog",
+    "QEvent",
+    "QFileDialog",
+    "QFont",
+    "QFrame",
+    "QHBoxLayout",
+    "QIcon",
+    "QInputDialog",
+    "QLabel",
+    "QLineEdit",
+    "QListView",
+    "QListWidget",
+    "QListWidgetItem",
+    "QMenu",
+    "QMessageBox",
+    "QObject",
+    "QPainter",
+    "QPixmap",
+    "QPoint",
+    "QProgressBar",
+    "QPropertyAnimation",
+    "QPushButton",
+    "QScrollArea",
+    "QSize",
+    "QSizePolicy",
+    "QSlider",
+    "QSpinBox",
+    "QStackedWidget",
+    "QTabWidget",
+    "QTableWidget",
+    "QTableWidgetItem",
+    "QTimer",
+    "QToolButton",
+    "QTreeWidget",
+    "QTreeWidgetItem",
+    "QUEUE_FILTER_DEBOUNCE_MS",
+    "QUrl",
+    "QVBoxLayout",
+    "QWidget",
+    "Qt",
+    "QueueGroupHeader",
+    "QueueItemCard",
+    "QueueManager",
+    "QueueWidget",
+    "SPEED_LIMIT_MAP",
+    "SPEED_LIMIT_OPTIONS",
+    "Signal",
+    "StatusChip",
+    "StorageDashboardDialog",
+    "UNDO_BAR_HIDE_MS",
+    "VerificationHistoryDialog",
+    "_AUDIO_EXTS",
+    "_ScanBridge",
+    "_VIDEO_EXTS",
+    "_cell",
+    "_confirm_plain",
+    "_csv_safe_cell",
+    "_entry_status_display",
+    "_group_status_display",
+    "_muted",
+    "_muted_plain",
+    "_priority_display",
+    "_reverify_paths",
+    "_safe_pct",
+    "_status_display",
+    "_status_pill_colors",
+    "_table",
+    "_verification_display",
+    "_verification_status_text",
+    "_verification_text_and_color",
+    "categorize_error",
+    "clamp_pct",
+    "csv",
+    "fix_actions_for",
+    "focus_sibling_card",
+    "format_bytes_progress",
+    "format_count",
+    "format_duration",
+    "format_eta",
+    "format_size",
+    "format_speed",
+    "format_upload_date",
+    "heavy_pool",
+    "load_history",
+    "math",
+    "open_file",
+    "open_folder",
+    "os",
+    "parse_speed",
+    "preview_available",
+    "retry_overrides",
+    "run_in_background",
+    "save_history",
+    "threading",
+    "time",
+    "tone_for_status",
+    "tr",
+    "translated_error_text",
+    "uuid",
+]

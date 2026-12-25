@@ -8,7 +8,8 @@ process on Windows and macOS those interact and the interpreter crashes at a ran
 independent, the way the tests are run during development, and a crash names the file that caused it.
 
 A file that fails is run once more, for diagnosis only: if it passes the second time the log says "FLAKY", but the
-file still counts as FAILED and the run fails. A flaky test is a defect to fix (or to quarantine openly), not a pass.
+file still counts as FAILED and the run fails. A flaky test is a defect to fix (or to quarantine openly in tests/quarantine.json, see tests/quarantine.py: an owner,
+a reason and an expiry date, the file still runs and a failure is still printed), not a pass.
 
 Exit status: 0 when every file passed, 1 otherwise. The log has the usual "Ran N tests" and "skipped=N" lines, so
 .github/scripts/check_test_log.py still works on it.
@@ -16,6 +17,7 @@ Exit status: 0 when every file passed, 1 otherwise. The log has the usual "Ran N
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import subprocess
 import sys
@@ -23,6 +25,9 @@ import time
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+import quarantine  # noqa: E402
+
 FILE_TIMEOUT = 900  # seconds; the slowest file takes a few minutes
 
 
@@ -64,6 +69,9 @@ def main(argv: list[str]) -> int:
         else:
             names.append(item)
     failed: list[str] = []
+    excused: list[str] = []
+    entries = quarantine.load()
+    today = dt.date.today()
     total = 0
     started_all = time.monotonic()
     files = test_files(names)
@@ -92,8 +100,18 @@ def main(argv: list[str]) -> int:
             flush=True,
         )
         if not ok:
-            failed.append(path.name)
+            entry = quarantine.active(entries, path.name, today)
+            if entry:
+                print(
+                    f"QUARANTINED FAILURE: {path.name} (owner {entry['owner']}, until {entry['expires']}): {entry['reason']}"
+                )
+                excused.append(path.name)
+            else:
+                failed.append(path.name)
     print(f"\nRan {total} tests in {time.monotonic() - started_all:.0f}s over {len(files)} files.")
+    print(quarantine.report(entries, today))
+    if excused:
+        print("QUARANTINED (failed, not counted): " + ", ".join(excused))
     if flaky:
         print("FLAKY (failed once, passed on the second run; counted as FAILED): " + ", ".join(flaky))
     if failed:

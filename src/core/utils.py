@@ -1386,7 +1386,7 @@ def check_yt_dlp() -> tuple:
         # mystery 410.
         cffi_version = "not installed"
         try:
-            import curl_cffi  # type: ignore[import-untyped]
+            import curl_cffi
 
             cffi_version = getattr(curl_cffi, "__version__", "unknown")
         except ImportError:

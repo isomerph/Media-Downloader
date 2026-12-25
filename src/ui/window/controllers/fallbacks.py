@@ -70,7 +70,7 @@ class FallbacksController:
             # last-remembered video_format_map key (if the user
             # picked via Advanced mode) or fall back to nothing.
             vfm = tab.video_format_map or {}
-            for label, info in vfm.items():
+            for _label, info in vfm.items():
                 if str(info.get("format_id")) == wanted_id:
                     wanted_height = info.get("height")
                     vcodec_raw = str(info.get("vcodec") or "").lower()

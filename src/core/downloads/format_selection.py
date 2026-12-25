@@ -384,7 +384,7 @@ def build_video_format_map(formats: list) -> "OrderedDict":
         counts[label] = counts.get(label, 0) + 1
 
     mapping = OrderedDict()
-    for fmt, label in zip(video_formats, base_labels):
+    for fmt, label in zip(video_formats, base_labels, strict=False):
         fmt_id = fmt.get("format_id", "")
         display = f"{label} [{fmt_id}]" if counts[label] > 1 else label
         mapping[display] = {
@@ -403,7 +403,7 @@ def build_audio_format_map(audio_formats: list) -> "OrderedDict":
         counts[label] = counts.get(label, 0) + 1
 
     mapping = OrderedDict()
-    for fmt, label in zip(audio_formats, base_labels):
+    for fmt, label in zip(audio_formats, base_labels, strict=False):
         fmt_id = fmt.get("format_id", "")
         display = f"{label} [{fmt_id}]" if counts[label] > 1 else label
         mapping[display] = fmt_id

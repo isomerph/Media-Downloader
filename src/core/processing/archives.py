@@ -98,7 +98,7 @@ def archive_set(path) -> ArchiveSet:
             return ArchiveSet(first or path, [found[k] for k in sorted(found)], True, False, f"part {gap or 1}")
         return ArchiveSet(first, [found[k] for k in sorted(found)], True, True)
 
-    for rx, ext_first in ((_NUMBERED, None),):
+    for rx, _ext_first in ((_NUMBERED, None),):
         m = rx.match(name)
         if m:
             base = m.group("base").lower()
@@ -407,11 +407,11 @@ def _run_tool(args: list[str], abort_event: Any, timeout: float = 3600.0, stdin_
             if abort_event is not None and abort_event.is_set():
                 proc.kill()
                 proc.communicate()
-                raise ArchiveError("Canceled.")
+                raise ArchiveError("Canceled.") from None
             if time.monotonic() > deadline:
                 proc.kill()
                 proc.communicate()
-                raise ArchiveError("The extractor ran too long.")
+                raise ArchiveError("The extractor ran too long.") from None
 
 
 def _classify_tool_failure(out: str) -> ArchiveError:

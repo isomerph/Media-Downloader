@@ -296,7 +296,7 @@ class BoundedConcurrencyTests(unittest.TestCase):
             return G.extract_links("".join(f'<a href="/x{i}">p</a>' for i in range(3)), "https://s.test/")
 
         G.crawl_site("https://s.test/", depth=2, respect_robots=False, delay=0.1, workers=3, fetch=fetch)
-        gaps = [b - a for a, b in zip(starts, starts[1:])]
+        gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
         self.assertTrue(all(g >= 0.08 for g in gaps), gaps)
 
 

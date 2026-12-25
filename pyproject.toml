@@ -85,10 +85,9 @@ extend-exclude = ["packaging", "extension"]
 
 [tool.ruff.lint]
 select = ["F", "E9", "B", "I", "UP", "S"]
-# Stylistic bugbear checks (exception chaining, zip strictness, unused loop variables, Qt default arguments)
-# stay off until the code base is cleaned up for them.
+# Bugbear's exception chaining (B904), zip strictness (B905), unused loop variables (B007) and default-argument
+# calls (B008) are all on; a lambda that binds a value as a default argument on purpose carries its own noqa.
 ignore = [
-    "B904", "B905", "B007", "B008",
     # Security (bandit) rules that do not fit this program, each for a stated reason:
     #   S603/S607  it runs yt-dlp, ffmpeg, aria2c, 7z and so on from argument lists (never a shell), found on PATH on purpose
     #   S110/S112  best-effort clean-up and optional-feature probes ignore errors on purpose
@@ -121,3 +120,4 @@ explicit_package_bases = true
 ignore_missing_imports = true
 platform = "win32"
 python_version = "3.12"
+warn_unused_ignores = true

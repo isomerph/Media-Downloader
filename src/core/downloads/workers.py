@@ -44,8 +44,8 @@ try:
 
     _ARIA2_ADAPTER_AVAILABLE = True
 except ImportError:
-    Aria2cFD = None  # type: ignore[assignment,misc]
-    _BY_NAME = None  # type: ignore[assignment]
+    Aria2cFD = None
+    _BY_NAME = None
     _ARIA2_ADAPTER_AVAILABLE = False
 
 

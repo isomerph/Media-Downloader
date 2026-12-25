@@ -310,7 +310,9 @@ class EffectTests(unittest.TestCase):
         self.fx.dwm_set = staticmethod(lambda hwnd, attr, value: self.calls.append((attr, value)) or True)
         self.fx.extend = staticmethod(lambda hwnd, on: self.calls.append(("extend", on)) or True)
         self.addCleanup(
-            lambda: [setattr(self.fx, n, v) for n, v in zip(("dwm_set", "extend", "build_getter"), self._saved)]
+            lambda: [
+                setattr(self.fx, n, v) for n, v in zip(("dwm_set", "extend", "build_getter"), self._saved, strict=False)
+            ]
         )
 
     def build(self, n):
@@ -463,7 +465,7 @@ class DynamicColourWindowTests(unittest.TestCase):
         self.fx.build_getter = staticmethod(lambda: 22631)
 
     def tearDown(self):
-        for n, v in zip(("dwm_set", "extend", "build_getter"), self._saved):
+        for n, v in zip(("dwm_set", "extend", "build_getter"), self._saved, strict=False):
             setattr(self.fx, n, v)
         from ui.system import tools as appearance
 

@@ -451,9 +451,9 @@ class DirectDownloader:
                     )
             except urllib.error.HTTPError as exc:
                 exc.close()
-                raise DownloadError(f"The server answered HTTP {exc.code}")
+                raise DownloadError(f"The server answered HTTP {exc.code}") from exc
             except (urllib.error.URLError, OSError) as exc:
-                raise DownloadError(f"Could not reach the server: {exc}")
+                raise DownloadError(f"Could not reach the server: {exc}") from exc
         return info
 
     # ---- state file ----------------------------------------------------------------------------------------
@@ -776,7 +776,7 @@ class DirectDownloader:
             code, retry_after = exc.code, exc.headers.get("Retry-After", "")
             exc.close()
             if code in (401, 403, 404, 410) and self._refresh(used):
-                raise _Retry("The link expired; using a fresh one")
+                raise _Retry("The link expired; using a fresh one") from exc
             if code in (429, 503):
                 self.host_limiter.penalize(self.host, burst_window=2.0)
                 try:
@@ -784,12 +784,12 @@ class DirectDownloader:
                 except ValueError:
                     delay = None
                 engine_metrics.record(self._metrics_host, "rate_limited")
-                raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay)
+                raise _Retry(f"HTTP {code}", lower_cap=True, delay=delay) from exc
             if code == 416 and seg.remaining <= 0:
                 return
             if code >= 500:
-                raise _Retry(f"HTTP {code}")
-            raise DownloadError(f"The server answered HTTP {code}")
+                raise _Retry(f"HTTP {code}") from exc
+            raise DownloadError(f"The server answered HTTP {code}") from exc
         with resp:
             if resp.status != 206:
                 if self._if_range and resp.status == 200:

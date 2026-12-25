@@ -610,7 +610,7 @@ class ApiService:
         try:
             data = json.loads(body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
-            raise ApiError(400, "Body must be JSON")
+            raise ApiError(400, "Body must be JSON") from None
         if not isinstance(data, dict):
             raise ApiError(400, "Body must be a JSON object")
         return data
@@ -644,7 +644,7 @@ class ApiService:
                 limit = max(1, min(5000, int(query.get("limit", 1000))))
                 offset = max(0, int(query.get("offset", 0)))
             except ValueError:
-                raise ApiError(400, "limit and offset must be numbers")
+                raise ApiError(400, "limit and offset must be numbers") from None
             rows = [
                 (i, it)
                 for i, it in list(mgr.queue_items.items())
@@ -693,7 +693,7 @@ class ApiService:
             try:
                 limit = max(1, min(500, int(query.get("limit", 50))))
             except ValueError:
-                raise ApiError(400, "limit must be a number")
+                raise ApiError(400, "limit must be a number") from None
             return {"entries": self.backend.history(query.get("q", ""), limit)}
         if route.startswith("/torrents"):
             return self._torrents(method, route, query, data)
@@ -746,7 +746,7 @@ class ApiService:
                 try:
                     limit = max(1, min(5000, int(query.get("limit", 500))))
                 except ValueError:
-                    raise ApiError(400, "limit must be a number")
+                    raise ApiError(400, "limit must be a number") from None
                 links = gp.load_results(pid)
                 kind = query.get("kind", "")
                 shown = [link for link in links if not kind or link.kind == kind]
@@ -774,9 +774,9 @@ class ApiService:
                 }
             raise ApiError(404, "Unknown route or method")
         except gp.ProjectError as exc:
-            raise ApiError(404, str(exc))
+            raise ApiError(404, str(exc)) from exc
         except GrabError as exc:
-            raise ApiError(502, f"The site could not be read: {exc}")
+            raise ApiError(502, f"The site could not be read: {exc}") from exc
 
     # ---- torrents ---------------------------------------------------------------------------------
     def _torrent_engine(self):
@@ -785,7 +785,7 @@ class ApiService:
         try:
             return self.backend.torrents().engine()
         except torrent.TorrentError as exc:
-            raise ApiError(501, str(exc))
+            raise ApiError(501, str(exc)) from exc
 
     @staticmethod
     def _public_settings(settings: dict) -> dict:
@@ -836,7 +836,7 @@ class ApiService:
                     row: dict[str, Any] = next((t for t in engine.torrents() if t["id"] == ident), {})
                     return {**torrent.public_torrent(row), **(extra or {})}
         except torrent.TorrentError as exc:
-            raise ApiError(400, str(exc))
+            raise ApiError(400, str(exc)) from exc
         raise ApiError(404, "Unknown route or method")
 
     def _add_torrents(self, data: dict, sources: list | None = None) -> list[dict]:
@@ -2011,7 +2011,7 @@ def _non_negative_int(text: str) -> int:
     try:
         value = int(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
     if value < 0:
         raise argparse.ArgumentTypeError("must be 0 or more (0 = no timeout)")
     return value
@@ -2021,7 +2021,7 @@ def _port(text: str) -> int:
     try:
         value = int(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a port number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a port number") from None
     if not 0 <= value <= 65535:
         raise argparse.ArgumentTypeError("a port is 0-65535")
     return value
@@ -2031,7 +2031,7 @@ def _non_negative_float(text: str) -> float:
     try:
         value = float(text)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a number")
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
     if value < 0 or value != value:
         raise argparse.ArgumentTypeError("must be 0 or more")
     return value
