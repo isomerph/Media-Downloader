@@ -35,7 +35,7 @@ file; earlier versions of this file are in git history.
   A finished task is **deleted from this file** and recorded in `Changelog.md` with its ID; its ID stays retired.
   Update this file in the same change that changes a task.
 
-**Next free IDs:** S9, C10, P8, U17, F33, A8, R11, E18, D5, B4.
+**Next free IDs:** S9, C10, P8, U17, F42, A8, R11, E18, D5, B4.
 
 ## Where the project stands
 
@@ -45,8 +45,11 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
 ## Do next (in this order)
 
 1. **F3** the rest of the cloud upload follow-ups (folder picker, byte progress; a real Windows test is the owner's).
-2. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
-3. **E5 to E18** engineering hardening, one small step at a time, never mixed with a feature.
+2. **F33, F34, F35** per-domain proxy policy, subtitle-only and thumbnail-only downloads, audio language and tracks
+   (small, high-value gaps found by the competitor audit of 2026-12-25).
+3. **U3 to U8** the UI redesign, in order, alongside the above (an immediate security exposure is never held back for the UI).
+4. **F36, F37** the `.torrent` watch folder and editable category rules, then **F4** once the owner has store accounts.
+5. **E5 to E18** engineering hardening, one small step at a time, never mixed with a feature.
 
 ---
 
@@ -123,6 +126,11 @@ by the owner). What has shipped, and every finished task, is in `Changelog.md`; 
   with numbers from a real server and from a machine with more than 2 CPUs (the clean-localhost limit is CPU). The 429
   scenario now runs 9.0 (64 MiB) to 11.3 (128 MiB) MiB/s with no spread, against an ideal of about 16 that is lost to the
   server's `Retry-After` waits.
+- **Adaptive engine (audit 2026-12-25):** once real measurements exist, consider per-host learning of the best (not just
+  the allowed) connection count, request sizes that follow throughput and latency, splitting the slow remaining segment
+  so one lagging worker cannot hold up completion, and learned host behaviour that expires and can be reset and
+  explained in the UI. Each step ships only with median and spread against aria2c and curl on the benchmark matrix; a
+  higher connection count is never a goal by itself. Do not chase another project's headline multiplier.
 - **Was:** P2, Q06.
 
 ### P4. Per-host speed over time
@@ -179,6 +187,9 @@ no setting that is ambiguous between global default and one download, no removed
 - **Goal:** compact list, clear state hierarchy, bulk actions and an inspector (overview, activity, files, settings,
   advanced); actions still call the existing controllers; tests for selection, reorder and live updates.
 - **Open:** the inspector tabs for activity, files, settings and advanced.
+- **Audit additions (2026-12-25):** a column chooser (show, hide, reorder, resize), per-item duration, average and peak
+  speed with a small speed graph, the source page in the properties, and a `Missing` state with "Locate file..." that
+  reconnects a history entry to a moved file (needs a path-change test with the history and queue databases).
 - **Was:** UI-4.
 
 ### U6. History, Torrents, Feeds and Tools on the shared shell
@@ -248,6 +259,10 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** planned · **Priority:** later
 - **Goal:** optional mini progress window, Windows taskbar progress with a fallback elsewhere, a sortable scheduler
   table, a bounded size preflight when adding many links, opt-in sounds.
+- **Audit additions (2026-12-25):** quick controls for the number of parallel downloads and the speed limit in the status
+  area with a visible "limit active" mark; an optional "remove finished entries from the active list" and a retention
+  period for finished task records (the file and the history entry stay); per-item rename and queue choice when adding a
+  batch; progress refreshes stay adaptive and cheap.
 - **Was:** Q15.
 
 ## F. Features
@@ -273,6 +288,12 @@ no setting that is ambiguous between global default and one download, no removed
   and videos, an accept-then-cancel handshake so a browser download is cancelled only after the app accepts it,
   queueing links while the app is closed with a retry state in the popup, Firefox build and store listings (the owner's
   developer accounts).
+- **Audit additions (2026-12-25):** a "media on this page" panel (videos, audio, images with titles, sizes and formats),
+  the chosen quality sent to the app instead of just the page URL, optional capture of a stream the page already loaded
+  when yt-dlp does not support the page, overlay controls (move, compact mode, size, hide in fullscreen), a popup that
+  shows plainly whether takeover, video capture and cookie transfer are on, and "never capture this site" in the
+  right-click menu. Guardrails: explicit allow and deny lists, cookie access stays opt-in and per download, no capture
+  of general browsing traffic.
 - **Was:** item 30, Q10, R12.
 
 ### F5. Web console: live updates and settings
@@ -306,6 +327,8 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** planned · **Priority:** later
 - **Goal:** model and dataset picker, quantization choice, SHA verification. The token is never put in URLs, logs or
   state and is never sent to CDN hosts.
+- **Audit addition (2026-12-25):** use the digest the source publishes (Hugging Face LFS metadata) as the expected hash,
+  tagged as "published by the source", see F41.
 - **Was:** Q14.
 
 ### F11. Archive and scan polish
@@ -333,6 +356,88 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** planned · **Priority:** gated · **Tags:** (decide)
 - **Goal:** see the research note "SFTP destination".
 - **Was:** research note.
+
+### F33. Per-domain proxy policy and safe failover
+- **Status:** planned · **Priority:** soon
+- **Goal:** rules such as `site -> proxy`, `site -> direct` and `site -> proxy group` (built on the existing proxy pool),
+  with a per-download override and a global default, and four plain policies: direct only, proxy required, prefer direct
+  then proxy, prefer proxy then direct. The route chosen and the reason are shown in the item's timeline.
+- **Rules:** a download whose policy says "proxy required" never falls back to a direct connection, not on a dead proxy,
+  not on a retry, not on resume (the real address must not leak by accident); a route change on resume is allowed only
+  after the server validators and the partial data still match; health scoring (success, latency, throughput) only
+  orders the proxies inside a group.
+- **Evidence needed:** tests with a fake proxy that fails, for each policy; a test that "required" never opens a direct
+  socket; a log and timeline check that no proxy password appears.
+- **Was:** competitor audit 2026-12-25 (P0.3).
+
+### F34. Subtitle-only and thumbnail-only downloads
+- **Status:** planned · **Priority:** soon
+- **Goal:** download only the subtitles (chosen languages, formats, automatic captions on request) for one video or a whole
+  playlist, or only the thumbnail as an image file, without fetching the media. Today subtitles are a sidecar, embed or
+  burn-in choice and the thumbnail is saved or embedded next to the media. yt-dlp supports both (`skip_download`).
+- **Evidence needed:** options tests, a history entry that says what was saved, no empty media file left behind.
+- **Was:** competitor audit 2026-12-25 (P1.1 items 1 and 3).
+
+### F35. Audio language and multiple audio tracks
+- **Status:** planned · **Priority:** soon
+- **Goal:** choose the audio language when a video offers several, and optionally keep more than one audio track in one
+  MKV or MP4; allow 4320p (8K) in the quality list where the source offers it and show HDR metadata, without promising
+  HDR10+ is preserved unless the output was checked (ffprobe).
+- **Evidence needed:** format-selector tests with fixture format lists (several languages, HDR and SDR variants), a
+  remux test that keeps the tracks and their language tags.
+- **Was:** competitor audit 2026-12-25 (P1.1 items 2 and 4).
+
+### F36. Torrent watch folder and "stop when enough seeders"
+- **Status:** planned · **Priority:** later
+- **Goal:** a folder that is watched for new `.torrent` files, added automatically (with an optional approval step and
+  the file moved or renamed after adding); a seeding rule that stops when N other seeders are present; seeders shown apart
+  from peers and bytes uploaded in this session; one switch that turns torrent intake off without touching existing data.
+- **Rules:** a watched file is size-capped and parsed as untrusted data; the existing torrent path rules apply.
+- **Was:** competitor audit 2026-12-25 (P1.8).
+
+### F37. Editable categories and destination rules
+- **Status:** planned · **Priority:** later
+- **Goal:** user-made categories, rules by site, file-name pattern or regular expression (not only the extension), a
+  default folder with categories switched off, and an optional temporary staging folder from which a file is moved to
+  its final place only after verification; "delete after success" stays a separate, visible choice.
+- **Rules:** a regular expression is length-limited and run with a time bound; destinations stay inside folders the user
+  chose (the existing path-safety checks apply).
+- **Was:** competitor audit 2026-12-25 (P1.7).
+
+### F38. Portable in-progress jobs and IDM import
+- **Status:** planned · **Priority:** later · **Tags:** (decide)
+- **Goal:** export one in-progress job with its partial data, validators and finished ranges, and import it on another
+  computer, resuming only when the source identity and validator still match; import an IDM `.ef2` list (entries whose
+  file is already present can be imported as finished).
+- **First step:** a research note on the real `.ef2` format and on how much of it can be read reliably; without a
+  documented format, ship only the portable job. Nothing is imported or executed from the file beyond URLs, names and
+  folders, which go through the normal add path.
+- **Was:** competitor audit 2026-12-25 (P1.6).
+
+### F39. Debrid provider (one first)
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** a small provider interface and one debrid service behind it (account token, link resolution, transfer status,
+  quota and expiry, expired-link handling), so more services are added as adapters, not scraping.
+- **Gate:** the owner picks the first service and has an account to test with; a research note covers its API terms and
+  how the token is stored (the keychain from S4, never in URLs or logs). Same design review as F14 before any plugin API.
+- **Was:** competitor audit 2026-12-25 (P1.2).
+
+### F40. Gallery downloads through `gallery-dl`
+- **Status:** planned · **Priority:** gated · **Tags:** (decide)
+- **Goal:** an optional provider for image sites and albums that understands pagination and album structure (the site
+  grabber only finds links on one page): preview of what was found, filters, naming templates, queueing.
+- **Gate:** a new dependency, so a research note (licence, size, how often it breaks with site changes, running it as a
+  separate process with a checked folder) and the owner's approval come first.
+- **Was:** competitor audit 2026-12-25 (P1.3).
+
+### F41. Digests published by the source
+- **Status:** planned · **Priority:** later
+- **Goal:** use a checksum the source itself publishes (GitHub release asset digests, Hugging Face LFS metadata, Metalink
+  hashes, checksum files) as the expected hash, and show where it came from; keep it apart from a hash the user typed.
+  Completion shows distinct states: downloaded, verifying, verified, mismatch, could not be verified.
+- **Rules:** a digest fetched from the same host over the same connection is labelled as not independent proof; a mismatch
+  re-fetches only if the validators allow it, otherwise restarts the file.
+- **Was:** competitor audit 2026-12-25 (P0.4).
 
 ### F16. Cloud destinations beyond rclone
 - **Status:** planned · **Priority:** gated · **Tags:** (decide)
@@ -399,6 +504,9 @@ no setting that is ambiguous between global default and one download, no removed
 - **Status:** planned · **Priority:** gated · **Tags:** (owner)
 - **Goal:** Windows installer or MSI, macOS Intel and Linux packages, a publisher certificate. A platform is advertised
   only after a real smoke test.
+- **Audit additions (2026-12-25):** Linux first: AppImage, `.deb` and `.rpm` with a desktop entry, icon, tray behaviour
+  and file associations, tried on Ubuntu or Debian, Fedora and Arch under X11 and Wayland, before Flatpak or the
+  native-messaging question for sandboxed browsers; a Scoop manifest next to the existing Winget one.
 - **Was:** Q18.
 
 ### R7. Binary inventory with real binaries
@@ -540,6 +648,13 @@ Needs the owner:
 - Decisions: connect-time address check (S3); wrong-password behaviour (S5); per-route API
   timeouts (A2); SFTP (F15), plugins (F14), translation (U15); in-page questions (U9); right-to-left review (U14);
   default connection cap (stays opt-in unless a benchmark on real hosts says otherwise); LAN transfer (F12).
+
+Considered in the competitor audit of 2026-12-25 and **not** added (reasons in the audit; reopen only with a concrete
+user need): a general plugin ecosystem (F14 stays gated), JDownloader `.dlc` containers and Click'n'Load (a local
+listener and a decryption service are a security cost), MEGA and ED2K support, S3-compatible bucket downloads until a
+user asks, full website mirroring, a built-in browser or ad blocker, multi-network aggregation of one file (revisit
+after P7 and F8 are measured), an Android client (after F12), opt-in crash upload (needs a server MDU does not run),
+VirusTotal results for releases, Windows ARM64, and very high default connection counts.
 
 ## Research notes (decisions pending)
 
